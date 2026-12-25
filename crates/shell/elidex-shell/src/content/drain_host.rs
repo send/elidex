@@ -92,14 +92,8 @@ use super::ContentState;
 pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: BrowserToContent) {
     if matches!(msg, BrowserToContent::Shutdown) {
         // Teardown NOW (unload → iframes.shutdown_all → teardown_document).
-        // `handle_message` returns `false` iff it ACTUALLY shut down (unload ran,
-        // not `beforeunload`-canceled); only then flag the exit that the wait loop /
-        // apply chain / `pump_turn` unwind observes. A `beforeunload`-canceled
-        // Shutdown returns `true` (keep running) — do NOT force the exit, matching the
-        // normal recv-path Shutdown contract (`handle_message` → `true` ⇒ no Break).
-        if !super::message_dispatch::handle_message_public(msg, state) {
-            state.shutdown_requested = true;
-        }
+        super::message_dispatch::handle_message_public(msg, state);
+        state.shutdown_requested = true;
     } else if state.traversal_queue.is_applying() {
         // Buffer EVERY reentrant non-`Shutdown` message (not just nav-mutating ones):
         // "nav-mutating" is NOT a static message-TYPE property — nearly every

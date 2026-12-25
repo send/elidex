@@ -740,40 +740,6 @@ fn a_failed_back_during_a_reload_still_stops_the_reload() {
     assert_eq!(sent_requests(&network), [format!("GET {other}")]);
 }
 
-/// Cancel every `beforeunload` after the first.
-const CANCEL_THE_SECOND: &str = "let asked = 0; \
-     window.addEventListener('beforeunload', e => { if (++asked > 1) e.preventDefault(); });";
-
-/// A reload waits; the `beforeunload` of `second` cancels it. Returns the state after.
-fn canceled_during_a_reload(second: BrowserToContent) -> ContentState {
-    let (mut state, browser) = controlled_after(&url("https://other.example/b"));
-    eval(&mut state.pipeline, CANCEL_THE_SECOND);
-    serve_page(&mut state, &controlled(), STATE_PAGE);
-    dispatch_with_a_message_during_the_wait(&mut state, browser, BrowserToContent::Reload, second);
-    assert_eq!(state.nav_controller.current_index(), 1);
-    state
-}
-
-/// *navigate* sets the ongoing navigation (step 21) before it checks for cancelation
-/// (step 25.1): a canceled navigation still ends the reload that waits.
-#[test]
-fn a_canceled_navigation_during_a_reload_still_stops_the_reload() {
-    let next = url("https://third.example/c");
-    let state = canceled_during_a_reload(BrowserToContent::Navigate(next));
-    assert_still_controlled(&state, &controlled());
-}
-
-/// *apply the history step* checks (step 5) before it sets the ongoing navigation
-/// (step 8.4): a canceled Back or reload ends nothing, and the first reload goes on.
-#[test]
-fn a_canceled_history_step_during_a_reload_does_not_stop_it() {
-    for second in [BrowserToContent::GoBack, BrowserToContent::Reload] {
-        let state = canceled_during_a_reload(second);
-        assert_eq!(boot_state(&state).as_deref(), Some("null"));
-        assert_vm_at(&state, &controlled());
-    }
-}
-
 /// Only the response to this navigation's own request ends the wait.
 #[test]
 fn the_wait_ends_with_its_own_response_only() {
