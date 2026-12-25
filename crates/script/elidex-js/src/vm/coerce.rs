@@ -371,8 +371,8 @@ pub(crate) fn f64_to_uint64_loose(n: f64) -> f64 {
 /// NaN / ±Infinity / ±0 all map to `0`, matching the behaviour
 /// of the sibling `f64_to_int32` / `f64_to_uint32` helpers.
 ///
-/// **Do not use for WebIDL attributes tagged `[EnforceRange]`**
-/// (e.g. `ResponseInit.status`).  Those must reject out-of-range
+/// **Do not use for WebIDL attributes tagged `[EnforceRange]`**.
+/// They must reject out-of-range
 /// inputs rather than wrap; use `enforce_range_unsigned_short` (engine-only)
 /// instead.
 pub(crate) fn f64_to_uint16(n: f64) -> u16 {

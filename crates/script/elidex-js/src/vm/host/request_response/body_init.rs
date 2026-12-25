@@ -9,7 +9,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::super::value::{JsValue, NativeContext, ObjectKind, StringId, VmError};
+use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 
 /// Coerce a body init value into raw UTF-8 bytes plus, when
 /// applicable, an override Content-Type that supersedes the
@@ -33,44 +33,48 @@ pub(in crate::vm::host) fn extract_body_bytes(
     ctx: &mut NativeContext<'_>,
     val: JsValue,
 ) -> Result<Option<(Vec<u8>, Option<StringId>)>, VmError> {
-    match val {
-        JsValue::Undefined | JsValue::Null => Ok(None),
-        JsValue::String(sid) => {
-            let raw = ctx.vm.strings.get_utf8(sid);
-            Ok(Some((raw.into_bytes(), None)))
+    Ok(BodyInit::convert(ctx, val)?.map(|body| body.extract(ctx)))
+}
+
+/// Web IDL §3.2.25. Convert string inputs during argument conversion.
+/// Keep object references until Fetch extracts the body.
+pub(super) enum BodyInit {
+    Text(StringId),
+    Buffer(ObjectId),
+    View {
+        buffer: ObjectId,
+        offset: usize,
+        length: usize,
+    },
+    Blob(ObjectId),
+    Params(ObjectId),
+    Form(ObjectId),
+}
+
+impl BodyInit {
+    pub(super) fn convert(
+        ctx: &mut NativeContext<'_>,
+        val: JsValue,
+    ) -> Result<Option<Self>, VmError> {
+        if matches!(val, JsValue::Null | JsValue::Undefined) {
+            return Ok(None);
         }
-        JsValue::Object(obj_id) => match ctx.vm.get_object(obj_id).kind {
+        let text = |ctx: &mut NativeContext<'_>| {
+            super::super::super::coerce::to_string(ctx.vm, val).map(Self::Text)
+        };
+        let JsValue::Object(id) = val else {
+            return text(ctx).map(Some);
+        };
+        Ok(Some(match ctx.vm.get_object(id).kind {
             ObjectKind::ArrayBuffer => {
-                // WHATWG Fetch §5.2 BodyInit extract — WebIDL
-                // BufferSource conversion throws TypeError on a
-                // detached ArrayBuffer per ECMA-262 §25.1.3.4.
-                // Required so `new Request(url, { body: detachedAb })`
-                // surfaces TypeError rather than silently posting
-                // zero bytes.
-                if super::super::array_buffer::is_detached_buffer(ctx.vm, obj_id) {
+                // Elidex rejects buffers already detached at conversion.
+                if super::super::array_buffer::is_detached_buffer(ctx.vm, id) {
                     return Err(VmError::type_error(
                         "Failed to extract body: body is a detached ArrayBuffer",
                     ));
                 }
-                Ok(Some((
-                    super::super::array_buffer::array_buffer_bytes(ctx.vm, obj_id),
-                    None,
-                )))
+                Self::Buffer(id)
             }
-            ObjectKind::Blob => {
-                // `BlobData.bytes` is the source of truth as
-                // `Arc<[u8]>` (per-spec immutable).  Snapshot the
-                // bytes into a fresh Vec at the pool boundary so
-                // the new body owns its bytes independently.
-                Ok(Some((
-                    super::super::blob::blob_bytes(ctx.vm, obj_id).to_vec(),
-                    None,
-                )))
-            }
-            // TypedArray / DataView as BufferSource (WHATWG Fetch
-            // §5 — BodyInit union accepts any BufferSource).
-            // Extract the view's byte range from the underlying
-            // ArrayBuffer.
             ObjectKind::TypedArray {
                 buffer_id,
                 byte_offset,
@@ -82,41 +86,52 @@ pub(in crate::vm::host) fn extract_body_bytes(
                 byte_offset,
                 byte_length,
             } => {
-                // Same WebIDL-boundary detach check as the
-                // bare-`ArrayBuffer` arm above, applied to the
-                // view's `[[ViewedArrayBuffer]]`.
                 if super::super::array_buffer::is_detached_buffer(ctx.vm, buffer_id) {
                     return Err(VmError::type_error(
                         "Failed to extract body: body is a view onto a detached ArrayBuffer",
                     ));
                 }
-                Ok(Some((
-                    super::super::array_buffer::array_buffer_view_bytes(
-                        ctx.vm,
-                        buffer_id,
-                        byte_offset as usize,
-                        byte_length as usize,
-                    ),
-                    None,
-                )))
+                Self::View {
+                    buffer: buffer_id,
+                    offset: byte_offset as usize,
+                    length: byte_length as usize,
+                }
             }
-            ObjectKind::URLSearchParams => {
-                // Always serialise via the `serialize_for_body`
-                // helper so the wire bytes match `toString()`'s
-                // observable output.
-                let serialized =
-                    super::super::url_search_params::serialize_for_body(ctx.vm, obj_id);
-                Ok(Some((serialized.into_bytes(), None)))
+            ObjectKind::Blob => Self::Blob(id),
+            ObjectKind::URLSearchParams => Self::Params(id),
+            ObjectKind::FormData => Self::Form(id),
+            // Stream input is tracked by #11-vm-fetch-bodyinit-readable-stream.
+            ObjectKind::ReadableStream => {
+                return Err(VmError::type_error(
+                    "ReadableStream bodies are not yet supported",
+                ))
             }
-            ObjectKind::FormData => {
-                // Snapshot the entry list because the multipart
-                // encoder needs `&VmInner` (read-only) and we
-                // cannot keep a `&mut` borrow open across the
-                // subsequent `intern` of the boundary string.
+            _ => text(ctx)?,
+        }))
+    }
+
+    /// Fetch §5.2, extract a body. Web IDL §3.2.26, get a copy of the
+    /// bytes, step 7 gives an empty sequence if detached since conversion.
+    pub(super) fn extract(self, ctx: &mut NativeContext<'_>) -> (Vec<u8>, Option<StringId>) {
+        let bytes = match self {
+            Self::Text(id) => ctx.vm.strings.get_utf8(id).into_bytes(),
+            Self::Buffer(id) => super::super::array_buffer::array_buffer_bytes(ctx.vm, id),
+            Self::View {
+                buffer,
+                offset,
+                length,
+            } => {
+                super::super::array_buffer::array_buffer_view_bytes(ctx.vm, buffer, offset, length)
+            }
+            Self::Blob(id) => super::super::blob::blob_bytes(ctx.vm, id).to_vec(),
+            Self::Params(id) => {
+                super::super::url_search_params::serialize_for_body(ctx.vm, id).into_bytes()
+            }
+            Self::Form(id) => {
                 let entries = ctx
                     .vm
                     .form_data_states
-                    .get(&obj_id)
+                    .get(&id)
                     .cloned()
                     .unwrap_or_default();
                 let (body, boundary) = super::super::multipart::encode(ctx.vm, &entries);
@@ -124,29 +139,11 @@ pub(in crate::vm::host) fn extract_body_bytes(
                     .vm
                     .strings
                     .get_utf8(ctx.vm.well_known.multipart_form_data_prefix);
-                let ct_string = format!("{prefix}{boundary}");
-                let ct_sid = ctx.vm.strings.intern(&ct_string);
-                Ok(Some((body, Some(ct_sid))))
+                let ct = ctx.vm.strings.intern(&format!("{prefix}{boundary}"));
+                return (body, Some(ct));
             }
-            // Stream input is tracked by #11-vm-fetch-bodyinit-readable-stream.
-            ObjectKind::ReadableStream => Err(VmError::type_error(
-                "ReadableStream bodies are not yet supported",
-            )),
-            _ => {
-                // Generic fallback: stringify.  Covers plain
-                // objects / Arrays / numbers once wrapped.
-                let sid = super::super::super::coerce::to_string(ctx.vm, val)?;
-                let raw = ctx.vm.strings.get_utf8(sid);
-                Ok(Some((raw.into_bytes(), None)))
-            }
-        },
-        _ => {
-            // String coercion covers number / bool / symbol-throws,
-            // matching browsers' `new Request(url, {body: 42})` → "42".
-            let sid = super::super::super::coerce::to_string(ctx.vm, val)?;
-            let raw = ctx.vm.strings.get_utf8(sid);
-            Ok(Some((raw.into_bytes(), None)))
-        }
+        };
+        (bytes, None)
     }
 }
 

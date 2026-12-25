@@ -143,11 +143,7 @@ pub(super) fn native_response_static_json(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let init = parse_response_init(
-        ctx,
-        args.get(1).copied().unwrap_or(JsValue::Undefined),
-        super::super::super::coerce::to_uint16,
-    )?;
+    let init = parse_response_init(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
     // Infra, “serialize a JavaScript value to a JSON string”, step 2:
     // throw TypeError if JSON.stringify returns undefined. Its message is VM-defined.
     let data = args.first().copied().unwrap_or(JsValue::Undefined);
