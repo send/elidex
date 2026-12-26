@@ -4,6 +4,9 @@
 //! caching results until the subtree version changes. This mirrors the
 //! WHATWG DOM specification's live collection semantics.
 
+mod cursor;
+
+use cursor::Cursor;
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::DomString;
 
@@ -118,6 +121,8 @@ pub struct LiveCollection {
     kind: CollectionKind,
     cached_version: Option<(Entity, u64)>,
     cached_snapshot: Vec<Entity>,
+    // Some while cached_snapshot is only a prefix of the current version.
+    cursor: Option<Cursor>,
 }
 
 // ---------------------------------------------------------------------------
@@ -152,10 +157,20 @@ impl LiveCollection {
         }
         let matches =
             |value: Option<&DomString>| value.is_some_and(|s| s.units().eq(key.iter().copied()));
-        self.snapshot(dom).iter().copied().find(|&element| {
+        self.refresh_if_stale(dom);
+        let named = |&element: &Entity| {
             dom.with_attribute(element, "id", matches)
                 || (dom.is_html_namespace(element) && dom.with_attribute(element, "name", matches))
-        })
+        };
+        if let Some(&element) = self.cached_snapshot.iter().find(|e| named(e)) {
+            return Some(element);
+        }
+        while let Some(element) = self.extend_one(dom) {
+            if named(&element) {
+                return Some(element);
+            }
+        }
+        None
     }
 
     /// Create a new live collection rooted at `root`.
@@ -186,6 +201,7 @@ impl LiveCollection {
             filter,
             kind,
             cached_version: None,
+            cursor: None,
             cached_snapshot: Vec::new(),
         }
     }
@@ -210,11 +226,12 @@ impl LiveCollection {
             filter: CollectionFilter::Snapshot,
             kind,
             // Refresh bypass for Snapshot is the
-            // `CollectionFilter::Snapshot` early return in
+            // absent root early return in
             // `refresh_if_stale`; this field is observably unused
             // here. `None` matches the structural "no refresh has
             // run" state.
             cached_version: None,
+            cursor: None,
             cached_snapshot: entities,
         }
     }
@@ -235,7 +252,7 @@ impl LiveCollection {
         if let Some(len) = self.direct_child_count(dom) {
             return len;
         }
-        self.refresh_if_stale(dom);
+        self.ensure(dom, usize::MAX);
         self.cached_snapshot.len()
     }
 
@@ -262,13 +279,13 @@ impl LiveCollection {
                 };
             }
         }
-        self.refresh_if_stale(dom);
+        self.ensure(dom, index);
         self.cached_snapshot.get(index).copied()
     }
 
     /// Return the full snapshot slice.
     pub fn snapshot(&mut self, dom: &EcsDom) -> &[Entity] {
-        self.refresh_if_stale(dom);
+        self.ensure(dom, usize::MAX);
         &self.cached_snapshot
     }
 
@@ -333,12 +350,9 @@ impl LiveCollection {
 
     // -- private -------------------------------------------------------------
 
+    #[inline]
     fn refresh_if_stale(&mut self, dom: &EcsDom) {
-        // Snapshot collections are frozen — `cached_snapshot` was
-        // populated by `new_snapshot` and never re-walks.
-        if matches!(self.filter, CollectionFilter::Snapshot) {
-            return;
-        }
+        // Frozen snapshots have no live root.
         let Some(root) = self.root else {
             return;
         };
@@ -351,198 +365,61 @@ impl LiveCollection {
         };
         let current_version = (scope, dom.inclusive_descendants_version(scope));
         if self.cached_version != Some(current_version) {
-            self.refresh(dom);
+            self.restart(root, dom);
             self.cached_version = Some(current_version);
         }
     }
 
-    /// Refresh the cached snapshot in place, reusing both the
-    /// `Vec`'s capacity and the underlying allocation.
-    ///
-    /// `populate_into` writes directly into `self.cached_snapshot`
-    /// after `clear()`. Walkers may allocate temporary traversal storage.
-    fn refresh(&mut self, dom: &EcsDom) {
-        let LiveCollection {
-            filter,
-            root,
-            cached_snapshot,
-            ..
-        } = self;
-        cached_snapshot.clear();
-        Self::populate_into(filter, *root, dom, cached_snapshot);
-    }
-
-    fn populate_into(
-        filter: &CollectionFilter,
-        root: Option<Entity>,
-        dom: &EcsDom,
-        out: &mut Vec<Entity>,
-    ) {
-        // Snapshot is never refreshed (see `refresh_if_stale`), so
-        // `populate_into` never receives one. Every other variant
-        // needs `root` to walk from.
-        let Some(root) = root else {
-            return;
+    fn restart(&mut self, root: Entity, dom: &EcsDom) {
+        self.cached_snapshot.clear();
+        self.cursor = match &self.filter {
+            CollectionFilter::Labels => {
+                elidex_form_core::labels_for_control(dom, root, &mut self.cached_snapshot);
+                None
+            }
+            CollectionFilter::ByClassNames(names) if names.is_empty() => None,
+            CollectionFilter::DirectChildrenByTagName(tags) if tags.is_empty() => None,
+            filter => Some(Cursor::new(root, filter, dom)),
         };
-        match filter {
-            CollectionFilter::Snapshot => {
-                unreachable!("Snapshot is populated at construction; never re-walks")
-            }
-            CollectionFilter::Labels => elidex_form_core::labels_for_control(dom, root, out),
-            CollectionFilter::ChildNodes => collect_direct_children(dom, root, out, true),
-            CollectionFilter::ElementChildren => collect_direct_children(dom, root, out, false),
-            // ByClassNames with empty vec always returns empty.
-            CollectionFilter::ByClassNames(names) if names.is_empty() => {}
-            CollectionFilter::Options | CollectionFilter::DatalistOptions => {
-                populate_options(root, dom, out);
-            }
-            CollectionFilter::SelectedOptions => populate_selected_options(root, dom, out),
-            CollectionFilter::DirectChildrenByTagName(tags) => {
-                populate_direct_children_with_tags(root, dom, tags, out);
-            }
-            CollectionFilter::TableRows => {
-                crate::element::table_mutation::populate_table_rows(root, dom, out);
-            }
-            f => {
-                let mut stack = dom.child_list_uncapped(root);
-                stack.reverse();
-                while let Some(entity) = stack.pop() {
-                    if matches_filter(entity, f, dom) {
-                        out.push(entity);
-                    }
-                    stack.extend(dom.child_list_uncapped(entity).into_iter().rev());
-                }
-            }
-        }
     }
-}
 
-/// HTML list of options, step 3. Carry optgroup ancestry through intervening elements.
-fn populate_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
-    let select_rules = dom.has_tag(root, "select") && dom.is_html_namespace(root);
-    let mut stack: Vec<_> = dom
-        .child_list_uncapped(root)
-        .into_iter()
-        .rev()
-        .map(|e| (e, false))
-        .collect();
-    while let Some((node, mut in_group)) = stack.pop() {
-        if dom.is_html_namespace(node) {
-            let prune = dom.with_tag_name(node, |tag| match tag {
-                Some("option") => {
-                    out.push(node);
-                    select_rules
-                }
-                Some("select" | "hr" | "datalist" | "selectedcontent") => select_rules,
-                Some("optgroup") if select_rules => std::mem::replace(&mut in_group, true),
-                _ => false,
-            });
-            if prune {
-                continue;
-            }
-        }
-        stack.extend(
-            dom.child_list_uncapped(node)
-                .into_iter()
-                .rev()
-                .map(|e| (e, in_group)),
-        );
-    }
-}
-
-/// Populate `out` for selectedOptions (HTML §4.10.7, The select element).
-/// HTML filters by live selectedness. The attribute scan and fallback here
-/// can incorrectly include an option after `selectedIndex = -1`, when the
-/// collection should be empty (`#11-select-value-split-sot`).
-fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
-    let mut options: Vec<Entity> = Vec::new();
-    populate_options(root, dom, &mut options);
-    let any_explicit = options.iter().any(|opt| {
-        dom.world()
-            .get::<&Attributes>(*opt)
-            .is_ok_and(|a| a.contains("selected"))
-    });
-    if any_explicit {
-        for opt in &options {
-            if dom
-                .world()
-                .get::<&Attributes>(*opt)
-                .is_ok_and(|a| a.contains("selected"))
-            {
-                out.push(*opt);
-            }
-        }
-        return;
-    }
-    // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
-    // selects. Step 6 selects the first enabled option when none is selected
-    // and display size is 1. HTML parses "0" as 0. It becomes 1
-    // here, incorrectly enabling the fallback (#11-form-numeric-attr-html-integer-parsing).
-    let multiple = dom
-        .world()
-        .get::<&Attributes>(root)
-        .is_ok_and(|a| a.contains("multiple"));
-    if multiple {
-        return;
-    }
-    let display_size = dom
-        .world()
-        .get::<&Attributes>(root)
-        .ok()
-        .and_then(|a| {
-            a.get("size")
-                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
-        })
-        .filter(|&n| n > 0)
-        .unwrap_or(1);
-    if display_size > 1 {
-        return;
-    }
-    for opt in &options {
-        if !crate::element::is_option_disabled(dom, *opt) {
-            out.push(*opt);
-            return;
-        }
-    }
-}
-
-/// `DirectChildrenByTagName` walker — direct children of `root`
-/// whose tag matches any of `tags` (ASCII-case-insensitive).  Empty
-/// `tags` yields nothing (matching the empty `ByClassNames` semantic).
-fn populate_direct_children_with_tags(
-    root: Entity,
-    dom: &EcsDom,
-    tags: &[String],
-    out: &mut Vec<Entity>,
-) {
-    if tags.is_empty() {
-        return;
-    }
-    for child in dom.child_list_uncapped(root) {
-        let Ok(tt) = dom.world().get::<&TagType>(child) else {
-            continue;
+    fn extend_one(&mut self, dom: &EcsDom) -> Option<Entity> {
+        let cursor = self.cursor.as_mut()?;
+        let Some(entity) = cursor.next_match(self.root?, &self.filter, dom) else {
+            self.cursor = None;
+            return None;
         };
-        let child_tag = tt.0.as_str();
-        if tags.iter().any(|t| child_tag.eq_ignore_ascii_case(t)) {
-            out.push(child);
+        self.cached_snapshot.push(entity);
+        Some(entity)
+    }
+
+    // usize::MAX requests the entire collection without index + 1 overflow.
+    #[inline]
+    fn ensure(&mut self, dom: &EcsDom, index: usize) {
+        self.refresh_if_stale(dom);
+        if self.cursor.is_some() {
+            self.extend_through(dom, index);
+        }
+    }
+
+    fn extend_through(&mut self, dom: &EcsDom, index: usize) {
+        while self.cached_snapshot.len() <= index {
+            if self.extend_one(dom).is_none() {
+                break;
+            }
         }
     }
 }
 
-/// Collect direct children of `parent`. If `include_text` is true, text nodes
-/// are included; otherwise only element nodes are returned.
-/// Shadow root entities are excluded (`EcsDom::children_iter` already excludes them).
-fn collect_direct_children(
-    dom: &EcsDom,
-    parent: Entity,
-    out: &mut Vec<Entity>,
-    include_text: bool,
-) {
-    for child in dom.child_list_uncapped(parent) {
-        if include_text || dom.is_element(child) {
-            out.push(child);
-        }
-    }
+/// HTML §4.9.1. Row mutation and table.rows share the same ordering.
+pub(crate) fn collect_table_rows(table: Entity, dom: &EcsDom) -> Vec<Entity> {
+    let mut list = LiveCollection::new(
+        table,
+        CollectionFilter::TableRows,
+        CollectionKind::HtmlCollection,
+    );
+    list.ensure(dom, usize::MAX);
+    list.cached_snapshot
 }
 
 // ---------------------------------------------------------------------------
@@ -612,16 +489,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                 Err(_) => false,
             }
         }
-        // SelectedOptions / ChildNodes / ElementChildren / Snapshot
-        // are dispatched in `populate_into` directly — SelectedOptions
-        // because its engine fallback (#11-select-value-split-sot) needs to
-        // see the whole option list, the rest because they walk the
-        // direct-child / cached-snapshot fast path.  The `false`
-        // return makes the per-entity matcher path a no-op for these,
-        // matching the populate-time short-circuit.
-        // T2c `DirectChildrenByTagName` / `TableRows` are also
-        // direct-walk filters that bypass the descendant-traversal
-        // matcher path.
+        // These use the cursor's specialized traversal or a precomputed list.
         CollectionFilter::Labels
         | CollectionFilter::ChildNodes
         | CollectionFilter::ElementChildren
@@ -665,5 +533,7 @@ fn matches_tag_ascii_ci(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cursor;
 #[cfg(test)]
 mod tests_wide;
