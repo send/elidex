@@ -41,25 +41,21 @@ fn fetch(sender: &RequestSender) -> FetchId {
 }
 
 #[test]
-fn connection_order_decides_admission_at_capacity() {
+fn full_capacity_keeps_all_requests_for_client_turns() {
     let mut state = NetworkProcessState::new(2);
-    // Occupy the workers without starting I/O, leaving two admission slots.
+    // Occupy the workers without starting I/O, so all requests wait.
     state.active_workers = 2;
     let (a, replies_a) = register(&mut state, 1);
     let (b, replies_b) = register(&mut state, 2);
     let first = fetch(&a);
-    let second = fetch(&b);
     let last = fetch(&a);
+    let second = fetch(&b);
     state.drain_requests(&Arc::new(NetClient::default()));
-    let order: Vec<_> = state
-        .waiting
-        .iter()
-        .map(|entry| (entry.0, entry.1))
+    let order: Vec<_> = std::iter::from_fn(|| state.waiting.pop())
+        .map(|p| (p.client, p.id))
         .collect();
-    assert_eq!(order, [(1, first), (2, second)]);
-    assert!(
-        matches!(replies_a.try_recv(), Ok(NetworkToRenderer::FetchResponse(id, Err(_))) if id == last)
-    );
+    assert_eq!(order, [(1, first), (2, second), (1, last)]);
+    assert!(replies_a.is_empty());
     assert!(replies_b.is_empty());
 }
 
@@ -77,7 +73,7 @@ fn connection_close_retires_only_its_own_receiver() {
         Ok(NetworkToRenderer::RendererUnregistered)
     ));
     assert!(!state.clients.contains_key(&1));
-    assert_eq!(state.waiting[0].1, id);
+    assert_eq!(state.waiting.ids(2).next(), Some(id));
 }
 
 #[test]
@@ -97,7 +93,7 @@ fn connection_turn_budget_is_shared_and_includes_retired_requests() {
     state.drain_requests(&client);
     assert!(state.waiting.is_empty());
     state.drain_requests(&client);
-    assert_eq!(state.waiting[0].1, id);
+    assert_eq!(state.waiting.ids(2).next(), Some(id));
 }
 
 #[test]
@@ -128,7 +124,7 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
     }
     let third = fetch(&other);
     state.drain_requests(&client);
-    let order: Vec<_> = state.waiting.iter().map(|entry| entry.1).collect();
+    let order: Vec<_> = state.waiting.ids(3).collect();
     assert_eq!(order, [first, second, third]);
     assert!(state.requests.next().is_none());
 }
@@ -172,4 +168,84 @@ fn unregister_publishes_marker_before_retiring_inbox() {
     broker.join().unwrap();
     assert!(during.is_ok());
     assert!(sender.send(request()).is_err());
+}
+
+#[test]
+fn waiting_limits_are_per_client_and_release_on_removal() {
+    let mut state = NetworkProcessState::new(1);
+    state.active_workers = 1;
+    let (_a, ordinary) = register(&mut state, 1);
+    let (_b, rx) = register(&mut state, 2);
+    let client = Arc::new(NetClient::default());
+    let pending = |cid, body| Pending {
+        client: cid,
+        id: FetchId::next(),
+        request: Request {
+            body,
+            ..Default::default()
+        },
+        deadline: None,
+    };
+    for _ in 0..1024 {
+        state.enqueue(pending(1, bytes::Bytes::new()), &client);
+    }
+    let mut late = pending(1, bytes::Bytes::new());
+    late.deadline = Some(Instant::now());
+    state.enqueue(late, &client);
+    assert!(ordinary.is_empty());
+    let excess = pending(1, bytes::Bytes::new());
+    let count_id = excess.id;
+    state.enqueue(excess, &client);
+    let big = pending(2, bytes::Bytes::from(vec![0; 64 * 1024 * 1024 + 1]));
+    let big_id = big.id;
+    state.enqueue(big, &client);
+    let excess = pending(2, bytes::Bytes::new());
+    let body_id = excess.id;
+    state.enqueue(excess, &client);
+    assert!(
+        matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e=="too many concurrent fetches")
+    );
+    assert!(
+        matches!(rx.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==body_id && e=="too many concurrent fetches")
+    );
+    state.waiting.remove(2, big_id).unwrap();
+    state.waiting.pop().unwrap();
+    for cid in [1, 2] {
+        state.enqueue(pending(cid, bytes::Bytes::new()), &client);
+    }
+    assert_eq!(state.waiting.len(), 1025);
+    assert!(ordinary.is_empty() && rx.is_empty());
+}
+
+#[test]
+fn blocking_deadline_and_cancel_follow_broker_order() {
+    let id = FetchId::next();
+    for cancel_first in [false, true] {
+        let mut state = NetworkProcessState::new(1);
+        let (_sender, replies) = register(&mut state, 1);
+        state.active_workers = 1;
+        state.waiting.push(Pending {
+            client: 1,
+            id,
+            request: Request {
+                method: "POST".into(),
+                ..Default::default()
+            },
+            deadline: Some(Instant::now()),
+        });
+        if cancel_first {
+            state.handle_cancel_fetch(1, id);
+        }
+        state.active_workers = 0;
+        state.start_waiting_fetches(&Arc::new(NetClient::default()));
+        state.handle_cancel_fetch(1, id);
+        assert_eq!(state.active_workers, 0);
+        assert!(state.waiting.is_empty());
+        if cancel_first {
+            assert!(
+                matches!(replies.try_recv(), Ok(NetworkToRenderer::FetchResponse(actual, Err(e))) if actual == id && e == "aborted")
+            );
+        }
+        assert!(replies.is_empty());
+    }
 }

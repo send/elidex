@@ -1,14 +1,5 @@
-//! Per-fetch cancellation token map (`CancelMap`) + the panic-safe
-//! RAII guards that keep the inflight counter and the cancel-token
-//! map bounded.
-//!
-//! Worker threads spawned by `dispatch::NetworkProcessState::handle_fetch`
-//! own a [`FetchInflightGuard`] (notifies the broker on
-//! drop) and a [`CancelMapEntryGuard`] (removes the
-//! `(client_id, FetchId)` entry on drop, including unwind paths).
-//! Without those guards a worker panic anywhere in the hot path
-//! would leak its slot or its cancel-token entry, eventually
-//! starving the broker (Copilot R2 / R5 findings).
+//! Each worker owns its slot until drop. Removing its cancellation
+//! token decides whether it also owns the one terminal response.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,44 +23,42 @@ use super::FetchId;
 /// R1).
 pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), crate::CancelHandle>>>;
 
-/// Wakes the broker to start a waiting request on worker exit.
-/// Ensures the counter is decremented even if the fetch thread panics.
-pub(super) struct FetchInflightGuard(pub(super) crossbeam_channel::Sender<()>);
+pub(super) type Reply = crossbeam_channel::Sender<super::NetworkToRenderer>;
 
-impl Drop for FetchInflightGuard {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
-}
-
-/// RAII guard that removes the worker's `(cid, fetch_id)` entry
-/// from [`CancelMap`] on drop — including unwind paths.  Without
-/// this, a panic anywhere in the worker (tokio runtime build,
-/// `block_on`, future internals, downstream `.expect`s) would
-/// leave the entry in the map; over time those orphan entries
-/// would grow the map beyond the documented `MAX_CONCURRENT_FETCHES`
-/// bound (Copilot R2).  Uses `unwrap_or_else(into_inner)` so a
-/// poisoned mutex during panic teardown still releases the
-/// entry rather than double-panicking.
-pub(super) struct CancelMapEntryGuard<'a> {
-    pub(super) token: &'a crate::CancelHandle,
+/// Construct before spawning so even a failed spawn releases the slot.
+pub(super) struct CancelMapEntryGuard {
+    pub(super) token: crate::CancelHandle,
     pub(super) map: CancelMap,
     pub(super) key: (u64, FetchId),
+    pub(super) done: crossbeam_channel::Sender<()>,
+    pub(super) reply: Reply,
+    pub(super) result: Option<Result<crate::Response, String>>,
 }
 
-impl Drop for CancelMapEntryGuard<'_> {
+impl Drop for CancelMapEntryGuard {
     fn drop(&mut self) {
         let mut entries = self
             .map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Only the worker that owns the registered signal may remove it.
+        // Enqueue before releasing the lock so teardown cannot put the
+        // retirement marker ahead of a committed result. Both queues are unbounded.
         if entries
             .get(&self.key)
-            .is_some_and(|current| current.same_signal(self.token))
+            .is_some_and(|current| current.same_signal(&self.token))
         {
             entries.remove(&self.key);
+            let id = self.key.1;
+            let result = self
+                .result
+                .take()
+                .unwrap_or_else(|| Err("fetch worker stopped".into()));
+            let _ = self
+                .reply
+                .send(super::NetworkToRenderer::FetchResponse(id, result));
         }
+        drop(entries);
+        let _ = self.done.send(());
     }
 }
 
@@ -101,7 +90,10 @@ mod tests {
         let map_for_worker = Arc::clone(&map);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
-                token: &token,
+                done: crossbeam_channel::unbounded().0,
+                reply: crossbeam_channel::unbounded().0,
+                result: None,
+                token,
                 map: map_for_worker,
                 key,
             };
@@ -125,7 +117,10 @@ mod tests {
         map.lock().unwrap().insert(key, token.clone());
         {
             let _entry = CancelMapEntryGuard {
-                token: &token,
+                done: crossbeam_channel::unbounded().0,
+                reply: crossbeam_channel::unbounded().0,
+                result: None,
+                token,
                 map: Arc::clone(&map),
                 key,
             };
@@ -142,7 +137,10 @@ mod tests {
         let replacement = crate::CancelHandle::new();
         map.lock().unwrap().insert(key, old.clone());
         let guard = CancelMapEntryGuard {
-            token: &old,
+            done: crossbeam_channel::unbounded().0,
+            reply: crossbeam_channel::unbounded().0,
+            result: None,
+            token: old,
             key,
             map: Arc::clone(&map),
         };
