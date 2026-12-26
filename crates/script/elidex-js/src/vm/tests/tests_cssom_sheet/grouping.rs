@@ -370,14 +370,14 @@ fn grouping_operation_lengths() {
 fn group_declarations_preserve_literal_names_and_eof_on_reinsertion() {
     let out = run_with_css(
         r#"@media all{a{--a\+b:1!important;--x\;color:red;--end:"open"#,
-        r#"const s = document.styleSheets[0], group = s.cssRules[0];
+        "const s = document.styleSheets[0], group = s.cssRules[0];
            const text = group.cssText, before = group.cssRules[0].style.cssText;
            s.insertRule(text, 1);
            const copy = s.cssRules[1].cssRules[0].style;
            [before, copy.cssText === before, copy.length,
             copy.getPropertyValue('--a+b'), copy.getPropertyPriority('--a+b'),
             copy.getPropertyValue('--x;color'), copy.getPropertyValue('color'),
-            copy.getPropertyValue('--end')].join('|');"#,
+            copy.getPropertyValue('--end')].join('|');",
     );
     assert_eq!(
         out,
