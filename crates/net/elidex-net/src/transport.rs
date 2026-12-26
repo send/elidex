@@ -145,7 +145,7 @@ impl HttpTransport {
         let url = request.url.clone();
         let send_future = async {
             let conn = self.pool.checkout(&request.url).await?;
-            let guard = self.send_guard(conn, &request.url);
+            let mut guard = self.send_guard(conn, &request.url);
 
             // Build hyper request
             let authority = build_authority(&request.url)?;
@@ -196,6 +196,7 @@ impl HttpTransport {
 
             // Read body with size limit
             let body = self.read_body(hyper_resp.into_body()).await?;
+            guard.finish().await;
 
             Ok(Response {
                 status,
@@ -359,7 +360,7 @@ impl std::fmt::Debug for SendGuard {
 }
 
 impl SendGuard {
-    /// Send the request and return the H1 sender to the pool if still usable.
+    /// Retain the sender until the caller finishes reading the body.
     ///
     /// Holds the connection in `self.conn` *across* the
     /// `send_request().await` so that if the future is dropped
@@ -369,33 +370,39 @@ impl SendGuard {
     /// leaks the per-origin `active_h1` counter and eventually
     /// exhausts `max_connections_per_origin` (Copilot R1).
     async fn send(
-        mut self,
+        &mut self,
         req: HyperRequest<Full<Bytes>>,
     ) -> Result<(hyper::Response<hyper::body::Incoming>, HttpVersion), NetError> {
-        let resp = match self.conn.as_mut() {
-            Some(PooledConnection::H1(sender)) => sender.send_request(req).await.map_err(|e| {
-                NetError::with_source(NetErrorKind::Other, "HTTP/1.1 request failed", e)
-            })?,
-            Some(PooledConnection::H2(sender)) => sender.send_request(req).await.map_err(|e| {
-                NetError::with_source(NetErrorKind::Other, "HTTP/2 request failed", e)
-            })?,
-            None => {
-                return Err(NetError::new(
-                    NetErrorKind::Other,
-                    "connection already consumed",
-                ));
-            }
+        match self.conn.as_mut() {
+            Some(PooledConnection::H1(sender)) => sender
+                .send_request(req)
+                .await
+                .map(|resp| (resp, HttpVersion::H1))
+                .map_err(|e| {
+                    NetError::with_source(NetErrorKind::Other, "HTTP/1.1 request failed", e)
+                }),
+            Some(PooledConnection::H2(sender)) => sender
+                .send_request(req)
+                .await
+                .map(|resp| (resp, HttpVersion::H2))
+                .map_err(|e| {
+                    NetError::with_source(NetErrorKind::Other, "HTTP/2 request failed", e)
+                }),
+            None => unreachable!("send requires a fresh guard"),
+        }
+    }
+
+    /// The driver can finish processing the body on another thread.
+    /// Keep the guard armed until it signals readiness or disconnection.
+    async fn finish(&mut self) {
+        let Some(PooledConnection::H1(sender)) = self.conn.as_mut() else {
+            return;
         };
-        // Success: take ownership for checkin (H1) or to drop (H2).
-        // Drop won't fire `release_h1` because `self.conn` is now
-        // `None` — that's the signal the request completed cleanly.
-        match self.conn.take() {
-            Some(PooledConnection::H1(sender)) => {
-                self.pool.checkin(&self.url, sender);
-                Ok((resp, HttpVersion::H1))
-            }
-            Some(PooledConnection::H2(_)) => Ok((resp, HttpVersion::H2)),
-            None => unreachable!("conn was Some before send_request"),
+        if sender.ready().await.is_err() {
+            return;
+        }
+        if let Some(PooledConnection::H1(sender)) = self.conn.take() {
+            self.pool.checkin(&self.url, sender);
         }
     }
 }

@@ -166,7 +166,8 @@ impl OriginPool {
 
 /// Connection pool managing HTTP/1.1 and HTTP/2 connections per origin.
 pub struct ConnectionPool {
-    connector: Connector,
+    connector: Arc<Connector>,
+    runtime: tokio::sync::OnceCell<tokio::runtime::Runtime>,
     max_per_origin: usize,
     pools: Mutex<HashMap<OriginKey, OriginPool>>,
     global_semaphore: tokio::sync::Semaphore,
@@ -197,7 +198,8 @@ impl ConnectionPool {
             global_semaphore.close();
         }
         Self {
-            connector,
+            connector: Arc::new(connector),
+            runtime: tokio::sync::OnceCell::new(),
             #[cfg(test)]
             loopback_h2: false,
             max_per_origin,
@@ -319,17 +321,56 @@ impl ConnectionPool {
         key: &OriginKey,
         mut slot: SpeculativeSlotGuard<'_>,
     ) -> Result<PooledConnection, NetError> {
-        let stream = self
-            .connector
-            .connect(&key.host, key.port, key.use_tls())
+        // The socket belongs to the reactor used at connect time. Run
+        // establishment and the driver together, across caller runtimes.
+        let runtime = self
+            .runtime
+            .get_or_try_init(|| async {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .thread_name("elidex-http")
+                    .enable_all()
+                    .build()
+                    .map_err(|e| {
+                        NetError::with_source(NetErrorKind::Other, "HTTP runtime failed", e)
+                    })
+            })
             .await?;
-
-        let is_h2 = stream.is_h2();
-        // Test the HTTP/2 handshake against a local peer without a TLS fixture.
+        let connector = Arc::clone(&self.connector);
+        let origin = key.clone();
         #[cfg(test)]
-        let is_h2 = is_h2 || self.loopback_h2;
-        let io = TokioIo::new(StreamWrapper(stream));
+        let loopback_h2 = self.loopback_h2;
+        let task = runtime.spawn(async move {
+            let stream = connector
+                .connect(&origin.host, origin.port, origin.use_tls())
+                .await?;
+            let is_h2 = stream.is_h2();
+            #[cfg(test)]
+            let is_h2 = is_h2 || loopback_h2;
+            Self::handshake(TokioIo::new(StreamWrapper(stream)), is_h2).await
+        });
+        let _abort = AbortConnect(task.abort_handle());
+        let connection = task.await.map_err(|e| {
+            NetError::with_source(NetErrorKind::Other, "HTTP connection task failed", e)
+        })??;
+        if let PooledConnection::H2(sender) = &connection {
+            let mut pools = self
+                .pools
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let pool = pools.get_mut(key).expect("reserved origin");
+            pool.h2_sender = Some(sender.clone());
+            pool.release_slot();
+        }
+        // H1 passes its reservation to the caller. H2 released it above.
+        slot.disarm();
+        Ok(connection)
+    }
 
+    async fn handshake(
+        io: TokioIo<StreamWrapper>,
+        is_h2: bool,
+    ) -> Result<PooledConnection, NetError> {
         if is_h2 {
             // HTTP/2: create multiplexed connection
             let (sender, conn) = http2::handshake(TokioExecutor, io).await.map_err(|e| {
@@ -342,22 +383,6 @@ impl ConnectionPool {
                     tracing::debug!("H2 connection driver error: {e}");
                 }
             });
-
-            // H2 doesn't use the H1 slot — release the
-            // speculative reservation and store H2 sender.  We
-            // disarm the guard *after* the manual decrement: the
-            // guard only releases when armed, and disarming
-            // post-decrement is the cheapest way to encode "the
-            // slot has been handed off / released exactly once".
-            let mut pools = self
-                .pools
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let pool = pools.entry(key.clone()).or_insert_with(OriginPool::new);
-            pool.release_slot();
-            pool.h2_sender = Some(sender.clone());
-            drop(pools);
-            slot.disarm();
 
             Ok(PooledConnection::H2(sender))
         } else {
@@ -373,12 +398,26 @@ impl ConnectionPool {
                 }
             });
 
-            // Success: hand the slot off to the caller's
-            // `PooledConnection` lifecycle (release_h1 /
-            // checkin) by disarming the guard.
-            slot.disarm();
             Ok(PooledConnection::H1(sender))
         }
+    }
+}
+
+impl Drop for ConnectionPool {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            // A transport may be released inside another async runtime.
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// Dropping a JoinHandle alone detaches an in-progress connect or handshake.
+struct AbortConnect(tokio::task::AbortHandle);
+
+impl Drop for AbortConnect {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
