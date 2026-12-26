@@ -1,7 +1,9 @@
 //! Connection checkout under contention (Fetch §2.6).
 use super::*;
 use crate::connector::ConnectorConfig;
+use bytes::Bytes;
 use futures_util::FutureExt;
+use http_body_util::Full;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -224,4 +226,24 @@ async fn interrupt_handshake(expire: bool) {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn credential_modes_share_the_same_capacity() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let pool = pool(1, 1);
+    for credentials in [true, false, true] {
+        let (conn, reused) = pool.acquire(&url, credentials, false).await.unwrap();
+        assert!(!reused);
+        let PooledConnection::H1(mut h1) = conn else {
+            panic!("expected HTTP/1")
+        };
+        h1.sender.ready().await.unwrap();
+        pool.checkin(&url, h1, credentials);
+        let pools = pool.pools.lock().unwrap();
+        let state = &pools[&OriginKey::from_url(&url).unwrap()];
+        assert_eq!(state.idle_h1.len(), 1);
+        assert_eq!(state.idle_h1[0].credentials, credentials);
+    }
 }

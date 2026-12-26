@@ -97,12 +97,12 @@ impl Progress {
     }
 
     pub fn written(&self, mut bytes: &[u8]) {
+        const END: &[u8] = b"\r\n\r\n";
         let mut state = self
             .write
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.flushed = false;
-        const END: &[u8] = b"\r\n\r\n";
         while state.delimiter < END.len() {
             let Some((&byte, rest)) = bytes.split_first() else {
                 return;

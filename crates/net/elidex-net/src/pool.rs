@@ -9,8 +9,6 @@ pub(crate) use connection::{Driver, Progress, H1, H2};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
-use http_body_util::Full;
 use hyper::client::conn::{http1, http2};
 
 use hyper_util::rt::TokioIo;

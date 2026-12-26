@@ -1,5 +1,6 @@
 //! Reuse after disconnect, a stalled response, or a change of credentials.
 use super::*;
+use futures_util::FutureExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -295,7 +296,6 @@ async fn retired_h2_closes_even_with_a_responsive_peer() {
         .unwrap();
     while frame(&mut old).await.unwrap().0 != 4 {}
     let mut pending = Box::pin(transport.send(&request, None));
-    use futures_util::FutureExt;
     assert!(pending.as_mut().now_or_never().is_none());
     tokio::time::pause();
     tokio::time::advance(transport.config.request_timeout).await;
@@ -333,7 +333,7 @@ async fn unfinished_post_retires_before_next_get() {
         let (mut fresh, _) = peer.accept().await.unwrap();
         assert!(head(&mut fresh).await.starts_with(b"GET "));
         fresh.write_all(OK).await.unwrap();
-        let mut buf = [0; 8192];
+        let mut buf = vec![0; 8192];
         let mut drained = 0;
         while let Ok(n) = old.read(&mut buf).await {
             if n == 0 {

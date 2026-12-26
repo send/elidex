@@ -56,27 +56,7 @@ pub async fn follow_redirects(
     let mut tainted = false;
 
     let mut response = loop {
-        // Fetch §4.6 steps 8.3–4, 8.21 and 14. Use the same decision
-        // for this hop's cookies, pooled connection and response.
-        let include = cookies.is_some()
-            && crate::include_credentials(
-                request.credentials,
-                request.origin.as_ref(),
-                &request.url,
-                tainted,
-            );
-        let jar = cookies.filter(|_| include);
-        let original_len = request.headers.len();
-        if let Some(header) = jar.and_then(|jar| jar.cookie_header_for_url(&request.url)) {
-            request.headers.push(("cookie".into(), header));
-        }
-        let response = transport
-            .send_with_credentials(&request, cancel, include)
-            .await?;
-        request.headers.truncate(original_len);
-        if let Some(jar) = jar {
-            jar.store_from_response(&response.url, &response.headers);
-        }
+        let response = send_hop(transport, &mut request, tainted, cookies, cancel).await?;
 
         if !is_redirect(response.status) {
             break response;
@@ -169,6 +149,38 @@ pub async fn follow_redirects(
     };
     response.url_list = url_list;
     response.is_redirect_tainted = tainted;
+    Ok(response)
+}
+
+async fn send_hop(
+    transport: &HttpTransport,
+    request: &mut Request,
+    tainted: bool,
+    cookies: Option<&crate::CookieJar>,
+    cancel: Option<&crate::CancelHandle>,
+) -> Result<Response, NetError> {
+    // Fetch §4.6 steps 8.3–4, 8.21 and 14. Use the same decision
+    // for this hop's cookies, pooled connection and response.
+    let include = cookies.is_some()
+        && crate::include_credentials(
+            request.credentials,
+            request.origin.as_ref(),
+            &request.url,
+            tainted,
+        );
+    let jar = cookies.filter(|_| include);
+    let original_len = request.headers.len();
+    if let Some(header) = jar.and_then(|jar| jar.cookie_header_for_url(&request.url)) {
+        request.headers.push(("cookie".into(), header));
+    }
+    let response = transport
+        .send_with_credentials(request, cancel, include)
+        .await?;
+    request.headers.truncate(original_len);
+    if let Some(jar) = jar {
+        jar.store_from_response(&response.url, &response.headers);
+    }
+
     Ok(response)
 }
 
