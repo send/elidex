@@ -166,6 +166,7 @@ impl TreeBuilder<'_> {
         // current node route into the shadow (via the appropriate-place
         // template-contents redirect).
         if let Ok(shadow_root) = self.dom.attach_shadow_with_init(host, init) {
+            self.dom.mark_shadow_declarative(shadow_root);
             self.state
                 .template_content_targets
                 .insert(template, ContentTarget::ShadowRoot(shadow_root));

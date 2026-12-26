@@ -191,6 +191,12 @@ fn both_backends_attach_declarative_shadow_roots_in_documents() {
         let dom = &parsed.dom;
         let div = crate::test_helpers::find_tag(dom, parsed.document, "div").expect("div");
         let root = dom.get_shadow_root(div).expect("attached");
+        assert!(
+            dom.world()
+                .get::<&elidex_ecs::ShadowRoot>(root)
+                .unwrap()
+                .declarative
+        );
         assert_eq!(dom.children(root), parsed.scripts[..1]);
         // A host takes one; the second stays a template.
         let [template] = dom.children(div)[..] else {
@@ -221,5 +227,20 @@ fn fallback_after_a_recorded_script_lists_each_script_once() {
     assert_eq!(dom.query_by_tag("script").len(), 2);
     for node in nodes {
         assert_eq!(state(&dom, node), ScriptState::parsed_in_fragment());
+    }
+}
+
+#[test]
+fn both_backends_keep_declarative_shadow_template_under_svg_host() {
+    use crate::test_helpers::find_tag;
+    for parsed in
+        both("<svg><my-el><template shadowrootmode=open><circle/></template></my-el></svg>")
+    {
+        let dom = &parsed.dom;
+        let host = find_tag(dom, parsed.document, "my-el").expect("host");
+        assert_eq!(dom.namespace_of(host), elidex_ecs::Namespace::Svg);
+        assert!(dom.get_shadow_root(host).is_none());
+        let template = find_tag(dom, host, "template").expect("template");
+        assert_eq!(dom.children(host), [template]);
     }
 }

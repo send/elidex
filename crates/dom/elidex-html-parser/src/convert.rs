@@ -210,6 +210,7 @@ fn try_attach_declarative_shadow(
     let Ok(shadow_root) = dom.attach_shadow_with_init(parent, init) else {
         return false;
     };
+    dom.mark_shadow_declarative(shadow_root);
     // The template's content lives in `template_contents` (a
     // DocumentFragment-like handle), not its direct `children`, per
     // html5ever's RcDom representation.
