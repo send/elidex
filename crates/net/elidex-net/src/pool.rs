@@ -278,21 +278,26 @@ impl ConnectionPool {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let pool = pools.entry(key.clone()).or_insert_with(OriginPool::new);
 
-            // Both credential modes share one origin limit. Make room
-            // by retiring the oldest idle sender before reserving a slot.
-            if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin
-                && !pool.idle_h1.is_empty()
-            {
-                pool.idle_h1.remove(0);
-            }
-            if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin {
-                return Err(NetError::new(
-                    NetErrorKind::Other,
-                    format!(
-                        "connection limit reached for {}://{}:{}",
-                        key.scheme, key.host, key.port
-                    ),
-                ));
+            // A live HTTP/2 sender identifies a multiplexed origin even
+            // when this credential mode needs its own handshake.
+            pool.evict_stale();
+            if pool.h2_sender.iter().all(Option::is_none) {
+                // Both credential modes share one origin limit. Make room
+                // by retiring the oldest idle sender before reserving a slot.
+                if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin
+                    && !pool.idle_h1.is_empty()
+                {
+                    pool.idle_h1.remove(0);
+                }
+                if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin {
+                    return Err(NetError::new(
+                        NetErrorKind::Other,
+                        format!(
+                            "connection limit reached for {}://{}:{}",
+                            key.scheme, key.host, key.port
+                        ),
+                    ));
+                }
             }
             // Reserve slot speculatively — guarded by
             // SpeculativeSlotGuard so error / cancel / panic
