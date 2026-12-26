@@ -33,7 +33,7 @@ pub struct Stylesheet {
     /// selects the built-in-only parser when reparsing a substituted value.
     pub grammar_registry: Option<std::sync::Arc<CssPropertyRegistry>>,
     /// CSS Values 4 §4.5.4: final location of a linked sheet, if attached.
-    pub location: Option<std::sync::Arc<url::Url>>,
+    pub location: Option<std::sync::Arc<crate::SheetLocation>>,
     /// The cascade origin of this stylesheet.
     pub origin: Origin,
     /// Rules in source order.

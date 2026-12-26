@@ -120,8 +120,8 @@ pub fn collect_with_registry(
         let mut parsed = with_owner_source(owner, dom, &parse_fn);
         // The injected parser may share one parse between unrelated owners.
         let location = href.as_deref().and_then(|s| url::Url::parse(s).ok());
-        if parsed.location.as_deref() != location.as_ref() {
-            Arc::make_mut(&mut parsed).location = location.map(Arc::new);
+        if parsed.location() != location.as_ref() {
+            Arc::make_mut(&mut parsed).bind_location(location);
         }
         sheets.push(Arc::clone(&parsed));
         // Raw non-instrumented stamp write (see [`CollectedStylesheet`]):
@@ -336,7 +336,7 @@ mod tests {
             let changed = collect(&mut dom);
             assert_eq!(count.get(), 3);
             assert!(Arc::ptr_eq(&first[1], &changed[1]));
-            assert_eq!(changed[0].location, changed[1].location);
+            assert_eq!(changed[0].location(), changed[1].location());
         }
         assert!(dom.remove_child(html, a));
         let remaining = collect(&mut dom);

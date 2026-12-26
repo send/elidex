@@ -7,19 +7,19 @@
 
 use elidex_css::media::MediaEnvironment;
 use elidex_css::{Declaration, Origin, PseudoElement, Specificity, Stylesheet};
+use elidex_css::{ImageBlock, ImageResult, SheetLocation};
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::CssValue;
 
 /// A single declaration entry in the cascade, annotated with priority metadata.
 #[derive(Clone, Copy)]
 pub(crate) struct CascadeEntry<'a> {
-    pub(crate) property: &'a str,
-    pub(crate) value: &'a CssValue,
+    pub(crate) declaration: &'a Declaration,
+    pub(crate) image: Option<&'a ImageResult>,
     pub(crate) registry: Option<&'a elidex_plugin::CssPropertyRegistry>,
     pub(crate) location: Option<&'a url::Url>,
     block: usize,
     position: usize,
-    important: bool,
     priority: CascadePriority,
 }
 
@@ -104,7 +104,7 @@ fn push_block<'a>(
     entries: &mut Vec<CascadeEntry<'a>>,
     declarations: &'a [Declaration],
     registry: Option<&'a elidex_plugin::CssPropertyRegistry>,
-    location: Option<&'a url::Url>,
+    location: Option<(&'a SheetLocation, ImageBlock)>,
     source: &CascadeSource,
 ) {
     let block = entries.len();
@@ -113,10 +113,9 @@ fn push_block<'a>(
             block,
             position,
             registry,
-            location,
-            important: decl.important,
-            property: &decl.property,
-            value: &decl.value,
+            location: location.map(|(sheet, _)| sheet.url()),
+            image: location.and_then(|(sheet, block)| sheet.image(block, position)),
+            declaration: decl,
             priority: CascadePriority {
                 importance_layer: importance_layer(source.origin, decl.important),
                 context: source.context,
@@ -174,21 +173,25 @@ pub(crate) fn push_page_block<'a>(
     declarations: &'a [Declaration],
     sheet: &'a Stylesheet,
     sheet_index: u32,
-    rule_order: u32,
+    rule_order: usize,
+    margin: Option<usize>,
     specificity: Specificity,
 ) {
     push_block(
         entries,
         declarations,
         sheet.grammar_registry.as_deref(),
-        sheet.location.as_deref(),
+        sheet
+            .location
+            .as_deref()
+            .map(|link| (link, ImageBlock::Page(rule_order, margin))),
         &CascadeSource {
             origin: sheet.origin,
             context: 0,
             is_inline: false,
             specificity,
             stylesheet_index: sheet_index,
-            source_order: rule_order,
+            source_order: u32::try_from(rule_order).unwrap_or(u32::MAX),
         },
     );
 }
@@ -197,9 +200,9 @@ impl CascadeEntry<'_> {
     pub(crate) fn wins(self, other: Self) -> bool {
         if self.block == other.block {
             elidex_plugin::declaration_wins(
-                self.important,
+                self.declaration.important,
                 self.position,
-                other.important,
+                other.declaration.important,
                 other.position,
             )
         } else {
@@ -380,7 +383,10 @@ fn collect_matching_rules<'a>(
                 entries,
                 &rule.declarations,
                 stylesheet.grammar_registry.as_deref(),
-                stylesheet.location.as_deref(),
+                stylesheet
+                    .location
+                    .as_deref()
+                    .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
                 &source,
             );
         }
@@ -497,7 +503,10 @@ fn collect_shadow_rules<'a>(
             entries,
             &rule.declarations,
             shadow_sheet.grammar_registry.as_deref(),
-            shadow_sheet.location.as_deref(),
+            shadow_sheet
+                .location
+                .as_deref()
+                .map(|link| (link, ImageBlock::Rule(rule.rule_id))),
             &source,
         );
     }

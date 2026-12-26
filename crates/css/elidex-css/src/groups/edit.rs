@@ -144,6 +144,7 @@ impl Stylesheet {
         };
         *next_rule_id = next;
         self.insert_part(parent, pos, child, part);
+        self.refresh_location();
         Ok(())
     }
 
@@ -199,6 +200,8 @@ impl Stylesheet {
         };
         self.reindex();
         part.reindex();
+        self.refresh_location();
+        part.refresh_location();
         part
     }
 

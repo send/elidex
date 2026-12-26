@@ -37,7 +37,7 @@ when updating the derived sheet cache.
 | External sheet location | LinkStylesheet.href, attached to the link | `elidex-navigation/src/loader.rs::publish_document` already records the final sheet URL. Read it from the same owner as the text, never from the author's href attribute |
 | Cached cascade input | CollectedStylesheet on the owner in `elidex-dom-api/src/cssom_collect.rs` | Include the raw location in this cache stamp with version, source identity and registry. Keep the same collection order and non-instrumented cache write |
 | Location during matching | Optional parsed location on `elidex_css::Stylesheet` (NEW field, absent by default) | Attach on collection, before publishing the parsed Arc. A stylesheet clone keeps it. Ordinary parsing and embedded sheets start without it |
-| Candidate context | A borrowed location on CascadeEntry (NEW field) | Transfer it with the grammar registry from the matching sheet. Keep it out of CascadePriority, equality of declarations and specified text |
+| Candidate context | A borrowed location and optional static image cell on CascadeEntry | Transfer it with the grammar registry from the matching sheet. Keep it out of CascadePriority, equality of declarations and specified text |
 | Computed result | ComputedStyle background lists | Resolve the winning URL tokens once. Store the resulting strings in the existing BackgroundImage representation. The resolved-value and paint readers consume the same list |
 
 Use the workspace URL parser. Store an optional shared parsed URL on the
@@ -71,6 +71,13 @@ On this base, the `parse_prelude` method of RuleListParser in `elidex-css/src/pa
    declaration serialization. The dependency on location belongs to the
    collected cascade input, not to the specified rule text.
 
+Each collected location owns a sparse set of lazy cells for declarations
+containing static background URLs. The key combines a style rule ID or a
+physical page and optional margin box index with the declaration position.
+Count page rules before media filtering. Rebuild this state on reattachment
+or structural edits, including on both sides of a detached group. A clone
+of an unchanged sheet can share the cells.
+
 ### §1.2 Winner and computation
 
 In `elidex-style/src/cascade/mod.rs`, pass the sheet context through
@@ -84,7 +91,10 @@ adjacent document sheet's base. No new shadow sheet discovery is required.
 CascadeEntry beside a borrowed or owned CssValue in its ordinary map.
 After all candidates compete, before the `ordinary` method of Resolved drops their source
 information, normalize just the winning background-image value in this
-temporary map. Use copy-on-write only where the URL spelling changes. Keep
+temporary map. A static declaration initializes its cell on the first win.
+Store the changed value only when serialization differs. An unchanged
+result reuses the original declaration. Substituted values depend on the
+element and are resolved after replay without using a static cell. Keep
 this step shared by the ordinary walk, pseudo generation and page consumers.
 [CSS Values 5 Appendix A](https://drafts.csswg.org/css-values-5/#substitution-in-shorthands)
 requires reparsing the shorthand after substitution. Its expansion gives each expanded member the consuming
@@ -198,9 +208,10 @@ explicit resolution path for parity. Check both Clippy configurations,
 private rustdoc, formatting and trip-wires before the implementation PR.
 
 Compare full style recomputation with the base revision for 5,000 elements
-using one linked declaration with url(x) and a control without URLs. Record
+using one linked declaration with url(x), a 10 KiB base64 data URL and
+a control without URLs. Record
 time, allocated bytes, allocation count, URL resolutions and instructions.
-Target at most 1.02 times baseline instructions in each case. If exceeded,
-try resolving static URLs once per sheet declaration first. With the forced
+Target at most 1.02 times baseline instructions in each case. Verify one
+resolution per static declaration and zero on subsequent passes. With the forced
 comparison disabled and many long hrefs, check that 1,000 warm Screen::current
 calls add no allocations or reparses relative to the base.

@@ -145,13 +145,13 @@ fn winning_sheet_follows_priority_and_group_activation() {
 fn url_list_members_resolve_independently() {
     let mut p = page(&[(
         "b",
-        r#"#x{background-image:url(""),url(#local),url("http://["),url(?q),url("a\"b"),url(雪),url(https://other.test/q#f),none,url(x)}"#,
+        r#"#x{background-image:url(""),url(#local),url("http://["),url(?q),url("a\"b"),url(雪),url("data:,雪"),url(https://other.test/q#f),none,url(x)}"#,
     )]);
     eval(
         &mut p,
         r##"
         check(image(held),['url("")','url("#local")','url("http://[")',expected('b/t.css?q'),
-            expected('b/a%22b'),expected('b/%E9%9B%AA'),'url("https://other.test/q#f")','none',expected('b/x')].join(', '));
+            expected('b/a%22b'),expected('b/%E9%9B%AA'),'url("data:,%E9%9B%AA")','url("https://other.test/q#f")','none',expected('b/x')].join(', '));
     "##,
     );
 }
