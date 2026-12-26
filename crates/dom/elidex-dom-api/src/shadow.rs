@@ -4,7 +4,7 @@ use elidex_ecs::{EcsDom, Entity, ShadowAttachError, ShadowInit, ShadowRoot};
 use elidex_script_session::{apply_remove_child, MutationRecord};
 
 /// WHATWG DOM §4.9 [attach a shadow root](https://dom.spec.whatwg.org/#concept-attach-a-shadow-root).
-/// The caller resolves the registry and delivers the returned removal records in order.
+/// The caller resolves the registry and delivers the emitted removal records in order.
 /// Parsers use the creation-only ECS operation so a second template cannot clear a root.
 ///
 /// # Errors
@@ -13,10 +13,11 @@ pub fn attach_shadow(
     dom: &mut EcsDom,
     host: Entity,
     init: ShadowInit,
-) -> Result<(Entity, Vec<MutationRecord>), ShadowAttachError> {
+    mut emit: impl FnMut(MutationRecord),
+) -> Result<Entity, ShadowAttachError> {
     // ECS checks the host namespace and name before checking for an existing root.
     match dom.attach_shadow_with_init(host, init) {
-        Ok(root) => return Ok((root, Vec::new())),
+        Ok(root) => return Ok(root),
         Err(ShadowAttachError::AlreadyAttached) => {}
         Err(err) => return Err(err),
     }
@@ -34,15 +35,14 @@ pub fn attach_shadow(
     {
         return Err(ShadowAttachError::AlreadyAttached);
     }
-    let mut records = Vec::new();
     while let Some(child) = dom.first_exposed_child(root) {
-        records.push(apply_remove_child(dom, root, child).ok_or(ShadowAttachError::InvalidEntity)?);
+        emit(apply_remove_child(dom, root, child).ok_or(ShadowAttachError::InvalidEntity)?);
     }
     dom.world_mut()
         .get::<&mut ShadowRoot>(root)
         .map_err(|_| ShadowAttachError::InvalidEntity)?
         .declarative = false;
-    Ok((root, records))
+    Ok(root)
 }
 
 #[cfg(test)]
@@ -64,9 +64,11 @@ mod tests {
             )
             .unwrap();
         dom.mark_shadow_declarative(root);
-        let (attached, records) = attach_shadow(&mut dom, host, ShadowInit::default()).unwrap();
+        let attached = attach_shadow(&mut dom, host, ShadowInit::default(), |_| {
+            panic!("empty root")
+        })
+        .unwrap();
         assert_eq!(attached, root);
-        assert!(records.is_empty());
         assert!(dom.world().get::<&ShadowRoot>(root).unwrap().null_registry);
     }
 
@@ -80,7 +82,7 @@ mod tests {
             NewNodeOwner::ownerless_fixture(),
         );
         assert!(matches!(
-            attach_shadow(&mut dom, host, ShadowInit::default()),
+            attach_shadow(&mut dom, host, ShadowInit::default(), |_| {}),
             Err(ShadowAttachError::InvalidTag)
         ));
         assert!(dom.get_shadow_root(host).is_none());

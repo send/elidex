@@ -204,11 +204,11 @@ fn declarative_reuse_preserves_settings_and_is_independent_on_a_clone() {
         [refused(h,'closed'),s.childNodes.length,c.attachShadow({mode:'open'})===t,
          t!==s,t.childNodes.length,s.childNodes.length,refused(c,'open'),
          h.attachShadow({mode:'open',customElementRegistry:null})===s,s.childNodes.length,
-         s.clonable,s.serializable,s.delegatesFocus,s.slotAssignment,refused(h,'open')].join()
+         s.clonable,s.serializable,s.delegatesFocus,s.slotAssignment,refused(h,'open'),refused(h.cloneNode(false),'open')].join()
     ");
     assert_eq!(
         out,
-        "true,1,true,true,0,1,true,true,0,true,true,true,manual,true"
+        "true,1,true,true,0,1,true,true,0,true,true,true,manual,true,true"
     );
 }
 
@@ -221,4 +221,57 @@ fn declarative_reuse_of_closed_root_does_not_expose_it() {
         [before===null,root.mode,root.firstChild===null,h.shadowRoot===null].join()
     ");
     assert_eq!(out, "true,closed,true,true");
+}
+
+#[test]
+fn declarative_reuse_defers_disconnection_between_promises() {
+    let out = log_after(&[
+        r"globalThis.log=[];
+        host.setHTMLUnsafe('<div><template shadowrootmode=open></template></div>');
+        var h=host.firstChild, s=h.shadowRoot;
+        var added=document.createElement('b');
+        customElements.define('x-add',class extends HTMLElement {
+            disconnectedCallback(){log.push('out');s.appendChild(added);}
+        });
+        s.appendChild(document.createElement('x-add'));",
+        r"new MutationObserver(()=>log.push('observer')).observe(s,{childList:true});
+        Promise.resolve().then(()=>log.push('before'));
+        log.push(h.attachShadow({mode:'open'}).firstChild===null);
+        Promise.resolve().then(()=>log.push(s.firstChild===added));",
+    ]);
+    assert_eq!(out, "true,before,out,observer,true");
+}
+
+#[test]
+fn declarative_reuse_observer_can_precede_the_first_reaction() {
+    let out = log_after(&[
+        LOGGING_ELEMENT,
+        r"host.setHTMLUnsafe('<div><template shadowrootmode=open><i></i></template></div>');
+        var h=host.firstChild, s=h.shadowRoot;
+        s.appendChild(document.createElement('x-log'));",
+        r"new MutationObserver(()=>log.push('observer')).observe(s,{childList:true});
+        h.attachShadow({mode:'open'});log.push('returned');",
+    ]);
+    assert_eq!(out, "new,in,returned,observer,out");
+}
+
+#[test]
+fn declarative_reuse_during_a_backup_reaction_drains_the_new_batch() {
+    let out = log_after(&[
+        LOGGING_ELEMENT,
+        r"host.setHTMLUnsafe('<div><template shadowrootmode=open></template></div><div><template shadowrootmode=open></template></div>');
+        var a=host.firstChild,b=host.lastChild;
+        customElements.define('x-other',class extends HTMLElement {
+            static get observedAttributes(){return ['title'];}
+            attributeChangedCallback(){log.push('attribute');}
+            disconnectedCallback(){b.attachShadow({mode:'open'});log.push('nested');}
+        });
+        var other=document.createElement('x-other');
+        a.shadowRoot.appendChild(other);
+        b.shadowRoot.appendChild(document.createElement('x-log'));",
+        r"other.setAttribute('title','one');log.push('set');
+        a.attachShadow({mode:'open'});log.push('returned');
+        Promise.resolve().then(()=>log.push('promise'));",
+    ]);
+    assert_eq!(out, "new,in,attribute,set,returned,nested,out,promise");
 }

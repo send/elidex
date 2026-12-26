@@ -26,12 +26,40 @@ impl VmInner {
     /// Run every pending custom element reaction, then the microtasks if a
     /// reaction ran. A no-op when `HostData` is unbound.
     pub(crate) fn flush_ce_reactions(&mut self) {
-        if self.invoke_reactions_above(0) {
+        if self.invoke_reactions_above(0)
+            || self
+                .host_data
+                .as_deref()
+                .is_some_and(|h| h.is_bound() && h.ce_element_queues.processing_backup())
+        {
             self.drain_microtasks();
         }
     }
 
-    /// The number of elements in all element queues. An operation reads it
+    /// HTML §4.13.7, enqueue on the backup element queue, step 2.4.
+    pub(crate) fn defer_ce_reactions(&mut self, mark: usize) {
+        if self
+            .host_data
+            .as_deref()
+            .is_some_and(|h| h.ce_element_queues.defer_above(mark))
+        {
+            self.microtask_queue
+                .push_back(crate::vm::natives_promise::Microtask::InvokeBackupReactions);
+        }
+    }
+
+    /// Invoke all batches, including any appended by a callback.
+    pub(crate) fn invoke_backup_reactions(&mut self) {
+        while let Some(host) = self.host_data.as_deref().filter(|h| h.is_bound()) {
+            let elements = host.ce_element_queues.take_backup();
+            if elements.is_empty() {
+                break;
+            }
+            self.invoke_elements(elements);
+        }
+    }
+
+    /// The number of elements in the synchronous queues. An operation reads it
     /// before it can queue a reaction, and passes it to
     /// [`Self::leave_element_queue`].
     pub(crate) fn element_queue_length(&self) -> usize {
@@ -51,8 +79,8 @@ impl VmInner {
     /// `dataset::try_delete` and `legacy_own::set_option`. A host object that
     /// gets a named or indexed setter or deleter with `[CEReactions]` has to
     /// call it too. A native that queues a reaction but has no `[CEReactions]`
-    /// in its IDL (such as `click()`) must not run it here; there is none yet,
-    /// and whoever adds one has to add the distinction.
+    /// in its IDL (such as `attachShadow()`) transfers its entries to the backup
+    /// queue before reaching this point.
     pub(crate) fn leave_element_queue(&mut self, mark: usize, kept: &[JsValue]) {
         if self.element_queue_length() <= mark {
             return;
@@ -81,13 +109,19 @@ impl VmInner {
             if elements.is_empty() {
                 return ran;
             }
-            for entity in elements {
-                while let Some(reaction) = self.take_next_ce_reaction(entity) {
-                    ran = true;
-                    let _ = invoke_one(self, reaction);
-                }
+            ran |= self.invoke_elements(elements);
+        }
+    }
+
+    fn invoke_elements(&mut self, elements: Vec<Entity>) -> bool {
+        let mut ran = false;
+        for entity in elements {
+            while let Some(reaction) = self.take_next_ce_reaction(entity) {
+                ran = true;
+                let _ = invoke_one(self, reaction);
             }
         }
+        ran
     }
 
     /// Remove the oldest reaction of `entity`; `None` when there is none, or

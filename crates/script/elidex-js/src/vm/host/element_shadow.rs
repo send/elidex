@@ -59,10 +59,27 @@ pub(super) fn native_element_attach_shadow(
     };
     let init_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let init = parse_shadow_init(ctx, init_arg)?;
-    let (shadow_root_entity, records) =
-        elidex_dom_api::shadow::attach_shadow(ctx.host().dom(), host, init)
-            .map_err(|err| attach_shadow_error_to_dom_exception(ctx, err))?;
-    ctx.vm.commit_notify_records(records);
+    // DOM §4.9 attachShadow has no [CEReactions]. Until the VM tracks
+    // that attribute per native, even a call inside a [CEReactions] scope
+    // uses the backup queue (#11-ce-reactions-attribute-per-native).
+    let queues = std::sync::Arc::clone(&ctx.host().ce_element_queues);
+    let mark = queues.length();
+    let mut records = Vec::new();
+    let shadow_root_entity =
+        elidex_dom_api::shadow::attach_shadow(ctx.host().dom(), host, init, |record| {
+            // DOM remove steps 12–16: a reaction precedes its own record
+            // but a previous sibling's removal may have scheduled observers.
+            records.push((record, queues.length() > mark));
+        })
+        .map_err(|err| attach_shadow_error_to_dom_exception(ctx, err))?;
+    let mut deferred = false;
+    for (record, has_reactions) in records {
+        if has_reactions && !deferred {
+            ctx.vm.defer_ce_reactions(mark);
+            deferred = true;
+        }
+        ctx.vm.queue_mutation_record(&record);
+    }
     // Even closed shadow roots return a wrapper from `attachShadow`
     // (the wrapper is what JS uses to populate the shadow tree); the
     // `Element.shadowRoot` getter is where the closed-mode hide
