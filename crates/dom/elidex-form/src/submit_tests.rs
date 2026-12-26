@@ -289,7 +289,7 @@ fn reset_output_replaces_default_mode_children_with_descendant_text() {
     assert!(dom.append_child(output, bold));
     assert!(dom.append_child(bold, nested));
 
-    reset_form(&mut dom, form);
+    assert_eq!(reset_form(&mut dom, form).len(), 1);
     let children = dom.children(output);
     assert_eq!(children.len(), 1);
     assert_eq!(dom.node_kind(children[0]), Some(elidex_ecs::NodeKind::Text));
@@ -320,7 +320,7 @@ fn reset_output_clears_the_saved_default_after_restoring_it() {
     let shown = dom.create_text_ownerless_fixture("shown");
     assert!(dom.append_child(output, shown));
 
-    reset_form(&mut dom, form);
+    assert_eq!(reset_form(&mut dom, form).len(), 1);
     assert_eq!(dom.child_text_content(output), "saved");
     assert!(dom.world().get::<&OutputDefaultValue>(output).is_err());
     assert!(dom.world().get::<&OutputValueOverride>(output).is_err());
@@ -329,8 +329,9 @@ fn reset_output_clears_the_saved_default_after_restoring_it() {
     assert!(dom.remove_child(output, saved));
     let empty = dom.create_element_ownerless_fixture("b", Attributes::default());
     assert!(dom.append_child(output, empty));
-    reset_form(&mut dom, form);
+    assert_eq!(reset_form(&mut dom, form).len(), 1);
     assert_eq!(dom.get_first_child(output), None);
+    assert!(reset_form(&mut dom, form).is_empty());
 }
 
 #[test]
@@ -343,7 +344,7 @@ fn reset_form_restores_defaults() {
         fcs.value = "modified".into();
         fcs.dirty_value = true;
     }
-    reset_form(&mut dom, form);
+    assert!(reset_form(&mut dom, form).is_empty());
     let fcs = dom.world().get::<&FormControlState>(input).unwrap();
     assert_eq!(fcs.value, "original");
     assert!(!fcs.dirty_value);
@@ -413,7 +414,7 @@ fn reset_restores_default_checked() {
     fcs.checked = false;
     let _ = dom.world_mut().insert_one(cb, fcs);
     let _ = dom.append_child(form, cb);
-    reset_form(&mut dom, form);
+    assert!(reset_form(&mut dom, form).is_empty());
     // HTML §4.10.5 restores checkedness from the attribute. This assertion
     // cannot detect a change to the separate indeterminate flag.
     assert!(dom.world().get::<&FormControlState>(cb).unwrap().checked);
@@ -431,7 +432,7 @@ fn reset_clears_checked() {
     fcs.checked = true;
     let _ = dom.world_mut().insert_one(cb, fcs);
     let _ = dom.append_child(form, cb);
-    reset_form(&mut dom, form);
+    assert!(reset_form(&mut dom, form).is_empty());
     assert!(!dom.world().get::<&FormControlState>(cb).unwrap().checked);
 }
 
