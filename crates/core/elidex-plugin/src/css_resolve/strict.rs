@@ -41,6 +41,17 @@ pub fn parse_length(input: &mut Parser) -> Result<CssValue, ()> {
     try_dimension_or_zero(token).ok_or(())
 }
 
+/// Parse a non-negative length without percentages. CSS Values 4 §10.12
+/// defers range checking of calculations until computed-value time.
+#[allow(clippy::result_unit_err)]
+pub fn parse_non_negative_length(input: &mut Parser) -> Result<CssValue, ()> {
+    let value = parse_length(input)?;
+    match value {
+        CssValue::Length(n, _) if n < 0. => Err(()),
+        _ => Ok(value),
+    }
+}
+
 /// Parse a length or percentage value, including `calc()` expressions.
 #[allow(clippy::result_unit_err)] // cssparser convention: Parser methods return Result<T, ()>.
 pub fn parse_length_or_percentage(input: &mut Parser) -> Result<CssValue, ()> {

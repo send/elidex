@@ -583,37 +583,9 @@ impl NetworkHandle {
         }
     }
 
-    /// Cancel an in-flight fetch.  Idempotent: calling on a
-    /// completed / unknown id is harmless because the broker
-    /// merely posts a synthesised `Err("aborted")` reply for that
-    /// id and the renderer's pending-fetch table dedupes late
-    /// arrivals (the second `remove` returns `None`).
-    ///
-    /// Cross-renderer isolation: the broker's cancel-token map is
-    /// keyed by `(client_id, FetchId)`, so a renderer cannot
-    /// cancel another renderer's in-flight fetch by guessing its
-    /// id — a non-owner cancel becomes a no-op against the actual
-    /// worker, and the synthetic aborted reply is delivered to
-    /// the cancelling renderer where the absent pending-fetch
-    /// entry causes it to be silently dropped.
-    ///
-    /// The broker releases admission capacity before sending its aborted reply.
-    /// The worker observes the cancel handle and releases physical capacity on exit.
-    ///
-    /// Returns `true` if the cancel was queued, `false` if the
-    /// broker is disconnected, or `false` once this handle has
-    /// observed the broker's
-    /// [`NetworkToRenderer::RendererUnregistered`] back-edge —
-    /// in that case the renderer-side `pending_fetches[id]`
-    /// Promise is already being settled by the synthesised
-    /// `Err("renderer unregistered")` reply (slot #10.6b's
-    /// straggler synthesis or the broker's
-    /// `synthesise_aborted_replies_for_client` step), so a
-    /// queued cancel would race the dead broker for no benefit.
-    /// The short-circuit is inherited through [`Self::send`] —
-    /// duplicating the check here would just double-drain the
-    /// response channel on the cancel hot path (Copilot R1
-    /// HX2).
+    /// Cancel a waiting or active fetch. Only the owner gets an aborted
+    /// reply, and only if cancellation wins the race with completion.
+    /// Returns whether the cancellation was queued.
     pub fn cancel_fetch(&self, id: FetchId) -> bool {
         self.send(RendererToNetwork::CancelFetch(id))
     }
@@ -664,14 +636,20 @@ impl NetworkHandle {
         }
 
         let fetch_id = FetchId::next();
-        self.submit_blocking(fetch_id, request)
+        self.submit_blocking(fetch_id, request, Duration::from_secs(30))
     }
 
-    fn submit_blocking(&self, fetch_id: FetchId, request: Request) -> Result<Response, String> {
+    pub(super) fn submit_blocking(
+        &self,
+        fetch_id: FetchId,
+        request: Request,
+        timeout: Duration,
+    ) -> Result<Response, String> {
+        let deadline = std::time::Instant::now() + timeout;
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
         if self
             .request_tx
-            .send(BrokerRequest::Fetch(fetch_id, request))
+            .send(BrokerRequest::Scheduled(fetch_id, request, Some(deadline)))
             .is_err()
         {
             // This ID settles via the return value. Drain only earlier IDs.
@@ -685,52 +663,30 @@ impl NetworkHandle {
 
         let mut buf = self.buffered.borrow_mut();
         loop {
-            match self.response_rx.recv_timeout(Duration::from_secs(30)) {
-                Ok(NetworkToRenderer::FetchResponse(id, result)) if id == fetch_id => {
-                    self.outstanding_fetches.borrow_mut().remove(&id);
-                    return result;
-                }
-                Ok(NetworkToRenderer::FetchResponse(id, result)) => {
-                    // Some other fetch's reply arrived while we
-                    // were blocked on ours; route it through
-                    // the bookkeeping (drops `id` from
-                    // `outstanding_fetches`) and buffer for the
-                    // next drain.
-                    self.outstanding_fetches.borrow_mut().remove(&id);
-                    buf.push_back(NetworkToRenderer::FetchResponse(id, result));
-                }
-                Ok(NetworkToRenderer::RendererUnregistered) => {
-                    // Broker tore us down mid-call.  Flip the
-                    // flag + synthesise terminal Err for every
-                    // OTHER outstanding fetch (this call's
-                    // `fetch_id` is returned directly below; we
-                    // skip it in the straggler synthesis to
-                    // avoid pushing a duplicate event into
-                    // `buffered` when the caller's Promise is
-                    // already being settled by our return).
-                    self.unregistered.store(true, Ordering::Release);
-                    // Sort by ascending `FetchId` (monotonic
-                    // submission counter) so the synthetic
-                    // straggler tail is deterministic — same
-                    // contract as `process_response` (Copilot
-                    // R2 HX4).
-                    let mut stragglers: Vec<FetchId> =
-                        self.outstanding_fetches.borrow_mut().drain().collect();
-                    stragglers.sort_unstable_by_key(|id| id.0);
-                    for sid in stragglers {
-                        if sid == fetch_id {
-                            continue;
+            let response = if std::time::Instant::now() >= deadline {
+                Err(crossbeam_channel::RecvTimeoutError::Timeout)
+            } else {
+                self.response_rx.recv_deadline(deadline)
+            };
+            match response {
+                Ok(event) => {
+                    let mut reply = None;
+                    self.process_response(event, &mut |event| match event {
+                        NetworkToRenderer::FetchResponse(id, result) if id == fetch_id => {
+                            reply = Some(result);
                         }
-                        buf.push_back(NetworkToRenderer::FetchResponse(
-                            sid,
-                            Err("renderer unregistered".into()),
-                        ));
+                        other => buf.push_back(other),
+                    });
+                    if let Some(result) = reply {
+                        return result;
                     }
-                    return Err("renderer unregistered".into());
                 }
-                Ok(other) => buf.push_back(other),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     self.outstanding_fetches.borrow_mut().remove(&fetch_id);
+                    // Avoid draining events while holding the buffer borrow.
+                    let _ = self.request_tx.send(BrokerRequest::Message(
+                        RendererToNetwork::CancelFetch(fetch_id),
+                    ));
                     return Err("fetch timeout (30s)".into());
                 }
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
@@ -807,6 +763,18 @@ impl NetworkHandle {
         self.unregistered.load(Ordering::Acquire)
     }
 
+    fn settle_fetch(
+        &self,
+        id: FetchId,
+        result: Result<Response, String>,
+        emit: &mut impl FnMut(NetworkToRenderer),
+    ) {
+        // A blocking timeout already settled its ID before sending cancel.
+        if self.outstanding_fetches.borrow_mut().remove(&id) {
+            emit(NetworkToRenderer::FetchResponse(id, result));
+        }
+    }
+
     /// Slot #10.6b helper: route an event through the
     /// `outstanding_fetches` bookkeeping + the
     /// [`NetworkToRenderer::RendererUnregistered`] back-edge.
@@ -817,17 +785,14 @@ impl NetworkHandle {
     /// events for every still-tracked race-window fetch.
     ///
     /// Borrow scope: only `outstanding_fetches` is borrowed
-    /// (briefly, for `remove` / `drain`); the caller is free
+    /// (briefly, for removal or enumeration); the caller is free
     /// to hold `buffered` borrowed across the call.
     pub(super) fn process_response<F>(&self, evt: NetworkToRenderer, emit: &mut F)
     where
         F: FnMut(NetworkToRenderer),
     {
         match evt {
-            NetworkToRenderer::FetchResponse(id, result) => {
-                self.outstanding_fetches.borrow_mut().remove(&id);
-                emit(NetworkToRenderer::FetchResponse(id, result));
-            }
+            NetworkToRenderer::FetchResponse(id, result) => self.settle_fetch(id, result, emit),
             NetworkToRenderer::RendererUnregistered => {
                 // Release: pairs with the Acquire load in
                 // `check_unregistered`.  No other shared state
@@ -857,13 +822,10 @@ impl NetworkHandle {
                 // to "arrival order" for events the broker
                 // never delivered.
                 let mut stragglers: Vec<FetchId> =
-                    self.outstanding_fetches.borrow_mut().drain().collect();
+                    self.outstanding_fetches.borrow().iter().copied().collect();
                 stragglers.sort_unstable_by_key(|id| id.0);
                 for id in stragglers {
-                    emit(NetworkToRenderer::FetchResponse(
-                        id,
-                        Err("renderer unregistered".into()),
-                    ));
+                    self.settle_fetch(id, Err("renderer unregistered".into()), emit);
                 }
                 // The marker itself is internal — never
                 // surfaced to JS / embedder code.
@@ -948,6 +910,30 @@ mod tests {
     use crate::broker::requests::Requests;
 
     #[test]
+    fn queued_completion_cannot_settle_a_timed_out_call_again() {
+        let mut handle = NetworkHandle::disconnected();
+        let mut requests = Requests::new();
+        handle.request_tx = requests.register(1);
+        let (responses, rx) = crossbeam_channel::unbounded();
+        handle.response_rx = rx;
+        let id = FetchId::next();
+        // Completion won at the broker, but the caller observes its
+        // deadline before reading the already queued response.
+        responses
+            .send(NetworkToRenderer::FetchResponse(
+                id,
+                Err("completed".into()),
+            ))
+            .unwrap();
+        assert!(handle
+            .submit_blocking(id, Request::default(), Duration::ZERO)
+            .unwrap_err()
+            .contains("timeout"));
+        assert_eq!(handle.response_rx.len(), 1);
+        assert!(handle.drain_events().is_empty());
+    }
+
+    #[test]
     fn unregister_between_check_and_send_settles_each_fetch_once() {
         for blocking in [false, true] {
             let mut handle = NetworkHandle::disconnected();
@@ -966,7 +952,7 @@ mod tests {
             if blocking {
                 assert_eq!(
                     handle
-                        .submit_blocking(last, Request::default())
+                        .submit_blocking(last, Request::default(), Duration::from_secs(30))
                         .unwrap_err(),
                     "renderer unregistered"
                 );

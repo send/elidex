@@ -216,26 +216,8 @@ fn parse_column_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    let token = input.next().map_err(|_| ParseError {
-        property: "column-width".into(),
-        input: String::new(),
-        message: "expected 'auto' or length".into(),
-    })?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } if value >= 0.0 => {
-            let u = parse_length_unit(unit)
-                .map_err(|()| ParseError::simple("unsupported length unit"))?;
-            Ok(CssValue::Length(value, u))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(ParseError {
-            property: "column-width".into(),
-            input: String::new(),
-            message: "expected non-negative length".into(),
-        }),
-    }
+    elidex_plugin::css_resolve::strict::parse_non_negative_length(input)
+        .map_err(|()| ParseError::simple("expected auto or non-negative length"))
 }
 
 /// Parse border-width: `thin` | `medium` | `thick` | non-negative length.
@@ -293,6 +275,28 @@ mod tests {
         let mut pi = cssparser::ParserInput::new(css);
         let mut parser = cssparser::Parser::new(&mut pi);
         handler.parse(name, &mut parser).unwrap()
+    }
+
+    #[test]
+    fn multicol_3c3_registered_length_grammar() {
+        let name = "column-width";
+        for value in ["10bogus", "-1px", "calc(1px + 0%)"] {
+            let mut input = cssparser::ParserInput::new(value);
+            let mut parser = cssparser::Parser::new(&mut input);
+            assert!(
+                MulticolHandler.parse(name, &mut parser).is_err(),
+                "{name}: {value}"
+            );
+        }
+        let mut style = ComputedStyle::default();
+        let parsed = parse_prop(name, "calc(12pt + 1px)");
+        MulticolHandler.resolve(
+            name,
+            &parsed[0].value,
+            &ResolveContext::default(),
+            &mut style,
+        );
+        assert_eq!(style.column_width, Dimension::Length(17.));
     }
 
     #[test]
