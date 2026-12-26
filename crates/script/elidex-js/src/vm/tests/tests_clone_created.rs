@@ -1,4 +1,4 @@
-//! End-to-end `cloneNode` through the `MutationEvent::CloneCreated` arms (DOM
+//! End-to-end `cloneNode` through the `MutationEvent::SubtreeCreated` arms (DOM
 //! §4.4 "clone a node"; RC-2a). The `cloneNode` native runs no clone step of
 //! its own: the custom-element consumer's arm enqueues the clone-time upgrade
 //! reactions and `FormControlReconciler`'s arm runs the form-control cloning

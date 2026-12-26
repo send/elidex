@@ -7,7 +7,7 @@ use super::super::natives_array::create_array;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
-use super::{to_object_arg, to_property_key};
+use super::to_object_arg;
 
 pub(in super::super) fn native_object_keys(
     ctx: &mut NativeContext<'_>,
@@ -67,9 +67,13 @@ pub(in super::super) fn native_object_assign(
     let mut vm = ctx.vm.push_stack_scope();
     vm.stack.push(target);
     for &source in args.iter().skip(1) {
-        let JsValue::Object(src_id) = source else {
+        if source.is_nullish() {
             continue;
-        };
+        }
+        // §20.1.2.1 step 3.a.i. Keep a boxed source live across target setters.
+        let mut vm = vm.push_stack_scope();
+        let src_id = super::super::coerce::to_object(&mut vm, source)?;
+        vm.stack.push(JsValue::Object(src_id));
         // ECMA-262 §20.1.2.1. A target setter can change later source descriptors.
         let mut keys = OwnSnapshot::capture(&mut vm, src_id)?;
         while let Some((key, value)) = keys.next_value(&mut vm, false)? {
@@ -115,7 +119,7 @@ pub(in super::super) fn native_object_from_entries(
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.extend([iterable, JsValue::Object(obj_id)]);
     roots.add_entries_from_iterable(iterable, |vm, key, value| {
-        let pk = to_property_key(&mut NativeContext::new_call(vm), key)?;
+        let pk = vm.to_property_key(key)?;
         vm.upsert_data_property(obj_id, pk, value, super::super::shape::PropertyAttrs::DATA)?;
         Ok(())
     })?;

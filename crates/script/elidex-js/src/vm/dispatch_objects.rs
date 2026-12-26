@@ -159,10 +159,7 @@ impl VmInner {
         let key = self.peek()?;
         let result = self.to_property_key(key);
         self.pop()?;
-        self.stack.push(match result? {
-            PropertyKey::String(s) => JsValue::String(s),
-            PropertyKey::Symbol(s) => JsValue::Symbol(s),
-        });
+        self.stack.push(result?.into());
         Ok(())
     }
 
@@ -274,7 +271,7 @@ impl VmInner {
             .len()
             .checked_sub(2)
             .ok_or_else(|| VmError::internal("stack underflow on SetFunctionName"))?;
-        let key = self.make_property_key(self.stack[at])?;
+        let key = self.to_property_key(self.stack[at])?;
         self.set_function_name(function, key, None);
         Ok(())
     }
@@ -451,6 +448,7 @@ impl VmInner {
                 "Cannot use 'in' operator to search for property in non-object",
             ));
         };
+        let pk = self.to_property_key(lhs)?;
         // Storage (`localStorage` / `sessionStorage`) named-property
         // exotic [[HasProperty]] — `'k' in localStorage` checks the
         // stored-name set.  Built-in method names (`getItem` /
@@ -458,11 +456,10 @@ impl VmInner {
         // shadowing per `host::storage::key_on_prototype_chain`.
         #[cfg(all(feature = "engine", feature = "compat-webapi"))]
         if matches!(self.get_object(obj_id).kind, ObjectKind::Storage { .. }) {
-            if let Some(result) = super::host::storage::try_has(self, obj_id, lhs) {
+            if let Some(result) = super::host::storage::try_has(self, obj_id, pk.into()) {
                 return result;
             }
         }
-        let pk = self.make_property_key(lhs)?;
         if let Some(i) = self.array_index_key(obj_id, pk) {
             if self.get_object(obj_id).kind.has_dense_element(i) {
                 return Ok(true);
@@ -499,7 +496,7 @@ impl VmInner {
             self.stack.push(JsValue::Boolean(true));
             Ok(())
         } else {
-            let pk = self.make_property_key(key)?;
+            let pk = self.to_property_key(key)?;
             self.finish_delete(id, pk)
         }
     }

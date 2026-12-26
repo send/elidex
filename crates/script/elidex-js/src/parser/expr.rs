@@ -413,7 +413,7 @@ impl Parser<'_> {
                 let end = self.exprs.get(rhs).span;
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Assignment {
-                        left: AssignTarget::Simple(lhs),
+                        left: lhs,
                         op: AssignOp::Assign,
                         right: rhs,
                     },
@@ -443,7 +443,7 @@ impl Parser<'_> {
                 let end = self.exprs.get(rhs).span;
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Assignment {
-                        left: AssignTarget::Simple(lhs),
+                        left: lhs,
                         op,
                         right: rhs,
                     },

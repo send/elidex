@@ -45,7 +45,9 @@ pub use dispatcher_take::DispatcherTake;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use global_root::TRANSIENT_ACTIVATION_DURATION;
 pub use layout_output::{layout_output_types, LayoutOutput, Placement, SweepCounts};
-pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
+pub use mutation_event::{
+    AdoptedContents, CloneScope, CreationCause, MutationDispatcher, MutationEvent,
+};
 pub use node_document::NewNodeOwner;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
 pub use world_binding::WorldBinding;
@@ -74,7 +76,12 @@ struct DocumentRoot;
 enum DispatcherSlot {
     Absent,
     Installed(Box<dyn MutationDispatcher + Send + Sync>),
-    Taken,
+    /// A take window is open. `pending`: the roots of the `FragmentParse` creation
+    /// events fired inside it, in fire order. The close of the guard that took the
+    /// dispatcher dispatches them (T3-pre memo §4.4).
+    Taken {
+        pending: Vec<Entity>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -113,7 +120,7 @@ pub struct EcsDom {
     /// `append_child` / `insert_before` / `remove_child` /
     /// `replace_child` / `destroy_entity` / `set_text_data` /
     /// `replace_text_data` / `set_attribute` / `attr_remove` /
-    /// `fire_split_text` / `fire_normalize_merge` / `fire_clone_created`.  Single dispatcher
+    /// `fire_split_text` / `fire_normalize_merge` / `fire_subtree_created`.  Single dispatcher
     /// per [`Self`] — multi-consumer composition is handled by a
     /// typed composer (`elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`) impl'ing
     /// [`MutationDispatcher`] with typed consumer fields.
@@ -270,19 +277,20 @@ impl EcsDom {
         dispatcher: Box<dyn MutationDispatcher + Send + Sync>,
     ) -> Option<Box<dyn MutationDispatcher + Send + Sync>> {
         debug_assert!(
-            !matches!(self.dispatcher, DispatcherSlot::Taken),
+            !matches!(self.dispatcher, DispatcherSlot::Taken { .. }),
             "set_mutation_dispatcher inside an open DispatcherTake window: \
              the window's restore would displace the new dispatcher"
         );
         match std::mem::replace(&mut self.dispatcher, DispatcherSlot::Installed(dispatcher)) {
             DispatcherSlot::Installed(previous) => Some(previous),
-            DispatcherSlot::Absent | DispatcherSlot::Taken => None,
+            DispatcherSlot::Absent | DispatcherSlot::Taken { .. } => None,
         }
     }
 
     /// Drop the installed dispatcher, if any.  Unbind is legitimate at any
-    /// time, so this also empties a `Taken` slot; the open [`DispatcherTake`]
-    /// window still puts its dispatcher back when it ends.
+    /// time, so this also empties a `Taken` slot and discards its queued creation
+    /// events; the open [`DispatcherTake`] window still puts its dispatcher back
+    /// when it ends.
     pub fn clear_mutation_dispatcher(&mut self) {
         self.dispatcher = DispatcherSlot::Absent;
     }
@@ -388,23 +396,6 @@ impl EcsDom {
             merged_child_index,
         };
         self.dispatch_event(&event);
-    }
-
-    /// Fire [`MutationEvent::CloneCreated`]: a DOM §4.4 "clone a node" call
-    /// created `root` and (per `scope`) its descendants.
-    ///
-    /// **Caller ordering contract**: MUST be invoked after the whole copy
-    /// exists and before the cloning entry returns.  Debug-asserts that the
-    /// dispatcher slot is not `Taken` (see [`DispatcherTake`]).
-    pub fn fire_clone_created(&mut self, root: Entity, scope: CloneScope) {
-        debug_assert!(
-            !matches!(self.dispatcher, DispatcherSlot::Taken),
-            "fire_clone_created while the mutation dispatcher is taken out \
-             (inside an open DispatcherTake window): the CloneCreated \
-             event would be dropped and the clone's custom-element upgrade and form-state \
-             passes lost.  Close the window before cloning."
-        );
-        self.dispatch_event(&MutationEvent::CloneCreated { root, scope });
     }
 
     /// Install the integration that captures owned payloads immediately before

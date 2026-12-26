@@ -10,8 +10,10 @@
 //! base; the HEAD proxy was that non-foreign parser nodes read `None` (H-4).
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_html_parser_strict::parse_fragment_strict;
 
-use crate::{parse_fragment_strict, parse_html_fragment, ParseFragmentOptions};
+use crate::test_helpers::parse_html_fragment;
+use crate::ParseFragmentOptions;
 
 const MARKUP: &str = "<!DOCTYPE html><html><head></head><body>\
     <template><b>t</b></template>\

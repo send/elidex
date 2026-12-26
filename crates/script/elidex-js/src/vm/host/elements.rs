@@ -177,6 +177,7 @@ impl VmInner {
                     elidex_ecs::Namespace::MathMl => self.mathml_element_prototype,
                     elidex_ecs::Namespace::Svg => {
                         host.dom_shared().with_tag_name(entity, |tag| match tag {
+                            Some("svg") => self.svg_svg_prototype,
                             Some("a") => self.svg_a_prototype,
                             Some("style") => self.svg_style_prototype,
                             Some("script") => self.svg_script_prototype,

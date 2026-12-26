@@ -224,7 +224,7 @@ impl Parser<'_> {
         }
         // NOTE: clone is intentional. We cannot use `mem::take` on the Arena entry because
         // scope analysis later visits the same Expr nodes (e.g. `({x = f()} = obj)` — the
-        // Object expr is visited via AssignTarget::Simple to resolve references in default
+        // Object expr is visited as the left of an assignment to resolve references in default
         // values). Emptying the Vec<Property>/Vec<ArrayElement> here would cause scope
         // analysis to silently miss those inner expressions.
         let e = self.exprs.get(expr).clone();
@@ -355,7 +355,7 @@ impl Parser<'_> {
                 })
             }
             ExprKind::Assignment {
-                left: AssignTarget::Simple(lhs),
+                left: lhs,
                 op: AssignOp::Assign,
                 right,
             } => {
@@ -371,10 +371,7 @@ impl Parser<'_> {
                     JsParseErrorKind::InvalidDestructuring,
                     "Invalid destructuring assignment target".into(),
                 );
-                self.patterns.alloc(Pattern {
-                    kind: PatternKind::Expression(expr),
-                    span,
-                })
+                self.error_pattern(span)
             }
         };
         self.leave_recursion();

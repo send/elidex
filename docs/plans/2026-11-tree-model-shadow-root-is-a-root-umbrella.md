@@ -74,7 +74,7 @@ lookups; §6 here says what each population is for).
   new slot. `#11-dom-selector-api-rejects-shadow-pseudos` is registered as a neighbour (§7.1).
 - **PM 790**: (1) `#11-shadow-root-accepted-as-ref-or-old-child` is registered (§7.1); (3) the schedule: the
   umbrella's ratify ~11-23, `ta`'s landing ~12-01, PR (io) ~12-18, T3 ~12-22 or later, inside T3-pre's no-op cap of
-  12-31; G9 (R-NAT's window and L3's hands) is reported by L3 at `ta`'s landing and decided by the PM (§7.2);
+  12-31 (T3's place and the cap are changed: T3 follows T3-pre directly, and the cap is 2027-01-31, §7.2); G9 (R-NAT's window and L3's hands) is reported by L3 at `ta`'s landing and decided by the PM (§7.2);
   (4) `#11-shadow-mutation-observer-disconnected-cleanup` is absorbed by the ecs-entity-lifetime program's PR (ii)
   (§7.1, §7.2).
 - **PM 791**: `#11-fieldset-disabled-dynamic-insert` is closed by the reconciliation umbrella's Slice 2, paydown (c);
@@ -942,7 +942,7 @@ Every pending name of §1.5 now has an owner slot (the selector relation by PM 7
 
 - **Schedule.** The slice count (the splits, `tq`, `ta`, six more) is larger than the estimate PM 745 was given. The
   re-estimate, the parallel shape and their effect on the window below went to the PM with the R2 report; dates
-  live in the PM's record (PM 790 (3): ratify ~11-23, `ta` ~12-01, PR (io) ~12-18, T3 ~12-22 or later; G9 is
+  live in the PM's record (PM 790 (3): ratify ~11-23, `ta` ~12-01, PR (io) ~12-18, T3 ~12-22 or later, the last one replaced by the order of the T3 item below; G9 is
   reported by L3 at `ta`'s landing), not in this memo. Two date rules bind this program: PM 761 (1) (the walker
   slice's date against its slot's 12-15, §7.1) and the cap of PM 740 / PM 741 (below).
 - **ecs-entity-lifetime program** (L3; branch `ecs-shadow-root-lifetime-plan`). After `ts`: (1) PR (io) is
@@ -955,9 +955,11 @@ Every pending name of §1.5 now has an owner slot (the selector relation by PM 7
   `#11-shadow-mutation-observer-disconnected-cleanup` (§7.1; acknowledged, PM 790 item 4). **PR (ii)'s plan DoD
   gains a check**: does the observer side hold target entities separately (outside the `MutationObservedBy`
   component), and if so, are they released when the shadow root is reclaimed.
-- **Layout T3 / T3-pre** (L2). T3-pre lands after PR (ig); its FragmentParse arm is a no-op over the window
-  ig → T3-pre → [this program] → io → T3, under the cap PM 740 / PM 741 set. **If this program's landing would
-  push T3 past that cap, L3 escalates to the PM.** Layout's Q-10 answer: T3 / T3-pre add no parent climb and no raw
+- **Layout T3 / T3-pre** (L2). The order is ig (landed, #1395) → T3-pre → T3. This program and PR (io) run in
+  parallel with both; neither waits for the other side. T3-pre's FragmentParse arm is a no-op until T3 lands, with
+  the upper limit 2027-01-31 (T3-pre memo DoD item 7). A slice that lands after T3 keeps T3's cells green (U-T7,
+  U-T9, T-16b, T-27, T-28, T-29), and `ts` tests directly that attaching a shadow root notifies nothing and that
+  adding a direct child of a shadow root notifies. Layout's Q-10 answer: T3 / T3-pre add no parent climb and no raw
   child read; the seven existing functions they rely on are assigned in §2 (items 1, 2, 4, 5, 6, 7) and census C-2
   (item 3, `despawn_subtree`, raw, `ts`). The T3 memos landed on main (#638) and quote this program at draft 2
   (pinned to `1593a5ad`): `docs/plans/2026-11-eh-attrs-t3-pre-subtree-created-event.md` (its §8.1 and §8.2: the
