@@ -25,6 +25,7 @@ pub(in crate::vm) fn register_data_transfer_item_list_global(vm: &mut VmInner) {
         extensible: true,
     });
     vm.data_transfer_item_list_prototype = Some(proto_id);
+    vm.install_indexed_list_iterator(proto_id);
     install_ctor(
         vm,
         proto_id,

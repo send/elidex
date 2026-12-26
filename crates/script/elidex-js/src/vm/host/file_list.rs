@@ -101,6 +101,7 @@ impl VmInner {
         });
         self.install_file_list_members(proto_id);
         self.file_list_prototype = Some(proto_id);
+        self.install_indexed_list_iterator(proto_id);
 
         // FileList has no public IDL ctor — `new FileList()` throws
         // "Illegal constructor".  Use the shared `install_ctor` helper

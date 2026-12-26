@@ -76,6 +76,7 @@ pub(in crate::vm) fn register_touch_list_global(vm: &mut VmInner) {
         extensible: true,
     });
     vm.touch_list_prototype = Some(proto_id);
+    vm.install_indexed_list_iterator(proto_id);
     super::super::events::install_ctor(
         vm,
         proto_id,

@@ -1232,11 +1232,7 @@ pub enum ObjectKind {
     /// list of [`Self::File`] `ObjectId`s lives in
     /// `VmInner::file_list_data` keyed by this `ObjectId`.
     ///
-    /// **Indexed-property exotic NOT IMPLEMENTED**: `list[0]` returns
-    /// `undefined`; callers must use `.item(i)`.  Deferred to slot
-    /// `#11-filelist-indexed-exotic` (paired with the general
-    /// `#11-events-modern-indexed-exotic` infrastructure also pending
-    /// for `TouchList` / `DataTransferItemList` / `CSSRuleList`).
+    /// Indexed reads and `.item(i)` share the same file IDs.
     ///
     /// GC contract: the trace step marks every `File` ObjectId in the
     /// state entry's `file_ids` Vec.  Sweep tail prunes

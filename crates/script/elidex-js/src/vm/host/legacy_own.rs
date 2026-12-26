@@ -2,8 +2,10 @@
 use super::super::array_index::OwnKey;
 use super::super::coerce_format::parse_array_index_u32;
 use super::super::exotic_define::Definition;
+use super::super::shape::PropertyAttrs;
 use super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, PropertyValue, StringId,
+    VmError,
 };
 use super::super::VmInner;
 use super::dom_collection::released_error;
@@ -11,6 +13,23 @@ use super::events_modern::{data_transfer::item_list, touch};
 use super::html_options_collection::{options_list, OptionsList};
 use super::named_property_exotic::visible_for_get;
 use elidex_ecs::Entity;
+
+impl VmInner {
+    /// Web IDL §3.7.9 step 1.1. Install %Array.prototype.values%
+    /// during realm setup, before script can replace the Array iterator.
+    pub(super) fn install_indexed_list_iterator(&mut self, proto: ObjectId) {
+        let key = PropertyKey::Symbol(self.well_known_symbols.iterator);
+        let values = self
+            .get_property_value(self.array_prototype.expect("Array.prototype"), key)
+            .expect("pristine Array iterator");
+        self.define_shaped_property(
+            proto,
+            key,
+            PropertyValue::Data(values),
+            PropertyAttrs::METHOD,
+        );
+    }
+}
 
 pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
     match kind {
