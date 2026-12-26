@@ -10,15 +10,10 @@
 //! - [`REGISTER_ACK_TIMEOUT`] — 500 ms upper bound on the
 //!   `RegisterRenderer` ack wait.  See the doc comment for the
 //!   trade-off rationale.
-//! - [`register_with_ack`] / [`register_with_ack_for_test`] —
-//!   the ack-handshake itself, plus a timeout-parameterised
-//!   variant for unit tests.
-//!
-//! Production callers ([`super::handle::NetworkProcessHandle::create_renderer_handle`]
-//! / [`super::handle::NetworkHandle::create_sibling_handle`])
-//! flow through `register_with_ack`; only the unit tests in the
-//! local `tests` submodule reach for `register_with_ack_for_test`.
+//! - [`register_with_ack`] uses the default ceiling. Subscribers can
+//!   shorten it through the same [`register_with_timeout`] handshake.
 
+use super::RegistrationError;
 use std::time::Duration;
 
 use super::{requests::RequestSender, NetworkFamily, NetworkProcessControl, NetworkToRenderer};
@@ -87,7 +82,7 @@ pub(super) fn register_with_ack(
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
 ) -> Option<RequestSender> {
-    register_with_ack_for_test(
+    register_with_timeout(
         control_tx,
         client_id,
         family,
@@ -95,22 +90,18 @@ pub(super) fn register_with_ack(
         caller_label,
         REGISTER_ACK_TIMEOUT,
     )
+    .ok()
 }
 
-/// Slot #10.6c: implementation core of [`register_with_ack`]
-/// with an explicit timeout, so unit tests can exercise the
-/// timeout/disconnect branches without waiting the full 500 ms
-/// production ceiling.  Production call sites flow through
-/// `register_with_ack` which fixes `timeout` to
-/// [`REGISTER_ACK_TIMEOUT`].
-fn register_with_ack_for_test(
+/// Shared registration and FIFO withdrawal for late acknowledgements.
+pub(super) fn register_with_timeout(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
     family: NetworkFamily,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
     timeout: Duration,
-) -> Option<RequestSender> {
+) -> Result<RequestSender, RegistrationError> {
     let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
 
     if control_tx
@@ -132,11 +123,11 @@ fn register_with_ack_for_test(
             "RegisterRenderer send failed — broker is gone; \
              returning a pre-unregistered handle"
         );
-        return None;
+        return Err(RegistrationError::Disconnected);
     }
 
     match ack_rx.recv_timeout(timeout) {
-        Ok(sender) => Some(sender),
+        Ok(sender) => Ok(sender),
         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
             tracing::warn!(
                 client_id,
@@ -170,7 +161,7 @@ fn register_with_ack_for_test(
             // unconditionally so any orphan would have been
             // dropped too.
             let _ = control_tx.send(NetworkProcessControl::UnregisterRenderer { client_id });
-            None
+            Err(RegistrationError::Timeout)
         }
         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
             tracing::warn!(
@@ -187,7 +178,7 @@ fn register_with_ack_for_test(
             // got dropped along with `control_rx`) OR the ack_tx
             // was dropped without a send.  Either way there is
             // no live `clients` entry to clean up.
-            None
+            Err(RegistrationError::Disconnected)
         }
     }
 }
@@ -200,7 +191,7 @@ mod tests {
     //! exited disconnect path, but the **timeout** branch is
     //! hard to trigger with a real broker (we'd have to hang
     //! the broker thread for >`REGISTER_ACK_TIMEOUT`).  These
-    //! tests drive [`register_with_ack_for_test`] directly with
+    //! tests drive [`register_with_timeout`] directly with
     //! a tight injected timeout against a manually-controlled
     //! `control_rx` so the timeout / pre-unregistered cleanup
     //! branches fire deterministically in milliseconds.
@@ -227,7 +218,7 @@ mod tests {
         let (response_tx, _response_rx) = crossbeam_channel::unbounded();
 
         let started = std::time::Instant::now();
-        let sender = register_with_ack_for_test(
+        let sender = register_with_timeout(
             &control_tx,
             999,
             NetworkFamily(999),
@@ -237,7 +228,7 @@ mod tests {
         );
         let elapsed = started.elapsed();
         assert!(
-            sender.is_none(),
+            matches!(sender, Err(RegistrationError::Timeout)),
             "timeout branch must return pre-unregistered=true"
         );
         assert!(
@@ -287,7 +278,7 @@ mod tests {
         let (response_tx, _response_rx) = crossbeam_channel::unbounded();
 
         let started = std::time::Instant::now();
-        let sender = register_with_ack_for_test(
+        let sender = register_with_timeout(
             &control_tx,
             42,
             NetworkFamily(42),
@@ -299,7 +290,7 @@ mod tests {
             Duration::from_secs(10),
         );
         let elapsed = started.elapsed();
-        assert!(sender.is_none());
+        assert!(matches!(sender, Err(RegistrationError::Disconnected)));
         assert!(
             elapsed < Duration::from_millis(100),
             "fast-fail branch took {elapsed:?}; expected sub-100 ms — \
@@ -326,7 +317,7 @@ mod tests {
             ack_tx.send(requests.register(client_id)).unwrap();
             requests
         });
-        let sender = register_with_ack_for_test(
+        let sender = register_with_timeout(
             &control_tx,
             7,
             NetworkFamily(7),
@@ -383,7 +374,7 @@ mod tests {
         let control_tx_for_helper = control_tx.clone();
         let helper = std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            let sender = register_with_ack_for_test(
+            let sender = register_with_timeout(
                 &control_tx_for_helper,
                 123,
                 NetworkFamily(123),
@@ -430,7 +421,7 @@ mod tests {
         let (sender, elapsed) = helper.join().expect("helper thread panicked");
 
         assert!(
-            sender.is_none(),
+            matches!(sender, Err(RegistrationError::Disconnected)),
             "Disconnect branch must return pre-unregistered=true"
         );
         assert!(

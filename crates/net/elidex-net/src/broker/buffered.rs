@@ -24,7 +24,7 @@ impl NetworkHandle {
     ///
     /// Includes any events buffered during a prior [`fetch_blocking`](Self::fetch_blocking) call.
     ///
-    /// Slot #10.6b: every event is routed through the private
+    /// Slot #10.6b: each channel event is routed through the private
     /// `process_response` helper so
     /// [`NetworkToRenderer::FetchResponse`] arrivals are
     /// removed from the handle's `outstanding_fetches` set
@@ -47,11 +47,8 @@ impl NetworkHandle {
     /// also submission order — `FETCH_ID_COUNTER` is
     /// monotonic).
     pub fn drain_events(&self) -> Vec<NetworkToRenderer> {
-        let prior: Vec<_> = self.buffered.borrow_mut().drain(..).collect();
-        let mut events: Vec<NetworkToRenderer> = Vec::with_capacity(prior.len());
-        for evt in prior {
-            self.process_response(evt, &mut |e| events.push(e));
-        }
+        // Buffered events have already passed through process_response.
+        let mut events: Vec<_> = self.buffered.borrow_mut().drain(..).collect();
         while let Ok(evt) = self.response_rx.try_recv() {
             self.process_response(evt, &mut |e| events.push(e));
         }
@@ -87,7 +84,7 @@ impl NetworkHandle {
     /// - **Non-fetch events** stay in `self.buffered` in the
     ///   same arrival order.
     ///
-    /// Slot #10.6b: every event is routed through the private
+    /// Slot #10.6b: each channel event is routed through the private
     /// `process_response` helper before partition.  The
     /// internal [`NetworkToRenderer::RendererUnregistered`]
     /// back-edge is consumed (never appears in `kept`); on
@@ -135,7 +132,7 @@ impl NetworkHandle {
                 other => kept.push_back(other),
             };
             for evt in prior {
-                self.process_response(evt, &mut emit);
+                emit(evt);
             }
             while let Ok(evt) = self.response_rx.try_recv() {
                 self.process_response(evt, &mut emit);
@@ -222,11 +219,7 @@ impl NetworkHandle {
     /// earlier batch event still sees the not-yet-popped events for every
     /// conn (Codex R3 finding 3 sibling-conn keepalive).
     ///
-    /// Routes the popped event through `process_response` for the
-    /// raw-buffered-`FetchResponse` `outstanding_fetches` bookkeeping and
-    /// asserts the marker-free `buffered` invariant, identical to the
-    /// old whole-buffer pop's post-pop step — only the settle prologue is
-    /// dropped.
+    /// The buffer contains only settled events.
     /// Returns `None` when `buffered` is empty (regardless of any
     /// channel-pending events — this is buffered-only by design).
     ///
@@ -236,17 +229,7 @@ impl NetworkHandle {
     /// Single-threaded content-thread borrows only.
     #[must_use]
     pub fn pop_buffered_front(&self) -> Option<NetworkToRenderer> {
-        let front = self.buffered.borrow_mut().pop_front()?;
-        let mut emitted: Vec<NetworkToRenderer> = Vec::new();
-        self.process_response(front, &mut |e| emitted.push(e));
-        debug_assert_eq!(
-            emitted.len(),
-            1,
-            "pop_buffered_front: front-of-buffer event must emit exactly one event — \
-             `buffered` must never hold a RendererUnregistered marker \
-             (markers are consumed at settle time)",
-        );
-        emitted.into_iter().next()
+        self.buffered.borrow_mut().pop_front()
     }
 
     /// Peek: is there an [`NetworkToRenderer::EventSourceEvent`] pending for
@@ -314,6 +297,12 @@ impl NetworkHandle {
         // the BACK, `rotate_right(n)` moves the tail-n to the FRONT).
         // Test-only helper (no production caller), so the rotate cost
         // is irrelevant (Codex R5-F2).
+        // A caller may supply a raw response alongside previously drained ones.
+        for event in &events {
+            if let NetworkToRenderer::FetchResponse(id, _) = event {
+                self.outstanding_fetches.borrow_mut().remove(id);
+            }
+        }
         let n = events.len();
         buf.extend(events);
         buf.rotate_right(n);
@@ -436,6 +425,10 @@ mod tests {
         let (renderer, response_tx) = handle_with_injectable_channel();
         let fetch_a = FetchId::next();
         let fetch_b = FetchId::next();
+        renderer
+            .outstanding_fetches
+            .borrow_mut()
+            .extend([fetch_a, fetch_b]);
         response_tx
             .send(NetworkToRenderer::WebSocketEvent(
                 3,
@@ -476,6 +469,7 @@ mod tests {
         let (renderer, response_tx) = handle_with_injectable_channel();
         let buffered_id = FetchId::next();
         let arrival_id = FetchId::next();
+        renderer.outstanding_fetches.borrow_mut().insert(arrival_id);
         renderer.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
             buffered_id,
             Ok(ok_response()),
@@ -572,11 +566,10 @@ mod tests {
             5,
             crate::ws::WsEvent::TextMessage("buffered".into()),
         )]);
+        let fid = FetchId::next();
+        renderer.outstanding_fetches.borrow_mut().insert(fid);
         response_tx
-            .send(NetworkToRenderer::FetchResponse(
-                FetchId::next(),
-                Ok(ok_response()),
-            ))
+            .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
             .unwrap();
         response_tx
             .send(NetworkToRenderer::WebSocketEvent(
@@ -683,13 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn pop_buffered_front_bookkeeps_raw_buffered_fetchresponse() {
-        // A `FetchResponse` sitting directly in `buffered` (raw-buffered, not
-        // arriving via the channel) still needs its `outstanding_fetches` id
-        // removed when popped — `pop_buffered_front` routes the popped event
-        // through `process_response` for exactly that bookkeeping (mirrors the
-        // old marker test's bookkeeping intent, minus the marker — markers are
-        // never buffered).
+    fn rebuffer_settles_a_raw_fetch_response_before_pop() {
         let renderer = NetworkHandle::disconnected();
         let fid = FetchId::next();
         renderer.outstanding_fetches.borrow_mut().insert(fid);
@@ -707,7 +694,7 @@ mod tests {
         }
         assert!(
             !renderer.outstanding_fetches.borrow().contains(&fid),
-            "popping a raw-buffered FetchResponse must remove its outstanding_fetches id",
+            "rebuffering a raw FetchResponse must remove its outstanding_fetches id",
         );
     }
 
@@ -786,6 +773,7 @@ mod tests {
 
         // Simulate a mid-callback fetch reply on the channel.
         let fid = FetchId::next();
+        renderer.outstanding_fetches.borrow_mut().insert(fid);
         response_tx
             .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
             .unwrap();
@@ -839,6 +827,7 @@ mod tests {
                 // FetchResponse arrives on the channel and a keepalive peek
                 // (`has_pending_event_for_conn`) settles it into `buffered`'s BACK.
                 let fid = FetchId::next();
+                renderer.outstanding_fetches.borrow_mut().insert(fid);
                 response_tx
                     .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
                     .unwrap();

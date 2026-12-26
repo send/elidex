@@ -80,117 +80,26 @@ fn debug_network_handle() {
 // short-circuits via the slot #10.6b `unregistered` flag.
 // ---------------------------------------------------------------------------
 
-/// Slot #10.6c regression: after `create_renderer_handle`
-/// returns, the broker is guaranteed to have inserted the
-/// renderer's `client_id` into its `clients` map.  We assert
-/// this by issuing a `cancel_fetch` against a freshly-allocated
-/// (and never-issued) `FetchId` immediately after creation —
-/// the broker's `handle_cancel_fetch` path always pushes a
-/// synthetic `Err("aborted")` reply, but ONLY for cids it
-/// recognises in `clients`.  Pre-#10.6c the renderer thread
-/// could send `CancelFetch` on `request_tx` before the broker
-/// had drained the matching `Register` on `control_tx` (the
-/// race window is the broker's `for _ in 0..64` request-drain
-/// loop, which can pull messages that arrived AFTER the start
-/// of the iteration), so the cid would not be in `clients` and
-/// the gate would silently drop the message — the renderer
-/// would never observe the synthetic reply.  Post-#10.6c the
-/// ack handshake makes that race impossible.
-///
-/// Drains for up to 1 s (generous for a healthy broker; the
-/// reply arrives in a couple of broker iterations on
-/// loopback) so the test stays robust on loaded CI without
-/// converting the gate into a fixed-sleep timing oracle
-/// (lesson #133).
+/// The first request must reach the registered client immediately after
+/// its factory returns. A default request fails validation in the worker.
+fn assert_registered(handle: &NetworkHandle) {
+    let id = handle.fetch_async(crate::Request::default());
+    assert!(
+        matches!(handle.response_rx.recv_timeout(Duration::from_secs(5)),
+        Ok(NetworkToRenderer::FetchResponse(actual, Err(_))) if actual == id)
+    );
+}
+
 #[test]
 fn create_renderer_handle_synchronously_registers_cid() {
     let np = spawn_network_process(test_client());
-    let renderer = np.create_renderer_handle();
-
-    let probe = FetchId::next();
-    assert!(
-        renderer.cancel_fetch(probe),
-        "fresh renderer's cancel_fetch send failed — handle should be live post-#10.6c"
-    );
-
-    // Wait for the broker's synthetic `Err("aborted")` reply.
-    // Without the ack handshake, the CancelFetch could land in
-    // the broker's request-drain phase before the matching
-    // Register reaches `clients.insert`, and the stale-cid
-    // gate would drop it silently → no synthetic reply ever
-    // arrives → this loop would time out.
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    let mut saw = false;
-    while std::time::Instant::now() < deadline {
-        let events = renderer.drain_events();
-        if events.iter().any(|ev| {
-            matches!(
-                ev,
-                NetworkToRenderer::FetchResponse(rid, Err(msg))
-                    if *rid == probe && msg.contains("aborted")
-            )
-        }) {
-            saw = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        saw,
-        "broker did not emit synthetic 'aborted' reply for post-create CancelFetch \
-         within 1s — Register did not happen-before CancelFetch (slot #10.6c regression)"
-    );
-
-    np.shutdown();
+    assert_registered(&np.create_renderer_handle());
 }
 
-/// Slot #10.6c (Copilot R7) regression: same happens-before
-/// guarantee for `NetworkHandle::create_sibling_handle`.  The
-/// sibling factory drives its own `register_with_ack`
-/// invocation (separate code path from the parent factory),
-/// so the worker-handle Register × request race could regress
-/// independently if no test exercises it.  We probe the
-/// guarantee the same way as
-/// `create_renderer_handle_synchronously_registers_cid`: issue
-/// `cancel_fetch` for a freshly-allocated id immediately after
-/// creation and assert the broker emits a synthetic
-/// `Err("aborted")` (which only fires when the cid is in
-/// `clients`, i.e. Register has been processed).
 #[test]
 fn create_sibling_handle_synchronously_registers_cid() {
     let np = spawn_network_process(test_client());
-    let parent = np.create_renderer_handle();
-    let sibling = parent.create_sibling_handle();
-
-    let probe = FetchId::next();
-    assert!(
-        sibling.cancel_fetch(probe),
-        "fresh sibling's cancel_fetch send failed — handle should be live post-#10.6c"
-    );
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    let mut saw = false;
-    while std::time::Instant::now() < deadline {
-        let events = sibling.drain_events();
-        if events.iter().any(|ev| {
-            matches!(
-                ev,
-                NetworkToRenderer::FetchResponse(rid, Err(msg))
-                    if *rid == probe && msg.contains("aborted")
-            )
-        }) {
-            saw = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        saw,
-        "broker did not emit synthetic 'aborted' reply for post-create-sibling CancelFetch \
-         within 1s — Register did not happen-before CancelFetch on the sibling code path"
-    );
-
-    np.shutdown();
+    assert_registered(&np.create_renderer_handle().create_sibling_handle());
 }
 
 /// Slot #10.6c regression: when the broker has already
