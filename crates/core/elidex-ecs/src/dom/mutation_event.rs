@@ -45,7 +45,7 @@ use hecs::Entity;
 
 use crate::EcsDom;
 
-/// Scope of a [`MutationEvent::CloneCreated`] event: which of the root's
+/// Scope of a [`CreationCause::Clone`] event: which of the root's
 /// descendants were created by the same DOM §4.4 "clone a node" call.
 /// `Subtree`: step 5 ran (subtree true), so the light children and, under
 /// step 6.7, the shadow children of a clonable shadow host. `SelfOnly`: step 5
@@ -56,6 +56,22 @@ use crate::EcsDom;
 pub enum CloneScope {
     Subtree,
     SelfOnly,
+}
+
+/// What created the subtree of a [`MutationEvent::SubtreeCreated`]. Both causes are
+/// element creation that appends each attribute to the new element, so both owe the
+/// attribute change steps: WHATWG DOM §4.9 *append an attribute* step 4 → *handle
+/// attribute changes* step 3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreationCause {
+    /// One "clone a node" call: WHATWG DOM §4.4 *clone a node* steps 2, 5 and 6.7;
+    /// *clone a single node* step 2.6 appends the attributes.
+    Clone(CloneScope),
+    /// One fragment parse: WHATWG HTML §13.4 *HTML fragment parsing algorithm* steps
+    /// 5 to 7; HTML §13.2.6.1 *create an element for a token* step 25 appends the
+    /// attributes. Also the build of a `DOMParser` document (HTML §8.5.1
+    /// `parseFromString` step 4), which elidex runs as a fragment parse.
+    FragmentParse,
 }
 
 /// One contents segment of a [`MutationEvent::Adopt`]: a `<template>`'s
@@ -150,14 +166,9 @@ pub struct AdoptedContents {
 ///   DOM §4.9** Interface Element `getAttribute` (case-insens match
 ///   for HTML documents).
 ///
-/// - [`Self::CloneCreated`] — fired by `EcsDom::fire_clone_created` once a
-///   "clone a node" call has created the whole copy, before the cloning
-///   entry returns. Source spec: **WHATWG DOM §4.4** Interface Node, "clone
-///   a node" (steps 2, 5 and 6.7 define the created set). [`CloneScope`]
-///   records exactly whether step 5 ran (subtree true): step 6.7 runs under
-///   both scopes. The `SelfOnly` walk visits the ShadowRoot entity created at
-///   step 6.4 and the `Subtree` walk does not; see
-///   `EcsDom::for_each_clone_created` for the visit set.
+/// - [`Self::SubtreeCreated`] — fired by `EcsDom::fire_subtree_created` once a
+///   subtree that a clone or a fragment parse created exists as a whole, before
+///   script can observe it. Source specs: see [`CreationCause`].
 ///
 /// - [`Self::Adopt`] — fired by `EcsDom::adopt` (and the insertion
 ///   primitives' adoption) after the adopt walk re-homed the subtree and
@@ -379,11 +390,24 @@ pub enum MutationEvent<'a> {
         new_value: Option<&'a DomString>,
     },
 
-    /// A "clone a node" call completed: `root` and its `scope` were created.
-    /// Fired by `EcsDom::fire_clone_created` from the canonical cloner's
-    /// entry, after the whole copy exists and before the entry returns.
-    /// Walk the created set with `EcsDom::for_each_clone_created`.
-    CloneCreated { root: Entity, scope: CloneScope },
+    /// `cause` created the subtree of `root`. elidex batches the attribute change
+    /// steps of the created elements ([`CreationCause`]) into this one event.
+    ///
+    /// The created set, of which script has observed no node (T3-pre memo §4.2):
+    ///
+    /// - `Clone(scope)`: every node that the clone call created, once per call.
+    ///   `EcsDom::for_each_clone_created` is the base walk of the set. It does not
+    ///   enter the cloned template contents (HTML §4.12.3), and only its `SelfOnly`
+    ///   walk visits the ShadowRoot entity of *clone a node* step 6.4.
+    /// - `FragmentParse`: the shadow-including inclusive descendants (DOM §4.8) of
+    ///   `root` with the template contents (HTML §4.12.3) of every `template` among
+    ///   them, recursively, as they were when the parse returned `root`. One event
+    ///   per returned root.
+    ///
+    /// A clone's event is dispatched before the cloner returns. A parse's event is
+    /// dispatched before the caller places `root`, or, inside an open
+    /// [`DispatcherTake`](crate::DispatcherTake) window, at the close of that window.
+    SubtreeCreated { root: Entity, cause: CreationCause },
 
     /// WHATWG DOM §4.5 *adopt* (`#concept-node-adopt`) re-homed `node`'s
     /// shadow-including inclusive descendants: fired once per adopt call,

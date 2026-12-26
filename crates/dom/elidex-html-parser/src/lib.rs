@@ -21,9 +21,9 @@ mod transport;
 use transport::Transport;
 
 pub use charset::{detect_and_decode, DecodeResult, EncodingConfidence};
-// `ParseResult`, `ParseTier`, `ParseFragmentOptions`, `StrictParseError`,
-// and `parse_fragment_strict` are owned by the engine-independent
-// `elidex-html-parser-strict` crate (the strict-mode SoT). They are
+// `ParseResult`, `ParseTier`, `ParseFragmentOptions` and `StrictParseError`
+// are owned by the engine-independent `elidex-html-parser-strict` crate (the
+// strict-mode SoT). They are
 // re-exported here so existing `elidex_html_parser::…` import paths keep
 // working; the tolerant html5ever entry points below produce the same
 // `ParseResult` type (tagged `ParseTier::Recovered`).
@@ -31,14 +31,12 @@ pub use charset::{detect_and_decode, DecodeResult, EncodingConfidence};
 // `parse_strict` is intentionally NOT re-exported: this crate defines its
 // own [`parse_strict`] wrapper (below) that runs the derived-component pass,
 // so every public document entry point (`parse_html` / `parse_progressive` /
-// `parse_strict`) yields a complete `ParseResult`. `parse_fragment_strict`
-// stays the raw re-export — the fragment derived-component pass lives in the
-// [`parse_fragment_progressive`] dispatcher (§11.3 slice 2b), which every
-// fragment caller routes through, so the raw strict entry never reaches a
-// caller un-derived.
+// `parse_strict`) yields a complete `ParseResult`. Neither backend's fragment
+// entry is reachable through this crate: every fragment caller goes through
+// `parse_fragment_progressive_checked`, which runs the fragment
+// derived-component pass and fires the creation event.
 pub use elidex_html_parser_strict::{
-    parse_fragment_strict, Markup, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts,
-    StrictParseError,
+    Markup, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts, StrictParseError,
 };
 
 use convert::convert_document;
@@ -102,18 +100,13 @@ pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, Stri
 /// children via the shared [`elidex_ecs::EcsDom::finish_detached_fragment`]
 /// teardown — so a strict-first dispatcher ([`parse_fragment_progressive`])
 /// routes either backend through one detached-return contract
-/// (One-issue-one-way).
-pub fn parse_html_fragment(
-    html: &str,
-    context: elidex_ecs::Entity,
-    dom: &mut elidex_ecs::EcsDom,
-    opts: ParseFragmentOptions,
-) -> Vec<elidex_ecs::Entity> {
-    parse_html_fragment_checked(html, context, dom, opts).unwrap_or_default()
-}
-
-/// Return failure when the parser cannot verify its throwaway tree.
-pub fn parse_html_fragment_checked<'a>(
+/// (One-issue-one-way). Returns `None` when the parser cannot verify its throwaway
+/// tree.
+///
+/// Fires no creation event: [`parse_fragment_progressive_checked`], its only
+/// production caller, fires `MutationEvent::SubtreeCreated` for each returned root
+/// (T3-pre memo §4.3).
+fn parse_html_fragment_checked<'a>(
     html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
@@ -290,7 +283,7 @@ pub fn parse_progressive(bytes: &[u8], charset_hint: Option<&str>) -> ParseResul
 ///
 /// Tries the strict (Tier-1) fragment parser first; conforming fragments take
 /// the fast strict path. On the first WHATWG HTML `§13.2.2` parse error it
-/// falls back to the tolerant html5ever backend ([`parse_html_fragment`]) over
+/// falls back to the tolerant html5ever backend (`parse_html_fragment_checked`) over
 /// an **uncontaminated** `dom` (the strict parser rolls back its partial
 /// subtree on reject, leaving `dom` pristine — `parse_fragment_strict`'s
 /// contract). Both backends honour the identical detached-return contract: the
@@ -309,7 +302,16 @@ pub fn parse_fragment_progressive<'a>(
     parse_fragment_progressive_checked(html, context, dom, opts).unwrap_or_default()
 }
 
-/// Return failure when the parser cannot verify its throwaway tree.
+/// [`parse_fragment_progressive`], but `None` when the parser cannot verify its
+/// throwaway tree.
+///
+/// Every production fragment parse returns its nodes through this function (HTML
+/// §13.4 *HTML fragment parsing algorithm* step 7), so it is the one place that fires
+/// [`MutationEvent::SubtreeCreated`](elidex_ecs::MutationEvent::SubtreeCreated) with
+/// the cause `FragmentParse`: once per returned root, in the returned order, after
+/// the window of either backend has closed and before the caller places the root. A
+/// new path that creates nodes by parsing a fragment must go through it, or its
+/// elements get no creation processing (T3-pre memo §4.3).
 pub fn parse_fragment_progressive_checked<'a>(
     html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
@@ -317,7 +319,8 @@ pub fn parse_fragment_progressive_checked<'a>(
     opts: ParseFragmentOptions,
 ) -> Option<Vec<elidex_ecs::Entity>> {
     let html = html.into();
-    match elidex_html_parser_strict::parse_fragment_strict_checked(html, context, dom, opts) {
+    let strict = elidex_html_parser_strict::parse_fragment_strict_checked(html, context, dom, opts);
+    let roots = match strict {
         Ok(roots) => {
             // The strict tree-builder crate is DOM-semantics-free, so the
             // parser-owned derived components (CustomElementState §4.13.3 /
@@ -329,15 +332,19 @@ pub fn parse_fragment_progressive_checked<'a>(
             for &root in &roots {
                 element_init::derive_element_components(dom, root);
             }
-            Some(roots)
+            roots
         }
         // Tier-2 fallback over the pristine dom; the tolerant path derives
         // inline during conversion.
         Err(elidex_html_parser_strict::FragmentBuildError::Markup(_)) => {
-            parse_html_fragment_checked(html, context, dom, opts)
+            parse_html_fragment_checked(html, context, dom, opts)?
         }
-        Err(elidex_html_parser_strict::FragmentBuildError::DamagedTree) => None,
+        Err(elidex_html_parser_strict::FragmentBuildError::DamagedTree) => return None,
+    };
+    for &root in &roots {
+        dom.fire_subtree_created(root, elidex_ecs::CreationCause::FragmentParse);
     }
+    Some(roots)
 }
 
 #[cfg(test)]

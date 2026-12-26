@@ -287,12 +287,13 @@ pub(in crate::vm) fn try_define(
             return Ok(Definition::Accepted);
         }
     }
-    let raw = JsValue::String(sid);
     let result = match obj.kind {
-        ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, raw, data()?),
+        ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, sid, data()?),
         _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(Definition::Ordinary),
         #[cfg(feature = "compat-webapi")]
-        ObjectKind::Storage { .. } => super::storage::try_set(vm, id, raw, data()?),
+        ObjectKind::Storage { .. } => {
+            super::storage::try_set(vm, id, JsValue::String(sid), data()?)
+        }
         ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap => {
             if supports_key(vm, id, sid)? {
                 return Ok(Definition::Refused(

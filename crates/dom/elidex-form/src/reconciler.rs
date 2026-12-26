@@ -4,9 +4,8 @@
 //! Subscribes to [`MutationEvent::AttributeChange`] (per-attr partial
 //! reconciliation of FCS fields), [`MutationEvent::Insert`]
 //! (FCS-absence-guarded attach for newly-inserted form-control
-//! elements) and [`MutationEvent::CloneCreated`] (the HTML §4.10.5 /
-//! §4.10.11 cloning steps over a fresh clone, run at dispatch inside the
-//! cloner) via the D-31 `ConsumerDispatcher` typed composer (plain
+//! elements) and [`MutationEvent::SubtreeCreated`] (for a clone, the HTML
+//! §4.10.5 / §4.10.11 cloning steps, run at dispatch inside the cloner) via the D-31 `ConsumerDispatcher` typed composer (plain
 //! `pub fn handle`, per sibling-consumer convention).
 //!
 //! ECS-native first: `FormControlState` is a derived component
@@ -21,7 +20,7 @@
 //! Per-attr arms cite their respective HTML sections (§4.10.5.3.x for
 //! input-common attrs, §4.10.19.x for naming/disabled/autofill).
 
-use elidex_ecs::{EcsDom, Entity, MutationEvent, TagType};
+use elidex_ecs::{CreationCause, EcsDom, Entity, MutationEvent, TagType};
 
 use crate::value_mode::apply_type_change_value_migration;
 use crate::{create_form_control_state, parse_positive_with_fallback, sanitize_for_type_change};
@@ -60,9 +59,29 @@ impl FormControlReconciler {
                     handle_attribute_change(node, name, new_value, dom);
                 }
             }
-            MutationEvent::CloneCreated { root, scope } => {
-                crate::clone::apply_clone_form_state(dom, root, scope);
-            }
+            MutationEvent::SubtreeCreated { root, cause } => match cause {
+                CreationCause::Clone(scope) => {
+                    crate::clone::apply_clone_form_state(dom, root, scope);
+                }
+                CreationCause::FragmentParse => {
+                    // A parser-created resettable element (HTML §4.10.2) that is not a
+                    // form-associated custom element is reset (HTML §4.10.23) at its
+                    // creation (HTML §13.2.6.1 *create an element for a token* step
+                    // 28), which elidex does by attaching `FormControlState`. When
+                    // a fragment parsed after the bind is placed in the tree, the
+                    // `Insert` arm attaches it, and its walk does not enter template
+                    // contents (HTML §4.12.3):
+                    // `#11-form-control-state-template-contents-fragment-parse`, whose
+                    // fix goes in this arm (T3-pre memo §8.3 item 2). `DOMParser`'s
+                    // build sends no `Insert`: `parse_into_inert_document` attaches it
+                    // in a walk of its own, template contents included. The form
+                    // *cloning steps* (HTML §4.10.5, §4.10.11; DOM §4.4 *clone a node*
+                    // step 3) are the `Clone` arm's.
+                    //
+                    // The window in which no consumer acts on this cause, and what
+                    // ends it: T3-pre memo DoD item 7.
+                }
+            },
             _ => {}
         }
     }

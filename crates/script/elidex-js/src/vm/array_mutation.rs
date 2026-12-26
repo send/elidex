@@ -37,7 +37,7 @@ pub(super) fn delete_index_or_throw(vm: &mut VmInner, id: ObjectId, i: u64) -> R
     let deleted = if let Some(ok) = vm.try_delete_array_slot(id, i) {
         ok
     } else {
-        let key = vm.make_property_key(number(i))?;
+        let key = vm.to_property_key(number(i))?;
         vm.try_delete_property(id, key)?
     };
     if !deleted {
