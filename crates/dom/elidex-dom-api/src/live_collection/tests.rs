@@ -346,7 +346,7 @@ fn cache_preserved_different_subtree() {
 
     // The version on `div` should not have changed.
     assert_eq!(
-        Some(dom.inclusive_descendants_version(div)),
+        Some((div, dom.inclusive_descendants_version(div))),
         version_after_first
     );
     assert_eq!(coll.length(&dom), 0);
@@ -357,7 +357,7 @@ fn cache_uninitialized_state_distinct_from_any_real_version() {
     // Regression: `cached_version` was a `u64` with `u64::MAX` as
     // an "uninitialized" sentinel, which could legally collide
     // with `EcsDom::rev_version`'s `wrapping_add(1)` value at
-    // wraparound. `Option<u64>` makes the "no refresh has run"
+    // wraparound. `Option` makes the "no refresh has run"
     // state structurally distinct from any real version.
     let (dom, doc) = setup_dom();
     let coll = LiveCollection::new(
