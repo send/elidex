@@ -562,3 +562,34 @@ async fn storage_load_uses_the_client_cookie_policy() {
         assert_eq!((attached, saved), (!omit, !omit));
     }
 }
+
+#[tokio::test]
+async fn cors_redirect_uses_original_include_for_connection_selection() {
+    let client = scripted_client();
+    let first = Url::parse("https://a.example.test/start").unwrap();
+    let last = Url::parse("https://b.example.test/end").unwrap();
+    let a = client.transport.script_http1(&first).await;
+    let mut include = client.transport.script_http1(&last).await;
+    // Make the uncredentialed connection the most recent idle entry.
+    let mut omit = client.transport.script_http1(&last).await;
+    let request = Request {
+        method: "GET".into(),
+        origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+        url: first,
+        mode: crate::RequestMode::Cors,
+        credentials: crate::CredentialsMode::Include,
+        ..Default::default()
+    };
+    let server = async {
+        serve_once(a,format!("HTTP/1.1 302 Found\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await.unwrap();
+        let (stream, selected) = tokio::select! {
+            _ = read_head(&mut include) => (&mut include, true),
+            _ = read_head(&mut omit) => (&mut omit, false),
+        };
+        stream.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://a.example.test\r\nAccess-Control-Allow-Credentials: true\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        selected
+    };
+    let (result, selected) = tokio::join!(client.send(request), server);
+    assert_eq!(result.unwrap().status, 200);
+    assert!(selected);
+}
