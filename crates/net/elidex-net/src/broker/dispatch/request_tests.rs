@@ -1,5 +1,6 @@
 use super::*;
 use crate::broker::requests::RequestSender;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn register(
     state: &mut NetworkProcessState,
@@ -8,13 +9,14 @@ fn register(
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
 ) {
-    register_family(state, client_id, NetworkFamily(client_id))
+    register_family(state, client_id, FamilyId(client_id), Arc::default())
 }
 
 fn register_family(
     state: &mut NetworkProcessState,
     client_id: u64,
-    family: NetworkFamily,
+    family: FamilyId,
+    ended: Arc<AtomicBool>,
 ) -> (
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
@@ -25,6 +27,7 @@ fn register_family(
         state.handle_control(NetworkProcessControl::RegisterRenderer {
             client_id,
             family,
+            ended,
             response_tx,
             ack_tx
         })
@@ -101,9 +104,10 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
     let mut state = NetworkProcessState::new(4);
     state.active_workers = 4;
     let client = Arc::new(NetClient::default());
-    let family = NetworkFamily(1);
-    let (a, _ra) = register(&mut state, 1);
-    let (b, _rb) = register_family(&mut state, 2, family);
+    let family = FamilyId(1);
+    let ended = Arc::new(AtomicBool::new(false));
+    let (a, _ra) = register_family(&mut state, 1, family, ended.clone());
+    let (b, _rb) = register_family(&mut state, 2, family, ended.clone());
     let (other, _rc) = register(&mut state, 3);
     fetch(&a);
     fetch(&b);
@@ -115,6 +119,7 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
         fetch(&b);
     }
     let second = fetch(&other);
+    ended.store(true, Ordering::Release);
     state.handle_control(NetworkProcessControl::EndFamily(family));
     assert!(state.waiting.is_empty());
     for sender in [a, b] {
@@ -132,13 +137,16 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
 #[test]
 fn ended_family_declines_registration_without_a_receiver() {
     let mut state = NetworkProcessState::new(1);
-    let family = NetworkFamily(1);
+    let family = FamilyId(1);
+    let ended = Arc::new(AtomicBool::new(false));
+    ended.store(true, Ordering::Release);
     state.handle_control(NetworkProcessControl::EndFamily(family));
     let (response_tx, _responses) = crossbeam_channel::unbounded();
     let (ack_tx, ack) = crossbeam_channel::bounded(1);
     state.handle_control(NetworkProcessControl::RegisterRenderer {
         client_id: 2,
         family,
+        ended,
         response_tx,
         ack_tx,
     });
@@ -353,4 +361,56 @@ fn first_broker_action_settles_a_waiting_subscription() {
             assert!(rx.is_empty() && state.waiting.is_empty());
         }
     }
+}
+
+#[test]
+fn retirement_prevents_assignment_before_the_next_control_turn() {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let tx = Arc::new(tx);
+    let control = Arc::clone(&tx);
+    let root = std::thread::spawn(move || crate::broker::NetworkFamily::root(&control));
+    let mut state = NetworkProcessState::new(1);
+    state.handle_control(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+    let root = root.join().unwrap();
+    let client = Arc::new(NetClient::default());
+    state.active_workers = 1;
+    let queued = root.fetch_async(Request::default());
+    state.drain_requests(&client);
+    root.family().end();
+    let late = root.fetch_async(Request::default());
+    state.active_workers = 0;
+    state.start_waiting_fetches(&client);
+    state.drain_requests(&client);
+    assert_eq!(state.active_workers, 0);
+    assert!(state.waiting.is_empty());
+    let replies = root.drain_fetch_responses_only();
+    assert!(matches!(replies.as_slice(), [(a,Err(_)),(b,Err(_))] if *a==queued && *b==late));
+
+    let (_, port) = crate::ws::ws_command_channel();
+    for open in [
+        RendererToNetwork::WebSocketOpen {
+            conn_id: 1,
+            url: "ws://example.org/".parse().unwrap(),
+            commands: port,
+            protocols: vec![],
+            origin: "http://example.org".into(),
+        },
+        RendererToNetwork::EventSourceOpen {
+            conn_id: 2,
+            url: "https://example.org/".parse().unwrap(),
+            last_event_id: None,
+            origin: None,
+            with_credentials: false,
+        },
+    ] {
+        state.handle_request(root.client_id(), BrokerRequest::Message(open), &client);
+    }
+    assert!(state.ws_handles.is_empty() && state.sse_handles.is_empty());
+    assert!(matches!(
+        root.drain_events().as_slice(),
+        [
+            NetworkToRenderer::WebSocketEvent(1, _),
+            NetworkToRenderer::EventSourceEvent(2, SseEvent::FatalError(_))
+        ]
+    ));
 }

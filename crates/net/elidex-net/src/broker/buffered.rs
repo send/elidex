@@ -329,7 +329,7 @@ mod tests {
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
         let handle = NetworkHandle {
             client_id: 0,
-            family: crate::broker::NetworkFamily(0),
+            family: crate::broker::NetworkFamily::disconnected(),
             request_tx,
             control_tx,
             response_rx,
