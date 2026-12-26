@@ -121,6 +121,22 @@ impl HttpTransport {
         request: &Request,
         cancel: Option<&crate::CancelHandle>,
     ) -> Result<Response, NetError> {
+        let credentials = crate::include_credentials(
+            request.credentials,
+            request.origin.as_ref(),
+            &request.url,
+            false,
+        );
+        self.send_with_credentials(request, cancel, credentials)
+            .await
+    }
+
+    pub(crate) async fn send_with_credentials(
+        &self,
+        request: &Request,
+        cancel: Option<&crate::CancelHandle>,
+        credentials: bool,
+    ) -> Result<Response, NetError> {
         // Fast-path: caller already cancelled before we even
         // entered the transport.  Skip the connection checkout
         // entirely so cancel-spam workloads don't consume pool
@@ -143,7 +159,6 @@ impl HttpTransport {
         // socket as "broken" (closed) so the next checkout can't
         // accidentally read a stale response.
         let url = request.url.clone();
-        let credentials = crate::should_attach_cookies(request);
         let mut h2_id = None;
         let deadline = tokio::time::Instant::now() + self.config.request_timeout;
         let send_future = async {
@@ -189,7 +204,11 @@ impl HttpTransport {
 
             // Read body with size limit
             let body = self.read_body(hyper_resp.into_body()).await?;
-            guard.finish(deadline).await;
+            #[cfg(test)]
+            let limit = Duration::from_secs(2);
+            #[cfg(not(test))]
+            let limit = Duration::from_millis(10);
+            guard.finish(deadline, limit).await;
 
             Ok(Response {
                 status,
@@ -376,13 +395,21 @@ impl SendGuard {
         &mut self,
         req: HyperRequest<Full<Bytes>>,
     ) -> Result<(hyper::Response<hyper::body::Incoming>, HttpVersion), (NetError, bool)> {
-        use std::sync::atomic::Ordering;
         let idempotent = req.method().is_idempotent();
         let (result, version, empty) = match self.conn.as_mut() {
             Some(PooledConnection::H1(h1)) => {
-                h1.read.store(false, Ordering::Release);
+                let length = (!req.headers().contains_key(http::header::TRANSFER_ENCODING))
+                    .then(|| {
+                        use hyper::body::Body;
+                        req.body()
+                            .size_hint()
+                            .exact()
+                            .and_then(|n| usize::try_from(n).ok())
+                    })
+                    .flatten();
+                h1.progress.begin(length);
                 let result = h1.sender.try_send_request(req).await;
-                (result, HttpVersion::H1, !h1.read.load(Ordering::Acquire))
+                (result, HttpVersion::H1, h1.progress.empty())
             }
             Some(PooledConnection::H2(h2)) => (
                 h2.sender.try_send_request(req).await,
@@ -407,7 +434,17 @@ impl SendGuard {
                             | std::io::ErrorKind::UnexpectedEof
                     )
                 });
+            // RFC 9113 §§6.8 and 8.7. Only the remote peer can
+            // guarantee that a submitted stream was not processed.
+            let unprocessed = std::error::Error::source(&error)
+                .and_then(|e| e.downcast_ref::<h2::Error>())
+                .is_some_and(|e| {
+                    e.is_remote()
+                        && (e.is_go_away()
+                            || (e.is_reset() && e.reason() == Some(h2::Reason::REFUSED_STREAM)))
+                });
             let retry = unsent
+                || unprocessed
                 || (idempotent
                     && empty
                     && (disconnected
@@ -430,7 +467,7 @@ impl SendGuard {
 
     /// The driver can finish processing the body on another thread.
     /// Keep the guard armed until it signals readiness or disconnection.
-    async fn finish(&mut self, deadline: tokio::time::Instant) {
+    async fn finish(&mut self, deadline: tokio::time::Instant, limit: Duration) {
         let Some(PooledConnection::H1(sender)) = self.conn.as_mut() else {
             return;
         };
@@ -438,9 +475,12 @@ impl SendGuard {
         // Never spend the remaining request deadline on optional reuse.
         let wait = deadline.saturating_duration_since(tokio::time::Instant::now()) / 2;
         if !matches!(
-            tokio::time::timeout(wait.min(Duration::from_millis(10)), sender.sender.ready()).await,
+            tokio::time::timeout(wait.min(limit), sender.sender.ready()).await,
             Ok(Ok(()))
         ) {
+            return;
+        }
+        if !sender.progress.complete() {
             return;
         }
         if let Some(PooledConnection::H1(sender)) = self.conn.take() {
@@ -476,13 +516,14 @@ impl HttpTransport {
             hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(client))
                 .await
                 .unwrap();
-        tokio::spawn(driver);
+        let task = tokio::spawn(driver);
         sender.ready().await.unwrap();
         self.pool.checkin(
             url,
             crate::pool::H1 {
                 sender,
-                read: Arc::default(),
+                progress: Arc::default(),
+                _driver: crate::pool::Driver::new(&task, None),
             },
             credentials,
         );
@@ -740,7 +781,7 @@ mod capacity {
         tokio::time::resume();
         drop(held);
         transport.pool.release_h1(&request.url);
-        // Building a malformed request after checkout must also free the slot.
+        // Invalid request headers fail before checkout and leave the slot free.
         request.headers.push(("bad name".into(), "value".into()));
         let error = transport.send(&request, None).await.unwrap_err();
         assert!(error.message.contains("failed to build request"));

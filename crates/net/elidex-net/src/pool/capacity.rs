@@ -118,11 +118,12 @@ async fn return_during_global_wait_reuses_the_sender_in_order() {
     let _permit = pool.global_semaphore.acquire().await.unwrap();
     let (stream, _peer) = tokio::io::duplex(4096);
     let (mut sender, driver) = http1::handshake(TokioIo::new(stream)).await.unwrap();
-    tokio::spawn(driver);
+    let task = tokio::spawn(driver);
     sender.ready().await.unwrap();
     let sender = H1 {
         sender,
-        read: Arc::default(),
+        progress: Arc::default(),
+        _driver: crate::pool::Driver::new(&task, None),
     };
     let mut first = Box::pin(pool.checkout(&url));
     let mut second = Box::pin(pool.checkout(&url));

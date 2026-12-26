@@ -29,7 +29,7 @@ use bytes::Bytes;
 /// Fetch §4.5 resumes fetching at the new URL. The preflight cache
 /// is required for redirected requests that need Fetch §4.8.
 ///
-/// The second tuple element is the wire mode for cookie storage.
+/// A missing cookie jar disables credentials for this client.
 /// Elidex limits Include to SameOrigin after a cross-origin CORS hop.
 ///
 /// On success the returned [`Response`] carries:
@@ -43,7 +43,8 @@ pub async fn follow_redirects(
     max_redirects: u32,
     preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
-) -> Result<(Response, CredentialsMode), NetError> {
+    cookies: Option<&crate::CookieJar>,
+) -> Result<Response, NetError> {
     let skip_ssrf = transport.config().allow_private_ips;
     let mut redirects = 0u32;
     let redirect_mode = request.redirect;
@@ -55,7 +56,27 @@ pub async fn follow_redirects(
     let mut tainted = false;
 
     let mut response = loop {
-        let response = transport.send(&request, cancel).await?;
+        // Fetch §4.6 steps 8.3–4, 8.21 and 14. Use the same decision
+        // for this hop's cookies, pooled connection and response.
+        let include = cookies.is_some()
+            && crate::include_credentials(
+                request.credentials,
+                request.origin.as_ref(),
+                &request.url,
+                tainted,
+            );
+        let jar = cookies.filter(|_| include);
+        let original_len = request.headers.len();
+        if let Some(header) = jar.and_then(|jar| jar.cookie_header_for_url(&request.url)) {
+            request.headers.push(("cookie".into(), header));
+        }
+        let response = transport
+            .send_with_credentials(&request, cancel, include)
+            .await?;
+        request.headers.truncate(original_len);
+        if let Some(jar) = jar {
+            jar.store_from_response(&response.url, &response.headers);
+        }
 
         if !is_redirect(response.status) {
             break response;
@@ -148,7 +169,7 @@ pub async fn follow_redirects(
     };
     response.url_list = url_list;
     response.is_redirect_tainted = tainted;
-    Ok((response, request.credentials))
+    Ok(response)
 }
 
 /// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
@@ -349,9 +370,16 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
-            .await
-            .unwrap();
+        let response = follow_redirects(
+            &transport,
+            request,
+            20,
+            None,
+            None,
+            Some(&crate::CookieJar::new()),
+        )
+        .await
+        .unwrap();
         assert_eq!(response.status, 200);
     }
 
@@ -394,7 +422,15 @@ mod tests {
             ..Default::default()
         };
 
-        let result = follow_redirects(&transport, request, 20, None, None).await;
+        let result = follow_redirects(
+            &transport,
+            request,
+            20,
+            None,
+            None,
+            Some(&crate::CookieJar::new()),
+        )
+        .await;
         assert!(result.is_err());
     }
 
@@ -461,9 +497,16 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
-            .await
-            .unwrap();
+        let response = follow_redirects(
+            &transport,
+            request,
+            20,
+            None,
+            None,
+            Some(&crate::CookieJar::new()),
+        )
+        .await
+        .unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(response.body.as_ref(), b"ok");
     }
@@ -560,9 +603,16 @@ mod tests {
             let reply = format!("HTTP/1.1 302 Found\r\n{fields}Content-Length: 0\r\n\r\n");
             let port = spawn_one_shot(reply.as_bytes()).await;
             let request = get_request(&format!("http://127.0.0.1:{port}/"));
-            let error = follow_redirects(&transport, request, 0, None, None)
-                .await
-                .unwrap_err();
+            let error = follow_redirects(
+                &transport,
+                request,
+                0,
+                None,
+                None,
+                Some(&crate::CookieJar::new()),
+            )
+            .await
+            .unwrap_err();
             assert_eq!(error.kind, expected, "{fields}");
         }
     }
@@ -582,11 +632,19 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.redirect = mode;
             let url = request.url.clone();
-            let result = follow_redirects(&transport, request, 0, None, None).await;
+            let result = follow_redirects(
+                &transport,
+                request,
+                0,
+                None,
+                None,
+                Some(&crate::CookieJar::new()),
+            )
+            .await;
             if mode == RedirectMode::Error {
                 assert_eq!(result.unwrap_err().kind, NetErrorKind::BadRedirect);
             } else {
-                let (res, _) = result.unwrap();
+                let res = result.unwrap();
                 assert_eq!(res.status, 302);
                 assert_eq!(res.body.as_ref(), b"ok");
                 assert_eq!(res.url_list, [url]);
@@ -609,7 +667,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.mode = RequestMode::Cors;
             request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&request.url));
-            let error = follow_redirects(&transport, request, 0, None, None).await.unwrap_err();
+            let error = follow_redirects(&transport, request, 0, None, None, Some(&crate::CookieJar::new())).await.unwrap_err();
             assert_eq!(error.kind, expected);
         }
     }
@@ -633,9 +691,16 @@ mod tests {
             redirect: RedirectMode::Error,
             ..Default::default()
         };
-        let err = follow_redirects(&transport, request, 20, None, None)
-            .await
-            .unwrap_err();
+        let err = follow_redirects(
+            &transport,
+            request,
+            20,
+            None,
+            None,
+            Some(&crate::CookieJar::new()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.kind, NetErrorKind::BadRedirect);
     }
 
@@ -658,9 +723,16 @@ mod tests {
             redirect: RedirectMode::Manual,
             ..Default::default()
         };
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
-            .await
-            .unwrap();
+        let response = follow_redirects(
+            &transport,
+            request,
+            20,
+            None,
+            None,
+            Some(&crate::CookieJar::new()),
+        )
+        .await
+        .unwrap();
         assert_eq!(response.status, 302);
     }
 
@@ -747,9 +819,16 @@ mod tests {
             ..Default::default()
         });
         let request = get_request(&format!("http://127.0.0.1:{port}{start_path}"));
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
-            .await
-            .unwrap();
+        let response = follow_redirects(
+            &transport,
+            request,
+            20,
+            None,
+            None,
+            Some(&crate::CookieJar::new()),
+        )
+        .await
+        .unwrap();
         let lines = recorded
             .lock()
             .unwrap()

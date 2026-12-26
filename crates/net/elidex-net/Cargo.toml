@@ -18,6 +18,7 @@ elidex-api-ws.workspace = true
 elidex-plugin.workspace = true
 futures-util.workspace = true
 http.workspace = true
+h2.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 psl.workspace = true
@@ -44,8 +45,6 @@ test-hooks = []
 test-only = ["test-hooks"]
 
 [dev-dependencies]
-# Loopback HTTP/2 peer for connection-pool tests.
-h2.workspace = true
 # `tokio::time::pause` / `start_paused = true` for the WS / SSE
 # timeout-arm regression tests (slot #10.6a Copilot R5 HX24/HX25).
 # Pulled in only as a dev-dep so production builds don't ship the

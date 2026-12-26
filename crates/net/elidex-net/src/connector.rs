@@ -292,10 +292,7 @@ impl TcpDial {
 /// Wrapper to provide `AsyncRead + AsyncWrite` over `ConnectedStream`.
 ///
 /// hyper requires a single type implementing both traits.
-pub struct StreamWrapper(
-    pub ConnectedStream,
-    pub Option<Arc<std::sync::atomic::AtomicBool>>,
-);
+pub struct StreamWrapper(pub ConnectedStream, pub Option<Arc<crate::pool::Progress>>);
 
 impl AsyncRead for StreamWrapper {
     fn poll_read(
@@ -312,7 +309,7 @@ impl AsyncRead for StreamWrapper {
         // Even a partial HTTP/1 status line rules out a transparent retry.
         if buf.filled().len() > before {
             if let Some(read) = &this.1 {
-                read.store(true, std::sync::atomic::Ordering::Release);
+                read.received();
             }
         }
         result
@@ -325,20 +322,30 @@ impl AsyncWrite for StreamWrapper {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
-        match &mut self.get_mut().0 {
+        let this = self.get_mut();
+        let result = match &mut this.0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_write(cx, buf),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_write(cx, buf),
+        };
+        if let (Some(progress), std::task::Poll::Ready(Ok(n))) = (&this.1, &result) {
+            progress.written(&buf[..*n]);
         }
+        result
     }
 
     fn poll_flush(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        match &mut self.get_mut().0 {
+        let this = self.get_mut();
+        let result = match &mut this.0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_flush(cx),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_flush(cx),
+        };
+        if let (Some(progress), std::task::Poll::Ready(Ok(()))) = (&this.1, &result) {
+            progress.flushed();
         }
+        result
     }
 
     fn poll_shutdown(

@@ -197,7 +197,12 @@ async fn redirect_chain(
         peers.push(tokio::spawn(serve_once(
             client
                 .transport
-                .script_http1(url, url.host_str() == Some("a.example.test"))
+                .script_http1(
+                    url,
+                    urls[..=i].iter().all(|hop| {
+                        hop.origin() == Url::parse("https://a.example.test/").unwrap().origin()
+                    }),
+                )
                 .await,
             format!("{response}Content-Length: 0\r\nConnection: close\r\n\r\n"),
         )));
@@ -232,6 +237,7 @@ async fn fetch_redirect_response_tainting() {
     use crate::RedirectMode::Follow;
     use crate::RequestMode::{Cors, NoCors};
     redirect_case(Cors, Follow, &["a", "c"], true).await;
+    redirect_chain(Cors, Follow, &["a", "b", "a"], true, true).await;
     redirect_case(NoCors, Follow, &["b", "c"], true).await;
     redirect_case(Cors, Follow, &["b", "c"], false).await;
     redirect_case(Cors, Follow, &["b", "a", "c"], false).await;

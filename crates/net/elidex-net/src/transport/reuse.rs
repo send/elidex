@@ -173,10 +173,12 @@ async fn closed_sender_returns_unsent_post() {
             .unwrap();
     drop(server);
     drop(driver);
+    let task = tokio::spawn(async {});
     let mut guard = SendGuard {
         conn: Some(PooledConnection::H1(crate::pool::H1 {
             sender,
-            read: Arc::default(),
+            progress: Arc::default(),
+            _driver: crate::pool::Driver::new(&task, None),
         })),
         pool: Arc::clone(&transport.pool),
         url: request.url.clone(),

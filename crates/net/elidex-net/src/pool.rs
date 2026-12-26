@@ -4,7 +4,8 @@
 //! - HTTP/2: one shared sender per origin and credentials flag
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+mod connection;
+pub(crate) use connection::{Driver, Progress, H1, H2};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -52,18 +53,6 @@ impl OriginKey {
     fn use_tls(&self) -> bool {
         self.scheme == "https"
     }
-}
-
-pub(crate) struct H1 {
-    pub sender: http1::SendRequest<Full<Bytes>>,
-    pub read: Arc<AtomicBool>,
-}
-
-#[derive(Clone)]
-pub(crate) struct H2 {
-    pub sender: http2::SendRequest<Full<Bytes>>,
-    pub id: Arc<()>,
-    last_used: Instant,
 }
 
 /// A connection that can send HTTP requests.
@@ -293,6 +282,10 @@ impl ConnectionPool {
                 }
                 let available = pool.active_h1 < self.max_per_origin;
                 if available && permit.is_some() {
+                    // Both credential partitions share the H1 capacity.
+                    if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin {
+                        pool.idle_h1.pop();
+                    }
                     pool.active_h1 += 1;
                     break SpeculativeSlotGuard::new(self, key.clone());
                 }
@@ -353,7 +346,7 @@ impl ConnectionPool {
     }
 
     /// A late timeout must not retire a newer connection for this origin.
-    pub fn finish_h2(&self, url: &url::Url, credentials: bool, id: &Arc<()>, retire: bool) {
+    pub fn finish_h2(&self, url: &url::Url, credentials: bool, id: &Arc<Driver>, retire: bool) {
         let Ok(key) = OriginKey::from_url(url) else {
             return;
         };
@@ -449,7 +442,8 @@ impl ConnectionPool {
     ) -> Result<PooledConnection, NetError> {
         if is_h2 {
             // HTTP/2: create multiplexed connection
-            let (sender, conn) = http2::Builder::new(TokioExecutor)
+            let (stop, stopped) = tokio::sync::watch::channel(());
+            let (sender, conn) = http2::Builder::new(connection::Executor(stopped))
                 .timer(hyper_util::rt::TokioTimer::new())
                 .keep_alive_interval(Duration::from_secs(30))
                 .keep_alive_timeout(Duration::from_secs(10))
@@ -461,7 +455,7 @@ impl ConnectionPool {
                 })?;
 
             // Drive connection in background
-            tokio::spawn(async move {
+            let task = tokio::spawn(async move {
                 if let Err(e) = conn.await {
                     tracing::debug!("H2 connection driver error: {e}");
                 }
@@ -469,25 +463,29 @@ impl ConnectionPool {
 
             Ok(PooledConnection::H2(H2 {
                 sender,
-                id: Arc::new(()),
+                id: Arc::new(Driver::new(&task, Some(stop))),
                 last_used: Instant::now(),
             }))
         } else {
             // HTTP/1.1: slot already reserved speculatively
-            let read = Arc::new(AtomicBool::new(false));
-            let io = TokioIo::new(StreamWrapper(stream, Some(Arc::clone(&read))));
+            let progress = Arc::new(Progress::default());
+            let io = TokioIo::new(StreamWrapper(stream, Some(Arc::clone(&progress))));
             let (sender, conn) = http1::handshake(io).await.map_err(|e| {
                 NetError::with_source(NetErrorKind::Other, "HTTP/1.1 handshake failed", e)
             })?;
 
             // Drive connection in background
-            tokio::spawn(async move {
+            let task = tokio::spawn(async move {
                 if let Err(e) = conn.await {
                     tracing::debug!("H1 connection driver error: {e}");
                 }
             });
 
-            Ok(PooledConnection::H1(H1 { sender, read }))
+            Ok(PooledConnection::H1(H1 {
+                sender,
+                progress,
+                _driver: Driver::new(&task, None),
+            }))
         }
     }
 }
@@ -558,20 +556,6 @@ impl Drop for SpeculativeSlotGuard<'_> {
         if let Some(pool) = pools.get_mut(&key) {
             pool.release_slot();
         }
-    }
-}
-
-/// Executor for hyper's HTTP/2 that uses `tokio::spawn`.
-#[derive(Clone, Copy, Debug)]
-struct TokioExecutor;
-
-impl<F> hyper::rt::Executor<F> for TokioExecutor
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    fn execute(&self, fut: F) {
-        tokio::spawn(fut);
     }
 }
 

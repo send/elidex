@@ -193,56 +193,10 @@ pub struct Request {
     pub mode: RequestMode,
 }
 
-/// Decide whether to attach the cookie jar's contents to a
-/// request based on its [`CredentialsMode`] (WHATWG Fetch §5.3 /
-/// §3.1.7).
-///
-/// - `Omit`: never attach.
-/// - `SameOrigin`: attach iff `request.origin` (a
-///   [`SecurityOrigin`]) equals the request URL's
-///   [`SecurityOrigin::from_url`].  When `request.origin` is
-///   `None` (genuinely no document context — embedder-driven
-///   loads such as initial navigation / favicon prefetch),
-///   attach unconditionally so the navigation pipeline keeps
-///   the pre-PR5-cors behaviour for top-level loads.  **Opaque
-///   initiator origins** (sandboxed document / `about:blank` /
-///   `data:` scripts) are represented as
-///   `Some(SecurityOrigin::Opaque(_))`, **not** `None` — opaque
-///   never equals a tuple origin *by type*, so SameOrigin
-///   strips cookies for an opaque-initiator cross-origin fetch
-///   structurally, not via a per-call scheme check (S5-4d).
-/// - `Include`: always attach.
-fn should_attach_cookies(request: &Request) -> bool {
-    match request.credentials {
-        CredentialsMode::Omit => false,
-        CredentialsMode::Include => true,
-        CredentialsMode::SameOrigin => match &request.origin {
-            None => true,
-            Some(source) => source.same_origin_with_url(&request.url),
-        },
-    }
-}
-
-/// Decide whether to **persist** Set-Cookie from a final
-/// (post-redirect) response.  Mirrors [`should_attach_cookies`]
-/// but evaluates against the response URL — required because a
-/// redirect chain can change the effective origin between
-/// dispatch and settlement (Copilot R3 PR #133).
-///
-/// Without this re-evaluation, a request that started same-
-/// origin and redirected cross-origin would persist cookies
-/// from the cross-origin response under `SameOrigin`
-/// credentials, contradicting the spec.
-///
-/// `redirect_tainted` is the WHATWG Fetch *redirect-tainted
-/// origin flag* (§4.4 step 14.3) — `true` if the chain crossed
-/// origin at any hop, even if the final URL landed back on the
-/// initiator origin.  Under `SameOrigin` credentials, a tainted
-/// chain MUST NOT persist Set-Cookie even when the final URL is
-/// nominally same-origin: a malicious cross-origin hop could
-/// otherwise emit a `Set-Cookie` that the same-origin landing
-/// hop "blesses" through this gate.
-fn should_store_set_cookie_from(
+/// Fetch §4.6 step 8.3. Same-origin credentials require basic response
+/// tainting. A return to the initiator after a cross-origin redirect
+/// retains the taint. Embedder loads without a document keep their default.
+fn include_credentials(
     credentials: CredentialsMode,
     origin: Option<&SecurityOrigin>,
     response_url: &url::Url,
@@ -451,72 +405,15 @@ impl NetClient {
             run_preflight(&self.transport, &self.preflight_cache, &request, cancel).await?;
         }
 
-        // Add cookies — gated by `request.credentials` (WHATWG
-        // Fetch §5.3) AND the client-level `credentialless`
-        // flag (HTML §4.8.5 iframe credentialless attribute).
-        // `Omit` always suppresses; `SameOrigin` (default) only
-        // attaches when the request URL is same-origin with
-        // `request.origin` (or always when `origin` is `None`,
-        // matching the embedder-driven path that has no
-        // document context); `Include` always attaches.
-        let attach_cookies = !self.credentialless && should_attach_cookies(&request);
-        if attach_cookies {
-            if let Some(cookie_header) = self.cookie_jar.cookie_header_for_url(&request.url) {
-                request.headers.push(("cookie".to_string(), cookie_header));
-            }
-        }
-
-        // Snapshot the origin before moving `request` into
-        // `follow_redirects`, so the post-redirect Set-Cookie
-        // storage decision can honour `SameOrigin` against the
-        // **final** response URL (Copilot R3 PR #133): a request
-        // that started same-origin and got redirected cross-origin
-        // must NOT persist Set-Cookie from the cross-origin
-        // response under `SameOrigin` credentials.
-        let origin_for_store = request.origin.clone();
-
-        // Send with redirect following.  `follow_redirects`
-        // returns the **post-redirect** credentials so any
-        // elidex CORS redirect limit (`Include` →
-        // `SameOrigin`) is honoured by the Set-Cookie storage
-        // gate below — Copilot R1 PR #134.  The shared
-        // [`PreflightCache`] is threaded so cross-origin
-        // CORS redirects can re-issue OPTIONS preflights
-        // against the redirect target (§4.4 step 14).
-        let max_redirects = self.transport.config().max_redirects;
-        let (mut response, credentials_for_store) = redirect::follow_redirects(
+        let mut response = redirect::follow_redirects(
             &self.transport,
             request,
-            max_redirects,
+            self.transport.config().max_redirects,
             Some(&self.preflight_cache),
             cancel,
+            (!self.credentialless).then_some(self.cookie_jar.as_ref()),
         )
         .await?;
-
-        // Store cookies from response — re-evaluate gating
-        // against the **final** response URL because the
-        // redirect chain may have crossed origin (Copilot R3 PR #133).
-        // For `SameOrigin`, we compare the snapshotted initiator
-        // origin against `response.url.origin()`; for `Omit` /
-        // `Include` the decision is URL-independent so the
-        // re-eval is a no-op.  An additional gate fires when the
-        // redirect chain triggered the *redirect-tainted origin
-        // flag* (§4.4 step 14.3): even if the final URL is back
-        // on the initiator origin, a chain that crossed origin
-        // mid-flight must not persist Set-Cookie under
-        // `SameOrigin` credentials — Copilot R1 PR-cors-redirect-
-        // preflight.
-        let store_cookies = !self.credentialless
-            && should_store_set_cookie_from(
-                credentials_for_store,
-                origin_for_store.as_ref(),
-                &response.url,
-                response.is_redirect_tainted,
-            );
-        if store_cookies {
-            self.cookie_jar
-                .store_from_response(&response.url, &response.headers);
-        }
 
         // Apply middleware (post-response)
         self.middleware

@@ -103,16 +103,9 @@ impl SchemeDispatcher {
             elidex_plugin::url_security::validate_url(url)?;
         }
 
-        // Build request with cookies
-        let mut headers: Vec<(String, String)> = Vec::new();
-        if let Some(cookie_header) = self.cookie_jar.cookie_header_for_url(url) {
-            headers.push(("cookie".to_string(), cookie_header));
-        }
-
         let request = Request {
             method: "GET".to_string(),
             url: url.clone(),
-            headers,
             body: Bytes::new(),
             ..Default::default()
         };
@@ -124,12 +117,15 @@ impl SchemeDispatcher {
         // `NetClient::send` is the only path that can ever reach
         // `requires_preflight` in the redirect loop.
         let max_redirects = self.transport.config().max_redirects;
-        let (response, _credentials) =
-            redirect::follow_redirects(&self.transport, request, max_redirects, None, None).await?;
-
-        // Store cookies from response
-        self.cookie_jar
-            .store_from_response(&response.url, &response.headers);
+        let response = redirect::follow_redirects(
+            &self.transport,
+            request,
+            max_redirects,
+            None,
+            None,
+            Some(&self.cookie_jar),
+        )
+        .await?;
 
         let content_type = response
             .headers
