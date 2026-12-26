@@ -216,26 +216,8 @@ fn parse_column_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    let token = input.next().map_err(|_| ParseError {
-        property: "column-width".into(),
-        input: String::new(),
-        message: "expected 'auto' or length".into(),
-    })?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } if value >= 0.0 => {
-            let u = parse_length_unit(unit)
-                .map_err(|()| ParseError::simple("unsupported length unit"))?;
-            Ok(CssValue::Length(value, u))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(ParseError {
-            property: "column-width".into(),
-            input: String::new(),
-            message: "expected non-negative length".into(),
-        }),
-    }
+    elidex_plugin::css_resolve::strict::parse_non_negative_length(input)
+        .map_err(|()| ParseError::simple("expected auto or non-negative length"))
 }
 
 /// Parse border-width: `thin` | `medium` | `thick` | non-negative length.

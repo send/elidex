@@ -659,42 +659,47 @@ pub(super) fn parse_column_rule_shorthand(input: &mut Parser) -> Vec<Declaration
         .unwrap_or_default()
 }
 
-/// Parse `columns` shorthand: `<column-width> || <column-count>` (CSS Multi-col Level 1 §3).
+/// CSS Multi-column Layout 1 §3.3: `<column-width> || <column-count>`.
 pub(super) fn parse_columns_shorthand(input: &mut Parser) -> Vec<Declaration> {
+    // Leave priority and the inline declaration terminator to the caller.
     input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let mut width = None;
-            let mut count = None;
-
-            for _ in 0..2 {
-                // Try count first so bare integers and "auto" map to column-count.
-                if count.is_none() {
-                    if let Ok(v) = i.try_parse(parse_column_count_value) {
-                        count = Some(v);
+        .parse_until_before(
+            cssparser::Delimiter::Bang | cssparser::Delimiter::Semicolon,
+            |input| {
+                if input.is_exhausted() {
+                    return Err(input.new_custom_error::<_, ()>(()));
+                }
+                let mut width = None;
+                let mut count = None;
+                // An auto can fill either omitted slot. Only explicit values need
+                // assignment while consuming the two components.
+                for _ in 0..2 {
+                    if input.is_exhausted() {
+                        break;
+                    }
+                    if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
                         continue;
                     }
-                }
-                if width.is_none() {
-                    if let Ok(v) = i.try_parse(parse_column_width_value) {
-                        width = Some(v);
-                        continue;
+                    if count.is_none() {
+                        if let Ok(n) = input.try_parse(parse_column_count_value) {
+                            count = Some(n);
+                            continue;
+                        }
                     }
+                    if width.is_some() {
+                        return Err(input.new_custom_error(()));
+                    }
+                    width = Some(
+                        elidex_plugin::css_resolve::strict::parse_non_negative_length(input)
+                            .map_err(|()| input.new_custom_error(()))?,
+                    );
                 }
-                break;
-            }
-
-            if width.is_none() && count.is_none() {
-                return Err(());
-            }
-
-            // CSS shorthand: omitted components reset to initial values.
-            let w = width.unwrap_or(CssValue::Auto);
-            let c = count.unwrap_or(CssValue::Auto);
-            Ok(vec![
-                Declaration::new("column-width", w),
-                Declaration::new("column-count", c),
-            ])
-        })
+                Ok(vec![
+                    Declaration::new("column-width", width.unwrap_or(CssValue::Auto)),
+                    Declaration::new("column-count", count.unwrap_or(CssValue::Auto)),
+                ])
+            },
+        )
         .unwrap_or_default()
 }
 
@@ -721,35 +726,14 @@ fn parse_border_width_value(input: &mut Parser) -> Result<CssValue, ()> {
     }
 }
 
-/// Parse `column-count` value: `auto` | positive integer.
+/// Parse an explicit count after disambiguating auto.
 fn parse_column_count_value(input: &mut Parser) -> Result<CssValue, ()> {
-    if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
-        return Ok(CssValue::Auto);
-    }
     let n = input.expect_integer().map_err(|_| ())?;
     if n < 1 {
         return Err(());
     }
     #[allow(clippy::cast_precision_loss)]
     Ok(CssValue::Number(n as f32))
-}
-
-/// Parse `column-width` value: `auto` | non-negative length.
-fn parse_column_width_value(input: &mut Parser) -> Result<CssValue, ()> {
-    if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
-        return Ok(CssValue::Auto);
-    }
-    let token = input.next().map_err(|_| ())?;
-    match *token {
-        Token::Dimension {
-            value, ref unit, ..
-        } if value >= 0.0 => {
-            let u = elidex_plugin::css_resolve::strict::parse_length_unit(unit)?;
-            Ok(CssValue::Length(value, u))
-        }
-        Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(()),
-    }
 }
 
 /// Parse a color value, including `currentcolor` keyword.

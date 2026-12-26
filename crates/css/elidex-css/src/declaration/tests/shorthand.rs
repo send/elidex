@@ -662,7 +662,7 @@ fn columns_both() {
 
 #[test]
 fn columns_auto() {
-    // "auto" matches column-count; omitted column-width resets to auto.
+    // A lone auto resets both slots.
     let decls = parse_single("columns", "auto");
     assert_eq!(decls.len(), 2);
     assert_eq!(decls[0].property, "column-width");
@@ -768,16 +768,25 @@ fn invalid_inset_is_discarded_as_a_whole() {
 
 #[test]
 fn multicol_3c3_shorthand_length_grammar() {
-    let (name, other, fields) = ("columns", "2", 2);
+    let name = "columns";
     for width in ["10bogus", "-1px", "calc(1px + 0%)"] {
         assert!(
-            parse_single(name, &format!("{other} {width}")).is_empty(),
-            "{name}: {other} {width}"
+            parse_single(name, &format!("2 {width}")).is_empty(),
+            "{name}: 2 {width}"
         );
     }
     for width in ["0", "12pt", "calc(12pt + 1px)", "calc(2em - 1px)"] {
-        for value in [format!("{other} {width}"), format!("{width} {other}")] {
-            assert_eq!(parse_single(name, &value).len(), fields, "{name}: {value}");
+        for value in [format!("2 {width}"), format!("{width} 2")] {
+            assert_eq!(parse_single(name, &value).len(), 2, "{name}: {value}");
         }
     }
+}
+
+#[test]
+fn multicol_3c3_inline_boundaries() {
+    let declarations = parse_decls("columns:0 !important; color:blue");
+    assert_eq!(declarations.len(), 3);
+    assert!(declarations[0].important && declarations[1].important);
+    assert_eq!(declarations[2].property, "color");
+    assert!(!declarations[2].important);
 }

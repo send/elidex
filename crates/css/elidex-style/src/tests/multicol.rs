@@ -75,10 +75,39 @@ fn multicol_3c3_preserves_computed_width_before_layout() {
 
 #[test]
 fn multicol_3c3_priority_reaches_every_component() {
-    let s = columns(
-        "columns:12pt 2 !important;
-         columns:3px 4",
-    );
+    let s = columns("columns:12pt 2 !important; columns:3px 4");
     assert_eq!(s.column_width, Dimension::Length(16.));
     assert_eq!(s.column_count, Some(2));
+}
+
+#[test]
+fn multicol_3c3_computed_readback() {
+    // WPT css/css-multicol/{zero-column-width-computed-style,parsing/column-width-computed}.html
+    for (declaration, expected) in [
+        ("column-width:0", "0px"),
+        ("columns:0", "0px"),
+        ("column-width:2lvw", "16px"),
+        ("--w:2vw; column-width:var(--w)", "16px"),
+        ("column-width:2vw", "16px"),
+        ("--w:2lvw; column-width:var(--w)", "16px"),
+        ("column-width:auto", "auto"),
+        ("column-width:calc(10px + 0.5em)", "30px"),
+        ("column-width:calc(10px - 0.5em)", "0px"),
+    ] {
+        let s = columns(&format!("font-size:40px; {declaration}"));
+        assert_eq!(
+            serialize_resolved_value("column-width", &s),
+            expected,
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn multicol_3c3_explicit_count_with_zero_or_fractional_width() {
+    for (value, width, count) in [("0 2", 0., 2), ("0.5px 20", 0.5, 20)] {
+        let s = columns(&format!("columns:{value}"));
+        assert_eq!(s.column_width, Dimension::Length(width));
+        assert_eq!(s.column_count, Some(count));
+    }
 }

@@ -566,19 +566,21 @@ fn percentage_max_height_distinguishes_zero_from_unavailable() {
 fn multicol_3c3_used_width_floor_and_placement() {
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    for (width, count, expected) in [
-        (Dimension::Length(3.), None, 3.),
-        (Dimension::Auto, Some(2), 6.),
-        (Dimension::Length(0.5), Some(20), 1.),
-        (Dimension::Length(0.), Some(2), 6.),
-        (Dimension::Length(0.), None, 1.),
-        (Dimension::Length(0.5), None, 1.),
+    for (available, width, count, expected) in [
+        (80., Dimension::Length(16.), None, 16.),
+        (50., Dimension::ZERO, None, 1.),
+        (12., Dimension::Length(3.), None, 3.),
+        (12., Dimension::Auto, Some(2), 6.),
+        (12., Dimension::Length(0.5), Some(20), 1.),
+        (12., Dimension::Length(0.), Some(2), 6.),
+        (12., Dimension::Length(0.), None, 1.),
+        (12., Dimension::Length(0.5), None, 1.),
     ] {
         let mut dom = EcsDom::new();
         let container = elem(&mut dom, "div");
         let style = ComputedStyle {
             display: Display::Block,
-            width: Dimension::Length(12.),
+            width: Dimension::Length(available),
             height: Dimension::Length(10.),
             column_width: width.clone(),
             column_count: count,
