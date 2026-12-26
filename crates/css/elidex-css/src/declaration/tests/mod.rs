@@ -283,21 +283,14 @@ fn grid_shorthand_tracks_survive_inline_writeback() {
 }
 
 #[test]
-fn value_for_property_rejects_invalid_custom_property_name() {
-    assert!(parse_value_for_property("--", "1", None).is_none());
-    // Codex #335 R7 F23: a name that merely starts with `--` but carries
-    // CSS delimiters is not a valid custom-property name (CSS Syntax 3 —
-    // a `--` dashed-ident is a single ident token). Accepting it would let
-    // `css_text()` write `--x;color: red`, which the cascade re-parse
-    // splits to inject `color: red`.
-    assert!(parse_value_for_property("--x;color", "red", None).is_none());
-    assert!(parse_value_for_property("--a:b", "red", None).is_none());
-    assert!(parse_value_for_property("--a b", "red", None).is_none());
-    // A plain dashed-ident is valid.
-    assert!(parse_value_for_property("--valid", "red", None).is_some());
-    // An escaped delimiter is a single ident token → valid (round-trips
-    // with the escape intact).
-    assert!(parse_value_for_property("--a\\;b", "red", None).is_some());
+fn value_for_property_uses_literal_custom_property_names() {
+    for name in ["--", "--a\0b"] {
+        assert!(parse_value_for_property(name, "1", None).is_none());
+    }
+    for name in ["--x;color", "--a:b", "--a b", "--valid", r"--a\;b"] {
+        let decls = parse_value_for_property(name, "red", None).unwrap();
+        assert_eq!(decls[0].property, name);
+    }
 }
 
 #[test]

@@ -1,9 +1,21 @@
+//! Serialization shared by style attributes and stylesheet rules.
 use cssparser::{Parser, ParserInput};
 
+/// CSSOM §2.1: CSSOM methods receive literal names, even when they
+/// contain delimiters. Escape them only when emitting CSS syntax.
+pub fn push_property_name(out: &mut String, name: &str) {
+    if name.starts_with("--") {
+        cssparser::serialize_identifier(name, out).expect("writing to a string");
+    } else {
+        out.push_str(name);
+    }
+}
+
 /// CSS Syntax 3 §5.5.9. EOF implicitly closes blocks. Materialize those
-/// closers before CSSOM appends another rule, including an unfinished token
+/// closers before CSSOM appends another declaration or rule, including an unfinished token
 /// which would otherwise consume them. Only the leaf reaching EOF needs this.
-pub(crate) fn complete_body(body: &str) -> String {
+#[must_use]
+pub fn complete_body(body: &str) -> String {
     use cssparser::Token;
     let mut out = body.to_owned();
     let mut input = ParserInput::new(body);

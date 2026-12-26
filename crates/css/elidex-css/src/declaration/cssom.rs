@@ -93,10 +93,17 @@ pub fn parse_inline_style(css: &str, registry: Option<&CssPropertyRegistry>) -> 
         if !decl.important && style.is_important(&decl.property) {
             continue;
         }
-        let stored = serialize_declaration_value_for_storage(&decl.property, &decl.value, registry);
-        style.set_with_priority(decl.property, stored, decl.important);
+        decl.store_inline(&mut style, registry);
     }
     style
+}
+
+impl Declaration {
+    /// Store a declaration for CSSOM reads and subsequent attribute reflection.
+    pub fn store_inline(self, style: &mut InlineStyle, registry: Option<&CssPropertyRegistry>) {
+        let stored = serialize_declaration_value_for_storage(&self.property, &self.value, registry);
+        style.set_parsed(self.property, stored, &self.value, self.important);
+    }
 }
 
 /// Parse `value` as the value of CSS property `property` (CSSOM §6.6.1
@@ -129,32 +136,11 @@ pub fn parse_value_for_property(
 ) -> Option<Vec<Declaration>> {
     let mut pi = ParserInput::new(value);
     let mut input = Parser::new(&mut pi);
-    if property.starts_with("--") && !is_valid_custom_property_name(property) {
-        return None;
-    }
     let decls = parse_property_value(property, &mut input, registry);
     if decls.is_empty() || !input.is_exhausted() {
         return None;
     }
     Some(decls)
-}
-
-/// Does `name` have the token shape of a CSS custom-property name (CSS Syntax 3 — a `--`
-/// dashed-ident, i.e. a single `<ident-token>` spanning the whole string)?
-///
-/// Rejects names that merely start with `--` but carry CSS delimiters
-/// (`;`, `:`, whitespace, …): those tokenize as multiple tokens, so a
-/// verbatim `css_text()` write-back would let the cascade's
-/// declaration-block re-parse split off an injected declaration. An
-/// escaped delimiter (`--a\;b`) is a single ident token and is accepted —
-/// it round-trips with the escape intact.
-fn is_valid_custom_property_name(name: &str) -> bool {
-    let mut pi = ParserInput::new(name);
-    let mut parser = Parser::new(&mut pi);
-    parser
-        .expect_ident()
-        .is_ok_and(|ident| super::is_custom_property_ident(ident))
-        && parser.position().byte_index() == name.len()
 }
 
 /// Serialize a parsed declaration `value` for storage in [`InlineStyle`]
