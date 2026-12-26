@@ -182,3 +182,41 @@ async fn cancelled_global_wait_releases_the_empty_origin() {
     drop(waiter);
     assert!(pool.pools.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn cancelling_tls_handshake_closes_socket_and_releases_capacity() {
+    for expire in [false, true] {
+        interrupt_handshake(expire).await;
+    }
+}
+
+async fn interrupt_handshake(expire: bool) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = url::Url::parse(&format!("https://{}/", listener.local_addr().unwrap())).unwrap();
+    let pool = pool(1, 1);
+    let deadline = Duration::from_secs(30);
+    let mut pending = Box::pin(tokio::time::timeout(deadline, pool.checkout(&url)));
+    let mut peer = tokio::select! {
+        result = &mut pending => panic!("unexpected TLS result {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            // Observe ClientHello, then leave the handshake pending.
+            peer.read_u8().await.unwrap();
+            peer
+        }) => result.unwrap(),
+    };
+    if expire {
+        tokio::time::pause();
+        tokio::time::advance(deadline).await;
+        assert!(pending.await.is_err());
+        tokio::time::resume();
+    } else {
+        drop(pending);
+    }
+    assert_eq!(pool.global_semaphore.available_permits(), 1);
+    assert!(pool.pools.lock().unwrap().is_empty());
+    tokio::time::timeout(Duration::from_secs(2), peer.read_to_end(&mut Vec::new()))
+        .await
+        .unwrap()
+        .unwrap();
+}

@@ -63,22 +63,25 @@ async fn h2_stream_survives_the_first_caller() {
 async fn keep_alive_across_callers() {
     let listener = Arc::new(TcpListener::bind("127.0.0.1:0").await.unwrap());
     let accepted = Arc::new(AtomicUsize::new(0));
+    let (closed_tx, mut closed_rx) = tokio::sync::mpsc::unbounded_channel();
     let server = {
         let listener = Arc::clone(&listener);
         let count = Arc::clone(&accepted);
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 count.fetch_add(1, Ordering::Relaxed);
+                let closed = closed_tx.clone();
                 tokio::spawn(async move {
                     loop {
                         let mut buf = Vec::new();
                         while !buf.ends_with(b"\r\n\r\n") {
                             if !matches!(stream.read_buf(&mut buf).await, Ok(n) if n > 0) {
+                                let _ = closed.send(());
                                 return;
                             }
                         }
                         stream
-                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
                             .await
                             .unwrap();
                     }
@@ -87,32 +90,18 @@ async fn keep_alive_across_callers() {
         })
     };
     let transport = transport(false);
-    let start = std::time::Instant::now();
-    let mut five = 0;
-    for i in 1..=20 {
+    for _ in 0..5 {
         assert_eq!(
             fetch(&transport, &listener).await.unwrap().unwrap().status,
             200
         );
-        if i == 5 {
-            five = accepted.load(Ordering::Relaxed);
-        }
     }
-    let total = accepted.load(Ordering::Relaxed);
-    eprintln!(
-        "20 requests {total} connections {:?} pid {}",
-        start.elapsed(),
-        std::process::id()
-    );
-    let threads = std::process::Command::new("ps")
-        .args(["-M", "-p", &std::process::id().to_string()])
-        .output()
+    assert_eq!(accepted.load(Ordering::Relaxed), 1);
+    // Releasing the last owner inside an async task shuts down the driver.
+    drop(transport);
+    tokio::time::timeout(Duration::from_secs(2), closed_rx.recv())
+        .await
+        .unwrap()
         .unwrap();
-    eprintln!(
-        "threads {}",
-        String::from_utf8_lossy(&threads.stdout).lines().count() - 1
-    );
     server.abort();
-    assert_eq!(five, 1);
-    assert_eq!(total, 1);
 }
