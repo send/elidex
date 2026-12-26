@@ -5,9 +5,14 @@
 //! OS thread spawned by [`super::handle::spawn_network_process`]
 //! and owns the [`NetworkProcessState`] for the broker's lifetime.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
+use std::time::Instant;
+mod waiting;
+
+use waiting::{Pending, Waiting};
 
 use super::requests::{Requests, Turn};
 use crossbeam_channel::{self, TryRecvError};
@@ -16,7 +21,7 @@ use crate::sse::{SseCommand, SseEvent, SseHandle};
 use crate::ws::{WsCommand, WsEvent, WsHandle};
 use crate::NetClient;
 
-use super::cancel::{CancelMap, CancelMapEntryGuard, FetchInflightGuard};
+use super::cancel::{CancelMap, CancelMapEntryGuard};
 use super::{
     BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
     RendererToNetwork, Request,
@@ -63,7 +68,7 @@ pub(super) fn network_process_main(
             // periodic cleanup of finished I/O threads.
             // `ready_timeout` returns the index of a ready channel without
             // consuming the operation (unlike `select_timeout`).
-            let _ = sel.ready_timeout(Duration::from_secs(1));
+            let _ = sel.ready_timeout(std::time::Duration::from_secs(1));
         }
 
         // Drain all channels (non-blocking). We don't care which channel
@@ -116,12 +121,12 @@ struct NetworkProcessState {
     ws_handles: HashMap<(u64, u64), WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
     sse_handles: HashMap<(u64, u64), SseHandle>,
-    /// Upper bound applied separately to admission entries and active workers.
+    /// Upper bound on active worker threads.
     max_concurrent_fetches: usize,
     active_workers: usize,
     worker_done_tx: crossbeam_channel::Sender<()>,
     worker_done_rx: crossbeam_channel::Receiver<()>,
-    waiting: VecDeque<(u64, FetchId, Request, crate::CancelHandle)>,
+    waiting: Waiting,
     /// In-flight fetch cancellation tokens, keyed by
     /// `(client_id, FetchId)` (see [`CancelMap`] for why the
     /// composite key is required for cross-client cancel
@@ -152,7 +157,7 @@ impl NetworkProcessState {
         Self {
             worker_done_tx,
             worker_done_rx,
-            waiting: VecDeque::new(),
+            waiting: Waiting::default(),
             max_concurrent_fetches,
             requests: Requests::new(),
             clients: HashMap::new(),
@@ -220,6 +225,18 @@ impl NetworkProcessState {
         let msg = match msg {
             BrokerRequest::Fetch(fetch_id, request) => {
                 return self.handle_fetch(cid, fetch_id, request, client)
+            }
+            BrokerRequest::Scheduled(id, request, deadline) => {
+                self.enqueue(
+                    Pending {
+                        client: cid,
+                        id,
+                        request,
+                        deadline,
+                    },
+                    client,
+                );
+                return;
             }
             BrokerRequest::Message(msg) => msg,
         };
@@ -310,35 +327,8 @@ impl NetworkProcessState {
         }
     }
 
-    /// Removing the entry returns logical capacity before acknowledging
-    /// cancellation. The worker retains its physical slot until it exits.
-    ///
-    /// The synthesised `Err("aborted")` reply still fires here
-    /// so the renderer-side `pending_fetches.remove(id)`
-    /// settles the JS Promise without waiting for the worker
-    /// thread to finish its teardown.  The worker, on observing
-    /// `NetErrorKind::Cancelled`, suppresses its own duplicate
-    /// reply (see `handle_fetch`) so the renderer sees exactly
-    /// one reply per fetch.
-    ///
-    /// **Owner check**: the cancel-token map is keyed by
-    /// `(cid, fetch_id)` so the underlying [`crate::CancelHandle`]
-    /// is only triggered when the requesting client owns the
-    /// fetch.  Without this check a malicious or buggy renderer
-    /// could cancel another renderer's in-flight fetch by
-    /// guessing/observing its `FetchId`, leaving the owner's
-    /// promise stuck waiting on a worker that has been aborted
-    /// (Copilot R1).  The synthetic `Err("aborted")` reply still
-    /// fires unconditionally to the *requesting* client so its
-    /// own `pending_fetches.remove(id)` resolves promptly even
-    /// for unknown ids — the renderer-side dedup table absorbs
-    /// the no-op when the id was never registered locally.
-    ///
-    /// Cancel-then-completion ordering: if the worker has
-    /// already finished and removed its own cancel-token entry,
-    /// this `remove` returns `None` and the cancel-trigger
-    /// becomes a no-op (the JS Promise was already settled by
-    /// the real reply).
+    /// A cancellation that loses to completion owns no reply. The
+    /// physical worker slot stays occupied until the worker exits.
     fn handle_cancel_fetch(&mut self, cid: u64, fetch_id: FetchId) {
         // Tolerate poison: a worker panic while *holding* the
         // cancel-token lock would poison this mutex; bringing
@@ -346,20 +336,30 @@ impl NetworkProcessState {
         // `CancelFetch` would amplify a single worker bug into
         // permanent fetch-cancel breakage.  Match
         // `CancelMapEntryGuard`'s recovery strategy (Copilot R5).
-        if let Some(token) = self
-            .cancel_tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&(cid, fetch_id))
-        {
-            token.cancel();
-            self.waiting
-                .retain(|(owner, id, _, _)| (*owner, *id) != (cid, fetch_id));
+        let queued = self.waiting.remove(cid, fetch_id).is_some();
+        let running = {
+            let mut tokens = self
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(token) = tokens.remove(&(cid, fetch_id)) {
+                token.cancel();
+                true
+            } else {
+                false
+            }
+        };
+        if !queued && !running {
+            return;
         }
+        self.fail_fetch(cid, fetch_id, "aborted");
+    }
+
+    fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str) {
         if let Some(client) = self.clients.get(&cid) {
             let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
                 fetch_id,
-                Err("aborted".into()),
+                Err(reason.into()),
             ));
         }
     }
@@ -371,47 +371,73 @@ impl NetworkProcessState {
         request: Request,
         client: &Arc<NetClient>,
     ) {
-        let mut entries = self
-            .cancel_tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A terminal reply for an occupied key would settle its original fetch.
-        let key = (cid, fetch_id);
-        if entries.contains_key(&key) {
-            drop(entries);
-            tracing::warn!(
-                client_id = cid,
-                ?fetch_id,
-                "discarding duplicate fetch admission"
-            );
+        self.enqueue(
+            Pending {
+                client: cid,
+                id: fetch_id,
+                request,
+                deadline: None,
+            },
+            client,
+        );
+    }
+
+    fn enqueue(&mut self, item: Pending, client: &Arc<NetClient>) {
+        let key = (item.client, item.id);
+        if self.waiting.contains(item.client, item.id)
+            || self
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key(&key)
+        {
+            tracing::warn!(?key, "discarding duplicate fetch admission");
             return;
         }
-        if entries.len() >= self.max_concurrent_fetches {
-            if let Some(client) = self.clients.get(&cid) {
-                let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
-                    fetch_id,
-                    Err("too many concurrent fetches".into()),
-                ));
-            }
+        // Reclaim expired entries first. A missed start deadline takes
+        // precedence over queue pressure, even for a new arrival.
+        let now = Instant::now();
+        self.expire_waiting(now);
+        if item.deadline.is_some_and(|deadline| now >= deadline) {
             return;
         }
-        let cancel = crate::CancelHandle::new();
-        entries.insert(key, cancel.clone());
-        drop(entries);
-        self.waiting.push_back((cid, fetch_id, request, cancel));
+        if self.waiting.full(item.client) {
+            self.fail_fetch(item.client, item.id, "too many concurrent fetches");
+            return;
+        }
+        self.waiting.push(item);
         self.start_waiting_fetches(client);
     }
 
-    /// A cancelled request releases its admission entry before acknowledgement.
-    /// Its worker still occupies a slot until the synchronous hooks return
-    /// as required by [`elidex_plugin::NetworkMiddleware`].
+    fn expire_waiting(&mut self, now: Instant) {
+        // Blocking callers settle their own timeouts. A cancel processed
+        // before this sweep still wins and publishes an aborted reply.
+        while self.waiting.expired(now).is_some() {}
+    }
+
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
+        self.expire_waiting(Instant::now());
         while self.active_workers < self.max_concurrent_fetches {
-            let Some((cid, fetch_id, request, cancel)) = self.waiting.pop_front() else {
+            let Some(item) = self.waiting.pop() else {
                 break;
             };
+            let at = Instant::now();
+            if item.deadline.is_some_and(|deadline| at >= deadline) {
+                continue;
+            }
             self.active_workers += 1;
-            self.spawn_fetch_worker(cid, fetch_id, request, cancel, Arc::clone(client));
+            let cancel = crate::CancelHandle::new();
+            self.cancel_tokens
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert((item.client, item.id), cancel.clone());
+            self.spawn_fetch_worker(
+                item.client,
+                item.id,
+                item.request,
+                cancel,
+                Arc::clone(client),
+            );
         }
     }
 
@@ -423,41 +449,28 @@ impl NetworkProcessState {
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
-        let tx = self
-            .clients
-            .get(&cid)
-            .map(|client| client.response_tx.clone());
-        let worker_done = self.worker_done_tx.clone();
-        let cancel_map = Arc::clone(&self.cancel_tokens);
-        std::thread::spawn(move || {
-            // Drop guards ensure the counter is decremented and
-            // the cancel-token entry is removed even on panic
-            // (prevents permanent counter leak → fetch starvation,
-            // and unbounded growth of the cancel_tokens map past
-            // its `MAX_CONCURRENT_FETCHES` bound).
-            let _guard = FetchInflightGuard(worker_done);
-            let cancel_entry = CancelMapEntryGuard {
-                token: &cancel,
-                map: cancel_map,
-                key: (cid, fetch_id),
-            };
-
+        let reply = self.clients[&cid].response_tx.clone();
+        let guard = CancelMapEntryGuard {
+            token: cancel,
+            map: Arc::clone(&self.cancel_tokens),
+            key: (cid, fetch_id),
+            done: self.worker_done_tx.clone(),
+            reply,
+            result: None,
+        };
+        if let Err(error) = std::thread::Builder::new().spawn(move || {
+            let mut worker = guard;
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("failed to create fetch runtime");
-            let outcome = rt.block_on(client.send_cancellable(request, Some(&cancel)));
-            // CancelFetch already sends the terminal reply on cancellation.
-            let result = match outcome {
-                Err(ref e) if e.kind == crate::NetErrorKind::Cancelled => return,
-                Ok(r) => Ok(r),
-                Err(e) => Err(format!("{e:#}")),
-            };
-            drop(cancel_entry);
-            if let Some(tx) = tx {
-                let _ = tx.send(NetworkToRenderer::FetchResponse(fetch_id, result));
-            }
-        });
+            worker.result = Some(
+                rt.block_on(client.send_cancellable(request, Some(&worker.token)))
+                    .map_err(|error| format!("{error:#}")),
+            );
+        }) {
+            tracing::warn!(%error, "could not spawn fetch worker");
+        }
     }
 
     fn handle_control(&mut self, ctrl: NetworkProcessControl) -> bool {
@@ -516,23 +529,10 @@ impl NetworkProcessState {
                 // continue holding their handles (Copilot R7 finding,
                 // pre-existing — surfaced by the file-split review).
                 //
-                // Order matters (Copilot R9 HEld): synthesise the
-                // `aborted` reply for each in-flight fetch BEFORE
-                // we cancel the worker, because cancelled workers
-                // suppress their own `FetchResponse` on
-                // `NetErrorKind::Cancelled`.  Without the synthetic
-                // reply the renderer-side Promise stays pending
-                // forever — the worker won't deliver one and the
-                // broker is about to disappear.  Spec mirror of
-                // `handle_cancel_fetch`'s synthetic-reply step.
                 let client_ids: Vec<u64> = self.clients.keys().copied().collect();
                 for cid in client_ids {
-                    self.synthesise_aborted_replies_for_client(cid);
-                    self.close_all_for_client(cid);
-                    self.cancel_inflight_fetches_for(cid);
-                    self.emit_renderer_unregistered(cid);
+                    self.unregister_client(cid);
                 }
-                self.clients.clear();
                 // `close_all_for_client` spawns a background
                 // teardown thread per renderer so the grace
                 // window doesn't block the broker thread (slot
@@ -636,7 +636,7 @@ mod tests {
         state.handle_cancel_fetch(cid, a);
         state.handle_fetch(cid, b, Request::default(), &client);
         assert_eq!(state.active_workers, 1);
-        assert_eq!(state.waiting.front().map(|entry| entry.1), Some(b));
+        assert_eq!(state.waiting.ids(cid).next(), Some(b));
 
         state
             .worker_done_rx
@@ -678,12 +678,12 @@ mod tests {
             ..Request::default()
         };
         state.handle_fetch(cid, id, original, &client);
-        let signal = state.cancel_tokens.lock().unwrap()[&(cid, id)].clone();
+        assert!(state.waiting.contains(cid, id));
 
         for _ in 0..=MAX_CONCURRENT_FETCHES {
             state.handle_fetch(cid, id, Request::default(), &client);
             assert_eq!(state.waiting.len(), 1);
-            assert!(state.cancel_tokens.lock().unwrap()[&(cid, id)].same_signal(&signal));
+            assert!(state.waiting.contains(cid, id));
             assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
         }
 

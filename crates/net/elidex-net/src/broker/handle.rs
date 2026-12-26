@@ -583,37 +583,9 @@ impl NetworkHandle {
         }
     }
 
-    /// Cancel an in-flight fetch.  Idempotent: calling on a
-    /// completed / unknown id is harmless because the broker
-    /// merely posts a synthesised `Err("aborted")` reply for that
-    /// id and the renderer's pending-fetch table dedupes late
-    /// arrivals (the second `remove` returns `None`).
-    ///
-    /// Cross-renderer isolation: the broker's cancel-token map is
-    /// keyed by `(client_id, FetchId)`, so a renderer cannot
-    /// cancel another renderer's in-flight fetch by guessing its
-    /// id — a non-owner cancel becomes a no-op against the actual
-    /// worker, and the synthetic aborted reply is delivered to
-    /// the cancelling renderer where the absent pending-fetch
-    /// entry causes it to be silently dropped.
-    ///
-    /// The broker releases admission capacity before sending its aborted reply.
-    /// The worker observes the cancel handle and releases physical capacity on exit.
-    ///
-    /// Returns `true` if the cancel was queued, `false` if the
-    /// broker is disconnected, or `false` once this handle has
-    /// observed the broker's
-    /// [`NetworkToRenderer::RendererUnregistered`] back-edge —
-    /// in that case the renderer-side `pending_fetches[id]`
-    /// Promise is already being settled by the synthesised
-    /// `Err("renderer unregistered")` reply (slot #10.6b's
-    /// straggler synthesis or the broker's
-    /// `synthesise_aborted_replies_for_client` step), so a
-    /// queued cancel would race the dead broker for no benefit.
-    /// The short-circuit is inherited through [`Self::send`] —
-    /// duplicating the check here would just double-drain the
-    /// response channel on the cancel hot path (Copilot R1
-    /// HX2).
+    /// Cancel a waiting or active fetch. Only the owner gets an aborted
+    /// reply, and only if cancellation wins the race with completion.
+    /// Returns whether the cancellation was queued.
     pub fn cancel_fetch(&self, id: FetchId) -> bool {
         self.send(RendererToNetwork::CancelFetch(id))
     }
@@ -677,7 +649,7 @@ impl NetworkHandle {
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
         if self
             .request_tx
-            .send(BrokerRequest::Fetch(fetch_id, request))
+            .send(BrokerRequest::Scheduled(fetch_id, request, Some(deadline)))
             .is_err()
         {
             // This ID settles via the return value. Drain only earlier IDs.

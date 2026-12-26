@@ -269,10 +269,16 @@ fn cancel_fetch_unknown_id_is_idempotent() {
     let np = spawn_network_process(test_client());
     let renderer = np.create_renderer_handle();
     assert!(renderer.cancel_fetch(FetchId::next()));
-    let mut select = crossbeam_channel::Select::new();
-    select.recv(&renderer.response_rx);
-    select.ready_timeout(Duration::from_secs(5)).unwrap();
-    assert!(renderer.drain_events().is_empty());
+    let done = renderer.fetch_async(Request::default());
+    let wait = Duration::from_secs(5);
+    assert!(
+        matches!(renderer.response_rx.recv_timeout(wait), Ok(NetworkToRenderer::FetchResponse(id,_)) if id == done)
+    );
+    assert!(renderer.cancel_fetch(done));
+    let barrier = renderer.fetch_async(Request::default());
+    assert!(
+        matches!(renderer.response_rx.recv_timeout(wait), Ok(NetworkToRenderer::FetchResponse(id,_)) if id == barrier)
+    );
     np.shutdown();
 }
 
@@ -326,9 +332,6 @@ fn cancel_fetch_from_non_owner_is_isolated() {
     // Attacker tries to cancel owner's FetchId.  Broker
     // accepts the message but the (attacker, fetch_id) lookup
     // misses, so the underlying CancelHandle is NOT triggered.
-    // The synthetic aborted reply goes back to the attacker
-    // and is silently dropped (attacker has no matching
-    // pending entry).
     assert!(attacker.cancel_fetch(owner_id));
 
     // Owner must observe a successful reply — the worker
@@ -353,10 +356,6 @@ fn cancel_fetch_from_non_owner_is_isolated() {
     assert_eq!(resp.status, 200);
     assert_eq!(resp.body.as_ref(), b"hello");
 
-    // Attacker may have observed the synthetic aborted reply
-    // (harmless — its pending_fetches table never had this
-    // id), but the *owner* must not have seen one in addition
-    // to the success.
     np.shutdown();
     server_thread.join().unwrap();
 }
@@ -366,7 +365,7 @@ fn cancel_fetch_from_non_owner_is_isolated() {
 /// the paired `release_tx` is sent to or dropped.  `on_request` runs on
 /// the worker before the first await of `send_cancellable`, i.e. in a
 /// region the [`crate::CancelHandle`] cannot interrupt — so the worker
-/// (and its `FetchInflightGuard`) is held alive *after* the broker has
+/// (and its `CancelMapEntryGuard`) is held alive *after* the broker has
 /// processed a `CancelFetch`, which is exactly the ordering under test.
 struct GateMiddleware {
     entered_tx: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
@@ -382,6 +381,7 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
         &self,
         request: &mut elidex_plugin::HttpRequest,
     ) -> Result<(), elidex_plugin::NetworkError> {
+        assert!(!request.url.contains("/panic"), "worker panic probe");
         if request.url.contains("/gate") {
             let _ = self.entered_tx.lock().unwrap().send(());
             // Parked until released; `Err` (sender dropped) also releases.
@@ -455,7 +455,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
         .expect("worker A never reached the gate");
 
     // Cancel A and wait for the synthesised aborted ack.  Worker A is
-    // still parked, so its `FetchInflightGuard` has NOT dropped.
+    // still parked, so its `CancelMapEntryGuard` has NOT dropped.
     assert!(renderer.cancel_fetch(a_id));
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut saw_aborted = false;
@@ -480,7 +480,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     let b_id = renderer.fetch_async(request("/b", probe_port));
     // Both messages use this renderer’s FIFO request channel. Receiving
     // the marker acknowledgement means the broker has processed B.
-    let marker = FetchId::next();
+    let marker = renderer.fetch_async(Request::default());
     assert!(renderer.cancel_fetch(marker));
     let next_reply = || {
         renderer
@@ -507,30 +507,4 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     probe_thread.join().unwrap();
 }
 
-#[test]
-fn running_timeout_has_no_second_terminal_event() {
-    let (entered_tx, entered) = std::sync::mpsc::channel();
-    let (release, release_rx) = std::sync::mpsc::channel();
-    let mut client = test_client();
-    client.add_middleware(Box::new(GateMiddleware {
-        entered_tx: std::sync::Mutex::new(entered_tx),
-        release_rx: std::sync::Mutex::new(release_rx),
-    }));
-    let broker = handle::spawn_network_process_with_limit(client, 1).unwrap();
-    let root = broker.create_renderer_handle();
-    let request = Request {
-        method: "POST".into(),
-        url: "http://127.0.0.1:1/gate".parse().unwrap(),
-        ..Default::default()
-    };
-    assert!(root
-        .submit_blocking(FetchId::next(), request, Duration::from_secs(1))
-        .unwrap_err()
-        .contains("timeout"));
-    entered.try_recv().unwrap();
-    let mut select = crossbeam_channel::Select::new();
-    select.recv(&root.response_rx);
-    select.ready_timeout(Duration::from_secs(5)).unwrap();
-    release.send(()).unwrap();
-    assert!(root.drain_events().is_empty());
-}
+mod admission;
