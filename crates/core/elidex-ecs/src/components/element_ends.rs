@@ -96,6 +96,6 @@ mod tests {
         assert_eq!(dom.first_element_child(parent), Some(child));
         let rel = dom.world().get::<&TreeRelation>(parent).unwrap();
         assert_eq!(rel.element_scan_start::<false>(), (Some(child), 1));
-        assert!(rel.clone().element_ends.get().is_none());
+        assert!(TreeRelation::clone(&rel).element_ends.get().is_none());
     }
 }
