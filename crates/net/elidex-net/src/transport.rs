@@ -471,6 +471,9 @@ impl SendGuard {
         let Some(PooledConnection::H1(sender)) = self.conn.as_mut() else {
             return;
         };
+        if !sender.progress.complete() {
+            return;
+        }
         // A complete early response can leave a large upload blocked.
         // Never spend the remaining request deadline on optional reuse.
         let wait = deadline.saturating_duration_since(tokio::time::Instant::now()) / 2;
@@ -478,9 +481,6 @@ impl SendGuard {
             tokio::time::timeout(wait.min(limit), sender.sender.ready()).await,
             Ok(Ok(()))
         ) {
-            return;
-        }
-        if !sender.progress.complete() {
             return;
         }
         if let Some(PooledConnection::H1(sender)) = self.conn.take() {

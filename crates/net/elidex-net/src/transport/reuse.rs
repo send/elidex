@@ -190,3 +190,162 @@ async fn closed_sender_returns_unsent_post() {
         .unwrap_err();
     assert!(retry);
 }
+
+// A raw peer controls GOAWAY's last stream ID and keeps the socket open.
+async fn frame(stream: &mut tokio::net::TcpStream) -> std::io::Result<(u8, u32, Vec<u8>)> {
+    let mut header = [0; 9];
+    stream.read_exact(&mut header).await?;
+    let size = u32::from_be_bytes([0, header[0], header[1], header[2]]);
+    let mut data = vec![0; usize::try_from(size).unwrap()];
+    stream.read_exact(&mut data).await?;
+    Ok((
+        header[3],
+        u32::from_be_bytes(header[5..].try_into().unwrap()),
+        data,
+    ))
+}
+
+async fn headers(stream: &mut tokio::net::TcpStream, expected: u32) {
+    loop {
+        let (kind, id, _) = frame(stream).await.unwrap();
+        if kind == 1 {
+            assert_eq!(id, expected);
+            return;
+        }
+    }
+}
+
+async fn handshake(peer: &TcpListener) -> tokio::net::TcpStream {
+    let (mut stream, _) = peer.accept().await.unwrap();
+    let mut preface = [0; 24];
+    stream.read_exact(&mut preface).await.unwrap();
+    assert_eq!(frame(&mut stream).await.unwrap().0, 4);
+    stream
+        .write_all(&[0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    headers(&mut stream, 1).await;
+    // HEADERS, END_HEADERS | END_STREAM, HPACK static :status 200.
+    stream
+        .write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 1, 0x88])
+        .await
+        .unwrap();
+    stream
+}
+
+async fn retry_h2(error: &[u8], retry: bool) {
+    let (mut transport, peer, mut request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let client = async {
+        transport.send(&request, None).await.unwrap();
+        request.method = "POST".into();
+        transport.send(&request, None).await
+    };
+    let server = async {
+        let mut old = handshake(&peer).await;
+        headers(&mut old, 3).await;
+        old.write_all(error).await.unwrap();
+        if retry {
+            let _next = handshake(&peer).await;
+        }
+    };
+    let (response, ()) = tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+    if retry {
+        assert_eq!(response.unwrap().status, 200);
+    } else {
+        assert_eq!(response.unwrap_err().kind, NetErrorKind::Other);
+    }
+}
+
+#[tokio::test]
+async fn goaway_retries_only_above_last_stream() {
+    for last in [1, 3] {
+        retry_h2(
+            &[0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, last, 0, 0, 0, 0],
+            last == 1,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn only_remote_refused_stream_guarantees_non_processing_on_reset() {
+    for reason in [7, 8] {
+        retry_h2(&[0, 0, 4, 3, 0, 0, 0, 0, 3, 0, 0, 0, reason], reason == 7).await;
+    }
+}
+
+#[tokio::test]
+async fn retired_h2_closes_even_with_a_responsive_peer() {
+    let (mut transport, peer, request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let mut first = Box::pin(transport.send(&request, None));
+    let mut old = tokio::select! {
+        stream = handshake(&peer) => stream,
+        result = &mut first => panic!("early result {result:?}"),
+    };
+    first.await.unwrap();
+    // No new streams can start. Keep answering any PING while waiting for EOF.
+    old.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    while frame(&mut old).await.unwrap().0 != 4 {}
+    let mut pending = Box::pin(transport.send(&request, None));
+    use futures_util::FutureExt;
+    assert!(pending.as_mut().now_or_never().is_none());
+    tokio::time::pause();
+    tokio::time::advance(transport.config.request_timeout).await;
+    assert_eq!(pending.await.unwrap_err().kind, NetErrorKind::Timeout);
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Ok((kind, _, data)) = frame(&mut old).await {
+            if kind == 6 {
+                old.write_all(&[0, 0, 8, 6, 1, 0, 0, 0, 0]).await.unwrap();
+                old.write_all(&data).await.unwrap();
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn unfinished_post_retires_before_next_get() {
+    let (transport, peer, mut request) = setup().await;
+    let client = async {
+        request.method = "POST".into();
+        request.body = Bytes::from(vec![1; 16 * 1024 * 1024]);
+        assert_eq!(transport.send(&request, None).await.unwrap().status, 413);
+        request.method = "GET".into();
+        request.body = Bytes::new();
+        assert_eq!(transport.send(&request, None).await.unwrap().status, 200);
+    };
+    let server = async {
+        let (mut old, _) = peer.accept().await.unwrap();
+        assert!(head(&mut old).await.starts_with(b"POST "));
+        old.write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        let (mut fresh, _) = peer.accept().await.unwrap();
+        assert!(head(&mut fresh).await.starts_with(b"GET "));
+        fresh.write_all(OK).await.unwrap();
+        let mut buf = [0; 8192];
+        let mut drained = 0;
+        while let Ok(n) = old.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            drained += n;
+        }
+        assert!(drained < 16 * 1024 * 1024);
+    };
+    tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+}
