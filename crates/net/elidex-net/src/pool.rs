@@ -596,4 +596,29 @@ mod tests {
             assert_eq!(state.idle_h1[0].credentials, credentials);
         }
     }
+
+    #[tokio::test]
+    async fn live_h2_allows_another_credentials_handshake_at_the_h1_limit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let connector = Connector::with_config(crate::connector::ConnectorConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        let pool = ConnectionPool::with_global_limit(connector, 1, 1);
+        let (io, _peer) = tokio::io::duplex(4096);
+        let (sender, driver) = http2::handshake(TokioExecutor, TokioIo::new(io))
+            .await
+            .unwrap();
+        tokio::spawn(driver);
+        let mut origin = OriginPool::new();
+        origin.active_h1 = 1;
+        origin.h2_sender[0] = Some(sender);
+        let key = OriginKey::from_url(&url).unwrap();
+        pool.pools.lock().unwrap().insert(key.clone(), origin);
+        let conn = pool.checkout(&url, true).await.unwrap();
+        assert!(matches!(conn, PooledConnection::H1(_)));
+        pool.release_h1(&url);
+        assert_eq!(pool.pools.lock().unwrap()[&key].active_h1, 1);
+    }
 }
