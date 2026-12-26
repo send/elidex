@@ -1988,6 +1988,7 @@ dependencies = [
  "hecs",
  "indexmap",
  "linebender_resource_handle",
+ "once_cell",
  "url",
 ]
 
