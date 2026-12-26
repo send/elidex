@@ -210,6 +210,7 @@ mod tests_mutation_observer;
 mod tests_named_node_map;
 mod tests_navigator;
 mod tests_node_common;
+mod tests_non_element_parent_node;
 mod tests_normalize;
 mod tests_number;
 mod tests_object_complement;

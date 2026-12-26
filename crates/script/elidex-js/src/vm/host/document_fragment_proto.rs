@@ -17,10 +17,8 @@
 //! - `ShadowRoot` wrappers (via the prototype chain set by
 //!   [`super::shadow_root_proto`])
 //!
-//! Brand check for DocumentFragment-specific methods is not needed
-//! here: the only DF-specific surface is the ParentNode mixin, which
-//! already brand-checks against `NodeKind::DocumentFragment` (in
-//! addition to Element / Document) at call sites.
+//! DOM §4.2.4 also includes NonElementParentNode here. ShadowRoot
+//! inherits getElementById through this prototype.
 
 #![cfg(feature = "engine")]
 
@@ -45,6 +43,13 @@ impl VmInner {
         });
         self.document_fragment_prototype = Some(proto_id);
 
+        let by_id = self.strings.intern("getElementById");
+        self.install_native_method(
+            proto_id,
+            by_id,
+            super::document::native_fragment_get_element_by_id,
+            shape::PropertyAttrs::METHOD,
+        );
         self.install_parent_node_mixin(proto_id);
         self.install_parent_node_readers(proto_id);
     }
