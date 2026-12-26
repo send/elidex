@@ -62,6 +62,7 @@ Principles behind this: the facts stay in ECS components and are compared by que
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | WHATWG HTML §8.1.7.3 Processing model | update the rendering 16.2.1 | recalculate styles and update layout: inputs changed; unchanged | `re_render`, `current` | ✓ | yes |
+| WHATWG HTML §8.1.7.3 Processing model | update the rendering 16.2.1 | styles are recalculated, no input of layout changed: layout is kept (§11) | `finish` of `Pass` | ✓ | yes |
 | WHATWG HTML §8.1.7.3 Processing model | 16.2.5, 16.2.6, 17, 22 | resize observations; focus fixup; update the user interface | none; all still run on a reused frame, the fixup before the test | ✓ | yes |
 | WHATWG HTML §4.12.4 The slot element | `assign()` step 5 | assign slottables for a tree: the links agree; they do not (G2) | `invalidate_world_projections` | ✓ | yes |
 | WHATWG DOM §4.2.3 Mutation algorithms | replace all 5 | the removed child is a generated node | `EcsDom::generated_revision` (NEW) | ✓ | yes |
@@ -70,13 +71,13 @@ Principles behind this: the facts stay in ECS components and are compared by que
 
 HTML does not say how step 16.2.1 is done. It asks for the result of recalculation, and a result whose inputs have not changed is the same result. CSS Transitions 1 §3 leaves open when a style change event occurs. This engine makes one per frame. A read is not one: it keeps the baseline (`layout_reads_leave_transition_start_and_baseline_to_the_frame`).
 
-**Breadth**: K=4 specs, M=6 rows. **Split decision**: K=4 suggests a split; this stays one PR. The rows are few, and the corrections of §3.2 are the entry condition of the skip.
+**Breadth**: K=4 specs, M=7 rows (one of them for §11). **Split decision**: K=4 suggests a split; this stays one PR. The rows are few, and the corrections of §3.2 are the entry condition of the skip.
 
 ### §3.1 User-input touch audit
 
 | Input | Path | Effect on the test |
 |---|---|---|
-| pointer moves, press, focus | `ElementState` bits | the `states` row; runs in full |
+| pointer moves, press, focus | `ElementState` bits | the `states` row; style runs in full, and layout too unless §12 keeps it |
 | typing, checking, choosing an option | `FormControlState` value | not read by layout; reused, painted by the new display list |
 | scrolling | scroll offset, `ScrollState` | not read by style or layout; reused, painted by the new display list |
 | window resize, scale, colour scheme | `Screen` viewport and media | runs in full |
@@ -162,7 +163,7 @@ A read (`ScreenRead::update_layout`) cascades with its own clone of the animatio
 
 Rule in `current(dom, needs)`: a frame needs `Done`, a read needs only `Open`. A pass whose duties are `Done` serves both; one with `Open` duties serves only a read. A frame and `run_initial_scripts` publish `Done`, a read publishes `Open`. The initial pass has done them: it sets `viewport_overflow`, drops the baseline, and `initialize_document_animations` does the rest. If that starts an animation, `eligible` refuses.
 
-Rejected: running only the duties on top of a read-made pass. A started transition changes styles in the middle of the stretch, so it needs a second path through it. The cost of the rule is that a frame after a read-made pass runs in full, as today.
+Rejected: running only the duties on top of a read-made pass. A started transition changes styles in the middle of the stretch, so it needs a second path through it. The cost of the rule is that a frame after a read-made pass runs style in full, as today, and layout unless §12 keeps it.
 
 ### §4.2 The frame after an animation ends
 While an effect is active, `Inputs::read` gives nothing, so nothing is published. The frame that ends the last effect may still paint a sampled value. `Published` is absent, so the next frame runs in full and the cascade gives the base value. A layout read in between (for example in a `transitionend` listener) may publish a pass, but with its duties `Open`, so the frame still runs. Cells A1 and A2.
@@ -285,9 +286,284 @@ Lines at the base: `lib.rs` 910, `screen.rs` 271, `screen/tests.rs` 266, `pipeli
 
 Checks: `cargo nextest run -p elidex-ecs -p elidex-shell --all-features` (the form of `mise run test`, one process per test; plain `cargo test` would lose the whole run at one abort); the shell suite timed against main (§6); each mutant of §9 run once at the final head; `mise run ci`.
 
-**Known differences after this PR** (each is a full frame where less would do; none paints a wrong frame)
+**Known differences after this PR** (each runs more than it must; none paints a wrong frame)
 - The rows are world-wide, so a hover or an image on a detached node refuses the reuse. A hover bit refuses it even when no rule uses `:hover`: `#11-screen-inputs-rows-cover-whole-world`.
 - A page whose table fixup makes or removes a wrapper, or moves an authored node, in every pass is never reused. One whose wrappers stay is reused.
 - A page with `slotAssignment: 'manual'` is never reused if an assigned node, its parent or the host has a `::before` or `::after`: `can_preserve_pseudo_projection` refuses, so `authored` moves in each pass. `<details>` is not affected today, because `set_summary_slots` has no production caller.
 - A paused or filled animation anywhere on the page keeps every frame full: `#11-animation-time-only-frame-gate`.
-- The frame after a layout read that ran a pass is full (§4.1): `#11-frame-cannot-reuse-pass-of-layout-read`.
+- The frame after a layout read that ran a pass runs style in full (§4.1), and layout unless §12 keeps it: `#11-frame-cannot-reuse-pass-of-layout-read`.
+
+## §11. Second PR: style ran, layout is kept
+**What**: when the style pass has run and nothing that layout reads differs from the last publication, `finish` of `Pass` does not call `layout_tree`. The boxes of the last pass stay.
+**Slot**: `#11-state-change-redoes-whole-layout`. This is its first PR. The slot stays open for a change of colour alone.
+**Base for the cites of §11 to §20**: `aa9f4e6a1` (`origin/main`). Cites are file and symbol. Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`. Everything was read, not run. New symbols are marked (NEW).
+
+**Why.** One hover changes one row of `Inputs`, `states`. `current` refuses, and `finish` lays out the whole page. On a page of 1,119 elements this was measured once, on an earlier main, in release: one hover took about 1,209 ms, about 1,006 ms of it in layout, and no computed style had changed. A click does it twice, for the press and for the release.
+
+### §11.1 What this PR decides
+
+| | Question | Decision | Decided by |
+|---|---|---|---|
+| D1 | where the published `ComputedStyle` is held | the published value is the one on the node when the pass begins. The writer that first replaces it with another value moves it into a component beside it, `SinceLayout<T>` (NEW), until layout has run or is kept. No full copy | ECS: per-entity state is a component; then cost (§13) |
+| D2 | how the old `Published` reaches the decision | `begin` moves it into the pass (the field `last`, NEW) instead of dropping it | design: one test, one owner |
+| D3 | which inputs may differ | the row `states` only | search of layout's reads (§14) |
+| D4 | generated nodes, marker text, generated text | nodes by `generated_revision`, which `Published` already holds; texts by the same `SinceLayout<T>` | design: one mechanism for all that the style pass writes |
+| D5 | what the new `Published` is made of | the publication code of `finish`, unchanged and not branched: the generation on the DOM, which is the old one, and the new inputs | design: one publication path |
+| D6 | how the check sees it | the check of §6 also runs after a kept layout, at all three callers, and its re-run always lays out | design: one check |
+
+The specification leaves this open: HTML asks for up-to-date style and layout and does not say how (§3). So no row was decided by a spec.
+
+**One test.** `Screen` stays the only owner of the question. Its answer gets two stages. `Published::layout_inputs_hold` (NEW) compares everything but `states` and the duties. `current` is that, plus `states`, plus the duties. The decision in `finish` is that, plus "no style output changed". So a row of `Inputs` is compared in one place and cannot be in one stage and be forgotten in the other.
+
+## §12. The decision, and where things live
+
+`finish` of `Pass`, in order:
+1. `held` is true if all of these hold. The cheap ones come first.
+   - there is a `last`, and `last.layout_inputs_hold(dom, &screen)`: `published_screen_generation` is `last.generation`; `generated_revision` is `last.generated`; viewport, media, mode, fonts and registry are those of `last.screen`; `eligible` holds; `revision`, `scripting_disabled`, and the rows `defined`, `controls`, `frames`, `images`, `links` match;
+   - `changed_style_outputs` (NEW) yields no entity;
+   - `before` is there and still matches. This is the proof of today that nothing moved during the pass. It does not replace the comparison with `last`.
+2. If `held` is false, run `layout_tree`.
+3. `settle_style_outputs` (NEW).
+4. Publish, with the code of today.
+5. Return `LayoutRun::Kept` or `LayoutRun::Ran` (NEW, `#[must_use]`).
+
+Step 1 is asked in `finish` and not in `begin`, because only there have all writers of the pass run: the cascade, the generated content, the overflow propagation and the samples.
+
+**The comment at the decision** (the coarse key and its receiver): "The key is all of `ComputedStyle`, so a change of colour lays out too; the split of the style components in `#11-layout-reads-components-per-entity` narrows it to what layout reads."
+
+| File | Symbol | Change |
+|---|---|---|
+| `crates/core/elidex-ecs/src/dom/style_output.rs` (NEW) | `StyleOutput` (NEW), `SinceLayout<T>` (NEW), and on `EcsDom`: `put_style_output`, `edit_style_output`, `take_style_output`, `changed_style_outputs`, `settle_style_outputs` (all NEW) | §13. It stands beside `layout_output.rs`, which does the same for what layout writes |
+| `crates/core/elidex-ecs/src/dom/tree_clone.rs` | the table of the clone policy | `SinceLayout` is not copied |
+| `crates/css/elidex-style/src/walk.rs` | `resolve_and_attach_style`, `propagate_root_overflow` | write `ComputedStyle` through the new functions |
+| `crates/css/elidex-style/src/pseudo.rs` | `generate_pseudo_entity` | the same |
+| `crates/css/elidex-style/src/generated_content.rs` | `resolve_tree` | writes and removes `ListItemMarker`, and writes the generated `TextContent`, through them |
+| `animation.rs` | `apply_samples` | edits `ComputedStyle` through them |
+| `screen.rs` | `last` (NEW) of `Pass`, `Published::layout_inputs_hold` (NEW), `LayoutRun` (NEW); `begin`, `current`, `finish`; head comment | the decision |
+| `lib.rs` | `style_and_layout`, `re_render`, `run_pass` and `update_layout` of `ScreenRead` | hand `LayoutRun` on to the check |
+| `pipeline.rs` | `run_initial_scripts` | the same |
+| `screen/check.rs` | `Rerun::start`, `LAYOUT_RUNS` (NEW), `rerun_initial` (NEW) | §16 |
+| `crates/layout/elidex-layout/src/layout/mod.rs` | comment of `layout_tree` | it says that a screen render always runs `layout_tree` first; that is no longer so |
+
+**The head comment of `screen.rs`** (§5) gets this paragraph: "A pass runs style and then asks again, for layout alone: if every other input is that of the last publication and no value that the style pass wrote differs from the one published, the boxes of that publication stay, and it is published again with the new inputs."
+
+## §13. D1: where the published values are
+
+**The published value needs no copy.** While a `Published` is usable, the values on the DOM are the published ones (I4). A pass that publishes ends with them there. After it, only four things write `ComputedStyle` in production code, and each is covered:
+
+| Writer | How it is covered |
+|---|---|
+| the style pass: `resolve_and_attach_style`, `generate_pseudo_entity`, `propagate_root_overflow` | through `put_style_output` and `edit_style_output` |
+| samples: `apply_samples` | through `edit_style_output` |
+| layout: `fixup` and `create_wrapper` (`crates/layout/elidex-layout-table/src/fixup.rs`), `blockify_item_styles` (`crates/layout/elidex-layout-grid/src/helpers.rs`), `restore_descendant_styles` (`crates/layout/elidex-layout-block/src/helpers.rs`) | they run only inside a layout, so before the publication. What they write is part of the published value |
+| print: `prepare_print_style`, through the same walk | `unpublish` runs first, so there is no `last` |
+
+How the list was made: `insert_one`, `insert` and `spawn` with a style in the argument, over several lines, and `get::<&mut ComputedStyle>`, in every file that names `ComputedStyle`, tests left out. A writer that the search missed would leave no trace in `SinceLayout`. The check (§16) is the guard for that.
+
+**The component.** `SinceLayout<T>` has three values:
+- `Same`: `T` is as layout last saw it, or was written with an equal value.
+- `Added`: there was no `T`.
+- `Was(Box<T>)`: the value that layout last saw. The first write of another value puts it there. Later writes leave it.
+
+`T` is a `StyleOutput`: `ComputedStyle`, `ListItemMarker`, `TextContent` of a generated node. No component counts as `Same`.
+
+**"Changed" is computed at the end, not at the write.** `changed_style_outputs` yields the entities with `Added` and a `T` there now, and those with `Was(old)` where `T` is missing or differs from `old`. A→B→A is therefore no change. This happens on real pages: with `html { overflow: hidden }` the cascade writes `hidden`, and `propagate_root_overflow` resets it to `visible` (CSS Overflow 3 §3.1.4), in every pass. It yields entities. The only place that asks "is there one?" is the decision, so a later partial layout can use the same query.
+
+**After layout ran or was kept**, `settle_style_outputs` sets every component to `Same` and drops the boxes. It must also run after a layout that is not published: otherwise `Was` would keep the value of an older layout, and a later change back to it would look like no change.
+
+**Lifetime.**
+- An entity that is despawned takes the component with it. There is no table to clean.
+- A new entity, or one that gets its first style, is `Added`. The first style and the component go in with one insert, so the entity moves between archetypes once.
+- An entity that left the tree: `authored_revision` moved, so `layout_inputs_hold` has refused already.
+- A detached entity: the walk does not write on it, so it stays `Same`. Every connected entity that the pass writes is compared. One that it does not write has its old value.
+
+**Equality** is `PartialEq` of the type. A NaN is unequal to itself, so layout runs. `0.0` and `-0.0` are equal; `crates/layout` never asks for the sign of a zero (`is_sign`, `signum`, `copysign`, `atan2` give 0; the control `to_bits` hits). The value is always written, also when it is equal, so readers see what they see today.
+
+**Cost for a page of about 1,100 elements.** S is the size of `ComputedStyle`: by adding up its fields about 1 KB, not measured; the timing test prints it.
+
+| | Time per pass | Memory that stays | Memory during a pass |
+|---|---|---|---|
+| chosen | one comparison per element. It ends at the first field that differs. One allocation and one move of S for each changed element | 16 bytes per element, about 18 KB | S for each changed element |
+| a full copy as a second component | one comparison and one clone per element, with its heap parts (`font_family`, tracks, counters) | S per element, about 1.1 MB, and the heap parts | the same |
+
+**Rejected**
+- A full copy at each publication: the row above, and two places that hold one value.
+- `BeforeChange` (`animation.rs`), which already clones the styles before a frame. It holds the last frame, not the last publication: a read keeps it and publishes a newer pass. It also leaves out the nodes that `eligible_for_effects` refuses, and `take_before_change` takes it away before the cascade.
+- A comparison at the write alone, or a counter of writes: A→B→A counts as a change.
+- A list in the pass or in `Screen`: per-entity state outside the entity, and each writer in three crates would need a way to it.
+- `Was(T)` without the box: an archetype column of S for every element, also when nothing changed.
+
+## §14. D2 to D4: the inputs of layout
+
+**D2.** `begin` removes `Published`, as today, so no reader can take it during the pass. It now puts it into the field `last` of the pass. `finish` compares `last` with the DOM as it is then. The generation is compared there too: if any box writer ran since the publication, or during the pass, `published_screen_generation` is `None` or another number. The duties of `last` are not asked. A frame after a pass that a layout read made may keep the boxes, because its own duties run in this pass.
+
+**D3.** Only `states` may differ. Layout does not read it: `git grep -wl ElementState -- crates/layout` gives one file, `layout/tests/table_fixup.rs`. The control, `git grep -wl ComputedStyle -- crates/layout`, hits production files. The functions of `elidex-form` that layout calls (`form_intrinsic_size`, `is_drop_down_select`) do not take it either; the row `controls` holds what they read. In `crates/core/elidex-ecs` the tree code reads it only to clear lost focus.
+
+`defined`, `links` and `scripting_disabled` are not read by name in `crates/layout` either. They stay on the side that must be equal: no measured case needs them, and one that is added needs its own search in its PR.
+
+**D4.**
+
+| What | Compared by | Why it is enough |
+|---|---|---|
+| a `::before` or `::after` made or removed | `generated_revision`, equal to `last.generated` | every link and unlink of such a node is a `VerifiedPseudoEdit` and moves it, or is not verified and moves `authored_revision` (`publish_link_version`, `advance_descendants_version`). The walk removes and makes these nodes in every pass, so a page that has one always lays out |
+| the style of a generated node | `SinceLayout<ComputedStyle>` | a new node is `Added` |
+| generated text | `SinceLayout<TextContent>` | today the node is always new. When generated nodes outlive a pass (`#11-render-constructs-in-dom-tree`), this comparison is what sees that `attr()` gives another text with an equal `content` |
+| marker text | `SinceLayout<ListItemMarker>`, also for a removal | layout does not read the marker today (`git grep -wl ListItemMarker -- crates/layout` is empty, same control) and the display list is always built. The comparison costs one string per list item, and is there before markers become boxes |
+| authored text | `authored_revision` | the writers in `crates/core/elidex-ecs/src/dom/text_data.rs` |
+
+**Anonymous table boxes.** Matching sees a wrapper as an element with the tag `table`, `tr` or `td`, so the cascade gives it the values of the UA sheet for that tag (`border-spacing: 2px`, `padding: 1px`, …). Layout then writes the inherited style. The published value is that of layout. The cascade's value differs from it, so such a page lays out in every pass. If the two are equal, keeping is right. No rule of its own is needed.
+
+**What does not keep layout after this PR**, on purpose: a page with a generated `::before` or `::after`; a page with an anonymous table box; a page with an active effect; any changed value of `ComputedStyle`, colour among them.
+
+## §15. D5, and what a kept layout does not skip
+
+**The new `Published`.** Step 4 reads the generation and the generated revision from the DOM. Both are those of `last`. It takes the new inputs from `before` and the duties of this pass. It does not know whether layout ran. So the next frame compares with the new `states` and reuses the pass whole. `held` includes that `before` matches, so a kept layout is always published.
+
+**The work of a frame.** `capture_before_change`, `take_before_change`, the cascade, `viewport_overflow`, `detect_and_start_transitions`, `sync_css_animations` and `apply_active_animations` run in every pass, as today, in `style_and_layout`. Only the call of `layout_tree` is inside the test. If the pass starts an effect, `eligible` refuses in `finish`: layout runs, and nothing is published, as today. This also holds when the sample equals the published value, which it does in the first frame of a transition.
+
+**Values that depend on the generation.** The text cache of `rendered_text.rs` in `crates/layout/elidex-layout/src` is keyed by it. It reads styles, text and boxes, and all are equal. `ScreenViewport` and `ScreenContentExtent` stay those of the last layout, for an equal viewport and equal boxes. The display list and the layout observations are made in every frame.
+
+**A frame after a layout read** (§4.1) gains from this: with equal inputs it still runs style, for its duties, but keeps the layout of the read.
+
+## §16. D6: the check
+- **When.** After a pass that returned `Kept`, as after a whole reuse: in `re_render` (`rerun_frame`), in `update_layout` (`Rerun`), and in `run_initial_scripts` (`rerun_initial`, NEW: `start` of `Rerun`, a pass, `finish` of `Rerun`, before the display list is built). `#[must_use]` makes a new caller of `finish` meet the question. Normal builds drop the value.
+- **What.** From the state that the pass left, style and layout run again in full, and `compare` sees the same parts as in §6. A difference ends the process.
+- **The re-run must lay out.** Without a change it would find equal inputs and keep the layout itself, and compare nothing. That is true for whole reuses as well. So `Rerun::start` calls `unpublish` after it has read the duties and the observation. Then there is no `last`, and `finish` lays out. There is no switch for it.
+- **Counting.** `LAYOUT_RUNS` counts the calls of `layout_tree` in `finish`. `Rerun` puts it back, like `SCREEN_PASSES`.
+- **Limit.** The re-run starts after the pass, so it has the old layout output before it. For this reason every cell that keeps layout also runs with the check off and is compared with a full pass, and L1 and L12 with a new page (§9).
+
+## §17. Invariants and where they meet
+- **J1 Inputs**: layout is kept only if each input of layout but the style outputs equals that of the last publication.
+- **J2 Style outputs**: `SinceLayout` holds the value of the last layout for each value that differs from it, whoever wrote it.
+- **J3 Boxes**: the layout output on the DOM is that of `last.generation`.
+- **J4 Duties**: a kept layout skips no work of a frame.
+- **J5 Publication**: a kept layout is published, with the old generation and the new inputs.
+- **J6 Check**: each kept layout is compared with a pass that lays out.
+
+| Pair | Where they meet | What holds | Cell |
+|---|---|---|---|
+| J1 × J2 | a hover and a new image size in one turn: all styles are equal | the row `images` refuses | L8 |
+| J1 × J3 | the row matches, a box was written in between | the generation refuses | L9 |
+| J1 × J4 | the pass starts an effect | `eligible` is asked in `finish`, after the duties | L10 |
+| J1 × J5 | the next frame | it compares with the new `states`, not with the old | L1 |
+| J1 × J6 | a row is moved to the side that may differ | the check sees other boxes | L8 without the row, check on |
+| J2 × J3 | A → B with layout → A | `settle_style_outputs` ran after B, so A is a change | L2 |
+| J2 × J4 | the cascade writes B, the sample writes A back | equal at the end; the active effect refuses | L10, E3 |
+| J2 × J5 | a kept layout, then a real change | the values on the DOM are still the published ones | L2 |
+| J2 × J6 | a writer that does not use the new functions | the check sees another box | E3; the check in every shell test |
+| J3 × J4 | the pass changes the viewport's overflow only | the boxes stay, `viewport_overflow` is new | L4 |
+| J3 × J5 | read hit after a kept frame | the generation still fits | L1 |
+| J3 × J6 | the check makes a new generation | cells count runs, not generations | K5 |
+| J4 × J5 | a frame after a read | the pass is published with its own duties, `Done` | L11 |
+| J4 × J6 | the re-run of a frame runs the duties again | it finds an equal baseline and starts nothing; events are compared (§6) | L10b, K5 |
+| J5 × J6 | the check removes `Published` | the re-run publishes again with the same duties | K5 |
+
+**Spec.** One branch is added to the table of §3: style is recalculated and layout is kept. The other steps of that table are not touched. The overflow propagation, the counters and the generated text keep their steps; only the function that stores the result changes.
+
+## §18. Cost and measurement
+New rows in `frame_render_timing`, release, check off. The page is `STYLE` with 1,100 blocks, except where the row says otherwise.
+
+| Row | Page and act | Acceptance |
+|---|---|---|
+| T1 | hover on and off, no rule for it | `LAYOUT_RUNS` +0 in 60 of 60 renders; the time falls by at least 0.95 × the layout time of main |
+| T2 | hover that changes one colour: everything is compared, layout runs | ≤ 1.05 × main |
+| T3 | a class on `body` that changes the inherited colour of every element | ≤ 1.05 × main. The most boxes of `Was` |
+| T4 | one attribute changes, no style changes | ≤ 1.05 × main |
+| T5 | T2 with 500 custom properties on the root | ≤ 1.05 × main |
+| T6 | the page of R3, with T2's act | ≤ 1.05 × main |
+| T7 | the first load, up to the first frame | ≤ 1.05 × main |
+| T8 | the size of `ComputedStyle` and of `SinceLayout<ComputedStyle>` | printed; the second is at most 16 bytes |
+
+**The statistic.** Build main and the branch once each, with the same timing file (without the names that main does not have). One round is one start of one binary and gives, for each row, the median of its 60 renders. That is one sample. Run 15 rounds of each binary, in turn: main, branch, main, branch. The result is the ratio of the two medians of 15. First do the same with main against main (A/A). If a ratio of the A/A run is outside 0.98 to 1.02, the machine is not quiet enough, and the run does not count. The PR body gives both tables.
+
+**If T5 fails**: `custom_properties` is an `Arc` of a map whose value type is only `PartialEq`, so `==` compares the maps for every element, although the elements share one. The fix is known: derive `Eq` for `ComputedCustom` and its parts, so that equal pointers end the comparison, and let the walk take over the old `Arc` where the maps are equal, so that children inherit the same pointer. It is not in the PR without the number. If another row fails, the number goes back to the plan; the comparison is not narrowed by hand.
+
+**The shell suite** takes at most 1.25 × the time of main, as in §6: each kept layout costs one more pass there.
+
+## §19. Tests
+New file `screen/layout_keep_tests.rs` (NEW). A helper `keeps` (NEW) and a helper `lays_out` (NEW) make one frame after `ready` and an edit. Both assert `SCREEN_PASSES` +1. `keeps` asserts `LAYOUT_RUNS` +0, `lays_out` +1. Both then compare with a full pass (`assert_full_pass`, which removes `Published` and so lays out). **Every cell runs with the check off and once more with it on** (`check_off_and_on`). "Red" means red on main, once the counter is there. "Guard" means green on main; its mutant is the proof.
+
+**Kept**
+
+| | Input | Expected | Red / guard; mutant it kills |
+|---|---|---|---|
+| L1 | the hover bit on an element, and `b:hover { color: red }` that does not match it; then a frame; then a read | kept; the frame after it reuses the whole pass (`SCREEN_PASSES` +0), and so does the read; equal to a new page. The same with `ACTIVE`, and with `FOCUS` on an input (the focus fixup would clear it elsewhere) | **red**; `states` compared for layout; `last` dropped in `begin`; publication with the old inputs; publication left out after a kept layout |
+| L4 | (a) `html { overflow: hidden }` and L1's act; (b) `html:hover { overflow: hidden }` and the hover bit on `html` | kept, both; in (b) `viewport_overflow` is the new one | **red**; "changed" decided at the write; `viewport_overflow` taken only from a pass that laid out |
+| L10b | `#x:hover { transition: opacity 1s }`, hover, frame; then `opacity` by script, frame | the first frame is kept; the transition starts in the second | **red** for the first half; a kept pass skips the duties |
+| L11 | set `width`, read layout, frame; then a frame | the read lays out, the first frame keeps, the second reuses the whole pass | **red**; the duties of `last` asked for layout |
+| L11b | the hover bit, then a read, with no matching rule; then a frame | the read keeps and publishes `Open`; the frame keeps | **red**; `last` used only by frames |
+| L12 | a script reads layout during the load | the pass of `run_initial_scripts` keeps the layout of the read; the first frame reuses it; equal to a new page | **red**; as L11 |
+
+**Laid out**
+
+| | Input | Red / guard; mutant it kills |
+|---|---|---|
+| L2 | `#x:hover { padding-left: 9px }`: hover on, off, on, with a frame each; between two of them a kept frame (L1's act) | guard; the style outputs not asked; `settle_style_outputs` left out, or run only when layout is kept |
+| L3 | `#x:hover { color: red }` | guard. It states the coarse key. The PR that narrows the key turns it into a kept cell |
+| L5 | `#x:hover::before { content: 'a' }`: hover on, then off | guard; `generated` not compared. When the hover ends the node is removed, no style differs, and only the counter sees it |
+| L5b | a page with a constant `::before` elsewhere, L1's act | guard for today's limit; the receiver in §20 turns it |
+| L6 | generated text changes: `#x:hover { counter-reset: c 5 }` with `content: counter(c)` in a `::before` inside `#x`; separately `content: attr(data-x)` and the attribute set in the same turn as L1's act | guard, no mutant of its own: the generated nodes are new, so L5b's comparison refuses first. E4 has the mutant. The new text is shown |
+| L7 | `<div style="display: table-cell">` in a plain block, L1's act | guard; the published value taken before layout wrote the wrapper's style |
+| L8 | L1's act and, **in the same turn**, the size of an image without a width in CSS; separately the kind or size of a control; separately the width of a frame element | guard; the row not compared for layout; `last` replaced by `before`, which already has the new size |
+| L8b | each of `defined`, `links` (source, version), `scripting_disabled`, `revision`, and each value of `Screen` on a clone (C12), without a style change: `layout_inputs_hold` is false | guard; that comparison dropped |
+| L9 | one `put_output` of an equal box between the publication and L1's act | guard; the generation not compared |
+| L10 | `#x { opacity: 0; transition: opacity 1s } #x:hover { opacity: 1 }`, hover | guard; the decision taken in `begin`, or before the duties. The first sample is 0, the published value, so only the new effect refuses. `eligible` is part of both comparisons in `finish`, so dropping it from one alone is no mutant. Nothing is published, and the next frame runs |
+
+**In the crates below**
+
+| | Cell | Mutant it kills |
+|---|---|---|
+| E1 | (`style_output.rs`) every sequence of up to three of put A, put B, take, on a node with A and on one with nothing: `changed_style_outputs` yields the node exactly when the end differs from the start. After `settle_style_outputs` it yields nothing | a second write replaces `Was`; a removal not seen; `Added` and then removed counts as a change |
+| E2 | (`style_output.rs`) two nodes, one changed: it yields that one. A despawned node is not yielded. The boxes are gone after settling | the answer is one flag for the document |
+| E3 | (`animation.rs`) an active effect that samples another value: `apply_samples` leaves the target, and no other node, in `changed_style_outputs`. A sample equal to the value of the last layout, after a cascade with another one: no node | the sample is written past `edit_style_output` |
+| E4 | (`elidex-style`) a generated node that stays, `content: attr(data-x)`, the attribute changes, `resolve_generated_content` runs: the node is yielded | the text written with `insert_one` |
+| E5 | (`elidex-style`) `start` of an `ol` changes, `resolve_generated_content` runs: the items are yielded. An item becomes `display: none`: its removed marker is yielded | the marker written or removed past the functions |
+
+E4 and E5 are not frame cells. In a frame each of these cases also moves `authored_revision`, a style or `generated`, so a frame could not show which comparison refused.
+
+**The check**
+
+| | Cell | Mutant it kills |
+|---|---|---|
+| K5 | check on; a kept frame, a kept read, a kept initial pass: the generation has moved, so the re-run laid out; `SCREEN_PASSES` and `LAYOUT_RUNS` are as without the check; the duties are as before; the next frame reuses the pass | a caller does not ask the check; `unpublish` left out of `Rerun::start` (K3 of §9 dies too); the counter not put back |
+| K6 | the code without the row `images` for layout, L8 with the check on: the process ends. Run once by hand, like the three mutants of §9 | the check cannot see a kept layout |
+
+**Can the mutants be told apart?** Without `states` in the allowed side only the kept cells fail. In L8 the styles, the counters and the generation are equal, so only the row can refuse. In L9 all rows are equal. In L10 the styles are equal at the end, and `generated` and the revision have not moved. L5's second half has no changed style. `last` replaced by `before` fails L8 and leaves L1 green. The mutants run with the check off, as in §9.
+
+**Existing cells.** C5 stays: its rule changes `width`, so layout runs. No cell of §9 counts layouts. `assert_full_pass` still makes a full pass, because it removes `Published`. F1 to F3 stay: an effect starts, or a style changes.
+
+**Condition by condition**
+
+| Requirement | Section | Cells |
+|---|---|---|
+| 1. one test, in stages | §11.1, §12 | L1, L8b |
+| 2. compared with the old `Published`, not with `before` | §14 D2 | L8, L11 |
+| 3. all inputs but `states` equal | §14 D3 | L8, L8b |
+| 4. all styles equal after the last writer; what layout wrote counts as published | §13 | L2, L3, L4, L7, E1, E3 |
+| 5. the same generated nodes and equal texts | §14 D4 | L5, L5b, L6, E4, E5 |
+| 6. the old layout output is valid | §12, §14 D2 | L9 |
+| 7. the duties run | §15 | L4b, L10, L10b |
+| 8. the new `Published` is whole | §15 | L1, L11, L12 |
+| 9. the check | §16 | K5, K6; every cell twice |
+| 10. the coarse key and its receiver; "changed" per entity | §12, §13 | L3, E2 |
+
+## §20. Commits, file lengths, scope
+1. `elidex-ecs`: `style_output.rs`, the row of the clone table; E1, E2.
+2. The writers in `elidex-style` and `animation.rs` use it; `finish` settles after `layout_tree`. E3, E4, E5. No behaviour changes.
+3. `screen.rs`, the callers, the check, the comments; the cells L and K.
+4. The rows of §18, and the numbers in the PR body.
+
+Lines at the base: `screen.rs` 257, `screen/check.rs` 262, `lib.rs` 880, `pipeline.rs` 826, `animation.rs` 681, `crates/css/elidex-style/src/walk.rs` 579, `pseudo.rs` 89, `generated_content.rs` 452, `content/frame_render_timing_tests.rs` 202, `crates/core/elidex-ecs/src/dom/mod.rs` 969 (it gets the line of the new module only), `layout_output.rs` 587. None is over 1,000 and none passes it, so no split comes first. `screen/frame_reuse_tests.rs` has 877; the new cells go into the new file.
+
+Checks: `cargo nextest run -p elidex-ecs -p elidex-style -p elidex-shell --all-features`; each mutant of §19 once at the final head; the table of §18.
+
+**Out of scope, and who takes it**
+
+| | Taken by |
+|---|---|
+| a change of colour alone keeps layout | the split of the style components in `#11-layout-reads-components-per-entity`; then the rest of `#11-state-change-redoes-whole-layout` |
+| a page with generated content keeps layout; a page with an anonymous table box does | `#11-render-constructs-in-dom-tree` |
+| a hover that no selector reads runs no style | `#11-screen-inputs-rows-cover-whole-world` |
+| a frame where only time moved | `#11-animation-time-only-frame-gate` |
+| a frame after a layout read skips style too | `#11-frame-cannot-reuse-pass-of-layout-read` |
+| layout of a part of the page | no slot here; `changed_style_outputs` gives it the entities |
