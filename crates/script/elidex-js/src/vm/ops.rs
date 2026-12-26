@@ -385,14 +385,6 @@ impl VmInner {
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Convert a `JsValue` to a `PropertyKey`, preserving symbols (ECMA-262 ToPropertyKey, §7.1.21).
-    pub(crate) fn make_property_key(&mut self, key: JsValue) -> Result<PropertyKey, VmError> {
-        match key {
-            JsValue::Symbol(sid) => Ok(PropertyKey::Symbol(sid)),
-            other => Ok(PropertyKey::String(to_string(self, other)?)),
-        }
-    }
-
     /// ECMA-262 §7.1.21 ToPropertyKey: ToPrimitive with hint string (step 1),
     /// then a Symbol is the key itself (step 2) and anything else its
     /// ToString (step 3).  ToPrimitive can run script, so the caller keeps
@@ -400,7 +392,10 @@ impl VmInner {
     #[allow(clippy::wrong_self_convention)] // matches the abstract operation name
     pub(crate) fn to_property_key(&mut self, value: JsValue) -> Result<PropertyKey, VmError> {
         let primitive = self.to_primitive(value, "string")?;
-        self.make_property_key(primitive)
+        match primitive {
+            JsValue::Symbol(s) => Ok(PropertyKey::Symbol(s)),
+            other => Ok(PropertyKey::String(to_string(self, other)?)),
+        }
     }
 }
 

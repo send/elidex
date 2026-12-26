@@ -15,12 +15,14 @@ use crate::scope::{BindingKind, ScopeAnalysis};
 
 use super::exit::Iteration;
 use super::expr::compile_expr;
-use super::expr_assign::{compile_assign_ref, compile_identifier_store, emit_unsupported, Store};
+use super::expr_assign::{compile_assign_ref, compile_identifier_store, Store};
 use super::expr_member::peel_paren;
 use super::function::{emit_scope_entry, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt::{compile_declarators, compile_stmt};
-use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
+use super::stmt_destructure::{
+    compile_assignment_pattern, compile_destructure_pattern, compile_pattern_store,
+};
 use super::CompileError;
 
 /// `for (left in right) body` — ECMA-262 §14.7.5.
@@ -355,12 +357,8 @@ fn compile_forin_left_binding(
                         fc.emit(Op::Pop);
                     }
                 }
-                // An array or object pattern. Slot:
-                // `#11-vm-assignment-target-completeness`.
-                _ => {
-                    fc.emit(Op::Pop);
-                    emit_unsupported(fc, "this for-in/of assignment target is not yet supported")?;
-                }
+                // An array or object pattern (step 8.g.i).
+                _ => compile_assignment_pattern(fc, prog, analysis, func_scopes, *expr_id)?,
             }
         }
     }

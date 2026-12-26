@@ -290,7 +290,48 @@ pub fn serialize_resolved_value(property: &str, style: &ComputedStyle) -> String
     }
 }
 
-/// CSSOM §9 and CSS Transforms 1 §4. Other properties retain the style projection.
+/// CSS Sizing 3 §3.2 (#valdef-width-auto). An automatic minimum resolves
+/// to zero on CSS2 boxes and on elements without a box. When elidex adds
+/// the aspect-ratio property, boxes with a preferred ratio must also keep
+/// auto. Flex and grid items keep the keyword on both axes, even
+/// when blockification changed their display (Flexbox §4, Grid 2 §6).
+fn keeps_auto_minimum(dom: &EcsDom, target: Entity, style: &ComputedStyle) -> bool {
+    use elidex_plugin::{Display, Position};
+    if matches!(style.display, Display::None | Display::Contents) {
+        return false;
+    }
+    let mut keeps = resolve::is_item_container(style.display) || style.display == Display::FlowRoot;
+    let mut needs_parent =
+        !keeps && !matches!(style.position, Position::Absolute | Position::Fixed);
+    let mut node = target;
+    // CSS Display 3 §2.5. Skip contents when finding the box parent, but
+    // keep checking for an ancestor suppressing the entire subtree.
+    for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+        let Some(parent) = dom.flat_tree_parent(node) else {
+            return false;
+        };
+        if dom.is_document_root(parent) {
+            return keeps;
+        }
+        let Ok(ancestor) = dom.world().get::<&ComputedStyle>(parent) else {
+            return false;
+        };
+        if ancestor.display == Display::None {
+            return false;
+        }
+        if needs_parent && ancestor.display != Display::Contents {
+            keeps = resolve::is_item_container(ancestor.display);
+            needs_parent = false;
+        }
+        if !keeps && !needs_parent {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
+/// CSSOM §9 and CSS Transforms 1 §4. Only these properties require screen geometry.
 #[must_use]
 pub fn needs_screen_geometry(property: &str) -> bool {
     matches!(property, "width" | "transform-origin")
@@ -312,6 +353,16 @@ pub fn resolved_value_for_element(
     applies: Option<bool>,
 ) -> String {
     use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
+    if (property == "min-width" && style.min_width.is_auto())
+        || (property == "min-height" && style.min_height.is_auto())
+    {
+        return if keeps_auto_minimum(dom, target, style) {
+            "auto"
+        } else {
+            "0px"
+        }
+        .into();
+    }
     let fallback = || serialize_resolved_value(property, style);
     if !needs_screen_geometry(property)
         || applies != Some(true)

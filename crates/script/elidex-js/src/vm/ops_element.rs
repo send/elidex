@@ -189,16 +189,18 @@ impl VmInner {
         // §7.2.1 RequireObjectCoercible rejects the same nullish bases as
         // §6.2.5.5 step 3.a's `ToObject` — that step's ordering guarantee.
         self.require_readable_base(obj, key)?;
-        let key = if matches!(key, JsValue::Object(_)) {
-            match self.make_property_key(key)? {
-                PropertyKey::String(s) => JsValue::String(s),
-                PropertyKey::Symbol(s) => JsValue::Symbol(s),
-            }
-        } else {
-            key
-        };
+        let key = self.element_key(key)?;
         let value = self.get_element(obj, key)?;
         Ok((key, value))
+    }
+
+    /// Preserve numeric indices for dense lookup. Only object keys can run
+    /// script, so convert them before any host lookup or ordinary fallback.
+    fn element_key(&mut self, key: JsValue) -> Result<JsValue, VmError> {
+        match key {
+            JsValue::Number(_) | JsValue::String(_) | JsValue::Symbol(_) => Ok(key),
+            _ => self.to_property_key(key).map(JsValue::from),
+        }
     }
 
     pub(crate) fn get_element(&mut self, obj: JsValue, key: JsValue) -> Result<JsValue, VmError> {
@@ -299,7 +301,12 @@ impl VmInner {
                 None
             }
             ObjectKind::DOMTokenList { .. } => host::class_list::try_indexed_get(self, id, key),
-            ObjectKind::DOMStringMap { .. } => host::dataset::try_get(self, id, key),
+            ObjectKind::DOMStringMap { .. } => {
+                match host::named_property_exotic::coerce_key_or_none(self, key)? {
+                    Ok(sid) => host::dataset::try_get(self, id, sid),
+                    Err(e) => Some(Err(e)),
+                }
+            }
             ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
                 host::css_style_declaration::try_indexed_get(self, id, key)
             }
@@ -323,10 +330,11 @@ impl VmInner {
         missing: JsValue,
     ) -> Result<JsValue, VmError> {
         self.require_readable_base(obj, key)?;
+        let key = self.element_key(key)?;
         if let JsValue::Object(id) = obj {
             #[cfg(feature = "engine")]
             if self.remote_window(id).is_some() {
-                let pk = self.make_property_key(key)?;
+                let pk = self.to_property_key(key)?;
                 return self.get_property_value(id, pk);
             }
             // A Number key on a TypedArray uses indexed access before ordinary
@@ -389,20 +397,6 @@ impl VmInner {
                 }
             }
 
-            // Resolve the key once even when a CSSStyleProperties attribute
-            // misses and the wrapper's ordinary properties supply the value.
-            #[cfg(feature = "engine")]
-            let key = if matches!(
-                self.get_object(id).kind,
-                ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-            ) {
-                match key {
-                    JsValue::Number(_) | JsValue::String(_) | JsValue::Symbol(_) => key,
-                    _ => JsValue::String(to_string(self, key)?),
-                }
-            } else {
-                key
-            };
             #[cfg(feature = "engine")]
             if let Some(result) = self.try_host_property(id, key) {
                 return result;
@@ -521,10 +515,7 @@ impl VmInner {
                     return Ok(JsValue::String(ch_id));
                 }
             }
-            let pk = match key {
-                JsValue::Symbol(sym) => PropertyKey::Symbol(sym),
-                other => PropertyKey::String(to_string(self, other)?),
-            };
+            let pk = self.to_property_key(key)?;
             if pk == PropertyKey::String(self.well_known.length) {
                 #[allow(clippy::cast_precision_loss)]
                 let len = self.strings.get(sid).len() as f64;
@@ -547,10 +538,7 @@ impl VmInner {
                 JsValue::BigInt(_) => self.bigint_prototype,
                 _ => self.boolean_prototype,
             };
-            let pk = match key {
-                JsValue::Symbol(sym) => PropertyKey::Symbol(sym),
-                other => PropertyKey::String(to_string(self, other)?),
-            };
+            let pk = self.to_property_key(key)?;
             self.lookup_on_proto(proto, pk, obj)
         } else {
             Ok(JsValue::Undefined)
@@ -685,12 +673,7 @@ impl VmInner {
         // storage; canonical forms that are NOT valid integer
         // indices — `NaN` / ±`Infinity` / negative / fractional /
         // out-of-u32-range — fail IsValidIntegerIndex (§10.4.5.16 steps
-        // 2–3 or 8). These returns skip RHS conversion (known VM P4 defect). Objects
-        // with a custom `toString` routing to a canonical numeric
-        // index string flow through the generic `ToString` branch
-        // below; Symbols bypass the TypedArray exotic path and land
-        // on ordinary own properties (§10.4.5 only specialises
-        // Strings).
+        // 2–3 or 8). These returns skip RHS conversion (known VM P4 defect).
         let idx: u32 = match key {
             JsValue::Number(n) => match classify_typed_array_number_key(n) {
                 TypedArrayStringKey::IntegerIndex(i) => i,
@@ -702,18 +685,7 @@ impl VmInner {
                 TypedArrayStringKey::CanonicalNonInteger => return Some(Ok(())),
                 TypedArrayStringKey::NotNumeric => return None,
             },
-            JsValue::Symbol(_) => return None,
-            other => {
-                let sid = match to_string(self, other) {
-                    Ok(sid) => sid,
-                    Err(err) => return Some(Err(err)),
-                };
-                match classify_typed_array_string_key(self, sid) {
-                    TypedArrayStringKey::IntegerIndex(i) => i,
-                    TypedArrayStringKey::CanonicalNonInteger => return Some(Ok(())),
-                    TypedArrayStringKey::NotNumeric => return None,
-                }
-            }
+            _ => return None,
         };
         let len_elem = byte_length / u32::from(element_kind.bytes_per_element());
         if idx >= len_elem {
@@ -742,10 +714,16 @@ impl VmInner {
     ) -> Result<(), VmError> {
         // §7.2.1 RequireObjectCoercible: `null[k] = v` / `undefined[k] = v` throw.
         super::coerce::require_object_coercible(obj)?;
+        let key = if matches!(key, JsValue::Object(_)) {
+            let mut roots = self.push_stack_scope();
+            roots.stack.extend([obj, key, val]);
+            roots.element_key(key)?
+        } else {
+            self.element_key(key)?
+        };
         if let JsValue::Object(id) = obj {
             #[cfg(feature = "engine")]
             if self.remote_window(id).is_some() {
-                self.make_property_key(key)?;
                 return Err(self.deny_window_access());
             }
             // TypedArray integer-indexed write dispatches ahead of
@@ -776,34 +754,7 @@ impl VmInner {
                 let pk = PropertyKey::Symbol(sid);
                 return self.ordinary_set(id, pk, val, obj);
             }
-            // DOMStringMap (HTMLElement.dataset) named-property
-            // exotic [[Set]] — `dataset.fooBar = "x"` writes the
-            // backing `data-foo-bar` attribute via the
-            // `dataset.set` handler (WHATWG HTML §3.2.6 named
-            // setter).  String-coerced keys only; Symbol keys
-            // already short-circuited above.
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
-                if let Some(result) = super::host::dataset::try_set(self, id, key, val) {
-                    return result;
-                }
-            }
-            // Storage named-property exotic [[Set]] — bracket-form
-            // `localStorage["k"] = v` mirrors `setItem`.  May surface
-            // a QuotaExceededError DOMException.
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            if matches!(self.get_object(id).kind, ObjectKind::Storage { .. }) {
-                if let Some(result) = super::host::storage::try_set(self, id, key, val) {
-                    return result;
-                }
-            }
-            let key_id = if matches!(key, JsValue::Object(_)) {
-                let mut roots = self.push_stack_scope();
-                roots.stack.extend([obj, key, val]);
-                to_string(&mut roots, key)?
-            } else {
-                to_string(self, key)?
-            };
+            let key_id = to_string(self, key)?;
             // Numeric-string key on Array → dense-storage fast path.
             if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
                 let key_units = self.strings.get(key_id);

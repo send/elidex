@@ -393,7 +393,7 @@ impl VmInner {
             super::value::ObjectKind::DOMStringMap { .. }
         ) {
             if let PropertyKey::String(sid) = pk {
-                let result = super::host::dataset::try_delete(self, id, JsValue::String(sid));
+                let result = super::host::dataset::try_delete(self, id, sid);
                 if let Some(r) = result {
                     return r;
                 }
@@ -476,7 +476,7 @@ impl VmInner {
         };
         let named = match key {
             JsValue::Object(_) => None,
-            primitive => self.make_property_key(primitive).ok(),
+            primitive => self.to_property_key(primitive).ok(),
         };
         VmError::type_error(match named {
             Some(key) => {
@@ -711,9 +711,7 @@ impl VmInner {
             self.get_object(target_id).kind,
             ObjectKind::DOMStringMap { .. }
         ) {
-            if let Some(result) =
-                super::host::dataset::try_set(self, target_id, JsValue::String(key), val)
-            {
+            if let Some(result) = super::host::dataset::try_set(self, target_id, key, val) {
                 return result;
             }
         }

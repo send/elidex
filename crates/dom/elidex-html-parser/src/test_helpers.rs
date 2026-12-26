@@ -1,8 +1,20 @@
-//! Shared test helpers for DOM tree inspection.
-//!
-//! Used by tests in both `tests.rs` and `convert.rs` to avoid duplication.
+//! Shared test helpers: DOM tree inspection, and the tolerant fragment backend on
+//! its own.
 
 use elidex_ecs::{EcsDom, Entity, TagType, TextContent};
+
+use crate::{parse_html_fragment_checked, ParseFragmentOptions};
+
+/// The tolerant fragment backend without the strict attempt before it. An
+/// unverifiable throwaway tree gives no nodes.
+pub fn parse_html_fragment(
+    html: &str,
+    context: Entity,
+    dom: &mut EcsDom,
+    opts: ParseFragmentOptions,
+) -> Vec<Entity> {
+    parse_html_fragment_checked(html, context, dom, opts).unwrap_or_default()
+}
 
 /// Walk children recursively and find the first element with the given tag.
 pub fn find_tag(dom: &EcsDom, parent: Entity, tag: &str) -> Option<Entity> {
