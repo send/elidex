@@ -2,12 +2,12 @@
 //!
 //! Used by `resolve_background_lists()` in elidex-style.
 
+use crate::position::position_offset;
 use elidex_plugin::{
     background::{
         BackgroundImage, BgAttachment, BgPosition, BgPositionAxis, BgRepeat, BgRepeatAxis, BgSize,
         BoxArea,
     },
-    css_resolve::position::position_offset,
     CssColor, CssValue, Point, ResolveContext, Size,
 };
 

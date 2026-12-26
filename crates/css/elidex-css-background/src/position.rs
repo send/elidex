@@ -1,9 +1,9 @@
-//! CSS Values 4 §8.3 and CSS Backgrounds 3 §2.6.
+//! CSS Backgrounds 3 §2.6: background positions.
 
-use crate::{CalcExpr, CssValue, ParseError};
 use cssparser::Parser;
-
-use super::strict::parse_length_or_percentage;
+use elidex_plugin::{
+    css_resolve::strict::parse_length_or_percentage, CalcExpr, CssValue, ParseError,
+};
 
 #[derive(Clone, Copy)]
 enum Axis {
@@ -13,27 +13,14 @@ enum Axis {
     Numeric,
 }
 
-/// A CSS position, ordered horizontally then vertically. An explicit edge
-/// and its offset stay together for declared-value serialization.
-pub fn parse_position(input: &mut Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    parse(input, false)
-}
-
-/// Only background-position also permits one of the two offsets to be omitted.
-pub fn parse_bg_position(input: &mut Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    parse(input, true)
-}
-
-fn parse(input: &mut Parser<'_, '_>, background: bool) -> Result<CssValue, ParseError> {
+/// Keep each edge and its offset together for declared-value serialization.
+pub(super) fn parse_bg_position(input: &mut Parser<'_, '_>) -> Result<CssValue, ParseError> {
     use Axis::Center;
     // The whole edge pair must match. In particular, "right 10px" is a
     // horizontal keyword followed by a vertical length.
     if let Ok(pair) = input.try_parse(|i| {
-        let (a, first, first_offset) = edge(i)?;
-        let (b, second, second_offset) = edge(i)?;
-        if !background && first_offset != second_offset {
-            return Err(());
-        }
+        let (a, first) = edge(i)?;
+        let (b, second) = edge(i)?;
         ordered(a, first, b, second).map_err(|_| ())
     }) {
         return Ok(pair);
@@ -55,14 +42,14 @@ fn ordered(a: Axis, first: CssValue, b: Axis, second: CssValue) -> Result<CssVal
     Ok(CssValue::SpaceList(pair))
 }
 
-fn edge(input: &mut Parser<'_, '_>) -> Result<(Axis, CssValue, bool), ()> {
+fn edge(input: &mut Parser<'_, '_>) -> Result<(Axis, CssValue), ()> {
     let (axis, key) = keyword(input)?;
     if !matches!(axis, Axis::Center) {
         if let Ok(offset) = input.try_parse(parse_length_or_percentage) {
-            return Ok((axis, CssValue::SpaceList(vec![key, offset]), true));
+            return Ok((axis, CssValue::SpaceList(vec![key, offset])));
         }
     }
-    Ok((axis, key, false))
+    Ok((axis, key))
 }
 
 fn keyword(input: &mut Parser<'_, '_>) -> Result<(Axis, CssValue), ()> {
@@ -88,7 +75,7 @@ fn component(input: &mut Parser<'_, '_>) -> Result<(Axis, CssValue), ParseError>
 /// Convert a specified axis to a start-relative value before resolving
 /// lengths. Keep percentages symbolic until the positioning area is known.
 #[must_use]
-pub fn position_offset(value: &CssValue) -> std::borrow::Cow<'_, CssValue> {
+pub(super) fn position_offset(value: &CssValue) -> std::borrow::Cow<'_, CssValue> {
     use std::borrow::Cow;
     let CssValue::SpaceList(parts) = value else {
         return Cow::Borrowed(value);
@@ -109,38 +96,4 @@ pub fn position_offset(value: &CssValue) -> std::borrow::Cow<'_, CssValue> {
         Box::new(CalcExpr::Percentage(100.)),
         term,
     ))))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn three_components_are_specific_to_backgrounds() {
-        for (css, general, background) in [
-            ("bottom 2px right 1em", true, true),
-            ("top left", true, true),
-            ("center left", true, true),
-            ("right 2px", true, true),
-            ("top 2px", false, false),
-            ("bottom 2px right", false, true),
-            ("left 10% center", false, true),
-            ("center 10% bottom", false, false),
-        ] {
-            let mut input = cssparser::ParserInput::new(css);
-            let mut parser = Parser::new(&mut input);
-            let start = parser.state();
-            assert_eq!(
-                parse_position(&mut parser).is_ok() && parser.is_exhausted(),
-                general,
-                "{css}"
-            );
-            parser.reset(&start);
-            assert_eq!(
-                parse_bg_position(&mut parser).is_ok() && parser.is_exhausted(),
-                background,
-                "{css}"
-            );
-        }
-    }
 }

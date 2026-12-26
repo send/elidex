@@ -9,13 +9,14 @@ use elidex_plugin::{
         BackgroundImage, BackgroundList, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BgSize,
         BoxArea,
     },
-    css_resolve::{position, resolve_color},
+    css_resolve::resolve_color,
     ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit, ParseError,
     PropertyDeclaration, ResolveContext,
 };
 
 mod gradient;
 mod parse;
+mod position;
 pub mod resolve;
 mod shorthand;
 
