@@ -684,33 +684,33 @@ mod tests {
         );
         assert_eq!(strict_tree, "<div class=\"a\" id=\"d\">\"x\"</><p>\"y\"</>");
     }
-}
 
-#[test]
-fn foreign_template_cannot_attach_declarative_shadow_to_html_host() {
-    use html5ever::{Attribute, QualName};
-    // Isolate the template check from the separate host namespace check.
-    let sink = markup5ever_rcdom::RcDom::default();
-    let template = html5ever::tree_builder::create_element(
-        &sink,
-        QualName::new(None, ns!(svg), "template".into()),
-        vec![Attribute {
-            name: QualName::new(None, ns!(), "shadowrootmode".into()),
-            value: "open".into(),
-        }],
-    );
-    let mut dom = EcsDom::new();
-    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
-    assert!(!try_attach_declarative_shadow(
-        &template,
-        host,
-        &mut dom,
-        ParseFragmentOptions {
-            allow_declarative_shadow: true,
-            ..ParseFragmentOptions::default()
-        },
-        Transport::Scalar,
-        &mut ConvertedScripts::default(),
-    ));
-    assert!(dom.get_shadow_root(host).is_none());
+    #[test]
+    fn foreign_template_cannot_attach_declarative_shadow_to_html_host() {
+        use html5ever::{Attribute, QualName};
+        // Isolate the template check from the separate host namespace check.
+        let sink = markup5ever_rcdom::RcDom::default();
+        let template = html5ever::tree_builder::create_element(
+            &sink,
+            QualName::new(None, ns!(svg), "template".into()),
+            vec![Attribute {
+                name: QualName::new(None, ns!(), "shadowrootmode".into()),
+                value: "open".into(),
+            }],
+        );
+        let mut dom = EcsDom::new();
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(!try_attach_declarative_shadow(
+            &template,
+            host,
+            &mut dom,
+            ParseFragmentOptions {
+                allow_declarative_shadow: true,
+                ..ParseFragmentOptions::default()
+            },
+            Transport::Scalar,
+            &mut ConvertedScripts::default(),
+        ));
+        assert!(dom.get_shadow_root(host).is_none());
+    }
 }
