@@ -131,12 +131,45 @@ pub(super) fn native_document_get_element_by_id(
     let Some(doc) = document_receiver(ctx, this, "getElementById")? else {
         return Ok(JsValue::Null);
     };
+    get_element_by_id(ctx, doc, args)
+}
+
+pub(super) fn native_fragment_get_element_by_id(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    if !super::event_target::this_is_node_wrapper(ctx.vm, this) {
+        return Err(VmError::type_error("Illegal invocation"));
+    }
+    let Some(root) = super::event_target::require_receiver(
+        ctx,
+        this,
+        "DocumentFragment",
+        "getElementById",
+        |kind| kind == NodeKind::DocumentFragment,
+    )?
+    else {
+        return Ok(JsValue::Null);
+    };
+    get_element_by_id(ctx, root, args)
+}
+
+// DOM §4.2.4 NonElementParentNode. Both bindings check their own receiver first.
+fn get_element_by_id(
+    ctx: &mut NativeContext<'_>,
+    root: Entity,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    if args.is_empty() {
+        return Err(VmError::type_error("getElementById requires one argument"));
+    }
     // Spec-precise ToString coercion (Object via `[Symbol.toPrimitive]`
     // / `toString`) runs at the call site — handler's
     // `require_string_arg` would reject `ObjectRef` and cannot
     // reproduce the WebIDL stringifier path.
     let target_sid = coerce_first_arg_to_string_id(ctx, args)?;
-    invoke_dom_api(ctx, "getElementById", doc, &[JsValue::String(target_sid)])
+    invoke_dom_api(ctx, "getElementById", root, &[JsValue::String(target_sid)])
 }
 
 // ---------------------------------------------------------------------------

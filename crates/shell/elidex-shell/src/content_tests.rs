@@ -160,6 +160,30 @@ fn content_thread_mouse_move() {
 }
 
 #[test]
+fn label_click_uses_descendants_only_without_for() {
+    use super::form_input::handle_label_click;
+    use super::test_support::{entity, eval};
+
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><label id=l for=missing><input id=i type=checkbox></label>",
+        "",
+    );
+    let label = entity(&state, "l");
+    eval(
+        &mut state.pipeline,
+        "globalThis.clicks=0;document.getElementById('i').addEventListener('click',()=>clicks++);",
+    );
+    handle_label_click(&mut state, label, false);
+    eval(&mut state.pipeline,
+        "if(clicks!==0) throw Error('unresolved for');document.getElementById('l').removeAttribute('for');");
+    handle_label_click(&mut state, label, false);
+    eval(
+        &mut state.pipeline,
+        "if(clicks!==1) throw Error('implicit label');",
+    );
+}
+
+#[test]
 fn content_thread_click() {
     let (browser, content) = ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
     let (nh, jar, _np) = test_network();

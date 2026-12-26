@@ -10,10 +10,6 @@
 //! `tests_event_handler_attrs_once.rs`'s; T18 (umbrella C18, unchanged) is
 //! `tests_event_handler_attrs_window_delegating.rs`'s.
 //!
-//! Element access (memo §6, rev 3.10): a node in template contents is reached
-//! through `content.firstChild` / `.lastChild`, never `getElementById` (the
-//! VM's DocumentFragment has none, `#11-nonelementparentnode-on-fragments`).
-//!
 //! Compiled only under `engine`.
 
 #![cfg(feature = "engine")]

@@ -263,6 +263,7 @@ impl App {
             .as_ref()
             .expect("threaded-mode initial spawn requires a network process");
         let nh = np.create_renderer_handle();
+        let family = nh.family();
         let jar = Arc::clone(np.cookie_jar());
         let web_storage = Arc::clone(&self.web_storage);
         let wake = Self::wake_or_noop(self.wake_proxy.as_ref());
@@ -302,7 +303,7 @@ impl App {
         self.tab_manager
             .as_mut()
             .expect("threaded mode requires a tab manager")
-            .create_tab(browser_ch, thread, chrome, title);
+            .create_tab(browser_ch, thread, chrome, title, family);
     }
 }
 

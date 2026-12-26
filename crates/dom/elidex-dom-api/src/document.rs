@@ -94,7 +94,7 @@ pub fn query_selector_all(
 // getElementById
 // ---------------------------------------------------------------------------
 
-/// `document.getElementById(id)` — returns the element with matching id or null.
+/// DOM §4.2.4. Search the receiving document or fragment for the first matching ID.
 pub struct GetElementById;
 
 impl DomApiHandler for GetElementById {
@@ -110,6 +110,10 @@ impl DomApiHandler for GetElementById {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let id = require_dom_string_arg(args, 0)?;
+        // DOM §4.9 (#concept-id): an empty id attribute gives the element no ID.
+        if id.is_empty() {
+            return Ok(JsValue::Null);
+        }
         match dom.find_by_id(this, id) {
             Some(entity) => {
                 let obj_ref = session.get_or_create_wrapper(entity, ComponentKind::Element);

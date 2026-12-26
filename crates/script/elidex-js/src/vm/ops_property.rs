@@ -382,44 +382,9 @@ impl VmInner {
         if let Some(result) = self.invalid_typed_index(id, pk) {
             return Ok(result);
         }
-        // DOMStringMap (HTMLElement.dataset) named-property exotic
-        // [[Delete]] — `delete dataset.fooBar` removes the backing
-        // `data-foo-bar` attribute via the `dataset.delete` handler
-        // (WHATWG HTML §3.2.6 named deleter).  String keys only;
-        // Symbol keys fall through to the ordinary path.
         #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(id).kind,
-            super::value::ObjectKind::DOMStringMap { .. }
-        ) {
-            if let PropertyKey::String(sid) = pk {
-                let result = super::host::dataset::try_delete(self, id, JsValue::String(sid));
-                if let Some(r) = result {
-                    return r;
-                }
-            }
-        }
-        // CSSStyleProperties attributes live on the prototype (Web IDL
-        // §3.7.6). Only indexed keys need special deletion behavior.
-        #[cfg(feature = "engine")]
-        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
-            return Ok(false);
-        }
-        // Storage named-property exotic [[Delete]] — `delete
-        // localStorage.k` removes the stored entry.  Built-in method
-        // names fall through to the ordinary delete path (WebIDL §3.10
-        // non-`[LegacyOverrideBuiltIns]`).
-        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-        if matches!(
-            self.get_object(id).kind,
-            super::value::ObjectKind::Storage { .. }
-        ) {
-            if let PropertyKey::String(sid) = pk {
-                let result = super::host::storage::try_delete(self, id, JsValue::String(sid));
-                if let Some(r) = result {
-                    return r;
-                }
-            }
+        if let Some(result) = super::host::legacy_own::try_delete(self, id, pk)? {
+            return Ok(result);
         }
         if self.is_array_length(id, pk) || self.string_own_key(id, pk) {
             return Ok(false);
@@ -476,7 +441,7 @@ impl VmInner {
         };
         let named = match key {
             JsValue::Object(_) => None,
-            primitive => self.make_property_key(primitive).ok(),
+            primitive => self.to_property_key(primitive).ok(),
         };
         VmError::type_error(match named {
             Some(key) => {
@@ -711,9 +676,7 @@ impl VmInner {
             self.get_object(target_id).kind,
             ObjectKind::DOMStringMap { .. }
         ) {
-            if let Some(result) =
-                super::host::dataset::try_set(self, target_id, JsValue::String(key), val)
-            {
+            if let Some(result) = super::host::dataset::try_set(self, target_id, key, val) {
                 return result;
             }
         }

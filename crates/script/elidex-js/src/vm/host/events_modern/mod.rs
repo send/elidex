@@ -29,15 +29,8 @@
 //! integration with the paint pipeline is deferred to slot
 //! `#11-data-transfer-drag-image-paint`.
 //!
-//! ## Deferred: indexed-exotic dispatch
-//!
-//! `TouchList` / `DataTransferItemList` are WebIDL "indexed-exotic"
-//! interfaces.  This module provides the state, identity caches, and
-//! the `length` / `item(i)` operations, but **does not** wire indexed
-//! `[[Get]]` (`list[0]`) into the property-access path.  Bracket-index
-//! access currently resolves to `undefined`; scripts must call `.item(i)`
-//! until slot `#11-events-modern-indexed-exotic` lands the dispatch
-//! (mirrors `DOMTokenList` / `CSSRuleList`).
+//! TouchList and DataTransferItemList expose their supported indices
+//! through the shared Web IDL legacy platform object operations.
 
 #![cfg(feature = "engine")]
 

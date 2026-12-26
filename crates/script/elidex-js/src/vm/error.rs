@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use super::coerce::{self, PropertyResult};
+use super::coerce;
 use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId};
 use super::VmInner;
 
@@ -238,13 +238,11 @@ impl VmInner {
     /// The text of `id`'s `key` property when it is a data property holding a
     /// primitive other than `undefined`; `None` for an accessor, an
     /// object-valued property, or an absent one.  Calls no getter and no
-    /// `toString` ([`coerce::get_property`] returns a getter uncalled, and
-    /// `to_display_string` runs script only for an object, excluded here).
+    /// `toString`. Only primitives reach the formatter.
     fn data_property_text(&mut self, id: ObjectId, key: StringId) -> Option<String> {
-        match coerce::get_property(self, id, PropertyKey::String(key))? {
-            PropertyResult::Data(JsValue::Empty | JsValue::Undefined | JsValue::Object(_))
-            | PropertyResult::Getter(_) => None,
-            PropertyResult::Data(primitive) => {
+        match coerce::data_without_getters_or_host(self, id, PropertyKey::String(key))? {
+            JsValue::Empty | JsValue::Undefined | JsValue::Object(_) => None,
+            primitive => {
                 let id = coerce::to_display_string(self, primitive);
                 Some(self.strings.get_utf8(id))
             }

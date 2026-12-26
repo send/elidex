@@ -335,11 +335,12 @@ mod tests {
     /// channel-arrival tests.
     fn handle_with_injectable_channel(
     ) -> (NetworkHandle, crossbeam_channel::Sender<NetworkToRenderer>) {
-        let (request_tx, _request_rx) = crossbeam_channel::unbounded();
+        let request_tx = crate::broker::requests::RequestSender::disconnected();
         let (control_tx, _control_rx) = crossbeam_channel::unbounded();
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
         let handle = NetworkHandle {
             client_id: 0,
+            family: crate::broker::NetworkFamily(0),
             request_tx,
             control_tx,
             response_rx,

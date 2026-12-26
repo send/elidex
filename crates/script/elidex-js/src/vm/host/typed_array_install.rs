@@ -284,9 +284,12 @@ impl VmInner {
         // `%TypedArray%.prototype[Symbol.iterator]` — spec-mandated
         // identity-equal to `.values` (ECMA-262 §23.2.3.37).  Install
         // after `values` so we can reuse the same function id.
-        let values_slot =
-            coerce::get_property(self, proto_id, PropertyKey::String(self.well_known.values));
-        if let Some(coerce::PropertyResult::Data(JsValue::Object(values_fn))) = values_slot {
+        let values_slot = coerce::data_without_getters_or_host(
+            self,
+            proto_id,
+            PropertyKey::String(self.well_known.values),
+        );
+        if let Some(JsValue::Object(values_fn)) = values_slot {
             self.define_shaped_property(
                 proto_id,
                 PropertyKey::Symbol(self.well_known_symbols.iterator),
@@ -302,9 +305,11 @@ impl VmInner {
         // `Uint8Array.prototype.toString === Array.prototype.toString`.
         if let Some(array_proto) = self.array_prototype {
             let to_string_sid = self.strings.intern("toString");
-            if let Some(coerce::PropertyResult::Data(JsValue::Object(array_to_string))) =
-                coerce::get_property(self, array_proto, PropertyKey::String(to_string_sid))
-            {
+            if let Some(JsValue::Object(array_to_string)) = coerce::data_without_getters_or_host(
+                self,
+                array_proto,
+                PropertyKey::String(to_string_sid),
+            ) {
                 self.define_shaped_property(
                     proto_id,
                     PropertyKey::String(to_string_sid),

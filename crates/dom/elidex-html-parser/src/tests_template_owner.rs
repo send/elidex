@@ -9,8 +9,10 @@
 //! so on the base they are red by absence (compile error).
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_html_parser_strict::parse_fragment_strict;
 
-use crate::{parse_fragment_strict, parse_html_fragment, ParseFragmentOptions};
+use crate::test_helpers::parse_html_fragment;
+use crate::ParseFragmentOptions;
 
 /// Count live inert template documents.
 fn marked(dom: &EcsDom) -> usize {

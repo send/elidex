@@ -668,6 +668,7 @@ impl Vm {
                         | WrapperKind::RootRuleList
                         | WrapperKind::OptionsCollection
                         | WrapperKind::FormControlsCollection
+                        | WrapperKind::Labels
                         | WrapperKind::MapAreas
                         | WrapperKind::TableRows
                         | WrapperKind::TableBodies

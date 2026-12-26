@@ -436,21 +436,17 @@ impl EcsDom {
     /// If `entity` itself is a `ShadowRoot`, returns `entity`.
     #[must_use]
     pub fn find_tree_root(&self, entity: Entity) -> Entity {
-        // L7: If entity itself is a ShadowRoot, it IS the tree root.
-        if self.world.get::<&ShadowRoot>(entity).is_ok() {
-            return entity;
-        }
+        // A valid parent chain has fewer edges than the world has
+        // entities. Bound corrupt cycles without truncating deep trees.
         let mut current = entity;
-        let mut depth = 0;
-        while let Some(parent) = self.get_parent(current) {
-            if self.world.get::<&ShadowRoot>(parent).is_ok() {
-                return parent;
-            }
-            current = parent;
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
+        for _ in 0..self.world.len() {
+            if self.world.get::<&ShadowRoot>(current).is_ok() {
                 break;
             }
+            let Some(parent) = self.get_parent(current) else {
+                break;
+            };
+            current = parent;
         }
         current
     }

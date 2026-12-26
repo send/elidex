@@ -874,3 +874,40 @@ fn nested_dispatch_cannot_promote_a_post() {
     assert_eq!(vm.get_global("calls").unwrap().as_number(), Some(2.0));
     vm.unbind();
 }
+
+fn iterator_via_parent(operation: &str) -> String {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    setup_bound_vm!(vm, session, dom, doc);
+    let parent = NavigableId::fresh();
+    vm.host_data().unwrap().window_routes = Some(WindowRoutes {
+        parent: parent.clone(),
+        top: parent,
+        send: std::sync::Arc::new(|_| panic!("unexpected send")),
+    });
+    let result = eval_string(
+        &mut vm,
+        &format!(
+            "var source=Object.create(parent);
+         Object.defineProperty(source,'length',{{value:0}});
+         (function(){{try{{{operation};return 'ok'}}catch(e){{return e.name}}}})()"
+        ),
+    );
+    vm.unbind();
+    result
+}
+
+#[test]
+fn get_v_typed_array_iterator() {
+    assert_eq!(
+        iterator_via_parent("new Uint8Array(source)"),
+        "SecurityError"
+    );
+}
+
+#[test]
+fn get_v_typed_array_from_iterator() {
+    assert_eq!(
+        iterator_via_parent("Uint8Array.from(source)"),
+        "SecurityError"
+    );
+}

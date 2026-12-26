@@ -22,7 +22,7 @@
 //! The four traps land at four different VM dispatch sites:
 //!
 //! - `[[Get]]` — `ops_element::get_element` — [`try_get`]
-//! - `[[Set]]` — `ops_element::set_element` — [`try_set`]
+//! - `[[Set]]` — `ops_property::set_named` — [`try_set`]
 //! - `[[Delete]]` — `ops_property::try_delete_property` — [`try_delete`]
 //! - `[[OwnPropertyKeys]]` / for-in — `coerce_format::collect_own_keys_es_order`
 //!   + `dispatch_iter::op_for_in_iterator` — [`collect_keys`]
@@ -36,7 +36,7 @@
 
 use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, StringId, VmError,
 };
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::VmInner;
@@ -89,41 +89,17 @@ fn entity_from_id(vm: &VmInner, id: ObjectId) -> Option<Entity> {
     Entity::from_bits(entity_bits)
 }
 
-use super::named_property_exotic::{coerce_key_or_none, visible_for_get};
+use super::named_property_exotic::visible_for_get;
 
-/// `[[HasProperty]]` trap (Web IDL §3.9 named-property exotic).
-/// Returns `Some(true)` when the key names a present `data-*`
-/// attribute (so `'fooBar' in el.dataset` is true after
-/// `el.setAttribute('data-foo-bar', _)`).  Returns `None` in every
-/// other case — Symbol / non-coercible keys, absent `data-*` keys,
-/// and post-unbind — so the dispatch site falls through to the
-/// ordinary `[[HasProperty]]` / prototype walk.
-pub(crate) fn try_has(
-    vm: &mut VmInner,
-    id: ObjectId,
-    key: JsValue,
-) -> Option<Result<bool, VmError>> {
-    try_get(vm, id, key).map(|result| result.map(|_| true))
-}
-
-/// `[[Get]]` trap (Web IDL §3.9 named-property getter).  Returns
-/// `Some(Ok(value))` only when the key names a present `data-*`
-/// attribute — `dataset.fooBar` with `data-foo-bar` set.  Returns
-/// `None` for Symbol keys, non-string non-numeric keys, and string
-/// keys that miss the `data-*` set, so the dispatch site falls
-/// through to the ordinary \[\[Get\]\] / prototype-chain walk.
-///
+/// Web IDL §3.9.1. The caller supplies a string key. Missing attributes
+/// fall through to ordinary lookup.
 /// HTML #domstringmap overrides inherited keys when the attribute exists.
 pub(crate) fn try_get(
     vm: &mut VmInner,
     id: ObjectId,
-    key: JsValue,
+    sid: StringId,
 ) -> Option<Result<JsValue, VmError>> {
     let entity = entity_from_id(vm, id)?;
-    let sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
     match visible_for_get(vm, id, sid) {
         Ok(false) => return None,
         Err(e) => return Some(Err(e)),
@@ -141,20 +117,14 @@ pub(crate) fn try_get(
     }
 }
 
-/// `[[Set]]` trap.  Symbol keys fall through; string keys route to
-/// `dataset.set` after ToString-coercing the value.  Numeric keys
-/// are stringified and routed too — same rationale as `try_get`.
+/// Web IDL §3.9.2. Write the named attribute after converting its value.
 pub(crate) fn try_set(
     vm: &mut VmInner,
     id: ObjectId,
-    key: JsValue,
+    key_sid: StringId,
     value: JsValue,
 ) -> Option<Result<(), VmError>> {
     let entity = entity_from_id(vm, id)?;
-    let key_sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
     // Web IDL §3.9.2 step 1.2. Only the receiver invokes its setter.
     let val_sid = match super::super::coerce::to_string(vm, value) {
         Ok(sid) => sid,
@@ -181,17 +151,11 @@ pub(crate) fn try_set(
 pub(crate) fn try_delete(
     vm: &mut VmInner,
     id: ObjectId,
-    key: JsValue,
+    key_sid: StringId,
 ) -> Option<Result<bool, VmError>> {
     let entity = entity_from_id(vm, id)?;
-    let key_sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
-    match try_has(vm, id, JsValue::String(key_sid))? {
-        Ok(true) => {}
-        Ok(false) => return None,
-        Err(e) => return Some(Err(e)),
+    if let Err(e) = try_get(vm, id, key_sid)? {
+        return Some(Err(e));
     }
     let mark = vm.element_queue_length();
     let result = invoke_dom_api(

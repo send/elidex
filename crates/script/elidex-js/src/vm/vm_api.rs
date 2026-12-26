@@ -726,7 +726,9 @@ impl Vm {
     /// `NetworkHandle::mock_with_responses()` behind the
     /// `elidex-net/test-hooks` feature.
     ///
-    /// Replaces any previously installed handle.  Dropping the
+    /// Replace a different handle only when every WebSocket and EventSource
+    /// is closed. Their command and event routes belong to the original handle.
+    /// Dropping the
     /// `Vm` (or calling this with a fresh handle) releases the
     /// previous `Rc`.  Any in-flight async fetches against the
     /// previous handle are rejected with `TypeError("Failed to
@@ -753,6 +755,18 @@ impl Vm {
             if std::rc::Rc::ptr_eq(current, &handle) {
                 return;
             }
+            debug_assert!(
+                self.inner.host_data.as_deref().is_none_or(|host| {
+                    host.websocket_states
+                        .values()
+                        .all(|s| s.ready_state == elidex_api_ws::WsReadyState::Closed)
+                        && host
+                            .event_source_states
+                            .values()
+                            .all(|s| s.ready_state == elidex_api_ws::SseReadyState::Closed)
+                }),
+                "close WebSockets and EventSources before replacing the network handle"
+            );
         }
         self.inner
             .reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");

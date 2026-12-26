@@ -505,7 +505,9 @@ impl VmInner {
     #[inline(never)]
     fn find_global_binding(&mut self, name: StringId) -> Result<Option<JsValue>, VmError> {
         let global = self.global_object;
-        match coerce::get_property(self, global, PropertyKey::String(name)) {
+        match coerce::locate_property(self, global, PropertyKey::String(name))
+            .map(|found| found.result)
+        {
             Some(found) => self
                 .resolve_property(found, JsValue::Object(global))
                 .map(Some),

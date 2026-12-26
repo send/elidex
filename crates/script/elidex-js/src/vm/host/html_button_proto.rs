@@ -4,8 +4,7 @@
 //! ## Layering
 //!
 //! The `form` getter calls [`elidex_form::find_form_ancestor`]. The `labels`
-//! getter returns an empty snapshot even for a button with an associated label
-//! (`#11-form-labels-walker`).
+//! getter uses the shared live NodeList (HTML §4.10.4).
 
 #![cfg(feature = "engine")]
 
@@ -114,7 +113,6 @@ impl VmInner {
             None,
             attrs,
         );
-        // `labels` returns an empty NodeList snapshot (#11-form-labels-walker).
         self.install_accessor_pair(
             proto_id,
             self.well_known.labels,
@@ -380,14 +378,12 @@ fn native_button_get_form(
 }
 
 /// HTML §4.10.4 requires the same live list on each read, even when
-/// empty. This getter allocates a new snapshot (`#11-form-labels-walker`).
+/// empty.
 fn native_button_get_labels(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let _ = require_button_receiver(ctx, this, "labels")?;
-    Ok(JsValue::Object(
-        super::dom_collection::empty_labels_collection(ctx.vm),
-    ))
+    let control = require_button_receiver(ctx, this, "labels")?;
+    Ok(super::dom_collection::control_labels(ctx, control))
 }

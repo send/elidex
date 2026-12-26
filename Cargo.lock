@@ -1963,6 +1963,7 @@ dependencies = [
  "elidex-css",
  "elidex-custom-elements",
  "elidex-ecs",
+ "elidex-form-core",
  "elidex-plugin",
  "elidex-script-session",
  "elidex-style",
@@ -1989,6 +1990,7 @@ dependencies = [
  "hecs",
  "indexmap",
  "linebender_resource_handle",
+ "once_cell",
  "url",
 ]
 

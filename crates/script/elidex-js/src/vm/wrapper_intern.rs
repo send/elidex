@@ -87,6 +87,7 @@ pub(crate) enum WrapperKind {
     ValidityState,
     OptionsCollection,
     FormControlsCollection,
+    Labels,
     MapAreas,
     TableRows,
     TableBodies,
@@ -334,6 +335,7 @@ impl WrapperKind {
             | Self::StyleSheet
             | Self::ValidityState
             | Self::OptionsCollection
+            | Self::Labels
             | Self::FormControlsCollection
             | Self::MapAreas
             | Self::TableRows

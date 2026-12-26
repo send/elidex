@@ -52,6 +52,7 @@ mod cancel;
 mod dispatch;
 mod handle;
 mod register;
+mod requests;
 
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
@@ -75,6 +76,15 @@ pub use handle::{
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FetchId(u64);
 
+/// The handles that end together: the one that
+/// [`NetworkProcessHandle::create_renderer_handle`] made, its siblings, and
+/// theirs. [`NetworkProcessHandle::end_family`] ends all of them.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct NetworkFamily(
+    /// The client ID of the handle that started the family.
+    u64,
+);
+
 /// Monotonic counter for renderer client IDs.
 pub(super) static CLIENT_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -93,7 +103,7 @@ impl FetchId {
 // Message types (design doc §5.3.3)
 // ---------------------------------------------------------------------------
 
-/// Internal requests share one FIFO so cancellation stays ordered with fetch.
+/// Each connection uses one FIFO for fetch and cancellation.
 #[derive(Debug)]
 enum BrokerRequest {
     Fetch(FetchId, Request),
@@ -176,63 +186,30 @@ pub enum NetworkToRenderer {
 
 /// Control messages from the Browser thread to the Network Process.
 ///
-/// **Breaking change (slot #10.6c)**: this enum was `pub` in
-/// releases prior to slot #10.6c.  It has been narrowed to
-/// `pub(crate)` because the variant payload now carries
-/// implementation-detail types (the `crossbeam_channel::Sender<()>`
-/// ack introduced by the slot #10.6c handshake), and the broker
-/// module needs the freedom to evolve this internal coordination
-/// protocol without committing to a semver-stable contract.
-/// This is an intentional break consistent with the project's
-/// "後方互換性は維持しない" rule (`CLAUDE.md`).  The public surface
-/// of the broker module — `NetworkHandle`, `NetworkProcessHandle`,
-/// `spawn_network_process`, and the data message types
-/// `RendererToNetwork` / `NetworkToRenderer` (the latter two ARE
-/// observed in `elidex-js` realtime bridges) —
-/// stays `pub`. Fetch submission is private to the handle. No external embedder constructs
-/// or matches this enum: control messages flow only via the
-/// `pub(super)`-fielded `NetworkProcessHandle::control_tx` /
-/// `NetworkHandle::control_tx` channels held inside the broker
-/// module, so the visibility narrowing has zero blast radius
-/// in the real workspace.
+/// Registration returns a dedicated request sender after both channel
+/// directions have been installed.
 #[derive(Debug)]
-pub(crate) enum NetworkProcessControl {
+enum NetworkProcessControl {
     /// Register a new renderer (content thread).
     RegisterRenderer {
         /// Unique client identifier.
         client_id: u64,
+        /// The family of the handle. The broker registers no client of a family
+        /// that has ended: it drops `ack_tx` instead.
+        family: NetworkFamily,
         /// Channel to send responses/events to this renderer.
         response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
-        /// Slot #10.6c: one-shot ack so the caller of
-        /// [`NetworkProcessHandle::create_renderer_handle`]
-        /// (and [`NetworkHandle::create_sibling_handle`])
-        /// can block until the broker has actually inserted
-        /// `client_id` into its `clients` map.  Closes the
-        /// cross-channel race where a `Fetch` on `request_tx`
-        /// could be observed by the broker BEFORE the matching
-        /// `RegisterRenderer` on `control_tx`: the broker drains
-        /// control before request within an iteration, but a
-        /// renderer that calls `fetch_async` immediately after
-        /// `create_renderer_handle` returns can still post a
-        /// Fetch into a request-drain loop already in progress
-        /// — the Fetch is then silently dropped by the broker's
-        /// stale-cid gate (`dispatch::handle_request`
-        /// early-return) because Register hasn't been processed
-        /// yet.  The handshake makes that race impossible: the
-        /// renderer doesn't get a usable `NetworkHandle` until
-        /// the broker has acknowledged `clients.insert`, so any
-        /// subsequent `request_tx.send` is happens-after the
-        /// insert by transitive program order.  The receiver
-        /// side is held by the factory function and dropped
-        /// after `recv_timeout`; broker `send` is best-effort
-        /// (`bounded(1)`, fire-and-forget).
-        ack_tx: crossbeam_channel::Sender<()>,
+        /// One-shot registration reply. Its sender can submit requests
+        /// as soon as the renderer receives it.
+        ack_tx: crossbeam_channel::Sender<requests::RequestSender>,
     },
     /// Unregister a renderer (content thread shutting down).
     UnregisterRenderer {
         /// Client ID to remove.
         client_id: u64,
     },
+    /// End every client of a family, and each one that registers later.
+    EndFamily(NetworkFamily),
     /// Shutdown the Network Process.
     Shutdown,
 }

@@ -309,8 +309,6 @@ fn c13_both_parser_tiers_deliver() {
 }
 
 // ---- C14 (spec pin since C1, W-K5 template): a raw value in template contents reads null ----
-// `x` is read as `tpl.content.firstChild`: the VM has no
-// `DocumentFragment.prototype.getElementById`.
 // C1 memo T17 (`docs/plans/2026-10-eh-attrs-c1-template-owner-document.md`
 // §6.1) inverts the slice-a window pin: the contents' node document is the
 // inert template document (HTML §4.12.3 *appropriate template contents owner
@@ -325,7 +323,7 @@ fn c14_template_contents_handler_runs() {
             "var tpl = document.createElement('template'); \
              el.append(tpl); \
              tpl.innerHTML = '<b id=x onclick=\"window.hit = 1\"></b>'; \
-             var x = tpl.content.firstChild; \
+             var x = tpl.content.getElementById('x'); \
              r.push(x !== null && x.id === 'x'); \
              r.push(x.onclick === null); \
              x.dispatchEvent(new Event('click')); \

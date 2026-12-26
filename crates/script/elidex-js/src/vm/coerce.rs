@@ -895,15 +895,20 @@ pub(super) struct FoundProperty {
 /// consistent across the engine.
 pub(crate) const PROTO_CHAIN_LIMIT: usize = 10_000;
 
-pub(crate) fn get_property(
+/// Read stored data for initialization, diagnostics and generator prototypes.
+/// Script property reads use GetV, which also sees getters and host names.
+pub(super) fn data_without_getters_or_host(
     vm: &VmInner,
     obj_id: ObjectId,
     key: PropertyKey,
-) -> Option<PropertyResult> {
-    locate_property(vm, obj_id, key).map(|found| found.result)
+) -> Option<JsValue> {
+    match locate_property(vm, obj_id, key)?.result {
+        PropertyResult::Data(value) => Some(value),
+        PropertyResult::Getter(_) => None,
+    }
 }
 
-/// [`get_property`] with the place of the property.
+/// Locate a stored property without consulting virtual host names.
 pub(super) fn locate_property(
     vm: &VmInner,
     obj_id: ObjectId,

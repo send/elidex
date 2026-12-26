@@ -202,6 +202,7 @@ pub(crate) struct VmStackScope<'a> {
     saved_frames: usize,
 }
 
+#[cfg(feature = "engine")]
 impl VmStackScope<'_> {
     /// The stack length captured at scope entry.  Useful when the
     /// scope body needs to compute index offsets relative to the
