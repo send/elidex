@@ -25,13 +25,13 @@
 //! - `AttributeChanged` enqueued only when the attribute name is in
 //!   the element's definition's `observed_attributes` (HTML §4.13.7
 //!   "enqueue a custom element callback reaction" step 5.2).
-//! - `Upgrade` enqueued on `MutationEvent::CloneCreated` for every element
-//!   the clone created whose definition lookup is non-null (DOM §4.4
+//! - `Upgrade` enqueued on `MutationEvent::SubtreeCreated` with the cause
+//!   `Clone`, for every element the clone created whose definition lookup is non-null (DOM §4.4
 //!   "clone a node" → "clone a single node"), in the clone's creation
 //!   order; the walk is `EcsDom::for_each_clone_created` and the registry-
 //!   dependent half is [`crate::upgrade`]'s `apply_clone_creation_ce_semantics`.
 //!   `handle_insert` enqueues `Upgrade` too (DOM "insert" step 7.7.3.3, "try
-//!   to upgrade"), not only the `CloneCreated` path. The clone path also
+//!   to upgrade"), not only the `SubtreeCreated` path. The clone path also
 //!   clears the retained `is` value of async-autonomous copies
 //!   (`CustomElementState.is_value`, which no other consumer reads).
 //! - `Adopted` enqueued on `MutationEvent::Adopt` for every Custom element
@@ -57,7 +57,7 @@
 use std::sync::{Arc, Mutex};
 
 use elidex_ecs::{
-    AdoptedContents, CloneScope, EcsDom, Entity, MutationEvent, TemplateContentsWalk,
+    AdoptedContents, CloneScope, CreationCause, EcsDom, Entity, MutationEvent, TemplateContentsWalk,
 };
 use elidex_plugin::DomString;
 
@@ -87,7 +87,7 @@ impl CustomElementReactionConsumer {
 
     /// Single-method dispatch entry invoked by the binding-crate
     /// `ConsumerDispatcher`. Pattern-matches `Insert` / `Remove` /
-    /// `AttributeChange` / `CloneCreated` / `Adopt`; other variants are
+    /// `AttributeChange` / `SubtreeCreated` / `Adopt`; other variants are
     /// no-ops.
     pub fn handle(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
         match *event {
@@ -108,9 +108,26 @@ impl CustomElementReactionConsumer {
                 new_value,
                 ..
             } => self.handle_attribute_change(node, name, old_value, new_value, dom),
-            MutationEvent::CloneCreated { root, scope } => {
-                self.handle_clone_created(root, scope, dom);
-            }
+            MutationEvent::SubtreeCreated { root, cause } => match cause {
+                CreationCause::Clone(scope) => self.handle_clone_created(root, scope, dom),
+                CreationCause::FragmentParse => {
+                    // In an HTML fragment parse (HTML §13.4), when the look-up of
+                    // HTML §13.2.6.1 *create an element for a token* step 18 gives a
+                    // definition (it gives none for an element with a
+                    // `customelementregistry` attribute, steps 15 to 17), the
+                    // creation enqueues an upgrade reaction (HTML §13.2.6.1 *create
+                    // an element for a token* steps 18, 19 and 22 → DOM §4.9 *create
+                    // an element* steps 4.4 and 5.2.2 → HTML §4.13.7 *enqueue a
+                    // custom element upgrade reaction*):
+                    // `#11-custom-element-upgrade-at-fragment-creation`. DOMParser's
+                    // build enqueues none: its document's registry is null (DOM §4.5;
+                    // HTML §8.5.1 `parseFromString` step 3 sets none), so step 5's
+                    // *look up a custom element registry* (HTML §4.13.4) gives null.
+                    //
+                    // The window in which no consumer acts on this cause, and what
+                    // ends it: T3-pre memo DoD item 7.
+                }
+            },
             MutationEvent::Adopt {
                 node,
                 documents,

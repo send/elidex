@@ -13,7 +13,7 @@
 //! This module closes that gap. The `elidex-dom-api` cloner tags each `<input>`
 //! / `<textarea>` clone with a transient [`ClonedFrom`] marker (why it only
 //! records the link: see the `ClonedFrom` doc); this consumer, run synchronously at clone time by
-//! `FormControlReconciler`'s `MutationEvent::CloneCreated` arm (dispatched
+//! `FormControlReconciler`'s `MutationEvent::SubtreeCreated` arm (dispatched
 //! inside the cloner, before the clone entry returns), resolves each marker and
 //! materializes the copy **before any insertion**, so a detached clone reads
 //! correctly too.
@@ -25,7 +25,7 @@ use crate::{create_form_control_state, FormControlKind, FormControlState};
 
 /// Run the form-control cloning steps over the fresh clone rooted at
 /// `clone_root` (WHATWG HTML §4.10.5 / §4.10.11). Called from the
-/// `CloneCreated` arm, on that event's root with its `scope`.
+/// `SubtreeCreated` arm for the cause `Clone(scope)`, on that event's root.
 ///
 /// Walks the entities the clone created (`EcsDom::for_each_clone_created`,
 /// shared with the custom-element arm) **plus** every `<template>`'s
