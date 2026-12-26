@@ -694,3 +694,6 @@ mod capacity {
         transport.pool.release_h1(&request.url);
     }
 }
+
+#[cfg(test)]
+mod lifetime;

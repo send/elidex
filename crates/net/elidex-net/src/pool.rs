@@ -171,7 +171,7 @@ pub struct ConnectionPool {
     pools: Mutex<HashMap<OriginKey, OriginPool>>,
     global_semaphore: tokio::sync::Semaphore,
     #[cfg(test)]
-    loopback_h2: bool,
+    pub(crate) loopback_h2: bool,
 }
 
 impl std::fmt::Debug for ConnectionPool {
