@@ -296,6 +296,28 @@ mod tests {
     }
 
     #[test]
+    fn multicol_3c3_registered_length_grammar() {
+        let name = "column-width";
+        for value in ["10bogus", "-1px", "calc(1px + 0%)"] {
+            let mut input = cssparser::ParserInput::new(value);
+            let mut parser = cssparser::Parser::new(&mut input);
+            assert!(
+                MulticolHandler.parse(name, &mut parser).is_err(),
+                "{name}: {value}"
+            );
+        }
+        let mut style = ComputedStyle::default();
+        let parsed = parse_prop(name, "calc(12pt + 1px)");
+        MulticolHandler.resolve(
+            name,
+            &parsed[0].value,
+            &ResolveContext::default(),
+            &mut style,
+        );
+        assert_eq!(style.column_width, Dimension::Length(17.));
+    }
+
+    #[test]
     fn parse_column_count_auto() {
         let result = parse_prop("column-count", "auto");
         assert_eq!(result[0].value, CssValue::Auto);

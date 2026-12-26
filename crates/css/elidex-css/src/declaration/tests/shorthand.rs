@@ -765,3 +765,19 @@ fn invalid_inset_is_discarded_as_a_whole() {
         assert!(parse_single("inset", text).is_empty(), "{text}");
     }
 }
+
+#[test]
+fn multicol_3c3_shorthand_length_grammar() {
+    let (name, other, fields) = ("columns", "2", 2);
+    for width in ["10bogus", "-1px", "calc(1px + 0%)"] {
+        assert!(
+            parse_single(name, &format!("{other} {width}")).is_empty(),
+            "{name}: {other} {width}"
+        );
+    }
+    for width in ["0", "12pt", "calc(12pt + 1px)", "calc(2em - 1px)"] {
+        for value in [format!("{other} {width}"), format!("{width} {other}")] {
+            assert_eq!(parse_single(name, &value).len(), fields, "{name}: {value}");
+        }
+    }
+}

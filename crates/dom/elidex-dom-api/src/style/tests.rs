@@ -831,3 +831,53 @@ fn inline_boundary_setter_closes_tokens_before_priority() {
     );
     assert_eq!(inline_property_value(&dom, elem, "--a+b"), "");
 }
+
+#[test]
+fn multicol_3c3_set_property_survives_attribute_reload() {
+    for (property, value) in [
+        ("columns", "calc(12pt + 1px) 2"),
+        ("column-width", "calc(12pt + 1px)"),
+    ] {
+        let (mut dom, elem, mut session) = setup();
+        let args = [
+            JsValue::String(property.into()),
+            JsValue::String(value.into()),
+            JsValue::String("important".into()),
+        ];
+        StyleSetProperty
+            .invoke(elem, &args, &mut session, &mut dom)
+            .unwrap();
+        let text = dom
+            .world()
+            .get::<&Attributes>(elem)
+            .unwrap()
+            .get("style")
+            .unwrap()
+            .to_scalar()
+            .into_owned();
+        let other = dom.create_element_ownerless_fixture("div", Attributes::default());
+        dom.set_attribute(other, "style", &text);
+        for name in ["column-width", "column-count"] {
+            let key = [JsValue::String(name.into())];
+            let read = StyleGetPropertyValue
+                .invoke(other, &key, &mut session, &mut dom)
+                .unwrap();
+            if name == "column-count" && property == "column-width" {
+                assert_eq!(read, JsValue::String("".into()));
+                continue;
+            }
+            let expected = if name == "column-width" {
+                "calc(12pt + 1px)"
+            } else {
+                "2"
+            };
+            assert_eq!(read, JsValue::String(expected.into()), "{text}");
+            assert_eq!(
+                StyleGetPropertyPriority
+                    .invoke(other, &key, &mut session, &mut dom)
+                    .unwrap(),
+                JsValue::String("important".into())
+            );
+        }
+    }
+}

@@ -561,3 +561,37 @@ fn percentage_max_height_distinguishes_zero_from_unavailable() {
         );
     }
 }
+
+#[test]
+fn multicol_3c3_used_width_floor_and_placement() {
+    let font_db = make_font_db();
+    let input = make_input(&font_db);
+    for (width, count, expected) in [
+        (Dimension::Length(3.), None, 3.),
+        (Dimension::Auto, Some(2), 6.),
+        (Dimension::Length(0.5), Some(20), 1.),
+        (Dimension::Length(0.), Some(2), 6.),
+        (Dimension::Length(0.), None, 1.),
+        (Dimension::Length(0.5), None, 1.),
+    ] {
+        let mut dom = EcsDom::new();
+        let container = elem(&mut dom, "div");
+        let style = ComputedStyle {
+            display: Display::Block,
+            width: Dimension::Length(12.),
+            height: Dimension::Length(10.),
+            column_width: width.clone(),
+            column_count: count,
+            column_fill: ColumnFill::Auto,
+            ..ComputedStyle::default()
+        };
+        dom.world_mut().insert_one(container, style).unwrap();
+        let first = add_block_child(&mut dom, container, 10.);
+        let second = add_block_child(&mut dom, container, 10.);
+        layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
+        let info = dom.world().get::<&MulticolInfo>(container).unwrap();
+        assert_eq!(info.column_width, expected, "{width:?} {count:?}");
+        let x = |id| dom.world().get::<&LayoutBox>(id).unwrap().content.origin.x;
+        assert_eq!(x(second) - x(first), expected);
+    }
+}
