@@ -111,6 +111,15 @@ pub enum PropertyKey {
     Symbol(SymbolId),
 }
 
+impl From<PropertyKey> for JsValue {
+    fn from(key: PropertyKey) -> Self {
+        match key {
+            PropertyKey::String(s) => Self::String(s),
+            PropertyKey::Symbol(s) => Self::Symbol(s),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // JsValue — the core runtime value (16 bytes, Copy)
 // ---------------------------------------------------------------------------

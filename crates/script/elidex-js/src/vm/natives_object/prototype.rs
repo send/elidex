@@ -6,7 +6,7 @@
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
-use super::{to_object_arg, to_property_key};
+use super::to_object_arg;
 
 pub(in super::super) fn native_object_create(
     ctx: &mut NativeContext<'_>,
@@ -124,15 +124,14 @@ pub(in super::super) fn native_object_has_own_property(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
+    let key = ctx.vm.to_property_key(prop)?;
+    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     #[cfg(feature = "engine")]
     if ctx.vm.remote_window(obj_id).is_some() {
-        let key = ctx.vm.make_property_key(prop)?;
         let _ = ctx.vm.window_property(obj_id, key)?;
         return Ok(JsValue::Boolean(true));
     }
-    let key = to_property_key(ctx, prop)?;
     if ctx.vm.is_array_length(obj_id, key) {
         return Ok(JsValue::Boolean(true));
     }
@@ -196,11 +195,9 @@ pub(in super::super) fn native_object_property_is_enumerable(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(obj_id) = this else {
-        return Ok(JsValue::Boolean(false));
-    };
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
-    let key = to_property_key(ctx, prop)?;
+    let key = ctx.vm.to_property_key(prop)?;
+    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     #[cfg(feature = "engine")]
     if ctx.vm.window_property(obj_id, key)?.is_some() {
         return Ok(JsValue::Boolean(false));

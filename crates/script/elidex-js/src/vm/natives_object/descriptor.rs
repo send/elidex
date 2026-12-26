@@ -7,7 +7,7 @@ use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage,
     VmError,
 };
-use super::{to_object_arg, to_property_key};
+use super::to_object_arg;
 
 /// ECMA-262 §6.2.6.5 steps 12.b and 14.b. Validate each accessor
 /// immediately, before reading another potentially observable field.
@@ -42,7 +42,7 @@ pub(in super::super) fn native_object_define_property(
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.extend([obj_val, prop_val, desc_val]);
     let ctx = &mut NativeContext::new_call(&mut roots);
-    let key = to_property_key(ctx, prop_val)?;
+    let key = ctx.vm.to_property_key(prop_val)?;
     let desc = to_property_descriptor(ctx, desc_val)?;
     define_property_or_throw(ctx, obj_id, key, &desc)
 }
@@ -325,16 +325,15 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
     let prop = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    let key = ctx.vm.to_property_key(prop)?;
     #[cfg(feature = "engine")]
     if ctx.vm.remote_window(obj_id).is_some() {
-        let key = ctx.vm.make_property_key(prop)?;
         if let Some(value) = ctx.vm.window_property(obj_id, key)? {
             return Ok(JsValue::Object(build_data_descriptor(
                 ctx, value, false, false, true,
             )));
         }
     }
-    let key = to_property_key(ctx, prop)?;
     if key == PropertyKey::String(ctx.vm.well_known.length) {
         if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {
             return Ok(JsValue::Object(build_data_descriptor(

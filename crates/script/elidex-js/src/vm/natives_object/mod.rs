@@ -15,22 +15,13 @@ mod integrity;
 mod iteration;
 mod prototype;
 
-use super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
+use super::value::{JsValue, NativeContext, ObjectId, VmError};
 
-/// §7.1.19 ToObject on first argument — throw TypeError for null/undefined,
+/// §7.1.20 ToObject on first argument — throw TypeError for null/undefined,
 /// wrap primitives into wrapper objects, pass through objects.
 fn to_object_arg(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<ObjectId, VmError> {
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     super::coerce::to_object(ctx.vm, val)
-}
-
-/// Convert a JS value to a `PropertyKey` (ECMA-262 §7.1.20 ToPropertyKey).
-fn to_property_key(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<PropertyKey, VmError> {
-    if let JsValue::Symbol(s) = val {
-        return Ok(PropertyKey::Symbol(s));
-    }
-    let sid = ctx.to_string_val(val)?;
-    Ok(PropertyKey::String(sid))
 }
 
 /// `Object ( value )` — ECMA-262 §20.1.1.1. The `Object` constructor: callable
@@ -63,7 +54,7 @@ pub(crate) fn native_object_constructor(
     }
     // Step 3: Return ! ToObject(value) — boxes a primitive into its wrapper. The
     // `do_new` receiver is discarded here, so `new Object(5)` yields a Number
-    // wrapper (§7.1.19 ToObject).
+    // wrapper (§7.1.20 ToObject).
     Ok(JsValue::Object(super::coerce::to_object(ctx.vm, value)?))
 }
 
