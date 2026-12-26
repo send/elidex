@@ -157,24 +157,41 @@ pub async fn follow_redirects(
             credentials: wire_credentials,
             ..request
         };
-        if requires_preflight(&request) {
-            let cache = preflight_cache.ok_or_else(|| {
-                NetError::new(
-                    NetErrorKind::CorsBlocked,
-                    "redirect preflight requires a cache",
-                )
-            })?;
-            let probe = Request {
-                credentials: check_credentials,
-                ..request.clone()
-            };
-            run_preflight_with_wire_mode(transport, cache, &probe, wire_credentials, cancel)
-                .await?;
-        }
+        preflight_hop(
+            transport,
+            &request,
+            check_credentials,
+            preflight_cache,
+            cancel,
+        )
+        .await?;
     };
     response.url_list = url_list;
     response.is_redirect_tainted = tainted;
     Ok((response, request.credentials))
+}
+
+async fn preflight_hop(
+    transport: &HttpTransport,
+    request: &Request,
+    check_credentials: CredentialsMode,
+    preflight_cache: Option<&PreflightCache>,
+    cancel: Option<&crate::CancelHandle>,
+) -> Result<(), NetError> {
+    if requires_preflight(request) {
+        let cache = preflight_cache.ok_or_else(|| {
+            NetError::new(
+                NetErrorKind::CorsBlocked,
+                "redirect preflight requires a cache",
+            )
+        })?;
+        let probe = Request {
+            credentials: check_credentials,
+            ..request.clone()
+        };
+        run_preflight_with_wire_mode(transport, cache, &probe, request.credentials, cancel).await?;
+    }
+    Ok(())
 }
 
 /// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
