@@ -292,7 +292,8 @@ fn own_from_args(
     args: &[JsValue],
 ) -> Result<Option<Property>, VmError> {
     let id = to_object_arg(ctx, args)?;
-    let mut vm = ctx.vm.push_temp_root(JsValue::Object(id));
+    let mut vm = ctx.vm.push_stack_scope();
+    vm.stack.push(JsValue::Object(id));
     let key = vm.to_property_key(args.get(1).copied().unwrap_or(JsValue::Undefined))?;
     own_property(&mut vm, id, key)
 }
