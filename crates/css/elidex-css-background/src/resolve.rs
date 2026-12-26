@@ -7,6 +7,7 @@ use elidex_plugin::{
         BackgroundImage, BgAttachment, BgPosition, BgPositionAxis, BgRepeat, BgRepeatAxis, BgSize,
         BoxArea,
     },
+    css_resolve::position::position_offset,
     CssColor, CssValue, Point, ResolveContext, Size,
 };
 
@@ -278,8 +279,8 @@ pub fn resolve_bg_position(value: &CssValue, ctx: &ResolveContext) -> BgPosition
     if let CssValue::SpaceList(items) = value {
         if let [x, y] = items.as_slice() {
             return BgPosition {
-                x: axis(x, ctx),
-                y: axis(y, ctx),
+                x: axis(&position_offset(x), ctx),
+                y: axis(&position_offset(y), ctx),
             };
         }
     }
