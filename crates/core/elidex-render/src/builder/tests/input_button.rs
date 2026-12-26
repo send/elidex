@@ -99,7 +99,7 @@ fn form_reset_preserves_painted_input_button_label() {
     for (kind, default) in [("submit", "Submit"), ("reset", "Reset")] {
         let (mut dom, form, _) = form_with_input(kind);
         assert_painted_label(&dom, &fonts, default);
-        elidex_form::reset_form(&mut dom, form);
+        assert!(elidex_form::reset_form(&mut dom, form).is_empty());
         assert_painted_label(&dom, &fonts, default);
     }
 }

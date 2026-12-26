@@ -4,6 +4,8 @@ use elidex_ecs::{
     EcsDom, Entity, OutputDefaultValue, OutputValueOverride, TagType, MAX_ANCESTOR_DEPTH,
 };
 
+use elidex_script_session::{apply_replace_all_checked, MutationRecord};
+
 use crate::{is_submit_button, FormControlKind, FormControlState};
 
 /// The outcome of running the form submission algorithm
@@ -491,7 +493,11 @@ fn walk_form_descendants(
 /// HTML §§4.10.5, 4.10.7 and 4.10.11 also require input, select and
 /// textarea to clear user validity, which is missing here
 /// (`#11-focus-change-user-validity`).
-pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
+///
+/// Returns the child-list records for the caller's mutation checkpoint.
+#[must_use]
+pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) -> Vec<MutationRecord> {
+    let mut records = Vec::new();
     let controls: Vec<Entity> = collect_form_entities(dom, form_entity);
     for entity in controls {
         // Distinguish `<output>` controls before borrowing the
@@ -508,54 +514,42 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
             fcs.reset_value();
         }
         if is_output {
-            reset_output_value_mode(dom, entity);
+            records.extend(reset_output_value_mode(dom, entity));
         }
     }
+    records
 }
 
-/// HTML §4.10.12 replaces all children with the default value, then
-/// clears the default value override. This helper removes the value-mode
-/// marker first and restores the saved text only if the marker was present.
-/// In default mode it preserves the text but skips the required child
-/// replacement (`#11-output-reset-default-mode-skips-replace-all`).
-fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
-    let was_in_value_mode = dom
-        .world_mut()
-        .remove_one::<OutputValueOverride>(entity)
-        .is_ok();
-    if !was_in_value_mode {
-        return;
-    }
-    let default_text = dom
+/// HTML §4.10.12: string replace all with the default value even in
+/// default mode, then clear the override. Only value mode uses the saved
+/// default; in default mode the live descendants supply it.
+fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) -> Vec<MutationRecord> {
+    let in_value_mode = dom
         .world()
-        .get::<&OutputDefaultValue>(entity)
-        .map(|d| d.0.clone())
-        .unwrap_or_default();
-    replace_children_with_text(dom, entity, default_text);
-}
-
-/// Drop every child of `entity` and append a single fresh text node
-/// containing `text` (skipped if `text` is empty — output's reset to
-/// an empty default leaves the element child-less, matching the
-/// `textContent.set` behaviour for empty strings).
-///
-/// No `session.release(child)` call accompanies the removal because
-/// `reset_form` runs without a session reference; any session-side
-/// identity-map entries for the removed text/comment children become
-/// stale and are pruned at the next GC sweep.  This matches the
-/// session-less mutation precedent (`update_pattern` /
-/// `dom.set_attribute` direct calls).
-fn replace_children_with_text(dom: &mut EcsDom, entity: Entity, text: elidex_plugin::DomString) {
-    let children: Vec<Entity> = dom.children(entity);
-    for child in children {
-        let _ = dom.remove_child(entity, child);
-    }
-    if !text.is_empty() {
-        // DOM §4.4 *node document*: the text is created in `entity`'s.
+        .get::<&OutputValueOverride>(entity)
+        .is_ok_and(|value| value.0.is_some());
+    let default_text = if in_value_mode {
+        dom.world()
+            .get::<&OutputDefaultValue>(entity)
+            .map(|d| d.0.clone())
+            .unwrap_or_default()
+    } else {
+        elidex_dom_api::collect_text_content(entity, dom)
+    };
+    // DOM §4.2.3 replace all, step 7: one combined childList record
+    // unless both the removed and added lists are empty.
+    let node = if default_text.is_empty() {
+        None
+    } else {
         let owner = dom.node_document_for_new_nodes(entity);
-        let text_node = dom.create_text_with_owner(text, owner);
-        let _ = dom.append_child(entity, text_node);
+        Some(dom.create_text_with_owner(default_text, owner))
+    };
+    let (complete, records) = apply_replace_all_checked(dom, entity, node);
+    if complete {
+        let _ = dom.world_mut().remove_one::<OutputValueOverride>(entity);
+        let _ = dom.world_mut().remove_one::<OutputDefaultValue>(entity);
     }
+    records
 }
 
 fn collect_form_entities(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
