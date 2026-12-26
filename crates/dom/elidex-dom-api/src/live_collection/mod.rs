@@ -54,6 +54,8 @@ pub enum CollectionFilter {
     /// `#11-form-owner-ecs-component`). It also includes Image Button inputs
     /// in `form.elements` (`#11-form-elements-image-exclusion`).
     FormControls,
+    /// HTML §4.10.4. The receiver is the control, but the scope is its entire tree.
+    Labels,
     /// HTML §4.10.7: the select element's list of options.
     Options,
     /// HTML §4.10.8: ordinary HTMLCollection, without select's indexed setter.
@@ -104,7 +106,7 @@ pub enum CollectionKind {
 /// `root` is `None` for `Snapshot` collections — their entity list is
 /// frozen at construction so there is no subtree version to track.
 ///
-/// `cached_version` is `Option<u64>` rather than a `u64` sentinel: a sentinel
+/// `cached_version` is a scope and version rather than a `u64` sentinel: a sentinel
 /// value (e.g. `u64::MAX`) could legally collide with a real subtree version
 /// since `EcsDom::rev_version` increments via `wrapping_add(1)`, so a
 /// collection created at exact wraparound would false-hit the cache check
@@ -114,7 +116,7 @@ pub struct LiveCollection {
     root: Option<Entity>,
     filter: CollectionFilter,
     kind: CollectionKind,
-    cached_version: Option<u64>,
+    cached_version: Option<(Entity, u64)>,
     cached_snapshot: Vec<Entity>,
 }
 
@@ -299,6 +301,7 @@ impl LiveCollection {
             | CollectionFilter::ChildNodes
             | CollectionFilter::ElementChildren
             | CollectionFilter::Snapshot
+            | CollectionFilter::Labels
             | CollectionFilter::FormControls
             | CollectionFilter::Options
             | CollectionFilter::DatalistOptions
@@ -339,7 +342,14 @@ impl LiveCollection {
         let Some(root) = self.root else {
             return;
         };
-        let current_version = dom.inclusive_descendants_version(root);
+        // An associated label can be outside the control subtree. A move
+        // can also change roots without changing the numeric version.
+        let scope = if matches!(self.filter, CollectionFilter::Labels) {
+            dom.find_tree_root(root)
+        } else {
+            root
+        };
+        let current_version = (scope, dom.inclusive_descendants_version(scope));
         if self.cached_version != Some(current_version) {
             self.refresh(dom);
             self.cached_version = Some(current_version);
@@ -378,6 +388,7 @@ impl LiveCollection {
             CollectionFilter::Snapshot => {
                 unreachable!("Snapshot is populated at construction; never re-walks")
             }
+            CollectionFilter::Labels => elidex_form_core::labels_for_control(dom, root, out),
             CollectionFilter::ChildNodes => collect_direct_children(dom, root, out, true),
             CollectionFilter::ElementChildren => collect_direct_children(dom, root, out, false),
             // ByClassNames with empty vec always returns empty.
@@ -611,7 +622,8 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         // T2c `DirectChildrenByTagName` / `TableRows` are also
         // direct-walk filters that bypass the descendant-traversal
         // matcher path.
-        CollectionFilter::ChildNodes
+        CollectionFilter::Labels
+        | CollectionFilter::ChildNodes
         | CollectionFilter::ElementChildren
         | CollectionFilter::Snapshot
         | CollectionFilter::Options

@@ -45,7 +45,9 @@ pub use elidex_form_core::{
     MAX_PATTERN_LENGTH,
 };
 
-pub use elidex_form_core::{find_label_target, is_label, is_labelable_element, resolve_label_for};
+pub use elidex_form_core::{
+    ensure_label_index, find_label_target, is_label, is_labelable_element, resolve_label_for,
+};
 pub use fieldset::propagate_fieldset_disabled;
 pub use focus_snapshot::{record_focus_snapshot, take_change_on_blur, FocusValueSnapshot};
 pub use inert_document::parse_into_inert_document;

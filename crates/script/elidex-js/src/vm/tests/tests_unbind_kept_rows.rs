@@ -586,11 +586,12 @@ fn t11b_gc_after_a_teardown_does_not_panic() {
 }
 
 /// The kinds whose registration the release drops besides the CSSOM two.
-const RELEASED_KINDS: [WrapperKind; 10] = [
+const RELEASED_KINDS: [WrapperKind; 11] = [
     WrapperKind::Canvas2dContext,
     WrapperKind::OffscreenCanvas2dContext,
     WrapperKind::OptionsCollection,
     WrapperKind::FormControlsCollection,
+    WrapperKind::Labels,
     WrapperKind::MapAreas,
     WrapperKind::TableRows,
     WrapperKind::TableBodies,
@@ -616,7 +617,7 @@ fn t11c_release_on_an_unbound_vm_empties_tables_and_registrations() {
     let mut page = Page::new();
     page.setup(HELD);
     page.setup(
-        "var more = [document.getElementById('m').areas, t.tBodies, \
+        "var more = [sel.labels, document.getElementById('m').areas, t.tBodies, \
          document.getElementById('tb').rows, document.getElementById('r1').cells, \
          document.getElementById('d').options];",
     );

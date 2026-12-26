@@ -39,7 +39,10 @@ pub use input::{
     apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
     KeyAction, StepError,
 };
-pub use label::{find_label_target, is_label, is_labelable_element, resolve_label_for};
+pub use label::{
+    ensure_label_index, find_label_target, is_label, is_labelable_element, labels_for_control,
+    resolve_label_for,
+};
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,

@@ -29,8 +29,7 @@
 //!   content.  Setter writes the override AND replaces the displayed
 //!   text content.  Switching from default-mode to value-mode happens
 //!   transparently (component insertion).
-//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
-//!   same live NodeList of associated labels (`#11-form-labels-walker`).
+//! - `labels` returns the live NodeList of associated labels (HTML §4.10.4).
 //! - ConstraintValidation mixin (`willValidate` / `validity` /
 //!   `validationMessage` / `checkValidity` / `reportValidity` /
 //!   `setCustomValidity`) installed by the parent `register_globals`
@@ -351,7 +350,7 @@ fn output_set_value(
 }
 
 // ---------------------------------------------------------------------------
-// labels (stub)
+// labels
 // ---------------------------------------------------------------------------
 
 fn output_get_labels(
@@ -359,10 +358,8 @@ fn output_get_labels(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let _ = require_output_receiver(ctx, this, "labels")?;
-    Ok(JsValue::Object(
-        super::dom_collection::empty_labels_collection(ctx.vm),
-    ))
+    let control = require_output_receiver(ctx, this, "labels")?;
+    Ok(super::dom_collection::control_labels(ctx, control))
 }
 
 // ---------------------------------------------------------------------------

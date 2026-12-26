@@ -1,8 +1,11 @@
 //! Label association for form controls.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 
 use crate::FormControlState;
+
+mod index;
+pub use index::{ensure_label_index, labels_for_control};
 
 /// Approximate the built-in labelable elements in HTML §4.10.2. For
 /// inputs, check the state or fall back to the type attribute to exclude
@@ -53,57 +56,68 @@ pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
 /// has no labeled control.
 #[must_use]
 pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
-    let for_id = {
-        let attrs = dom.world().get::<&Attributes>(label_entity).ok()?;
-        let v = attrs.get("for")?;
-        if v.is_empty() {
-            return None;
-        }
-        v.to_owned()
-    };
+    let id = dom.get_attribute(label_entity, "for")?;
+    explicit_target(dom, &id, |id| first_with_id(dom, label_entity, id))
+}
 
-    // find_by_id starts below the root. Check the root first and decide
-    // labelability only after selecting the first matching element.
-    let root = dom.find_tree_root(label_entity);
-    let first = if dom
-        .world()
-        .get::<&Attributes>(root)
-        .is_ok_and(|attrs| attrs.get("id") == Some(&for_id))
-    {
-        root
-    } else {
-        dom.find_by_id(root, for_id)?
-    };
-    is_labelable_element(dom, first).then_some(first)
+fn first_with_id(dom: &EcsDom, label: Entity, id: &elidex_plugin::DomString) -> Option<Entity> {
+    let root = dom.find_tree_root(label);
+    first_matching(dom, root, |node| {
+        dom.get_attribute(node, "id").as_ref() == Some(id)
+    })
+}
+
+// Keep both directions of association in tree order even beyond the
+// sibling limit of children_iter_rev (#11-capped-child-reader-width).
+fn first_matching(dom: &EcsDom, root: Entity, matches: impl Fn(Entity) -> bool) -> Option<Entity> {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches(node) {
+            return Some(node);
+        }
+        stack.extend(dom.child_list_uncapped(node).into_iter().rev());
+    }
+    None
+}
+
+fn explicit_target(
+    dom: &EcsDom,
+    id: &elidex_plugin::DomString,
+    lookup: impl FnOnce(&elidex_plugin::DomString) -> Option<Entity>,
+) -> Option<Entity> {
+    if id.is_empty() {
+        return None;
+    }
+    lookup(id).filter(|&first| is_labelable_element(dom, first))
 }
 
 /// HTML §4.10.4 uses the first labelable descendant in tree order only
 /// when `for` is absent.
 #[must_use]
-pub fn find_label_target(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
-    if dom.has_attribute(label_entity, "for") {
-        return resolve_label_for(dom, label_entity);
-    }
-
-    find_first_descendant_control(dom, label_entity, 0)
+pub fn find_label_target(dom: &EcsDom, label: Entity) -> Option<Entity> {
+    find_label_target_with(
+        dom,
+        label,
+        |id| first_with_id(dom, label, id),
+        || {
+            first_matching(dom, label, |node| {
+                node != label && is_labelable_element(dom, node)
+            })
+        },
+    )
 }
 
-/// Search descendants in tree order (HTML §4.10.4). A Hidden input
-/// is excluded by §4.10.2 even when it has FormControlState.
-fn find_first_descendant_control(dom: &EcsDom, entity: Entity, depth: usize) -> Option<Entity> {
-    if depth >= MAX_ANCESTOR_DEPTH {
-        return None;
-    }
-    let mut child = dom.get_first_child(entity)?;
-    loop {
-        if is_labelable_element(dom, child) {
-            return Some(child);
-        }
-        // Recurse into subtree.
-        if let Some(found) = find_first_descendant_control(dom, child, depth + 1) {
-            return Some(found);
-        }
-        child = dom.get_next_sibling(child)?;
+// Single association rule for label.control, activation and the reverse
+// index. The index supplies precomputed tree-order lookups.
+fn find_label_target_with(
+    dom: &EcsDom,
+    label: Entity,
+    first_with_id: impl FnOnce(&elidex_plugin::DomString) -> Option<Entity>,
+    first_descendant: impl FnOnce() -> Option<Entity>,
+) -> Option<Entity> {
+    match dom.get_attribute(label, "for") {
+        Some(id) => explicit_target(dom, &id, first_with_id),
+        None => first_descendant(),
     }
 }
 

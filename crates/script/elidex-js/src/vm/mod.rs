@@ -1189,19 +1189,19 @@ pub(crate) struct VmInner {
     /// `htmlFor` (`[SameObject, PutForwards=value]` DOMTokenList) +
     /// `form` / `name` / `type` / `defaultValue` / `value` (state
     /// machine via [`elidex_ecs::OutputDefaultValue`] +
-    /// [`elidex_ecs::OutputValueOverride`]) / `labels` stub +
+    /// [`elidex_ecs::OutputValueOverride`]) / `labels` NodeList +
     /// ConstraintValidation mixin.
     #[cfg(feature = "engine")]
     pub(crate) html_output_prototype: Option<ObjectId>,
     /// `HTMLProgressElement.prototype` (HTML §4.10.14).  Carries
     /// `value` / `max` (double IDL with clamping) + `position`
     /// (computed: -1 if indeterminate else clamp(value,0,max)/max) +
-    /// `labels` stub.
+    /// `labels` NodeList.
     #[cfg(feature = "engine")]
     pub(crate) html_progress_prototype: Option<ObjectId>,
     /// `HTMLMeterElement.prototype` (HTML §4.10.15).  Carries
     /// `value` / `min` / `max` / `low` / `high` / `optimum` (all
-    /// double IDL) + `labels` stub.
+    /// double IDL) + `labels` NodeList.
     #[cfg(feature = "engine")]
     pub(crate) html_meter_prototype: Option<ObjectId>,
     /// `HTMLFormControlsCollection.prototype` (HTML §2.6.4.2) —
