@@ -38,12 +38,18 @@ pub fn compute(value: &CssValue, ctx: &ResolveContext) -> f32 {
         return calc_result(px);
     }
     let device = px * scale;
-    // At overflow the device-pixel increment is below the precision of px.
-    calc_result(if device.is_infinite() {
-        px
+    if device.is_infinite() {
+        return calc_result(px);
+    }
+    // Inputs pass through f32 and limited serialization precision.
+    let nearest = device.round();
+    let tolerance = nearest / f64::from(1_u32 << 21);
+    let whole = if (device - nearest).abs() <= tolerance {
+        nearest
     } else {
-        device.floor().max(1.) / scale
-    })
+        device.floor()
+    };
+    calc_result(whole.max(1.) / scale)
 }
 
 impl ResolveContext {
@@ -60,6 +66,18 @@ impl ResolveContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rule_width_integer_boundary_includes_exact_tolerance() {
+        let ctx = ResolveContext::default();
+        let tolerance = 4. / 2_097_152.;
+        for (width, expected) in [(4. - tolerance, 4.), (4. - 2. * tolerance, 3.), (4.99, 4.)] {
+            assert_eq!(
+                compute(&CssValue::Length(width, LengthUnit::Px), &ctx),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn invalid_density_preserves_unsnapped_width() {

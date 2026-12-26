@@ -313,6 +313,23 @@ mod tests {
     }
 
     #[test]
+    fn rule_width_integer_boundary_registered() {
+        let name = "column-rule-width";
+        for resolution_dppx in [1.25, 1.5, 1.75, 2.] {
+            let ctx = ResolveContext {
+                resolution_dppx,
+                em_base: 40.,
+                ..ResolveContext::default()
+            };
+            for css in [".7em", "28px"] {
+                let mut style = ComputedStyle::default();
+                MulticolHandler.resolve(name, &parse_prop(name, css)[0].value, &ctx, &mut style);
+                assert_eq!(style.column_rule_width, 28., "{resolution_dppx} {css}");
+            }
+        }
+    }
+
+    #[test]
     fn registered_rule_width_snaps_once() {
         let name = "column-rule-width";
         let handler = MulticolHandler;

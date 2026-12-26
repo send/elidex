@@ -196,3 +196,15 @@ fn rule_width_scale_and_inheritance() {
         }
     }
 }
+
+#[test]
+fn rule_width_integer_boundary_after_font_conversion() {
+    for (scale, device) in [(1.25, 35.), (1.5, 42.), (1.75, 49.), (2., 56.)] {
+        let (_, em) = rules("", "font-size:40px; column-rule:solid .7em", scale);
+        let (_, px) = rules("", "column-rule:solid 28px", scale);
+        assert_eq!(em.column_rule_width, px.column_rule_width, "{scale}");
+        assert_eq!(f64::from(em.column_rule_width) * scale, device);
+    }
+    let (_, below) = rules("", "column-rule:solid 4.99px", 1.);
+    assert_eq!(below.column_rule_width, 4.);
+}

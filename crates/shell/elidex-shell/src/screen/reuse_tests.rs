@@ -312,3 +312,28 @@ fn rule_width_viewport_units_cross_the_column_gap() {
         }
     }
 }
+
+#[test]
+fn rule_width_integer_boundary_after_cssom_reload() {
+    let mut p = build_pipeline_interactive(
+        "<div id=x></div><div id=copy></div><div id=direct></div>",
+        "#direct{column-rule:solid min(10px / 3, 4px)}",
+    );
+    p.device_facts.dppx = 1.5;
+    eval(
+        &mut p,
+        "const source = document.getElementById('x');
+        source.style.setProperty('column-rule', 'solid min(10px / 3, 4px)');
+        document.getElementById('copy').setAttribute('style', source.getAttribute('style'));",
+    );
+    re_render(&mut p);
+    for id in ["direct", "copy", "x"] {
+        let entity = p.dom.find_by_id(p.document, id).unwrap();
+        let style = p
+            .dom
+            .world()
+            .get::<&elidex_plugin::ComputedStyle>(entity)
+            .unwrap();
+        assert_eq!(style.column_rule_width, 5. / 1.5, "{id}");
+    }
+}
