@@ -536,3 +536,52 @@ async fn fetch_redirect_steps_method_and_fields() {
         assert_eq!(result.unwrap().status, 200);
     }
 }
+
+#[tokio::test]
+async fn redirect_cookie_follows_each_hops_credentials() {
+    for same in [true, false] {
+        let client = scripted_client();
+        let first = Url::parse("https://a.example.test/start").unwrap();
+        let middle = if same {
+            first.join("/middle").unwrap()
+        } else {
+            Url::parse("https://b.example.test/middle").unwrap()
+        };
+        let last = first.join("/end").unwrap();
+        // Supply same-origin peers in reverse checkout order.
+        let mut end = client.transport.script_http1(&last, same).await;
+        let mid=tokio::spawn(serve_once(client.transport.script_http1(&middle,same).await,
+            format!("HTTP/1.1 302 Found\r\nLocation: {last}\r\nSet-Cookie: hop=yes; Path=/\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let start=tokio::spawn(serve_once(client.transport.script_http1(&first,true).await,
+            format!("HTTP/1.1 302 Found\r\nLocation: {middle}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
+        let request = Request {
+            method: "GET".into(),
+            mode: crate::RequestMode::Cors,
+            credentials: crate::CredentialsMode::SameOrigin,
+            origin: Some(elidex_plugin::SecurityOrigin::from_url(&first)),
+            url: first,
+            ..Default::default()
+        };
+        let reply = async {
+            let headers = read_head(&mut end).await;
+            assert_eq!(
+                headers
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case("cookie: hop=yes")),
+                same
+            );
+            end.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        };
+        let (response, ()) = tokio::join!(client.send(request), reply);
+        assert_eq!(response.unwrap().status, 200);
+        assert_eq!(
+            client
+                .cookie_jar()
+                .cookie_header_for_url(&middle)
+                .as_deref(),
+            same.then_some("hop=yes")
+        );
+        assert!(start.await.unwrap().is_some());
+        assert!(mid.await.unwrap().is_some());
+    }
+}

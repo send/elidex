@@ -282,7 +282,14 @@ impl ConnectionPool {
                 if available && permit.is_some() {
                     // Both credential partitions share the H1 capacity.
                     if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin {
-                        pool.idle_h1.pop();
+                        if let Some((index, _)) = pool
+                            .idle_h1
+                            .iter()
+                            .enumerate()
+                            .min_by_key(|(_, idle)| idle.idle_since)
+                        {
+                            pool.idle_h1.swap_remove(index);
+                        }
                     }
                     pool.active_h1 += 1;
                     break SpeculativeSlotGuard::new(self, key.clone());
