@@ -28,7 +28,7 @@ pub enum EsSpecLevel {
 | Proxy / Reflect | ✓ | — | Meta-programming. Required by modern frameworks (Vue 3 reactivity). |
 | var hoisting (function-scoped) | ✓ | — | Standard behavior, the same in strict mode code (ECMA-262 §10.2.11 FunctionDeclarationInstantiation, §16.1.7 GlobalDeclarationInstantiation). The var declarations of a non-strict eval and function hoisting in blocks are separate features, which LegacySemantics owns. |
 | with statement | ✗ | ✓ | Prevents engine optimization (scope unpredictable). Already forbidden in strict mode. |
-| arguments.callee / .caller | ✗ | ✓ | Forbidden in strict mode. Prevents tail-call and inlining optimizations. |
+| arguments.callee | ✗ | ✓ | Forbidden in strict mode. Prevents tail-call and inlining optimizations. |
 | __proto__ accessor | ✗ | ✓ | Annex B. Use Object.getPrototypeOf() instead. |
 | HTML comments in JS (<!-- -->) | ✗ | ✓ | Annex B relic from 1990s <script> hiding. |
 | eval() (direct) | Limited | ✓ | Split on the **effective** strictness of the evaluation, not on the source's strictness alone. PerformEval (ECMA-262 §19.2.1.1) step 13 is `If strictCaller is true, let strictEval be true`, and step 14's `ScriptIsStrict of script` is its `Else`, so strict core code evaluating a directive-less source such as `eval("var x = 1")` is still a strict eval. Core owns strict evaluation only (new scope); sloppy evaluation (local scope injection) is compat. |
