@@ -1,7 +1,7 @@
 //! Tests for CSS Backgrounds Level 3 property handler.
 
 use elidex_plugin::{
-    background::*, ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit, Point,
+    background::*, ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit,
     PropertyDeclaration, ResolveContext, Size,
 };
 
@@ -321,13 +321,16 @@ fn does_not_affect_layout() {
 
 #[test]
 fn resolve_bg_image_none() {
-    let img = crate::resolve_bg_image(&CssValue::Keyword("none".into()));
+    let img = crate::resolve_bg_image(
+        &CssValue::Keyword("none".into()),
+        &ResolveContext::default(),
+    );
     assert_eq!(img, BackgroundImage::None);
 }
 
 #[test]
 fn resolve_bg_image_url() {
-    let img = crate::resolve_bg_image(&CssValue::Url("bg.png".into()));
+    let img = crate::resolve_bg_image(&CssValue::Url("bg.png".into()), &ResolveContext::default());
     assert_eq!(img, BackgroundImage::Url("bg.png".to_string()));
 }
 
@@ -443,7 +446,10 @@ fn gradient_currentcolor_survives_a_change_of_color() {
             assert!(specified.to_css_string().contains("currentcolor"), "{css}");
             let mut style = ComputedStyle {
                 background_lists: Some(std::sync::Arc::new(BackgroundLists {
-                    images: BackgroundList::single(crate::resolve_bg_image(&specified)),
+                    images: BackgroundList::single(crate::resolve_bg_image(
+                        &specified,
+                        &ResolveContext::default(),
+                    )),
                     ..BackgroundLists::initial().clone()
                 })),
                 ..Default::default()
@@ -652,7 +658,10 @@ fn resolve_linear_gradient() {
         ],
         repeating: false,
     };
-    let img = crate::resolve_bg_image(&CssValue::Gradient(Box::new(gradient)));
+    let img = crate::resolve_bg_image(
+        &CssValue::Gradient(Box::new(gradient)),
+        &ResolveContext::default(),
+    );
     match img {
         BackgroundImage::LinearGradient(lg) => {
             assert_eq!(lg.angle, 90.0);
@@ -804,7 +813,7 @@ fn get_computed_radial_gradient_serialization() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::RadialGradient(RadialGradient {
-                center: Point::new(50.0, 50.0), // default center
+                center: BgPosition::CENTER, // default center
                 radii: Size::new(100.0, 100.0),
                 stops: vec![
                     ColorStop {
@@ -834,7 +843,10 @@ fn get_computed_radial_gradient_custom_center() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::RadialGradient(RadialGradient {
-                center: Point::new(25.0, 75.0),
+                center: BgPosition {
+                    x: BgPositionAxis::Percentage(25.0),
+                    y: BgPositionAxis::Percentage(75.0),
+                },
                 radii: Size::new(100.0, 100.0),
                 stops: vec![
                     ColorStop {
@@ -862,7 +874,7 @@ fn get_computed_conic_gradient_serialization() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::ConicGradient(ConicGradient {
-                center: Point::new(50.0, 50.0),
+                center: BgPosition::CENTER,
                 start_angle: 45.0,
                 end_angle: 405.0,
                 stops: vec![
@@ -896,7 +908,10 @@ fn get_computed_conic_gradient_default_angle_custom_center() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::ConicGradient(ConicGradient {
-                center: Point::new(30.0, 70.0),
+                center: BgPosition {
+                    x: BgPositionAxis::Percentage(30.0),
+                    y: BgPositionAxis::Percentage(70.0),
+                },
                 start_angle: 0.0,
                 end_angle: 360.0,
                 stops: vec![

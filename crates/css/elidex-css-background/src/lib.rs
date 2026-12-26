@@ -9,14 +9,13 @@ use elidex_plugin::{
         BackgroundImage, BackgroundList, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BgSize,
         BoxArea,
     },
-    css_resolve::resolve_color,
+    css_resolve::{position, resolve_color},
     ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit, ParseError,
     PropertyDeclaration, ResolveContext,
 };
 
 mod gradient;
 mod parse;
-mod position;
 pub mod resolve;
 mod shorthand;
 
@@ -250,26 +249,25 @@ fn serialize_radial_gradient(rg: &elidex_plugin::background::RadialGradient) -> 
         }
     }
 
-    // Emit center if not default 50% 50%
-    let non_default_center = (rg.center.x - 50.0).abs() > 0.01 || (rg.center.y - 50.0).abs() > 0.01;
-    if non_default_center {
-        if has_radii {
-            s.push(' ');
-        }
-        s.push_str("at ");
-        s.push_str(&fmt_f32(rg.center.x));
-        s.push_str("% ");
-        s.push_str(&fmt_f32(rg.center.y));
-        s.push('%');
-    }
-
-    if has_radii || non_default_center {
-        s.push_str(", ");
-    }
+    serialize_center(&rg.center, has_radii, &mut s);
 
     serialize_color_stops_normalized(&rg.stops, &mut s);
     s.push(')');
     s
+}
+
+fn serialize_center(center: &BgPosition, after_prefix: bool, s: &mut String) {
+    let explicit_center = *center != BgPosition::CENTER;
+    if explicit_center {
+        if after_prefix {
+            s.push(' ');
+        }
+        s.push_str("at ");
+        s.push_str(&position_to_css(center).to_css_string());
+    }
+    if after_prefix || explicit_center {
+        s.push_str(", ");
+    }
 }
 
 fn serialize_conic_gradient(cg: &elidex_plugin::background::ConicGradient) -> String {
@@ -280,24 +278,12 @@ fn serialize_conic_gradient(cg: &elidex_plugin::background::ConicGradient) -> St
     };
     let mut s = String::from(prefix);
     let non_default_angle = cg.start_angle.abs() > 0.01;
-    let non_default_center = (cg.center.x - 50.0).abs() > 0.01 || (cg.center.y - 50.0).abs() > 0.01;
     if non_default_angle {
         s.push_str("from ");
         s.push_str(&fmt_f32(cg.start_angle));
         s.push_str("deg");
-        if non_default_center {
-            s.push(' ');
-        } else {
-            s.push_str(", ");
-        }
     }
-    if non_default_center {
-        s.push_str("at ");
-        s.push_str(&fmt_f32(cg.center.x));
-        s.push_str("% ");
-        s.push_str(&fmt_f32(cg.center.y));
-        s.push_str("%, ");
-    }
+    serialize_center(&cg.center, non_default_angle, &mut s);
     serialize_angular_stops(&cg.stops, &mut s);
     s.push(')');
     s

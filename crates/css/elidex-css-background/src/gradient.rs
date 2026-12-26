@@ -128,23 +128,7 @@ fn parse_radial_inner<'i>(
                 break;
             }
 
-            let position = i
-                .try_parse(|i2| {
-                    i2.expect_ident_matching("at")?;
-                    let mut pos = Vec::new();
-                    if let Ok(v) = i2.try_parse(parse_position_value) {
-                        pos.push(v);
-                    }
-                    if let Ok(v) = i2.try_parse(parse_position_value) {
-                        pos.push(v);
-                    }
-                    if pos.is_empty() {
-                        Err(i2.new_custom_error::<_, ()>(()))
-                    } else {
-                        Ok(pos)
-                    }
-                })
-                .ok();
+            let position = i.try_parse(parse_center).ok();
 
             if shape.is_none() && size.is_none() && position.is_none() {
                 return Err(i.new_custom_error::<_, ()>(()));
@@ -181,23 +165,7 @@ fn parse_conic_inner<'i>(
                 })
                 .ok();
 
-            let position = i
-                .try_parse(|i2| {
-                    i2.expect_ident_matching("at")?;
-                    let mut pos = Vec::new();
-                    if let Ok(v) = i2.try_parse(parse_position_value) {
-                        pos.push(v);
-                    }
-                    if let Ok(v) = i2.try_parse(parse_position_value) {
-                        pos.push(v);
-                    }
-                    if pos.is_empty() {
-                        Err(i2.new_custom_error::<_, ()>(()))
-                    } else {
-                        Ok(pos)
-                    }
-                })
-                .ok();
+            let position = i.try_parse(parse_center).ok();
 
             if from_angle.is_none() && position.is_none() {
                 return Err(i.new_custom_error::<_, ()>(()));
@@ -244,18 +212,13 @@ fn parse_angle_token<'i>(
     }
 }
 
-fn parse_position_value<'i>(
+// CSS Images 3 §3.2.1 and CSS Images 4 §3.3.1.
+fn parse_center<'i>(
     input: &mut cssparser::Parser<'i, '_>,
-) -> Result<CssValue, cssparser::ParseError<'i, ()>> {
-    if let Ok(ident) = input.try_parse(cssparser::Parser::expect_ident_cloned) {
-        return match ident.to_ascii_lowercase().as_str() {
-            "left" | "top" => Ok(CssValue::Percentage(0.0)),
-            "center" => Ok(CssValue::Percentage(50.0)),
-            "right" | "bottom" => Ok(CssValue::Percentage(100.0)),
-            _ => Err(input.new_custom_error(())),
-        };
-    }
-    parse_stop_position(input)
+) -> Result<Vec<CssValue>, cssparser::ParseError<'i, ()>> {
+    input.expect_ident_matching("at")?;
+    elidex_plugin::css_resolve::position::parse_position(input)
+        .map_err(|_| input.new_custom_error(()))
 }
 
 /// Parse a single stop position (percentage or length).

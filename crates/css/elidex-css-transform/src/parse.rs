@@ -290,8 +290,8 @@ pub(crate) fn parse_transform_origin(
     Ok(result)
 }
 
-/// Parse 1-2 value origin (shared by perspective-origin and transform-origin base).
-pub(crate) fn parse_origin(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
+/// CSS Transforms 1 §4: the first two components of transform-origin.
+fn parse_origin(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
     let (first_val, first_axis) = parse_origin_value_with_axis(input)?;
     let (second_val, second_axis) = input
         .try_parse(parse_origin_value_with_axis)
