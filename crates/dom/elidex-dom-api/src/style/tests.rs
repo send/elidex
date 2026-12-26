@@ -696,3 +696,138 @@ fn flex_setter_and_inline_block_agree_on_members_and_priority() {
         }
     }
 }
+
+#[test]
+fn inline_boundary_names_survive_attribute_reparse() {
+    let (mut dom, elem, mut session) = setup();
+    let names = [
+        "--a+b",
+        r"--a\+b",
+        "--x;color",
+        "--a:b",
+        "--a b",
+        "--1",
+        "--é",
+        "--A+B",
+    ];
+    for (index, name) in names.iter().enumerate() {
+        let args = [
+            JsValue::String((*name).into()),
+            JsValue::String(index.to_string().into()),
+            JsValue::String("important".into()),
+        ];
+        StyleSetProperty
+            .invoke(elem, &args, &mut session, &mut dom)
+            .unwrap();
+    }
+    let text = dom
+        .world()
+        .get::<&Attributes>(elem)
+        .unwrap()
+        .get("style")
+        .unwrap()
+        .to_scalar()
+        .into_owned();
+    assert!(
+        text.contains(r"--a\+b: 0") && text.contains(r"--a\\\+b: 1"),
+        "{text}"
+    );
+    let other = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.set_attribute(other, "style", &text);
+    for (index, name) in names.iter().enumerate() {
+        let key = StyleItem
+            .invoke(
+                other,
+                &[JsValue::Number(f64::from(u32::try_from(index).unwrap()))],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        assert_eq!(key, JsValue::String((*name).into()));
+        let args = [key];
+        assert_eq!(
+            StyleGetPropertyValue
+                .invoke(other, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::String(index.to_string().into())
+        );
+        assert_eq!(
+            StyleGetPropertyPriority
+                .invoke(other, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::String("important".into())
+        );
+    }
+    assert_eq!(inline_property_value(&dom, other, "color"), "");
+    assert_eq!(
+        dom.world().get::<&InlineStyle>(other).unwrap().css_text(),
+        text
+    );
+}
+
+#[test]
+fn inline_boundary_eof_before_next_declaration() {
+    for value in [
+        "\"a",
+        "'a\\",
+        "a/* open",
+        "f([\"x",
+        "url(foo",
+        "abc\\",
+        "var(--p, f(1",
+    ] {
+        let (mut dom, elem, mut session) = setup();
+        dom.set_attribute(elem, "style", format!(r"--a\+b:{value}"));
+        StyleSetProperty
+            .invoke(
+                elem,
+                &[
+                    JsValue::String("width".into()),
+                    JsValue::String("1px".into()),
+                ],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        let attrs = dom.world().get::<&Attributes>(elem).unwrap();
+        let text = attrs.get("style").unwrap().to_scalar();
+        let parsed = elidex_css::parse_inline_style(&text, Some(inline_style_registry()));
+        assert_eq!(parsed.get("width"), Some("1px"), "{text}");
+        assert!(parsed.get("--a+b").is_some(), "{text}");
+        assert_eq!(parsed.css_text(), text);
+    }
+}
+
+#[test]
+fn inline_boundary_setter_closes_tokens_before_priority() {
+    let (mut dom, elem, mut session) = setup();
+    dom.set_attribute(elem, "style", r"--a\2b b: old");
+    for (name, value, closed) in [
+        ("--a+b", "\"open", "\"open\""),
+        ("width", "var(--p, 1px", "var(--p, 1px)"),
+    ] {
+        let args = [
+            JsValue::String(name.into()),
+            JsValue::String(value.into()),
+            JsValue::String("important".into()),
+        ];
+        StyleSetProperty
+            .invoke(elem, &args, &mut session, &mut dom)
+            .unwrap();
+        assert_eq!(inline_property_value(&dom, elem, name), value);
+        let attrs = dom.world().get::<&Attributes>(elem).unwrap();
+        let text = attrs.get("style").unwrap().to_scalar();
+        let parsed = elidex_css::parse_inline_style(&text, Some(inline_style_registry()));
+        assert_eq!(parsed.get(name), Some(closed), "{text}");
+        assert!(parsed.is_important(name), "{text}");
+    }
+    assert_eq!(dom.world().get::<&InlineStyle>(elem).unwrap().len(), 2);
+    let key = [JsValue::String("--a+b".into())];
+    assert_eq!(
+        StyleRemoveProperty
+            .invoke(elem, &key, &mut session, &mut dom)
+            .unwrap(),
+        JsValue::String("\"open".into())
+    );
+    assert_eq!(inline_property_value(&dom, elem, "--a+b"), "");
+}

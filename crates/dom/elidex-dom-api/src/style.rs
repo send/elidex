@@ -239,17 +239,9 @@ impl DomApiHandler for StyleSetProperty {
             if decls.len() > 1 {
                 style.remove(&property);
             }
-            for decl in decls {
-                // Store a round-trip-safe serialization so the cascade's
-                // re-parse of the written-back `style` attribute reproduces
-                // this declaration (space-separated lists otherwise corrupt
-                // — see `serialize_declaration_value_for_storage`).
-                let stored = elidex_css::serialize_declaration_value_for_storage(
-                    &decl.property,
-                    &decl.value,
-                    Some(inline_style_registry()),
-                );
-                style.set_with_priority(decl.property, stored, important);
+            for mut decl in decls {
+                decl.important = important;
+                decl.store_inline(&mut style, Some(inline_style_registry()));
             }
         }
         sync_to_attribute(this, dom, session);

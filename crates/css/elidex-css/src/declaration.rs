@@ -159,7 +159,9 @@ fn skip_to_semicolon(input: &mut Parser) {
 
 /// CSS Variables 1 §2 reserves the bare double dash.
 fn is_custom_property_ident(name: &str) -> bool {
-    name.starts_with("--") && name.len() > 2
+    // CSSOM §6.6.1 passes literal names. VM-defined: reject NUL since
+    // identifier serialization would replace it with U+FFFD.
+    name.starts_with("--") && name.len() > 2 && !name.contains('\0')
 }
 
 /// Parse a property value and return longhand declarations.

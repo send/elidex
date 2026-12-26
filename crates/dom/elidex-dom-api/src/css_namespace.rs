@@ -252,8 +252,12 @@ mod tests {
             );
         }
         assert!(!supports_property(" width", "5px"));
-        assert!(!supports_property("--x ", "5px"));
-        assert!(!supports_property("--x/**/", "5px"));
+        // CSS Conditional 3 §7.5: two arguments take a literal name;
+        // one argument instead parses a declaration in CSS syntax.
+        assert!(supports_property("--x ", "5px"));
+        assert!(supports_property("--a+b", "5px"));
+        assert!(!supports_condition("(--a+b:5px)"));
+        assert!(supports_property("--x/**/", "5px"));
         assert!(!supports_property("color", "red !important"));
         assert!(!supports_property("color", "red; width: 2px"));
     }
