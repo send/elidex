@@ -1678,22 +1678,17 @@ fn data_transfer_add_string_does_not_count_as_file() {
 }
 
 #[test]
-fn data_transfer_add_blob_falls_through_to_string_overload() {
+fn data_transfer_add_one_argument_requires_a_file() {
     let mut vm = Vm::new();
-    // Blob is NOT a File at IDL overload-resolution level here —
-    // should fall through to (DOMString, DOMString) overload which
-    // requires 2 args.  With only 1 arg → TypeError.
-    let err = vm
-        .eval(
-            "let dt = new DataTransfer(); \
-             dt.items.add(new Blob(['x']));",
-        )
-        .unwrap_err();
-    let msg = format!("{err:?}");
-    assert!(
-        msg.contains("2 arguments"),
-        "expected 2-arg error, got: {msg}"
-    );
+    assert!(eval_bool(
+        &mut vm,
+        "
+        const items = new DataTransfer().items;
+        let errors = 0;
+        try { items.add(); } catch (e) { if (e instanceof TypeError) errors++; }
+        try { items.add(new Blob(['x'])); } catch (e) { if (e instanceof TypeError) errors++; }
+        errors === 2 && items.length === 0;"
+    ));
 }
 
 #[test]
@@ -1811,4 +1806,35 @@ fn file_ctor_requires_new() {
 #[test]
 fn file_reader_ctor_requires_new() {
     super::assert_ctor_requires_new("FileReader()", "FileReader");
+}
+
+#[test]
+fn overload_count_item_list_add_converts_both_arguments_as_strings() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "
+            const dt = new DataTransfer();
+            const file = new File([], 'a');
+            const log = [];
+            file.toString = () => { log.push('data'); return 'text'; };
+            const type = {toString() { log.push('type'); return 'x'; }};
+            const item = dt.items.add(file, type, 0);
+            [log.join(), item.kind, dt.getData('x'), dt.files.length].join();"
+        ),
+        "data,type,string,text,0"
+    );
+}
+
+#[test]
+fn overload_count_item_list_add_explicit_undefined_is_a_type() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "new DataTransfer().items.add('d', undefined).type;"
+        ),
+        "undefined"
+    );
 }
