@@ -158,6 +158,24 @@ fn parse_bg_attachment_local() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn background_position_edge_pairs_are_consumed_in_either_order() {
+    for (css, expected) in [
+        ("bottom 2px right 1em", "right 1em bottom 2px"),
+        ("top left", "left top"),
+        ("center left", "left center"),
+        ("right 2px", "right 2px"),
+        ("bottom 2px right", "right bottom 2px"),
+        ("left 10% center", "left 10% center"),
+    ] {
+        assert_eq!(
+            parse_value("background-position", css).to_css_string(),
+            expected,
+            "{css}"
+        );
+    }
+}
+
+#[test]
 fn parse_bg_position_keyword() {
     let decls = parse("background-position", "center");
     assert_eq!(decls.len(), 1);

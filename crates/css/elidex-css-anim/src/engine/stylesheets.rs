@@ -49,18 +49,6 @@ impl SheetCapture {
 }
 
 impl AnimationEngine {
-    /// Seed from the construction-time cascade before DOM version stamps are available.
-    pub fn from_stylesheets(sheets: &[Stylesheet], env: &MediaEnvironment) -> Self {
-        let mut engine = Self::new();
-        let captures = sheets
-            .iter()
-            .filter(|s| !s.keyframes_raw.is_empty())
-            .map(|sheet| SheetCapture::new(sheet, Weak::new(), env))
-            .collect();
-        engine.install_captures(captures);
-        engine
-    }
-
     /// Update only changed captures, including membership and source-order changes.
     pub fn sync_stylesheets(&mut self, sheets: &[Arc<Stylesheet>], env: &MediaEnvironment) {
         let relevant = sheets.iter().filter(|s| !s.keyframes_raw.is_empty());
