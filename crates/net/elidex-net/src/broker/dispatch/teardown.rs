@@ -98,6 +98,7 @@ impl NetworkProcessState {
         self.synthesise_aborted_replies_for_client(client_id);
         self.close_all_for_client(client_id);
         self.cancel_inflight_fetches_for(client_id);
+        self.requests.remove(client_id);
         self.emit_renderer_unregistered(client_id);
         self.clients.remove(&client_id);
     }
