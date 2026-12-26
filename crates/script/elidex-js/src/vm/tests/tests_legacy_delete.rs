@@ -79,11 +79,11 @@ fn check_indexed_list(setup: &str) {
         for expr in [
             "(function(){try{list[0]=1}catch(e){return e.name==='TypeError' && list[0]===item}})()",
             "(function(){try{list[5]=1}catch(e){return e.name==='TypeError' && !(5 in list)}})()",
-            "list.extra=1; list.extra===1",
             "list[Symbol.iterator] === Array.prototype.values",
             "[...list][0] === item",
             "list[0] === item && list['0'] === item && list[1] === undefined",
             "Object.keys(list).join(',') === '0' && Object.getOwnPropertyNames(list)[0] === '0'",
+            "list.extra=1; list.extra===1",
             "0 in list && !('01' in list) && Object.getOwnPropertyDescriptor(list, '0').value === item",
             "(function(){try{delete list[0]}catch(e){return e.name==='TypeError'}})() && delete list[1]",
             "(function(){try{Object.preventExtensions(list)}catch(e){return e.name==='TypeError'}})() && Object.isExtensible(list)",
