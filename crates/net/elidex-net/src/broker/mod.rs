@@ -107,6 +107,7 @@ impl FetchId {
 #[derive(Debug)]
 enum BrokerRequest {
     Fetch(FetchId, Request),
+    Scheduled(FetchId, Request, Option<std::time::Instant>),
     Message(RendererToNetwork),
 }
 
