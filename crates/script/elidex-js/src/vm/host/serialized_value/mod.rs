@@ -107,10 +107,10 @@ struct PoolFull;
 
 /// The handle form of `record`, its strings and BigInts entered in the pools.
 fn into_handles(vm: &mut VmInner, record: SerializedValue) -> Result<Record, PoolFull> {
+    let empty = vm.well_known.empty;
     let VmInner {
         strings, bigints, ..
     } = vm;
-    let empty = strings.intern_utf16(&[]);
     record.into_handles(
         |units| {
             let id = strings.intern_utf16(units);

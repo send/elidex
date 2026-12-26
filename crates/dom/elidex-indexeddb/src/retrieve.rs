@@ -135,24 +135,27 @@ pub(crate) fn select_records(
         .iter()
         .map(|p| p as &dyn rusqlite::types::ToSql)
         .collect();
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let key: Vec<u8> = row.get(0)?;
-            let primary_key: Vec<u8> = row.get(1)?;
-            let value = with_value.then(|| crate::util::stored_value(row, 2));
-            Ok((key, primary_key, value))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = stmt.query(param_refs.as_slice())?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next()? {
+        records.push(Record {
+            key: key_column(row, 0)?,
+            primary_key: key_column(row, 1)?,
+            value: with_value
+                .then(|| crate::util::stored_value(row, 2))
+                .transpose()?,
+        });
+    }
+    Ok(records)
+}
 
-    rows.into_iter()
-        .map(|(key, primary_key, value)| {
-            Ok(Record {
-                key: crate::util::stored_key(&key)?,
-                primary_key: crate::util::stored_key(&primary_key)?,
-                value: value.transpose()?,
-            })
-        })
-        .collect()
+/// The key in the column `index` of `row`.
+fn key_column(row: &rusqlite::Row<'_>, index: usize) -> Result<IdbKey, BackendError> {
+    let bytes = row
+        .get_ref(index)?
+        .as_blob()
+        .map_err(rusqlite::Error::from)?;
+    crate::util::stored_key(bytes)
 }
 
 /// The `WHERE` clause and its parameters for `range` and `start`.

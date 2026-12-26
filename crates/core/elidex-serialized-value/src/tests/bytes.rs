@@ -2,7 +2,15 @@
 
 use super::*;
 
-fn units(s: &str) -> Box<[u16]> {
+fn string_table(strings: &[&[u16]]) -> crate::value::Strings {
+    let mut table = crate::value::Strings::default();
+    for string in strings {
+        table.push(string.iter().copied());
+    }
+    table
+}
+
+fn units(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
@@ -10,7 +18,10 @@ fn units(s: &str) -> Box<[u16]> {
 fn table(root: Value<StrId>, strings: &[&str], nodes: Vec<Node<StrId>>) -> SerializedValue {
     SerializedValue {
         root,
-        strings: strings.iter().map(|s| units(s)).collect(),
+        strings: {
+            let strings: Vec<_> = strings.iter().map(|s| units(s)).collect();
+            string_table(&strings.iter().map(Vec::as_slice).collect::<Vec<_>>())
+        },
         nodes,
         props: Vec::new(),
         values: Vec::new(),
@@ -95,7 +106,7 @@ fn every_kind() -> SerializedValue {
     ];
     SerializedValue {
         root: at(14),
-        strings: vec![units("a"), Box::from([0xd800, 0x62]), units("")],
+        strings: string_table(&[&[0x61], &[0xd800, 0x62], &[]]),
         nodes,
         props: vec![
             (a, Value::Undefined),

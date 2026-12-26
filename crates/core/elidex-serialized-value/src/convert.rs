@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use crate::build::saturate;
 use crate::check::{check_runs, validate_table, Invalid};
 use crate::value::{
-    BigInt, Field, Node, Run, SerializedValue, Str, StrId, StringForm, StringHandle, Value,
+    BigInt, Field, Node, Run, SerializedValue, StrId, StringForm, StringHandle, Strings, Value,
 };
 
 impl<H: StringHandle> SerializedValue<H> {
@@ -23,20 +23,62 @@ impl<H: StringHandle> SerializedValue<H> {
     ) -> Result<SerializedValue, Invalid> {
         check_runs(&self)?;
         let mut ids = HashMap::new();
-        let mut strings: Vec<Str> = Vec::new();
+        let mut strings = Strings::default();
         let mut to = To {
             string: |handle| {
                 Ok::<_, Invalid>(*ids.entry(handle).or_insert_with(|| {
                     // A table past `u32` repeats an id, and `UnusedString` refuses it.
                     let id = StrId(saturate(strings.len()));
-                    strings.push(text(handle).into());
+                    strings.push(text(handle).iter().copied());
                     id
                 }))
             },
             bigint: |handle| Ok(Box::new(bigint(handle))),
         };
-        let mut record = remap(self, Vec::new(), &mut to)?;
-        record.strings = strings;
+        let Self {
+            root,
+            nodes,
+            props: mut old_props,
+            values: mut old_values,
+            strings: _,
+        } = self;
+        let root = value(root, &mut to)?;
+        let mut props = Vec::with_capacity(old_props.len());
+        let mut values = Vec::with_capacity(old_values.len());
+        // Only the items of runs are carried over, so slots outside every run are
+        // dropped with their strings.
+        let nodes = nodes
+            .into_iter()
+            .map(|mut each| {
+                match &mut each {
+                    Node::Object { run } => {
+                        let start = props.len();
+                        for (name, slot) in run.slice_mut(&mut old_props).unwrap_or_default() {
+                            let old = std::mem::replace(slot, Value::Undefined);
+                            props.push(((to.string)(*name)?, value(old, &mut to)?));
+                        }
+                        *run = run_from(start, props.len());
+                    }
+                    Node::Array { run, .. } => {
+                        let start = values.len();
+                        for slot in run.slice_mut(&mut old_values).unwrap_or_default() {
+                            let old = std::mem::replace(slot, Value::Undefined);
+                            values.push(value(old, &mut to)?);
+                        }
+                        *run = run_from(start, values.len());
+                    }
+                    _ => {}
+                }
+                node(each, &mut to)
+            })
+            .collect::<Result<_, Invalid>>()?;
+        let record = SerializedValue {
+            root,
+            strings,
+            nodes,
+            props,
+            values,
+        };
         validate_table(&record)?;
         Ok(record)
     }
@@ -56,14 +98,34 @@ impl SerializedValue<StrId> {
         let handles = self
             .strings
             .iter()
-            .map(|s| enter(s))
+            .map(&mut enter)
             .collect::<Result<Vec<H>, E>>()?;
         let mut to = To {
             // A string-table record is validated, so every id is in range.
             string: |id: StrId| Ok(handles.get(id.0 as usize).copied().unwrap_or_default()),
             bigint: |n: Box<BigInt>| enter_bigint(&n),
         };
-        remap(self, PhantomData, &mut to)
+        // Each list keeps its places, and so every run, and its memory where the
+        // two forms have items of one size.
+        Ok(SerializedValue {
+            root: value(self.root, &mut to)?,
+            strings: PhantomData,
+            nodes: self
+                .nodes
+                .into_iter()
+                .map(|each| node(each, &mut to))
+                .collect::<Result<_, E>>()?,
+            props: self
+                .props
+                .into_iter()
+                .map(|(name, v)| Ok::<_, E>(((to.string)(name)?, value(v, &mut to)?)))
+                .collect::<Result<_, E>>()?,
+            values: self
+                .values
+                .into_iter()
+                .map(|v| value(v, &mut to))
+                .collect::<Result<_, E>>()?,
+        })
     }
 }
 
@@ -73,136 +135,94 @@ struct To<F, G> {
     bigint: G,
 }
 
-/// Converts every string and BigInt, in the order of the walk. Only the items of runs are
-/// carried over, so slots outside every run are dropped with their strings.
-/// The runs must be inside their lists. `strings` is the new record's table.
-#[allow(clippy::too_many_lines)] // one arm per node kind
-fn remap<A, B, E>(
-    record: SerializedValue<A>,
-    strings: B::Table,
+/// Converts what a node itself holds. A run stays as it is.
+fn node<A, B, E>(
+    node: Node<A>,
     to: &mut To<impl FnMut(A) -> Result<B, E>, impl FnMut(A::BigInt) -> Result<B::BigInt, E>>,
-) -> Result<SerializedValue<B>, E>
+) -> Result<Node<B>, E>
 where
-    A: StringForm + Copy,
+    A: StringForm,
     B: StringForm,
 {
-    let SerializedValue {
-        root,
-        nodes,
-        props: mut old_props,
-        values: mut old_values,
-        strings: _,
-    } = record;
-    let root = value(root, to)?;
-    let mut props = Vec::with_capacity(old_props.len());
-    let mut values = Vec::with_capacity(old_values.len());
-    let mut nodes_out = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        nodes_out.push(match node {
-            Node::Object { run } => {
-                let start = props.len();
-                for (name, slot) in run.slice_mut(&mut old_props).unwrap_or_default() {
-                    let old = std::mem::replace(slot, Value::Undefined);
-                    props.push(((to.string)(*name)?, value(old, to)?));
-                }
-                Node::Object {
-                    run: run_from(start, props.len()),
-                }
-            }
-            Node::Array {
-                length,
-                run,
-                rest,
-                named,
-            } => {
-                let start = values.len();
-                for slot in run.slice_mut(&mut old_values).unwrap_or_default() {
-                    let old = std::mem::replace(slot, Value::Undefined);
-                    values.push(value(old, to)?);
-                }
-                Node::Array {
-                    length,
-                    run: run_from(start, values.len()),
-                    rest: rest
-                        .into_iter()
-                        .map(|(index, v)| value(v, to).map(|v| (index, v)))
-                        .collect::<Result<_, E>>()?,
-                    named: named
-                        .into_iter()
-                        .map(|(name, v)| Ok::<_, E>(((to.string)(name)?, value(v, to)?)))
-                        .collect::<Result<_, E>>()?,
-                }
-            }
-            Node::Boolean(b) => Node::Boolean(b),
-            Node::Number(n) => Node::Number(n),
-            Node::BigInt(n) => Node::BigInt((to.bigint)(n)?),
-            Node::String(s) => Node::String((to.string)(s)?),
-            Node::Date(time) => Node::Date(time),
-            Node::RegExp { source, flags } => Node::RegExp {
-                source: (to.string)(source)?,
-                flags: (to.string)(flags)?,
-            },
-            Node::ArrayBuffer { bytes } => Node::ArrayBuffer { bytes },
-            Node::View {
-                kind,
-                buffer,
-                byte_offset,
-                byte_length,
-            } => Node::View {
-                kind,
-                buffer,
-                byte_offset,
-                byte_length,
-            },
-            Node::Map { entries } => Node::Map {
-                entries: entries
-                    .into_iter()
-                    .map(|(k, v)| Ok::<_, E>((value(k, to)?, value(v, to)?)))
-                    .collect::<Result<_, E>>()?,
-            },
-            Node::Set { entries } => Node::Set {
-                entries: entries
-                    .into_iter()
-                    .map(|v| value(v, to))
-                    .collect::<Result<_, E>>()?,
-            },
-            Node::Error {
-                name,
-                message,
-                extra,
-            } => Node::Error {
-                name,
-                message: message.map(|s| (to.string)(s)).transpose()?,
-                extra: extra
-                    .into_iter()
-                    .map(|(n, attributes, v)| {
-                        Ok::<_, E>(((to.string)(n)?, attributes, value(v, to)?))
-                    })
-                    .collect::<Result<_, E>>()?,
-            },
-            Node::Platform { interface, fields } => Node::Platform {
-                interface: (to.string)(interface)?,
-                fields: fields
-                    .into_iter()
-                    .map(|(n, field)| {
-                        let n = (to.string)(n)?;
-                        let field = match field {
-                            Field::Value(v) => Field::Value(value(v, to)?),
-                            Field::Bytes(bytes) => Field::Bytes(bytes),
-                            Field::Secret(bytes) => Field::Secret(bytes),
-                        };
-                        Ok::<_, E>((n, field))
-                    })
-                    .collect::<Result<_, E>>()?,
-            },
-        });
-    }
-    Ok(SerializedValue {
-        root,
-        strings,
-        nodes: nodes_out,
-        props,
-        values,
+    Ok(match node {
+        Node::Object { run } => Node::Object { run },
+        Node::Array {
+            length,
+            run,
+            rest,
+            named,
+        } => Node::Array {
+            length,
+            run,
+            rest: rest
+                .into_iter()
+                .map(|(index, v)| value(v, to).map(|v| (index, v)))
+                .collect::<Result<_, E>>()?,
+            named: named
+                .into_iter()
+                .map(|(name, v)| Ok::<_, E>(((to.string)(name)?, value(v, to)?)))
+                .collect::<Result<_, E>>()?,
+        },
+        Node::Boolean(b) => Node::Boolean(b),
+        Node::Number(n) => Node::Number(n),
+        Node::BigInt(n) => Node::BigInt((to.bigint)(n)?),
+        Node::String(s) => Node::String((to.string)(s)?),
+        Node::Date(time) => Node::Date(time),
+        Node::RegExp { source, flags } => Node::RegExp {
+            source: (to.string)(source)?,
+            flags: (to.string)(flags)?,
+        },
+        Node::ArrayBuffer { bytes } => Node::ArrayBuffer { bytes },
+        Node::View {
+            kind,
+            buffer,
+            byte_offset,
+            byte_length,
+        } => Node::View {
+            kind,
+            buffer,
+            byte_offset,
+            byte_length,
+        },
+        Node::Map { entries } => Node::Map {
+            entries: entries
+                .into_iter()
+                .map(|(k, v)| Ok::<_, E>((value(k, to)?, value(v, to)?)))
+                .collect::<Result<_, E>>()?,
+        },
+        Node::Set { entries } => Node::Set {
+            entries: entries
+                .into_iter()
+                .map(|v| value(v, to))
+                .collect::<Result<_, E>>()?,
+        },
+        Node::Error {
+            name,
+            message,
+            extra,
+        } => Node::Error {
+            name,
+            message: message.map(|s| (to.string)(s)).transpose()?,
+            extra: extra
+                .into_iter()
+                .map(|(n, attributes, v)| Ok::<_, E>(((to.string)(n)?, attributes, value(v, to)?)))
+                .collect::<Result<_, E>>()?,
+        },
+        Node::Platform { interface, fields } => Node::Platform {
+            interface: (to.string)(interface)?,
+            fields: fields
+                .into_iter()
+                .map(|(n, field)| {
+                    let n = (to.string)(n)?;
+                    let field = match field {
+                        Field::Value(v) => Field::Value(value(v, to)?),
+                        Field::Bytes(bytes) => Field::Bytes(bytes),
+                        Field::Secret(bytes) => Field::Secret(bytes),
+                    };
+                    Ok::<_, E>((n, field))
+                })
+                .collect::<Result<_, E>>()?,
+        },
     })
 }
 

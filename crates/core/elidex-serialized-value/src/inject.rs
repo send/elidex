@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 
 use crate::build::end_of;
 use crate::check::{is, is_array_index};
-use crate::value::{ErrorName, Node, NodeId, Num, Run, SerializedValue, Str, StrId, Value};
+use crate::value::{ErrorName, Node, NodeId, Num, Run, SerializedValue, StrId, Value};
 
 /// Where [`SerializedValue::inject_number`] left the number.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -178,7 +178,7 @@ impl SerializedValue<StrId> {
     }
 
     fn find(&self, text: &[u16]) -> Option<StrId> {
-        let at = self.strings.iter().position(|s| **s == *text)?;
+        let at = self.strings.iter().position(|s| s == text)?;
         u32::try_from(at).ok().map(StrId)
     }
 
@@ -207,7 +207,7 @@ impl SerializedValue<StrId> {
     fn intern(&mut self, text: &[u16]) -> StrId {
         self.find(text).unwrap_or_else(|| {
             let id = StrId(to_u32(self.strings.len()));
-            self.strings.push(Str::from(text));
+            self.strings.push(text.iter().copied());
             id
         })
     }

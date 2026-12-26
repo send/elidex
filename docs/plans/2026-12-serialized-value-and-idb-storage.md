@@ -258,7 +258,7 @@ pub enum Node<S: StringForm> {
 pub enum Field<S: StringForm> { Value(Value<S>), Bytes(Arc<[u8]>), Secret(Box<[u8]>) }
 
 pub trait StringForm { type BigInt: PartialEq + Debug; type Table; }
-impl StringForm for StrId { type BigInt = Box<BigInt>; type Table = Vec<Str>; }   // the string-table form
+impl StringForm for StrId { type BigInt = Box<BigInt>; type Table = Strings; }   // the string-table form
 /// Two handles are equal if and only if their texts are. The default fills a reserved slot, which no reader sees.
 /// Two handles of a BigInt may stand for one number.
 pub trait StringHandle: Copy + Eq + Hash + Default { type BigInt: Copy + PartialEq + Debug; }  // the VM's: `StringId`, `BigIntId`
@@ -395,7 +395,7 @@ functions, in S1b by the bytes); the errors
 `Debug` only: not `Copy` or `Clone`, so that one closed run fills one node.
 The record is not `Clone`: it can hold key material.
 
-*Its small types.* `Str` is `Box<[u16]>` (UTF-16 code units); it is not `elidex_plugin::DomString`, which would be a
+*Its small types.* `Strings` is one `Vec<u16>` of UTF-16 code units and where each string ends; it is not `elidex_plugin::DomString`, which would be a
 dependency and has two storage forms where the bytes need one. `BigInt` is a sign and little-endian magnitude bytes,
 so the crate has no dependency; the string-table form boxes it, which keeps a `Value` at 16 bytes. Two closed enums have
 their one home here. `ErrorName` is the seven names of HTML §2.7.4 step 18.2. `ElementKind` is the 11 typed-array
