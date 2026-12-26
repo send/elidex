@@ -513,25 +513,25 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     }
 }
 
-/// HTML §4.10.12 replaces all children with the default value, then
-/// clears the default value override. This helper removes the value-mode
-/// marker first and restores the saved text only if the marker was present.
-/// In default mode it preserves the text but skips the required child
-/// replacement (`#11-output-reset-default-mode-skips-replace-all`).
+/// HTML §4.10.12: string replace all with the default value even in
+/// default mode, then clear the override. Only value mode uses the saved
+/// default; in default mode the live descendants supply it.
 fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
-    let was_in_value_mode = dom
-        .world_mut()
-        .remove_one::<OutputValueOverride>(entity)
-        .is_ok();
-    if !was_in_value_mode {
-        return;
-    }
-    let default_text = dom
+    let in_value_mode = dom
         .world()
-        .get::<&OutputDefaultValue>(entity)
-        .map(|d| d.0.clone())
-        .unwrap_or_default();
+        .get::<&OutputValueOverride>(entity)
+        .is_ok_and(|value| value.0.is_some());
+    let default_text = if in_value_mode {
+        dom.world()
+            .get::<&OutputDefaultValue>(entity)
+            .map(|d| d.0.clone())
+            .unwrap_or_default()
+    } else {
+        elidex_dom_api::collect_text_content(entity, dom)
+    };
     replace_children_with_text(dom, entity, default_text);
+    let _ = dom.world_mut().remove_one::<OutputValueOverride>(entity);
+    let _ = dom.world_mut().remove_one::<OutputDefaultValue>(entity);
 }
 
 /// Drop every child of `entity` and append a single fresh text node
@@ -546,8 +546,7 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
 /// session-less mutation precedent (`update_pattern` /
 /// `dom.set_attribute` direct calls).
 fn replace_children_with_text(dom: &mut EcsDom, entity: Entity, text: elidex_plugin::DomString) {
-    let children: Vec<Entity> = dom.children(entity);
-    for child in children {
+    for child in dom.child_list_uncapped(entity) {
         let _ = dom.remove_child(entity, child);
     }
     if !text.is_empty() {
