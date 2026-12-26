@@ -68,7 +68,7 @@ async fn receive(requester: &NetworkHandle, id: FetchId) -> Result<crate::Respon
 async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_client() {
     let client = scripted_client();
     let url = Url::parse("https://first.example.test:8443/item?q=1#fragment").unwrap();
-    let mut stream = client.transport.script_http1(&url).await;
+    let mut stream = client.transport.script_http1(&url, true).await;
     let broker = spawn_network_process(client);
     let requester = broker.create_renderer_handle();
     let other = broker.create_renderer_handle();
@@ -100,8 +100,8 @@ async fn redirect_emits_two_requests_and_one_final_reply() {
     let client = scripted_client();
     let first = Url::parse("https://a.example.test/start").unwrap();
     let last = Url::parse("https://b.example.test/end").unwrap();
-    let mut a = client.transport.script_http1(&first).await;
-    let mut b = client.transport.script_http1(&last).await;
+    let mut a = client.transport.script_http1(&first, true).await;
+    let mut b = client.transport.script_http1(&last, true).await;
     let broker = spawn_network_process(client);
     let requester = broker.create_renderer_handle();
     let id = requester.fetch_async(Request {
@@ -127,7 +127,7 @@ async fn redirect_emits_two_requests_and_one_final_reply() {
 async fn cancel_after_request_headers_precedes_any_http_response() {
     let client = scripted_client();
     let url = Url::parse("https://first.example.test/pending").unwrap();
-    let mut stream = client.transport.script_http1(&url).await;
+    let mut stream = client.transport.script_http1(&url, true).await;
     let broker = spawn_network_process(client);
     let requester = broker.create_renderer_handle();
     let id = requester.fetch_async(Request {
@@ -195,7 +195,10 @@ async fn redirect_chain(
             "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n".to_owned()
         };
         peers.push(tokio::spawn(serve_once(
-            client.transport.script_http1(url).await,
+            client
+                .transport
+                .script_http1(url, url.host_str() == Some("a.example.test"))
+                .await,
             format!("{response}Content-Length: 0\r\nConnection: close\r\n\r\n"),
         )));
     }
@@ -293,15 +296,15 @@ async fn redirected_options(cached: bool) {
     let options = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n\
                    Access-Control-Allow-Methods: PUT\r\nConnection: close\r\n\r\n";
     let a = tokio::spawn(serve_once(
-        client.transport.script_http1(&first).await,
+        client.transport.script_http1(&first, true).await,
         redirect,
     ));
     let actual = tokio::spawn(serve_once(
-        client.transport.script_http1(&last).await,
+        client.transport.script_http1(&last, false).await,
         "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
     ));
     let b = tokio::spawn(serve_once(
-        client.transport.script_http1(&last).await,
+        client.transport.script_http1(&last, false).await,
         options.into(),
     ));
     let broker = spawn_network_process(client);
@@ -355,15 +358,15 @@ async fn fetch_redirect_preflight_lists_and_reuse() {
     let ok = format!("HTTP/1.1 200 OK\r\n{fields}Content-Length: 0\r\n\r\n");
     for _ in 0..2 {
         let start = tokio::spawn(serve_once(
-            client.transport.script_http1(&first).await,
+            client.transport.script_http1(&first, true).await,
             redirect.clone(),
         ));
         let actual = tokio::spawn(serve_once(
-            client.transport.script_http1(&last).await,
+            client.transport.script_http1(&last, false).await,
             ok.clone(),
         ));
         let probe = tokio::spawn(serve_once(
-            client.transport.script_http1(&last).await,
+            client.transport.script_http1(&last, false).await,
             options.clone(),
         ));
         assert_eq!(
@@ -383,7 +386,10 @@ async fn fetch_redirect_preflight_lists_and_reuse() {
         assert!(actual.await.unwrap().unwrap().starts_with("PUT "));
     }
     let cached = tokio::time::timeout(TIMEOUT, async {
-        let cached = tokio::spawn(serve_once(client.transport.script_http1(&last).await, ok));
+        let cached = tokio::spawn(serve_once(
+            client.transport.script_http1(&last, false).await,
+            ok,
+        ));
         assert_eq!(client.send(next).await.unwrap().status, 200);
         cached.await.unwrap()
     })
@@ -398,7 +404,7 @@ async fn fetch_redirect_steps_terminal_response() {
         let client = scripted_client();
         let first = Url::parse("https://a.example.test/start").unwrap();
         let last = Url::parse("https://b.example.test/end").unwrap();
-        let start = tokio::spawn(serve_once(client.transport.script_http1(&first).await,
+        let start = tokio::spawn(serve_once(client.transport.script_http1(&first, true).await,
             format!("HTTP/1.1 302 Found\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")));
         let fields = if allowed {
             "Access-Control-Allow-Origin: *\r\n"
@@ -406,7 +412,7 @@ async fn fetch_redirect_steps_terminal_response() {
             ""
         };
         let end = tokio::spawn(serve_once(
-            client.transport.script_http1(&last).await,
+            client.transport.script_http1(&last, false).await,
             format!(
                 "HTTP/1.1 302 Found\r\n{fields}Content-Length: 2\r\nConnection: close\r\n\r\nok"
             ),
@@ -450,11 +456,11 @@ async fn fetch_redirect_steps_method_and_fields() {
         let client = scripted_client();
         let first = Url::parse("https://a.example.test/start").unwrap();
         let last = Url::parse("https://b.example.test/end").unwrap();
-        let peer = client.transport.script_http1(&first).await;
+        let peer = client.transport.script_http1(&first, true).await;
         let redirect =
             format!("HTTP/1.1 {status} Redirect\r\nLocation: {last}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         let start = tokio::spawn(serve_once(peer, redirect));
-        let mut end = client.transport.script_http1(&last).await;
+        let mut end = client.transport.script_http1(&last, false).await;
         let broker = spawn_network_process(client);
         let requester = broker.create_renderer_handle();
         let changed = method != expected;

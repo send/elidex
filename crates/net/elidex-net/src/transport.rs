@@ -143,43 +143,36 @@ impl HttpTransport {
         // socket as "broken" (closed) so the next checkout can't
         // accidentally read a stale response.
         let url = request.url.clone();
+        let credentials = crate::should_attach_cookies(request);
+        let mut h2_id = None;
+        let deadline = tokio::time::Instant::now() + self.config.request_timeout;
         let send_future = async {
-            let conn = self.pool.checkout(&request.url).await?;
-            let mut guard = self.send_guard(conn, &request.url);
-
-            // Build hyper request
-            let authority = build_authority(&request.url)?;
-            // RFC 9110 §7.1 excludes the fragment from the HTTP target.
-            // Drop it before http::Uri checks the input length.
-            let path_and_query = &request.url[url::Position::BeforePath..url::Position::AfterQuery];
-
-            let mut builder = HyperRequest::builder()
-                .method(request.method.as_str())
-                .uri(path_and_query);
-
-            // Set Host header (including port for non-default ports)
-            builder = builder.header("host", &authority);
-
-            // Set User-Agent if not already present
-            let has_ua = request
-                .headers
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"));
-            if !has_ua {
-                builder = builder.header("user-agent", &self.config.user_agent);
-            }
-
-            // Copy request headers
-            for (name, value) in &request.headers {
-                builder = builder.header(name.as_str(), value.as_str());
-            }
-
-            let body = Full::new(request.body.clone());
-            let hyper_req = builder.body(body).map_err(|e| {
-                NetError::with_source(NetErrorKind::Other, "failed to build request", e)
-            })?;
-
-            let (hyper_resp, version) = guard.send(hyper_req).await?;
+            let mut fresh = false;
+            let (hyper_resp, version, mut guard) = loop {
+                let hyper_req = self.build_request(request)?;
+                let (conn, reused) = self.pool.acquire(&url, credentials, fresh).await?;
+                if let PooledConnection::H2(h2) = &conn {
+                    h2_id = Some(Arc::clone(&h2.id));
+                }
+                let mut guard = SendGuard {
+                    conn: Some(conn),
+                    pool: self.pool.clone(),
+                    url: url.clone(),
+                    credentials,
+                };
+                match guard.send(hyper_req).await {
+                    Ok((response, version)) => break (response, version, guard),
+                    Err((error, retry)) => {
+                        if let Some(id) = h2_id.take() {
+                            self.pool.finish_h2(&url, credentials, &id, true);
+                        }
+                        if !reused || fresh || !retry {
+                            return Err(error);
+                        }
+                        fresh = true;
+                    }
+                }
+            };
 
             // Collect response
             let status = hyper_resp.status().as_u16();
@@ -196,7 +189,7 @@ impl HttpTransport {
 
             // Read body with size limit
             let body = self.read_body(hyper_resp.into_body()).await?;
-            guard.finish().await;
+            guard.finish(deadline).await;
 
             Ok(Response {
                 status,
@@ -217,54 +210,58 @@ impl HttpTransport {
                 is_redirect_tainted: false,
             })
         };
-        // Compose: cancel future races against the request future,
-        // both wrapped in the request_timeout.  The
-        // `cancellation_future` branch is only present when the
-        // caller passed a `CancelHandle` — the no-cancel path
-        // resolves identically to pre-PR behaviour (single
-        // timeout-wrapped future).
-        let cancelled_err = || {
-            NetError::new(
-                NetErrorKind::Cancelled,
-                format!("request to {} cancelled", crate::display_url(&url)),
-            )
-        };
-        let result = match cancel {
-            Some(c) => tokio::time::timeout(self.config.request_timeout, async {
+        let result=tokio::time::timeout_at(deadline,async {
+            if let Some(c)=cancel {
                 tokio::select! {
                     biased;
-                    () = c.cancelled() => Err(cancelled_err()),
-                    res = send_future => res,
+                    ()=c.cancelled()=>Err(NetError::new(NetErrorKind::Cancelled,format!("request to {} cancelled",crate::display_url(&url)))),
+                    res=send_future=>res,
                 }
-            })
-            .await
-            .map_err(|_| {
-                NetError::new(
-                    NetErrorKind::Timeout,
-                    format!("request to {} timed out", crate::display_url(&url)),
-                )
-            })?,
-            None => tokio::time::timeout(self.config.request_timeout, send_future)
-                .await
-                .map_err(|_| {
-                    NetError::new(
-                        NetErrorKind::Timeout,
-                        format!("request to {} timed out", crate::display_url(&url)),
-                    )
-                })?,
-        };
-
-        result
+            } else {send_future.await}
+        }).await;
+        if let Some(id) = h2_id {
+            self.pool.finish_h2(&url, credentials, &id, result.is_err());
+        }
+        result.map_err(|_| {
+            NetError::new(
+                NetErrorKind::Timeout,
+                format!("request to {} timed out", crate::display_url(&url)),
+            )
+        })?
     }
 
-    /// Prepare a connection for sending, returning a `SendGuard` that handles
-    /// H1 connection return to the pool on drop.
-    fn send_guard(&self, conn: PooledConnection, url: &url::Url) -> SendGuard {
-        SendGuard {
-            conn: Some(conn),
-            pool: self.pool.clone(),
-            url: url.clone(),
+    fn build_request(&self, request: &Request) -> Result<HyperRequest<Full<Bytes>>, NetError> {
+        // Build hyper request
+        let authority = build_authority(&request.url)?;
+        // RFC 9110 §7.1 excludes the fragment from the HTTP target.
+        // Drop it before http::Uri checks the input length.
+        let path_and_query = &request.url[url::Position::BeforePath..url::Position::AfterQuery];
+
+        let mut builder = HyperRequest::builder()
+            .method(request.method.as_str())
+            .uri(path_and_query);
+
+        // Set Host header (including port for non-default ports)
+        builder = builder.header("host", &authority);
+
+        // Set User-Agent if not already present
+        let has_ua = request
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"));
+        if !has_ua {
+            builder = builder.header("user-agent", &self.config.user_agent);
         }
+
+        // Copy request headers
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+
+        let body = Full::new(request.body.clone());
+        builder
+            .body(body)
+            .map_err(|e| NetError::with_source(NetErrorKind::Other, "failed to build request", e))
     }
 
     /// Read and collect response body with size limit.
@@ -345,6 +342,7 @@ fn build_authority(url: &url::Url) -> Result<String, NetError> {
 /// If the sender is consumed without sending (e.g. on error), the `active_h1`
 /// counter is decremented on drop.
 struct SendGuard {
+    credentials: bool,
     conn: Option<PooledConnection>,
     pool: Arc<ConnectionPool>,
     url: url::Url,
@@ -372,37 +370,55 @@ impl SendGuard {
     async fn send(
         &mut self,
         req: HyperRequest<Full<Bytes>>,
-    ) -> Result<(hyper::Response<hyper::body::Incoming>, HttpVersion), NetError> {
-        match self.conn.as_mut() {
-            Some(PooledConnection::H1(sender)) => sender
-                .send_request(req)
-                .await
-                .map(|resp| (resp, HttpVersion::H1))
-                .map_err(|e| {
-                    NetError::with_source(NetErrorKind::Other, "HTTP/1.1 request failed", e)
-                }),
-            Some(PooledConnection::H2(sender)) => sender
-                .send_request(req)
-                .await
-                .map(|resp| (resp, HttpVersion::H2))
-                .map_err(|e| {
-                    NetError::with_source(NetErrorKind::Other, "HTTP/2 request failed", e)
-                }),
+    ) -> Result<(hyper::Response<hyper::body::Incoming>, HttpVersion), (NetError, bool)> {
+        use std::sync::atomic::Ordering;
+        let idempotent = req.method().is_idempotent();
+        let (result, version, empty) = match self.conn.as_mut() {
+            Some(PooledConnection::H1(h1)) => {
+                h1.read.store(false, Ordering::Release);
+                let result = h1.sender.try_send_request(req).await;
+                (result, HttpVersion::H1, !h1.read.load(Ordering::Acquire))
+            }
+            Some(PooledConnection::H2(h2)) => (
+                h2.sender.try_send_request(req).await,
+                HttpVersion::H2,
+                false,
+            ),
             None => unreachable!("send requires a fresh guard"),
-        }
+        };
+        result.map(|resp| (resp, version)).map_err(|mut failure| {
+            // RFC 9110 §9.2.2. A returned request was never dispatched.
+            // Otherwise only retry a known idempotent method on an empty response.
+            let unsent = failure.take_message().is_some();
+            let error = failure.into_error();
+            let retry = unsent
+                || (idempotent
+                    && empty
+                    && (error.is_incomplete_message() || error.is_closed() || error.is_shutdown()));
+            (
+                NetError::with_source(NetErrorKind::Other, "HTTP request failed", error),
+                retry,
+            )
+        })
     }
 
     /// The driver can finish processing the body on another thread.
     /// Keep the guard armed until it signals readiness or disconnection.
-    async fn finish(&mut self) {
+    async fn finish(&mut self, deadline: tokio::time::Instant) {
         let Some(PooledConnection::H1(sender)) = self.conn.as_mut() else {
             return;
         };
-        if sender.ready().await.is_err() {
+        // A complete early response can leave a large upload blocked.
+        // Never spend the remaining request deadline on optional reuse.
+        let wait = deadline.saturating_duration_since(tokio::time::Instant::now()) / 2;
+        if !matches!(
+            tokio::time::timeout(wait.min(Duration::from_millis(10)), sender.sender.ready()).await,
+            Ok(Ok(()))
+        ) {
             return;
         }
         if let Some(PooledConnection::H1(sender)) = self.conn.take() {
-            self.pool.checkin(&self.url, sender);
+            self.pool.checkin(&self.url, sender, self.credentials);
         }
     }
 }
@@ -423,7 +439,11 @@ impl Drop for SendGuard {
 impl HttpTransport {
     /// Supply one HTTP/1 connection below request serialization. With no
     /// connection permits, an unscripted origin cannot fall back to TCP.
-    pub(crate) async fn script_http1(&self, url: &url::Url) -> tokio::io::DuplexStream {
+    pub(crate) async fn script_http1(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+    ) -> tokio::io::DuplexStream {
         assert_eq!(self.config.max_total_connections, 0);
         let (client, server) = tokio::io::duplex(4096);
         let (mut sender, driver) =
@@ -432,7 +452,14 @@ impl HttpTransport {
                 .unwrap();
         tokio::spawn(driver);
         sender.ready().await.unwrap();
-        self.pool.checkin(url, sender);
+        self.pool.checkin(
+            url,
+            crate::pool::H1 {
+                sender,
+                read: Arc::default(),
+            },
+            credentials,
+        );
         server
     }
 }

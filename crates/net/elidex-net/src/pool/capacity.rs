@@ -53,13 +53,13 @@ async fn burst(h2: bool, total: usize) {
             let response = match conn {
                 PooledConnection::H1(mut sender) => {
                     assert!(!h2);
-                    let response = sender.send_request(req).await.unwrap();
+                    let response = sender.sender.send_request(req).await.unwrap();
                     pool.release_h1(&url);
                     response
                 }
                 PooledConnection::H2(mut sender) => {
                     assert!(h2);
-                    sender.send_request(req).await.unwrap()
+                    sender.sender.send_request(req).await.unwrap()
                 }
             };
             assert_eq!(response.status(), 200);
@@ -120,6 +120,10 @@ async fn return_during_global_wait_reuses_the_sender_in_order() {
     let (mut sender, driver) = http1::handshake(TokioIo::new(stream)).await.unwrap();
     tokio::spawn(driver);
     sender.ready().await.unwrap();
+    let sender = H1 {
+        sender,
+        read: Arc::default(),
+    };
     let mut first = Box::pin(pool.checkout(&url));
     let mut second = Box::pin(pool.checkout(&url));
     let signal = Arc::new(Signal::default());
@@ -129,7 +133,7 @@ async fn return_during_global_wait_reuses_the_sender_in_order() {
     );
     assert!(!signal.0.load(Ordering::Relaxed));
     assert!(second.as_mut().now_or_never().is_none());
-    pool.checkin(&url, sender);
+    pool.checkin(&url, sender, true);
     assert!(signal.0.load(Ordering::Relaxed));
     assert!(second.as_mut().now_or_never().is_none());
     let PooledConnection::H1(sender) = tokio::time::timeout(Duration::from_secs(2), first)
@@ -139,7 +143,7 @@ async fn return_during_global_wait_reuses_the_sender_in_order() {
     else {
         panic!("expected HTTP/1")
     };
-    pool.checkin(&url, sender);
+    pool.checkin(&url, sender, true);
     let _reused = tokio::time::timeout(Duration::from_secs(2), second)
         .await
         .unwrap()

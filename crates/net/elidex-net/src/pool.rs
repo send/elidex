@@ -4,6 +4,7 @@
 //! - HTTP/2: single multiplexed connection per origin via `SendRequest` clone
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -53,14 +54,26 @@ impl OriginKey {
     }
 }
 
+pub(crate) struct H1 {
+    pub sender: http1::SendRequest<Full<Bytes>>,
+    pub read: Arc<AtomicBool>,
+}
+
+#[derive(Clone)]
+pub(crate) struct H2 {
+    pub sender: http2::SendRequest<Full<Bytes>>,
+    pub id: Arc<()>,
+    last_used: Instant,
+}
+
 /// A connection that can send HTTP requests.
 ///
 /// H1 and H2 senders are opaque to external code; `Debug` shows the variant only.
 pub enum PooledConnection {
     /// HTTP/1.1 connection.
-    H1(http1::SendRequest<Full<Bytes>>),
+    H1(H1),
     /// HTTP/2 connection (clone of a shared sender).
-    H2(http2::SendRequest<Full<Bytes>>),
+    H2(H2),
 }
 
 impl std::fmt::Debug for PooledConnection {
@@ -74,7 +87,8 @@ impl std::fmt::Debug for PooledConnection {
 
 /// An idle HTTP/1.1 connection with timestamp.
 struct IdleH1 {
-    sender: http1::SendRequest<Full<Bytes>>,
+    sender: H1,
+    credentials: bool,
     idle_since: Instant,
 }
 
@@ -106,7 +120,7 @@ impl Drop for CheckoutCleanup<'_> {
             Arc::strong_count(&origin.queue) == 1
                 && origin.active_h1 == 0
                 && origin.idle_h1.is_empty()
-                && origin.h2_sender.is_none()
+                && origin.h2_sender.iter().all(Option::is_none)
         }) {
             pools.remove(self.key);
         }
@@ -118,7 +132,7 @@ struct OriginPool {
     queue: Arc<CheckoutQueue>,
     idle_h1: Vec<IdleH1>,
     active_h1: usize,
-    h2_sender: Option<http2::SendRequest<Full<Bytes>>>,
+    h2_sender: [Option<H2>; 2],
 }
 
 impl OriginPool {
@@ -127,7 +141,7 @@ impl OriginPool {
             queue: Arc::default(),
             idle_h1: Vec::new(),
             active_h1: 0,
-            h2_sender: None,
+            h2_sender: [None, None],
         }
     }
 
@@ -136,10 +150,13 @@ impl OriginPool {
         let now = Instant::now();
         self.idle_h1
             .retain(|c| now.duration_since(c.idle_since) < IDLE_TIMEOUT);
-        // Clean up dead H2 sender
-        if let Some(ref sender) = self.h2_sender {
-            if !sender.is_ready() {
-                self.h2_sender = None;
+        for slot in &mut self.h2_sender {
+            if slot.as_ref().is_some_and(|h2| {
+                !h2.sender.is_ready()
+                    || (Arc::strong_count(&h2.id) == 1
+                        && now.duration_since(h2.last_used) >= IDLE_TIMEOUT)
+            }) {
+                *slot = None;
             }
         }
     }
@@ -149,13 +166,18 @@ impl OriginPool {
         self.queue.changed.notify_waiters();
     }
 
-    fn take_reusable(&mut self) -> Option<PooledConnection> {
+    fn take_reusable(&mut self, credentials: bool) -> Option<PooledConnection> {
         self.evict_stale();
-        if let Some(sender) = &self.h2_sender {
+        if let Some(sender) = &self.h2_sender[usize::from(credentials)] {
             return Some(PooledConnection::H2(sender.clone()));
         }
-        while let Some(idle) = self.idle_h1.pop() {
-            if idle.sender.is_ready() {
+        while let Some(index) = self
+            .idle_h1
+            .iter()
+            .rposition(|c| c.credentials == credentials)
+        {
+            let idle = self.idle_h1.swap_remove(index);
+            if idle.sender.sender.is_ready() {
                 self.active_h1 += 1;
                 return Some(PooledConnection::H1(idle.sender));
             }
@@ -166,7 +188,7 @@ impl OriginPool {
 
 /// Connection pool managing HTTP/1.1 and HTTP/2 connections per origin.
 pub struct ConnectionPool {
-    connector: Arc<Connector>,
+    connectors: [Arc<Connector>; 2],
     runtime: tokio::sync::OnceCell<tokio::runtime::Runtime>,
     max_per_origin: usize,
     pools: Mutex<HashMap<OriginKey, OriginPool>>,
@@ -198,7 +220,7 @@ impl ConnectionPool {
             global_semaphore.close();
         }
         Self {
-            connector: Arc::new(connector),
+            connectors: [Arc::new(connector.separate_sessions()), Arc::new(connector)],
             runtime: tokio::sync::OnceCell::new(),
             #[cfg(test)]
             loopback_h2: false,
@@ -208,11 +230,19 @@ impl ConnectionPool {
         }
     }
 
-    /// Checkout a connection for the given URL.
-    ///
-    /// Returns a reused idle connection if available, or creates a new one.
-    /// Respects both per-origin and global connection limits.
+    #[cfg(test)]
     pub async fn checkout(&self, url: &url::Url) -> Result<PooledConnection, NetError> {
+        self.acquire(url, true, false).await.map(|(conn, _)| conn)
+    }
+
+    /// Fetch §2.6. Match credentials within the origin's shared capacity.
+    /// The returned flag records whether the sender came from the pool.
+    pub async fn acquire(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+        fresh: bool,
+    ) -> Result<(PooledConnection, bool), NetError> {
         let key = OriginKey::from_url(url)?;
 
         // Drop our queue reference before cleanup checks for the last user.
@@ -248,8 +278,10 @@ impl ConnectionPool {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let pool = pools.get_mut(&key).expect("origin holds checkout queue");
-                if let Some(conn) = pool.take_reusable() {
-                    return Ok(conn);
+                if !fresh {
+                    if let Some(conn) = pool.take_reusable(credentials) {
+                        return Ok((conn, true));
+                    }
                 }
                 if self.global_semaphore.is_closed() {
                     return Err(NetError::new(
@@ -274,11 +306,13 @@ impl ConnectionPool {
         // Reserve in order, then let handshakes proceed concurrently.
         // Only creation consumes a global permit.
         drop(turn);
-        self.create_connection(&key, slot).await
+        self.create_connection(&key, slot, credentials)
+            .await
+            .map(|conn| (conn, false))
     }
 
     /// Return an HTTP/1.1 connection to the pool for reuse.
-    pub fn checkin(&self, url: &url::Url, sender: http1::SendRequest<Full<Bytes>>) {
+    pub fn checkin(&self, url: &url::Url, sender: H1, credentials: bool) {
         let Ok(key) = OriginKey::from_url(url) else {
             return;
         };
@@ -290,8 +324,9 @@ impl ConnectionPool {
         pool.release_slot();
 
         // Only store if the connection is still usable
-        if sender.is_ready() {
+        if sender.sender.is_ready() {
             pool.idle_h1.push(IdleH1 {
+                credentials,
                 sender,
                 idle_since: Instant::now(),
             });
@@ -315,11 +350,34 @@ impl ConnectionPool {
         }
     }
 
+    /// A late timeout must not retire a newer connection for this origin.
+    pub fn finish_h2(&self, url: &url::Url, credentials: bool, id: &Arc<()>, retire: bool) {
+        let Ok(key) = OriginKey::from_url(url) else {
+            return;
+        };
+        let mut pools = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(pool) = pools.get_mut(&key) else {
+            return;
+        };
+        let slot = &mut pool.h2_sender[usize::from(credentials)];
+        if let Some(h2) = slot.as_mut().filter(|h| Arc::ptr_eq(&h.id, id)) {
+            if retire {
+                *slot = None;
+            } else {
+                h2.last_used = Instant::now();
+            }
+        }
+    }
+
     /// The caller has already reserved one speculative HTTP/1.1 slot.
     async fn create_connection(
         &self,
         key: &OriginKey,
         mut slot: SpeculativeSlotGuard<'_>,
+        credentials: bool,
     ) -> Result<PooledConnection, NetError> {
         // The socket belongs to the reactor used at connect time. Run
         // establishment and the driver together, across caller runtimes.
@@ -336,7 +394,7 @@ impl ConnectionPool {
                     })
             })
             .await?;
-        let connector = Arc::clone(&self.connector);
+        let connector = Arc::clone(&self.connectors[usize::from(credentials)]);
         let origin = key.clone();
         #[cfg(test)]
         let loopback_h2 = self.loopback_h2;
@@ -347,7 +405,7 @@ impl ConnectionPool {
             let is_h2 = stream.is_h2();
             #[cfg(test)]
             let is_h2 = is_h2 || loopback_h2;
-            Self::handshake(TokioIo::new(StreamWrapper(stream)), is_h2).await
+            Self::handshake(stream, is_h2).await
         });
         let _abort = AbortConnect(task.abort_handle());
         let connection = task.await.map_err(|e| {
@@ -359,7 +417,7 @@ impl ConnectionPool {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let pool = pools.get_mut(key).expect("reserved origin");
-            pool.h2_sender = Some(sender.clone());
+            pool.h2_sender[usize::from(credentials)] = Some(sender.clone());
             pool.release_slot();
         }
         // H1 passes its reservation to the caller. H2 released it above.
@@ -368,14 +426,21 @@ impl ConnectionPool {
     }
 
     async fn handshake(
-        io: TokioIo<StreamWrapper>,
+        stream: crate::connector::ConnectedStream,
         is_h2: bool,
     ) -> Result<PooledConnection, NetError> {
         if is_h2 {
             // HTTP/2: create multiplexed connection
-            let (sender, conn) = http2::handshake(TokioExecutor, io).await.map_err(|e| {
-                NetError::with_source(NetErrorKind::Other, "HTTP/2 handshake failed", e)
-            })?;
+            let (sender, conn) = http2::Builder::new(TokioExecutor)
+                .timer(hyper_util::rt::TokioTimer::new())
+                .keep_alive_interval(Duration::from_secs(30))
+                .keep_alive_timeout(Duration::from_secs(10))
+                .keep_alive_while_idle(true)
+                .handshake(TokioIo::new(StreamWrapper(stream, None)))
+                .await
+                .map_err(|e| {
+                    NetError::with_source(NetErrorKind::Other, "HTTP/2 handshake failed", e)
+                })?;
 
             // Drive connection in background
             tokio::spawn(async move {
@@ -384,9 +449,15 @@ impl ConnectionPool {
                 }
             });
 
-            Ok(PooledConnection::H2(sender))
+            Ok(PooledConnection::H2(H2 {
+                sender,
+                id: Arc::new(()),
+                last_used: Instant::now(),
+            }))
         } else {
             // HTTP/1.1: slot already reserved speculatively
+            let read = Arc::new(AtomicBool::new(false));
+            let io = TokioIo::new(StreamWrapper(stream, Some(Arc::clone(&read))));
             let (sender, conn) = http1::handshake(io).await.map_err(|e| {
                 NetError::with_source(NetErrorKind::Other, "HTTP/1.1 handshake failed", e)
             })?;
@@ -398,7 +469,7 @@ impl ConnectionPool {
                 }
             });
 
-            Ok(PooledConnection::H1(sender))
+            Ok(PooledConnection::H1(H1 { sender, read }))
         }
     }
 }
@@ -544,7 +615,7 @@ mod tests {
         // checked out and returned.
         pool.evict_stale();
         assert!(pool.idle_h1.is_empty());
-        assert!(pool.h2_sender.is_none());
+        assert!(pool.h2_sender.iter().all(Option::is_none));
     }
 
     /// Helper: build a `ConnectionPool` instance suitable for

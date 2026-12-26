@@ -85,6 +85,16 @@ impl Connector {
         }
     }
 
+    /// Keep TLS session tickets separate across credential modes (Fetch §2.6).
+    pub(crate) fn separate_sessions(&self) -> Self {
+        let mut config = (*self.tls_config).clone();
+        config.resumption = rustls::client::Resumption::default();
+        Self {
+            tls_config: Arc::new(config),
+            config: self.config.clone(),
+        }
+    }
+
     /// Connect to the given host and port.
     ///
     /// Resolves DNS, validates all resolved IPs against SSRF rules,
@@ -282,7 +292,10 @@ impl TcpDial {
 /// Wrapper to provide `AsyncRead + AsyncWrite` over `ConnectedStream`.
 ///
 /// hyper requires a single type implementing both traits.
-pub struct StreamWrapper(pub ConnectedStream);
+pub struct StreamWrapper(
+    pub ConnectedStream,
+    pub Option<Arc<std::sync::atomic::AtomicBool>>,
+);
 
 impl AsyncRead for StreamWrapper {
     fn poll_read(
@@ -290,10 +303,19 @@ impl AsyncRead for StreamWrapper {
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        match &mut self.get_mut().0 {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let result = match &mut this.0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_read(cx, buf),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_read(cx, buf),
+        };
+        // Even a partial HTTP/1 status line rules out a transparent retry.
+        if buf.filled().len() > before {
+            if let Some(read) = &this.1 {
+                read.store(true, std::sync::atomic::Ordering::Release);
+            }
         }
+        result
     }
 }
 
