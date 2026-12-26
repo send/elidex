@@ -672,3 +672,30 @@ fn inheritance_parent_tracks_direct_assignment_after_clear() {
     assert_eq!(dom.historical_assigned_slot(child), Some(slot));
     assert_eq!(super::inheritance_parent(&dom, child), Some(host));
 }
+
+#[test]
+fn rule_width_endpoints_use_the_target_scale_once() {
+    use elidex_plugin::{CssValue, LengthUnit, ResolveContext};
+    let ctx = ResolveContext {
+        resolution_dppx: 1.5,
+        ..ResolveContext::default()
+    };
+    let initial = ctx.initial_style();
+    let parent = ComputedStyle {
+        column_rule_width: 5. / 1.5,
+        ..ComputedStyle::default()
+    };
+    let registry = elidex_style::default_css_property_registry();
+    for (keyword, expected) in [(CssValue::Initial, 4. / 1.5), (CssValue::Inherit, 5. / 1.5)] {
+        let value = super::defaulted_endpoint(
+            "column-rule-width",
+            &keyword,
+            &parent,
+            &initial,
+            &initial,
+            &ctx,
+            registry,
+        );
+        assert_eq!(value, CssValue::Length(expected, LengthUnit::Px));
+    }
+}

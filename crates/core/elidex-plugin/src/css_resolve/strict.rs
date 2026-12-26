@@ -449,6 +449,7 @@ mod tests {
             em_base: 20.,
             root_font_size: 16.,
             viewport: crate::Size::new(200., 100.),
+            resolution_dppx: 1.,
         };
         for (input, suffix, px) in [
             ("1IN", "in", 96.),

@@ -98,6 +98,7 @@ fn prepare_geometry(
 ) -> (PreparedPage, f32) {
     let ctx = ResolveContext {
         viewport,
+        resolution_dppx: media.resolution_dppx,
         em_base: root.font_size,
         root_font_size: root.font_size,
     };
@@ -279,12 +280,19 @@ pub fn margin_box_area(
     }
 }
 
-fn prepare_boxes(page: &mut PreparedPage, em_base: f32, root_font_size: f32, viewport: Size) {
+fn prepare_boxes(
+    page: &mut PreparedPage,
+    em_base: f32,
+    root_font_size: f32,
+    viewport: Size,
+    resolution_dppx: f64,
+) {
     let parent = ComputedStyle {
         font_size: em_base,
         ..ComputedStyle::default()
     };
     let page_ctx = ResolveContext {
+        resolution_dppx,
         em_base,
         root_font_size,
         viewport,
@@ -334,10 +342,25 @@ pub fn prepare_print_style(
     hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
     device: PageGeometry,
 ) -> PreparedPages {
+    prepare_print_style_at_scale(dom, authors, extra, hints, device, 1.)
+}
+
+/// Prepare print styles at the output density for both the preliminary and final walks.
+#[must_use]
+pub fn prepare_print_style_at_scale(
+    dom: &mut elidex_ecs::EcsDom,
+    authors: &[&Stylesheet],
+    extra: &[&Stylesheet],
+    hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
+    device: PageGeometry,
+    resolution_dppx: f64,
+) -> PreparedPages {
     let sheets = crate::style_sheets(dom, authors, extra);
-    let media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
+    let mut media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
+    media.resolution_dppx = resolution_dppx;
     let ctx = ResolveContext {
         viewport: device.area().size,
+        resolution_dppx,
         ..ResolveContext::default()
     };
     let root = crate::walk::preliminary_root(dom, &sheets, &ctx, &media, hints);
@@ -354,7 +377,7 @@ pub fn prepare_print_style(
                 .map(|style| style.font_size)
         })
         .unwrap_or(ctx.root_font_size);
-    prepare_boxes(&mut first, font, final_font, viewport);
+    prepare_boxes(&mut first, font, final_font, viewport, resolution_dppx);
     PreparedPages::from_first(first, |number, blank| {
         let geometry_viewport = if number == 1 { ctx.viewport } else { viewport };
         let (mut page, font) = prepare_geometry(
@@ -366,7 +389,7 @@ pub fn prepare_print_style(
             blank,
             geometry_viewport,
         );
-        prepare_boxes(&mut page, font, final_font, viewport);
+        prepare_boxes(&mut page, font, final_font, viewport, resolution_dppx);
         page
     })
 }

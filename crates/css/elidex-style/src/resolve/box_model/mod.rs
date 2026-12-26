@@ -1,5 +1,6 @@
 //! Box model resolution: dimensions, margin, padding, border, extras, gap.
 
+use elidex_plugin::css_resolve::line_width;
 use elidex_plugin::{
     BorderCollapse, BorderStyle, BoxDecorationBreak, BoxSizing, BreakInsideValue, BreakValue,
     CaptionSide, ColumnFill, ColumnSpan, ComputedStyle, CssColor, CssValue, Dimension, EmptyCells,
@@ -738,7 +739,7 @@ fn resolve_multicol_properties(
         ColumnSpan::from_keyword
     );
 
-    // column-rule-style (must be resolved before width)
+    // column-rule-style
     resolve_keyword_enum_prop!(
         "column-rule-style",
         winners,
@@ -747,18 +748,15 @@ fn resolve_multicol_properties(
         BorderStyle::from_keyword
     );
 
-    // column-rule-width: 0 when style is none/hidden
-    if let Some(ref v) = get_resolved_winner("column-rule-width", winners, parent_style) {
-        let px = if matches!(
-            style.column_rule_style,
-            BorderStyle::None | BorderStyle::Hidden
-        ) {
-            0.0
-        } else {
-            resolve_to_px(v, ctx).max(0.0)
-        };
-        style.column_rule_width = px;
-    }
+    // CSS Multicol 1 §§4.3–4.4: none and hidden affect only the used width.
+    // An inherited width was already snapped before storage as f32.
+    style.column_rule_width = match winners.get("column-rule-width").copied() {
+        Some(CssValue::Inherit) => parent_style.column_rule_width,
+        None | Some(CssValue::Initial | CssValue::Unset) => {
+            line_width::compute(&line_width::MEDIUM, ctx)
+        }
+        Some(value) => line_width::compute(value, ctx),
+    };
 
     // column-rule-color (initial = currentcolor)
     let current_color = style.color;

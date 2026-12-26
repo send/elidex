@@ -24,7 +24,7 @@ pub(super) struct Screen {
     pub document: Entity,
     pub registry: Arc<CssPropertyRegistry>,
     pub viewport: Size,
-    media: MediaEnvironment,
+    pub(super) media: MediaEnvironment,
     mode: EngineMode,
     fonts: Arc<FontDatabase>,
 }

@@ -834,9 +834,32 @@ fn inline_boundary_setter_closes_tokens_before_priority() {
 
 #[test]
 fn multicol_3c3_set_property_survives_attribute_reload() {
-    for (property, value) in [
-        ("columns", "calc(12pt + 1px) 2"),
-        ("column-width", "calc(12pt + 1px)"),
+    let calc = "calc(12pt + 1px)";
+    for (property, value, fields) in [
+        (
+            "columns",
+            "calc(12pt + 1px) 2",
+            &[("column-width", calc), ("column-count", "2")][..],
+        ),
+        (
+            "column-width",
+            calc,
+            &[("column-width", calc), ("column-count", "")],
+        ),
+        (
+            "column-rule",
+            "solid calc(12pt + 1px)",
+            &[
+                ("column-rule-width", calc),
+                ("column-rule-style", "solid"),
+                ("column-rule-color", "currentcolor"),
+            ],
+        ),
+        (
+            "column-rule-width",
+            calc,
+            &[("column-rule-width", calc), ("column-rule-style", "")],
+        ),
     ] {
         let (mut dom, elem, mut session) = setup();
         let args = [
@@ -857,26 +880,17 @@ fn multicol_3c3_set_property_survives_attribute_reload() {
             .into_owned();
         let other = dom.create_element_ownerless_fixture("div", Attributes::default());
         dom.set_attribute(other, "style", &text);
-        for name in ["column-width", "column-count"] {
+        for &(name, expected) in fields {
             let key = [JsValue::String(name.into())];
             let read = StyleGetPropertyValue
                 .invoke(other, &key, &mut session, &mut dom)
                 .unwrap();
-            if name == "column-count" && property == "column-width" {
-                assert_eq!(read, JsValue::String("".into()));
-                continue;
-            }
-            let expected = if name == "column-width" {
-                "calc(12pt + 1px)"
-            } else {
-                "2"
-            };
             assert_eq!(read, JsValue::String(expected.into()), "{text}");
             assert_eq!(
                 StyleGetPropertyPriority
                     .invoke(other, &key, &mut session, &mut dom)
                     .unwrap(),
-                JsValue::String("important".into())
+                JsValue::String(if expected.is_empty() { "" } else { "important" }.into())
             );
         }
     }

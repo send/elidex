@@ -3,7 +3,7 @@
 //! border-spacing, background).
 
 use cssparser::{Parser, Token};
-use elidex_plugin::{CssValue, LengthUnit};
+use elidex_plugin::{css_resolve::line_width, CssValue, LengthUnit};
 
 use elidex_plugin::css_resolve::strict::{
     parse_length_or_percentage, parse_non_negative_length_or_percentage, parse_scalar_box_length,
@@ -622,7 +622,7 @@ pub(super) fn parse_column_rule_shorthand(input: &mut Parser) -> Vec<Declaration
 
             for _ in 0..3 {
                 if width.is_none() {
-                    if let Ok(v) = i.try_parse(parse_border_width_value) {
+                    if let Ok(v) = i.try_parse(line_width::parse) {
                         width = Some(v);
                         continue;
                     }
@@ -647,7 +647,7 @@ pub(super) fn parse_column_rule_shorthand(input: &mut Parser) -> Vec<Declaration
             }
 
             // CSS shorthand: omitted components reset to initial values.
-            let w = width.unwrap_or(CssValue::Length(3.0, LengthUnit::Px)); // medium
+            let w = width.unwrap_or(line_width::MEDIUM);
             let s = style.unwrap_or(CssValue::Keyword("none".into()));
             let c = color.unwrap_or(CssValue::Keyword("currentcolor".into()));
             Ok(vec![
@@ -701,29 +701,6 @@ pub(super) fn parse_columns_shorthand(input: &mut Parser) -> Vec<Declaration> {
             },
         )
         .unwrap_or_default()
-}
-
-/// Parse a border-width value: `thin` | `medium` | `thick` | non-negative length.
-fn parse_border_width_value(input: &mut Parser) -> Result<CssValue, ()> {
-    if let Ok(ident) = input.try_parse(|i| i.expect_ident().map(|s| s.to_ascii_lowercase())) {
-        return match ident.as_str() {
-            "thin" => Ok(CssValue::Length(1.0, LengthUnit::Px)),
-            "medium" => Ok(CssValue::Length(3.0, LengthUnit::Px)),
-            "thick" => Ok(CssValue::Length(5.0, LengthUnit::Px)),
-            _ => Err(()),
-        };
-    }
-    let token = input.next().map_err(|_| ())?;
-    match *token {
-        Token::Dimension {
-            value, ref unit, ..
-        } if value >= 0.0 => {
-            let u = elidex_plugin::css_resolve::strict::parse_length_unit(unit)?;
-            Ok(CssValue::Length(value, u))
-        }
-        Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(()),
-    }
 }
 
 /// Parse an explicit count after disambiguating auto.
