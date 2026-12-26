@@ -74,6 +74,7 @@ impl std::fmt::Debug for PooledConnection {
 
 /// An idle HTTP/1.1 connection with timestamp.
 struct IdleH1 {
+    credentials: bool,
     sender: http1::SendRequest<Full<Bytes>>,
     idle_since: Instant,
 }
@@ -82,7 +83,7 @@ struct IdleH1 {
 struct OriginPool {
     idle_h1: Vec<IdleH1>,
     active_h1: usize,
-    h2_sender: Option<http2::SendRequest<Full<Bytes>>>,
+    h2_sender: [Option<http2::SendRequest<Full<Bytes>>>; 2],
 }
 
 impl OriginPool {
@@ -90,7 +91,7 @@ impl OriginPool {
         Self {
             idle_h1: Vec::new(),
             active_h1: 0,
-            h2_sender: None,
+            h2_sender: [None, None],
         }
     }
 
@@ -99,10 +100,9 @@ impl OriginPool {
         let now = Instant::now();
         self.idle_h1
             .retain(|c| now.duration_since(c.idle_since) < IDLE_TIMEOUT);
-        // Clean up dead H2 sender
-        if let Some(ref sender) = self.h2_sender {
-            if !sender.is_ready() {
-                self.h2_sender = None;
+        for slot in &mut self.h2_sender {
+            if slot.as_ref().is_some_and(|sender| !sender.is_ready()) {
+                *slot = None;
             }
         }
     }
@@ -110,7 +110,7 @@ impl OriginPool {
 
 /// Connection pool managing HTTP/1.1 and HTTP/2 connections per origin.
 pub struct ConnectionPool {
-    connector: Connector,
+    connectors: [Connector; 2],
     max_per_origin: usize,
     pools: Mutex<HashMap<OriginKey, OriginPool>>,
     global_semaphore: tokio::sync::Semaphore,
@@ -134,7 +134,7 @@ impl ConnectionPool {
         max_total: usize,
     ) -> Self {
         Self {
-            connector,
+            connectors: [connector.separate_sessions(), connector],
             max_per_origin,
             pools: Mutex::new(HashMap::new()),
             global_semaphore: tokio::sync::Semaphore::new(max_total),
@@ -145,11 +145,15 @@ impl ConnectionPool {
     ///
     /// Returns a reused idle connection if available, or creates a new one.
     /// Respects both per-origin and global connection limits.
-    pub async fn checkout(&self, url: &url::Url) -> Result<PooledConnection, NetError> {
+    pub async fn checkout(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+    ) -> Result<PooledConnection, NetError> {
         let key = OriginKey::from_url(url)?;
 
         // Try to reuse an existing connection (no new connection needed)
-        if let Some(conn) = self.try_reuse(&key) {
+        if let Some(conn) = self.try_reuse(&key, credentials) {
             return Ok(conn);
         }
 
@@ -165,11 +169,16 @@ impl ConnectionPool {
             .map_err(|_| NetError::new(NetErrorKind::Other, "global connection limit reached"))?;
 
         // Create a new connection
-        self.create_connection(&key).await
+        self.create_connection(&key, credentials).await
     }
 
     /// Return an HTTP/1.1 connection to the pool for reuse.
-    pub fn checkin(&self, url: &url::Url, sender: http1::SendRequest<Full<Bytes>>) {
+    pub fn checkin(
+        &self,
+        url: &url::Url,
+        sender: http1::SendRequest<Full<Bytes>>,
+        credentials: bool,
+    ) {
         let Ok(key) = OriginKey::from_url(url) else {
             return;
         };
@@ -183,6 +192,7 @@ impl ConnectionPool {
         // Only store if the connection is still usable
         if sender.is_ready() {
             pool.idle_h1.push(IdleH1 {
+                credentials,
                 sender,
                 idle_since: Instant::now(),
             });
@@ -207,7 +217,7 @@ impl ConnectionPool {
     }
 
     /// Try to reuse an existing connection from the pool.
-    fn try_reuse(&self, key: &OriginKey) -> Option<PooledConnection> {
+    fn try_reuse(&self, key: &OriginKey, credentials: bool) -> Option<PooledConnection> {
         let mut pools = self
             .pools
             .lock()
@@ -215,17 +225,16 @@ impl ConnectionPool {
         let pool = pools.get_mut(key)?;
         pool.evict_stale();
 
-        // H2: clone the sender if available and still ready
-        if let Some(ref sender) = pool.h2_sender {
-            if sender.is_ready() {
-                return Some(PooledConnection::H2(sender.clone()));
-            }
-            // H2 connection is dead, clear it
-            pool.h2_sender = None;
+        // Fetch §2.6. Only matching senders can serve the request.
+        if let Some(sender) = &pool.h2_sender[usize::from(credentials)] {
+            return Some(PooledConnection::H2(sender.clone()));
         }
-
-        // H1: pop an idle connection
-        while let Some(idle) = pool.idle_h1.pop() {
+        while let Some(index) = pool
+            .idle_h1
+            .iter()
+            .rposition(|idle| idle.credentials == credentials)
+        {
+            let idle = pool.idle_h1.remove(index);
             if idle.sender.is_ready() {
                 pool.active_h1 += 1;
                 return Some(PooledConnection::H1(idle.sender));
@@ -233,7 +242,10 @@ impl ConnectionPool {
         }
 
         // Clean up empty OriginPool entries to prevent unbounded map growth
-        if pool.idle_h1.is_empty() && pool.active_h1 == 0 && pool.h2_sender.is_none() {
+        if pool.idle_h1.is_empty()
+            && pool.active_h1 == 0
+            && pool.h2_sender.iter().all(Option::is_none)
+        {
             pools.remove(key);
         }
 
@@ -253,7 +265,11 @@ impl ConnectionPool {
     /// landing inside the connect/handshake window leaked one
     /// per-origin slot permanently and eventually pinned the
     /// origin at `max_per_origin` (Copilot R5).
-    async fn create_connection(&self, key: &OriginKey) -> Result<PooledConnection, NetError> {
+    async fn create_connection(
+        &self,
+        key: &OriginKey,
+        credentials: bool,
+    ) -> Result<PooledConnection, NetError> {
         // Speculatively reserve a slot before the async gap.
         let mut slot = {
             let mut pools = self
@@ -262,16 +278,26 @@ impl ConnectionPool {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let pool = pools.entry(key.clone()).or_insert_with(OriginPool::new);
 
-            if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin
-                && pool.h2_sender.is_none()
-            {
-                return Err(NetError::new(
-                    NetErrorKind::Other,
-                    format!(
-                        "connection limit reached for {}://{}:{}",
-                        key.scheme, key.host, key.port
-                    ),
-                ));
+            // A live HTTP/2 sender identifies a multiplexed origin even
+            // when this credential mode needs its own handshake.
+            pool.evict_stale();
+            if pool.h2_sender.iter().all(Option::is_none) {
+                // Both credential modes share one origin limit. Make room
+                // by retiring the oldest idle sender before reserving a slot.
+                if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin
+                    && !pool.idle_h1.is_empty()
+                {
+                    pool.idle_h1.remove(0);
+                }
+                if pool.active_h1 + pool.idle_h1.len() >= self.max_per_origin {
+                    return Err(NetError::new(
+                        NetErrorKind::Other,
+                        format!(
+                            "connection limit reached for {}://{}:{}",
+                            key.scheme, key.host, key.port
+                        ),
+                    ));
+                }
             }
             // Reserve slot speculatively — guarded by
             // SpeculativeSlotGuard so error / cancel / panic
@@ -280,8 +306,7 @@ impl ConnectionPool {
             SpeculativeSlotGuard::new(self, key.clone())
         };
 
-        let stream = self
-            .connector
+        let stream = self.connectors[usize::from(credentials)]
             .connect(&key.host, key.port, key.use_tls())
             .await?;
 
@@ -313,7 +338,7 @@ impl ConnectionPool {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let pool = pools.entry(key.clone()).or_insert_with(OriginPool::new);
             pool.active_h1 = pool.active_h1.saturating_sub(1);
-            pool.h2_sender = Some(sender.clone());
+            pool.h2_sender[usize::from(credentials)] = Some(sender.clone());
             drop(pools);
             slot.disarm();
 
@@ -460,7 +485,7 @@ mod tests {
         // checked out and returned.
         pool.evict_stale();
         assert!(pool.idle_h1.is_empty());
-        assert!(pool.h2_sender.is_none());
+        assert!(pool.h2_sender.iter().all(Option::is_none));
     }
 
     /// Helper: build a `ConnectionPool` instance suitable for
@@ -546,5 +571,59 @@ mod tests {
             1,
             "disarmed guard erroneously decremented the slot"
         );
+    }
+    #[tokio::test]
+    async fn credential_modes_share_the_same_capacity() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let connector = Connector::with_config(crate::connector::ConnectorConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        let pool = ConnectionPool::with_global_limit(connector, 1, 1);
+        let mut peers = Vec::new();
+        for credentials in [true, false, true] {
+            let PooledConnection::H1(mut sender) = pool.checkout(&url, credentials).await.unwrap()
+            else {
+                panic!("expected HTTP/1")
+            };
+            peers.push(
+                tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+            sender.ready().await.unwrap();
+            pool.checkin(&url, sender, credentials);
+            let pools = pool.pools.lock().unwrap();
+            let state = &pools[&OriginKey::from_url(&url).unwrap()];
+            assert_eq!(state.idle_h1.len(), 1);
+            assert_eq!(state.idle_h1[0].credentials, credentials);
+        }
+    }
+
+    #[tokio::test]
+    async fn live_h2_allows_another_credentials_handshake_at_the_h1_limit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let connector = Connector::with_config(crate::connector::ConnectorConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        let pool = ConnectionPool::with_global_limit(connector, 1, 1);
+        let (io, _peer) = tokio::io::duplex(4096);
+        let (sender, driver) = http2::handshake(TokioExecutor, TokioIo::new(io))
+            .await
+            .unwrap();
+        tokio::spawn(driver);
+        let mut origin = OriginPool::new();
+        origin.active_h1 = 1;
+        origin.h2_sender[0] = Some(sender);
+        let key = OriginKey::from_url(&url).unwrap();
+        pool.pools.lock().unwrap().insert(key.clone(), origin);
+        let conn = pool.checkout(&url, true).await.unwrap();
+        assert!(matches!(conn, PooledConnection::H1(_)));
+        pool.release_h1(&url);
+        assert_eq!(pool.pools.lock().unwrap()[&key].active_h1, 1);
     }
 }

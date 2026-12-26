@@ -169,6 +169,11 @@ fn background_omits_initial_components_and_round_trips_all_members() {
         ("content-box padding-box", "content-box padding-box"),
         ("0% 0% / 10px", "0% 0% / 10px auto"),
         ("center / cover", "center center / cover"),
+        (
+            "bottom 5px right 10px / cover",
+            "right 10px bottom 5px / cover",
+        ),
+        ("left 4px center no-repeat", "left 4px center no-repeat"),
         ("url(x.png) no-repeat", "url(\"x.png\") no-repeat"),
     ] {
         let style = elidex_css::parse_inline_style(&format!("background: {input}"), Some(registry));
@@ -308,4 +313,98 @@ fn background_comparisons_use_signed_image_differences() {
         serialize_resolved_value("background-size", &style),
         "2px auto"
     );
+}
+
+#[test]
+fn background_edge_offsets_round_trip_and_compute_from_top_left() {
+    let registry = Some(default_css_property_registry());
+    for (input, declared, computed) in [
+        ("right 10px", "right 10px", "100% 10px"),
+        ("center left", "left center", "0% 50%"),
+        (
+            "right 10px center",
+            "right 10px center",
+            "calc(100% - 10px) 50%",
+        ),
+        (
+            "center bottom 5px",
+            "center bottom 5px",
+            "50% calc(100% - 5px)",
+        ),
+        ("top right 25%", "right 25% top", "75% 0%"),
+        (
+            "bottom 5px right 10px",
+            "right 10px bottom 5px",
+            "calc(100% - 10px) calc(100% - 5px)",
+        ),
+        ("top -1em left 2px", "left 2px top -1em", "2px -10px"),
+        (
+            "right calc(20% + 2px) bottom -5px",
+            "right calc(20% + 2px) bottom -5px",
+            "calc(80% - 2px) calc(100% + 5px)",
+        ),
+    ] {
+        for name in ["background-position", "background"] {
+            let decl = format!("{name}:{input}");
+            let inline = elidex_css::parse_inline_style(&decl, registry);
+            assert_eq!(inline.get("background-position"), Some(declared), "{decl}");
+            let reparsed = elidex_css::parse_inline_style(&inline.css_text(), registry);
+            assert_eq!(
+                reparsed.get("background-position"),
+                Some(declared),
+                "{decl}"
+            );
+            let style = background_sheet(&format!("body {{font-size:10px;{decl}}}"));
+            assert_eq!(
+                serialize_resolved_value("background-position", &style),
+                computed,
+                "{decl}"
+            );
+        }
+    }
+}
+
+#[test]
+fn background_edge_offsets_preserve_layer_boundaries() {
+    let style = background_sheet("body {--p:bottom 5px right 10px; background:var(--p) / cover no-repeat, left 3px center red}");
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "calc(100% - 10px) calc(100% - 5px), 3px 50%"
+    );
+    for value in [
+        "top 2px",
+        "50% left",
+        "right 1px left",
+        "left top center",
+        "left 2px center 3px",
+        "center 3px top",
+        "1px bottom 2px",
+        "bottom 1px top 2px",
+        "left 1px top 2px 3px",
+    ] {
+        for name in ["background-position", "background"] {
+            assert!(
+                elidex_css::parse_value_for_property(
+                    name,
+                    value,
+                    Some(default_css_property_registry())
+                )
+                .is_none(),
+                "{name}: {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn background_edge_offsets_keep_signed_bases_for_comparisons() {
+    let style = background_sheet("body {background-position:right min(25%, 8px) center}");
+    let elidex_plugin::background::BgPositionAxis::Deferred(x) =
+        &style.backgrounds().positions.values()[0].x
+    else {
+        panic!("expected a deferred offset")
+    };
+    for (basis, expected) in [(80., 72.), (20., 15.), (-40., -30.)] {
+        assert_eq!(x.used_value(Some(basis)), Some(expected));
+    }
 }

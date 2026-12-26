@@ -2,6 +2,7 @@
 //!
 //! Used by `resolve_background_lists()` in elidex-style.
 
+use crate::position::position_offset;
 use elidex_plugin::{
     background::{
         BackgroundImage, BgAttachment, BgPosition, BgPositionAxis, BgRepeat, BgRepeatAxis, BgSize,
@@ -278,8 +279,8 @@ pub fn resolve_bg_position(value: &CssValue, ctx: &ResolveContext) -> BgPosition
     if let CssValue::SpaceList(items) = value {
         if let [x, y] = items.as_slice() {
             return BgPosition {
-                x: axis(x, ctx),
-                y: axis(y, ctx),
+                x: axis(&position_offset(x), ctx),
+                y: axis(&position_offset(y), ctx),
             };
         }
     }

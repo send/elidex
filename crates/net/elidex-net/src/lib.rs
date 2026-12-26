@@ -193,56 +193,10 @@ pub struct Request {
     pub mode: RequestMode,
 }
 
-/// Decide whether to attach the cookie jar's contents to a
-/// request based on its [`CredentialsMode`] (WHATWG Fetch §5.3 /
-/// §3.1.7).
-///
-/// - `Omit`: never attach.
-/// - `SameOrigin`: attach iff `request.origin` (a
-///   [`SecurityOrigin`]) equals the request URL's
-///   [`SecurityOrigin::from_url`].  When `request.origin` is
-///   `None` (genuinely no document context — embedder-driven
-///   loads such as initial navigation / favicon prefetch),
-///   attach unconditionally so the navigation pipeline keeps
-///   the pre-PR5-cors behaviour for top-level loads.  **Opaque
-///   initiator origins** (sandboxed document / `about:blank` /
-///   `data:` scripts) are represented as
-///   `Some(SecurityOrigin::Opaque(_))`, **not** `None` — opaque
-///   never equals a tuple origin *by type*, so SameOrigin
-///   strips cookies for an opaque-initiator cross-origin fetch
-///   structurally, not via a per-call scheme check (S5-4d).
-/// - `Include`: always attach.
-fn should_attach_cookies(request: &Request) -> bool {
-    match request.credentials {
-        CredentialsMode::Omit => false,
-        CredentialsMode::Include => true,
-        CredentialsMode::SameOrigin => match &request.origin {
-            None => true,
-            Some(source) => source.same_origin_with_url(&request.url),
-        },
-    }
-}
-
-/// Decide whether to **persist** Set-Cookie from a final
-/// (post-redirect) response.  Mirrors [`should_attach_cookies`]
-/// but evaluates against the response URL — required because a
-/// redirect chain can change the effective origin between
-/// dispatch and settlement (Copilot R3 PR #133).
-///
-/// Without this re-evaluation, a request that started same-
-/// origin and redirected cross-origin would persist cookies
-/// from the cross-origin response under `SameOrigin`
-/// credentials, contradicting the spec.
-///
-/// `redirect_tainted` is the WHATWG Fetch *redirect-tainted
-/// origin flag* (§4.4 step 14.3) — `true` if the chain crossed
-/// origin at any hop, even if the final URL landed back on the
-/// initiator origin.  Under `SameOrigin` credentials, a tainted
-/// chain MUST NOT persist Set-Cookie even when the final URL is
-/// nominally same-origin: a malicious cross-origin hop could
-/// otherwise emit a `Set-Cookie` that the same-origin landing
-/// hop "blesses" through this gate.
-fn should_store_set_cookie_from(
+/// Fetch §4.6 step 8.3. Same-origin credentials require basic response
+/// tainting. A return to the initiator after a cross-origin redirect
+/// retains the taint. Embedder loads without a document keep their default.
+fn include_credentials(
     credentials: CredentialsMode,
     origin: Option<&SecurityOrigin>,
     response_url: &url::Url,
@@ -459,7 +413,13 @@ impl NetClient {
         // `request.origin` (or always when `origin` is `None`,
         // matching the embedder-driven path that has no
         // document context); `Include` always attaches.
-        let attach_cookies = !self.credentialless && should_attach_cookies(&request);
+        let attach_cookies = !self.credentialless
+            && include_credentials(
+                request.credentials,
+                request.origin.as_ref(),
+                &request.url,
+                false,
+            );
         if attach_cookies {
             if let Some(cookie_header) = self.cookie_jar.cookie_header_for_url(&request.url) {
                 request.headers.push(("cookie".to_string(), cookie_header));
@@ -490,6 +450,7 @@ impl NetClient {
             max_redirects,
             Some(&self.preflight_cache),
             cancel,
+            !self.credentialless,
         )
         .await?;
 
@@ -507,7 +468,7 @@ impl NetClient {
         // `SameOrigin` credentials — Copilot R1 PR-cors-redirect-
         // preflight.
         let store_cookies = !self.credentialless
-            && should_store_set_cookie_from(
+            && include_credentials(
                 credentials_for_store,
                 origin_for_store.as_ref(),
                 &response.url,
@@ -537,7 +498,9 @@ impl NetClient {
         if self.config.https_only && url.scheme() == "http" {
             url = https_upgrade::upgrade_to_https(&url)?;
         }
-        self.dispatcher.load(&url).await
+        self.dispatcher
+            .load_with_credentials(url, !self.credentialless)
+            .await
     }
 
     /// Access the cookie jar.
