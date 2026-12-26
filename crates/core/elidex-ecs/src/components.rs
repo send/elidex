@@ -338,6 +338,8 @@ pub enum SlotAssignmentMode {
 #[derive(Clone, Copy, Debug)]
 #[allow(clippy::struct_excessive_bools)] // mirrors ShadowRootInit's boolean members
 pub struct ShadowRoot {
+    /// DOM §4.8. A parser-created root may be claimed once by attachShadow.
+    pub declarative: bool,
     /// Open or closed mode.
     pub mode: ShadowRootMode,
     /// The host element that owns this shadow root.

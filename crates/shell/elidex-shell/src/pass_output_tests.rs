@@ -875,3 +875,24 @@ fn b2_a_hidden_iframe_keeps_no_layout_output() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn declarative_reuse_reassigns_slots_and_replaces_layout_output() {
+    let mut p=page("<div id=h><template shadowrootmode=open><slot name=a></slot></template>\
+        <div id=a slot=a style='height:20px'>old</div><div id=b slot=b style='height:40px'>new</div></div>");
+    let a = by_id(&p, "a");
+    let b = by_id(&p, "b");
+    assert!(p.dom.current_assigned_slot(a, true).is_some());
+    assert!(outputs(&p.dom, a).contains(&"LayoutBox"));
+    assert!(p.dom.current_assigned_slot(b, true).is_none());
+    assert!(!outputs(&p.dom, b).contains(&"LayoutBox"));
+    eval(
+        &mut p,
+        "document.getElementById('h').attachShadow({mode:'open'}).innerHTML='<slot name=b></slot>'",
+    );
+    re_render(&mut p);
+    assert!(p.dom.current_assigned_slot(a, true).is_none());
+    assert!(!outputs(&p.dom, a).contains(&"LayoutBox"));
+    assert!(p.dom.current_assigned_slot(b, true).is_some());
+    assert!(outputs(&p.dom, b).contains(&"LayoutBox"));
+}
