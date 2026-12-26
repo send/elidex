@@ -114,6 +114,8 @@ pub struct ConnectionPool {
     max_per_origin: usize,
     pools: Mutex<HashMap<OriginKey, OriginPool>>,
     global_semaphore: tokio::sync::Semaphore,
+    #[cfg(test)]
+    loopback_h2: bool,
 }
 
 impl std::fmt::Debug for ConnectionPool {
@@ -135,6 +137,8 @@ impl ConnectionPool {
     ) -> Self {
         Self {
             connector,
+            #[cfg(test)]
+            loopback_h2: false,
             max_per_origin,
             pools: Mutex::new(HashMap::new()),
             global_semaphore: tokio::sync::Semaphore::new(max_total),
@@ -286,6 +290,9 @@ impl ConnectionPool {
             .await?;
 
         let is_h2 = stream.is_h2();
+        // Test the HTTP/2 handshake against a local peer without a TLS fixture.
+        #[cfg(test)]
+        let is_h2 = is_h2 || self.loopback_h2;
         let io = TokioIo::new(StreamWrapper(stream));
 
         if is_h2 {
@@ -404,6 +411,9 @@ where
         tokio::spawn(fut);
     }
 }
+
+#[cfg(test)]
+mod capacity;
 
 #[cfg(test)]
 mod tests {
