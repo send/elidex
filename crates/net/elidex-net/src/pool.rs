@@ -87,6 +87,32 @@ struct CheckoutQueue {
     changed: tokio::sync::Notify,
 }
 
+/// A cancelled wait for a global permit must not retain an empty
+/// origin. The map and all checkouts share one queue until the last
+/// checkout leaves, including when two waiters cancel together.
+struct Checkout<'a> {
+    pool: &'a ConnectionPool,
+    key: &'a OriginKey,
+    queue: Arc<CheckoutQueue>,
+}
+
+impl Drop for Checkout<'_> {
+    fn drop(&mut self) {
+        let mut pools = self
+            .pool
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if Arc::strong_count(&self.queue) == 2
+            && pools.get(self.key).is_some_and(|origin| {
+                origin.active_h1 == 0 && origin.idle_h1.is_empty() && origin.h2_sender.is_none()
+            })
+        {
+            pools.remove(self.key);
+        }
+    }
+}
+
 /// Per-origin pool state.
 struct OriginPool {
     queue: Arc<CheckoutQueue>,
@@ -199,7 +225,12 @@ impl ConnectionPool {
                     .queue,
             )
         };
-        let turn = queue.turn.lock().await;
+        let checkout = Checkout {
+            pool: self,
+            key: &key,
+            queue,
+        };
+        let turn = checkout.queue.turn.lock().await;
         // Fetch §2.6, obtain a connection. Reuse can become possible
         // even while another origin holds the last creation permit.
         let acquire = self.global_semaphore.acquire();
@@ -208,7 +239,7 @@ impl ConnectionPool {
         let slot = loop {
             // notify_waiters observes this future from construction, even
             // if a return races the gap between unlocking and first poll.
-            let changed = queue.changed.notified();
+            let changed = checkout.queue.changed.notified();
             let can_create = {
                 let mut pools = self
                     .pools

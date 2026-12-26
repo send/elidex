@@ -153,3 +153,14 @@ async fn release_and_cancellation_handoff_the_same_slot() {
         0
     );
 }
+
+#[tokio::test]
+async fn cancelled_global_wait_releases_the_empty_origin() {
+    let pool = pool(1, 1);
+    let _permit = pool.global_semaphore.acquire().await.unwrap();
+    let url = url::Url::parse("http://localhost/").unwrap();
+    let mut waiter = Box::pin(pool.checkout(&url));
+    assert!(waiter.as_mut().now_or_never().is_none());
+    drop(waiter);
+    assert!(pool.pools.lock().unwrap().is_empty());
+}

@@ -655,7 +655,8 @@ mod capacity {
     #[tokio::test]
     async fn waiting_checkout_observes_cancellation_and_request_timeout() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let request = Request {
+        let mut request = Request {
+            method: "GET".into(),
             url: url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap(),
             ..Request::default()
         };
@@ -679,6 +680,10 @@ mod capacity {
         tokio::time::resume();
         drop(held);
         transport.pool.release_h1(&request.url);
+        // Building a malformed request after checkout must also free the slot.
+        request.headers.push(("bad name".into(), "value".into()));
+        let error = transport.send(&request, None).await.unwrap_err();
+        assert!(error.message.contains("failed to build request"));
         let _conn = tokio::time::timeout(
             Duration::from_secs(2),
             transport.pool.checkout(&request.url),
