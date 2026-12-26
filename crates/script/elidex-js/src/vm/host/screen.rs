@@ -51,8 +51,7 @@
 //! navigation (the BATCH-BIND model), so clearing the singleton there would
 //! break `screen === screen` across batches for no benefit — `Screen` is a
 //! payload-free device-fact reader with no per-origin / per-document state to
-//! scrub (unlike `localStorage`, which clears on unbind for cross-ORIGIN
-//! data-leak safety). A script that retains `screen` across an actual navigation
+//! scrub. A script that retains `screen` across an actual navigation
 //! still reads the current `ViewportState` (the `Screen` interface, CSSOM-View
 //! §4.3, defines no not-fully-active step — unlike `visualViewport` §12.1).
 //! The singleton survives brackets because the document continues; a new

@@ -181,9 +181,8 @@ fn prepare_script_runtime(
     // process-wide `WebStorageManager` (disk-backed, origin-scoped, shared across
     // same-origin browsing contexts) BEFORE the first eval, so page-load scripts
     // observe persisted + cross-tab-shared storage. Without an installed manager
-    // (`None` — the hermetic test / standalone-unconfigured path) the Storage
-    // natives fall back to the per-VM in-memory `fallback_local_storage`, cleared
-    // on `Vm::unbind`. The production shell path always passes `Some` (F14).
+    // the in-memory `fallback_local_storage` retains values for the lifetime
+    // of the Document.
     if let Some(manager) = web_storage {
         runtime.install_web_storage(manager);
         // F14 no-silent-regression pin: the install must have landed on a live

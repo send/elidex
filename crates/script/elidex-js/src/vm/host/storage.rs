@@ -759,9 +759,14 @@ pub(crate) fn collect_keys(
 }
 
 impl VmInner {
-    /// Clear the wrapper caches described by [`Self::storage_local_instance`].
-    pub(in crate::vm) fn clear_storage_instance_cache(&mut self) {
+    /// HTML §§12.2.2–12.2.3: release both Document holders and their
+    /// in-memory state even between turns. The installed local backend is shared.
+    pub(in crate::vm) fn release_document_storage(&mut self) {
         self.storage_local_instance = None;
         self.storage_session_instance = None;
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.session_storage.clear();
+            host.fallback_local_storage.clear();
+        }
     }
 }

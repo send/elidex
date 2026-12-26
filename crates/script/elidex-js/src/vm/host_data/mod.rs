@@ -296,9 +296,8 @@ mod engine_feature {
         /// headless / unit-test VMs still work (per-VM, lost on
         /// `Vm::unbind`).
         cache_backend: Option<Arc<CacheBackend>>,
-        /// Per-VM sessionStorage backing (HTML §12.2.2). Unbind clears it
-        /// after each engine batch, including between turns in the same
-        /// document. Tracked by `#11-session-storage-cleared-per-turn`.
+        /// In-memory sessionStorage backing for this document (HTML §12.2.2).
+        /// Survives script turns until `Vm::release_document_state`.
         #[cfg(feature = "compat-webapi")]
         pub(crate) session_storage: SessionStorageState,
         /// Stable per-`HostData` opaque-origin sentinel — used for
@@ -315,10 +314,8 @@ mod engine_feature {
         /// as the disk-backed path so `setItem` / `getItem` / `key`
         /// observe identical insertion-order semantics.
         ///
-        /// Ephemeral by design: cleared on `Vm::unbind` (matching
-        /// `session_storage` lifetime).  Tests that exercise
-        /// localStorage persistence install a real
-        /// `WebStorageManager`.
+        /// Retained for the document like `session_storage`. Persistence
+        /// across documents requires an installed `WebStorageManager`.
         #[cfg(feature = "compat-webapi")]
         pub(crate) fallback_local_storage: SessionStorageState,
         // -------------------------------------------------------------

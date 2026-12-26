@@ -454,9 +454,8 @@ impl VmInner {
                 self.storage_event_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
-                // 66 + 1 = 67 — cached `localStorage` Storage
-                // instance. It has no owner Entity to weak-anchor on.
-                // See `VmInner::storage_local_instance` for its lifetime.
+                // 66 + 1 = 67 — the Document roots its localStorage holder
+                // between script turns even when no script retains it.
                 #[cfg(feature = "engine")]
                 self.storage_local_instance,
                 #[cfg(not(feature = "engine"))]
