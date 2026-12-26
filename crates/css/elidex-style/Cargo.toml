@@ -19,6 +19,7 @@ test-only = ["fixtures"]
 
 [dependencies]
 cssparser.workspace = true
+url.workspace = true
 elidex-ecs.workspace = true
 elidex-css.workspace = true
 elidex-plugin.workspace = true

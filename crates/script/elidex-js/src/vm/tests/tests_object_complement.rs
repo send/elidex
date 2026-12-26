@@ -1,5 +1,6 @@
 //! Tests for Object.prototype methods and Object static methods (ECMA-262 §20.1).
 
+mod own_static;
 mod proto_setter;
 
 use super::{eval_bool, eval_number, eval_string, eval_throws};
