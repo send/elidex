@@ -34,9 +34,9 @@ fn indexed_reads_stop_at_the_requested_match_and_resume() {
         assert!(items.item(0, &dom).is_some());
         assert_eq!(visits(&items), 1);
     }
+    assert_eq!(items.item(usize::MAX, &dom), None);
     assert_eq!(items.length(&dom), nodes.len() - 8);
     assert_eq!(items.snapshot(&dom), &nodes[8..]);
-    assert_eq!(items.item(usize::MAX, &dom), None);
 }
 
 #[test]
@@ -155,5 +155,60 @@ fn first_match_does_not_scan_the_remaining_siblings() {
         assert_eq!(items.item(3, &dom), Some(nodes[3]));
         assert_eq!(visits(&items), 4);
         assert_eq!(items.snapshot(&dom), nodes);
+    }
+}
+
+#[test]
+fn detached_next_node_restarts_the_walk_during_despawn_capture() {
+    let mut dom = EcsDom::new();
+    let parent = element(&mut dom, "div");
+    let [a, b, c] = ["i", "div", "i"].map(|tag| element(&mut dom, tag));
+    for (node, id) in [(a, "a"), (b, "b"), (c, "c")] {
+        let _ = dom.set_attribute(node, "id", id);
+    }
+    assert!(dom.insert_children_before(parent, &[a, b, c], None));
+    dom.set_before_despawn(|dom, b| {
+        let parent = dom.get_parent(b).unwrap();
+        let a = dom.get_prev_sibling(b).unwrap();
+        let c = dom.get_next_sibling(b).unwrap();
+        let mut items = list(parent, Filter::ByTagName("i".into()));
+        assert_eq!(items.item(0, dom), Some(a));
+        Some(Box::new(move |dom| {
+            assert_eq!(dom.get_parent(b), None);
+            assert_eq!(items.snapshot(dom), [a, c]);
+        }))
+    });
+    assert!(dom.despawn_subtree(b));
+}
+
+#[test]
+fn implicit_selection_agrees_with_option_disabled_through_wrappers() {
+    for (disabled_group, disabled_option) in [(true, false), (false, true), (false, false)] {
+        let mut dom = EcsDom::new();
+        let select = element(&mut dom, "select");
+        let group = element(&mut dom, "optgroup");
+        let wrapper = element(&mut dom, "div");
+        let nested = element(&mut dom, "optgroup");
+        let [skipped, first, last] = std::array::from_fn(|_| element(&mut dom, "option"));
+        if disabled_group {
+            let _ = dom.set_attribute(group, "disabled", "");
+        }
+        if disabled_option {
+            let _ = dom.set_attribute(first, "disabled", "");
+        }
+        assert!(dom.append_child(nested, skipped));
+        assert!(dom.insert_children_before(wrapper, &[nested, first], None));
+        assert!(dom.append_child(group, wrapper));
+        assert!(dom.insert_children_before(select, &[group, last], None));
+        let mut options = list(select, Filter::Options);
+        assert_eq!(options.snapshot(&dom), [first, last]);
+        let expected = options
+            .snapshot(&dom)
+            .iter()
+            .copied()
+            .find(|&o| !crate::element::is_option_disabled(&dom, o))
+            .unwrap();
+        let mut selected = list(select, Filter::SelectedOptions);
+        assert_eq!(selected.snapshot(&dom), [expected]);
     }
 }

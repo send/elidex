@@ -17,7 +17,7 @@ pub(super) struct Cursor {
     select: bool,
     group: Option<Entity>,
     fallback: Option<Entity>,
-    explicit: bool,
+    seek_fallback: bool,
     #[cfg(test)]
     pub(super) visits: usize,
 }
@@ -45,10 +45,15 @@ impl Cursor {
             select,
             group: None,
             fallback: None,
-            explicit: false,
+            seek_fallback: matches!(filter, CollectionFilter::SelectedOptions)
+                && allows_fallback(root, dom),
             #[cfg(test)]
             visits: 0,
         }
+    }
+
+    pub(super) fn next_is_detached(&self, dom: &EcsDom) -> bool {
+        self.next.is_some_and(|next| dom.get_parent(next).is_none())
     }
 
     pub(super) fn next_match(
@@ -103,7 +108,7 @@ impl Cursor {
                 return Some(node);
             }
         }
-        self.fallback.take().filter(|_| allows_fallback(root, dom))
+        self.fallback.take()
     }
 
     fn successor(
@@ -179,14 +184,19 @@ impl Cursor {
             .get::<&Attributes>(node)
             .is_ok_and(|a| a.contains("selected"))
         {
-            self.explicit = true;
+            self.seek_fallback = false;
             self.fallback = None;
             return true;
         }
-        if !self.explicit
-            && self.fallback.is_none()
-            && !crate::element::is_option_disabled(dom, node)
+        // HTML §4.10.10. Nested optgroups are pruned, so the current
+        // group is the only ancestor that can disable this option.
+        if self.seek_fallback
+            && !dom.has_attribute(node, "disabled")
+            && !self
+                .group
+                .is_some_and(|group| dom.has_attribute(group, "disabled"))
         {
+            self.seek_fallback = false;
             self.fallback = Some(node);
         }
         false

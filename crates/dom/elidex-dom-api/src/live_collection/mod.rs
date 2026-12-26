@@ -364,7 +364,14 @@ impl LiveCollection {
             root
         };
         let current_version = (scope, dom.inclusive_descendants_version(scope));
-        if self.cached_version != Some(current_version) {
+        // Despawn capture can observe a detached next node before the
+        // parent's version advances. Check once on resumption, never per step.
+        if self.cached_version != Some(current_version)
+            || self
+                .cursor
+                .as_ref()
+                .is_some_and(|cursor| cursor.next_is_detached(dom))
+        {
             self.restart(root, dom);
             self.cached_version = Some(current_version);
         }
