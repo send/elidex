@@ -1,4 +1,4 @@
-//! Web IDL §3.9.1, §3.9.6 and §3.9.7. Snapshot keys, never live values.
+//! Web IDL §3.9.1, §3.9.4, §3.9.6 and §3.9.7. Snapshot keys, never live values.
 use super::super::array_index::OwnKey;
 use super::super::coerce_format::parse_array_index_u32;
 use super::super::exotic_define::Definition;
@@ -140,6 +140,42 @@ pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Res
         }
     }
     Ok(names.contains(&sid))
+}
+
+/// Web IDL §3.9.4. None delegates to OrdinaryDelete (step 3).
+pub(in crate::vm) fn try_delete(
+    vm: &mut VmInner,
+    id: ObjectId,
+    key: PropertyKey,
+) -> Result<Option<bool>, VmError> {
+    let PropertyKey::String(sid) = key else {
+        return Ok(None);
+    };
+    let kind = &vm.get_object(id).kind;
+    if !supports(kind) {
+        return Ok(None);
+    }
+    // The two named-only interfaces have deleters, including for numeric names.
+    match kind {
+        ObjectKind::DOMStringMap { .. } => {
+            return super::dataset::try_delete(vm, id, sid).transpose()
+        }
+        #[cfg(feature = "compat-webapi")]
+        ObjectKind::Storage { .. } => {
+            return super::storage::try_delete(vm, id, JsValue::String(sid)).transpose()
+        }
+        _ => {}
+    }
+    if parse_array_index_u32(vm.strings.get(sid)).is_some() {
+        return Ok(Some(!supports_key(vm, id, sid)?));
+    }
+    if matches!(kind, ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap)
+        && supports_key(vm, id, sid)?
+        && visible_for_get(vm, id, sid)?
+    {
+        return Ok(Some(false));
+    }
+    Ok(None)
 }
 
 pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>, VmError> {
