@@ -171,11 +171,66 @@ fn unregister_publishes_marker_before_retiring_inbox() {
 }
 
 #[test]
+fn simultaneous_release_and_start_deadline_expire_exactly_once() {
+    let mut state = NetworkProcessState::new(1);
+    let (_sender, ordinary) = register(&mut state, 1);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    state.subscribers.insert(1, Arc::new(tx));
+    let id = FetchId::next();
+    let now = Instant::now();
+    state.waiting.push(Pending {
+        client: 1,
+        id,
+        request: Request::default(),
+        deadline: Some(now),
+    });
+    assert_eq!(state.waiting.delay(now), Duration::ZERO);
+    state.expire_waiting(now);
+    state.start_waiting_fetches(&Arc::new(NetClient::default()));
+    state.handle_cancel_fetch(1, id);
+    assert_eq!(state.active_workers, 0);
+    assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==id));
+    assert!(rx.is_empty() && ordinary.is_empty());
+}
+
+#[test]
+fn cancellation_and_retirement_drop_all_deadline_entries() {
+    let mut queue = Waiting::default();
+    let start = Instant::now();
+    let deadline = start + Duration::from_millis(75);
+    let mut ids = Vec::new();
+    for i in 0..4096 {
+        let id = FetchId::next();
+        let cid = i % 2;
+        queue.push(Pending {
+            client: cid,
+            id,
+            request: Request::default(),
+            deadline: Some(deadline),
+        });
+        if cid == 0 {
+            ids.push(id);
+        }
+    }
+    assert_eq!(queue.delay(start), Duration::from_millis(75));
+    for id in ids.into_iter().rev() {
+        assert_eq!(queue.remove(0, id).unwrap().id, id);
+    }
+    queue.discard(1);
+    assert!(queue.is_empty());
+    assert_eq!(queue.delay(start), Duration::from_secs(1));
+    assert!(queue.expired(deadline).is_none());
+    assert!(queue.pop().is_none());
+}
+
+#[test]
 fn waiting_limits_are_per_client_and_release_on_removal() {
     let mut state = NetworkProcessState::new(1);
     state.active_workers = 1;
     let (_a, ordinary) = register(&mut state, 1);
-    let (_b, rx) = register(&mut state, 2);
+    let (_b, _) = register(&mut state, 2);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    state.subscribers.insert(2, Arc::new(tx));
     let client = Arc::new(NetClient::default());
     let pending = |cid, body| Pending {
         client: cid,
@@ -199,6 +254,11 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     let big = pending(2, bytes::Bytes::from(vec![0; 64 * 1024 * 1024 + 1]));
     let big_id = big.id;
     state.enqueue(big, &client);
+    let mut late = pending(2, bytes::Bytes::new());
+    let late_id = late.id;
+    late.deadline = Some(Instant::now());
+    state.enqueue(late, &client);
+    assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id == late_id));
     let excess = pending(2, bytes::Bytes::new());
     let body_id = excess.id;
     state.enqueue(excess, &client);
@@ -206,7 +266,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
         matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e=="too many concurrent fetches")
     );
     assert!(
-        matches!(rx.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==body_id && e=="too many concurrent fetches")
+        matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==body_id && e=="too many concurrent fetches")
     );
     state.waiting.remove(2, big_id).unwrap();
     state.waiting.pop().unwrap();
@@ -247,5 +307,50 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
             );
         }
         assert!(replies.is_empty());
+    }
+}
+
+#[test]
+fn first_broker_action_settles_a_waiting_subscription() {
+    let id = FetchId::next();
+    for retire in [false, true] {
+        for cancel_first in [false, true] {
+            let mut state = NetworkProcessState::new(1);
+            let (_sender, _ordinary) = register(&mut state, 1);
+            let (tx, rx) = crossbeam_channel::unbounded();
+            state.subscribers.insert(1, Arc::new(tx));
+            let now = Instant::now();
+            state.waiting.push(Pending {
+                client: 1,
+                id,
+                request: Request::default(),
+                deadline: Some(now),
+            });
+            if cancel_first {
+                state.handle_cancel_fetch(1, id);
+            }
+            if retire {
+                state.unregister_client(1);
+            } else {
+                state.expire_waiting(now);
+            }
+            state.handle_cancel_fetch(1, id);
+            if cancel_first {
+                assert!(
+                    matches!(rx.try_recv(), Ok(FetchEvent::Response(actual, Err(e))) if actual == id && e == "aborted")
+                );
+            } else if !retire {
+                assert!(
+                    matches!(rx.try_recv(), Ok(FetchEvent::NotStarted(actual)) if actual == id)
+                );
+            }
+            if retire {
+                assert!(matches!(
+                    rx.try_recv(),
+                    Err(crossbeam_channel::TryRecvError::Disconnected)
+                ));
+            }
+            assert!(rx.is_empty() && state.waiting.is_empty());
+        }
     }
 }

@@ -368,51 +368,55 @@ impl NetworkHandle {
     /// sibling too, and a sibling made after it is pre-unregistered.
     #[must_use]
     pub fn create_sibling_handle(&self) -> Self {
+        self.register_sibling(super::register::REGISTER_ACK_TIMEOUT)
+            .0
+    }
+
+    pub(super) fn register_sibling(
+        &self,
+        timeout: Duration,
+    ) -> (Self, Result<(), super::RegistrationError>) {
         // Client id 0 is that of every disconnected handle.
         if self.client_id == 0 {
             let sibling = Self::disconnected();
             #[cfg(feature = "test-hooks")]
             let sibling = sibling.with_mock_of(self);
-            return sibling;
+            return (sibling, Err(super::RegistrationError::Disconnected));
         }
 
         let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
-        let sender = register_with_ack(
+        let sender = super::register::register_with_timeout(
             &self.control_tx,
             client_id,
             self.family,
             response_tx,
             "create_sibling_handle",
+            timeout,
         );
-        let pre_unregistered = sender.is_none();
+        let status = sender.as_ref().map(|_| ()).map_err(|e| *e);
 
-        Self {
-            client_id,
-            family: self.family,
-            request_tx: sender.unwrap_or_else(RequestSender::disconnected),
-            control_tx: self.control_tx.clone(),
-            response_rx,
-            buffered: std::cell::RefCell::new(VecDeque::new()),
-            // Siblings get fresh flag state.  Each has its own
-            // response channel + cid, so the parent's unregister
-            // marker is delivered only on the parent's response
-            // channel, not here.  The flag is pre-set to `true`
-            // only when the slot #10.6c ack handshake itself
-            // failed for this sibling (broker hung / gone) so
-            // the user-observable error matches a torn-down
-            // renderer; otherwise the flag evolves through the
-            // sibling's own `process_response` on observing its
-            // own marker.
-            unregistered: Arc::new(AtomicBool::new(pre_unregistered)),
-            outstanding_fetches: std::cell::RefCell::new(HashSet::new()),
-            #[cfg(feature = "test-hooks")]
-            mock_responses: None,
-            #[cfg(feature = "test-hooks")]
-            recorded_requests: None,
-            #[cfg(feature = "test-hooks")]
-            recorded_outgoing: None,
-        }
+        (
+            Self {
+                client_id,
+                family: self.family,
+                request_tx: sender.unwrap_or_else(|_| RequestSender::disconnected()),
+                control_tx: self.control_tx.clone(),
+                response_rx,
+                buffered: std::cell::RefCell::new(VecDeque::new()),
+                // Each sibling observes its own registration result and
+                // retirement marker independently of its parent.
+                unregistered: Arc::new(AtomicBool::new(status.is_err())),
+                outstanding_fetches: std::cell::RefCell::new(HashSet::new()),
+                #[cfg(feature = "test-hooks")]
+                mock_responses: None,
+                #[cfg(feature = "test-hooks")]
+                recorded_requests: None,
+                #[cfg(feature = "test-hooks")]
+                recorded_outgoing: None,
+            },
+            status,
+        )
     }
 
     /// The family of this handle, for [`NetworkProcessHandle::end_family`].

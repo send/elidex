@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 mod waiting;
-
+use super::FetchEvent;
 use waiting::{Pending, Waiting};
 
 use super::requests::{Requests, Turn};
@@ -21,7 +21,7 @@ use crate::sse::{SseCommand, SseEvent, SseHandle};
 use crate::ws::{WsCommand, WsEvent, WsHandle};
 use crate::NetClient;
 
-use super::cancel::{CancelMap, CancelMapEntryGuard};
+use super::cancel::{CancelMap, CancelMapEntryGuard, Reply};
 use super::{
     BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
     RendererToNetwork, Request,
@@ -68,7 +68,7 @@ pub(super) fn network_process_main(
             // periodic cleanup of finished I/O threads.
             // `ready_timeout` returns the index of a ready channel without
             // consuming the operation (unlike `select_timeout`).
-            let _ = sel.ready_timeout(std::time::Duration::from_secs(1));
+            let _ = sel.ready_timeout(state.waiting.delay(Instant::now()));
         }
 
         // Drain all channels (non-blocking). We don't care which channel
@@ -127,6 +127,7 @@ struct NetworkProcessState {
     worker_done_tx: crossbeam_channel::Sender<()>,
     worker_done_rx: crossbeam_channel::Receiver<()>,
     waiting: Waiting,
+    subscribers: HashMap<u64, Arc<crossbeam_channel::Sender<FetchEvent>>>,
     /// In-flight fetch cancellation tokens, keyed by
     /// `(client_id, FetchId)` (see [`CancelMap`] for why the
     /// composite key is required for cross-client cancel
@@ -158,6 +159,7 @@ impl NetworkProcessState {
             worker_done_tx,
             worker_done_rx,
             waiting: Waiting::default(),
+            subscribers: HashMap::new(),
             max_concurrent_fetches,
             requests: Requests::new(),
             clients: HashMap::new(),
@@ -225,6 +227,10 @@ impl NetworkProcessState {
         let msg = match msg {
             BrokerRequest::Fetch(fetch_id, request) => {
                 return self.handle_fetch(cid, fetch_id, request, client)
+            }
+            BrokerRequest::Subscribe(tx) => {
+                self.subscribers.insert(cid, Arc::new(tx));
+                return;
             }
             BrokerRequest::Scheduled(id, request, deadline) => {
                 self.enqueue(
@@ -356,6 +362,10 @@ impl NetworkProcessState {
     }
 
     fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str) {
+        if let Some(events) = self.subscribers.get(&cid) {
+            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason.into())));
+            return;
+        }
         if let Some(client) = self.clients.get(&cid) {
             let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
                 fetch_id,
@@ -399,6 +409,7 @@ impl NetworkProcessState {
         let now = Instant::now();
         self.expire_waiting(now);
         if item.deadline.is_some_and(|deadline| now >= deadline) {
+            self.not_started(&item);
             return;
         }
         if self.waiting.full(item.client) {
@@ -409,10 +420,18 @@ impl NetworkProcessState {
         self.start_waiting_fetches(client);
     }
 
+    fn not_started(&self, item: &Pending) {
+        if let Some(events) = self.subscribers.get(&item.client) {
+            let _ = events.send(FetchEvent::NotStarted(item.id));
+        }
+    }
+
+    // The broker processes retirement, cancellation and expiry in order.
+    // A cancel processed before the sweep wins even after the deadline.
     fn expire_waiting(&mut self, now: Instant) {
-        // Blocking callers settle their own timeouts. A cancel processed
-        // before this sweep still wins and publishes an aborted reply.
-        while self.waiting.expired(now).is_some() {}
+        while let Some(item) = self.waiting.expired(now) {
+            self.not_started(&item);
+        }
     }
 
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
@@ -423,9 +442,13 @@ impl NetworkProcessState {
             };
             let at = Instant::now();
             if item.deadline.is_some_and(|deadline| at >= deadline) {
+                self.not_started(&item);
                 continue;
             }
             self.active_workers += 1;
+            if let Some(events) = self.subscribers.get(&item.client) {
+                let _ = events.send(FetchEvent::Started(item.id, at));
+            }
             let cancel = crate::CancelHandle::new();
             self.cancel_tokens
                 .lock()
@@ -449,7 +472,10 @@ impl NetworkProcessState {
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
-        let reply = self.clients[&cid].response_tx.clone();
+        let reply = match self.subscribers.get(&cid) {
+            Some(events) => Reply::Subscriber(Arc::downgrade(events)),
+            None => Reply::Renderer(self.clients[&cid].response_tx.clone()),
+        };
         let guard = CancelMapEntryGuard {
             token: cancel,
             map: Arc::clone(&self.cancel_tokens),

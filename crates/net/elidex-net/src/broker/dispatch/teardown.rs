@@ -100,7 +100,7 @@ impl NetworkProcessState {
         // A failed submission must already be able to observe the marker.
         self.emit_renderer_unregistered(client_id);
         self.requests.remove(client_id);
-
+        self.subscribers.remove(&client_id);
         self.clients.remove(&client_id);
     }
 
@@ -366,11 +366,14 @@ impl NetworkProcessState {
             }
         }
         drop(tokens);
-        if let Some(client) = self.clients.get(&client_id) {
-            for id in running.into_iter().chain(self.waiting.ids(client_id)) {
-                let _ = client
-                    .response_tx
-                    .send(NetworkToRenderer::FetchResponse(id, Err("aborted".into())));
+        // Subscription disconnect settles all remaining IDs on that stream.
+        if !self.subscribers.contains_key(&client_id) {
+            if let Some(client) = self.clients.get(&client_id) {
+                for id in running.into_iter().chain(self.waiting.ids(client_id)) {
+                    let _ = client
+                        .response_tx
+                        .send(NetworkToRenderer::FetchResponse(id, Err("aborted".into())));
+                }
             }
         }
         self.waiting.discard(client_id);

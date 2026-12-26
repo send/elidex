@@ -47,6 +47,7 @@ use crate::sse::SseEvent;
 use crate::ws::{WsCommandPort, WsEvent};
 use crate::{Request, Response};
 
+mod admission;
 mod buffered;
 mod cancel;
 mod dispatch;
@@ -54,6 +55,7 @@ mod handle;
 mod register;
 mod requests;
 
+pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed};
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
@@ -107,6 +109,7 @@ impl FetchId {
 #[derive(Debug)]
 enum BrokerRequest {
     Fetch(FetchId, Request),
+    Subscribe(crossbeam_channel::Sender<FetchEvent>),
     Scheduled(FetchId, Request, Option<std::time::Instant>),
     Message(RendererToNetwork),
 }

@@ -2,7 +2,7 @@
 //! Worker turns rotate between clients, with FIFO order within a client.
 use super::{FetchId, Request};
 use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
     pub client: u64,
@@ -107,6 +107,15 @@ impl Waiting {
             .get(&cid)
             .into_iter()
             .flat_map(|q| q.order.values().map(|p| p.id))
+    }
+
+    pub fn delay(&self, now: Instant) -> Duration {
+        let cleanup = Duration::from_secs(1);
+        self.deadlines
+            .first_key_value()
+            .map_or(cleanup, |(&(at, _), _)| {
+                at.saturating_duration_since(now).min(cleanup)
+            })
     }
 
     pub fn expired(&mut self, now: Instant) -> Option<Pending> {
