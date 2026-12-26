@@ -77,6 +77,11 @@ fn check_indexed_list(setup: &str) {
     with_page(|vm| {
         vm.eval(setup).unwrap();
         for expr in [
+            "(function(){try{list[0]=1}catch(e){return e.name==='TypeError' && list[0]===item}})()",
+            "(function(){try{list[5]=1}catch(e){return e.name==='TypeError' && !(5 in list)}})()",
+            "list.extra=1; list.extra===1",
+            "list[Symbol.iterator] === Array.prototype.values",
+            "[...list][0] === item",
             "list[0] === item && list['0'] === item && list[1] === undefined",
             "Object.keys(list).join(',') === '0' && Object.getOwnPropertyNames(list)[0] === '0'",
             "0 in list && !('01' in list) && Object.getOwnPropertyDescriptor(list, '0').value === item",
@@ -117,6 +122,8 @@ fn indexed_list_empty_refuses_prevent_extensions() {
             "new DataTransfer().items",
             "new TouchEvent('t').touches",
         ] {
+            let empty = format!("(function(list){{return list[Symbol.iterator]===Array.prototype.values && [...list].length===0}})({expr})");
+            assert_eq!(vm.eval(&empty).unwrap(), JsValue::Boolean(true), "{expr}");
             let script = format!("(function(list){{try{{Object.preventExtensions(list)}}catch(e){{return e.name==='TypeError' && Object.isExtensible(list)}}}})({expr})");
             assert_eq!(vm.eval(&script).unwrap(), JsValue::Boolean(true), "{expr}");
         }
