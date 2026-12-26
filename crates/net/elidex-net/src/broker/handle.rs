@@ -22,8 +22,8 @@ use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
 use super::register::register_with_ack;
 use super::requests::RequestSender;
 use super::{
-    BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
-    CLIENT_ID_COUNTER,
+    BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
+    RendererToNetwork, CLIENT_ID_COUNTER,
 };
 
 // ---------------------------------------------------------------------------
@@ -73,10 +73,12 @@ impl NetworkProcessHandle {
     #[must_use]
     pub fn create_renderer_handle(&self) -> NetworkHandle {
         let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let family = NetworkFamily(client_id);
         let (response_tx, response_rx) = crossbeam_channel::unbounded();
         let sender = register_with_ack(
             &self.control_tx,
             client_id,
+            family,
             response_tx,
             "create_renderer_handle",
         );
@@ -84,6 +86,7 @@ impl NetworkProcessHandle {
 
         NetworkHandle {
             client_id,
+            family,
             request_tx: sender.unwrap_or_else(RequestSender::disconnected),
             control_tx: self.control_tx.clone(),
             response_rx,
@@ -118,6 +121,18 @@ impl NetworkProcessHandle {
         let _ = self
             .control_tx
             .send(NetworkProcessControl::UnregisterRenderer { client_id });
+    }
+
+    /// End every handle of `family`, as [`Self::unregister_renderer`] ends one:
+    /// its fetches come back with an error and its sockets are closed. A sibling
+    /// that is made later is unregistered from the start.
+    ///
+    /// For an owner that is left behind while it may still run. The broker keeps
+    /// the family in memory until it exits.
+    pub fn end_family(&self, family: NetworkFamily) {
+        let _ = self
+            .control_tx
+            .send(NetworkProcessControl::EndFamily(family));
     }
 
     /// Shutdown the Network Process and wait for the thread to finish.
@@ -159,6 +174,8 @@ type MockResponses = std::collections::HashMap<String, Result<Response, String>>
 pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
+    /// The family that this handle gives to its siblings.
+    pub(super) family: NetworkFamily,
     /// Dedicated sender returned by the broker at registration.
     pub(super) request_tx: RequestSender,
     /// Control channel for registering sibling handles (e.g., for workers).
@@ -282,6 +299,7 @@ impl NetworkHandle {
         let (_response_tx, response_rx) = crossbeam_channel::unbounded();
         Self {
             client_id: 0,
+            family: NetworkFamily(0),
             request_tx,
             control_tx,
             response_rx,
@@ -345,6 +363,9 @@ impl NetworkHandle {
     /// for short-circuiting at the JS layer; the network broker
     /// will register the sibling normally if the broker itself
     /// is alive.
+    ///
+    /// The family is shared: [`NetworkProcessHandle::end_family`] ends the
+    /// sibling too, and a sibling made after it is pre-unregistered.
     #[must_use]
     pub fn create_sibling_handle(&self) -> Self {
         // Client id 0 is that of every disconnected handle.
@@ -360,6 +381,7 @@ impl NetworkHandle {
         let sender = register_with_ack(
             &self.control_tx,
             client_id,
+            self.family,
             response_tx,
             "create_sibling_handle",
         );
@@ -367,6 +389,7 @@ impl NetworkHandle {
 
         Self {
             client_id,
+            family: self.family,
             request_tx: sender.unwrap_or_else(RequestSender::disconnected),
             control_tx: self.control_tx.clone(),
             response_rx,
@@ -390,6 +413,12 @@ impl NetworkHandle {
             #[cfg(feature = "test-hooks")]
             recorded_outgoing: None,
         }
+    }
+
+    /// The family of this handle, for [`NetworkProcessHandle::end_family`].
+    #[must_use]
+    pub fn family(&self) -> NetworkFamily {
+        self.family
     }
 
     /// Get this renderer's client ID.

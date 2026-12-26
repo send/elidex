@@ -74,6 +74,8 @@ pub struct TabBarInfo {
     pub title: String,
     /// Whether this is the currently active tab.
     pub is_active: bool,
+    /// Whether the user closed the tab and its page has not ended yet.
+    pub is_closing: bool,
 }
 
 /// The window title for a document at `url`: `elidex — <display url>`.
@@ -169,11 +171,14 @@ fn render_tab_button(
     max_title_len: usize,
 ) -> Option<ChromeAction> {
     let label = truncate_title(&tab.title, max_title_len);
-    let btn = if tab.is_active {
-        ui.add(egui::Button::new(egui::RichText::new(&label).strong()))
+    let label = egui::RichText::new(label);
+    let btn = ui.button(if tab.is_closing {
+        label.weak()
+    } else if tab.is_active {
+        label.strong()
     } else {
-        ui.button(&label)
-    };
+        label
+    });
     if btn.clicked() && !tab.is_active {
         return Some(ChromeAction::SwitchTab(tab.id));
     }

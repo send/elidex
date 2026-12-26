@@ -90,6 +90,19 @@ pub(super) fn join_pending_with_grace_then_cancel(
 }
 
 impl NetworkProcessState {
+    /// End `client_id`: its connections, its fetches, its registration.
+    /// `RendererToNetwork::Shutdown` ends the connections alone.
+    pub(super) fn unregister_client(&mut self, client_id: u64) {
+        // The replies come first: a cancelled worker sends none, and a handle
+        // that is still in use must see an end of each of its fetches.
+        self.synthesise_aborted_replies_for_client(client_id);
+        self.close_all_for_client(client_id);
+        self.cancel_inflight_fetches_for(client_id);
+        self.requests.remove(client_id);
+        self.emit_renderer_unregistered(client_id);
+        self.clients.remove(&client_id);
+    }
+
     /// Close every WS / SSE connection registered against this
     /// `client_id` and **fan out** their teardown onto a
     /// background thread.
@@ -316,7 +329,7 @@ impl NetworkProcessState {
     /// No-op if `client_id` is not in `self.clients` (the
     /// reply has nowhere to go).
     pub(super) fn synthesise_aborted_replies_for_client(&self, client_id: u64) {
-        let Some(tx) = self.clients.get(&client_id) else {
+        let Some(client) = self.clients.get(&client_id) else {
             return;
         };
         let inflight: Vec<FetchId> = self
@@ -328,7 +341,9 @@ impl NetworkProcessState {
             .map(|(_, fid)| *fid)
             .collect();
         for fid in inflight {
-            let _ = tx.send(NetworkToRenderer::FetchResponse(fid, Err("aborted".into())));
+            let _ = client
+                .response_tx
+                .send(NetworkToRenderer::FetchResponse(fid, Err("aborted".into())));
         }
     }
 
@@ -355,8 +370,10 @@ impl NetworkProcessState {
     /// has nowhere to go) — matches the same defensive check
     /// in `synthesise_aborted_replies_for_client`.
     pub(super) fn emit_renderer_unregistered(&self, client_id: u64) {
-        if let Some(tx) = self.clients.get(&client_id) {
-            let _ = tx.send(NetworkToRenderer::RendererUnregistered);
+        if let Some(client) = self.clients.get(&client_id) {
+            let _ = client
+                .response_tx
+                .send(NetworkToRenderer::RendererUnregistered);
         }
     }
 

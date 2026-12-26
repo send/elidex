@@ -3,7 +3,7 @@
 
 use super::BrokerRequest;
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 
 pub(super) struct Inbox {
@@ -60,7 +60,9 @@ impl Drop for RequestSender {
             .queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = queue.send(Notice::Closed(self.inbox.clone()));
+        if self.inbox.strong_count() != 0 {
+            let _ = queue.send(Notice::Closed(self.inbox.clone()));
+        }
     }
 }
 
@@ -68,6 +70,7 @@ pub(super) struct Requests {
     inboxes: HashMap<u64, Arc<Inbox>>,
     queue: Queue,
     ready: Receiver<Notice>,
+    backlog: VecDeque<Notice>,
 }
 
 pub(super) enum Turn {
@@ -83,6 +86,7 @@ impl Requests {
             inboxes: HashMap::new(),
             queue: Arc::new(Mutex::new(tx)),
             ready,
+            backlog: VecDeque::new(),
         }
     }
 
@@ -109,13 +113,39 @@ impl Requests {
         select.recv(&self.ready);
     }
 
-    pub(super) fn next(&self) -> Option<Turn> {
+    pub(super) fn has_backlog(&self) -> bool {
+        !self.backlog.is_empty()
+    }
+
+    /// Detach the FIFO under the send lock, then filter it without
+    /// holding up new submissions. Survivors precede all later notices.
+    pub(super) fn discard_retired(&mut self) {
+        let (tx, rx) = unbounded();
+        *self
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = tx;
+        let previous = std::mem::replace(&mut self.ready, rx);
+        let live = |notice: &Notice| match notice {
+            Notice::Ready(slot) | Notice::Closed(slot) => slot.strong_count() != 0,
+        };
+        self.backlog.retain(live);
+        self.backlog.extend(previous.try_iter().filter(live));
+    }
+
+    pub(super) fn next(&mut self) -> Option<Turn> {
         // Retired notifications count towards the same per-turn budget.
-        Some(match self.ready.try_recv().ok()? {
-            Notice::Ready(slot) => slot.upgrade().map_or(Turn::Retired, Turn::Ready),
-            Notice::Closed(slot) => slot
-                .upgrade()
-                .map_or(Turn::Retired, |inbox| Turn::Closed(inbox.client)),
-        })
+        Some(
+            match self
+                .backlog
+                .pop_front()
+                .or_else(|| self.ready.try_recv().ok())?
+            {
+                Notice::Ready(slot) => slot.upgrade().map_or(Turn::Retired, Turn::Ready),
+                Notice::Closed(slot) => slot
+                    .upgrade()
+                    .map_or(Turn::Retired, |inbox| Turn::Closed(inbox.client)),
+            },
+        )
     }
 }

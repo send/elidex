@@ -8,11 +8,23 @@ fn register(
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
 ) {
+    register_family(state, client_id, NetworkFamily(client_id))
+}
+
+fn register_family(
+    state: &mut NetworkProcessState,
+    client_id: u64,
+    family: NetworkFamily,
+) -> (
+    RequestSender,
+    crossbeam_channel::Receiver<NetworkToRenderer>,
+) {
     let (response_tx, replies) = crossbeam_channel::unbounded();
     let (ack_tx, ack) = crossbeam_channel::bounded(1);
     assert!(
         state.handle_control(NetworkProcessControl::RegisterRenderer {
             client_id,
+            family,
             response_tx,
             ack_tx
         })
@@ -86,4 +98,55 @@ fn connection_turn_budget_is_shared_and_includes_retired_requests() {
     assert!(state.waiting.is_empty());
     state.drain_requests(&client);
     assert_eq!(state.waiting[0].1, id);
+}
+
+#[test]
+fn end_family_removes_waiting_and_pending_requests_in_order() {
+    let mut state = NetworkProcessState::new(4);
+    state.active_workers = 4;
+    let client = Arc::new(NetClient::default());
+    let family = NetworkFamily(1);
+    let (a, _ra) = register(&mut state, 1);
+    let (b, _rb) = register_family(&mut state, 2, family);
+    let (other, _rc) = register(&mut state, 3);
+    fetch(&a);
+    fetch(&b);
+    state.drain_requests(&client);
+    assert_eq!(state.waiting.len(), 2);
+    let first = fetch(&other);
+    for _ in 0..64 {
+        fetch(&a);
+        fetch(&b);
+    }
+    let second = fetch(&other);
+    state.handle_control(NetworkProcessControl::EndFamily(family));
+    assert!(state.waiting.is_empty());
+    for sender in [a, b] {
+        assert!(sender
+            .send(BrokerRequest::Message(RendererToNetwork::Shutdown))
+            .is_err());
+    }
+    let third = fetch(&other);
+    state.drain_requests(&client);
+    let order: Vec<_> = state.waiting.iter().map(|entry| entry.1).collect();
+    assert_eq!(order, [first, second, third]);
+    assert!(state.requests.next().is_none());
+}
+
+#[test]
+fn ended_family_declines_registration_without_a_receiver() {
+    let mut state = NetworkProcessState::new(1);
+    let family = NetworkFamily(1);
+    state.handle_control(NetworkProcessControl::EndFamily(family));
+    let (response_tx, _responses) = crossbeam_channel::unbounded();
+    let (ack_tx, ack) = crossbeam_channel::bounded(1);
+    state.handle_control(NetworkProcessControl::RegisterRenderer {
+        client_id: 2,
+        family,
+        response_tx,
+        ack_tx,
+    });
+    assert!(matches!(ack.try_recv(), Err(TryRecvError::Disconnected)));
+    assert!(!state.clients.contains_key(&2));
+    assert!(state.requests.next().is_none());
 }

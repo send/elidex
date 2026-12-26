@@ -76,6 +76,15 @@ pub use handle::{
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FetchId(u64);
 
+/// The handles that end together: the one that
+/// [`NetworkProcessHandle::create_renderer_handle`] made, its siblings, and
+/// theirs. [`NetworkProcessHandle::end_family`] ends all of them.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct NetworkFamily(
+    /// The client ID of the handle that started the family.
+    u64,
+);
+
 /// Monotonic counter for renderer client IDs.
 pub(super) static CLIENT_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -185,6 +194,9 @@ enum NetworkProcessControl {
     RegisterRenderer {
         /// Unique client identifier.
         client_id: u64,
+        /// The family of the handle. The broker registers no client of a family
+        /// that has ended: it drops `ack_tx` instead.
+        family: NetworkFamily,
         /// Channel to send responses/events to this renderer.
         response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
         /// One-shot registration reply. Its sender can submit requests
@@ -196,6 +208,8 @@ enum NetworkProcessControl {
         /// Client ID to remove.
         client_id: u64,
     },
+    /// End every client of a family, and each one that registers later.
+    EndFamily(NetworkFamily),
     /// Shutdown the Network Process.
     Shutdown,
 }

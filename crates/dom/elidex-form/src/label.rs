@@ -78,16 +78,13 @@ pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
 }
 
 /// HTML §4.10.4 uses the first labelable descendant in tree order only
-/// when `for` is absent. This helper also searches descendants when an
-/// explicit `for` fails to resolve (`#11-label-for-unresolved-fallback`).
+/// when `for` is absent.
 #[must_use]
 pub fn find_label_target(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
-    // First check for explicit `for` attribute.
-    if let Some(target) = resolve_label_for(dom, label_entity) {
-        return Some(target);
+    if dom.has_attribute(label_entity, "for") {
+        return resolve_label_for(dom, label_entity);
     }
 
-    // None also covers an empty for attribute or a missing target.
     find_first_descendant_control(dom, label_entity, 0)
 }
 

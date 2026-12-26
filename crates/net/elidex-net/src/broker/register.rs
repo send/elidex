@@ -21,7 +21,7 @@
 
 use std::time::Duration;
 
-use super::{requests::RequestSender, NetworkProcessControl, NetworkToRenderer};
+use super::{requests::RequestSender, NetworkFamily, NetworkProcessControl, NetworkToRenderer};
 
 /// Slot #10.6c: upper bound a renderer-creation call waits for
 /// the broker's `RegisterRenderer` ack.
@@ -59,11 +59,12 @@ use super::{requests::RequestSender, NetworkProcessControl, NetworkToRenderer};
 /// preventing pair is processed in order — Copilot R1 F1).
 pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Slot #10.6c: send `RegisterRenderer { client_id, response_tx,
-/// ack_tx }` on `control_tx` and block on the ack receiver up
+/// Slot #10.6c: send `RegisterRenderer { client_id, family,
+/// response_tx, ack_tx }` on `control_tx` and block on the ack receiver up
 /// to [`REGISTER_ACK_TIMEOUT`].  Returns `None` when the caller
 /// should construct a **pre-unregistered** [`super::handle::NetworkHandle`]
-/// (the ack was lost — broker is hung or already gone),
+/// (the ack was lost — broker is hung or already gone — or the
+/// broker refused it because `family` has ended),
 /// and the connection sender on a healthy ack.
 ///
 /// `caller_label` distinguishes the warn-log emit site
@@ -82,12 +83,14 @@ pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 pub(super) fn register_with_ack(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
+    family: NetworkFamily,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
 ) -> Option<RequestSender> {
     register_with_ack_for_test(
         control_tx,
         client_id,
+        family,
         response_tx,
         caller_label,
         REGISTER_ACK_TIMEOUT,
@@ -103,6 +106,7 @@ pub(super) fn register_with_ack(
 fn register_with_ack_for_test(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
+    family: NetworkFamily,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
     timeout: Duration,
@@ -112,6 +116,7 @@ fn register_with_ack_for_test(
     if control_tx
         .send(NetworkProcessControl::RegisterRenderer {
             client_id,
+            family,
             response_tx,
             ack_tx,
         })
@@ -171,11 +176,13 @@ fn register_with_ack_for_test(
             tracing::warn!(
                 client_id,
                 caller = caller_label,
-                "RegisterRenderer ack channel disconnected — broker exited \
-                 before acking; returning a pre-unregistered handle"
+                "RegisterRenderer ack channel disconnected — the family has \
+                 ended or the broker exited before acking; returning a \
+                 pre-unregistered handle"
             );
             // No follow-up needed: Disconnected means the broker
-            // exited without sending the ack, which means the
+            // dropped the ack because the family has ended, or
+            // exited without sending it, which means the
             // Register message was either never processed (and
             // got dropped along with `control_rx`) OR the ack_tx
             // was dropped without a send.  Either way there is
@@ -223,6 +230,7 @@ mod tests {
         let sender = register_with_ack_for_test(
             &control_tx,
             999,
+            NetworkFamily(999),
             response_tx,
             "test",
             Duration::from_millis(20),
@@ -282,6 +290,7 @@ mod tests {
         let sender = register_with_ack_for_test(
             &control_tx,
             42,
+            NetworkFamily(42),
             response_tx,
             "test",
             // The timeout would only fire if we got past the
@@ -317,10 +326,16 @@ mod tests {
             ack_tx.send(requests.register(client_id)).unwrap();
             requests
         });
-        let sender =
-            register_with_ack_for_test(&control_tx, 7, response_tx, "test", Duration::from_secs(2))
-                .unwrap();
-        let requests = surrogate.join().unwrap();
+        let sender = register_with_ack_for_test(
+            &control_tx,
+            7,
+            NetworkFamily(7),
+            response_tx,
+            "test",
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let mut requests = surrogate.join().unwrap();
         sender
             .send(BrokerRequest::Message(RendererToNetwork::Shutdown))
             .unwrap();
@@ -371,6 +386,7 @@ mod tests {
             let sender = register_with_ack_for_test(
                 &control_tx_for_helper,
                 123,
+                NetworkFamily(123),
                 response_tx,
                 "test",
                 // Generous timeout: the disconnect should fire well
@@ -401,6 +417,7 @@ mod tests {
                 client_id,
                 response_tx,
                 ack_tx,
+                ..
             } => (client_id, ack_tx, response_tx),
             other => panic!("expected RegisterRenderer, got {other:?}"),
         };
