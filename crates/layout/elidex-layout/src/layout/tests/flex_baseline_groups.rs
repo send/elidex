@@ -248,6 +248,36 @@ fn scroll_container_baseline_not_clamped() {
     );
 }
 
+/// CSS Align 3 §9.1: the baseline of a flex container that is a scroll container is not below its
+/// bottom border edge, whether it is that of a box or of a text.
+#[test]
+fn baseline_of_a_flex_scroll_container() {
+    let small = "{*width:10px;height:10px}";
+    for (overflow, box_y, text_y) in [("hidden", 0., 14.8 - 10.), ("clip", 30., 0.)] {
+        let inner = format!("width:80px;min-width:0;height:10px;overflow:{overflow};CENTRE");
+        let start = "align-items:flex-start";
+        check_row(
+            &format!("{{*{inner};{start}{{width:20px;height:40px}}}}{small}"),
+            &[[0., 10. + box_y], [0., 10.], [box_y, 10.]],
+        );
+        check_row(
+            &format!("{{*{inner};{start}{{T}}}}{{*ITEM{{T}}}}"),
+            &[[0., 20.], [text_y, 10.], [0., 20.]],
+        );
+    }
+}
+
+/// CSS Flexbox 1 §8.5, main-axis step 2: the items aligned by their last baselines come before
+/// the first item of the line.
+#[test]
+fn last_baselines_give_the_baseline_of_a_row() {
+    let items = "{align-self:flex-start;width:10px;height:10px}{width:10px;height:40px}{width:10px;height:20px}";
+    check_row(
+        &format!("{{*CENTRE;width:80px;height:40px;align-items:last baseline{items}}}{{*width:10px;height:10px}}"),
+        &[[0., 40.], [0., 40.], [30., 10.]],
+    );
+}
+
 /// The edges between an item's border box and its baseline are those its layout returns: half of
 /// the collapsed borders of a table (CSS Tables 3 §3.4), and not those of its style.
 #[test]

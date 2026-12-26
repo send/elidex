@@ -1,7 +1,7 @@
 //! The first baseline of a flex container (CSS Flexbox 1 §8.5), from items whose answers are given.
 
 use super::*;
-use elidex_plugin::{AlignSelf, WritingMode};
+use elidex_plugin::{AlignSelf, Overflow, WritingMode};
 
 /// The first baseline that an item answers, from the top of its content box.
 struct Answer(f32);
@@ -202,5 +202,87 @@ fn a_container_in_a_vertical_writing_mode() {
             let items = [aligned(20., Some(5.), TB), item(40., Some(30.))];
             assert_eq!(baseline_of(400., container, &items), None);
         }
+    }
+}
+
+/// §8.5, main-axis step 2: without an item aligned by its first baseline, those aligned by their
+/// last one come before every other item. They stand at the bottom of the line.
+#[test]
+fn items_aligned_by_their_last_baseline() {
+    let last = |height, answer| {
+        let (mut style, answer) = item(height, answer);
+        style.align_self = AlignSelf::LastBaseline;
+        (style, answer)
+    };
+    let of = |items: &[_]| baseline_of(400., row(), items);
+    let (tall, before) = (item(40., None), item(10., Some(5.)));
+    assert_eq!(
+        of(&[before.clone(), tall.clone(), last(20., None)]),
+        Some(40.)
+    );
+    let answers = [
+        before.clone(),
+        tall.clone(),
+        last(20., None),
+        last(20., Some(5.)),
+    ];
+    assert_eq!(of(&answers), Some(25.));
+    let with_first = [last(40., Some(30.)), aligned(20., Some(5.), TB)];
+    assert_eq!(of(&with_first), Some(5.), "step 1");
+    let mut auto_margin = last(20., None);
+    auto_margin.0.margin_top = Dimension::Auto;
+    assert_eq!(of(&[before, tall, auto_margin]), Some(5.), "auto margin");
+    let column = ComputedStyle {
+        flex_direction: FlexDirection::Column,
+        ..row()
+    };
+    let items = [item(10., None), last(20., Some(5.))];
+    assert_eq!(baseline_of(400., column, &items), Some(10.), "column");
+}
+
+/// CSS Align 3 §9.1, the last paragraph: the baseline of a scroll container is not outside its
+/// border edges, wherever it comes from.
+#[test]
+fn a_scroll_container() {
+    const TWO: Dimension = Dimension::Length(2.);
+    let of = |overflow, align_items, flex_direction, item| {
+        let container = ComputedStyle {
+            height: Dimension::Length(10.),
+            padding: EdgeSizes {
+                top: TWO,
+                right: TWO,
+                bottom: TWO,
+                left: TWO,
+            },
+            overflow_x: overflow,
+            overflow_y: overflow,
+            align_items,
+            flex_direction,
+            ..flex_container()
+        };
+        baseline_of(400., container, &[item])
+    };
+    let (row, column) = (FlexDirection::Row, FlexDirection::Column);
+    let start = AlignItems::FlexStart;
+    for overflow in [Overflow::Hidden, Overflow::Auto, Overflow::Scroll] {
+        for direction in [row, column] {
+            let mut high = item(40., None);
+            high.0.flex_shrink = 0.;
+            assert_eq!(
+                of(overflow, start, direction, high),
+                Some(12.),
+                "synthesized"
+            );
+        }
+        assert_eq!(of(overflow, start, row, item(40., Some(30.))), Some(12.));
+        let shared = aligned(40., Some(30.), TB);
+        assert_eq!(of(overflow, start, row, shared), Some(12.), "shared");
+        assert_eq!(of(overflow, start, row, item(40., Some(5.))), Some(5.));
+        let above = item(40., Some(5.));
+        assert_eq!(of(overflow, AlignItems::FlexEnd, row, above), Some(-2.));
+    }
+    for overflow in [Overflow::Visible, Overflow::Clip] {
+        assert_eq!(of(overflow, start, row, item(40., Some(30.))), Some(30.));
+        assert_eq!(of(overflow, start, row, item(40., None)), Some(40.));
     }
 }
