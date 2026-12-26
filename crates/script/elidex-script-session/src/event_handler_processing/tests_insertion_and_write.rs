@@ -54,18 +54,26 @@ fn u1_second_insertion_does_not_reraw() {
     );
 }
 
-// ---- U2 (window pin, X-W): a Window-delegating pair is re-raw'd at every insertion ----
+// ---- U2 (D-T7): a move writes no Window-delegating pair ----
 #[test]
-fn u2_window_delegating_pair_reraw_at_move() {
+fn u2_window_delegating_pair_not_written_at_move() {
     let (mut dom, p1, p2) = live_page(compat());
     let window = dom.window_entity().expect("window");
-    let b = elem(&mut dom, "body", &[("onhashchange", "X")]);
+    let b = elem(&mut dom, "body", &[]);
     append(&mut dom, p1, b);
-    assert_eq!(entry(&dom, window, "hashchange"), raw("X"));
+    let _ = dom.set_attribute(b, "onhashchange", "X");
+    assert_eq!(
+        entry(&dom, window, "hashchange"),
+        raw("X"),
+        "control: the attribute change writes the Window"
+    );
     take_uncompiled(&mut dom, window, "hashchange");
     append(&mut dom, p2, b);
-    // HEAD's re-raw. Spec: None; slice b (S-5) inverts this pin.
-    assert_eq!(entry(&dom, window, "hashchange"), raw("X"));
+    assert_eq!(
+        entry(&dom, window, "hashchange"),
+        Entry::NoSource,
+        "U2: the move writes nothing"
+    );
 }
 
 fn core_policy() -> elidex_plugin::SpecLevelPolicy {
@@ -241,7 +249,11 @@ fn p1_i_window_delegating_only_element_unmarked() {
     let b = elem(&mut dom, "body", &[("onhashchange", "X")]);
     append(&mut dom, p1, b);
     assert!(!is_marked(&dom, b), "P1 (i): not marked");
-    assert_eq!(entry(&dom, window, "hashchange"), raw("X"));
+    assert_eq!(
+        entry(&dom, window, "hashchange"),
+        Entry::Absent,
+        "P1 (i): the insertion writes nothing on the Window"
+    );
 }
 
 // ---- P1 (ii) (new state, C-1, red-first): a mixed element is marked ----

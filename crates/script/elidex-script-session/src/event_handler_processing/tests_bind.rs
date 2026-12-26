@@ -5,8 +5,10 @@
 //! installed, then `initialize_from_tree` runs on a fresh consumer; every
 //! second call uses another fresh consumer (umbrella H13).
 //!
-//! U8 (iii) asserts a delivery the pre-fix base cannot make (plan §0.6 C-1),
-//! so it is a separate red-first test beside the U8 (i), (ii) guard.
+//! U8 (i) is a guard; U8 (ii) and U8 (iii) assert deliveries, each in its own
+//! test. U8 (ii) is T3's (D-T15,
+//! `docs/plans/2026-10-eh-attrs-t3-target-determination.md`): the bind pass visits
+//! template contents.
 
 use elidex_ecs::{EcsDom, Entity, ShadowRootMode, MAX_ANCESTOR_DEPTH};
 
@@ -69,11 +71,11 @@ fn u8_world(dom: &mut EcsDom) -> (Entity, Entity, Entity, Entity) {
     (doc, other, in_tpl, in_shadow)
 }
 
-// ---- U8 (i), (ii) (guard, K-5): another document and template contents are not reached ----
+// ---- U8 (i) (guard, K-5): another document is not reached ----
 #[test]
-fn u8_i_ii_bind_skips_other_document_and_template_contents() {
+fn u8_i_bind_skips_other_document() {
     let mut dom = EcsDom::new();
-    let (doc, other, in_tpl, _in_shadow) = u8_world(&mut dom);
+    let (doc, other, _in_tpl, _in_shadow) = u8_world(&mut dom);
     init_fresh(&mut dom, doc, compat());
     assert_eq!(
         entry(&dom, other, "click"),
@@ -81,12 +83,20 @@ fn u8_i_ii_bind_skips_other_document_and_template_contents() {
         "U8 (i): no entry"
     );
     assert!(!is_marked(&dom, other), "U8 (i): unmarked");
+}
+
+// ---- U8 (ii) (red-first, D-T15): the bind pass visits template contents ----
+#[test]
+fn u8_ii_bind_delivers_inside_template_contents() {
+    let mut dom = EcsDom::new();
+    let (doc, _other, in_tpl, _in_shadow) = u8_world(&mut dom);
+    init_fresh(&mut dom, doc, compat());
     assert_eq!(
         entry(&dom, in_tpl, "click"),
-        Entry::Absent,
-        "U8 (ii): no entry"
+        raw("window.hit = 2"),
+        "U8 (ii): delivered"
     );
-    assert!(!is_marked(&dom, in_tpl), "U8 (ii): unmarked");
+    assert!(is_marked(&dom, in_tpl), "U8 (ii): marked");
 }
 
 // ---- U8 (iii) (red-first, C-1, K-6): the bind pass walks shadow trees ----

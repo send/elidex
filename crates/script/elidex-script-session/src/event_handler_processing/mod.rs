@@ -494,3 +494,5 @@ mod tests_applicability;
 mod tests_bind;
 #[cfg(test)]
 mod tests_insertion_and_write;
+#[cfg(test)]
+mod tests_target;

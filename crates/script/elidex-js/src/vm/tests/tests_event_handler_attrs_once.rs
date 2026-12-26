@@ -211,9 +211,9 @@ fn c7_set_attribute_replaces_delivered_handler() {
     });
 }
 
-// ---- C9 (guard, I1×I4): a clone is a new, unmarked origin ----
+// ---- C9 (I1×I4): a clone is a new origin, processed and marked at its creation ----
 #[test]
-fn c9_clone_is_unprocessed_origin() {
+fn c9_clone_is_processed_at_creation() {
     with_page(|vm| {
         vm.eval(PRELUDE).expect("prelude");
         vm.eval(
@@ -234,7 +234,7 @@ fn c9_clone_is_unprocessed_origin() {
             .world()
             .get::<&HandlerAttrsProcessed>(c)
             .is_ok();
-        assert!(!marked, "C9: c unmarked before its insertion");
+        assert!(marked, "C9: c marked before its insertion");
         vm.eval(
             "el.append(c); \
              r.push(typeof c.onclick === 'function', c.onclick !== fn); \

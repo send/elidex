@@ -180,6 +180,26 @@ fn e4_initial_body_weh_attribute_delivered_to_window() {
     );
 }
 
+// ---- T-E1 (red, T3 memo §6.3): an initial <body onload> is the Window's and runs once ----
+#[test]
+fn t_e1_initial_body_onload_runs_once_at_the_window() {
+    let (pipeline, _np) = build_main_document(concat!(
+        "<body onload=\"window.n = (window.n || 0) + 1; ",
+        "document.body.dataset.l = [window.n, event.target === document, this === window].join()\">",
+        "<script>document.body.dataset.ran=1;",
+        ctl_listen!("window", "load"),
+        ctl_end!(),
+        "</script>"
+    ));
+    assert_ran(&pipeline);
+    assert_head_control(&pipeline, "1");
+    assert_eq!(
+        probe_body_attr(&pipeline, "data-l").as_deref(),
+        Some("1,true,true"),
+        "T-E1: one run, target the Document, this the Window"
+    );
+}
+
 // ---- E5 (red): URL-loaded iframe, out-of-process entry (`load.rs:327`) ----
 #[test]
 fn e5_oop_iframe_initial_html_handler_runs() {

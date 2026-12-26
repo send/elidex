@@ -14,9 +14,7 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_script_session::SessionCore;
-
-use super::super::test_helpers::{bind_vm, eval_str, with_page};
+use super::super::test_helpers::{eval_str, parsed_page_cell, with_page};
 use super::super::Vm;
 
 /// `dp` / `dp2` (memo §6 header) and the result array `r`.
@@ -37,33 +35,6 @@ fn run_in(vm: &mut Vm, script: &str) -> String {
     vm.eval(PRELUDE).expect("prelude");
     vm.eval(script).expect("cell script");
     eval_str(vm, "r.join()")
-}
-
-/// Bind a VM to a page whose initial HTML is parsed by one parser tier
-/// (`strict` = Tier-1, else the tolerant html5ever converter), run
-/// [`PRELUDE`] + `script`, return `r.join()`.
-fn parsed_page_cell(strict: bool, html: &str, script: &str) -> String {
-    struct Bound(Vm);
-    impl Drop for Bound {
-        fn drop(&mut self) {
-            self.0.unbind();
-        }
-    }
-    let mut parsed = if strict {
-        elidex_html_parser::parse_strict(html).expect("conforming input parses strict")
-    } else {
-        elidex_html_parser::parse_html(html)
-    };
-    let mut session = SessionCore::new();
-    let mut bound = Bound(Vm::new());
-    #[allow(unsafe_code)]
-    // SAFETY: `parsed.dom` and `session` are declared before `bound`, so the
-    // guard unbinds (on return or unwind) before either is dropped; neither
-    // is touched while bound.
-    unsafe {
-        bind_vm(&mut bound.0, &mut session, &mut parsed.dom, parsed.document);
-    }
-    run_in(&mut bound.0, script)
 }
 
 // ---- T1: a DOMParser node (and its child) appended to the page ----
@@ -111,18 +82,21 @@ const T3_CONTROL: &str =
 
 #[test]
 fn t3_strict_removed_parse_node_keeps_its_adopted_document() {
-    assert_eq!(parsed_page_cell(true, T3_HTML, T3), "true,true");
+    assert_eq!(parsed_page_cell(true, T3_HTML, PRELUDE, T3), "true,true");
 }
 
 #[test]
 fn t3_tolerant_removed_parse_node_keeps_its_adopted_document() {
-    assert_eq!(parsed_page_cell(false, T3_HTML, T3), "true,true");
+    assert_eq!(parsed_page_cell(false, T3_HTML, PRELUDE, T3), "true,true");
 }
 
 #[test]
 fn t3_control_both_tiers() {
-    assert_eq!(parsed_page_cell(true, T3_HTML, T3_CONTROL), "true");
-    assert_eq!(parsed_page_cell(false, T3_HTML, T3_CONTROL), "true");
+    assert_eq!(parsed_page_cell(true, T3_HTML, PRELUDE, T3_CONTROL), "true");
+    assert_eq!(
+        parsed_page_cell(false, T3_HTML, PRELUDE, T3_CONTROL),
+        "true"
+    );
 }
 
 // ---- T4: a shadow host moved between DOMParser documents (P-6) ----
