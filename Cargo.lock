@@ -2216,6 +2216,7 @@ dependencies = [
  "elidex-api-ws",
  "elidex-plugin",
  "futures-util",
+ "h2",
  "http",
  "http-body-util",
  "hyper",

@@ -1,0 +1,698 @@
+//! Reuse after disconnect, a stalled response, or a change of credentials.
+use super::*;
+use futures_util::FutureExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+
+async fn setup() -> (HttpTransport, TcpListener, Request) {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = Request {
+        method: "GET".into(),
+        url: format!("http://{}/", peer.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+        ..Default::default()
+    };
+    let mut transport = HttpTransport::with_config(TransportConfig {
+        allow_private_ips: true,
+        request_timeout: Duration::from_secs(5),
+        ..Default::default()
+    });
+    transport.reuse_wait = Duration::from_secs(2);
+    (transport, peer, request)
+}
+
+async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(b"\r\n\r\n") {
+        bytes.push(stream.read_u8().await.unwrap());
+    }
+    bytes
+}
+
+async fn disconnect(method: &str, after_read: bool, partial: bool) {
+    let (transport, peer, mut request) = setup().await;
+    let retry = !partial && method == "GET";
+    let client = async {
+        transport.send(&request, None).await.unwrap();
+        request.method = method.into();
+        transport.send(&request, None).await
+    };
+    let server = async {
+        let (mut first, _) = peer.accept().await.unwrap();
+        head(&mut first).await;
+        first.write_all(OK).await.unwrap();
+        if after_read {
+            assert!(head(&mut first).await.starts_with(method.as_bytes()));
+            if partial {
+                first.write_all(b"HTTP/1.1 ").await.unwrap();
+            }
+        }
+        drop(first);
+        if retry {
+            let (mut next, _) = peer.accept().await.unwrap();
+            assert!(head(&mut next).await.starts_with(b"GET "));
+            next.write_all(OK).await.unwrap();
+        }
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+    if retry {
+        assert_eq!(result.unwrap().status, 200);
+    } else {
+        assert_eq!(result.unwrap_err().kind, NetErrorKind::Other);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), peer.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn stale_keep_alive_retries_only_before_a_response() {
+    disconnect("GET", false, false).await;
+    disconnect("GET", true, false).await;
+    disconnect("GET", true, true).await;
+    disconnect("POST", true, false).await;
+}
+
+#[tokio::test]
+async fn credentials_choose_distinct_connections() {
+    let (transport, peer, mut request) = setup().await;
+    let client = async {
+        for mode in [
+            crate::CredentialsMode::Include,
+            crate::CredentialsMode::Omit,
+            crate::CredentialsMode::SameOrigin,
+        ] {
+            request.credentials = mode;
+            assert_eq!(transport.send(&request, None).await.unwrap().status, 200);
+        }
+    };
+    let server = async {
+        let (mut first, _) = peer.accept().await.unwrap();
+        head(&mut first).await;
+        first.write_all(OK).await.unwrap();
+        let (mut second, _) = peer.accept().await.unwrap();
+        head(&mut second).await;
+        second.write_all(OK).await.unwrap();
+        head(&mut first).await;
+        first.write_all(OK).await.unwrap();
+    };
+    tokio::join!(client, server);
+}
+
+#[tokio::test]
+async fn complete_early_response_does_not_wait_for_upload() {
+    let (mut transport, _peer, mut request) = setup().await;
+    transport = HttpTransport::with_config(TransportConfig {
+        max_total_connections: 0,
+        ..transport.config.clone()
+    });
+    request.method = "POST".into();
+    request.body = Bytes::from(vec![1; 1024 * 1024]);
+    let mut server = transport.script_http1(&request.url, true).await;
+    let reply = async {
+        head(&mut server).await;
+        server
+            .write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+    };
+    let (response, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::join!(transport.send(&request, None), reply)
+    })
+    .await
+    .unwrap();
+    assert_eq!(response.unwrap().status, 413);
+}
+
+#[tokio::test]
+async fn timed_out_h2_is_not_reused() {
+    let (mut transport, peer, request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let mut pending = Box::pin(transport.send(&request, None));
+    let _stalled = tokio::select! {
+        result = &mut pending => panic!("unexpected response {result:?}"),
+        connection = async {
+            let (stream, _) = peer.accept().await.unwrap();
+            let mut conn = h2::server::handshake(stream).await.unwrap();
+            let (_, reply) = conn.accept().await.unwrap().unwrap();
+            (conn, reply)
+        } => connection,
+    };
+    tokio::time::pause();
+    tokio::time::advance(transport.config.request_timeout).await;
+    assert_eq!(pending.await.unwrap_err().kind, NetErrorKind::Timeout);
+    tokio::time::resume();
+    let next = async {
+        let (stream, _) = peer.accept().await.unwrap();
+        let mut conn = h2::server::handshake(stream).await.unwrap();
+        let (_, mut reply) = conn.accept().await.unwrap().unwrap();
+        reply.send_response(http::Response::new(()), true).unwrap();
+        while let Some(Ok(_)) = conn.accept().await {}
+    };
+    tokio::select! {
+        result = transport.send(&request, None) => assert_eq!(result.unwrap().status, 200),
+        () = next => panic!("new driver stopped"),
+    }
+}
+
+#[tokio::test]
+async fn closed_sender_returns_unsent_post() {
+    let (transport, _peer, mut request) = setup().await;
+    request.method = "POST".into();
+    let (client, server) = tokio::io::duplex(4096);
+    let (sender, driver) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(client))
+            .await
+            .unwrap();
+    drop(server);
+    drop(driver);
+    let task = tokio::spawn(async {});
+    let mut guard = SendGuard {
+        uploaded: None,
+        conn: Some(PooledConnection::H1(crate::pool::H1 {
+            sender,
+            progress: Arc::default(),
+            _driver: crate::pool::Driver::new(&task, None),
+        })),
+        pool: Arc::clone(&transport.pool),
+        url: request.url.clone(),
+        credentials: true,
+    };
+    let (_, retry) = guard
+        .send(transport.build_request(&request).unwrap())
+        .await
+        .unwrap_err();
+    assert!(retry);
+}
+
+// A raw peer controls GOAWAY's last stream ID and keeps the socket open.
+async fn frame(stream: &mut tokio::net::TcpStream) -> std::io::Result<(u8, u32, Vec<u8>)> {
+    let mut header = [0; 9];
+    stream.read_exact(&mut header).await?;
+    let size = u32::from_be_bytes([0, header[0], header[1], header[2]]);
+    let mut data = vec![0; usize::try_from(size).unwrap()];
+    stream.read_exact(&mut data).await?;
+    Ok((
+        header[3],
+        u32::from_be_bytes(header[5..].try_into().unwrap()),
+        data,
+    ))
+}
+
+async fn headers(stream: &mut tokio::net::TcpStream, expected: u32) {
+    loop {
+        let (kind, id, _) = frame(stream).await.unwrap();
+        if kind == 1 {
+            assert_eq!(id, expected);
+            return;
+        }
+    }
+}
+
+async fn handshake(peer: &TcpListener) -> tokio::net::TcpStream {
+    let (mut stream, _) = peer.accept().await.unwrap();
+    let mut preface = [0; 24];
+    stream.read_exact(&mut preface).await.unwrap();
+    assert_eq!(frame(&mut stream).await.unwrap().0, 4);
+    stream
+        .write_all(&[0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    headers(&mut stream, 1).await;
+    // HEADERS, END_HEADERS | END_STREAM, HPACK static :status 200.
+    stream
+        .write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 1, 0x88])
+        .await
+        .unwrap();
+    stream
+}
+
+async fn retry_h2(method: &str, error: &[u8], retry: bool) {
+    let (mut transport, peer, mut request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let client = async {
+        transport.send(&request, None).await.unwrap();
+        request.method = method.into();
+        let result = transport.send(&request, None).await;
+        if retry {
+            assert!(result.is_ok(), "{method} {result:?}");
+        }
+        result
+    };
+    let server = async {
+        let mut old = handshake(&peer).await;
+        headers(&mut old, 3).await;
+        old.write_all(error).await.unwrap();
+        let keep_alive = (error.get(3) == Some(&3)).then_some(old);
+        if retry {
+            let _next = handshake(&peer).await;
+        }
+        keep_alive
+    };
+    let (response, _reset_peer) = tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+    if retry {
+        assert_eq!(response.unwrap().status, 200);
+    } else {
+        assert_eq!(response.unwrap_err().kind, NetErrorKind::Other);
+    }
+}
+
+#[tokio::test]
+async fn goaway_retries_only_idempotent_requests() {
+    for last in [1, 3] {
+        retry_h2(
+            "GET",
+            &[0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, last, 0, 0, 0, 0],
+            true,
+        )
+        .await;
+        retry_h2(
+            "POST",
+            &[0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, last, 0, 0, 0, 0],
+            false,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn only_remote_refused_stream_guarantees_non_processing_on_reset() {
+    retry_h2("GET", &[0, 0, 4, 3, 0, 0, 0, 0, 3, 0, 0, 0, 8], false).await;
+    for reason in [7, 8] {
+        retry_h2(
+            "POST",
+            &[0, 0, 4, 3, 0, 0, 0, 0, 3, 0, 0, 0, reason],
+            reason == 7,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn unfinished_post_retires_before_next_get() {
+    let (transport, peer, mut request) = setup().await;
+    let client = async {
+        request.method = "POST".into();
+        request.body = Bytes::from(vec![1; 16 * 1024 * 1024]);
+        assert_eq!(transport.send(&request, None).await.unwrap().status, 413);
+        request.method = "GET".into();
+        request.body = Bytes::new();
+        assert_eq!(transport.send(&request, None).await.unwrap().status, 200);
+    };
+    let server = async {
+        let (mut old, _) = peer.accept().await.unwrap();
+        assert!(head(&mut old).await.starts_with(b"POST "));
+        let mut prefix = vec![0; 8192];
+        old.read_exact(&mut prefix).await.unwrap();
+        assert!(prefix.iter().all(|&byte| byte == 1));
+        old.write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        let (mut fresh, _) = peer.accept().await.unwrap();
+        assert!(head(&mut fresh).await.starts_with(b"GET "));
+        fresh.write_all(OK).await.unwrap();
+        let mut buf = vec![0; 8192];
+        let mut drained = prefix.len();
+        while let Ok(n) = old.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            drained += n;
+        }
+        assert!(drained < 16 * 1024 * 1024);
+    };
+    tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn reused_h2_disconnect_before_response_retries_only_idempotent_requests() {
+    retry_h2("POST", &[], false).await;
+    retry_h2("GET", &[], true).await;
+}
+#[tokio::test]
+async fn full_connection_is_skipped() {
+    let (mut transport, peer, req) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut first = std::pin::pin!(transport.send(&req, None));
+        let mut stream = tokio::select! {
+            r = &mut first => panic!("{r:?}"),
+            s = async {
+                let (mut s,_) = peer.accept().await.unwrap();
+                let mut preface = [0;24];
+                s.read_exact(&mut preface).await.unwrap();
+                s.write_all(&[0,0,6,4,0,0,0,0,0,0,3,0,0,0,1]).await.unwrap();
+                headers(&mut s,1).await;
+                s
+            } => s
+        };
+        let (second, mut tcp) = tokio::join!(transport.send(&req, None), handshake(&peer));
+        second.unwrap();
+        stream
+            .write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 1, 0x88])
+            .await
+            .unwrap();
+        first.await.unwrap();
+        // An old completion must leave the replacement available.
+        let next = async {
+            headers(&mut tcp, 3).await;
+            tcp.write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 3, 0x88])
+                .await
+                .unwrap();
+        };
+        let (third, ()) = tokio::join!(transport.send(&req, None), next);
+        third.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+async fn put(stream: &mut tokio::net::TcpStream, path: &str) {
+    let line = head(stream).await;
+    assert!(line.starts_with(format!("PUT {path} HTTP/1.1").as_bytes()));
+    let mut body = [0; 5];
+    stream.read_exact(&mut body).await.unwrap();
+    assert_eq!(&body, b"hello");
+}
+
+#[tokio::test]
+async fn redirected_put_retries_only_the_current_hop_once() {
+    #[derive(Clone, Copy)]
+    enum Outcome {
+        Success,
+        Lost,
+        Abort,
+        Expire,
+    }
+    for outcome in [
+        Outcome::Success,
+        Outcome::Lost,
+        Outcome::Abort,
+        Outcome::Expire,
+    ] {
+        let (mut transport, peer, mut request) = setup().await;
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        Arc::get_mut(&mut transport.pool).unwrap().connect_gate = Some(gate.clone());
+        request.method = "PUT".into();
+        request.credentials = crate::CredentialsMode::Omit;
+        request.body = Bytes::from_static(b"hello");
+        let cancel = crate::CancelHandle::new();
+        let client = async {
+            let result = crate::redirect::follow_redirects(
+                &transport,
+                request.clone(),
+                4,
+                None,
+                Some(&cancel),
+                true,
+            )
+            .await;
+            if matches!(outcome, Outcome::Success) {
+                assert_eq!(result.as_ref().unwrap().0.url.path(), "/next");
+                // The fresh retry must have returned the socket to the Omit pool.
+                transport.send(&request, None).await.unwrap();
+            }
+            result
+        };
+        let server = async {
+            let (mut first, _) = peer.accept().await.unwrap();
+            put(&mut first, "/").await;
+            first.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+            put(&mut first, "/next").await;
+            if matches!(outcome, Outcome::Expire) {
+                tokio::time::pause();
+                tokio::time::advance(transport.config.request_timeout / 2).await;
+                tokio::time::resume();
+            }
+            drop(first);
+            let (mut retry, _) = peer.accept().await.unwrap();
+            match outcome {
+                Outcome::Abort => cancel.cancel(),
+                Outcome::Expire => {
+                    tokio::time::pause();
+                    tokio::time::advance(transport.config.request_timeout / 2).await;
+                    tokio::time::resume();
+                }
+                Outcome::Success | Outcome::Lost => {
+                    gate.add_permits(1);
+                    put(&mut retry, "/next").await;
+                    if matches!(outcome, Outcome::Success) {
+                        retry.write_all(OK).await.unwrap();
+                        put(&mut retry, "/").await;
+                        retry.write_all(OK).await.unwrap();
+                    }
+                    return;
+                }
+            }
+            assert_eq!(retry.read(&mut [0]).await.unwrap(), 0);
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(9), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
+        let expected = match outcome {
+            Outcome::Success => continue,
+            Outcome::Lost => NetErrorKind::Other,
+            Outcome::Abort => NetErrorKind::Cancelled,
+            Outcome::Expire => NetErrorKind::Timeout,
+        };
+        assert_eq!(result.unwrap_err().kind, expected);
+        assert!(peer.accept().now_or_never().is_none());
+    }
+}
+
+#[tokio::test]
+async fn early_h2_response_does_not_return_a_blocked_upload_slot() {
+    let (mut transport, peer, mut request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let client = async {
+        request.method = "POST".into();
+        request.body = Bytes::from(vec![1; 256 * 1024]);
+        assert_eq!(transport.send(&request, None).await.unwrap().status, 413);
+        assert!(transport.pool.test_flow().is_none());
+        request.method = "GET".into();
+        request.body = Bytes::new();
+        transport.send(&request, None).await.unwrap();
+    };
+    let server = async {
+        let (mut s, _) = peer.accept().await.unwrap();
+        s.read_exact(&mut [0; 24]).await.unwrap();
+        s.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1])
+            .await
+            .unwrap();
+        headers(&mut s, 1).await;
+        while frame(&mut s).await.unwrap().0 != 0 {}
+        // HPACK literal :status 413. Do not replenish the upload window.
+        s.write_all(&[0, 0, 5, 1, 5, 0, 0, 0, 1, 0x08, 3, b'4', b'1', b'3'])
+            .await
+            .unwrap();
+        handshake(&peer).await
+    };
+    tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_one_h2_stream_leaves_its_sibling_alive() {
+    let (mut transport, peer, request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let cancel = crate::CancelHandle::new();
+    let server = async {
+        let mut s = handshake(&peer).await;
+        headers(&mut s, 3).await;
+        headers(&mut s, 5).await;
+        cancel.cancel();
+        while frame(&mut s).await.unwrap().0 != 3 {}
+        s.write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 5, 0x88])
+            .await
+            .unwrap();
+        s
+    };
+    let client = async {
+        transport.send(&request, None).await.unwrap();
+        let (a, b) = tokio::join!(biased;transport.send(&request,Some(&cancel)),transport.send(&request,None));
+        assert_eq!(a.unwrap_err().kind, NetErrorKind::Cancelled);
+        b.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn completed_h2_upload_returns_its_slot() {
+    let (mut transport, peer, mut request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    request.method = "PUT".into();
+    request.body = Bytes::from_static(b"hello");
+    let server = async {
+        let (mut tcp, _) = peer.accept().await.unwrap();
+        tcp.read_exact(&mut [0; 24]).await.unwrap();
+        tcp.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1])
+            .await
+            .unwrap();
+        for id in [1u8, 3] {
+            headers(&mut tcp, u32::from(id)).await;
+            loop {
+                let (kind, stream, data) = frame(&mut tcp).await.unwrap();
+                if kind == 0 {
+                    assert_eq!(stream, u32::from(id));
+                    assert_eq!(data, b"hello");
+                    break;
+                }
+            }
+            tcp.write_all(&[0, 0, 1, 1, 5, 0, 0, 0, id, 0x88])
+                .await
+                .unwrap();
+        }
+        tcp
+    };
+    let client = async {
+        for _ in 0..2 {
+            transport.send(&request, None).await.unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn transport_owns_framing_across_reuse() {
+    let (transport, peer, mut req) = setup().await;
+    req.method = "POST".into();
+    req.headers.push(("coNTent-length".into(), "100".into()));
+    let client = async {
+        assert_eq!(transport.send(&req, None).await.unwrap().status, 413);
+        req.method = "PUT".into();
+        req.headers
+            .push(("Transfer-Encoding".into(), "chunked".into()));
+        req.body = Bytes::from_static(b"abc");
+        transport.send(&req, None).await.unwrap();
+    };
+    let server = async {
+        let (mut tcp, _) = peer.accept().await.unwrap();
+        let bytes = head(&mut tcp).await;
+        let post = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+        assert!(post.contains("\r\ncontent-length: 0\r\n"), "{post}");
+        tcp.write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        let put = String::from_utf8(head(&mut tcp).await)
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(put.starts_with("put ") && put.contains("\r\ncontent-length: 3\r\n"));
+        assert!(!put.contains("transfer-encoding"));
+        let mut body = [0; 3];
+        tcp.read_exact(&mut body).await.unwrap();
+        assert_eq!(&body, b"abc");
+        tcp.write_all(OK).await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn overflowing_timeout_allows_a_response() {
+    let (mut transport, peer, req) = setup().await;
+    transport.config.request_timeout = Duration::MAX;
+    let server = async {
+        let (mut tcp, _) = peer.accept().await.unwrap();
+        head(&mut tcp).await;
+        tcp.write_all(OK).await.unwrap();
+    };
+    let (response, ()) = tokio::join!(transport.send(&req, None), server);
+    assert_eq!(response.unwrap().status, 200);
+}
+
+#[tokio::test]
+async fn h2_no_error_reset_requires_end_stream() {
+    for (ended, length) in [(true, false), (false, true), (false, false)] {
+        let (mut transport, peer, req) = setup().await;
+        Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+        let client = async {
+            transport.send(&req, None).await.unwrap();
+            transport.send(&req, None).await
+        };
+        let server = async {
+            let mut tcp = handshake(&peer).await;
+            headers(&mut tcp, 3).await;
+            let mut frames = vec![0, 0, if length { 5 } else { 1 }, 1, 4, 0, 0, 0, 3, 0x88];
+            if length {
+                // HPACK literal with indexed name 28 (Content-Length).
+                frames.extend_from_slice(&[0x5c, 2, b'1', b'0']);
+            }
+            frames.extend_from_slice(&[0, 0, 3, 0, u8::from(ended), 0, 0, 0, 3, b'a', b'b', b'c']);
+            frames.extend_from_slice(&[0, 0, 4, 3, 0, 0, 0, 0, 3, 0, 0, 0, 0]);
+            tcp.write_all(&frames).await.unwrap();
+            tcp
+        };
+        let (result, _tcp) = tokio::time::timeout(Duration::from_secs(7), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
+        if ended {
+            assert_eq!(result.unwrap().body.as_ref(), b"abc");
+        } else {
+            assert_eq!(result.unwrap_err().kind, NetErrorKind::Other);
+            assert!(transport.pool.test_flow().is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn split_h1_delimiter_counts_only_body_bytes_and_requires_flush() {
+    use crate::connector::{ConnectedStream, StreamWrapper, TcpDial};
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp = TcpDial::LOOPBACK
+        .connect("127.0.0.1", peer.local_addr().unwrap().port())
+        .await
+        .unwrap();
+    let (_other, _) = peer.accept().await.unwrap();
+    let progress = Arc::new(crate::pool::Progress::default());
+    let mut stream = StreamWrapper(ConnectedStream::Plain(tcp), Some(progress.clone()));
+    progress.begin(3);
+    for part in [
+        b"PUT / HTTP/1.1\r\nContent-Length: 3\r".as_slice(),
+        b"\n",
+        b"\r",
+        b"\nab",
+    ] {
+        stream.write_all(part).await.unwrap();
+        stream.flush().await.unwrap();
+        assert!(!progress.complete());
+    }
+    stream.write_all(b"c").await.unwrap();
+    assert!(!progress.complete());
+    stream.flush().await.unwrap();
+    assert!(progress.complete());
+}
