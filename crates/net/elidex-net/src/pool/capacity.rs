@@ -1,6 +1,7 @@
 //! Connection checkout under contention (Fetch §2.6).
 use super::*;
 use crate::connector::ConnectorConfig;
+use futures_util::FutureExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -109,10 +110,10 @@ async fn return_during_global_wait_reuses_the_sender_in_order() {
     sender.ready().await.unwrap();
     let mut first = Box::pin(pool.checkout(&url));
     let mut second = Box::pin(pool.checkout(&url));
-    assert!(futures_util::poll!(&mut first).is_pending());
-    assert!(futures_util::poll!(&mut second).is_pending());
+    assert!(first.as_mut().now_or_never().is_none());
+    assert!(second.as_mut().now_or_never().is_none());
     pool.checkin(&url, sender);
-    assert!(futures_util::poll!(&mut second).is_pending());
+    assert!(second.as_mut().now_or_never().is_none());
     let PooledConnection::H1(sender) = tokio::time::timeout(Duration::from_secs(2), first)
         .await
         .unwrap()
@@ -136,8 +137,8 @@ async fn release_and_cancellation_handoff_the_same_slot() {
     let held = pool.checkout(&url).await.unwrap();
     let mut first = Box::pin(pool.checkout(&url));
     let mut next = Box::pin(pool.checkout(&url));
-    assert!(futures_util::poll!(&mut first).is_pending());
-    assert!(futures_util::poll!(&mut next).is_pending());
+    assert!(first.as_mut().now_or_never().is_none());
+    assert!(next.as_mut().now_or_never().is_none());
     drop(held);
     pool.release_h1(&url);
     drop(first);

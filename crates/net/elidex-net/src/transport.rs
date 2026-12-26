@@ -650,6 +650,7 @@ mod tests {
 #[cfg(test)]
 mod capacity {
     use super::*;
+    use futures_util::FutureExt;
 
     #[tokio::test]
     async fn waiting_checkout_observes_cancellation_and_request_timeout() {
@@ -668,11 +669,11 @@ mod capacity {
         tokio::time::pause();
         let cancel = crate::CancelHandle::new();
         let mut pending = Box::pin(transport.send(&request, Some(&cancel)));
-        assert!(futures_util::poll!(&mut pending).is_pending());
+        assert!(pending.as_mut().now_or_never().is_none());
         cancel.cancel();
         assert_eq!(pending.await.unwrap_err().kind, NetErrorKind::Cancelled);
         let mut timed = Box::pin(transport.send(&request, None));
-        assert!(futures_util::poll!(&mut timed).is_pending());
+        assert!(timed.as_mut().now_or_never().is_none());
         tokio::time::advance(transport.config.request_timeout).await;
         assert_eq!(timed.await.unwrap_err().kind, NetErrorKind::Timeout);
         tokio::time::resume();
