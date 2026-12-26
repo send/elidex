@@ -18,6 +18,7 @@ use elidex_plugin::{ComputedStyle, DomString, SandboxingFlagSet};
 use elidex_script_element::{ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
+use crate::image_decode::decode_image;
 use crate::resource::{extract_image_sources, extract_style_sources, StyleSource};
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
@@ -477,7 +478,7 @@ fn load_images(
     let image_sources = extract_image_sources(dom, document);
     for source in &image_sources {
         match resolve_and_fetch_binary(base, &source.src, network_handle) {
-            Ok(data) => match decode_image(&data) {
+            Ok(mut data) => match decode_image(&mut data) {
                 Ok(image_data) => {
                     let _ = dom.world_mut().insert_one(source.entity, image_data);
                 }
@@ -523,18 +524,6 @@ fn resolve_and_fetch_binary(
         );
     }
     Ok(response.body.to_vec())
-}
-
-/// Decode image bytes into RGBA8 pixel data.
-fn decode_image(bytes: &[u8]) -> Result<ImageData, image::ImageError> {
-    let img = image::load_from_memory(bytes)?;
-    let rgba = img.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    Ok(ImageData {
-        pixels: rgba.into_raw().into(),
-        width,
-        height,
-    })
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -583,7 +572,7 @@ fn fetch_and_cache<S: std::hash::BuildHasher>(
         return Some(Arc::clone(cached));
     }
     match resolve_and_fetch_binary(base, url_str, network_handle) {
-        Ok(data) => match decode_image(&data) {
+        Ok(mut data) => match decode_image(&mut data) {
             Ok(image_data) => {
                 let arc = Arc::new(image_data);
                 cache.insert(url_str.to_string(), Arc::clone(&arc));
@@ -920,56 +909,5 @@ mod tests {
         let net_err = NetError::new(elidex_net::NetErrorKind::Timeout, "timed out");
         let err: LoadError = net_err.into();
         assert!(matches!(err, LoadError::Network(_)));
-    }
-
-    // --- Image decode tests ---
-
-    #[test]
-    fn decode_minimal_png() {
-        // Valid 1×1 white RGB PNG (69 bytes, generated with correct CRCs).
-        let png_bytes: &[u8] = &[
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk
-            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1×1
-            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, // 8-bit RGB + CRC
-            0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, // IDAT chunk (12 bytes)
-            0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0x3F, 0x00, // zlib compressed
-            0x05, 0xFE, 0x02, 0xFE, 0x0D, 0xEF, 0x46, 0xB8, // + CRC
-            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, // IEND chunk
-            0xAE, 0x42, 0x60, 0x82,
-        ];
-        let result = decode_image(png_bytes);
-        assert!(result.is_ok(), "decode failed: {:?}", result.err());
-        let img = result.unwrap();
-        assert_eq!(img.width, 1);
-        assert_eq!(img.height, 1);
-        assert_eq!(img.pixels.len(), 4); // 1×1×4 (RGBA8)
-    }
-
-    #[test]
-    fn decode_minimal_jpeg() {
-        // Create a valid 1×1 JPEG using the image crate's encoder.
-        let pixel = image::RgbImage::from_pixel(1, 1, image::Rgb([255, 255, 255]));
-        let mut buf = std::io::Cursor::new(Vec::new());
-        pixel.write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
-
-        let result = decode_image(buf.get_ref());
-        assert!(result.is_ok(), "decode failed: {:?}", result.err());
-        let img = result.unwrap();
-        assert_eq!(img.width, 1);
-        assert_eq!(img.height, 1);
-        assert_eq!(img.pixels.len(), 4); // 1×1×4 (RGBA8)
-    }
-
-    #[test]
-    fn decode_invalid_bytes_fails() {
-        let result = decode_image(b"not an image");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn decode_empty_bytes_fails() {
-        let result = decode_image(b"");
-        assert!(result.is_err());
     }
 }
