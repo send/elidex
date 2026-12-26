@@ -136,8 +136,15 @@ impl SchemeDispatcher {
         // `NetClient::send` is the only path that can ever reach
         // `requires_preflight` in the redirect loop.
         let max_redirects = self.transport.config().max_redirects;
-        let (response, _credentials) =
-            redirect::follow_redirects(&self.transport, request, max_redirects, None, None).await?;
+        let (response, _credentials) = redirect::follow_redirects(
+            &self.transport,
+            request,
+            max_redirects,
+            None,
+            None,
+            jar.is_some(),
+        )
+        .await?;
 
         // Store cookies from response
         if let Some(cookies) = jar {
