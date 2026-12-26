@@ -394,6 +394,11 @@ main counts, and `shared_baseline`; FB-5 brings the groups and the other functio
 **As built in FB-4**: since #1324 `line_metrics` (algo.rs) is this function with one shared baseline, and `layout_lines`
 already keeps it for both uses. So FB-4 only gives its distances their signs. FB-5 replaces it with the groups.
 
+**As built in FB-5**: `shared_baseline` takes no items, since the line ranges say which line has one. `sources` takes the
+placements of `item_placements` too, so that they are computed once. `container_baseline` puts the two together with the
+outcomes of `place_items`, and `answered_baseline` adds the returned edges. A group is kept with its distance from the
+cross-start edge of the line, as `line_metrics` had it since #1324, and `layout_lines` turns it into one from the top.
+
 `line_baselines` runs once per line and round, in `layout_lines` (rounds.rs). An item's distance is
 `baseline_or_synthesized`: its top margin, the returned top border and padding, and its answer; or its bottom border
 edge. The collected items are those with `read_at_measuring` in a horizontal writing mode; `cross_size` is the largest
@@ -445,9 +450,9 @@ outcomes. Both take the input from `placing_input` (NEW).
 - **The second round.** If an item is collapsed, `layout_lines` runs twice, and the line size of the first round needs
   the baselines too. The record holds the main size the item was asked with. The second round asks again only if the
   main size has changed, since the request is otherwise the same (invariant C). F3 is sent again there, as today.
-- **Placing a collapsed item.** `place_collapsed` calls `position_items` for the collapsed items, each alone on a line
-  that has the size and the groups of its strut's line. If its group is not there, or its own distance is larger than
-  the shared one, it stands at the edge of the line, as today. Nobody reads its outcome.
+- **Placing a collapsed item.** `place_collapsed` places the collapsed items, each alone on a line that has the size of
+  its strut's line. As built (since #1324): a collapsed item is in no group, so it stands at the edge of the line. Nobody
+  reads its outcome.
 - **The rule.** `place_items` leaves an item's F4 out exactly when the container's own layout is a probe **and** the
   item has that record. A definitive layout sends every F4. This holds for a collapsed item too: its main size is 0 by
   then, but nothing reads that F4 under a probe.
@@ -472,8 +477,14 @@ definitive layout:
 | height `auto`, `width: auto`: F3 and F4 differ | 3, 81, 6561 | the same | the same; K2 (flex) |
 | centre rows with height and flex basis stated: no item is read at measuring | 1, 1, 1 | the same | the same |
 
+**As measured at 5d24565cd**: since #1324 main sends the request for a stated cross size without the rule, so its first
+row is 2, 16, 256 and its second 3, 81, 6561. The chain that alternates, below, had 2, 4, 16 and has 2, 3, 5. The first
+chain with a collapsed item in each row had 3, 81, 6561 with items that shrink, and has 3, 31, 511; without flexing it
+has 2, 5, 9.
+
 The first two rows of main are measured; every other count is derived. In a chain whose rows each have a collapsed item
-beside the nested one, the first row of the table stays as it is, since the main sizes do not change between the rounds.
+beside the nested one, the first row of the table stays as it is where the items do not flex. Where they do, the main
+size changes between the rounds, the item is asked in both, and the count is that of the second row: 3, 31, 511.
 
 A chain that mixes the first and the last row has 1 plus the number of baseline rows above the box. The rule agrees
 with K2's §5.4 rule 1 (the same request from the same function, once) and with its §7.2 (the same list of reads). K2-3
@@ -590,6 +601,11 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 
 In rows 66 to 72 and 74 to 78, "300" is a table with `height: 300px`, without spacing unless stated.
 
+**As measured at 5d24565cd, for FB-5.** Row 7 is a control: main has it right since #1324, which asks an item with a
+stated height. The other rows of FB-5 are at the values of the column "Main". Of the table below, row 25 is a control too
+(y 35, 20), and row 26 is at the right edge: x 380 and 360 in a column 400px wide, by the safe self-start of #1324. A
+row container in a vertical writing mode answers no baseline, and so does a column, for which main had a number.
+
 **Not right after FB-2t.** M and P as the table of row 62: main 500 (measured at a2ba930c5), after FB-2t 500, right is 300
 (§3.10.1, §3.10.2). Such a box is measured before it is told a height, as a table without a known height, and 500px of
 content is above the minimum. An earlier draft of this plan had M at 300 on main and P at 300 after. They stay with
@@ -639,7 +655,7 @@ there they do not size the box, but they still decide the number of rows.
 | P-split | `item_placements` gives the position F4 had on main: row, column, both reverses, wrap, `wrap-reverse`, auto margins on each axis, each `justify-content` with positive and negative free space, rtl; and `place_collapsed` with each `align-items` | elidex-layout-flex | FB-1 |
 | rows 6, 55, 57, and the controls of 6 | red first; rows 34 to 42, 46, 53, 54, 56, 62, 63 and 65 stay in M | elidex-layout | FB-3 |
 | rows 7 to 14, 16, 21 to 23, 25 to 29, 31 to 33 | one fixture per row, through `layout_tree`; the first commit has them at main's values | elidex-layout, a new file | FB-5 |
-| T-count | the first two rows of §4.4's count table at depths 1, 4 and 8, in layouts and not in time; the centre chain; a chain that alternates; the first chain with a collapsed item in each row | elidex-layout, with `TRACK_CHILD` and `TRACK_TOTAL` | FB-5 |
+| T-count | the first two rows of §4.4's count table at depths 1, 4 and 8, in layouts and not in time; the centre chain; a chain that alternates; the first chain with a collapsed item in each row, with items that flex and without | elidex-layout, with `TRACK_CHILD` and `TRACK_TOTAL` | FB-5 |
 | T-functions | the second table of §4.3, per container kind: a participating item first, later, on the second line only, with an auto cross margin, none; two groups, with and without one of the container's direction, on the first line and on the second; a first line with struts only; all items collapsed; `order` reversed; both reverses; `wrap-reverse` | elidex-layout-flex | FB-4 for one shared baseline, FB-5 |
 | T-groups | `baseline_compatible` over all pairs of the five writing modes: horizontal-tb; vertical-rl and sideways-rl; vertical-lr and sideways-lr | elidex-layout-block | FB-5 |
 | T-edges | a table with collapsed borders beside T: distance from the returned edges | elidex-layout | FB-5 |

@@ -9,6 +9,7 @@ thread_local! { pub(super) static LINE_SIZES: std::cell::RefCell<Vec<f32>> = con
 mod alignment_gap;
 mod auto_main_size;
 mod baseline;
+mod container_baseline;
 mod direction;
 mod fragmentation;
 mod grow_shrink;
@@ -29,7 +30,19 @@ fn do_layout_flex(
     depth: u32,
     dispatch: elidex_layout_block::FormattingDispatch,
 ) -> LayoutBox {
-    let input = LayoutInput {
+    let input = flex_input(containing_width, containing_height, offset, font_db, depth);
+    layout_flex(dom, entity, &input, dispatch).layout_box
+}
+
+/// The input of a definitive layout in normal flow.
+fn flex_input(
+    containing_width: f32,
+    containing_height: Option<f32>,
+    offset: Point,
+    font_db: &FontDatabase,
+    depth: u32,
+) -> LayoutInput<'_> {
+    LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::horizontal(CssSize {
             width: containing_width,
@@ -52,8 +65,7 @@ fn do_layout_flex(
         subgrid: None,
         layout_generation: 0,
         is_probe: false,
-    };
-    layout_flex(dom, entity, &input, dispatch).layout_box
+    }
 }
 
 fn flex_container() -> ComputedStyle {

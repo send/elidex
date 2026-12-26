@@ -205,8 +205,7 @@ fn reversed_line_is_flush_with_the_bottom() {
 /// table answers a distance on the x axis (`#11-baseline-answer-has-no-axis`).
 #[test]
 fn baseline_answer_has_no_axis_in_a_vertical_table() {
-    let table =
-        "*TABLE;writing-mode:vertical-rl;border-spacing:0{TR;{TD;{width:40px;height:10px}}}";
+    let table = "*TABLE;writing-mode:vertical-rl;height:10px;border-spacing:0{TR;{TD;width:40px}}";
     check_row(
         &format!("{{*ITEM;CENTRE{{{table}}}}}{{*ITEM{{T}}}}"),
         &[[0., 45.2], [0., 10.], [0., 10.], [25.2, 20.]],
@@ -277,7 +276,7 @@ fn layouts(k: usize, aligns: &[&str], sizes: &str, collapsed: bool) -> usize {
         let row = format!("{sizes};visibility:visible;display:flex;align-items:{align}");
         around = page.add(around, &row);
         if collapsed {
-            page.add(around, &format!("{STATED};height:5px;visibility:collapse"));
+            page.add(around, &format!("{sizes};height:5px;visibility:collapse"));
         }
     }
     let inner = page.add(around, sizes);
@@ -300,9 +299,18 @@ fn layouts_in_nested_baseline_rows() {
         (&["baseline"], measured, false),
         (&["center"], &stated, false),
         (&["baseline", "center"], &stated, false),
+        (&["baseline"], &format!("{stated};flex-shrink:0"), true),
+        // The items shrink, so each one has another main size in the second round.
         (&["baseline"], &stated, true),
     ]
     .map(|(aligns, sizes, collapsed)| [1, 4, 8].map(|k| layouts(k, aligns, sizes, collapsed)));
-    let want = [[2, 5, 9], [3, 31, 511], [1, 1, 1], [2, 3, 5], [2, 5, 9]];
+    let want = [
+        [2, 5, 9],
+        [3, 31, 511],
+        [1, 1, 1],
+        [2, 3, 5],
+        [2, 5, 9],
+        [3, 31, 511],
+    ];
     assert_eq!(got, want);
 }
