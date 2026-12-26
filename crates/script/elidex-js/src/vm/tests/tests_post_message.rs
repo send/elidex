@@ -786,6 +786,7 @@ fn window_receiver_restricted_properties_and_identity_survive_gc() {
         "delete parent.then",
         "Object.defineProperty(parent, 'foo', {value:1})",
         "Object.getOwnPropertyDescriptor(parent,'foo')",
+        "Object.hasOwn(parent,'foo')",
         "JSON.stringify(parent)",
     ] {
         let script = format!(
@@ -829,11 +830,13 @@ fn window_receiver_internal_operations_preserve_conversion_order() {
     }
     assert!(eval_bool(
         &mut vm,
-        "Object.isExtensible(parent) && !Object.isSealed(parent) && !Object.isFrozen(parent)"
+        "Object.getOwnPropertyDescriptors(parent).postMessage.value===parent.postMessage && \
+         Object.isExtensible(parent) && !Object.isSealed(parent) && !Object.isFrozen(parent)"
     ));
     for op in [
         "Object.getOwnPropertyDescriptor(parent,key).configurable",
         "Object.prototype.hasOwnProperty.call(parent,key)",
+        "Object.hasOwn(parent,key)",
         "!Object.prototype.propertyIsEnumerable.call(parent,key)",
     ] {
         let script=format!("(function(){{ globalThis.n=0; const key={{toString(){{return ++globalThis.n===1?'then':'document'}}}}; return ({op}) && globalThis.n===1; }})()");

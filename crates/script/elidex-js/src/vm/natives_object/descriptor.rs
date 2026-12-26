@@ -1,12 +1,14 @@
 //! Object descriptor methods — defineProperty, defineProperties, getOwnPropertyDescriptor,
 //! getOwnPropertyNames, getOwnPropertySymbols.
 
+use super::super::array_index::{OwnKey, OwnSnapshot};
 use super::super::exotic_define::Descriptor;
 use super::super::natives_array::create_array;
+use super::super::shape::PropertyAttrs;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage,
-    VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, PropertyValue, VmError,
 };
+use super::super::VmInner;
 use super::to_object_arg;
 
 /// ECMA-262 §6.2.6.5 steps 12.b and 14.b. Validate each accessor
@@ -76,7 +78,7 @@ pub(super) fn object_define_properties(
     roots.stack.extend([JsValue::Object(target), properties]);
     let source = super::super::coerce::to_object(&mut roots, properties)?;
     roots.stack.push(JsValue::Object(source));
-    let mut keys = super::super::array_index::OwnSnapshot::capture(&mut roots, source)?;
+    let mut keys = OwnSnapshot::capture(&mut roots, source)?;
     let ctx = &mut NativeContext::new_call(&mut roots);
     let mut pending = Vec::new();
     while let Some((key, value)) = keys.next_value(ctx.vm, false)? {
@@ -198,19 +200,19 @@ fn define_property_or_throw(
             let getter = match has_get {
                 Some(getter) => getter,
                 None => existing.and_then(|p| match p.slot {
-                    super::super::value::PropertyValue::Accessor { getter, .. } => getter,
-                    super::super::value::PropertyValue::Data(_) => None,
+                    PropertyValue::Accessor { getter, .. } => getter,
+                    PropertyValue::Data(_) => None,
                 }),
             };
             let setter = match has_set {
                 Some(setter) => setter,
                 None => existing.and_then(|p| match p.slot {
-                    super::super::value::PropertyValue::Accessor { setter, .. } => setter,
-                    super::super::value::PropertyValue::Data(_) => None,
+                    PropertyValue::Accessor { setter, .. } => setter,
+                    PropertyValue::Data(_) => None,
                 }),
             };
             Property {
-                slot: super::super::value::PropertyValue::Accessor { getter, setter },
+                slot: PropertyValue::Accessor { getter, setter },
                 writable: false,
                 enumerable: enumerable.unwrap_or_else(|| existing.is_some_and(|p| p.enumerable)),
                 configurable: configurable
@@ -221,7 +223,7 @@ fn define_property_or_throw(
                 .unwrap_or_else(|| existing.map_or(JsValue::Undefined, |p| p.data_value()));
             let writable = writable.unwrap_or_else(|| existing.is_some_and(|p| p.writable));
             Property {
-                slot: super::super::value::PropertyValue::Data(value),
+                slot: PropertyValue::Data(value),
                 writable,
                 enumerable: enumerable.unwrap_or_else(|| existing.is_some_and(|p| p.enumerable)),
                 configurable: configurable
@@ -267,143 +269,119 @@ pub(in super::super) fn native_object_get_own_property_symbols(
     Ok(create_array(ctx, syms))
 }
 
-/// Build a plain `{value, writable, enumerable, configurable}`
-/// descriptor object for a data property — shared between the
-/// ordinary `[[GetOwnProperty]]` path below and the WebIDL named-
-/// property exotic branches (currently DOMStringMap supported
-/// names; other exotics can route through this helper as they
-/// land).
-fn build_data_descriptor(
-    ctx: &mut NativeContext<'_>,
-    value: JsValue,
-    writable: bool,
-    enumerable: bool,
-    configurable: bool,
-) -> super::super::value::ObjectId {
-    let desc_id = ctx.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
-        prototype: ctx.vm.object_prototype,
-        extensible: true,
-    });
-    let value_key = PropertyKey::String(ctx.vm.well_known.value);
-    let writable_key = PropertyKey::String(ctx.vm.well_known.writable);
-    let enumerable_key = PropertyKey::String(ctx.vm.well_known.enumerable);
-    let configurable_key = PropertyKey::String(ctx.vm.well_known.configurable);
-    ctx.vm.define_shaped_property(
-        desc_id,
-        value_key,
-        super::super::value::PropertyValue::Data(value),
-        super::super::shape::PropertyAttrs::DATA,
-    );
-    ctx.vm.define_shaped_property(
-        desc_id,
-        writable_key,
-        super::super::value::PropertyValue::Data(JsValue::Boolean(writable)),
-        super::super::shape::PropertyAttrs::DATA,
-    );
-    ctx.vm.define_shaped_property(
-        desc_id,
-        enumerable_key,
-        super::super::value::PropertyValue::Data(JsValue::Boolean(enumerable)),
-        super::super::shape::PropertyAttrs::DATA,
-    );
-    ctx.vm.define_shaped_property(
-        desc_id,
-        configurable_key,
-        super::super::value::PropertyValue::Data(JsValue::Boolean(configurable)),
-        super::super::shape::PropertyAttrs::DATA,
-    );
-    desc_id
+/// Restricted Window queries can throw even when a key is absent.
+pub(super) fn own_property(
+    vm: &mut VmInner,
+    id: ObjectId,
+    key: PropertyKey,
+) -> Result<Option<Property>, VmError> {
+    #[cfg(feature = "engine")]
+    if let Some(value) = vm.window_property(id, key)? {
+        return Ok(Some(Property {
+            configurable: true,
+            ..Property::builtin(value)
+        }));
+    }
+    OwnKey::Named(key).current(vm, id)
 }
 
-/// `Object.getOwnPropertyDescriptor(obj, prop)` — ECMA-262 §20.1.2.8
+/// ECMA-262 §§20.1.2.8, 20.1.2.14. ToObject precedes ToPropertyKey.
+/// A primitive's wrapper must survive script run by the key conversion.
+fn own_from_args(
+    ctx: &mut NativeContext<'_>,
+    args: &[JsValue],
+) -> Result<Option<Property>, VmError> {
+    let id = to_object_arg(ctx, args)?;
+    let mut vm = ctx.vm.push_stack_scope();
+    vm.stack.push(JsValue::Object(id));
+    let key = vm.to_property_key(args.get(1).copied().unwrap_or(JsValue::Undefined))?;
+    own_property(&mut vm, id, key)
+}
+
+pub(in super::super) fn native_object_has_own(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Ok(JsValue::Boolean(own_from_args(ctx, args)?.is_some()))
+}
+
 pub(in super::super) fn native_object_get_own_property_descriptor(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let obj_id = to_object_arg(ctx, args)?;
-    let prop = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    let key = ctx.vm.to_property_key(prop)?;
-    #[cfg(feature = "engine")]
-    if ctx.vm.remote_window(obj_id).is_some() {
-        if let Some(value) = ctx.vm.window_property(obj_id, key)? {
-            return Ok(JsValue::Object(build_data_descriptor(
-                ctx, value, false, false, true,
-            )));
+    Ok(
+        own_from_args(ctx, args)?.map_or(JsValue::Undefined, |prop| {
+            from_property_descriptor(ctx.vm, prop)
+        }),
+    )
+}
+
+/// ECMA-262 §20.1.2.9. Snapshot all keys, including symbols and
+/// non-enumerable names, and read descriptors without invoking getters.
+pub(in super::super) fn native_object_get_own_property_descriptors(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let source = to_object_arg(ctx, args)?;
+    let mut vm = ctx.vm.push_stack_scope();
+    vm.stack.push(JsValue::Object(source));
+    let keys = OwnSnapshot::capture(&mut vm, source)?;
+    let result = vm.create_object_with_methods(&[]);
+    vm.stack.push(JsValue::Object(result));
+    for key in keys.into_keys() {
+        let key = key.materialize(&mut vm);
+        if let Some(prop) = own_property(&mut vm, source, key)? {
+            let descriptor = from_property_descriptor(&mut vm, prop);
+            if !vm.create_data_property(result, key, descriptor)? {
+                return Err(VmError::type_error("Cannot define descriptor property"));
+            }
         }
     }
-    if key == PropertyKey::String(ctx.vm.well_known.length) {
-        if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {
-            return Ok(JsValue::Object(build_data_descriptor(
-                ctx, value, writable, false, false,
-            )));
-        }
-    }
-    let Some(prop) = super::super::array_index::OwnKey::Named(key).current(ctx.vm, obj_id)? else {
-        return Ok(JsValue::Undefined);
+    Ok(JsValue::Object(result))
+}
+
+/// ECMA-262 FromPropertyDescriptor. A host value can be a freshly
+/// allocated wrapper whose only reference is in this descriptor.
+fn from_property_descriptor(vm: &mut VmInner, prop: Property) -> JsValue {
+    let (first, second) = match prop.slot {
+        PropertyValue::Data(value) => (
+            (vm.well_known.value, value),
+            (vm.well_known.writable, JsValue::Boolean(prop.writable)),
+        ),
+        PropertyValue::Accessor { getter, setter } => (
+            (
+                vm.well_known.get,
+                getter.map_or(JsValue::Undefined, JsValue::Object),
+            ),
+            (
+                vm.well_known.set,
+                setter.map_or(JsValue::Undefined, JsValue::Object),
+            ),
+        ),
     };
-    // Build the descriptor object.
-    let slot = prop.slot;
-    let attrs = prop.attrs();
-    let desc_id = ctx.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
-        prototype: ctx.vm.object_prototype,
-        extensible: true,
-    });
-    let configurable_key = PropertyKey::String(ctx.vm.well_known.configurable);
-    let enumerable_key = PropertyKey::String(ctx.vm.well_known.enumerable);
-    match slot {
-        super::super::value::PropertyValue::Data(v) => {
-            let value_key = PropertyKey::String(ctx.vm.well_known.value);
-            let writable_key = PropertyKey::String(ctx.vm.well_known.writable);
-            ctx.vm.define_shaped_property(
-                desc_id,
-                value_key,
-                super::super::value::PropertyValue::Data(v),
-                super::super::shape::PropertyAttrs::DATA,
-            );
-            ctx.vm.define_shaped_property(
-                desc_id,
-                writable_key,
-                super::super::value::PropertyValue::Data(JsValue::Boolean(attrs.writable)),
-                super::super::shape::PropertyAttrs::DATA,
-            );
-        }
-        super::super::value::PropertyValue::Accessor { getter, setter } => {
-            let get_key = PropertyKey::String(ctx.vm.well_known.get);
-            let set_key = PropertyKey::String(ctx.vm.well_known.set);
-            let get_val = getter.map_or(JsValue::Undefined, JsValue::Object);
-            let set_val = setter.map_or(JsValue::Undefined, JsValue::Object);
-            ctx.vm.define_shaped_property(
-                desc_id,
-                get_key,
-                super::super::value::PropertyValue::Data(get_val),
-                super::super::shape::PropertyAttrs::DATA,
-            );
-            ctx.vm.define_shaped_property(
-                desc_id,
-                set_key,
-                super::super::value::PropertyValue::Data(set_val),
-                super::super::shape::PropertyAttrs::DATA,
-            );
-        }
+    let mut vm = vm.push_stack_scope();
+    vm.stack.extend([first.1, second.1]);
+    let id = vm.create_object_with_methods(&[]);
+    for (name, value) in [
+        first,
+        second,
+        (vm.well_known.enumerable, JsValue::Boolean(prop.enumerable)),
+        (
+            vm.well_known.configurable,
+            JsValue::Boolean(prop.configurable),
+        ),
+    ] {
+        vm.define_shaped_property(
+            id,
+            PropertyKey::String(name),
+            PropertyValue::Data(value),
+            PropertyAttrs::DATA,
+        );
     }
-    ctx.vm.define_shaped_property(
-        desc_id,
-        enumerable_key,
-        super::super::value::PropertyValue::Data(JsValue::Boolean(attrs.enumerable)),
-        super::super::shape::PropertyAttrs::DATA,
-    );
-    ctx.vm.define_shaped_property(
-        desc_id,
-        configurable_key,
-        super::super::value::PropertyValue::Data(JsValue::Boolean(attrs.configurable)),
-        super::super::shape::PropertyAttrs::DATA,
-    );
-    Ok(JsValue::Object(desc_id))
+    JsValue::Object(id)
 }
 
 /// `Object.getOwnPropertyNames(obj)` — ECMA-262 §20.1.2.10
@@ -413,7 +391,7 @@ pub(in super::super) fn native_object_get_own_property_names(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    let keys = super::super::array_index::OwnSnapshot::capture(ctx.vm, obj_id)?;
+    let keys = OwnSnapshot::capture(ctx.vm, obj_id)?;
     let names = keys
         .into_keys()
         .filter_map(|k| match k.materialize(ctx.vm) {
