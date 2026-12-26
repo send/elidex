@@ -135,10 +135,11 @@ pub(crate) fn resolve_in_context<'a>(
 // CSS Variables 1 §2.1: the winning consumer supplies the location even
 // after shorthand replay. Only static declarations share a computed result.
 fn resolve_winning_images<'a>(entry: CascadeEntry<'a>, value: &mut Cow<'a, CssValue>) {
-    let Some(location) = entry.location else {
+    let Some((sheet, block)) = entry.location else {
         return;
     };
-    let Some(cell) = entry.image else {
+    let location = sheet.url();
+    let Some(cell) = sheet.image(block, entry.position) else {
         resolve_images(value, location);
         return;
     };

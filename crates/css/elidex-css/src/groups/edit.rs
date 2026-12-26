@@ -144,7 +144,6 @@ impl Stylesheet {
         };
         *next_rule_id = next;
         self.insert_part(parent, pos, child, part);
-        self.refresh_location();
         Ok(())
     }
 
@@ -156,19 +155,20 @@ impl Stylesheet {
             rule.source_order = u32::try_from(index).unwrap_or(u32::MAX);
             self.tree.roots.push(Child::Style(index));
             self.rules.push(rule);
-            return;
+        } else {
+            let offset = self.tree.before(parent, pos);
+            self.tree.children_mut(parent).insert(pos, child);
+            self.tree
+                .groups
+                .splice(offset.groups..offset.groups, part.tree.groups);
+            self.rules.splice(offset.styles..offset.styles, part.rules);
+            self.page_rules
+                .splice(offset.pages..offset.pages, part.page_rules);
+            self.keyframes_raw
+                .splice(offset.frames..offset.frames, part.keyframes_raw);
+            self.reindex();
         }
-        let offset = self.tree.before(parent, pos);
-        self.tree.children_mut(parent).insert(pos, child);
-        self.tree
-            .groups
-            .splice(offset.groups..offset.groups, part.tree.groups);
-        self.rules.splice(offset.styles..offset.styles, part.rules);
-        self.page_rules
-            .splice(offset.pages..offset.pages, part.page_rules);
-        self.keyframes_raw
-            .splice(offset.frames..offset.frames, part.keyframes_raw);
-        self.reindex();
+        self.refresh_location();
     }
 
     /// Remove one visible child. Keep its contents and internal parent links.

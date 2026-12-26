@@ -120,3 +120,36 @@ fn substitution_is_local_to_each_target() {
         assert_eq!(winners["background-image"], expected(tag));
     }
 }
+
+#[test]
+fn reinserted_style_rebuilds_the_cell_after_an_image_edit() {
+    let mut sheet = linked("div{background-image:url(old)}");
+    let (dom, _, div) = setup_with_element("div");
+    let image = |sheet: &Stylesheet| {
+        let winners = ordinary_winners(
+            div,
+            &dom,
+            &[sheet],
+            &[],
+            &[],
+            &ShadowCascade::default(),
+            &test_env(),
+        );
+        let key = ImageBlock::Rule(sheet.rules[0].rule_id);
+        assert!(sheet
+            .location
+            .as_ref()
+            .unwrap()
+            .image(key, 0)
+            .unwrap()
+            .get()
+            .is_some());
+        winners["background-image"].clone()
+    };
+    assert_eq!(image(&sheet), expected("old"));
+    let mut rule = sheet.remove_style(0).rules.pop().unwrap();
+    rule.declarations[0].value = CssValue::Url("new".into());
+    let mut next = rule.rule_id + 1;
+    sheet.insert_style(0, rule, &mut next);
+    assert_eq!(image(&sheet), expected("new"));
+}

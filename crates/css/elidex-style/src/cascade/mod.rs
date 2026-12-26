@@ -7,7 +7,7 @@
 
 use elidex_css::media::MediaEnvironment;
 use elidex_css::{Declaration, Origin, PseudoElement, Specificity, Stylesheet};
-use elidex_css::{ImageBlock, ImageResult, SheetLocation};
+use elidex_css::{ImageBlock, SheetLocation};
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::CssValue;
 
@@ -15,11 +15,10 @@ use elidex_plugin::CssValue;
 #[derive(Clone, Copy)]
 pub(crate) struct CascadeEntry<'a> {
     pub(crate) declaration: &'a Declaration,
-    pub(crate) image: Option<&'a ImageResult>,
     pub(crate) registry: Option<&'a elidex_plugin::CssPropertyRegistry>,
-    pub(crate) location: Option<&'a url::Url>,
+    pub(crate) location: Option<(&'a SheetLocation, ImageBlock)>,
     block: usize,
-    position: usize,
+    pub(crate) position: usize,
     priority: CascadePriority,
 }
 
@@ -113,8 +112,7 @@ fn push_block<'a>(
             block,
             position,
             registry,
-            location: location.map(|(sheet, _)| sheet.url()),
-            image: location.and_then(|(sheet, block)| sheet.image(block, position)),
+            location,
             declaration: decl,
             priority: CascadePriority {
                 importance_layer: importance_layer(source.origin, decl.important),
