@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::requests::{Requests, Turn};
 use crossbeam_channel::{self, TryRecvError};
 
 use crate::sse::{SseCommand, SseEvent, SseHandle};
@@ -21,6 +22,8 @@ use super::{
     RendererToNetwork, Request,
 };
 
+#[cfg(test)]
+mod request_tests;
 #[cfg(test)]
 mod sse_tests;
 mod teardown;
@@ -35,7 +38,6 @@ mod ws_tests;
 #[allow(clippy::needless_pass_by_value)] // Owned channels consumed by the thread.
 pub(super) fn network_process_main(
     client: Arc<NetClient>,
-    request_rx: crossbeam_channel::Receiver<(u64, BrokerRequest)>,
     control_rx: crossbeam_channel::Receiver<NetworkProcessControl>,
     max_concurrent_fetches: usize,
 ) {
@@ -46,11 +48,11 @@ pub(super) fn network_process_main(
         // Uses crossbeam's dynamic `Select` to multiplex control, request,
         // and all WS/SSE event channels. Wakes on any event with near-zero
         // latency; 1-second timeout ensures periodic cleanup when idle.
-        {
+        if !state.requests.has_backlog() {
             let mut sel = crossbeam_channel::Select::new();
             sel.recv(&state.worker_done_rx);
             sel.recv(&control_rx);
-            sel.recv(&request_rx);
+            state.requests.listen(&mut sel);
             for handle in state.ws_handles.values() {
                 sel.recv(&handle.event_rx);
             }
@@ -75,13 +77,7 @@ pub(super) fn network_process_main(
         }
 
         // 2. Renderer requests (up to 64 per iteration).
-        for _ in 0..64 {
-            match request_rx.try_recv() {
-                Ok((cid, msg)) => state.handle_request(cid, msg, &client),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return,
-            }
-        }
+        state.drain_requests(&client);
 
         state.active_workers -= state.worker_done_rx.try_iter().count();
         state.start_waiting_fetches(&client);
@@ -110,6 +106,7 @@ struct Client {
 
 /// Internal state of the Network Process.
 struct NetworkProcessState {
+    requests: Requests,
     /// Registered renderer clients, by `client_id`.
     clients: HashMap<u64, Client>,
     /// The families that were ended. An owner that is left behind can make a
@@ -157,6 +154,7 @@ impl NetworkProcessState {
             worker_done_rx,
             waiting: VecDeque::new(),
             max_concurrent_fetches,
+            requests: Requests::new(),
             clients: HashMap::new(),
             ended_families: HashSet::new(),
             ws_handles: HashMap::new(),
@@ -164,6 +162,22 @@ impl NetworkProcessState {
             active_workers: 0,
             cancel_tokens: Arc::new(std::sync::Mutex::new(HashMap::new())),
             pending_teardowns: Vec::new(),
+        }
+    }
+
+    fn drain_requests(&mut self, client: &Arc<NetClient>) {
+        for _ in 0..64 {
+            match self.requests.next() {
+                Some(Turn::Ready(inbox)) => {
+                    let (cid, msg) = inbox.receive();
+                    self.handle_request(cid, msg, client);
+                }
+                Some(Turn::Closed(client_id)) => {
+                    self.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
+                }
+                Some(Turn::Retired) => {}
+                None => break,
+            }
         }
     }
 
@@ -466,19 +480,10 @@ impl NetworkProcessState {
                         response_tx,
                     },
                 );
-                // Slot #10.6c: ack AFTER insert so a renderer
-                // waking from `recv_timeout` observes the cid as
-                // registered.  Send is best-effort: a dropped
-                // receiver (renderer abandoned the handshake on
-                // its own timeout / disconnect path) is not an
-                // error from the broker's perspective.  The
-                // handshake closes the cross-channel race where
-                // a Fetch on `request_tx` could be observed
-                // before the matching Register on `control_tx`
-                // (the stale-cid gate would silently drop it);
-                // see [`super::NetworkProcessControl::RegisterRenderer`]
-                // for the full rationale.
-                let _ = ack_tx.send(());
+                // Install both directions before handing the dedicated
+                // sender to the renderer. Dropping an unclaimed sender
+                // schedules retirement of this connection alone.
+                let _ = ack_tx.send(self.requests.register(client_id));
                 true
             }
             NetworkProcessControl::UnregisterRenderer { client_id } => {
@@ -486,7 +491,9 @@ impl NetworkProcessState {
                 true
             }
             NetworkProcessControl::EndFamily(family) => {
-                self.ended_families.insert(family);
+                if !self.ended_families.insert(family) {
+                    return true;
+                }
                 let members: Vec<u64> = self
                     .clients
                     .iter()
@@ -496,6 +503,7 @@ impl NetworkProcessState {
                 for client_id in members {
                     self.unregister_client(client_id);
                 }
+                self.requests.discard_retired();
                 true
             }
             NetworkProcessControl::Shutdown => {

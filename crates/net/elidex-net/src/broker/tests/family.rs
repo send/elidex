@@ -71,6 +71,10 @@ fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
         assert!(response.is_err());
         let late = handle.create_sibling_handle();
         assert!(late.unregistered.load(Ordering::Acquire));
+        assert!(late
+            .request_tx
+            .send(BrokerRequest::Message(RendererToNetwork::Shutdown))
+            .is_err());
     }
     connection
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
