@@ -23,7 +23,10 @@ use super::FetchId;
 /// R1).
 pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), crate::CancelHandle>>>;
 
-pub(super) type Reply = crossbeam_channel::Sender<super::NetworkToRenderer>;
+pub(super) enum Reply {
+    Subscriber(std::sync::Weak<crossbeam_channel::Sender<super::FetchEvent>>),
+    Renderer(crossbeam_channel::Sender<super::NetworkToRenderer>),
+}
 
 /// Construct before spawning so even a failed spawn releases the slot.
 pub(super) struct CancelMapEntryGuard {
@@ -53,9 +56,16 @@ impl Drop for CancelMapEntryGuard {
                 .result
                 .take()
                 .unwrap_or_else(|| Err("fetch worker stopped".into()));
-            let _ = self
-                .reply
-                .send(super::NetworkToRenderer::FetchResponse(id, result));
+            match &self.reply {
+                Reply::Subscriber(weak) => {
+                    if let Some(events) = weak.upgrade() {
+                        let _ = events.send(super::FetchEvent::Response(id, result));
+                    }
+                }
+                Reply::Renderer(tx) => {
+                    let _ = tx.send(super::NetworkToRenderer::FetchResponse(id, result));
+                }
+            }
         }
         drop(entries);
         let _ = self.done.send(());
@@ -91,7 +101,7 @@ mod tests {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
                 done: crossbeam_channel::unbounded().0,
-                reply: crossbeam_channel::unbounded().0,
+                reply: Reply::Renderer(crossbeam_channel::unbounded().0),
                 result: None,
                 token,
                 map: map_for_worker,
@@ -118,7 +128,7 @@ mod tests {
         {
             let _entry = CancelMapEntryGuard {
                 done: crossbeam_channel::unbounded().0,
-                reply: crossbeam_channel::unbounded().0,
+                reply: Reply::Renderer(crossbeam_channel::unbounded().0),
                 result: None,
                 token,
                 map: Arc::clone(&map),
@@ -138,7 +148,7 @@ mod tests {
         map.lock().unwrap().insert(key, old.clone());
         let guard = CancelMapEntryGuard {
             done: crossbeam_channel::unbounded().0,
-            reply: crossbeam_channel::unbounded().0,
+            reply: Reply::Renderer(crossbeam_channel::unbounded().0),
             result: None,
             token: old,
             key,
