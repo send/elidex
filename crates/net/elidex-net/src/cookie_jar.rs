@@ -505,6 +505,19 @@ fn cookie_domain_matches(c: &StoredCookie, request_domain: &str) -> bool {
     }
 }
 
+/// RFC 6265bis §§5.5, 5.6.1–2. Bound both forms of expiry by the same lifetime.
+fn bounded_expiry(base: SystemTime, seconds: i64, now: SystemTime) -> Option<SystemTime> {
+    if seconds <= 0 {
+        return Some(SystemTime::UNIX_EPOCH);
+    }
+    let limit = now.checked_add(Duration::from_hours(400 * 24))?;
+    let age = Duration::from_secs(u64::try_from(seconds).ok()?);
+    Some(
+        base.checked_add(age)
+            .map_or(limit, |expiry| expiry.min(limit)),
+    )
+}
+
 /// Parse a `Set-Cookie` header value into a `StoredCookie`.
 ///
 /// The `cookie` crate handles parsing and rejects malformed values.
@@ -521,12 +534,11 @@ fn parse_set_cookie(
     let name = cookie.name().to_string();
     let value = cookie.value().to_string();
 
-    // Domain: use cookie's domain attribute or default to request domain.
-    // host_only = true when no Domain attribute (RFC 6265 §5.7).
-    let host_only = cookie.domain().is_none();
-    let domain = match cookie.domain() {
-        Some(d) => d.strip_prefix('.').unwrap_or(d).to_ascii_lowercase(),
-        None => request_domain.to_ascii_lowercase(),
+    // RFC 6265bis §5.7. The parser already removes one leading dot.
+    let (domain, host_only) = match cookie.domain() {
+        Some(d) if domain_matches(request_domain, d) => (d.to_ascii_lowercase(), false),
+        Some(_) => return None,
+        None => (request_domain.to_ascii_lowercase(), true),
     };
 
     // Path: use cookie's path attribute or derive from request path
@@ -552,30 +564,17 @@ fn parse_set_cookie(
     };
 
     // Expiry: Max-Age takes priority over Expires
+    let now = SystemTime::now();
     let expires = if let Some(max_age) = cookie.max_age() {
-        // cookie::time::Duration → std::time::Duration
-        let secs = max_age.whole_seconds();
-        if secs <= 0 {
-            // Max-Age=0 means delete immediately.
-            // Return a cookie with epoch expiry so the caller's retain()
-            // removes the existing cookie and the expired one is cleaned
-            // up on the next access (RFC 6265bis §5.7 step 12).
-            Some(SystemTime::UNIX_EPOCH)
-        } else {
-            #[allow(clippy::cast_sign_loss)]
-            Some(SystemTime::now() + Duration::from_secs(secs as u64))
-        }
+        Some(bounded_expiry(now, max_age.whole_seconds(), now)?)
     } else if let Some(exp) = cookie.expires_datetime() {
-        // Convert cookie::time::OffsetDateTime to SystemTime
-        let unix_ts = exp.unix_timestamp();
-        if unix_ts <= 0 {
-            Some(SystemTime::UNIX_EPOCH)
-        } else {
-            #[allow(clippy::cast_sign_loss)]
-            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(unix_ts as u64))
-        }
+        Some(bounded_expiry(
+            SystemTime::UNIX_EPOCH,
+            exp.unix_timestamp(),
+            now,
+        )?)
     } else {
-        None // session cookie
+        None
     };
 
     // Reject cookies whose domain is a public suffix (RFC 6265 §5.3 step 5).
@@ -585,14 +584,8 @@ fn parse_set_cookie(
         return None;
     }
 
-    // Third-party cookie blocking (simplified)
-    if !is_same_site(request_domain, &domain) {
-        return None;
-    }
-
     // Deletion cookies (expires == UNIX_EPOCH) should not be persisted.
     let persistent = expires.is_some_and(|e| e > SystemTime::UNIX_EPOCH);
-    let now = SystemTime::now();
 
     Some(StoredCookie {
         name,
@@ -637,9 +630,11 @@ fn domain_matches(request_domain: &str, cookie_domain: &str) -> bool {
         return true;
     }
 
-    // request_domain must end with ".cookie_domain"
-    req.strip_suffix(cookie.as_str())
-        .is_some_and(|prefix| prefix.ends_with('.'))
+    // RFC 6265bis §5.1.3 permits suffix matches only for host names.
+    req.parse::<std::net::IpAddr>().is_err()
+        && req
+            .strip_suffix(cookie.as_str())
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 /// Path matching (RFC 6265 §5.1.4).
@@ -993,3 +988,6 @@ mod tests {
         assert_eq!(cookies[0].1, "2");
     }
 }
+
+#[cfg(test)]
+mod storage_tests;

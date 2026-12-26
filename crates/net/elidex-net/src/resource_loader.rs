@@ -79,24 +79,36 @@ impl ResourceLoader for SchemeDispatcher {
         &self,
         url: &url::Url,
     ) -> Pin<Box<dyn Future<Output = Result<ResourceResponse, NetError>> + Send + '_>> {
-        let url = url.clone();
-        Box::pin(async move {
-            match url.scheme() {
-                "http" | "https" => self.load_http(&url).await,
-                "data" => self.load_data(&url),
-                "file" => self.load_file(&url).await,
-                scheme => Err(NetError::new(
-                    NetErrorKind::InvalidUrl,
-                    format!("unsupported scheme: {scheme}"),
-                )),
-            }
-        })
+        Box::pin(self.load_with_credentials(url.clone(), true))
     }
 }
 
 impl SchemeDispatcher {
+    pub(crate) async fn load_with_credentials(
+        &self,
+        url: url::Url,
+        allow_credentials: bool,
+    ) -> Result<ResourceResponse, NetError> {
+        match url.scheme() {
+            "http" | "https" => {
+                self.load_http(&url, allow_credentials.then_some(self.cookie_jar.as_ref()))
+                    .await
+            }
+            "data" => self.load_data(&url),
+            "file" => self.load_file(&url).await,
+            scheme => Err(NetError::new(
+                NetErrorKind::InvalidUrl,
+                format!("unsupported scheme: {scheme}"),
+            )),
+        }
+    }
+
     /// Load an HTTP/HTTPS resource with cookies and redirects.
-    async fn load_http(&self, url: &url::Url) -> Result<ResourceResponse, NetError> {
+    async fn load_http(
+        &self,
+        url: &url::Url,
+        jar: Option<&CookieJar>,
+    ) -> Result<ResourceResponse, NetError> {
         // URL validation (defense-in-depth: also checked in Connector::resolve_and_validate).
         // Skipped when allow_private_ips is set (for testing).
         if !self.transport.config().allow_private_ips {
@@ -105,7 +117,7 @@ impl SchemeDispatcher {
 
         // Build request with cookies
         let mut headers: Vec<(String, String)> = Vec::new();
-        if let Some(cookie_header) = self.cookie_jar.cookie_header_for_url(url) {
+        if let Some(cookie_header) = jar.and_then(|cookies| cookies.cookie_header_for_url(url)) {
             headers.push(("cookie".to_string(), cookie_header));
         }
 
@@ -128,8 +140,9 @@ impl SchemeDispatcher {
             redirect::follow_redirects(&self.transport, request, max_redirects, None, None).await?;
 
         // Store cookies from response
-        self.cookie_jar
-            .store_from_response(&response.url, &response.headers);
+        if let Some(cookies) = jar {
+            cookies.store_from_response(&response.url, &response.headers);
+        }
 
         let content_type = response
             .headers

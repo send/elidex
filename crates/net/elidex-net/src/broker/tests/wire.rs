@@ -524,3 +524,41 @@ async fn fetch_redirect_steps_method_and_fields() {
         assert_eq!(result.unwrap().status, 200);
     }
 }
+
+#[tokio::test]
+async fn storage_load_uses_the_client_cookie_policy() {
+    for omit in [true, false] {
+        let client = if omit {
+            NetClient::with_config_credentialless(NetClientConfig {
+                transport: TransportConfig {
+                    max_total_connections: 0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        } else {
+            scripted_client()
+        };
+        let url = Url::parse("https://www.example.com/").unwrap();
+        client
+            .cookie_jar()
+            .store_from_response(&url, &[("Set-Cookie".into(), "old=v".into())]);
+        let mut stream = client.transport.script_http1(&url).await;
+        let server = async {
+            let head = read_head(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nSet-Cookie: new=v\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            head.iter().any(|h| h.eq_ignore_ascii_case("cookie: old=v"))
+        };
+        let (response, attached) = tokio::join!(client.load(&url), server);
+        assert_eq!(response.unwrap().status, 200);
+        let saved = client
+            .cookie_jar()
+            .cookies_for_url(&url)
+            .iter()
+            .any(|(k, _)| k == "new");
+        assert_eq!((attached, saved), (!omit, !omit));
+    }
+}

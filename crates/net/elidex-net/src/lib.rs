@@ -537,7 +537,9 @@ impl NetClient {
         if self.config.https_only && url.scheme() == "http" {
             url = https_upgrade::upgrade_to_https(&url)?;
         }
-        self.dispatcher.load(&url).await
+        self.dispatcher
+            .load_with_credentials(url, !self.credentialless)
+            .await
     }
 
     /// Access the cookie jar.
