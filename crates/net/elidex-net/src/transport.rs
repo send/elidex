@@ -210,15 +210,20 @@ impl HttpTransport {
                 is_redirect_tainted: false,
             })
         };
-        let result=tokio::time::timeout_at(deadline,async {
-            if let Some(c)=cancel {
-                tokio::select! {
-                    biased;
-                    ()=c.cancelled()=>Err(NetError::new(NetErrorKind::Cancelled,format!("request to {} cancelled",crate::display_url(&url)))),
-                    res=send_future=>res,
-                }
-            } else {send_future.await}
-        }).await;
+        let result = tokio::time::timeout_at(deadline, async {
+            let Some(cancel) = cancel else {
+                return send_future.await;
+            };
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(NetError::new(
+                    NetErrorKind::Cancelled,
+                    format!("request to {} cancelled", crate::display_url(&url)),
+                )),
+                response = send_future => response,
+            }
+        })
+        .await;
         if let Some(id) = h2_id {
             self.pool.finish_h2(&url, credentials, &id, result.is_err());
         }
@@ -391,12 +396,33 @@ impl SendGuard {
             // Otherwise only retry a known idempotent method on an empty response.
             let unsent = failure.take_message().is_some();
             let error = failure.into_error();
+            let disconnected = std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<std::io::Error>())
+                .is_some_and(|io| {
+                    matches!(
+                        io.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::BrokenPipe
+                            | std::io::ErrorKind::UnexpectedEof
+                    )
+                });
             let retry = unsent
                 || (idempotent
                     && empty
-                    && (error.is_incomplete_message() || error.is_closed() || error.is_shutdown()));
+                    && (disconnected
+                        || error.is_incomplete_message()
+                        || error.is_closed()
+                        || error.is_shutdown()));
             (
-                NetError::with_source(NetErrorKind::Other, "HTTP request failed", error),
+                NetError::with_source(
+                    NetErrorKind::Other,
+                    match version {
+                        HttpVersion::H1 => "HTTP/1.1 request failed",
+                        HttpVersion::H2 => "HTTP/2 request failed",
+                    },
+                    error,
+                ),
                 retry,
             )
         })

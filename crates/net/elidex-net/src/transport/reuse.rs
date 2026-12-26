@@ -137,13 +137,13 @@ async fn timed_out_h2_is_not_reused() {
     Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
     let mut pending = Box::pin(transport.send(&request, None));
     let _stalled = tokio::select! {
-        result=&mut pending=>panic!("unexpected response {result:?}"),
-        connection=async {
-            let (stream,_)=peer.accept().await.unwrap();
-            let mut conn=h2::server::handshake(stream).await.unwrap();
-            let (_,reply)=conn.accept().await.unwrap().unwrap();
-            (conn,reply)
-        }=>connection,
+        result = &mut pending => panic!("unexpected response {result:?}"),
+        connection = async {
+            let (stream, _) = peer.accept().await.unwrap();
+            let mut conn = h2::server::handshake(stream).await.unwrap();
+            let (_, reply) = conn.accept().await.unwrap().unwrap();
+            (conn, reply)
+        } => connection,
     };
     tokio::time::pause();
     tokio::time::advance(transport.config.request_timeout).await;
@@ -157,7 +157,34 @@ async fn timed_out_h2_is_not_reused() {
         while let Some(Ok(_)) = conn.accept().await {}
     };
     tokio::select! {
-        result=transport.send(&request,None)=>assert_eq!(result.unwrap().status,200),
-        ()=next=>panic!("new driver stopped"),
+        result = transport.send(&request, None) => assert_eq!(result.unwrap().status, 200),
+        () = next => panic!("new driver stopped"),
     }
+}
+
+#[tokio::test]
+async fn closed_sender_returns_unsent_post() {
+    let (transport, _peer, mut request) = setup().await;
+    request.method = "POST".into();
+    let (client, server) = tokio::io::duplex(4096);
+    let (sender, driver) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(client))
+            .await
+            .unwrap();
+    drop(server);
+    drop(driver);
+    let mut guard = SendGuard {
+        conn: Some(PooledConnection::H1(crate::pool::H1 {
+            sender,
+            read: Arc::default(),
+        })),
+        pool: Arc::clone(&transport.pool),
+        url: request.url.clone(),
+        credentials: true,
+    };
+    let (_, retry) = guard
+        .send(transport.build_request(&request).unwrap())
+        .await
+        .unwrap_err();
+    assert!(retry);
 }

@@ -1,7 +1,7 @@
 //! Connection pooling per origin (scheme + host + port).
 //!
 //! - HTTP/1.1: up to N idle connections per origin (default: 6)
-//! - HTTP/2: single multiplexed connection per origin via `SendRequest` clone
+//! - HTTP/2: one shared sender per origin and credentials flag
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -87,7 +87,7 @@ impl std::fmt::Debug for PooledConnection {
 
 /// An idle HTTP/1.1 connection with timestamp.
 struct IdleH1 {
-    sender: H1,
+    connection: H1,
     credentials: bool,
     idle_since: Instant,
 }
@@ -116,12 +116,7 @@ impl Drop for CheckoutCleanup<'_> {
             .pools
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if pools.get(self.key).is_some_and(|origin| {
-            Arc::strong_count(&origin.queue) == 1
-                && origin.active_h1 == 0
-                && origin.idle_h1.is_empty()
-                && origin.h2_sender.iter().all(Option::is_none)
-        }) {
+        if pools.get(self.key).is_some_and(OriginPool::unused) {
             pools.remove(self.key);
         }
     }
@@ -143,6 +138,13 @@ impl OriginPool {
             active_h1: 0,
             h2_sender: [None, None],
         }
+    }
+
+    fn unused(&self) -> bool {
+        Arc::strong_count(&self.queue) == 1
+            && self.active_h1 == 0
+            && self.idle_h1.is_empty()
+            && self.h2_sender.iter().all(Option::is_none)
     }
 
     /// Evict idle connections older than `IDLE_TIMEOUT` and dead H2 senders.
@@ -177,9 +179,9 @@ impl OriginPool {
             .rposition(|c| c.credentials == credentials)
         {
             let idle = self.idle_h1.swap_remove(index);
-            if idle.sender.sender.is_ready() {
+            if idle.connection.sender.is_ready() {
                 self.active_h1 += 1;
-                return Some(PooledConnection::H1(idle.sender));
+                return Some(PooledConnection::H1(idle.connection));
             }
         }
         None
@@ -191,7 +193,7 @@ pub struct ConnectionPool {
     connectors: [Arc<Connector>; 2],
     runtime: tokio::sync::OnceCell<tokio::runtime::Runtime>,
     max_per_origin: usize,
-    pools: Mutex<HashMap<OriginKey, OriginPool>>,
+    pools: Arc<Mutex<HashMap<OriginKey, OriginPool>>>,
     global_semaphore: tokio::sync::Semaphore,
     #[cfg(test)]
     pub(crate) loopback_h2: bool,
@@ -225,7 +227,7 @@ impl ConnectionPool {
             #[cfg(test)]
             loopback_h2: false,
             max_per_origin,
-            pools: Mutex::new(HashMap::new()),
+            pools: Arc::default(),
             global_semaphore,
         }
     }
@@ -327,7 +329,7 @@ impl ConnectionPool {
         if sender.sender.is_ready() {
             pool.idle_h1.push(IdleH1 {
                 credentials,
-                sender,
+                connection: sender,
                 idle_since: Instant::now(),
             });
         }
@@ -384,14 +386,30 @@ impl ConnectionPool {
         let runtime = self
             .runtime
             .get_or_try_init(|| async {
-                tokio::runtime::Builder::new_multi_thread()
+                let runtime = tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(1)
                     .thread_name("elidex-http")
                     .enable_all()
                     .build()
                     .map_err(|e| {
                         NetError::with_source(NetErrorKind::Other, "HTTP runtime failed", e)
-                    })
+                    })?;
+                // A quiet origin might never be checked out again. Stop
+                // keep-alive traffic and release idle sockets even then.
+                let pools = Arc::clone(&self.pools);
+                runtime.spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        pools
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .retain(|_, origin| {
+                                origin.evict_stale();
+                                !origin.unused()
+                            });
+                    }
+                });
+                Ok::<_, NetError>(runtime)
             })
             .await?;
         let connector = Arc::clone(&self.connectors[usize::from(credentials)]);
