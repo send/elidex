@@ -429,7 +429,7 @@ fn resolve_background_lists(
             winners.get("background-image"),
             &initial.images,
             &inherited.images,
-            resolve_bg_image,
+            |v| resolve_bg_image(v, ctx),
         ),
         positions: list(
             winners.get("background-position"),

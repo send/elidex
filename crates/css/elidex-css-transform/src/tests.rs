@@ -298,11 +298,26 @@ fn parse_transform_origin_three_values() {
 }
 
 #[test]
-fn parse_perspective_origin_rejects_three_values() {
-    // perspective-origin is always 2-value; 3rd value should be left unconsumed
-    let decls = parse("perspective-origin", "50% 50%");
-    if let CssValue::List(parts) = &decls[0].value {
-        assert_eq!(parts.len(), 2);
+fn perspective_origin_uses_four_components_but_transform_origin_keeps_z() {
+    let decls = parse("perspective-origin", "bottom 3px right 10px");
+    assert_eq!(decls[0].value.to_css_string(), "right 10px bottom 3px");
+    let mut style = ComputedStyle::default();
+    TransformHandler.resolve(
+        "perspective-origin",
+        &decls[0].value,
+        &ResolveContext::default(),
+        &mut style,
+    );
+    let (x, y) = &style.perspective_origin;
+    assert_eq!(x.used_value(Some(80.)), Some(70.));
+    assert_eq!(y.used_value(Some(40.)), Some(37.));
+    for (name, css) in [
+        ("perspective-origin", "right 10px center"),
+        ("transform-origin", "bottom 3px right 10px"),
+    ] {
+        let mut source = cssparser::ParserInput::new(css);
+        let mut input = cssparser::Parser::new(&mut source);
+        assert!(TransformHandler.parse(name, &mut input).is_err() || !input.is_exhausted());
     }
 }
 
@@ -455,14 +470,8 @@ fn origin_single_y_keyword_swaps() {
 
 #[test]
 fn perspective_origin_single_y_keyword() {
-    // perspective-origin also uses parse_origin, so the Y-keyword swap applies.
     let decls = parse("perspective-origin", "top");
-    if let CssValue::List(parts) = &decls[0].value {
-        assert_eq!(parts[0], CssValue::Percentage(50.0), "X should be center");
-        assert_eq!(parts[1], CssValue::Percentage(0.0), "Y should be top");
-    } else {
-        panic!("expected List");
-    }
+    assert_eq!(decls[0].value.to_css_string(), "center top");
 }
 
 #[test]

@@ -408,3 +408,72 @@ fn background_edge_offsets_keep_signed_bases_for_comparisons() {
         assert_eq!(x.used_value(Some(basis)), Some(expected));
     }
 }
+
+#[test]
+fn general_position_consumers_share_the_four_component_grammar() {
+    let registry = Some(default_css_property_registry());
+    for function in [
+        "radial-gradient",
+        "repeating-radial-gradient",
+        "conic-gradient",
+        "repeating-conic-gradient",
+    ] {
+        for (position, expected) in [
+            ("bottom 3px right 1em", "calc(100% - 10px) calc(100% - 3px)"),
+            (
+                "right calc(20% + 2px) bottom -5px",
+                "calc(80% - 2px) calc(100% + 5px)",
+            ),
+            ("top left", "0% 0%"),
+            ("bottom", "50% 100%"),
+            ("center right", "100% 50%"),
+            ("10% 2px", "10% 2px"),
+            ("right 10px", "100% 10px"),
+        ] {
+            let image = format!("{function}(at {position}, red, blue)");
+            let style = background_sheet(&format!(
+                "body {{font-size:10px; background-image:{image}; perspective-origin:{position}}}"
+            ));
+            let computed = serialize_resolved_value("background-image", &style);
+            assert!(
+                computed.contains(&format!("at {expected},")),
+                "{image}: {computed}"
+            );
+            assert_eq!(
+                serialize_resolved_value("perspective-origin", &style),
+                expected,
+                "{position}"
+            );
+            let inline = elidex_css::parse_inline_style(
+                &format!("background-image:{image}; perspective-origin:{position}"),
+                registry,
+            );
+            let reparsed = elidex_css::parse_inline_style(&inline.css_text(), registry);
+            for name in ["background-image", "perspective-origin"] {
+                let value = inline.get(name).unwrap();
+                assert_eq!(reparsed.get(name), Some(value));
+                if position == "bottom 3px right 1em" {
+                    assert!(value.contains("right 1em bottom 3px"), "{value}");
+                }
+            }
+        }
+        for invalid in [
+            "right 10px center",
+            "top 2px left",
+            "left right",
+            "top 2px",
+            "left 1px center 3px",
+        ] {
+            let image = format!("{function}(at {invalid}, red, blue)");
+            for (name, value) in [
+                ("background-image", image.as_str()),
+                ("perspective-origin", invalid),
+            ] {
+                assert!(
+                    elidex_css::parse_value_for_property(name, value, registry).is_none(),
+                    "{name}: {value}"
+                );
+            }
+        }
+    }
+}

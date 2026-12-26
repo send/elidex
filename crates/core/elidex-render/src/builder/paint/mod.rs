@@ -169,6 +169,13 @@ fn resolve_bg_position(pos: &BgPosition, painting_area: &Rect, img_size: Size) -
     Point::new(x, y)
 }
 
+// CSS Images 3 §3.2.1 and Images 4 §3.3.1: the object is a point
+// and the positioning area is the gradient tile, before clipping.
+fn gradient_center(position: &BgPosition, tile: &Rect) -> Point {
+    let offset = resolve_bg_position(position, tile, Size::ZERO);
+    tile.origin + Vector::new(offset.x, offset.y)
+}
+
 fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> f32 {
     match axis {
         BgPositionAxis::Deferred(v) => v.used_value(Some(area_dim - img_dim)).unwrap_or_default(),
@@ -239,7 +246,7 @@ pub(super) fn background_layer(
             })
         }
         BackgroundImage::RadialGradient(rg) => {
-            let center = painting_area.point_at_pct(rg.center);
+            let center = gradient_center(&rg.center, &painting_area);
             let rx = if rg.radii.width > 0.0 {
                 rg.radii.width
             } else {
@@ -263,7 +270,7 @@ pub(super) fn background_layer(
             })
         }
         BackgroundImage::ConicGradient(cg) => {
-            let center = painting_area.point_at_pct(cg.center);
+            let center = gradient_center(&cg.center, &painting_area);
             let stops = paint_stops(&cg.stops);
             Some(DisplayItem::ConicGradient {
                 painting_area: clip,

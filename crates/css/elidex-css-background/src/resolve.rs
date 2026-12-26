@@ -2,18 +2,18 @@
 //!
 //! Used by `resolve_background_lists()` in elidex-style.
 
-use crate::position::position_offset;
+use elidex_plugin::css_resolve::position::position_offset;
 use elidex_plugin::{
     background::{
         BackgroundImage, BgAttachment, BgPosition, BgPositionAxis, BgRepeat, BgRepeatAxis, BgSize,
         BoxArea,
     },
-    CssColor, CssValue, Point, ResolveContext, Size,
+    CssColor, CssValue, ResolveContext, Size,
 };
 
 /// Convert a `CssValue` to a `BackgroundImage`.
 #[must_use]
-pub fn resolve_bg_image(value: &CssValue) -> BackgroundImage {
+pub fn resolve_bg_image(value: &CssValue, ctx: &ResolveContext) -> BackgroundImage {
     use elidex_plugin::background::{ConicGradient, LinearGradient, RadialGradient};
     use elidex_plugin::{AngleOrDirection, GradientValue};
 
@@ -44,8 +44,9 @@ pub fn resolve_bg_image(value: &CssValue) -> BackgroundImage {
                 stops,
                 repeating,
             } => {
-                // Default center: 50% 50% (resolved later against painting area)
-                let center = resolve_position_pair(position.as_ref());
+                let center = position
+                    .as_deref()
+                    .map_or(BgPosition::CENTER, |parts| resolve_pair(parts, ctx));
                 let resolved_stops = resolve_color_stops(stops);
                 BackgroundImage::RadialGradient(RadialGradient {
                     center,
@@ -61,7 +62,9 @@ pub fn resolve_bg_image(value: &CssValue) -> BackgroundImage {
                 repeating,
             } => {
                 let from_angle = from_angle.unwrap_or(0.0);
-                let center = resolve_position_pair(position.as_ref());
+                let center = position
+                    .as_deref()
+                    .map_or(BgPosition::CENTER, |parts| resolve_pair(parts, ctx));
                 let resolved_stops = resolve_angular_stops(stops);
                 BackgroundImage::ConicGradient(ConicGradient {
                     center,
@@ -226,24 +229,6 @@ fn resolve_angular_stops(
         .collect()
 }
 
-/// Resolve position pair from parse-stage `CssValue` list to a `Point` (percentages).
-fn resolve_position_pair(position: Option<&Vec<CssValue>>) -> Point {
-    let Some(pos) = position else {
-        return Point::new(50.0, 50.0); // center center
-    };
-    let x = match pos.first() {
-        Some(CssValue::Percentage(p)) => *p,
-        Some(CssValue::Length(v, _)) => *v, // px (will be resolved against area)
-        _ => 50.0,
-    };
-    let y = match pos.get(1) {
-        Some(CssValue::Percentage(p)) => *p,
-        Some(CssValue::Length(v, _)) => *v,
-        _ => 50.0,
-    };
-    Point::new(x, y)
-}
-
 /// Convert a `CssValue` to a `BgRepeat`.
 #[must_use]
 pub fn resolve_bg_repeat(value: &CssValue) -> BgRepeat {
@@ -277,16 +262,21 @@ pub fn resolve_bg_repeat(value: &CssValue) -> BgRepeat {
 #[must_use]
 pub fn resolve_bg_position(value: &CssValue, ctx: &ResolveContext) -> BgPosition {
     if let CssValue::SpaceList(items) = value {
-        if let [x, y] = items.as_slice() {
-            return BgPosition {
-                x: axis(&position_offset(x), ctx),
-                y: axis(&position_offset(y), ctx),
-            };
-        }
+        return resolve_pair(items, ctx);
     }
     BgPosition {
-        x: axis(value, ctx),
+        x: axis(&position_offset(value), ctx),
         y: BgPositionAxis::Percentage(50.),
+    }
+}
+
+fn resolve_pair(items: &[CssValue], ctx: &ResolveContext) -> BgPosition {
+    let [x, y] = items else {
+        return BgPosition::CENTER;
+    };
+    BgPosition {
+        x: axis(&position_offset(x), ctx),
+        y: axis(&position_offset(y), ctx),
     }
 }
 
@@ -309,11 +299,7 @@ fn axis(value: &CssValue, ctx: &ResolveContext) -> BgPositionAxis {
             (None, Some(p)) => BgPositionAxis::Percentage(p),
             (Some(px), Some(percent)) => BgPositionAxis::Mixed { percent, px },
         },
-        _ => BgPositionAxis::Percentage(match value.as_keyword() {
-            Some("right" | "bottom") => 100.,
-            Some("center") => 50.,
-            _ => 0.,
-        }),
+        _ => BgPositionAxis::Percentage(0.),
     }
 }
 

@@ -3,6 +3,7 @@
 //! Parse property values and resolve relative lengths to absolute pixels.
 
 pub mod grid;
+pub mod position;
 pub mod strict;
 pub use strict::{parse_flex_basis, parse_flex_factor};
 

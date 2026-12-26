@@ -3,7 +3,7 @@
 //! These types represent fully resolved (computed) background layer values.
 //! Parse-stage gradient values live in [`CssValue::Gradient`](crate::CssValue).
 
-use crate::{CssColor, Point, Size};
+use crate::{CssColor, Size};
 
 /// A resolved background image for a single layer.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,8 +36,8 @@ pub struct LinearGradient {
 /// A resolved radial gradient.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadialGradient {
-    /// Center position in pixels relative to the painting area.
-    pub center: Point,
+    /// Center relative to the gradient box (CSS Images 3 §3.2 and Images 4 §3.3).
+    pub center: BgPosition,
     /// Horizontal and vertical radii in pixels.
     pub radii: Size,
     /// Resolved color stops with normalized positions (0.0–1.0).
@@ -49,8 +49,8 @@ pub struct RadialGradient {
 /// A resolved conic gradient.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConicGradient {
-    /// Center position in pixels relative to the painting area.
-    pub center: Point,
+    /// Center relative to the gradient box (CSS Images 3 §3.2 and Images 4 §3.3).
+    pub center: BgPosition,
     /// Start angle in degrees.
     pub start_angle: f32,
     /// End angle in degrees (typically `start_angle + 360.0`).
@@ -78,6 +78,14 @@ pub struct BgPosition {
     pub x: BgPositionAxis,
     /// Vertical position.
     pub y: BgPositionAxis,
+}
+
+impl BgPosition {
+    /// The default center for radial and conic gradients.
+    pub const CENTER: Self = Self {
+        x: BgPositionAxis::Percentage(50.),
+        y: BgPositionAxis::Percentage(50.),
+    };
 }
 
 impl Default for BgPosition {
