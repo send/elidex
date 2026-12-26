@@ -33,7 +33,7 @@ use super::super::coerce;
 use super::super::shape;
 use super::super::value::{
     element_kind_index, ArrayIterState, ElementKind, ElementKindExt, JsValue, NativeContext,
-    Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
+    Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::VmInner;
 use super::typed_array::{read_element_raw, write_element_raw};
@@ -826,18 +826,6 @@ pub(crate) fn native_typed_array_join(
 /// elidex joins the converted elements with a comma and forwards locales and
 /// options as in ECMA-402 §20.6.1 step 4. JoinIndexedProperties (ECMA-262
 /// §23.1.3.18.1) invokes the element method with that pair.
-///
-/// ## Rooting
-///
-/// Boxed primitive wrappers (`coerce::to_object` outputs) are
-/// pinned in a single rooted slot for the duration of each
-/// iteration's `try_get_property_value` + `call_function` GC
-/// points.  Without it a sufficiently aggressive GC could collect
-/// the wrapper between the lookup-time accessor (which `GetV`
-/// permits) and the call-time receiver dispatch, leaving
-/// `obj_id` dangling.  Today GC is disabled across native calls
-/// (`interpreter_call.rs::call_dispatch`'s NativeFunction arm), so the pin is future-proofing —
-/// matching the SP8c-A reduce-accumulator slot pattern.
 pub(crate) fn native_typed_array_to_locale_string(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -851,22 +839,11 @@ pub(crate) fn native_typed_array_to_locale_string(
         element_kind: ek,
         ..
     } = parts;
-    let to_locale_key = PropertyKey::String(ctx.vm.well_known.to_locale_string);
     // Build the two arguments once and reuse them for each element.
     let invoke_args = [
         args.first().copied().unwrap_or(JsValue::Undefined),
         args.get(1).copied().unwrap_or(JsValue::Undefined),
     ];
-
-    // Single rooted slot for the boxed-primitive wrapper.  Object
-    // elements skip the box and overwrite the slot with the
-    // already-pinned receiver id; primitive elements box and pin
-    // their fresh wrapper.  Drop on early `?` is panic-safe via
-    // the scope guard's truncate-on-drop.
-    let mut frame = ctx.vm.push_stack_scope();
-    let wrapper_slot = frame.saved_len();
-    frame.stack.push(JsValue::Undefined);
-    let mut sub_ctx = NativeContext::new_call(&mut frame);
 
     // WTF-16 accumulation preserves lone surrogates: a user
     // override returning `'\uD800'` must round-trip exactly,
@@ -877,53 +854,10 @@ pub(crate) fn native_typed_array_to_locale_string(
         if i > 0 {
             out.push(u16::from(b','));
         }
-        let elem = read_element_raw(sub_ctx.vm, buffer_id, byte_offset, i, ek);
-        // Invoke(V, P, args) — GetV boxes the primitive element
-        // via ToObject for the property lookup, but the call
-        // receiver stays the original primitive so user overrides
-        // see the raw element value rather than the wrapper.
-        let (obj_id, receiver) = match elem {
-            JsValue::Object(id) => (id, elem),
-            primitive => (coerce::to_object(sub_ctx.vm, primitive)?, primitive),
-        };
-        sub_ctx.vm.stack[wrapper_slot] = JsValue::Object(obj_id);
-        // GetV(V, P) (§7.3.3): the wrapper is just the prototype-
-        // chain anchor for the *lookup*; an accessor getter must
-        // see the original primitive `receiver` as `this`, not the
-        // wrapper.  `try_get_property_value` resolves getters with
-        // `this = Object(obj_id)` and would diverge from spec for
-        // strict-mode user getters on `Number.prototype.toLocaleString`.
-        // The `get_property` + `resolve_property` pair preserves
-        // the spec receiver semantics — same shape as
-        // `super::typed_array_static::lookup_iterator_method`.
-        let method = match coerce::get_property(sub_ctx.vm, obj_id, to_locale_key) {
-            Some(prop) => Some(sub_ctx.vm.resolve_property(prop, receiver)?),
-            None => None,
-        };
-        let str_sid = match method {
-            Some(JsValue::Object(fn_id)) if sub_ctx.get_object(fn_id).kind.is_callable() => {
-                let ret = sub_ctx.call_function(fn_id, receiver, &invoke_args)?;
-                sub_ctx.to_string_val(ret)?
-            }
-            // Per `Invoke` semantics (§7.3.20) `?Call(?GetV(V, P), …)`
-            // throws TypeError when the resolved property is either
-            // present-but-non-callable OR absent.  The `None` branch
-            // covers the user-reachable case where `toLocaleString`
-            // has been removed from the chain (e.g. via
-            // `delete Object.prototype.toLocaleString`); silent
-            // fallback to `ToString(receiver)` would mask user
-            // mistakes like `Number.prototype.toLocaleString = 42`
-            // and diverge from observable `Invoke` semantics.
-            Some(_) | None => {
-                return Err(VmError::type_error(
-                    "Failed to execute 'toLocaleString' on 'TypedArray': \
-                     element's toLocaleString is not callable",
-                ));
-            }
-        };
-        out.extend_from_slice(sub_ctx.vm.strings.get(str_sid));
+        let elem = read_element_raw(ctx.vm, buffer_id, byte_offset, i, ek);
+        let str_sid = super::super::natives_array::locale_string(ctx, elem, &invoke_args)?;
+        out.extend_from_slice(ctx.vm.strings.get(str_sid));
     }
-    drop(frame);
     let out_sid = ctx.vm.strings.intern_utf16(&out);
     Ok(JsValue::String(out_sid))
 }

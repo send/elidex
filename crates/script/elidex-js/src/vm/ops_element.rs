@@ -203,6 +203,12 @@ impl VmInner {
         }
     }
 
+    /// ECMA-262 §7.3.3 GetV. Element lookup handles string indices and
+    /// starts primitive prototype walks with the original receiver.
+    pub(super) fn get_v(&mut self, value: JsValue, key: PropertyKey) -> Result<JsValue, VmError> {
+        self.get_element(value, key.into())
+    }
+
     pub(crate) fn get_element(&mut self, obj: JsValue, key: JsValue) -> Result<JsValue, VmError> {
         self.lookup_element(obj, key, JsValue::Undefined)
     }
@@ -531,11 +537,12 @@ impl VmInner {
             }
         } else if matches!(
             obj,
-            JsValue::Number(_) | JsValue::Boolean(_) | JsValue::BigInt(_)
+            JsValue::Number(_) | JsValue::Boolean(_) | JsValue::BigInt(_) | JsValue::Symbol(_)
         ) {
             let proto = match obj {
                 JsValue::Number(_) => self.number_prototype,
                 JsValue::BigInt(_) => self.bigint_prototype,
+                JsValue::Symbol(_) => self.symbol_prototype,
                 _ => self.boolean_prototype,
             };
             let pk = self.to_property_key(key)?;

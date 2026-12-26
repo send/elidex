@@ -186,3 +186,34 @@ fn symbol_coercion_throws_are_observable_type_errors() {
         assert!(eval_bool(src), "src: {src}");
     }
 }
+
+#[test]
+fn get_v_symbol_description() {
+    assert_eq!(eval_string("var k = 'description'; Symbol('x')[k]"), "x");
+}
+
+#[test]
+fn get_v_symbol_getter_receiver() {
+    assert!(eval_bool(
+        "var s = Symbol('x'), k = 'probe';
+         Object.defineProperty(Symbol.prototype, k, {
+             get: function () { 'use strict'; return typeof this === 'symbol' && this === s; }
+         });
+         s[k]"
+    ));
+}
+
+#[test]
+fn get_v_symbol_locale_receiver() {
+    assert_eq!(
+        eval_string(
+            "var s = Symbol('x');
+             Symbol.prototype.toLocaleString = function () {
+                 'use strict';
+                 return typeof this === 'symbol' && this === s ? 'symbol' : 'other';
+             };
+             [s].toLocaleString()"
+        ),
+        "symbol"
+    );
+}
