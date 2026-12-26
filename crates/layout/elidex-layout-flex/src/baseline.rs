@@ -15,8 +15,13 @@ pub(crate) type BaselineGroup = (WritingMode, f32);
 /// it (CSS Flexbox 1 §8.3; §9.6 step 2 leaves out `auto` cross margins), and the main axis is
 /// horizontal, since an answer is the baseline of a horizontal line.
 pub(crate) fn read_at_measuring(item: &FlexItem, ctx: &FlexContext) -> bool {
+    participates(item, AlignItems::Baseline, ctx)
+}
+
+/// Whether `item` is aligned by the baseline that `preference` names, along a horizontal main axis.
+fn participates(item: &FlexItem, preference: AlignItems, ctx: &FlexContext) -> bool {
     ctx.horizontal
-        && item.align == AlignItems::Baseline
+        && item.align == preference
         && !item.margin_cross_start_auto
         && !item.margin_cross_end_auto
 }
@@ -119,13 +124,17 @@ pub(crate) fn shared_baseline(lines: &LineGeometry, ctx: &FlexContext) -> Option
 /// ask them, and the value if none of them has a baseline.
 pub(crate) struct Sources {
     pub(crate) order: Vec<usize>,
-    /// The bottom border edge of the first item, from the top of the container's content box.
+    /// The bottom border edge of the first of them, from the top of the container's content box.
     pub(crate) synthesized: Option<f32>,
 }
 
-/// CSS Flexbox 1 §8.5: the items of the first line of a row (main-axis steps 3 and 4), or the first
-/// item of a column (cross-axis step 1). A container in a vertical writing mode has no horizontal
-/// baseline, and one without items has none at all.
+/// CSS Flexbox 1 §8.5: the items of the first line of a row, only those aligned by their last
+/// baselines if there are any (main-axis step 2) and else all (steps 3 and 4), or the first item of a
+/// column (cross-axis step 1). A container in a vertical writing mode has no horizontal baseline, and
+/// one without items has none at all.
+///
+/// Items aligned by their last baselines stand at the end of the line, and an item answers its first
+/// baseline: `#11-last-baseline-alignment-missing`.
 pub(crate) fn sources(
     items: &[FlexItem],
     placements: &[ItemPlacement],
@@ -139,14 +148,21 @@ pub(crate) fn sources(
             synthesized: None,
         };
     };
+    let mut order: Vec<usize> = (start..end)
+        .filter(|&index| participates(&items[index], AlignItems::LastBaseline, ctx))
+        .collect();
+    if order.is_empty() {
+        order.extend(start..if ctx.horizontal { end } else { start + 1 });
+    }
+    let first = order[0];
     let height = if ctx.horizontal {
-        items[start].final_cross
+        items[first].final_cross
     } else {
-        items[start].final_main + items[start].pb_main
+        items[first].final_main + items[first].pb_main
     };
     Sources {
-        order: (start..if ctx.horizontal { end } else { start + 1 }).collect(),
-        synthesized: Some(top(&placements[start], ctx) + height),
+        synthesized: Some(top(&placements[first], ctx) + height),
+        order,
     }
 }
 

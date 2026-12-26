@@ -514,14 +514,25 @@ pub fn layout_flex(
         lines.container_main
     };
 
-    let first_baseline = baseline::container_baseline(&items, &placements, &outcomes, lines, &ctx);
-
     // If fragmentation produced a break, clamp content height to consumed size.
     let content_height = if let Some(ref bt) = result_break_token {
         content_height.min(bt.consumed_block_size)
     } else {
         content_height
     };
+
+    let mut first_baseline =
+        baseline::container_baseline(&items, &placements, &outcomes, lines, &ctx);
+    if style.overflow_x.allows_programmatic_scroll()
+        || style.overflow_y.allows_programmatic_scroll()
+    {
+        // CSS Align 3 §9.1: that of a scroll container is not outside its border edges.
+        first_baseline = first_baseline.map(|baseline| {
+            baseline
+                .min(content_height + padding.bottom + border.bottom)
+                .max(-padding.top - border.top)
+        });
+    }
 
     let lb = LayoutBox {
         content: Rect::new(
