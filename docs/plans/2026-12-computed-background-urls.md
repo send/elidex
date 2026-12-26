@@ -86,7 +86,8 @@ After all candidates compete, before the `ordinary` method of Resolved drops the
 information, normalize just the winning background-image value in this
 temporary map. Use copy-on-write only where the URL spelling changes. Keep
 this step shared by the ordinary walk, pseudo generation and page consumers.
-A substituted shorthand already gives each expanded member the consuming
+[CSS Values 5 Appendix A](https://drafts.csswg.org/css-values-5/#substitution-in-shorthands)
+requires reparsing the shorthand after substitution. Its expansion gives each expanded member the consuming
 candidate's context. Do not use the custom property's defining sheet.
 Invalid substitution keeps the existing unset result. A losing declaration
 does not supply the URL base or perform work.
@@ -97,6 +98,7 @@ order, list length and CSS-wide keywords. In particular, leave inherit to
 `resolve_background_lists`, which takes the parent's computed list.
 `elidex-css-background/src/resolve.rs::resolve_bg_image` continues to consume
 the resulting URL. No URL joining during painting or serialization.
+Neither list-style-image nor content is in scope.
 
 ## §2. Invariants and intersections
 
@@ -123,7 +125,7 @@ remain separate. The section names below are from webref.
 | CSS Values 4 §4.5.1 and §4.5.1.1 | relative-urls and local-urls | Relative, absolute, unresolved and fragment | §4 | Supported URL syntax | yes |
 | CSS Values 4 §4.5.2 | url-empty | Empty URL | §4 | url() | yes |
 | CSS Variables 1 §2.1 | syntax | Use-site base across sheets | §1.2 | URL tokens | yes |
-| CSS Variables 1 §3 | using-variables | Shorthand substitution and fallback | §1.2 | Existing replay | yes |
+| CSS Variables 1 §3 | using-variables | Substitution and fallback | §1.2 | Existing replay | yes |
 | CSS Cascade 5 §4.4 | computed | Inheritance of computed URLs | §1.2 | Background images | yes |
 | CSS Backgrounds 3 §2.3 | background-image | List members | §1.2 | Supported images | yes |
 | CSSOM §7.2 | getComputedStyle step 5 | Live declaration and target eligibility | §0 | Existing targets | yes |
@@ -178,19 +180,27 @@ comparisons.
 
 | Cell | Fixture | Expected observation |
 |---|---|---|
-| L1 | Redirect a linked sheet to /b/theme.css. Declare url(tile.png) | Initial and subsequent computed strings use /b/tile.png on the final origin. Link CSSOM retains the declaration's relative text |
-| L2 | Replace only the final href, preserving source Arc and version. Repeat with equal href text in a fresh allocation. After each replacement run the next screen update or force it with a geometry read, then read the held declaration | The changed href causes one miss and changes the absolute URL. Equal text reuses both pass and parsed Arc. The original CSSOM wrapper stays usable |
-| L3 | Share a source Arc across two link owners, remove one, then clone or replace an owner | No location crosses owners. Detached input no longer participates. A clone without attached source contributes no linked style |
-| V1 | /a/a.css defines --tile: url(x.png). /b/b.css uses it directly and in background with a fallback | Both resolve under /b/. Check the missing-variable fallback and unchanged custom property tokens |
-| V2 | Same spelling under different bases, important versus normal, group activation, invalid substitution | Winning source determines each URL. Unset remains unset. Priority does not change |
-| V3 | Mixed URL, none and gradient list on an element and its generated before box | Same base and order, independent of pseudo entity recreation. Inspect computed components for generated boxes |
+| L1 | On /doc/ redirect the link attribute /a/t.css to /b/t.css. Declare url(tile.png) | Initial and subsequent computed strings use /b/tile.png on the final origin. Link CSSOM retains the declaration's relative text |
+| L2 | Replace only the final href, preserving source Arc and version. Repeat with equal href text in a fresh allocation. After each replacement run the next screen update or force it with a geometry read, then read the held declaration | The changed href causes one miss and changes the absolute URL. Equal text reuses both pass and parsed Arc. Count reparses independently. Edit selectorText on a held rule containing url(y) to make it win and verify /b/y after update |
+| L3 | Share a source Arc across two link owners, return one shared parsed Arc for both /a/ and /b/ and verify /a/x and /b/x simultaneously, remove one, then clone or replace an owner | No location crosses owners. Detached input no longer participates. A clone without attached source contributes no linked style |
+| V1 | /a/a.css defines --tile: url(x.png). /b/b.css uses it directly and in background with a fallback | Both resolve under /b/ even with an unrelated last sheet. Check the missing-variable fallback and unchanged custom property tokens |
+| V2 | Same spelling under /b/ important and /a/ normal in both orders, group activation, invalid substitution | Winning source determines each URL. Unset remains unset. Priority does not change |
+| V3 | Mixed URL, none and gradient list on an element and its generated before box | Check background-image for the same base and order, independent of pseudo entity recreation. Inspect computed components for generated boxes |
 | V4 | Explicit inherit on a child styled by a different sheet | The parent's complete computed list survives byte-for-byte |
 | S2 | Read twice on a warm screen and again after disconnect | No extra pass on the warm screen. The disconnected declaration is empty |
 | U4 | Empty, fragment, bad absolute URL, query-only, escaped quote, non-ASCII and an unaffected second layer | Compare exact computed serialization with the URL parser's UTF-8 output, special spellings and CSS escaping. No damage to the second layer |
 
 For U1 run L1–L3 and S2. For U2 run V1–V4. Run the forced screen
-comparison for the location-only change and the equal-location hit.
+comparison on the equal-location hit after independently checking the miss.
 Run the affected crate suites including the parser, style, DOM API,
 shell, CSS background and JS integration fixtures. Inspect WPT's
 explicit resolution path for parity. Check both Clippy configurations,
 private rustdoc, formatting and trip-wires before the implementation PR.
+
+Compare full style recomputation with the base revision for 5,000 elements
+using one linked declaration with url(x) and a control without URLs. Record
+time, allocated bytes, allocation count, URL resolutions and instructions.
+Target at most 1.02 times baseline instructions in each case. If exceeded,
+try resolving static URLs once per sheet declaration first. With the forced
+comparison disabled and many long hrefs, check that 1,000 warm Screen::current
+calls add no allocations or reparses relative to the base.

@@ -188,6 +188,7 @@ impl Stylesheet {
         let mut part = Self {
             origin: self.origin,
             grammar_registry: self.grammar_registry.clone(),
+            location: self.location.clone(),
             tree: RuleTree {
                 roots: vec![child],
                 groups: self.tree.groups.drain(start.groups..end.groups).collect(),

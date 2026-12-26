@@ -125,7 +125,51 @@ pub(crate) fn resolve_in_context<'a>(
             );
         }
     }
+    // CSS Variables 1 §2.1: use the winning consumer's location, including
+    // after shorthand replay. Inherit already carries a computed list.
+    if let Some((entry, value)) = ordinary.get_mut("background-image") {
+        if let Some(location) = entry.location {
+            resolve_images(value, location);
+        }
+    }
     Resolved { custom, ordinary }
+}
+
+// CSS Values 4 §§4.5.1–2, 4.5.4: preserve local, empty and failed URLs.
+fn resolved_url(value: &CssValue, location: &url::Url) -> Option<CssValue> {
+    let CssValue::Url(raw) = value else {
+        return None;
+    };
+    if raw.is_empty() || raw.starts_with('#') {
+        return None;
+    }
+    let absolute = location.join(raw).ok()?;
+    (absolute.as_str() != raw).then(|| CssValue::Url(absolute.into()))
+}
+
+fn resolve_images(value: &mut Cow<'_, CssValue>, location: &url::Url) {
+    let CssValue::List(items) = value.as_ref() else {
+        if let Some(absolute) = resolved_url(value, location) {
+            *value = Cow::Owned(absolute);
+        }
+        return;
+    };
+    // Clone the list only on the first actual change. A substituted list
+    // is already owned and can be updated in place.
+    let first = items
+        .iter()
+        .enumerate()
+        .find_map(|(i, item)| resolved_url(item, location).map(|url| (i, url)));
+    if let Some((i, url)) = first {
+        if let CssValue::List(items) = value.to_mut() {
+            items[i] = url;
+            for item in &mut items[i + 1..] {
+                if let Some(url) = resolved_url(item, location) {
+                    *item = url;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -32,6 +32,8 @@ pub struct Stylesheet {
     /// Grammar used to admit declarations (CSS Cascade §5). A missing registry
     /// selects the built-in-only parser when reparsing a substituted value.
     pub grammar_registry: Option<std::sync::Arc<CssPropertyRegistry>>,
+    /// CSS Values 4 §4.5.4: final location of a linked sheet, if attached.
+    pub location: Option<std::sync::Arc<url::Url>>,
     /// The cascade origin of this stylesheet.
     pub origin: Origin,
     /// Rules in source order.

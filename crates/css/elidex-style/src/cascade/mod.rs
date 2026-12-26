@@ -16,6 +16,7 @@ pub(crate) struct CascadeEntry<'a> {
     pub(crate) property: &'a str,
     pub(crate) value: &'a CssValue,
     pub(crate) registry: Option<&'a elidex_plugin::CssPropertyRegistry>,
+    pub(crate) location: Option<&'a url::Url>,
     block: usize,
     position: usize,
     important: bool,
@@ -103,6 +104,7 @@ fn push_block<'a>(
     entries: &mut Vec<CascadeEntry<'a>>,
     declarations: &'a [Declaration],
     registry: Option<&'a elidex_plugin::CssPropertyRegistry>,
+    location: Option<&'a url::Url>,
     source: &CascadeSource,
 ) {
     let block = entries.len();
@@ -111,6 +113,7 @@ fn push_block<'a>(
             block,
             position,
             registry,
+            location,
             important: decl.important,
             property: &decl.property,
             value: &decl.value,
@@ -151,6 +154,7 @@ pub(crate) fn collect_th_alignment(
         entries,
         &*CENTER,
         None,
+        None,
         &CascadeSource {
             origin: Origin::UserAgent,
             context: depth,
@@ -177,6 +181,7 @@ pub(crate) fn push_page_block<'a>(
         entries,
         declarations,
         sheet.grammar_registry.as_deref(),
+        sheet.location.as_deref(),
         &CascadeSource {
             origin: sheet.origin,
             context: 0,
@@ -272,7 +277,7 @@ pub(crate) fn collect_and_cascade<'a>(
         stylesheet_index: 0,
         source_order: 0,
     };
-    push_block(&mut entries, extra_declarations, None, &hint_source);
+    push_block(&mut entries, extra_declarations, None, None, &hint_source);
 
     // Collect from stylesheets (only selectors without pseudo-elements).
     collect_matching_rules(
@@ -310,6 +315,7 @@ pub(crate) fn collect_and_cascade<'a>(
         &mut entries,
         inline_declarations,
         Some(crate::default_css_property_registry()),
+        None,
         &inline_source,
     );
 
@@ -374,6 +380,7 @@ fn collect_matching_rules<'a>(
                 entries,
                 &rule.declarations,
                 stylesheet.grammar_registry.as_deref(),
+                stylesheet.location.as_deref(),
                 &source,
             );
         }
@@ -490,6 +497,7 @@ fn collect_shadow_rules<'a>(
             entries,
             &rule.declarations,
             shadow_sheet.grammar_registry.as_deref(),
+            shadow_sheet.location.as_deref(),
             &source,
         );
     }
