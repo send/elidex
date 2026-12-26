@@ -244,3 +244,26 @@ fn both_backends_keep_declarative_shadow_template_under_svg_host() {
         assert_eq!(dom.children(host), [template]);
     }
 }
+
+#[test]
+fn both_backends_read_declarative_shadow_attributes() {
+    use elidex_ecs::{ShadowRoot, ShadowRootMode, SlotAssignmentMode};
+    for parsed in both("<div><template shadowrootmode=ClOsEd shadowrootslotassignment=MaNuAl \
+        shadowrootdelegatesfocus shadowrootclonable shadowrootserializable \
+        shadowrootcustomelementregistry='false'></template></div>\
+        <section><template shadowrootmode=open shadowrootslotassignment=invalid></template></section>") {
+        let dom=&parsed.dom;
+        let root = |tag| {
+            let host=crate::test_helpers::find_tag(dom,parsed.document,tag).unwrap();
+            dom.get_shadow_root(host).unwrap()
+        };
+        let closed=dom.world().get::<&ShadowRoot>(root("div")).unwrap();
+        assert_eq!(closed.mode,ShadowRootMode::Closed);
+        assert_eq!(closed.slot_assignment,SlotAssignmentMode::Manual);
+        assert!(closed.delegates_focus && closed.clonable && closed.serializable && closed.null_registry);
+        let open=dom.world().get::<&ShadowRoot>(root("section")).unwrap();
+        assert_eq!(open.mode,ShadowRootMode::Open);
+        assert_eq!(open.slot_assignment,SlotAssignmentMode::Named);
+        assert!(!open.delegates_focus && !open.clonable && !open.serializable && !open.null_registry);
+    }
+}

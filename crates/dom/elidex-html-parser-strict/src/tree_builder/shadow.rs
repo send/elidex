@@ -10,60 +10,16 @@
 //! `<template shadowrootmode>` is created stack-only (not appended to the
 //! light DOM), a shadow root is attached to the host (the open element it
 //! appears in), and the template's "template contents" is bound to that shadow
-//! root so subsequent children route into it. The only `EcsDom` API shared
-//! with the compat path is [`EcsDom::attach_shadow_with_init`](elidex_ecs::EcsDom::attach_shadow_with_init); host-tag
-//! validation lives inside it.
+//! root so subsequent children route into it. Both parsers share the attribute
+//! rules in [`crate::shadow_init_from_attrs`] and the host checks in
+//! [`elidex_ecs::EcsDom::attach_shadow_with_init`].
 
-use elidex_ecs::{Attributes, Entity, ShadowInit, ShadowRootMode, SlotAssignmentMode};
+use elidex_ecs::{Attributes, Entity, ShadowInit};
 
 use super::parse_state::{ContentTarget, InsertionMode};
 use super::{parse_error, TreeBuilder};
 use crate::tokenizer::token::TagToken;
 use crate::StrictParseError;
-
-/// Parse the declarative-shadow attributes off a `<template>` start tag.
-///
-/// Returns `Some(ShadowInit)` only when `shadowrootmode` is present with a
-/// valid `open`/`closed` value (HTML §4.12.3 enumerated attribute, ASCII
-/// case-insensitive); otherwise `None`, i.e. the `shadowrootmode` is in the
-/// "no shadow root" None state and the template is ordinary.
-fn shadow_init_from_attrs(attrs: &[(String, String)]) -> Option<ShadowInit> {
-    let mode_value = attrs
-        .iter()
-        .find(|(name, _)| name == "shadowrootmode")
-        .map(|(_, value)| value)?;
-    let mode = if mode_value.eq_ignore_ascii_case("open") {
-        ShadowRootMode::Open
-    } else if mode_value.eq_ignore_ascii_case("closed") {
-        ShadowRootMode::Closed
-    } else {
-        return None;
-    };
-    let has = |name: &str| attrs.iter().any(|(n, _)| n == name);
-    // §4.12.3 / the template start tag: slot assignment defaults to "named", "manual" only
-    // when the enumerated attribute is in the Manual state.
-    let slot_assignment = attrs
-        .iter()
-        .find(|(name, _)| name == "shadowrootslotassignment")
-        .map_or(SlotAssignmentMode::Named, |(_, value)| {
-            if value.eq_ignore_ascii_case("manual") {
-                SlotAssignmentMode::Manual
-            } else {
-                SlotAssignmentMode::Named
-            }
-        });
-    Some(ShadowInit {
-        mode,
-        delegates_focus: has("shadowrootdelegatesfocus"),
-        slot_assignment,
-        clonable: has("shadowrootclonable"),
-        serializable: has("shadowrootserializable"),
-        // Declarative shadow roots have no customElementRegistry
-        // channel (HTML declarative-shadow attributes carry no such
-        // member) — always the document registry.
-        null_registry: false,
-    })
-}
 
 impl TreeBuilder<'_> {
     /// WHATWG HTML §13.2.6.4.4 — the `<template>` start tag algorithm, shared by
@@ -94,7 +50,13 @@ impl TreeBuilder<'_> {
         // element (the "Keep" branch). Document parsing and a nested
         // in-fragment host have a stack deeper than one.
         if self.allow_declarative_shadow && self.state.open_elements.len() > 1 {
-            if let Some(init) = shadow_init_from_attrs(&token.attrs) {
+            if let Some(init) = crate::shadow_init_from_attrs(|key| {
+                token
+                    .attrs
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, v)| v.as_str())
+            }) {
                 self.attach_declarative_shadow(token, init);
                 return Ok(());
             }
