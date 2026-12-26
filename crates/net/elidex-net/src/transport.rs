@@ -145,6 +145,7 @@ impl HttpTransport {
         let url = request.url.clone();
         let send_future = async {
             let conn = self.pool.checkout(&request.url).await?;
+            let guard = self.send_guard(conn, &request.url);
 
             // Build hyper request
             let authority = build_authority(&request.url)?;
@@ -178,7 +179,7 @@ impl HttpTransport {
                 NetError::with_source(NetErrorKind::Other, "failed to build request", e)
             })?;
 
-            let (hyper_resp, version) = self.send_guard(conn, &request.url).send(hyper_req).await?;
+            let (hyper_resp, version) = guard.send(hyper_req).await?;
 
             // Collect response
             let status = hyper_resp.status().as_u16();
@@ -643,5 +644,47 @@ mod tests {
         let result = transport.send(&request, None).await;
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().kind, NetErrorKind::SsrfBlocked);
+    }
+}
+
+#[cfg(test)]
+mod capacity {
+    use super::*;
+
+    #[tokio::test]
+    async fn waiting_checkout_observes_cancellation_and_request_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = Request {
+            url: url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap(),
+            ..Request::default()
+        };
+        let transport = HttpTransport::with_config(TransportConfig {
+            allow_private_ips: true,
+            max_connections_per_origin: 1,
+            request_timeout: Duration::from_secs(5),
+            ..TransportConfig::default()
+        });
+        let held = transport.pool.checkout(&request.url).await.unwrap();
+        tokio::time::pause();
+        let cancel = crate::CancelHandle::new();
+        let mut pending = Box::pin(transport.send(&request, Some(&cancel)));
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        cancel.cancel();
+        assert_eq!(pending.await.unwrap_err().kind, NetErrorKind::Cancelled);
+        let mut timed = Box::pin(transport.send(&request, None));
+        assert!(futures_util::poll!(&mut timed).is_pending());
+        tokio::time::advance(transport.config.request_timeout).await;
+        assert_eq!(timed.await.unwrap_err().kind, NetErrorKind::Timeout);
+        tokio::time::resume();
+        drop(held);
+        transport.pool.release_h1(&request.url);
+        let _conn = tokio::time::timeout(
+            Duration::from_secs(2),
+            transport.pool.checkout(&request.url),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        transport.pool.release_h1(&request.url);
     }
 }

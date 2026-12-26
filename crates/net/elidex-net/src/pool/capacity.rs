@@ -97,3 +97,58 @@ async fn ten_http2_requests_before_handshake() {
 async fn ten_requests_with_one_global_creation_permit() {
     burst(false, 1).await;
 }
+
+#[tokio::test]
+async fn return_during_global_wait_reuses_the_sender_in_order() {
+    let pool = pool(2, 1);
+    let url = url::Url::parse("http://localhost/").unwrap();
+    let _permit = pool.global_semaphore.acquire().await.unwrap();
+    let (stream, _peer) = tokio::io::duplex(4096);
+    let (mut sender, driver) = http1::handshake(TokioIo::new(stream)).await.unwrap();
+    tokio::spawn(driver);
+    sender.ready().await.unwrap();
+    let mut first = Box::pin(pool.checkout(&url));
+    let mut second = Box::pin(pool.checkout(&url));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut second).is_pending());
+    pool.checkin(&url, sender);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    let PooledConnection::H1(sender) = tokio::time::timeout(Duration::from_secs(2), first)
+        .await
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected HTTP/1")
+    };
+    pool.checkin(&url, sender);
+    let _reused = tokio::time::timeout(Duration::from_secs(2), second)
+        .await
+        .unwrap()
+        .unwrap();
+    pool.release_h1(&url);
+}
+
+#[tokio::test]
+async fn release_and_cancellation_handoff_the_same_slot() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let pool = pool(1, 1);
+    let held = pool.checkout(&url).await.unwrap();
+    let mut first = Box::pin(pool.checkout(&url));
+    let mut next = Box::pin(pool.checkout(&url));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut next).is_pending());
+    drop(held);
+    pool.release_h1(&url);
+    drop(first);
+    let _conn = tokio::time::timeout(Duration::from_secs(2), next)
+        .await
+        .unwrap()
+        .unwrap();
+    pool.release_h1(&url);
+    assert_eq!(pool.global_semaphore.available_permits(), 1);
+    assert_eq!(
+        pool.pools.lock().unwrap()[&OriginKey::from_url(&url).unwrap()].active_h1,
+        0
+    );
+}
