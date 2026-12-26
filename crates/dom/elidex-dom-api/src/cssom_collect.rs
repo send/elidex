@@ -43,6 +43,7 @@ pub struct CollectedStylesheet {
     /// The owner's `sheet_version` at parse time.
     pub version: u64,
     source: Option<Arc<str>>,
+    href: Option<String>,
     registry: Option<Arc<elidex_plugin::CssPropertyRegistry>>,
 }
 
@@ -52,8 +53,8 @@ pub struct CollectedStylesheet {
 /// `document` enumerating every stylesheet owner (`<style>` + loaded
 /// `<link rel="stylesheet">` — the same owner set this engine walks for
 /// `document.styleSheets`), re-parsing via the caller-supplied `parse_fn`
-/// ONLY the owners whose `sheet_version` diverged from their
-/// [`CollectedStylesheet`] stamp.
+/// only owners whose version, source identity, final href or registry
+/// differs from the [`CollectedStylesheet`] stamp.
 ///
 /// `parse_fn` is a **dependency-injected** parser (S5-6 §4.2 F3): the shell
 /// passes its compat/registry parser so vendor-prefix normalisation +
@@ -64,7 +65,7 @@ pub struct CollectedStylesheet {
 /// per-owner stamp with a single allocation.
 ///
 /// Designed to be called every frame: the no-change path is O(#owners)
-/// version compares plus `Arc` bumps plus the walk — the returned sheets
+/// stamp checks (including href text) plus `Arc` bumps and the walk. The returned sheets
 /// are `Arc`-shared with the per-owner stamps, so assembly is pointer
 /// copies and the S5-6b caller can take a fresh `Vec` on every `re_render`
 /// without deep-cloning a stylesheet. Removal needs no dedicated signal —
@@ -93,22 +94,17 @@ pub fn collect_with_registry(
     let mut sheets = Vec::with_capacity(owners.len());
     for owner in owners {
         let version = sheet_version(owner, dom);
-        let source = dom
-            .world()
-            .get::<&elidex_ecs::LinkStylesheet>(owner)
-            .ok()
-            .map(|link| Arc::clone(&link.source));
+        let link = dom.world().get::<&elidex_ecs::LinkStylesheet>(owner).ok();
+        let source = link.as_ref().map(|l| &l.source);
+        let href = link.as_ref().map(|l| l.href.as_str());
         let cached = dom
             .world()
             .get::<&CollectedStylesheet>(owner)
             .ok()
             .filter(|c| {
-                crate::cssom_sheet::same_source(
-                    c.version,
-                    c.source.as_ref(),
-                    version,
-                    source.as_ref(),
-                ) && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
+                crate::cssom_sheet::same_source(c.version, c.source.as_ref(), version, source)
+                    && c.href.as_deref() == href
+                    && c.registry.as_ref().map(Arc::as_ptr) == registry.map(Arc::as_ptr)
             })
             .map(|c| Arc::clone(&c.parsed));
         if let Some(parsed) = cached {
@@ -118,7 +114,15 @@ pub fn collect_with_registry(
         // Miss: one injected parse over the shared owner-source branch
         // (`parse_fn` already yields an `Arc`), then one `Arc` bump — one
         // reference for the cascade input, one for the stamp.
-        let parsed = with_owner_source(owner, dom, &parse_fn);
+        let source = source.cloned();
+        let href = href.map(str::to_owned);
+        drop(link);
+        let mut parsed = with_owner_source(owner, dom, &parse_fn);
+        // The injected parser may share one parse between unrelated owners.
+        let location = href.as_deref().and_then(|s| url::Url::parse(s).ok());
+        if parsed.location() != location.as_ref() {
+            Arc::make_mut(&mut parsed).bind_location(location);
+        }
         sheets.push(Arc::clone(&parsed));
         // Raw non-instrumented stamp write (see [`CollectedStylesheet`]):
         // routing this through an instrumented mutation path would bump the
@@ -131,6 +135,7 @@ pub fn collect_with_registry(
                 parsed,
                 version,
                 source,
+                href,
                 registry: registry.cloned(),
             },
         );
@@ -281,6 +286,65 @@ mod tests {
             assert!(!Arc::ptr_eq(&before[0], &after[0]));
             assert_eq!(colors(&mut dom, &after[0]), [other, red]);
         }
+    }
+
+    #[test]
+    fn shared_parse_keeps_link_locations_separate_and_reparses_only_changed_owners() {
+        use std::cell::Cell;
+        let (mut dom, root) = dom_with_root();
+        let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+        assert!(dom.append_child(root, html));
+        let css = "html{background-image:url(x)}";
+        let parse = Arc::new(elidex_css::parse_stylesheet_with_registry(
+            css,
+            Origin::Author,
+            elidex_style::default_css_property_registry(),
+        ));
+        let source: Arc<str> = css.into();
+        let [a, b] = ["a", "b"].map(|dir| {
+            let owner = append_loaded_link(&mut dom, html, css);
+            let mut link = dom.world_mut().get::<&mut LinkStylesheet>(owner).unwrap();
+            link.source = Arc::clone(&source);
+            link.href = format!("https://example.test/{dir}/t.css");
+            owner
+        });
+        let count = Cell::new(0);
+        let collect = |dom: &mut EcsDom| {
+            collect_document_stylesheets(root, dom, |_| {
+                count.set(count.get() + 1);
+                Arc::clone(&parse)
+            })
+        };
+        let first = collect(&mut dom);
+        assert_eq!(count.get(), 2);
+        assert!(parse.location.is_none());
+        assert_eq!(first.len(), 2);
+        for (sheet, dir) in first.iter().zip(["a", "b"]) {
+            elidex_style::resolve_styles(&mut dom, &[sheet], elidex_plugin::Size::new(800., 600.));
+            let style = dom
+                .world()
+                .get::<&elidex_plugin::ComputedStyle>(html)
+                .unwrap();
+            assert_eq!(
+                elidex_style::get_computed("background-image", &style),
+                elidex_plugin::CssValue::Url(format!("https://example.test/{dir}/x"))
+            );
+        }
+        for _ in 0..2 {
+            dom.world_mut().get::<&mut LinkStylesheet>(a).unwrap().href =
+                "https://example.test/b/t.css".into();
+            let changed = collect(&mut dom);
+            assert_eq!(count.get(), 3);
+            assert!(Arc::ptr_eq(&first[1], &changed[1]));
+            assert_eq!(changed[0].location(), changed[1].location());
+        }
+        assert!(dom.remove_child(html, a));
+        let remaining = collect(&mut dom);
+        assert_eq!(remaining.len(), 1);
+        assert!(Arc::ptr_eq(&remaining[0], &first[1]));
+        dom.world_mut().get::<&mut LinkStylesheet>(b).unwrap().href = "bad".into();
+        assert!(collect(&mut dom)[0].location.is_none());
+        assert_eq!(count.get(), 4);
     }
 
     /// Make a re-parse observable: swap each owner's cached `parsed` for an

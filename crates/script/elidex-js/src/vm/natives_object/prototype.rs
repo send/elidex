@@ -3,9 +3,7 @@
 //! and Object.prototype methods (hasOwnProperty, valueOf, isPrototypeOf,
 //! propertyIsEnumerable).
 
-use super::super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
-};
+use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::to_object_arg;
 
 pub(in super::super) fn native_object_create(
@@ -127,26 +125,9 @@ pub(in super::super) fn native_object_has_own_property(
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
     let key = ctx.vm.to_property_key(prop)?;
     let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
-    #[cfg(feature = "engine")]
-    if ctx.vm.remote_window(obj_id).is_some() {
-        let _ = ctx.vm.window_property(obj_id, key)?;
-        return Ok(JsValue::Boolean(true));
-    }
-    if ctx.vm.is_array_length(obj_id, key) {
-        return Ok(JsValue::Boolean(true));
-    }
-    if super::super::array_index::OwnKey::Named(key)
-        .current(ctx.vm, obj_id)?
-        .is_some()
-    {
-        return Ok(JsValue::Boolean(true));
-    }
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::StringWrapper(_))
-        && key == PropertyKey::String(ctx.vm.well_known.length)
-    {
-        return Ok(JsValue::Boolean(true));
-    }
-    Ok(JsValue::Boolean(false))
+    Ok(JsValue::Boolean(
+        super::descriptor::own_property(ctx.vm, obj_id, key)?.is_some(),
+    ))
 }
 
 /// `Object.prototype.valueOf()` — ECMA-262 §20.1.3.7: return ToObject(this).
@@ -198,12 +179,7 @@ pub(in super::super) fn native_object_property_is_enumerable(
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
     let key = ctx.vm.to_property_key(prop)?;
     let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
-    #[cfg(feature = "engine")]
-    if ctx.vm.window_property(obj_id, key)?.is_some() {
-        return Ok(JsValue::Boolean(false));
-    }
-    let result = super::super::array_index::OwnKey::Named(key)
-        .current(ctx.vm, obj_id)?
-        .is_some_and(|prop| prop.enumerable);
+    let result =
+        super::descriptor::own_property(ctx.vm, obj_id, key)?.is_some_and(|prop| prop.enumerable);
     Ok(JsValue::Boolean(result))
 }

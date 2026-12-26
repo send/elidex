@@ -155,19 +155,20 @@ impl Stylesheet {
             rule.source_order = u32::try_from(index).unwrap_or(u32::MAX);
             self.tree.roots.push(Child::Style(index));
             self.rules.push(rule);
-            return;
+        } else {
+            let offset = self.tree.before(parent, pos);
+            self.tree.children_mut(parent).insert(pos, child);
+            self.tree
+                .groups
+                .splice(offset.groups..offset.groups, part.tree.groups);
+            self.rules.splice(offset.styles..offset.styles, part.rules);
+            self.page_rules
+                .splice(offset.pages..offset.pages, part.page_rules);
+            self.keyframes_raw
+                .splice(offset.frames..offset.frames, part.keyframes_raw);
+            self.reindex();
         }
-        let offset = self.tree.before(parent, pos);
-        self.tree.children_mut(parent).insert(pos, child);
-        self.tree
-            .groups
-            .splice(offset.groups..offset.groups, part.tree.groups);
-        self.rules.splice(offset.styles..offset.styles, part.rules);
-        self.page_rules
-            .splice(offset.pages..offset.pages, part.page_rules);
-        self.keyframes_raw
-            .splice(offset.frames..offset.frames, part.keyframes_raw);
-        self.reindex();
+        self.refresh_location();
     }
 
     /// Remove one visible child. Keep its contents and internal parent links.
@@ -188,6 +189,7 @@ impl Stylesheet {
         let mut part = Self {
             origin: self.origin,
             grammar_registry: self.grammar_registry.clone(),
+            location: self.location.clone(),
             tree: RuleTree {
                 roots: vec![child],
                 groups: self.tree.groups.drain(start.groups..end.groups).collect(),
@@ -198,6 +200,8 @@ impl Stylesheet {
         };
         self.reindex();
         part.reindex();
+        self.refresh_location();
+        part.refresh_location();
         part
     }
 

@@ -383,6 +383,7 @@ impl Vm {
                 !matches!(
                     task,
                     super::natives_promise::Microtask::NotifyMutationObservers
+                        | super::natives_promise::Microtask::InvokeBackupReactions
                 )
             });
             // See `VmInner::storage_local_instance` for the wrapper cache lifetime.

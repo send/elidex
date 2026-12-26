@@ -1855,6 +1855,7 @@ dependencies = [
  "elidex-custom-elements",
  "elidex-ecs",
  "elidex-plugin",
+ "url",
 ]
 
 [[package]]
@@ -2397,6 +2398,7 @@ dependencies = [
  "elidex-css-transform",
  "elidex-ecs",
  "elidex-plugin",
+ "url",
 ]
 
 [[package]]

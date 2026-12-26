@@ -150,3 +150,26 @@ fn ended_family_declines_registration_without_a_receiver() {
     assert!(!state.clients.contains_key(&2));
     assert!(state.requests.next().is_none());
 }
+
+#[test]
+fn unregister_publishes_marker_before_retiring_inbox() {
+    let mut state = NetworkProcessState::new(1);
+    let (sender, _) = register(&mut state, 1);
+    // Wait for the real unregister path to offer the marker. A zero-capacity
+    // channel keeps send blocked until recv, and ready does not consume it.
+    let (tx, rx) = crossbeam_channel::bounded(0);
+    state.clients.get_mut(&1).unwrap().response_tx = tx;
+    let broker = std::thread::spawn(move || state.unregister_client(1));
+    let mut select = crossbeam_channel::Select::new();
+    select.recv(&rx);
+    select.ready_timeout(Duration::from_secs(5)).unwrap();
+    let request = || BrokerRequest::Fetch(FetchId::next(), Request::default());
+    let during = sender.send(request());
+    assert!(matches!(
+        rx.recv().unwrap(),
+        NetworkToRenderer::RendererUnregistered
+    ));
+    broker.join().unwrap();
+    assert!(during.is_ok());
+    assert!(sender.send(request()).is_err());
+}

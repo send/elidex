@@ -47,10 +47,9 @@ impl Default for ShadowInit {
 pub enum ShadowAttachError {
     /// Host entity doesn't exist or has no `TagType` component.
     InvalidEntity,
-    /// Host's tag is not in the WHATWG allowlist + not a valid custom element name.
+    /// Host is outside the HTML namespace or has an unsupported local name.
     InvalidTag,
-    /// Host already has a shadow root attached (declarative-reuse path
-    /// deferred to slot `#11-shadow-declarative-reuse`).
+    /// Creation requires a host without a shadow root.
     AlreadyAttached,
 }
 
@@ -162,7 +161,7 @@ impl EcsDom {
     /// Returns `Err(ShadowAttachError)` per WHATWG DOM §4.9 *attach a
     /// shadow root* validation:
     /// - [`ShadowAttachError::InvalidEntity`]: host doesn't exist or has no `TagType`
-    /// - [`ShadowAttachError::InvalidTag`]: tag not in allowlist + not a valid custom element
+    /// - [`ShadowAttachError::InvalidTag`]: unsupported namespace or local name
     /// - [`ShadowAttachError::AlreadyAttached`]: host already has a shadow root
     pub fn attach_shadow_with_init(
         &mut self,
@@ -175,7 +174,7 @@ impl EcsDom {
             .map_err(|_| ShadowAttachError::InvalidEntity)?
             .0
             .clone();
-        if !is_valid_shadow_host(&tag) {
+        if !self.is_html_namespace(host) || !is_valid_shadow_host(&tag) {
             return Err(ShadowAttachError::InvalidTag);
         }
         if self.world.get::<&ShadowHost>(host).is_ok() {
@@ -187,6 +186,7 @@ impl EcsDom {
         let owner = self.node_document_for_new_nodes(host);
         let shadow_root = (
             ShadowRoot {
+                declarative: false,
                 mode: init.mode,
                 host,
                 delegates_focus: init.delegates_focus,
@@ -213,6 +213,18 @@ impl EcsDom {
 
         self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)
+    }
+
+    /// HTML §13.2.6.4.4 and DOM §4.4 clone step 6.5. Only parsers and
+    /// cloning can set this flag on a newly attached root.
+    ///
+    /// # Panics
+    /// Panics if `root` is not a live shadow root.
+    pub fn mark_shadow_declarative(&mut self, root: Entity) {
+        self.world
+            .get::<&mut ShadowRoot>(root)
+            .expect("freshly attached shadow root")
+            .declarative = true;
     }
 
     /// Returns the shadow root entity for the given host, if any.

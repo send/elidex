@@ -56,12 +56,35 @@ fn sheet_size(value: Option<&&CssValue>, device: Size, ctx: &ResolveContext) -> 
 fn print_rules(
     sheet: &Stylesheet,
     media: MediaEnvironment,
-) -> impl Iterator<Item = &elidex_css::PageRule> {
+) -> impl Iterator<Item = (usize, &elidex_css::PageRule)> {
     sheet
         .page_rules
         .iter()
-        .filter(move |leaf| sheet.tree.active(leaf.parent, &media))
-        .map(|leaf| &leaf.value)
+        .enumerate()
+        .filter(move |(_, leaf)| sheet.tree.active(leaf.parent, &media))
+        .map(|(index, leaf)| (index, &leaf.value))
+}
+
+fn matching_specificity(
+    rule: &elidex_css::PageRule,
+    number: usize,
+    blank: bool,
+    matched_selectors: &mut Vec<elidex_plugin::PageSelector>,
+) -> Option<elidex_css::Specificity> {
+    let mut specificity = None;
+    for alternative in rule
+        .alternatives
+        .iter()
+        .filter(|a| a.matches(None, number, blank))
+    {
+        specificity = Some(alternative.specificity.max(specificity.unwrap_or_default()));
+        for pseudo in &alternative.pseudos {
+            if !matched_selectors.contains(pseudo) {
+                matched_selectors.push(*pseudo);
+            }
+        }
+    }
+    specificity
 }
 
 fn prepare_geometry(
@@ -82,36 +105,31 @@ fn prepare_geometry(
     let mut candidates = Vec::new();
     let mut boxes: BTreeMap<&str, Vec<CascadeEntry>> = BTreeMap::new();
     for (sheet_index, sheet) in sheets.iter().enumerate() {
-        for (order, rule) in print_rules(sheet, media).enumerate() {
-            let mut specificity = None;
-            for alternative in rule
-                .alternatives
-                .iter()
-                .filter(|a| a.matches(None, number, blank))
-            {
-                specificity = Some(alternative.specificity.max(specificity.unwrap_or_default()));
-                for pseudo in &alternative.pseudos {
-                    if !matched_selectors.contains(pseudo) {
-                        matched_selectors.push(*pseudo);
-                    }
-                }
-            }
-            let Some(specificity) = specificity else {
+        let sheet_index = u32::try_from(sheet_index).unwrap_or(u32::MAX);
+        for (order, rule) in print_rules(sheet, media) {
+            let Some(specificity) =
+                matching_specificity(rule, number, blank, &mut matched_selectors)
+            else {
                 continue;
             };
-            let push = |entries: &mut Vec<_>, decls| {
+            let push = |entries: &mut Vec<_>, decls, margin| {
                 push_page_block(
                     entries,
                     decls,
                     sheet,
-                    u32::try_from(sheet_index).unwrap_or(u32::MAX),
-                    u32::try_from(order).unwrap_or(u32::MAX),
+                    sheet_index,
+                    order,
+                    margin,
                     specificity,
                 );
             };
-            push(&mut candidates, &rule.declarations);
-            for (position, decls) in &rule.boxes {
-                push(boxes.entry(position.as_str()).or_default(), decls);
+            push(&mut candidates, &rule.declarations, None);
+            for (index, (position, decls)) in rule.boxes.iter().enumerate() {
+                push(
+                    boxes.entry(position.as_str()).or_default(),
+                    decls,
+                    Some(index),
+                );
             }
         }
     }

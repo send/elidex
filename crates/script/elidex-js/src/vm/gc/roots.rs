@@ -422,7 +422,7 @@ pub(super) fn mark_roots(
         // ObjectIds) via the dispatch path, not via the queued
         // task itself.
         #[cfg(feature = "engine")]
-        Microtask::NotifyMutationObservers => {}
+        Microtask::NotifyMutationObservers | Microtask::InvokeBackupReactions => {}
     };
     for task in roots.microtask_queue {
         mark_microtask(task, obj_marks, work);

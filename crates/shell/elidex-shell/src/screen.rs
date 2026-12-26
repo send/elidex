@@ -42,14 +42,6 @@ impl From<&PipelineResult> for Screen {
     }
 }
 
-// Keep an owner, not just an address that an allocator might recycle.
-struct Identity<T: ?Sized>(Arc<T>);
-impl<T: ?Sized> PartialEq for Identity<T> {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 // Attaching derived components can move entities between archetypes. Compare
 // by full entity identity, never by query order. The count catches additions
 // and lookup catches removals, including a replacement at the same count.
@@ -58,7 +50,7 @@ struct Snapshot<C, V> {
     project: fn(&C) -> V,
 }
 
-impl<C: Send + Sync + 'static, V: PartialEq> Snapshot<C, V> {
+impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
     fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
         let rows = dom
             .world()
@@ -69,7 +61,14 @@ impl<C: Send + Sync + 'static, V: PartialEq> Snapshot<C, V> {
         Self { rows, project }
     }
 
-    fn matches(&self, dom: &EcsDom) -> bool {
+    fn matches(&self, dom: &EcsDom) -> bool
+    where
+        V: PartialEq,
+    {
+        self.matches_by(dom, |component, value| (self.project)(component) == *value)
+    }
+
+    fn matches_by(&self, dom: &EcsDom, same: impl Fn(&C, &V) -> bool) -> bool {
         let mut query = dom.world().query::<&C>();
         if query.iter().len() != self.rows.len() {
             return false;
@@ -80,7 +79,7 @@ impl<C: Send + Sync + 'static, V: PartialEq> Snapshot<C, V> {
         let view = query.view();
         self.rows.iter().all(|(entity, value)| {
             view.get(*entity)
-                .is_some_and(|component| (self.project)(component) == *value)
+                .is_some_and(|component| same(component, value))
         })
     }
 }
@@ -97,7 +96,7 @@ struct Inputs {
     controls: Snapshot<FormControlState, (FormControlKind, Size)>,
     frames: Snapshot<IframeData, (u32, u32)>,
     images: Snapshot<ImageData, (u32, u32)>,
-    links: Snapshot<LinkStylesheet, (u64, Identity<str>)>,
+    links: Snapshot<LinkStylesheet, LinkStylesheet>,
 }
 
 impl Inputs {
@@ -126,7 +125,7 @@ impl Inputs {
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
             images: Snapshot::read(dom, |i| (i.width, i.height)),
-            links: Snapshot::read(dom, |l| (l.version, Identity(Arc::clone(&l.source)))),
+            links: Snapshot::read(dom, LinkStylesheet::clone),
         })
     }
 
@@ -139,7 +138,13 @@ impl Inputs {
             && self.controls.matches(dom)
             && self.frames.matches(dom)
             && self.images.matches(dom)
-            && self.links.matches(dom)
+            && self.links.matches_by(dom, |live, saved| {
+                // Retain the allocation to prevent address reuse. Only the final
+                // location compares by value, borrowing both strings on a hit.
+                live.version == saved.version
+                    && Arc::ptr_eq(&live.source, &saved.source)
+                    && live.href == saved.href
+            })
     }
 }
 
