@@ -44,24 +44,26 @@ async fn burst(h2: bool, total: usize) {
             tokio::spawn(serve(stream, h2));
         }
     });
-    let request = || async {
-        let conn = pool.checkout(&url).await.unwrap();
-        let req = http::Request::get(url.as_str())
-            .body(Full::new(Bytes::new()))
-            .unwrap();
-        let response = match conn {
-            PooledConnection::H1(mut sender) => {
-                assert!(!h2);
-                let response = sender.send_request(req).await.unwrap();
-                pool.release_h1(&url);
-                response
-            }
-            PooledConnection::H2(mut sender) => {
-                assert!(h2);
-                sender.send_request(req).await.unwrap()
-            }
-        };
-        assert_eq!(response.status(), 200);
+    let request = || {
+        Box::pin(async {
+            let conn = pool.checkout(&url).await.unwrap();
+            let req = http::Request::get(url.as_str())
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let response = match conn {
+                PooledConnection::H1(mut sender) => {
+                    assert!(!h2);
+                    let response = sender.send_request(req).await.unwrap();
+                    pool.release_h1(&url);
+                    response
+                }
+                PooledConnection::H2(mut sender) => {
+                    assert!(h2);
+                    sender.send_request(req).await.unwrap()
+                }
+            };
+            assert_eq!(response.status(), 200);
+        })
     };
     // The current-thread runtime polls all ten checkouts before the
     // server can accept a connection or complete a handshake.
@@ -101,6 +103,16 @@ async fn ten_requests_with_one_global_creation_permit() {
 
 #[tokio::test]
 async fn return_during_global_wait_reuses_the_sender_in_order() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Wake, Waker};
+    #[derive(Default)]
+    struct Signal(AtomicBool);
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
     let pool = pool(2, 1);
     let url = url::Url::parse("http://localhost/").unwrap();
     let _permit = pool.global_semaphore.acquire().await.unwrap();
@@ -110,9 +122,15 @@ async fn return_during_global_wait_reuses_the_sender_in_order() {
     sender.ready().await.unwrap();
     let mut first = Box::pin(pool.checkout(&url));
     let mut second = Box::pin(pool.checkout(&url));
-    assert!(first.as_mut().now_or_never().is_none());
+    let signal = Arc::new(Signal::default());
+    let waker = Waker::from(Arc::clone(&signal));
+    assert!(
+        std::future::Future::poll(first.as_mut(), &mut Context::from_waker(&waker)).is_pending()
+    );
+    assert!(!signal.0.load(Ordering::Relaxed));
     assert!(second.as_mut().now_or_never().is_none());
     pool.checkin(&url, sender);
+    assert!(signal.0.load(Ordering::Relaxed));
     assert!(second.as_mut().now_or_never().is_none());
     let PooledConnection::H1(sender) = tokio::time::timeout(Duration::from_secs(2), first)
         .await
