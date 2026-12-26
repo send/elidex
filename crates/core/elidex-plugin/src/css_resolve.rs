@@ -3,6 +3,7 @@
 //! Parse property values and resolve relative lengths to absolute pixels.
 
 pub mod grid;
+pub mod line_width;
 pub mod position;
 pub mod strict;
 pub use strict::{parse_flex_basis, parse_flex_factor};
@@ -773,6 +774,7 @@ mod tests {
             viewport: crate::Size::new(1920.0, 1080.0),
             em_base: 16.0,
             root_font_size: 16.0,
+            resolution_dppx: 1.,
         }
     }
 

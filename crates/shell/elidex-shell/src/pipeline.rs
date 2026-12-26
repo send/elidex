@@ -408,18 +408,41 @@ pub(super) fn build_paged_pipeline(
     elidex_render::PagedDisplayList,
     elidex_plugin::PreparedPages,
 ) {
+    build_paged_pipeline_at_scale(dom, stylesheets, font_db, device, engine_mode, 1.)
+}
+
+/// The output density affects style computation even at a fixed sheet size.
+pub(super) fn build_paged_pipeline_at_scale(
+    dom: &mut EcsDom,
+    stylesheets: &[Stylesheet],
+    font_db: &elidex_text::FontDatabase,
+    device: elidex_plugin::PageGeometry,
+    engine_mode: EngineMode,
+    resolution_dppx: f64,
+) -> (
+    elidex_render::PagedDisplayList,
+    elidex_plugin::PreparedPages,
+) {
     let sheets: Vec<_> = stylesheets.iter().collect();
     crate::screen::unpublish(dom);
     let pages = if engine_mode.style_compat_policy().presentational_compat() {
-        elidex_style::page::prepare_print_style(
+        elidex_style::page::prepare_print_style_at_scale(
             dom,
             &sheets,
             &[crate::legacy_ua_stylesheet()],
             &crate::get_presentational_hints,
             device,
+            resolution_dppx,
         )
     } else {
-        elidex_style::page::prepare_print_style(dom, &sheets, &[], &crate::no_hints, device)
+        elidex_style::page::prepare_print_style_at_scale(
+            dom,
+            &sheets,
+            &[],
+            &crate::no_hints,
+            device,
+            resolution_dppx,
+        )
     };
     let display = elidex_render::build_paged_display_lists_interleaved(dom, font_db, &pages);
     (display, pages)

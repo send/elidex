@@ -734,3 +734,26 @@ fn layer_geometry_full_page_pattern_is_one_command() {
     assert_eq!(pattern.tile, area(4., 4.));
     assert_eq!(pattern.step, Size::new(4., 4.));
 }
+
+#[test]
+fn column_rule_width_paints_computed_pixels_once() {
+    for width in [0.5, 1., 4. / 1.5, 5. / 1.5] {
+        for kind in [BorderStyle::Solid, BorderStyle::None, BorderStyle::Hidden] {
+            let (lb, style, mut info) =
+                make_column_rule_fixtures(kind, width, CssColor::BLACK, vec![(2, 0., 200.)]);
+            info.column_gap = 8.;
+            info.column_width = 296.;
+            let mut dl = DisplayList::default();
+            emit_column_rules(&lb, &style, &info, &mut dl);
+            if kind == BorderStyle::Solid {
+                let DisplayItem::SolidRect { rect, .. } = dl.iter().next().unwrap() else {
+                    panic!("missing solid rule")
+                };
+                assert_eq!(rect.size.width, width);
+                assert_eq!(rect.origin.x, 310. - width / 2.);
+            } else {
+                assert!(dl.is_empty());
+            }
+        }
+    }
+}

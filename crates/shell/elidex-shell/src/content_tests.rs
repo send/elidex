@@ -837,7 +837,7 @@ fn iframe_inherits_parent_device_facts_at_build() {
     // Create + append an iframe, then load it (same path as `connected_iframe_append_loads`).
     let r = state.pipeline.eval_script(
         "globalThis.f = document.createElement('iframe');\
-         f.srcdoc = '<p>child</p>';\
+         f.srcdoc = '<p style=column-rule-width:0.5px>child</p>';\
          document.body.appendChild(f);",
     );
     assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
@@ -850,6 +850,15 @@ fn iframe_inherits_parent_device_facts_at_build() {
     let iframe::IframeHandle::InProcess(ip) = &mut entry.handle else {
         panic!("a same-origin srcdoc iframe loads in-process");
     };
+    let child = ip.pipeline.dom.query_by_tag("p")[0];
+    let width = ip
+        .pipeline
+        .dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(child)
+        .unwrap()
+        .column_rule_width;
+    assert_eq!(width, 0.5);
     let iframe_runtime = &mut ip.pipeline.runtime;
     assert_eq!(
         iframe_runtime.eval_f64("window.devicePixelRatio"),

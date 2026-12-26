@@ -676,7 +676,11 @@ pub(crate) fn emit_column_rules(
     dl: &mut DisplayList,
 ) {
     // Skip if no rule style or zero width.
-    if style.column_rule_style == BorderStyle::None || style.column_rule_width <= 0.0 {
+    if matches!(
+        style.column_rule_style,
+        BorderStyle::None | BorderStyle::Hidden
+    ) || style.column_rule_width <= 0.0
+    {
         return;
     }
 

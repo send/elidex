@@ -555,6 +555,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
         result.document,
         &result.registry,
         result.viewport,
+        result.device_facts.dppx,
         &result.animation_engine,
     );
 }
@@ -564,6 +565,7 @@ pub(crate) fn apply_samples(
     document: Entity,
     registry: &elidex_plugin::CssPropertyRegistry,
     viewport: elidex_plugin::Size,
+    resolution_dppx: f64,
     engine: &elidex_css_anim::engine::AnimationEngine,
 ) {
     use elidex_css_anim::apply::apply_animated_value;
@@ -575,7 +577,11 @@ pub(crate) fn apply_samples(
             .ok()
             .map(|style| style.font_size)
     };
-    let initial_style = ComputedStyle::default();
+    let initial_style = elidex_plugin::ResolveContext {
+        resolution_dppx,
+        ..Default::default()
+    }
+    .initial_style();
     let initial_font = elidex_plugin::ResolveContext::default().root_font_size;
     let root_font_size = root.and_then(|e| font_size(dom, e)).unwrap_or(initial_font);
 
@@ -615,6 +621,7 @@ pub(crate) fn apply_samples(
             em_base: font_size(dom, entity).unwrap_or(parent_font),
             root_font_size,
             viewport,
+            resolution_dppx,
         };
         let font_ctx = elidex_plugin::ResolveContext {
             em_base: parent_font,

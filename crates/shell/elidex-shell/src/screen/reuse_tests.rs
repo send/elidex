@@ -209,3 +209,131 @@ fn print_styles_retract_the_published_pass() {
 }
 
 mod background_urls;
+
+#[test]
+fn rule_width_tracks_screen_print_and_screen_at_fixed_size() {
+    let mut p = build_pipeline_interactive(
+        "<div id=x><div></div><div></div></div>",
+        "#x{width:80px;height:20px;columns:2;column-fill:auto;column-gap:8px;column-rule:solid .5px red}
+         #x div{height:20px}
+         @media print and (resolution:2dppx){html{--paper:350px}}
+         @page{size:var(--paper, 300px)}",
+    );
+    let painted = |p: &PipelineResult| {
+        p.display_list
+            .ungrouped_items()
+            .find_map(|item| match item {
+                elidex_render::DisplayItem::SolidRect { rect, color }
+                    if *color == elidex_plugin::CssColor::RED =>
+                {
+                    Some(rect.size.width)
+                }
+                _ => None,
+            })
+    };
+    let id = x(&p);
+    let width = |p: &PipelineResult| {
+        p.dom
+            .world()
+            .get::<&elidex_plugin::ComputedStyle>(id)
+            .unwrap()
+            .column_rule_width
+    };
+    re_render(&mut p);
+    assert_eq!(width(&p), 1.);
+    assert_eq!(painted(&p), Some(1.));
+    p.device_facts.dppx = 2.;
+    assert!(!Screen::from(&p).current(&p.dom, FrameDuties::Done));
+    re_render(&mut p);
+    assert_eq!(width(&p), 0.5);
+    assert_eq!(painted(&p), Some(0.5));
+    let sheets = p.print_sheets();
+    let device = PageGeometry {
+        sheet: Size::new(400., 600.),
+        margins: EdgeSizes::uniform(10.),
+    };
+    for (scale, expected, paper) in [(2., 0.5, 350.), (1.5, 1. / 1.5, 300.)] {
+        let (_, pages) = crate::pipeline::build_paged_pipeline_at_scale(
+            &mut p.dom,
+            &sheets,
+            &p.font_db,
+            device,
+            p.engine_mode,
+            scale,
+        );
+        assert_eq!(width(&p), expected);
+        assert_eq!(pages.select(1, false).geometry.sheet.width, paper);
+    }
+    re_render(&mut p);
+    assert_eq!(width(&p), 0.5);
+    assert_eq!(painted(&p), Some(0.5));
+}
+
+#[test]
+fn rule_width_viewport_units_cross_the_column_gap() {
+    use elidex_plugin::{ComputedStyle, CssColor, MulticolInfo};
+    use elidex_render::DisplayItem;
+    for (vw, vh) in [("lvw", "lvh"), ("vw", "vh")] {
+        for indirect in [false, true] {
+            let mut width = format!("2{vw}");
+            let mut rule = format!("solid red 2{vh}");
+            let vars = if indirect {
+                let vars = format!("--w:{width};--r:{rule};");
+                width = "var(--w)".into();
+                rule = "var(--r)".into();
+                vars
+            } else {
+                String::new()
+            };
+            let css = format!("html{{font-size:32px}}body{{margin:0}}#x{{{vars}font-size:20px;width:80px;height:20px;column-width:{width};column-gap:4px;column-fill:auto;column-rule:{rule}}}#x div{{height:20px}}");
+            let mut p = build_pipeline_interactive(
+                "<div id=x><div></div><div></div><div></div><div></div></div>",
+                &css,
+            );
+            p.viewport = Size::new(800., 400.);
+            re_render(&mut p);
+            let id = x(&p);
+            let style = p.dom.world().get::<&ComputedStyle>(id).unwrap();
+            assert_eq!(style.column_width.used_value(None), Some(16.));
+            assert_eq!(style.column_rule_width, 8.);
+            let info = p.dom.world().get::<&MulticolInfo>(id).unwrap();
+            assert_eq!(info.column_width, 17.);
+            let rules: Vec<_> = p
+                .display_list
+                .ungrouped_items()
+                .filter_map(|item| match item {
+                    DisplayItem::SolidRect { rect, color } if *color == CssColor::RED => {
+                        Some((rect.origin.x, rect.size.width))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rules, [(15., 8.), (36., 8.), (57., 8.)], "{css}");
+        }
+    }
+}
+
+#[test]
+fn rule_width_integer_boundary_after_cssom_reload() {
+    let mut p = build_pipeline_interactive(
+        "<div id=x></div><div id=copy></div><div id=direct></div>",
+        "#direct{column-rule:solid min(10px / 3, 4px)}",
+    );
+    p.device_facts.dppx = 1.5;
+    eval(
+        &mut p,
+        "const source = document.getElementById('x');
+        source.style.setProperty('column-rule', 'solid min(10px / 3, 4px)');
+        document.getElementById('copy').setAttribute('style', source.getAttribute('style'));",
+    );
+    re_render(&mut p);
+    for id in ["direct", "copy", "x"] {
+        let entity = p.dom.find_by_id(p.document, id).unwrap();
+        let style = p
+            .dom
+            .world()
+            .get::<&elidex_plugin::ComputedStyle>(entity)
+            .unwrap();
+        assert_eq!(style.column_rule_width, 5. / 1.5, "{id}");
+    }
+}

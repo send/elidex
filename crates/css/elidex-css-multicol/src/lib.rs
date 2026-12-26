@@ -2,7 +2,7 @@
 //! column-fill, column-span, column-rule-*, columns shorthand).
 
 use elidex_plugin::{
-    css_resolve::{keyword_from, resolve_to_px, strict::parse_length_unit},
+    css_resolve::{keyword_from, line_width},
     parse_css_keyword as parse_keyword, BorderStyle, ColumnFill, ColumnSpan, ComputedStyle,
     CssColor, CssPropertyHandler, CssValue, LengthUnit, ParseError, PropertyDeclaration,
     ResolveContext,
@@ -61,7 +61,8 @@ impl CssPropertyHandler for MulticolHandler {
                 Ok(vec![PropertyDeclaration::new(name, value)])
             }
             "column-rule-width" => {
-                let value = parse_border_width(input)?;
+                let value = line_width::parse(input)
+                    .map_err(|()| ParseError::simple("expected column rule width"))?;
                 Ok(vec![PropertyDeclaration::new(name, value)])
             }
             "column-rule-style" => {
@@ -102,7 +103,7 @@ impl CssPropertyHandler for MulticolHandler {
                 elidex_plugin::resolve_keyword!(value, style.column_span, ColumnSpan);
             }
             "column-rule-width" => {
-                style.column_rule_width = resolve_to_px(value, ctx).max(0.0);
+                style.column_rule_width = line_width::compute(value, ctx);
             }
             "column-rule-style" => {
                 elidex_plugin::resolve_keyword!(value, style.column_rule_style, BorderStyle);
@@ -119,7 +120,7 @@ impl CssPropertyHandler for MulticolHandler {
             "column-count" | "column-width" => CssValue::Auto,
             "column-fill" => CssValue::Keyword("balance".to_string()),
             "column-span" | "column-rule-style" => CssValue::Keyword("none".to_string()),
-            "column-rule-width" => CssValue::Length(3.0, LengthUnit::Px),
+            "column-rule-width" => line_width::MEDIUM,
             "column-rule-color" => CssValue::Keyword("currentcolor".to_string()),
             _ => CssValue::Initial,
         }
@@ -220,42 +221,6 @@ fn parse_column_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
         .map_err(|()| ParseError::simple("expected auto or non-negative length"))
 }
 
-/// Parse border-width: `thin` | `medium` | `thick` | non-negative length.
-fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    if let Ok(ident) = input.try_parse(|i| i.expect_ident().map(|s| s.to_ascii_lowercase())) {
-        return match ident.as_str() {
-            "thin" => Ok(CssValue::Length(1.0, LengthUnit::Px)),
-            "medium" => Ok(CssValue::Length(3.0, LengthUnit::Px)),
-            "thick" => Ok(CssValue::Length(5.0, LengthUnit::Px)),
-            _ => Err(ParseError {
-                property: "column-rule-width".into(),
-                input: ident,
-                message: "expected border width".into(),
-            }),
-        };
-    }
-    let token = input.next().map_err(|_| ParseError {
-        property: "column-rule-width".into(),
-        input: String::new(),
-        message: "expected border width".into(),
-    })?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } if value >= 0.0 => {
-            let u = parse_length_unit(unit)
-                .map_err(|()| ParseError::simple("unsupported length unit"))?;
-            Ok(CssValue::Length(value, u))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(ParseError {
-            property: "column-rule-width".into(),
-            input: String::new(),
-            message: "expected non-negative length".into(),
-        }),
-    }
-}
-
 /// Resolve a color value, handling `currentcolor` keyword.
 fn resolve_rule_color(value: &CssValue, current_color: CssColor) -> CssColor {
     match value {
@@ -345,6 +310,58 @@ mod tests {
         assert_eq!(result[0].value, CssValue::Keyword("none".to_string()));
         let result = parse_prop("column-span", "all");
         assert_eq!(result[0].value, CssValue::Keyword("all".to_string()));
+    }
+
+    #[test]
+    fn rule_width_integer_boundary_registered() {
+        let name = "column-rule-width";
+        for resolution_dppx in [1.25, 1.5, 1.75, 2.] {
+            let ctx = ResolveContext {
+                resolution_dppx,
+                em_base: 40.,
+                ..ResolveContext::default()
+            };
+            for css in [".7em", "28px"] {
+                let mut style = ComputedStyle::default();
+                MulticolHandler.resolve(name, &parse_prop(name, css)[0].value, &ctx, &mut style);
+                assert_eq!(style.column_rule_width, 28., "{resolution_dppx} {css}");
+            }
+        }
+    }
+
+    #[test]
+    fn registered_rule_width_snaps_once() {
+        let name = "column-rule-width";
+        let handler = MulticolHandler;
+        for bad in ["-1px", "10bogus", "calc(2px + 0%)"] {
+            let mut input = cssparser::ParserInput::new(bad);
+            assert!(handler
+                .parse(name, &mut cssparser::Parser::new(&mut input))
+                .is_err());
+        }
+        for (css, resolution_dppx, expected) in [
+            ("calc(12pt + 1px)", 1., 17.),
+            ("calc(1px - 2px)", 2., 0.),
+            ("0", 1.5, 0.),
+            ("calc(.25px + .25px)", 2., 0.5),
+            ("3.5px", 1.5, 5. / 1.5),
+            ("medium", 1.5, 4. / 1.5),
+            ("calc(1em + 1px)", 1., 21.),
+        ] {
+            let ctx = ResolveContext {
+                resolution_dppx,
+                em_base: 20.,
+                ..ResolveContext::default()
+            };
+            let value = &parse_prop(name, css)[0].value;
+            let mut style = ComputedStyle::default();
+            handler.resolve(name, value, &ctx, &mut style);
+            assert_eq!(
+                handler.get_computed(name, &style),
+                CssValue::Length(expected, LengthUnit::Px),
+                "{css}"
+            );
+        }
     }
 
     #[test]
