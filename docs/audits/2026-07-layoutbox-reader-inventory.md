@@ -137,14 +137,14 @@ offsetT/L via `offset_from_parent` :384, clientW/H :122/:129, scrollW/H :161/:16
 (`getClientRects` also reads `InlineClientRects` at :219 — the *line* source — making it two-source,
 seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; not listed.)
 
-### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (5 store readers, 1 migrated)
+### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (3 store readers, 3 migrated)
 
 | file:line | reader-kind | reads | phase | CLASS | slice |
 |---|---|---|---|---|---|
 | `elidex-a11y/src/tree.rs:122` | get<&LayoutBox> → `.border_box()` | a11y node bounds | screen-post-layout | pending-migration | C-3c |
 | `elidex-layout/src/hit_test.rs:130` | get<&LayoutBox> → `.border_box()` (+ self-composed transform) | point-in-box hit test; for a broken box (N>1), which is hit in its fragments, the border box for the parts without a recorded column | screen-post-layout | pending-migration | C-3c |
-| `elidex-layout-flex/src/lib.rs:474` | get<&LayoutBox> → `.first_baseline`,`.content.origin.y` | container baseline fallback | **in-layout** | pending-migration | C-3c |
-| `elidex-layout-flex/src/baseline.rs:18` `read_item_baselines` | get<&LayoutBox> → `.padding`,`.border`,`.first_baseline` of the CHILD | per-item baseline offset for `align-items: baseline` | **in-layout** | pending-migration | C-3c |
+| `elidex-layout-flex/src/baseline.rs` `container_baseline` | final `LayoutOutcome.layout_box` → `answered_baseline` | container baseline after placement | **in-layout** | migrated to producer result | C-3c |
+| `elidex-layout-flex/src/algo.rs` `layout_items_cross` | probe `LayoutOutcome.layout_box` → `answered_baseline` | per-item baseline offset for `align-items: baseline` | **in-layout** | migrated to producer result | C-3c |
 | `elidex-layout-grid/src/position.rs` | final `LayoutOutcome.layout_box` → `item_baseline` | grid container baseline after placement | **in-layout** | migrated to producer result | C-3c |
 | `elidex-layout-block/src/inline/pack/mod.rs:613` | get<&LayoutBox> → atomic `.first_baseline`+edges | inline-run baseline from atomic | **in-layout** | pending-migration | C-3c |
 
@@ -342,6 +342,8 @@ and composes the transform itself → `box_fragments` (pre-transform) is **corre
 Grid item placement consumes the margin box and baseline returned by its current area probe (`position.rs::measure_in_area`, `item_baseline`). Both signatures are producer-side, pass-local metrics. The item formatter publishes the definitive geometry. Row sizing reads the box that its measurement of the item returned in the same way (`helpers.rs::scroll_container_minimum`).
 
 ### C-3c — flex/grid/inline baseline (`flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444`, `inline/pack/mod.rs:613`)
+
+**Flex update (FB-5 of docs/plans/2026-12-flex-baselines.md).** Both flex sites below now read the result of a formatter call of the same pass, across the edges that came with it (`flex/baseline.rs::answered_baseline`), so no flex reader of the store is left. The original audit follows.
 
 **Grid update (#1324).** The grid site below now reads the final formatter result directly, including during probes. It adds the placed margin-box offset within the grid to the item baseline and chooses by occupied track, source and grid order. It no longer reads a child from the ECS store. The original audit follows.
 
