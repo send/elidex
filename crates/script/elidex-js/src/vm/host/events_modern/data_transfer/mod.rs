@@ -45,7 +45,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::events::install_ctor;
 mod item;
-mod item_list;
+pub(in crate::vm::host) mod item_list;
 
 pub(in crate::vm) use item::register_data_transfer_item_global;
 use item_list::invalidate_item_wrapper_cache_from;

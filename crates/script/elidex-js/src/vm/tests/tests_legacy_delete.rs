@@ -72,3 +72,60 @@ fn legacy_delete_fallthrough_and_deleter() {
         );
     });
 }
+
+fn check_indexed_list(setup: &str) {
+    with_page(|vm| {
+        vm.eval(setup).unwrap();
+        for expr in [
+            "(function(){try{list[0]=1}catch(e){return e.name==='TypeError' && list[0]===item}})()",
+            "(function(){try{list[5]=1}catch(e){return e.name==='TypeError' && !(5 in list)}})()",
+            "list[Symbol.iterator] === Array.prototype.values",
+            "[...list][0] === item",
+            "list[0] === item && list['0'] === item && list[1] === undefined",
+            "Object.keys(list).join(',') === '0' && Object.getOwnPropertyNames(list)[0] === '0'",
+            "list.extra=1; list.extra===1",
+            "0 in list && !('01' in list) && Object.getOwnPropertyDescriptor(list, '0').value === item",
+            "(function(){try{delete list[0]}catch(e){return e.name==='TypeError'}})() && delete list[1]",
+            "(function(){try{Object.preventExtensions(list)}catch(e){return e.name==='TypeError'}})() && Object.isExtensible(list)",
+        ] {
+            assert_eq!(vm.eval(expr).unwrap(), JsValue::Boolean(true), "{expr}");
+        }
+    });
+}
+
+#[test]
+fn indexed_list_files() {
+    check_indexed_list(
+        "var dt=new DataTransfer(), item=new File(['x'],'a.txt');
+                        dt.items.add(item);var list=dt.files",
+    );
+}
+
+#[test]
+fn indexed_list_touches() {
+    check_indexed_list(
+        "var item=new Touch({identifier:1,target:document.body});
+                        var list=new TouchEvent('t',{touches:[item]}).touches",
+    );
+}
+
+#[test]
+fn indexed_list_transfer_items() {
+    check_indexed_list("var list=new DataTransfer().items, item=list.add('x','text/plain')");
+}
+
+#[test]
+fn indexed_list_empty_refuses_prevent_extensions() {
+    with_page(|vm| {
+        for expr in [
+            "new DataTransfer().files",
+            "new DataTransfer().items",
+            "new TouchEvent('t').touches",
+        ] {
+            let empty = format!("(function(list){{return list[Symbol.iterator]===Array.prototype.values && [...list].length===0}})({expr})");
+            assert_eq!(vm.eval(&empty).unwrap(), JsValue::Boolean(true), "{expr}");
+            let script = format!("(function(list){{try{{Object.preventExtensions(list)}}catch(e){{return e.name==='TypeError' && Object.isExtensible(list)}}}})({expr})");
+            assert_eq!(vm.eval(&script).unwrap(), JsValue::Boolean(true), "{expr}");
+        }
+    });
+}
