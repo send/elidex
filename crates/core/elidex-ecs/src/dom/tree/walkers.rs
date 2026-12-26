@@ -304,21 +304,18 @@ impl EcsDom {
         chain
     }
 
-    /// Compare sibling order: walk from `first_child` of their parent.
     /// Returns `Less` if `a` appears before `b`, `Greater` otherwise.
     fn sibling_order(&self, a: Entity, b: Entity) -> std::cmp::Ordering {
-        // Walk from `a` forward; if we find `b`, then a < b.
-        let mut cursor = self.get_next_sibling(a);
-        let mut steps = 0;
-        while let Some(sib) = cursor {
-            if sib == b {
+        // Bound corrupt cycles without cutting off a valid sibling chain.
+        let mut current = a;
+        for _ in 0..self.world.len() {
+            let Some(next) = self.get_next_sibling(current) else {
+                break;
+            };
+            if next == b {
                 return std::cmp::Ordering::Less;
             }
-            cursor = self.get_next_sibling(sib);
-            steps += 1;
-            if steps > 100_000 {
-                break;
-            }
+            current = next;
         }
         // `b` was not found after `a`, so `b` must come before `a`.
         std::cmp::Ordering::Greater
