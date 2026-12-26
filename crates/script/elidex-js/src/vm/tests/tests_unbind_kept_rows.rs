@@ -781,3 +781,23 @@ fn t14_attr_held_across_turns() {
     let failed: Vec<String> = arms.into_iter().filter_map(Result::err).collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+#[test]
+fn labels_release_drops_the_registration_while_bound() {
+    let mut page = Page::new();
+    page.setup("var i=document.createElement('input'), held=i.labels;");
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Labels), 1);
+    page.vm.release_document_state();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Labels), 0);
+}
+
+#[test]
+fn labels_held_across_brackets_follow_the_control() {
+    let mut page = Page::new();
+    page.setup(
+        "var i=document.createElement('input'), held=i.labels; if(held.length) throw Error();",
+    );
+    page.vm.unbind();
+    page.bind();
+    page.setup("var l=document.createElement('label'); l.append(i); if(held.length!==1 || held[0]!==l) throw Error();");
+}

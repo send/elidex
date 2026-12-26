@@ -96,3 +96,41 @@ fn labels_track_ids_order_and_tree_boundaries() {
             .unwrap();
     });
 }
+
+#[test]
+fn labels_expando_survives_gc_with_only_the_control_held() {
+    with_page(|vm| {
+        vm.eval("var i=document.createElement('input'); i.labels.marker=42; undefined;")
+            .unwrap();
+        vm.inner.collect_garbage();
+        vm.eval("if(i.labels.marker!==42) throw Error('lost marker');")
+            .unwrap();
+    });
+}
+
+#[test]
+fn labels_ignore_foreign_namesakes() {
+    with_page(|vm| {
+        vm.eval(
+            r"
+            el.innerHTML='<svg><label for=x></label></svg><input id=x>';
+            if(el.lastChild.labels.length!==0) throw Error('foreign label');
+        ",
+        )
+        .unwrap();
+    });
+}
+
+#[test]
+fn labels_skip_foreign_inputs_when_looking_for_a_descendant() {
+    with_page(|vm| {
+        vm.eval(
+            r"
+            el.innerHTML='<label><svg><input/></svg><input></label>';
+            var l=el.firstChild,i=l.lastChild;
+            if(l.control!==i || i.labels[0]!==l) throw Error('foreign input');
+        ",
+        )
+        .unwrap();
+    });
+}

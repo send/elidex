@@ -23,8 +23,7 @@ impl LabelIndex {
         // Open labels still waiting for their first labelable descendant.
         // Each enters and leaves this stack once, even for nested labels.
         let mut pending: Vec<usize> = Vec::new();
-        let mut stack = vec![(root, false)];
-        while let Some((node, leaving)) = stack.pop() {
+        for (node, leaving) in super::tree_steps(dom, root) {
             if leaving {
                 if pending.last().is_some_and(|&i| labels[i].0 == node) {
                     pending.pop();
@@ -37,18 +36,11 @@ impl LabelIndex {
             if is_label(dom, node) {
                 pending.push(labels.len());
                 labels.push((node, None));
-                stack.push((node, true));
             } else if !pending.is_empty() && is_labelable_element(dom, node) {
                 for i in pending.drain(..) {
                     labels[i].1 = Some(node);
                 }
             }
-            stack.extend(
-                dom.child_list_uncapped(node)
-                    .into_iter()
-                    .rev()
-                    .map(|child| (child, false)),
-            );
         }
 
         // Resolve after traversal so a label can name a later control.
@@ -84,6 +76,19 @@ pub fn ensure_label_index(dom: &mut EcsDom, control: Entity) {
         .is_ok_and(|index| index.version == version)
     {
         return;
+    }
+    // Wrapping a detached tree can leave an index on every former
+    // root. Only current roots can supply an index to a reader.
+    let former_roots: Vec<_> = dom
+        .world()
+        .query::<(Entity, &LabelIndex)>()
+        .iter()
+        .filter_map(|(node, _)| {
+            (dom.get_parent(node).is_some() && !dom.is_shadow_root(node)).then_some(node)
+        })
+        .collect();
+    for node in former_roots {
+        let _ = dom.world_mut().remove_one::<LabelIndex>(node);
     }
     let index = LabelIndex::build(dom, root, version);
     let _ = dom.world_mut().insert_one(root, index);
@@ -146,6 +151,23 @@ mod tests {
         let _ = dom.set_attribute(input, "id", "x");
         assert!(dom.insert_children_before(root, &[outer, input], None));
         assert_eq!(super::super::find_label_target(&dom, label), Some(input));
+    }
+
+    #[test]
+    fn labels_index_drops_former_roots_on_rebuild() {
+        let mut dom = EcsDom::new();
+        let input = element(&mut dom, "input");
+        let mut root = element(&mut dom, "label");
+        assert!(dom.append_child(root, input));
+        ensure_label_index(&mut dom, input);
+        for _ in 0..100 {
+            let parent = element(&mut dom, "div");
+            assert!(dom.append_child(parent, root));
+            root = parent;
+            ensure_label_index(&mut dom, input);
+        }
+        assert_eq!(dom.world().query::<&LabelIndex>().iter().count(), 1);
+        assert!(dom.world().get::<&LabelIndex>(root).is_ok());
     }
 
     #[test]
