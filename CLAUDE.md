@@ -76,7 +76,7 @@ mise run fmt         # cargo fmt --all
 
 | File | Covers |
 |------|--------|
-| `core.md` | elidex-plugin, elidex-ecs |
+| `core.md` | elidex-plugin, elidex-ecs, elidex-serialized-value |
 | `css.md` | CSS plugin crates (box/text/flex/grid/table/float/anim), elidex-style |
 | `dom.md` | elidex-html-parser, elidex-dom-api, elidex-a11y |
 | `layout.md` | elidex-layout |
