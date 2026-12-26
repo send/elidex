@@ -46,7 +46,6 @@ thread_local! {
 /// Makes the second property of the next plain object take the name of the first,
 /// which no valid record has.
 #[cfg(test)]
-#[expect(dead_code, reason = "a switch for the tests of `put`")]
 pub(in crate::vm) fn break_next_record() {
     BREAK_NEXT_RECORD.set(true);
 }

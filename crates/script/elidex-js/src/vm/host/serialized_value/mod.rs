@@ -26,7 +26,6 @@ mod deserialize;
 mod interfaces;
 mod serialize;
 #[cfg(test)]
-#[expect(unused_imports, reason = "a switch for the tests of `put`")]
 pub(in crate::vm) use serialize::break_next_record;
 #[cfg(test)]
 pub(in crate::vm) mod test_seam;
@@ -144,7 +143,6 @@ thread_local! {
 
 /// Makes the next string that a stored value enters report a full pool.
 #[cfg(test)]
-#[expect(dead_code, reason = "a switch for the tests of `get`")]
 pub(in crate::vm) fn report_pool_full_next() {
     REPORT_POOL_FULL.set(true);
 }
