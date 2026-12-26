@@ -726,16 +726,10 @@ fn data_transfer_item_list_add_string_without_type_throws() {
 
 #[test]
 fn data_transfer_item_identity_cache() {
-    // `dt.items[0] === dt.items[0]` indexed-exotic dispatch is
-    // deferred to slot `#11-events-modern-indexed-exotic`; once
-    // landed, add an `i1 === dt.items[0]` assertion here (and a
-    // matching `touches[0]` test under §E).  For now the
-    // identity-cache property is verified indirectly via the
-    // `add()` return value being a fresh wrapper per call.
     let out = run("var dt = new DataTransfer(); \
          var i1 = dt.items.add('x', 'a'); \
          var i2 = dt.items.add('y', 'b'); \
-         (i1 !== i2 && \
+         (i1 !== i2 && i1 === dt.items[0] && i2 === dt.items[1] && \
           i1 instanceof DataTransferItem && \
           i2 instanceof DataTransferItem) ? 'ok' : 'fail';");
     assert_eq!(out, "ok");

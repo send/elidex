@@ -7,6 +7,7 @@ use super::super::value::{
 };
 use super::super::VmInner;
 use super::dom_collection::released_error;
+use super::events_modern::{data_transfer::item_list, touch};
 use super::html_options_collection::{options_list, OptionsList};
 use super::named_property_exotic::visible_for_get;
 use elidex_ecs::Entity;
@@ -14,6 +15,9 @@ use elidex_ecs::Entity;
 pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
     match kind {
         ObjectKind::HtmlCollection
+        | ObjectKind::FileList
+        | ObjectKind::TouchList
+        | ObjectKind::DataTransferItemList { .. }
         | ObjectKind::NodeList
         | ObjectKind::NamedNodeMap
         | ObjectKind::DOMTokenList { .. }
@@ -107,6 +111,9 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
                     .collect(),
             ));
         }
+        ObjectKind::FileList => super::file_list::native_file_list_get_length,
+        ObjectKind::TouchList => touch::native_touch_list_get_length,
+        ObjectKind::DataTransferItemList { .. } => item_list::native_dt_item_list_get_length,
         ObjectKind::DOMTokenList { .. } => super::class_list::native_class_list_length_get,
         ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
             super::css_style_declaration::native_style_length_get
@@ -121,6 +128,22 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
     };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok((n as usize, Vec::new()))
+}
+
+/// Web IDL §3.9.1 step 1. A missing index falls through to ordinary lookup.
+/// The IDL item methods map the same absence to null.
+pub(in crate::vm) fn list_item(vm: &mut VmInner, id: ObjectId, index: u32) -> Option<JsValue> {
+    let i = index as usize;
+    let item = match vm.get_object(id).kind {
+        ObjectKind::FileList => *vm.file_list_data.get(&id)?.file_ids.get(i)?,
+        ObjectKind::TouchList => *vm.touch_list_states.get(&id)?.items.get(i)?,
+        ObjectKind::DataTransferItemList { parent_dt_id } => {
+            vm.data_transfer_states.get(&parent_dt_id)?.items.get(i)?;
+            item_list::item_wrapper_for(vm, parent_dt_id, index)
+        }
+        _ => return None,
+    };
+    Some(JsValue::Object(item))
 }
 
 pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Result<bool, VmError> {
