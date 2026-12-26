@@ -731,3 +731,6 @@ mod capacity {
 
 #[cfg(test)]
 mod lifetime;
+
+#[cfg(test)]
+mod reuse;

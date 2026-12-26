@@ -493,7 +493,7 @@ impl Drop for AbortConnect {
 }
 
 /// RAII guard for the speculative `active_h1` reservation made
-/// inside [`ConnectionPool::checkout`].  When armed,
+/// inside [`ConnectionPool::acquire`].  When armed,
 /// `Drop` decrements the per-origin counter — covering early-
 /// returns from `?`, panics, *and* cancellation drops of the
 /// containing future (Copilot R5).
