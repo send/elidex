@@ -268,29 +268,11 @@ fn cancel_spam_does_not_saturate_inflight_counter() {
 fn cancel_fetch_unknown_id_is_idempotent() {
     let np = spawn_network_process(test_client());
     let renderer = np.create_renderer_handle();
-    // Allocate an id never sent as a Fetch — broker still posts an
-    // aborted reply (renderer-side dedupe handles the mismatch).
-    let id = FetchId::next();
-    assert!(renderer.cancel_fetch(id));
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    let mut got = None;
-    while std::time::Instant::now() < deadline {
-        for ev in renderer.drain_events() {
-            if let NetworkToRenderer::FetchResponse(rid, result) = ev {
-                if rid == id {
-                    got = Some(result);
-                }
-            }
-        }
-        if got.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let err = got.expect("aborted reply not delivered").unwrap_err();
-    assert!(err.contains("aborted"));
-
+    assert!(renderer.cancel_fetch(FetchId::next()));
+    let mut select = crossbeam_channel::Select::new();
+    select.recv(&renderer.response_rx);
+    select.ready_timeout(Duration::from_secs(5)).unwrap();
+    assert!(renderer.drain_events().is_empty());
     np.shutdown();
 }
 
@@ -523,4 +505,32 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
 
     np.shutdown();
     probe_thread.join().unwrap();
+}
+
+#[test]
+fn running_timeout_has_no_second_terminal_event() {
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel();
+    let mut client = test_client();
+    client.add_middleware(Box::new(GateMiddleware {
+        entered_tx: std::sync::Mutex::new(entered_tx),
+        release_rx: std::sync::Mutex::new(release_rx),
+    }));
+    let broker = handle::spawn_network_process_with_limit(client, 1).unwrap();
+    let root = broker.create_renderer_handle();
+    let request = Request {
+        method: "POST".into(),
+        url: "http://127.0.0.1:1/gate".parse().unwrap(),
+        ..Default::default()
+    };
+    assert!(root
+        .submit_blocking(FetchId::next(), request, Duration::from_secs(1))
+        .unwrap_err()
+        .contains("timeout"));
+    entered.try_recv().unwrap();
+    let mut select = crossbeam_channel::Select::new();
+    select.recv(&root.response_rx);
+    select.ready_timeout(Duration::from_secs(5)).unwrap();
+    release.send(()).unwrap();
+    assert!(root.drain_events().is_empty());
 }
