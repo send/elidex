@@ -516,12 +516,14 @@ fn rule_id_arg(args: &[JsValue]) -> Option<u64> {
 /// declaration-block text in a single allocation rather than collecting
 /// per-declaration `String`s into a `Vec` and joining (PR-B review F4).
 fn push_declaration(out: &mut String, decl: &elidex_css::Declaration) {
-    out.push_str(&decl.property);
-    out.push_str(": ");
-    out.push_str(&decl.value.to_css_string());
-    if decl.important {
-        out.push_str(" !important");
-    }
+    use elidex_plugin::css_serialization;
+    css_serialization::push_declaration(
+        out,
+        &decl.property,
+        &decl.value.to_css_string(),
+        css_serialization::retains_authored_tokens(&decl.value),
+        decl.important,
+    );
 }
 
 // CSS Cascade 5 §6.1. Within a declaration block, later declarations

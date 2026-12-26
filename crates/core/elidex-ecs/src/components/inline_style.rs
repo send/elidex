@@ -7,6 +7,7 @@
 //! the 1000-line limit (the priority-carrying declaration model grew it
 //! over).
 
+use elidex_plugin::css_serialization::{push_declaration, retains_authored_tokens};
 use indexmap::IndexMap;
 
 /// A single inline-style declaration: value text plus its `!important`
@@ -80,8 +81,7 @@ impl InlineStyle {
         parsed: &elidex_plugin::CssValue,
         important: bool,
     ) {
-        use elidex_plugin::CssValue;
-        let authored = matches!(parsed, CssValue::Custom(_) | CssValue::Pending(_));
+        let authored = retains_authored_tokens(parsed);
         self.properties.insert(
             name,
             InlineDeclaration {
@@ -129,22 +129,12 @@ impl InlineStyle {
     /// through `parse_declaration_block`.
     #[must_use]
     pub fn css_text(&self) -> String {
-        use elidex_plugin::css_serialization::{complete_body, push_property_name};
         let mut out = String::new();
         for (name, decl) in &self.properties {
             if !out.is_empty() {
                 out.push_str("; ");
             }
-            push_property_name(&mut out, name);
-            out.push_str(": ");
-            if decl.authored {
-                out.push_str(&complete_body(&decl.value));
-            } else {
-                out.push_str(&decl.value);
-            }
-            if decl.important {
-                out.push_str(" !important");
-            }
+            push_declaration(&mut out, name, &decl.value, decl.authored, decl.important);
         }
         out
     }

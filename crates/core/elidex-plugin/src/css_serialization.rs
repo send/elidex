@@ -1,13 +1,38 @@
 //! Serialization shared by style attributes and stylesheet rules.
 use cssparser::{Parser, ParserInput};
 
-/// CSSOM §2.1: CSSOM methods receive literal names, even when they
-/// contain delimiters. Escape them only when emitting CSS syntax.
-pub fn push_property_name(out: &mut String, name: &str) {
+/// CSS Variables 1 §2 and §3.2: custom and pending values keep authored tokens.
+#[must_use]
+pub fn retains_authored_tokens(value: &crate::CssValue) -> bool {
+    matches!(
+        value,
+        crate::CssValue::Custom(_) | crate::CssValue::Pending(_)
+    )
+}
+
+/// CSSOM §6.6.1: emit one declaration. The block owns the separator.
+/// Escape literal custom names (CSSOM §2.1) and close authored tokens
+/// before appending the priority or any subsequent declaration.
+pub fn push_declaration(
+    out: &mut String,
+    name: &str,
+    value: &str,
+    authored: bool,
+    important: bool,
+) {
     if name.starts_with("--") {
         cssparser::serialize_identifier(name, out).expect("writing to a string");
     } else {
         out.push_str(name);
+    }
+    out.push_str(": ");
+    if authored {
+        out.push_str(&complete_body(value));
+    } else {
+        out.push_str(value);
+    }
+    if important {
+        out.push_str(" !important");
     }
 }
 
