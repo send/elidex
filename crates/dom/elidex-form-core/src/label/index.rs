@@ -113,6 +113,41 @@ mod tests {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
     }
 
+    fn wrap_deeply(dom: &mut EcsDom, mut node: Entity) -> Entity {
+        for _ in 0..10_001 {
+            let parent = element(dom, "div");
+            assert!(dom.append_child(parent, node));
+            node = parent;
+        }
+        node
+    }
+
+    #[test]
+    fn labels_include_an_outer_label_beyond_ten_thousand_ancestors() {
+        let mut dom = EcsDom::new();
+        let input = element(&mut dom, "input");
+        let outer = wrap_deeply(&mut dom, input);
+        let label = element(&mut dom, "label");
+        assert!(dom.append_child(label, outer));
+        ensure_label_index(&mut dom, input);
+        let mut out = vec![];
+        labels_for_control(&dom, input, &mut out);
+        assert_eq!(out, [label]);
+    }
+
+    #[test]
+    fn labels_resolve_for_from_beyond_ten_thousand_ancestors() {
+        let mut dom = EcsDom::new();
+        let label = element(&mut dom, "label");
+        let _ = dom.set_attribute(label, "for", "x");
+        let outer = wrap_deeply(&mut dom, label);
+        let root = element(&mut dom, "div");
+        let input = element(&mut dom, "input");
+        let _ = dom.set_attribute(input, "id", "x");
+        assert!(dom.insert_children_before(root, &[outer, input], None));
+        assert_eq!(super::super::find_label_target(&dom, label), Some(input));
+    }
+
     #[test]
     fn labels_include_the_first_match_in_a_wide_tree() {
         let mut dom = EcsDom::new();
