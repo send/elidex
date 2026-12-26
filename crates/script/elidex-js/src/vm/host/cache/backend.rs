@@ -47,7 +47,7 @@ impl CacheBackend {
 
     /// Mint a fresh in-memory backend (boa `ensure_cache_backend` parity).
     /// Used when no shell-owned origin handle was installed — the data is
-    /// per-VM and lost on `Vm::unbind`, matching the storage fallback.
+    /// per-VM and lost on `Vm::unbind`.
     pub(crate) fn in_memory() -> Result<Self, String> {
         let conn = SqliteConnection::open_in_memory()
             .map_err(|e| format!("failed to open cache backend: {e}"))?;
