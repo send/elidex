@@ -115,7 +115,8 @@ impl Connector {
         stream.set_nodelay(true).ok();
 
         if use_tls {
-            self.tls_handshake(stream, host).await
+            self.tls_handshake(stream, host, crate::runtime::https_ready())
+                .await
         } else {
             Ok(ConnectedStream::Plain(stream))
         }
@@ -128,28 +129,34 @@ impl Connector {
         &self,
         stream: TcpStream,
         host: &str,
+        ready: impl std::future::Future<Output = Result<(), NetError>>,
     ) -> Result<ConnectedStream, NetError> {
         let server_name = tls::server_name(host)?;
         let connector = TlsConnector::from(self.tls_config.clone());
 
-        let tls_stream = tokio::time::timeout(
-            self.config.connect_timeout,
-            connector.connect(server_name, stream),
-        )
-        .await
-        .map_err(|_| {
+        let start = tokio::time::Instant::now();
+        let timeout = || {
             NetError::new(
                 NetErrorKind::Timeout,
                 format!("TLS handshake timed out for {host}"),
             )
-        })?
-        .map_err(|e| {
-            NetError::with_source(
-                NetErrorKind::TlsFailure,
-                format!("TLS handshake failed for {host}"),
-                e,
-            )
-        })?;
+        };
+        let tls_stream = tokio::time::timeout(self.config.connect_timeout, async {
+            let prepared = ready.await;
+            if start.elapsed() >= self.config.connect_timeout {
+                return Err(timeout());
+            }
+            prepared?;
+            connector.connect(server_name, stream).await.map_err(|e| {
+                NetError::with_source(
+                    NetErrorKind::TlsFailure,
+                    format!("TLS handshake failed for {host}"),
+                    e,
+                )
+            })
+        })
+        .await
+        .map_err(|_| timeout())??;
 
         // Check ALPN negotiated protocol
         let is_h2 = tls_stream
@@ -243,9 +250,20 @@ impl TcpDial {
             host,
             port,
             async {
-                tokio::net::lookup_host((host, port))
+                if self.timeout.is_some() {
+                    use std::net::ToSocketAddrs;
+                    let name = host.to_owned();
+                    crate::resolve::run(move || {
+                        (name.as_str(), port)
+                            .to_socket_addrs()
+                            .map(Iterator::collect)
+                    })
                     .await
-                    .map(Iterator::collect)
+                } else {
+                    tokio::net::lookup_host((host, port))
+                        .await
+                        .map(Iterator::collect)
+                }
             },
             |CheckedAddrs(addrs)| async move { TcpStream::connect(addrs.as_slice()).await },
         )
@@ -375,6 +393,44 @@ impl AsyncWrite for StreamWrapper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn tls_wait_cancels_or_expires_before_sending() {
+        use tokio::io::AsyncReadExt;
+        for outcome in [
+            None,
+            Some(Ok(())),
+            Some(Err(NetError::new(NetErrorKind::TlsFailure, "probe"))),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let stream = TcpDial::LOOPBACK
+                .connect("127.0.0.1", listener.local_addr().unwrap().port())
+                .await
+                .unwrap();
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let connector = Connector::new();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let mut work =
+                Box::pin(connector.tls_handshake(stream, "localhost", async { rx.await.unwrap() }));
+            assert!(std::future::Future::poll(
+                work.as_mut(),
+                &mut std::task::Context::from_waker(std::task::Waker::noop())
+            )
+            .is_pending());
+            if let Some(result) = outcome {
+                tokio::time::advance(connector.config.connect_timeout).await;
+                tx.send(result).unwrap();
+                assert!(matches!(
+                    work.await.unwrap_err().kind,
+                    NetErrorKind::Timeout
+                ));
+            } else {
+                drop(work);
+                assert!(tx.send(Ok(())).is_err());
+            }
+            assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
+        }
+    }
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()

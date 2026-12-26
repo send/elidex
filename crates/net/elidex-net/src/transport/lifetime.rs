@@ -1,4 +1,4 @@
-//! Fetch §2.6. Each caller owns a short-lived runtime, as in the broker.
+//! Fetch §2.6. Exercise callers with independent, short-lived runtimes.
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -114,10 +114,7 @@ async fn keep_alive_across_callers() {
 }
 
 #[tokio::test]
-async fn credentialless_client_releases_socket_and_worker() {
-    thread_local! {
-        static EXIT: std::cell::RefCell<Option<tokio::sync::oneshot::Sender<()>>> = const {std::cell::RefCell::new(None)};
-    }
+async fn credentialless_client_releases_socket_and_table() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = crate::NetClient::with_config_credentialless(crate::NetClientConfig {
         transport: TransportConfig {
@@ -157,21 +154,15 @@ async fn credentialless_client_releases_socket_and_worker() {
     });
     let (result, mut tcp) = tokio::join!(fetch, server);
     let _held_frame = result.unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    transport
-        .upgrade()
-        .unwrap()
-        .pool
-        .driver_runtime()
-        .spawn(async move {
-            EXIT.with(|slot| *slot.borrow_mut() = Some(tx));
-        })
-        .await
-        .unwrap();
+    let released = transport.upgrade().unwrap().pool.table_released();
     broker.end_family(root.family());
     tokio::time::timeout(Duration::from_secs(3), async {
         assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
-        assert!(rx.await.is_err());
+        while !released() {
+            tokio::task::yield_now().await;
+        }
+        let other = broker.create_renderer_handle();
+        assert!(other.subscribe_fetches(Duration::from_secs(1)).is_ok());
     })
     .await
     .unwrap();

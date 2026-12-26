@@ -1,4 +1,4 @@
-//! One real worker held in middleware makes admission order observable.
+//! One real worker held at an async gate makes admission order observable.
 use super::*;
 use crate::broker::handle::spawn_network_process_with_limit;
 use crossbeam_channel::{RecvTimeoutError, TryRecvError};
@@ -10,15 +10,13 @@ fn blocked() -> (
     NetworkHandle,
     FetchSubscription,
     FetchId,
-    std::sync::mpsc::Sender<()>,
+    tokio::sync::oneshot::Sender<()>,
 ) {
     let (entered_tx, entered) = std::sync::mpsc::channel();
-    let (release, release_rx) = std::sync::mpsc::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
     let mut client = test_client();
-    client.add_middleware(Box::new(GateMiddleware {
-        entered_tx: std::sync::Mutex::new(entered_tx),
-        release_rx: std::sync::Mutex::new(release_rx),
-    }));
+    client.add_middleware(Box::new(PanicMiddleware));
+    *client.assignment_gate.get_mut().unwrap() = Some((entered_tx, release_rx));
     let broker = spawn_network_process_with_limit(client, 1).unwrap();
     let root = broker.create_renderer_handle();
     let sub = root.subscribe_fetches(WAIT).unwrap();
@@ -286,12 +284,10 @@ fn subscribed_mock_shares_the_response_and_request_log() {
 #[test]
 fn running_timeout_has_no_second_terminal_event() {
     let (entered_tx, entered) = std::sync::mpsc::channel();
-    let (release, release_rx) = std::sync::mpsc::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
     let mut client = test_client();
-    client.add_middleware(Box::new(GateMiddleware {
-        entered_tx: std::sync::Mutex::new(entered_tx),
-        release_rx: std::sync::Mutex::new(release_rx),
-    }));
+    client.add_middleware(Box::new(PanicMiddleware));
+    *client.assignment_gate.get_mut().unwrap() = Some((entered_tx, release_rx));
     let broker = spawn_network_process_with_limit(client, 1).unwrap();
     let root = broker.create_renderer_handle();
     let request = Request {
@@ -299,14 +295,231 @@ fn running_timeout_has_no_second_terminal_event() {
         url: "http://127.0.0.1:1/gate".parse().unwrap(),
         ..Default::default()
     };
+    let id = root.fetch_async(request);
+    entered.recv_timeout(WAIT).unwrap();
     assert!(root
-        .submit_blocking(FetchId::next(), request, Duration::from_secs(1))
+        .wait_for_fetch(id, Instant::now())
         .unwrap_err()
         .contains("timeout"));
-    entered.try_recv().unwrap();
     let mut select = crossbeam_channel::Select::new();
     select.recv(&root.response_rx);
     select.ready_timeout(WAIT).unwrap();
     release.send(()).unwrap();
+    broker.shutdown();
     assert!(root.drain_events().is_empty());
+}
+
+struct RuntimeProbe(crossbeam_channel::Sender<(tokio::runtime::Id, std::thread::ThreadId)>);
+impl elidex_plugin::NetworkMiddleware for RuntimeProbe {
+    fn name(&self) -> &'static str {
+        "runtime probe"
+    }
+    fn on_request(
+        &self,
+        _: &mut elidex_plugin::HttpRequest,
+    ) -> Result<(), elidex_plugin::NetworkError> {
+        self.0
+            .send((
+                tokio::runtime::Handle::current().id(),
+                std::thread::current().id(),
+            ))
+            .unwrap();
+        Ok(())
+    }
+    fn on_response(
+        &self,
+        _: &mut elidex_plugin::HttpResponse,
+    ) -> Result<(), elidex_plugin::NetworkError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn fetches_share_the_network_runtime() {
+    use std::collections::HashSet;
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let make_client = || {
+        let mut client = test_client();
+        client.add_middleware(Box::new(RuntimeProbe(tx.clone())));
+        client
+    };
+    let a = spawn_network_process(make_client());
+    let b = spawn_network_process(make_client());
+    let one = a.create_renderer_handle();
+    let two = b.create_renderer_handle();
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let request = Request {
+        method: "GET".into(),
+        url: format!("http://{}/", peer.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+        ..Default::default()
+    };
+    for _ in 0..6 {
+        one.fetch_async(request.clone());
+        two.fetch_async(request.clone());
+    }
+    let mut runtimes = HashSet::new();
+    let mut threads = HashSet::new();
+    for _ in 0..12 {
+        let (id, thread) = rx.recv_timeout(WAIT).unwrap();
+        runtimes.insert(id);
+        threads.insert(thread);
+    }
+    a.shutdown();
+    b.shutdown();
+    drop(peer);
+    let direct = crate::fetch_handle::FetchHandle::new(make_client());
+    let _ = direct.send_blocking(request);
+    let (id, _) = rx.recv_timeout(WAIT).unwrap();
+    runtimes.insert(id);
+    assert!(threads.len() <= crate::runtime::broker().unwrap().metrics().num_workers());
+    assert_eq!(runtimes.len(), 1);
+}
+
+use crate::runtime::Probe;
+
+#[test]
+fn shutdown_waits_for_parent_after_disconnect() {
+    let (probe, events) = crossbeam_channel::bounded(0);
+    let (entered, running) = std::sync::mpsc::channel();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let mut client = test_client();
+    client.probe = Some(probe);
+    *client.assignment_gate.get_mut().unwrap() = Some((entered, wait));
+    let broker = spawn_network_process(client);
+    let root = broker.create_renderer_handle();
+    let sub = root.subscribe_fetches(WAIT).unwrap();
+    sub.submit(
+        Request {
+            method: "GET".into(),
+            url: "http://127.0.0.1:1/gate".parse().unwrap(),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    running.recv_timeout(WAIT).unwrap();
+    let thread = std::thread::spawn(move || broker.shutdown());
+    assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joining)));
+    assert!(matches!(
+        sub.events().try_recv(),
+        Ok(FetchEvent::Started(..))
+    ));
+    assert!(matches!(
+        sub.events().try_recv(),
+        Err(TryRecvError::Disconnected)
+    ));
+    release.send(()).unwrap();
+    assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joined)));
+    assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Stopped)));
+    thread.join().unwrap();
+}
+
+#[test]
+fn lookup_keeps_the_slot_and_wakes_the_waiting_broker() {
+    for shutdown in [false, true] {
+        let (probe, events) = crossbeam_channel::unbounded();
+        let mut client = test_client();
+        client.probe = Some(probe);
+        let broker = spawn_network_process_with_limit(client, 1).unwrap();
+        let root = broker.create_renderer_handle();
+        let sub = root.subscribe_fetches(WAIT).unwrap();
+        let id = sub
+            .submit(
+                Request {
+                    method: "GET".into(),
+                    url: "http://localhost:1/".parse().unwrap(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        let Ok(Probe::Lookup(release)) = events.recv_timeout(WAIT) else {
+            panic!("lookup did not inherit the connection reservation")
+        };
+        assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::Started(key,_)) if key==id));
+        let next = sub.submit(Request::default(), None).unwrap();
+        assert!(sub.cancel(id));
+        assert!(
+            matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(_))) if key==id)
+        );
+        assert!(matches!(
+            events.recv_timeout(WAIT),
+            Ok(Probe::IdleWithChild)
+        ));
+        assert!(sub.events().is_empty());
+        if shutdown {
+            let (done, observed) = crossbeam_channel::bounded(1);
+            std::thread::spawn(move || {
+                broker.shutdown();
+                let _ = done.send(());
+            });
+            observed.recv_timeout(WAIT).unwrap();
+            assert!(matches!(
+                sub.events().try_recv(),
+                Err(TryRecvError::Disconnected)
+            ));
+            release.send(()).unwrap();
+        } else {
+            release.send(()).unwrap();
+            assert!(
+                matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==next)
+            );
+            broker.shutdown();
+        }
+    }
+}
+
+struct StopFromParent {
+    owner: std::sync::Arc<std::sync::Mutex<Option<NetworkProcessHandle>>>,
+    returned: crossbeam_channel::Sender<()>,
+}
+impl elidex_plugin::NetworkMiddleware for StopFromParent {
+    fn name(&self) -> &'static str {
+        "shutdown probe"
+    }
+    fn on_request(
+        &self,
+        _: &mut elidex_plugin::HttpRequest,
+    ) -> Result<(), elidex_plugin::NetworkError> {
+        assert!(crate::runtime::on_worker());
+        let owner = self.owner.lock().unwrap().take().unwrap();
+        owner.shutdown();
+        let _ = self.returned.send(());
+        Ok(())
+    }
+    fn on_response(
+        &self,
+        _: &mut elidex_plugin::HttpResponse,
+    ) -> Result<(), elidex_plugin::NetworkError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn active_parent_can_stop_its_own_broker() {
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (returned, done) = crossbeam_channel::bounded(1);
+    let (probe, events) = crossbeam_channel::unbounded();
+    let mut client = test_client();
+    client.probe = Some(probe);
+    client.add_middleware(Box::new(StopFromParent {
+        owner: owner.clone(),
+        returned,
+    }));
+    let broker = spawn_network_process(client);
+    let root = broker.create_renderer_handle();
+    *owner.lock().unwrap() = Some(broker);
+    root.fetch_async(Request {
+        method: "GET".into(),
+        url: "http://127.0.0.1:1/".parse().unwrap(),
+        ..Default::default()
+    });
+    done.recv_timeout(WAIT).unwrap();
+    loop {
+        if matches!(events.recv_timeout(WAIT).unwrap(), Probe::Stopped) {
+            break;
+        }
+    }
 }
