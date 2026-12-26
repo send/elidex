@@ -3,10 +3,7 @@
 //! Two-pass approach: html5ever parses into `RcDom`, then this module
 //! walks the tree and builds an ECS DOM.
 
-use elidex_ecs::{
-    Attributes, EcsDom, Entity, Namespace, NewNodeOwner, ShadowInit, ShadowRootMode,
-    SlotAssignmentMode,
-};
+use elidex_ecs::{Attributes, EcsDom, Entity, Namespace, NewNodeOwner};
 use html5ever::ns;
 use markup5ever_rcdom::{Handle, NodeData};
 
@@ -151,58 +148,20 @@ fn try_attach_declarative_shadow(
     else {
         return false;
     };
-    if name.local.as_str() != "template" {
+    // HTML §13.2.6.5: a foreign element named template is ordinary content.
+    if name.ns != ns!(html) || name.local.as_str() != "template" {
         return false;
     }
     let attrs = attrs.borrow();
-    let mode_attr = attrs
-        .iter()
-        .find(|a| a.name.local.as_str() == "shadowrootmode")
-        .map(|a| a.value.as_ref());
-    let Some(mode_str) = mode_attr else {
+    let Some(init) = elidex_html_parser_strict::shadow_init_from_attrs(|key| {
+        attrs
+            .iter()
+            .find(|a| a.name.ns == ns!() && a.name.local.as_str() == key)
+            .map(|a| a.value.as_ref())
+    }) else {
         return false;
     };
-    // HTML §2.3.3 Keywords and enumerated attributes: values are ASCII-case-insensitive.
-    let mode = if mode_str.eq_ignore_ascii_case("open") {
-        ShadowRootMode::Open
-    } else if mode_str.eq_ignore_ascii_case("closed") {
-        ShadowRootMode::Closed
-    } else {
-        return false;
-    };
-    let delegates_focus = attrs
-        .iter()
-        .any(|a| a.name.local.as_str() == "shadowrootdelegatesfocus");
-    let clonable = attrs
-        .iter()
-        .any(|a| a.name.local.as_str() == "shadowrootclonable");
-    let serializable = attrs
-        .iter()
-        .any(|a| a.name.local.as_str() == "shadowrootserializable");
-    let slot_assignment = attrs
-        .iter()
-        .find(|a| a.name.local.as_str() == "shadowrootslotassignment")
-        .and_then(|a| {
-            if a.value.eq_ignore_ascii_case("manual") {
-                Some(SlotAssignmentMode::Manual)
-            } else if a.value.eq_ignore_ascii_case("named") {
-                Some(SlotAssignmentMode::Named)
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
     drop(attrs);
-    let init = ShadowInit {
-        mode,
-        delegates_focus,
-        slot_assignment,
-        clonable,
-        serializable,
-        // Declarative shadow roots have no customElementRegistry
-        // channel — always the document registry.
-        null_registry: false,
-    };
     // Spec §4.12.3 silently leaves the template as a normal element when
     // attach fails (e.g. parent tag not allowlisted, or parent already has
     // a shadow root from an earlier declarative template). Returning false
@@ -724,5 +683,34 @@ mod tests {
             "strict and tolerant template content fragments must be structurally identical"
         );
         assert_eq!(strict_tree, "<div class=\"a\" id=\"d\">\"x\"</><p>\"y\"</>");
+    }
+
+    #[test]
+    fn foreign_template_cannot_attach_declarative_shadow_to_html_host() {
+        use html5ever::{Attribute, QualName};
+        // Isolate the template check from the separate host namespace check.
+        let sink = markup5ever_rcdom::RcDom::default();
+        let template = html5ever::tree_builder::create_element(
+            &sink,
+            QualName::new(None, ns!(svg), "template".into()),
+            vec![Attribute {
+                name: QualName::new(None, ns!(), "shadowrootmode".into()),
+                value: "open".into(),
+            }],
+        );
+        let mut dom = EcsDom::new();
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(!try_attach_declarative_shadow(
+            &template,
+            host,
+            &mut dom,
+            ParseFragmentOptions {
+                allow_declarative_shadow: true,
+                ..ParseFragmentOptions::default()
+            },
+            Transport::Scalar,
+            &mut ConvertedScripts::default(),
+        ));
+        assert!(dom.get_shadow_root(host).is_none());
     }
 }
