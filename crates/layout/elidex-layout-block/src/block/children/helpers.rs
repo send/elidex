@@ -207,6 +207,7 @@ fn run_max_content(
     let axis = elidex_text::ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
     crate::inline::inline_content_sizes(
         &items,
+        style.white_space,
         font_db,
         axis,
         crate::inline::Wanted::Max,

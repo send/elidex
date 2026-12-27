@@ -138,6 +138,11 @@ fn collapse_run_text(
     (output, previous_trim)
 }
 
+/// Whether lines can wrap at the soft wrap opportunities in text (CSS Text 3 §3).
+pub(in crate::inline) fn allows_soft_wraps(white_space: WhiteSpace) -> bool {
+    !matches!(white_space, WhiteSpace::NoWrap | WhiteSpace::Pre)
+}
+
 /// CSS Text 3 collapsible space characters: space and tab. CR/CRLF are normalized
 /// to the segment break `\n` upstream in [`collapse_run_text`], so they are not
 /// treated here; the segment break itself is handled separately because its

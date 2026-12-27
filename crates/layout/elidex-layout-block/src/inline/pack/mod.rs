@@ -46,7 +46,7 @@ use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_al
 /// along their inline axis.
 #[derive(Clone, Copy)]
 pub(super) struct FlowAlign {
-    pub parent_nowrap: bool,
+    pub parent_white_space: WhiteSpace,
     pub axis: elidex_text::ShapeAxis,
     pub text_align: TextAlign,
     pub direction: Direction,
@@ -528,6 +528,13 @@ impl LinePacker {
         is_vertical: bool,
     ) -> usize {
         self.placed_line = self.line_boxes.len();
+        // An item that cannot start a line stays on this one, whatever its size.
+        let parent = self.flow_align.parent_white_space;
+        let limit = if items[pieces[0].source().0].can_start_line(parent) {
+            containing_inline_size
+        } else {
+            f32::INFINITY
+        };
         match &pieces[0] {
             PackItem::Text { item_index, .. } => {
                 let InlineItem::Text(run) = &items[*item_index] else {
@@ -541,14 +548,6 @@ impl LinePacker {
                     run.line_height
                 };
                 let axis = self.flow_align.axis;
-                let nowrap = matches!(run.white_space, WhiteSpace::Pre | WhiteSpace::NoWrap);
-                // Suppressing internal cuts does not suppress a normal parent's
-                // break opportunity before the child (CSS Text 3 §5.5).
-                let limit = if nowrap && self.flow_align.parent_nowrap {
-                    f32::INFINITY
-                } else {
-                    containing_inline_size
-                };
                 let measure = |s: &str| {
                     measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
                 };
@@ -576,7 +575,7 @@ impl LinePacker {
                 if self.on_line && self.current_inline + line.trimmed > line_limit(&line) {
                     self.flush_line(FlushReason::SoftWrap);
                     self.on_line = false;
-                    if !nowrap {
+                    if super::allows_soft_wraps(run.white_space) {
                         line = fit::fit(
                             pieces,
                             *item_index,
@@ -684,7 +683,7 @@ impl LinePacker {
                     *block_size,
                     *entity,
                     *entity,
-                    containing_inline_size,
+                    limit,
                     true,
                     if *positioned {
                         FlowMember::PositionedAtomic

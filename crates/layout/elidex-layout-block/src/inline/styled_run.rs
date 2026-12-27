@@ -52,6 +52,21 @@ impl InlineItem {
         }
     }
 
+    /// Whether layout can start a line before the item where it does not fit. `parent`, the
+    /// `white-space` of the block container, stands for that of the nearest common ancestor
+    /// (CSS Text 3 §5.5), except that text that wraps can start a line in any parent.
+    pub(super) fn can_start_line(&self, parent: WhiteSpace) -> bool {
+        match self {
+            Self::Text(run) => {
+                !super::collapses_away(&run.text, run.white_space)
+                    && (super::allows_soft_wraps(parent)
+                        || super::allows_soft_wraps(run.white_space))
+            }
+            Self::Atomic { .. } => true,
+            Self::Placeholder(_) => false,
+        }
+    }
+
     pub(super) fn source(&self) -> (Entity, usize) {
         match self {
             Self::Text(run) => (run.source_item, run.source_len),

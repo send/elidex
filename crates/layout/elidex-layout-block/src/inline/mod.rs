@@ -47,7 +47,7 @@ pub(crate) use collect::{collect_inline_items, makes_line_box};
 pub use collect::{inline_child, InlineChild};
 pub(crate) use styled_run::InlineItem;
 pub use styled_run::StyledRun;
-pub(in crate::inline) use whitespace::{collapses_away, is_collapsible_space};
+pub(in crate::inline) use whitespace::{allows_soft_wraps, collapses_away, is_collapsible_space};
 
 // ---------------------------------------------------------------------------
 // Inline layout entry point
@@ -253,10 +253,7 @@ pub fn layout_inline_context_fragmented(
     // writing modes persist too — the packer is axis-agnostic, the origin fold swaps
     // axes.)
     let flow_align = pack::FlowAlign {
-        parent_nowrap: matches!(
-            parent_style.white_space,
-            elidex_plugin::WhiteSpace::NoWrap | elidex_plugin::WhiteSpace::Pre
-        ),
+        parent_white_space: parent_style.white_space,
         axis: elidex_text::ShapeAxis::from_mode(
             parent_style.writing_mode,
             parent_style.text_orientation,
