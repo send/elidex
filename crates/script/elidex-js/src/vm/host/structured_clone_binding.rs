@@ -54,7 +54,7 @@ fn native_structured_clone(
     structured_clone(ctx.vm, value)
 }
 
-fn convert_transfer(
+pub(super) fn convert_transfer(
     ctx: &mut NativeContext<'_>,
     options: JsValue,
 ) -> Result<TransferList, VmError> {

@@ -914,3 +914,48 @@ fn get_v_typed_array_from_iterator() {
         "SecurityError"
     );
 }
+
+#[test]
+fn overload_count_post_message_three_arguments_require_origin_conversion() {
+    setup_bound_vm!(vm, session, dom, doc);
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "
+            const log = [];
+            const origin = {
+                get targetOrigin() { throw 'dictionary'; },
+                toString() { log.push('origin'); return '*'; }
+            };
+            const transfer = [];
+            transfer[Symbol.iterator] = () => { throw 'transfer'; };
+            try { window.postMessage(1, origin, transfer, 0); } catch(e) { log.push(e); }
+            try { window.postMessage(1, origin, undefined); } catch(e) { log.push(e); }
+            try { window.postMessage(1, undefined, []); } catch(e) { log.push(e.name); }
+            log.join();"
+        ),
+        "origin,transfer,origin,SyntaxError"
+    );
+    vm.unbind();
+}
+
+#[test]
+fn overload_count_post_message_options_convert_base_dictionary_first() {
+    setup_bound_vm!(vm, session, dom, doc);
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "
+            const log = [];
+            const options = {
+                get targetOrigin() { throw 'origin'; },
+                get transfer() { log.push('transfer'); return [1]; }
+            };
+            try { window.postMessage(1, options); } catch(e) { log.push(e.name || e); }
+            try { window.postMessage(1, null); } catch(e) { log.push(e.name); }
+            log.join();"
+        ),
+        "transfer,TypeError"
+    );
+    vm.unbind();
+}
