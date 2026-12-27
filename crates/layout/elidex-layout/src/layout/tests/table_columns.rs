@@ -232,6 +232,56 @@ fn percentages_are_at_most_the_whole_table() {
     ]);
 }
 
+/// §3.9.3: a percentage is no minimum. It comes with the second guess, "min-content-percentage",
+/// so a table that is wide enough for the minima does not overflow.
+#[test]
+fn a_percentage_gives_way_to_the_minimum_of_the_other_columns() {
+    let part = |width, css| -> Cell { (Block(width, 10), 1, 1, css) };
+    let half = |width| part(width, "width:50%");
+    check_columns(&[
+        // Between the first guess, 40 and 40, and the second, 300 and 40.
+        (
+            "width:300px",
+            &[Row(&[part(40, "width:100%"), cell(40)])],
+            &[260., 40.],
+        ),
+        // Between 10 and 200, and 150 and 200.
+        ("width:300px", &[Row(&[half(10), cell(200)])], &[100., 200.]),
+        // Between 10 and 150, and 180 and 150: 40% is left for the second.
+        (
+            "width:300px",
+            &[Row(&[part(10, "width:60%"), part(150, "width:60%")])],
+            &[150., 150.],
+        ),
+        // A fitted table is as wide as its first guess: percentages do not count in the measure.
+        (
+            "display:inline-table",
+            &[Row(&[half(10), half(30)])],
+            &[10., 30.],
+        ),
+    ]);
+}
+
+/// §3.9.3: the percentage column grows first, then the constrained one, then the auto one. They
+/// have 10 to 50%, 60 to 100, and 50 to 100.
+#[test]
+fn the_four_guesses_in_their_order() {
+    let parts = &[
+        Col("width:50%", 1),
+        Col("width:60px", 1),
+        Row(&[cell(0), (Pair(100), 2, 1, "")]),
+        Row(&[cell(10), cell(10), cell(10)]),
+    ];
+    check_columns(&[
+        ("width:120px", parts, &[10., 60., 50.]),
+        ("width:160px", parts, &[50., 60., 50.]),
+        ("width:240px", parts, &[120., 70., 50.]),
+        ("width:300px", parts, &[150., 100., 50.]),
+        ("width:380px", parts, &[190., 100., 90.]),
+        ("width:500px", parts, &[250., 100., 150.]),
+    ]);
+}
+
 /// Pages with percentage columns, `table-layout: fixed` and `colspan`.
 #[test]
 fn percentages_fixed_layout_and_colspan() {
@@ -244,7 +294,7 @@ fn percentages_fixed_layout_and_colspan() {
         ("width:400px", &[Col("width:50%", 1), TWO], &[200., 200.]),
         ("width:400px", &[Group("width:25%", 1), TWO], &[100., 300.]),
         ("width:400px", &[Col("width:75%", 1), TWO], &[300., 100.]),
-        ("width:100px", &[Col("width:75%", 1), TWO], &[75., 40.]),
+        ("width:100px", &[Col("width:75%", 1), TWO], &[60., 40.]),
         (fixed, &[UNEQUAL], &[150., 150.]),
         (fixed, &[Row(&[wide, cell(40)])], &[100., 200.]),
         (fixed, &[Row(&[half, half])], &[150., 150.]),

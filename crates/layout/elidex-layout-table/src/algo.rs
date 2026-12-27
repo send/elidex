@@ -96,7 +96,7 @@ impl Column {
 /// width in `col_widths` (CSS Tables 3 §3.8.3). `available` is 100% of the percentages.
 ///
 /// A spanning cell is shared in proportion to the columns as they stand when it comes, not by
-/// the steps of §3.8.3 for "cells of span up to N", and its percentage is not read.
+/// the steps of §3.8.3 for "cells of span up to N".
 #[must_use]
 pub fn column_measures(
     num_cols: usize,
@@ -118,7 +118,8 @@ pub fn column_measures(
         column.originates = true;
         // §3.8.3: constrained by "any of the cells spanning only that column"; the percentage is
         // "the largest of the percentage contributions of each cell that spans the column whose
-        // colSpan is 1, of its corresponding table-column" and column group.
+        // colSpan is 1, of its corresponding table-column" and column group. The percentage of a
+        // spanning cell is ignored; §3.8.3 shares it among the columns without one.
         if cell.colspan == 1 {
             match sizes.width {
                 ColumnWidth::Auto => {}
@@ -158,11 +159,11 @@ pub fn column_measures(
     }
 
     for column in &mut columns {
-        column.min = column.min.max(column.length).max(column.percentage);
+        column.min = column.min.max(column.length);
         // §3.9.3: every sizing-guess above the first gives a percent-column the larger of its
         // percentage and its min-content width.
         column.max = if column.percentage > 0.0 {
-            column.min
+            column.min.max(column.percentage)
         } else {
             column.max.max(column.min)
         };
@@ -174,9 +175,6 @@ pub fn column_measures(
 /// [`column_measures`]: "the linear combination ... of the two consecutive sizing-guesses whose
 /// width sums bound the available width", or more than the last guess ([`distribute_excess`]).
 /// Below the first guess the columns overflow.
-///
-/// A percentage counts in the first guess already, so "min-content-percentage" is no guess of
-/// its own.
 #[must_use]
 pub fn auto_column_widths(
     num_cols: usize,
@@ -188,16 +186,27 @@ pub fn auto_column_widths(
     let available = sanitize_f32(available);
     let columns = column_measures(num_cols, cells, sizes, col_widths, available);
     let min_content = |column: &Column| column.min;
-    let min_content_specified = |column: &Column| {
-        if column.is_pixel() {
+    let min_content_percentage = |column: &Column| {
+        if column.percentage > 0.0 {
             column.max
         } else {
             column.min
         }
     };
+    let min_content_specified = |column: &Column| {
+        if column.is_auto() {
+            column.min
+        } else {
+            column.max
+        }
+    };
     let max_content = |column: &Column| column.max;
-    let guesses: [&dyn Fn(&Column) -> f32; 3] =
-        [&min_content, &min_content_specified, &max_content];
+    let guesses: [&dyn Fn(&Column) -> f32; 4] = [
+        &min_content,
+        &min_content_percentage,
+        &min_content_specified,
+        &max_content,
+    ];
 
     let mut below: Option<(Vec<f32>, f32)> = None;
     for guess in guesses {
