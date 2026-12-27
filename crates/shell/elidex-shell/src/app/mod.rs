@@ -138,47 +138,6 @@ fn persisted_to_snap(
     }
 }
 
-/// Keep the existing profile roots. Web Storage and SQLite use different
-/// fallbacks when the platform data directory is unavailable.
-pub(super) fn default_origin_storage() -> elidex_storage_core::OriginStorageManager {
-    elidex_storage_core::OriginStorageManager::with_web_storage(
-        dirs_next_data_dir().join("elidex"),
-        elidex_storage_core::WebStorageManager::with_default_profile(),
-    )
-}
-
-/// Platform-appropriate data directory for persistent storage.
-///
-/// - macOS: `~/Library/Application Support`
-/// - Linux: `$XDG_DATA_HOME` or `~/.local/share`
-/// - Windows: `%APPDATA%`
-/// - Fallback: temp directory
-fn dirs_next_data_dir() -> std::path::PathBuf {
-    // Simple cross-platform implementation without extra dependencies.
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            return std::path::PathBuf::from(home).join("Library/Application Support");
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-            return std::path::PathBuf::from(xdg);
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return std::path::PathBuf::from(home).join(".local/share");
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            return std::path::PathBuf::from(appdata);
-        }
-    }
-    std::env::temp_dir()
-}
-
 /// Convert a winit mouse button to the DOM spec button number.
 ///
 /// DOM spec: 0=primary, 1=auxiliary, 2=secondary, 3=back, 4=forward.
@@ -475,6 +434,7 @@ impl App {
         mgr: TabManager,
         np: elidex_net::broker::NetworkProcessHandle,
         wake_proxy: winit::event_loop::EventLoopProxy<crate::WakeEvent>,
+        profile: &elidex_storage_core::ProfileRoot,
     ) -> Self {
         let mut app = Self {
             render_state: None,
@@ -491,7 +451,7 @@ impl App {
                 coordinator
             },
             browser_db: None,
-            origin_storage: default_origin_storage(),
+            origin_storage: elidex_storage_core::OriginStorageManager::new(profile.clone()),
             cookie_gen: 0,
             wake_proxy: Some(wake_proxy),
             viewport: viewport::ViewportProducer::new(
@@ -499,7 +459,7 @@ impl App {
                 crate::DEFAULT_VIEWPORT_HEIGHT,
             ),
         };
-        app.init_browser_db();
+        app.init_browser_db(profile.path());
         app
     }
 
@@ -507,12 +467,8 @@ impl App {
     ///
     /// Call once during startup, after the Network Process is spawned.
     /// Loads cookies from BrowserDb into the shared CookieJar.
-    fn init_browser_db(&mut self) {
-        // Use platform data directory. Falls back to temp if unavailable.
-        // A proper profile selection UI will be added when the shell supports
-        // multiple user profiles.
-        let profile_dir = dirs_next_data_dir().join("elidex");
-        match elidex_storage_core::BrowserDb::open(&profile_dir) {
+    fn init_browser_db(&mut self, profile_dir: &std::path::Path) {
+        match elidex_storage_core::BrowserDb::open(profile_dir) {
             Ok(db) => {
                 // Load persisted cookies into the shared CookieJar.
                 if let Some(ref np) = self.network_process {
@@ -576,9 +532,10 @@ impl App {
         html: String,
         css: String,
         wake_proxy: winit::event_loop::EventLoopProxy<crate::WakeEvent>,
+        profile: &elidex_storage_core::ProfileRoot,
     ) -> Self {
         let np = Self::create_network_process();
-        let mut app = Self::from_tab_manager(TabManager::new(), np, wake_proxy);
+        let mut app = Self::from_tab_manager(TabManager::new(), np, wake_proxy, profile);
         app.viewport.pending_initial_spawn = Some(PendingSpawn::Html { html, css });
         app
     }
@@ -590,16 +547,21 @@ impl App {
     pub fn new_threaded_url(
         url: url::Url,
         wake_proxy: winit::event_loop::EventLoopProxy<crate::WakeEvent>,
+        profile: &elidex_storage_core::ProfileRoot,
     ) -> Self {
         let np = Self::create_network_process();
-        let mut app = Self::from_tab_manager(TabManager::new(), np, wake_proxy);
+        let mut app = Self::from_tab_manager(TabManager::new(), np, wake_proxy, profile);
         app.viewport.pending_initial_spawn = Some(PendingSpawn::Url(url));
         app
     }
 
     /// Create a new legacy (inline) interactive application from a URL-loaded pipeline result.
     #[allow(dead_code)]
-    pub fn new_interactive_with_url(pipeline: crate::PipelineResult, title: String) -> Self {
+    pub fn new_interactive_with_url(
+        pipeline: crate::PipelineResult,
+        title: String,
+        origin_storage: elidex_storage_core::OriginStorageManager,
+    ) -> Self {
         let chrome = crate::chrome::ChromeState::new(pipeline.url.as_ref());
         let mut nav_controller = NavigationController::new();
         if let Some(url) = &pipeline.url {
@@ -631,7 +593,7 @@ impl App {
             network_process: None, // Legacy mode — no broker.
             sw_coordinator: sw_coordinator::SwCoordinator::new(),
             browser_db: None,
-            origin_storage: default_origin_storage(),
+            origin_storage,
             cookie_gen: 0,
             wake_proxy: None, // Inline mode is synchronous — nothing to wake.
             viewport: viewport::ViewportProducer::new(
