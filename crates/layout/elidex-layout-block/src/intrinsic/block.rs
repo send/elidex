@@ -2,9 +2,11 @@
 
 use crate::{inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size, WritingModeContext};
+use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, WritingModeContext};
 use elidex_text::ShapeAxis;
 
+use super::floats::Floats;
+use super::own::{own_sizing_of, Stated};
 use super::{intrinsic_contribution, ContentQuestion};
 use crate::block::FlowChild;
 
@@ -71,11 +73,34 @@ pub(super) fn child_reference(
 /// skipped and does not end the run. Sizes add inside a run; between runs and blocks the
 /// largest wins.
 ///
+/// The max-content counts the floats beside a child. CSS has no formula for that (CSS 2
+/// §10.3.5); this one is derived from CSS Sizing 3 §2.1 (the narrowest size that fits the
+/// contents in unlimited space) and CSS 2 §9.5, §9.5.1 rules 2, 3 and 8, and §9.5.2. With L and
+/// R what the floats take from the line-left and line-right content edges:
+///
+/// - a float of the outer size w adds w to its side and gives L + R;
+/// - a run, and a block that may not overlap the floats, of the size c gives L + R + c;
+/// - any other block shares the floats (`BlockWalk::shared_block`);
+/// - `clear` sets its sides to zero.
+///
+/// It is an estimate from above: a measure knows no heights, so a float counts as beside
+/// everything up to the next `clear` of its side. The min-content stays the largest child.
+///
 /// The children get the percentage reference the box gives them (`child_reference`).
 pub fn compute_block_intrinsic(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
+) -> IntrinsicSizes {
+    block_sizes(dom, question, env, &mut Floats::default())
+}
+
+/// `floats` are those beside the first child, and afterwards those beside what follows the last.
+fn block_sizes(
+    dom: &mut EcsDom,
+    question: &ContentQuestion<'_>,
+    env: &LayoutEnv<'_>,
+    floats: &mut Floats,
 ) -> IntrinsicSizes {
     let (style, children) = (question.style(), question.children());
     let child_reference = child_reference(style, question.reference());
@@ -104,20 +129,13 @@ pub fn compute_block_intrinsic(
             FlowChild::Hidden | FlowChild::OutOfFlow => {}
             FlowChild::Inline => run.push(child),
             FlowChild::InFlow | FlowChild::Float => {
-                if !run.is_empty() {
-                    total = largest(total, walk.run(dom, &run));
-                    run.clear();
-                }
-                let sizes =
-                    intrinsic_contribution(dom, child, walk.flow, child_reference, &env.deeper());
-                total = largest(total, sizes);
+                total = largest(total, walk.run_beside(dom, &run, floats));
+                run.clear();
+                total = largest(total, walk.block(dom, child, floats));
             }
         }
     }
-    if !run.is_empty() {
-        total = largest(total, walk.run(dom, &run));
-    }
-    total
+    largest(total, walk.run_beside(dom, &run, floats))
 }
 
 /// The larger of two pairs of sizes, each size apart.
@@ -128,7 +146,7 @@ fn largest(a: IntrinsicSizes, b: IntrinsicSizes) -> IntrinsicSizes {
     }
 }
 
-/// What the runs of one block measure share.
+/// What the children of one block measure share.
 struct BlockWalk<'s, 'e> {
     parent: Entity,
     style: &'s ComputedStyle,
@@ -140,6 +158,89 @@ struct BlockWalk<'s, 'e> {
 }
 
 impl BlockWalk<'_, '_> {
+    /// The sizes of one run, which may be empty, beside `floats`.
+    fn run_beside(&self, dom: &mut EcsDom, run: &[Entity], floats: &Floats) -> IntrinsicSizes {
+        if run.is_empty() || floats.skips(None) {
+            return IntrinsicSizes::default();
+        }
+        let mut sizes = self.run(dom, run);
+        sizes.max_content += floats.width();
+        sizes
+    }
+
+    /// The contribution of a block-level child beside `floats`, which then has the floats
+    /// beside what follows it.
+    fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
+        let style = crate::get_style(dom, child);
+        floats.clear(style.clear);
+        // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
+        // not overlap a float.
+        if !crate::block::establishes_bfc(&style, self.flow.writing_mode)
+            && crate::helpers::replaced_size(dom, child, None).is_none()
+        {
+            return self.shared_block(dom, child, &style, floats);
+        }
+        let side = (style.float != Float::None).then(|| usize::from(style.float == Float::Right));
+        if floats.skips(side) {
+            return IntrinsicSizes::default();
+        }
+        let env = self.env.deeper();
+        let mut sizes = intrinsic_contribution(dom, child, self.flow, self.reference, &env);
+        if let Some(side) = side {
+            floats.place(side, sizes.max_content);
+            sizes.max_content = 0.0;
+        }
+        sizes.max_content += floats.width();
+        sizes
+    }
+
+    /// The contribution of a block in the block formatting context of its parent, which shares
+    /// the floats. A box with a definite inline size is at the start edge of its container (CSS
+    /// 2 §10.3.3), so the floats in it on that side count outside it; those on its end side hang
+    /// on its own edge and do not. The rest of its contents is not asked.
+    fn shared_block(
+        &self,
+        dom: &mut EcsDom,
+        child: Entity,
+        style: &ComputedStyle,
+        floats: &mut Floats,
+    ) -> IntrinsicSizes {
+        let env = self.env.deeper();
+        if env.depth >= crate::MAX_LAYOUT_DEPTH {
+            return IntrinsicSizes::default();
+        }
+        #[cfg(test)]
+        super::count_measure(child);
+        let horizontal = self.flow.is_horizontal();
+        let own = own_sizing_of(dom, child, style, horizontal);
+        let definite = matches!(own.preferred, Stated::Length(_));
+        let end = usize::from(!self.flow.is_inline_reversed());
+        let mut inside = floats.inside(style, horizontal);
+        inside.skipped[end] |= definite;
+        let children = super::participating_children(dom, child);
+        // A percentage on the asked axis is cyclic (CSS Sizing 3 §5.2.1).
+        let mut reference = self.reference;
+        if horizontal {
+            reference.width = None;
+        } else {
+            reference.height = None;
+        }
+        let question = ContentQuestion {
+            entity: child,
+            style,
+            children: &children,
+            beside_blocks: false,
+            reference,
+        };
+        let content = block_sizes(dom, &question, &env, &mut inside);
+        floats.held = inside.held;
+        let mut sizes = own.contribution(|| content);
+        if definite {
+            sizes.max_content = sizes.max_content.max(floats.width());
+        }
+        sizes
+    }
+
     /// The sizes of one run. Each atomic gives its contribution under the "no probe" mark
     /// (plan §7.2), except where the box has a block-level child: there an atomic that is a
     /// direct child is measured in full, probes included, and each other direct inline-level

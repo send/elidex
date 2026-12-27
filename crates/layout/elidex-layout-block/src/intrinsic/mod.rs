@@ -6,6 +6,7 @@
 //! border-box form of the contribution on the box's own inline axis.
 
 mod block;
+mod floats;
 mod own;
 mod table;
 

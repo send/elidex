@@ -709,7 +709,7 @@ pub fn layout_block_inner(
 /// CSS Multi-column L1 §3.1: multicol containers also establish a BFC.
 /// CSS Writing Modes 4 §3.2: so does a block container whose `writing-mode` value is not
 /// that of its parent box, `parent_mode`. So the boxes that share a BFC share a block axis.
-fn establishes_bfc(
+pub(crate) fn establishes_bfc(
     style: &elidex_plugin::ComputedStyle,
     parent_mode: elidex_plugin::WritingMode,
 ) -> bool {
