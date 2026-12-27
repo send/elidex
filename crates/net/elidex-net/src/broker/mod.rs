@@ -34,7 +34,7 @@
 //!   panic-safe RAII guards that keep it bounded.
 //! - `buffered` — [`NetworkHandle::drain_events`] /
 //!   [`NetworkHandle::drain_fetch_responses_only`] /
-//!   [`NetworkHandle::rebuffer_events`] partial-drain helpers.
+//!   `NetworkHandle::rebuffer_events` partial-drain helpers.
 //! - `register` — slot #10.6c `RegisterRenderer` ack handshake
 //!   (`REGISTER_ACK_TIMEOUT` + `register_with_timeout`).  Split out
 //!   of `handle` once the helper + its unit tests pushed the
