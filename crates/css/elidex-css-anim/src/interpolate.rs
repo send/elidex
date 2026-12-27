@@ -8,6 +8,7 @@ mod transform_lists;
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
 use transform_lists::transform_transitionable;
 
+pub(crate) mod layers;
 mod pair;
 pub(crate) use pair::transitionable_pair;
 use pair::{classify, Pair};
@@ -58,6 +59,9 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         }
         Pair::Transform => transform_lists::sample(from, to, t),
         Pair::ZeroMixed => lerp_css_value(from, to, t),
+        Pair::Layers(n) => {
+            layers::sample(property, from, to, n, t).unwrap_or_else(|| discrete(from, to, t))
+        }
         Pair::UnsupportedSample | Pair::Discrete => discrete(from, to, t),
     })
 }
@@ -125,8 +129,6 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
 }
 
 /// Properties considered for transitions and underlying keyframe values.
-/// Layered background position and size participate in transition timing
-/// but still need component-wise sampling and application.
 pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     // Transforms
     "transform",
