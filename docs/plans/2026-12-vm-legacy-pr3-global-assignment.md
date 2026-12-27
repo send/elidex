@@ -537,12 +537,14 @@ these rows (`feature-profiles`) and no test.
 
 ### §5.3 The acceptance page
 
-- **In CI**: `crates/shell/elidex-shell/src/tests/undeclared_assignment.rs` (NEW), a page with the script shape of
+- **In CI**: `crates/shell/elidex-shell/src/tests/undeclared_assignment.rs` (NEW), the page of
   `undeclared-assignment-stops-script.html`: an undeclared assignment of an object, then a timer that calls its function,
-  which sets a class. It uses `build_pipeline_interactive` and `drain_timers` and reads the class. A second test with
-  `var` passes on main too. The delay is 0, so the test does not wait.
-- **By hand**, on main and on the final head, before the merge: the two pages themselves in a release build. On main
-  "Harbor" stays hidden on the first page; after, it shows after 600 ms. The control page shows it in both.
+  which sets a class. It uses `build_pipeline_interactive`, `drain_timers` and `re_render`. It reads the class and the
+  text in the DOM, and compares the display list with that of the page written with the class, without the class, and with
+  the class and no text. A second test has `var` and passes on main too. The delay is 0, so the test does not wait.
+- **Before the merge**: the pipeline test above, red on main and green at the head. **After the landing**: the two pages
+  are looked at by eye in the next run of the virtual machine with a new elidex build (receiver: PM). No window is opened
+  on this machine.
 
 ### §5.4 Speed
 
