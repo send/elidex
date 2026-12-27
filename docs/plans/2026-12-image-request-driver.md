@@ -313,8 +313,14 @@ RGBA buffer still live as scratch.
   upsampling (ratio at most 16, adjustment at most 2). Include another
   128W during horizontal resize and 18W shared for temporary rows.
   This gives 848CW + 18W ≤ 866CW before rounding up. Count the full
-  coefficient grid separately for progressive or split scans. Skip APP metadata before the
-  image adapter copies the stream. Count the retained input copy in H.
+  coefficient grid separately for progressive or split scans. Skip unused metadata before the first
+  SOS. Count the retained input copy in H. Between scans zune-jpeg
+  copies ICC payloads into chunks. The pixel path never calls
+  `icc_profile()`, so it never concatenates them. Allow L for their data.
+  Count byte pairs FF E2 after the first scan header as an upper bound N
+  on APP2 markers, without interpreting entropy. Reserve 96N for the
+  chunk vector (32 bytes per descriptor, up to twice the count after
+  growth plus the previous capacity during growth, initial slots in K).
 - For WebP let Q = frame area padded to 16 on each axis. V = 2Q + 256W
   covers VP8 YUV planes, macroblock row and borders. T = 16 × ceil(frame
   width / 4) × ceil(frame height / 4) + 4W covers VP8L predictor, color
@@ -332,8 +338,8 @@ allocation ceiling or the reader can pass one through to the codec.
 |---|---|---|
 | PNG, noninterlaced or Adam7 | K + 16W | H + D + 128W + 2L |
 | APNG default image | Same as PNG | Same as PNG, decode only the default image |
-| JPEG, all components in one sequential scan | K + L | H + D + J |
-| JPEG, progressive or split sequential scans | K + L | H + D + J + 2B for i16 coefficients |
+| JPEG, all components in one sequential scan | K + L | H + D + J + L + 96N |
+| JPEG, progressive or split sequential scans | K + L | H + D + J + L + 96N + 2B for i16 coefficients |
 | GIF, direct full-width rows | K + 4W | H + 8W + 2L |
 | GIF, offset or partial frame | K + 4W | H + 8W + 2L + 4F |
 | WebP, VP8 | K | H + D + 2L + V. Add F for raw alpha or 5F + T for compressed alpha, including ALPH after VP8 in an extended still |

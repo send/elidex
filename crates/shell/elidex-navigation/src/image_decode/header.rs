@@ -230,6 +230,17 @@ fn jpeg(data: &mut [u8]) -> Option<Header> {
                 let sof = &data[finish - sof_len..finish];
                 let (size, work) = jpeg_work(sof, kind == 0xc2, scan)?;
                 let total = write + (data.len() - read);
+                // APP2 after the first SOS can outlive a scan. The adapter
+                // requests pixels only, so zune copies each ICC payload once
+                // and never assembles the profile. Include the chunk vector
+                // even for a stream of tiny APP2 segments (plan §4.1).
+                let markers = data[end..]
+                    .windows(2)
+                    .filter(|pair| *pair == [0xff, 0xe2])
+                    .count() as u64;
+                let work = work
+                    .checked_add(total as u64)?
+                    .checked_add(markers.checked_mul(96)?)?;
                 data.copy_within(read.., write);
                 return Header::new(ImageFormat::Jpeg, size, total, total as u64, work);
             }

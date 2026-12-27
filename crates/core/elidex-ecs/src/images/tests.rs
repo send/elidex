@@ -209,3 +209,58 @@ fn a_new_batch_may_retry_without_reviving_failed_uses() {
         .buckets
         .is_empty());
 }
+
+#[test]
+fn adopting_one_pending_consumer_keeps_the_other_subscribed() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let group = add(&mut dom, doc, "div");
+    let moved = add(&mut dom, group, "img");
+    let stayed = add(&mut dom, group, "img");
+    let batch = ParsedImageBatch::new(doc, &base());
+    let (attempt, _) = dom.bind_parsed_image(&batch, moved, "a").unwrap().unwrap();
+    assert!(dom
+        .bind_parsed_image(&batch, stayed, "./a")
+        .unwrap()
+        .is_none());
+    let next = dom.create_document_node();
+    assert!(dom.adopt(moved, next));
+    dom.complete_image(&attempt, Some(picture(6)));
+    assert_eq!(dom.node_document(moved), Some(next));
+    assert!(dom.image_dimensions(moved).is_none());
+    assert!(dom.image_for_paint(moved).is_none());
+    assert_eq!(dom.image_dimensions(stayed), Some((1, 1)));
+    assert_eq!(dom.image_for_paint(stayed).unwrap().pixels.data(), &[6; 4]);
+    assert!(dom.despawn_subtree(group));
+    assert!(dom
+        .world()
+        .get::<&DocumentImages>(doc)
+        .unwrap()
+        .buckets
+        .is_empty());
+}
+
+#[test]
+fn an_attempt_cannot_publish_into_the_same_entity_numbers_in_another_world() {
+    let pending = || {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let img = add(&mut dom, doc, "img");
+        let batch = ParsedImageBatch::new(doc, &base());
+        let (attempt, _) = dom.bind_parsed_image(&batch, img, "a").unwrap().unwrap();
+        (dom, img, attempt)
+    };
+    let (old, previous, mut stale) = pending();
+    drop(old);
+    let (mut dom, img, current) = pending();
+    assert_eq!(previous, img);
+    assert_eq!(stale.document, current.document);
+    dom.complete_image(&stale, Some(picture(1)));
+    // Force the same bucket too, to isolate the generation check.
+    stale.hash = current.hash;
+    dom.complete_image(&stale, Some(picture(2)));
+    assert!(dom.image_dimensions(img).is_none());
+    assert!(dom.image_for_paint(img).is_none());
+    dom.complete_image(&current, Some(picture(3)));
+    assert_eq!(dom.image_for_paint(img).unwrap().pixels.data(), &[3; 4]);
+}

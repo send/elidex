@@ -307,30 +307,30 @@ impl EcsDom {
             .cloned()
     }
 
+    // Ordinary boxes miss both image components. Only a direct bitmap
+    // needs a tag check: an injected bitmap must never draw on an img.
+    fn canvas_bitmap(&self, entity: Entity) -> Option<hecs::Ref<'_, ImageData>> {
+        let bitmap = self.world().get::<&ImageData>(entity).ok()?;
+        self.has_tag(entity, "canvas").then_some(bitmap)
+    }
+
     /// Size of a ready image or canvas, including zero-sized bitmaps.
     #[must_use]
     pub fn image_dimensions(&self, entity: Entity) -> Option<(u32, u32)> {
-        if self.has_tag(entity, "canvas") {
-            let image = self.world().get::<&ImageData>(entity).ok()?;
-            return Some((image.width, image.height));
+        if let Ok(binding) = self.world().get::<&ImageRef>(entity) {
+            return (self.node_document(entity) == Some(binding.attempt.document))
+                .then_some(binding.dimensions)?;
         }
-        let binding = self.world().get::<&ImageRef>(entity).ok()?;
-        (self.node_document(entity) == Some(binding.attempt.document))
-            .then_some(binding.dimensions)?
+        self.canvas_bitmap(entity).map(|i| (i.width, i.height))
     }
 
     /// Share the current pixels with the display list.
     #[must_use]
     pub fn image_for_paint(&self, entity: Entity) -> Option<ImageData> {
-        if self.has_tag(entity, "canvas") {
-            return self
-                .world()
-                .get::<&ImageData>(entity)
-                .ok()
-                .map(|i| (*i).clone());
+        if let Ok(binding) = self.world().get::<&ImageRef>(entity) {
+            return self.resolve_image((entity, None), &binding.attempt);
         }
-        let binding = self.world().get::<&ImageRef>(entity).ok()?;
-        self.resolve_image((entity, None), &binding.attempt)
+        self.canvas_bitmap(entity).map(|i| (*i).clone())
     }
 
     /// Select the source of a painted background.
