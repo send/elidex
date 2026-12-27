@@ -32,6 +32,13 @@ pub(super) fn backend_error_to_dom_exception(
     dom_exception_object(vm, name_sid, &err.to_string())
 }
 
+/// Create a sorted name list (§2) with `names`: a new `DOMStringList`.
+pub(super) fn sorted_name_list(vm: &mut VmInner, mut names: Vec<String>) -> JsValue {
+    elidex_indexeddb::sort_names(&mut names);
+    let strings = names.iter().map(|name| vm.strings.intern(name)).collect();
+    JsValue::Object(vm.create_dom_string_list(strings))
+}
+
 /// A new `DOMException` wrapper.
 pub(super) fn dom_exception_object(vm: &mut VmInner, name: StringId, message: &str) -> ObjectId {
     match vm.build_dom_exception(name, message) {
@@ -261,28 +268,4 @@ pub(crate) fn value_to_bounded_key_range(
         unreachable!("step 2 throws for every value that would give an unbounded range")
     };
     Ok(query)
-}
-
-/// WebIDL required-argument arity check — overload resolution rejects a call
-/// with too few arguments with a `TypeError` *before* any coercion runs
-/// (`open()`, `store.add()`, `IDBKeyRange.only()`, … all have a required
-/// first argument).  Returns the argument at `index`; an explicit `undefined`
-/// at that position IS a supplied argument and is returned for normal
-/// coercion.  `required` is the operation's total required-argument count
-/// (for the diagnostic message).
-pub(crate) fn require_arg(
-    args: &[JsValue],
-    index: usize,
-    interface: &str,
-    method: &str,
-    required: usize,
-) -> Result<JsValue, VmError> {
-    args.get(index).copied().ok_or_else(|| {
-        VmError::type_error(format!(
-            "Failed to execute '{method}' on '{interface}': \
-             {required} argument{} required, but only {} present.",
-            if required == 1 { "" } else { "s" },
-            args.len()
-        ))
-    })
 }

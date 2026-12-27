@@ -13,6 +13,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::super::pending_tasks::PendingTask;
 use super::{
     fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
@@ -396,7 +397,7 @@ pub(crate) fn native_txn_object_store(
             "IDBTransaction.objectStore: the transaction has finished",
         ));
     }
-    let name_arg = value::require_arg(args, 0, "IDBTransaction", "objectStore", 1)?;
+    let name_arg = require_arg(args, 0, "IDBTransaction", "objectStore", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     // A versionchange transaction spans every store, so its (empty) scope
@@ -491,10 +492,9 @@ pub(crate) fn native_txn_get_error(
     Ok(err.map_or(JsValue::Null, JsValue::Object))
 }
 
-/// `transaction.objectStoreNames` (§4.10).  Sorted `Array<string>` (no
-/// `DOMStringList` in this VM).  A versionchange transaction spans every
-/// store, so it lists the database's stores; a normal transaction lists its
-/// scope.
+/// `transaction.objectStoreNames` (§4.10).  A versionchange transaction spans
+/// every store, so it lists the database's stores; a normal transaction lists
+/// its scope.
 pub(crate) fn native_txn_get_object_store_names(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -503,22 +503,17 @@ pub(crate) fn native_txn_get_object_store_names(
     let id = require_txn_this(ctx, this, "objectStoreNames")?;
     let (db_name, scope, mode) = {
         let Some(s) = ctx.vm.idb_transaction_states.get(&id) else {
-            return Ok(JsValue::Object(ctx.vm.create_array_object(Vec::new())));
+            return Ok(value::sorted_name_list(ctx.vm, Vec::new()));
         };
         (s.db_name.clone(), s.scope.clone(), s.mode)
     };
-    let mut names = if mode == elidex_indexeddb::IdbTransactionMode::VersionChange {
+    let names = if mode == elidex_indexeddb::IdbTransactionMode::VersionChange {
         let backend = ctx.vm.require_idb_backend()?;
         backend.list_store_names(&db_name).unwrap_or_default()
     } else {
         scope
     };
-    names.sort();
-    let elems: Vec<JsValue> = names
-        .iter()
-        .map(|n| JsValue::String(ctx.vm.strings.intern(n)))
-        .collect();
-    Ok(JsValue::Object(ctx.vm.create_array_object(elems)))
+    Ok(value::sorted_name_list(ctx.vm, names))
 }
 
 /// `transaction.abort()` (§4.10).

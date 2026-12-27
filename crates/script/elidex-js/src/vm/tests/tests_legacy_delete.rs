@@ -115,6 +115,14 @@ fn indexed_list_transfer_items() {
 }
 
 #[test]
+fn indexed_list_strings() {
+    check_indexed_list(
+        "var item='a', list, open=indexedDB.open('list');
+                        open.onupgradeneeded=()=>{open.result.createObjectStore(item);list=open.result.objectStoreNames}",
+    );
+}
+
+#[test]
 fn indexed_list_empty_refuses_prevent_extensions() {
     with_page(|vm| {
         for expr in [
