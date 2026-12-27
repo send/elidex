@@ -56,3 +56,38 @@ fn grid_integers_clamp_at_computation() {
         }
     }
 }
+
+#[test]
+fn grid_line_trailing_span_keeps_the_inner_group_together() {
+    for registry in [None, Some(default_css_property_registry())] {
+        let parse = |value: &str| {
+            parse_declaration_block_with_registry(&format!("grid-row-start:{value}"), registry)
+        };
+        for (value, canonical) in [
+            ("2 span", "span 2"),
+            ("header span", "span 1 header"),
+            ("header 2 SpAn", "span 2 header"),
+            ("16777217 header span", "span 16777217 header"),
+        ] {
+            let decls = parse(value);
+            assert_eq!(decls.len(), 1, "{value}");
+            assert_eq!(decls[0].value.to_css_string(), canonical);
+        }
+        for value in [
+            "2 span header",
+            "header span 2",
+            "-1 span",
+            "header -2 span",
+            "0 span",
+            "span 2 span",
+            "span",
+        ] {
+            assert!(parse(value).is_empty(), "{value}");
+        }
+        let row =
+            parse_declaration_block_with_registry("grid-row: header 2 span / 3 span", registry);
+        assert_eq!(row.len(), 2);
+        assert_eq!(row[0].value.to_css_string(), "span 2 header");
+        assert_eq!(row[1].value.to_css_string(), "span 3");
+    }
+}

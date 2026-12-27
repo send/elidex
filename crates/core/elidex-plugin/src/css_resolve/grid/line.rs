@@ -17,10 +17,10 @@ pub fn parse_grid_line_value(input: &mut Parser<'_, '_>) -> Result<CssValue, ()>
     if input.try_parse(|p| p.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    let span = input.try_parse(|p| p.expect_ident_matching("span")).is_ok();
+    let leading_span = input.try_parse(|p| p.expect_ident_matching("span")).is_ok();
     let integer = |p: &mut Parser<'_, '_>| {
         let n = p.expect_integer().map_err(|_| ())?;
-        if n == 0 || (span && n < 0) {
+        if n == 0 {
             return Err(());
         }
         Ok(n)
@@ -30,8 +30,12 @@ pub fn parse_grid_line_value(input: &mut Parser<'_, '_>) -> Result<CssValue, ()>
     let count = first
         .or_else(|| input.try_parse(integer).ok())
         .map(CssValue::Integer);
-    if span {
-        if count.is_none() && ident.is_none() {
+    // CSS Grid 2 §8.3 and CSS Values 4 §2.2: span can precede or follow
+    // the entire integer/name group, never split it.
+    if leading_span || input.try_parse(|p| p.expect_ident_matching("span")).is_ok() {
+        if (count.is_none() && ident.is_none())
+            || matches!(count,Some(CssValue::Integer(n)) if n < 0)
+        {
             return Err(());
         }
         let mut items = vec![
