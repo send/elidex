@@ -125,7 +125,8 @@ pub(crate) fn build_url_with_handle(
     // Standalone mode is still a real browser window: persist `localStorage` to
     // the default on-disk profile (origin-scoped) rather than the per-VM in-memory
     // fallback (F14 / §4.3.3).
-    let web_storage = Arc::new(elidex_storage_core::WebStorageManager::with_default_profile());
+    let storage = crate::app::default_origin_storage();
+    let web_storage = Arc::clone(storage.web_storage());
     let pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
         network_handle,

@@ -10,13 +10,12 @@
 //! - [`REGISTER_ACK_TIMEOUT`] — 500 ms upper bound on the
 //!   `RegisterRenderer` ack wait.  See the doc comment for the
 //!   trade-off rationale.
-//! - [`register_with_ack`] uses the default ceiling. Subscribers can
-//!   shorten it through the same [`register_with_timeout`] handshake.
+//! - [`register_with_timeout`] lets subscribers shorten that ceiling.
 
 use super::RegistrationError;
 use std::time::Duration;
 
-use super::{requests::RequestSender, NetworkFamily, NetworkProcessControl, NetworkToRenderer};
+use super::{requests::RequestSender, FamilyId, NetworkProcessControl, NetworkToRenderer};
 
 /// Slot #10.6c: upper bound a renderer-creation call waits for
 /// the broker's `RegisterRenderer` ack.
@@ -56,7 +55,7 @@ pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Slot #10.6c: send `RegisterRenderer { client_id, family,
 /// response_tx, ack_tx }` on `control_tx` and block on the ack receiver up
-/// to [`REGISTER_ACK_TIMEOUT`].  Returns `None` when the caller
+/// to [`REGISTER_ACK_TIMEOUT`].  Returns an error when the caller
 /// should construct a **pre-unregistered** [`super::handle::NetworkHandle`]
 /// (the ack was lost — broker is hung or already gone — or the
 /// broker refused it because `family` has ended),
@@ -75,29 +74,11 @@ pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 /// correctness here (the broker has already inserted into
 /// `clients` by the time it sends the ack — buffering one element
 /// for the broker to release the channel immediately is fine).
-pub(super) fn register_with_ack(
-    control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
-    client_id: u64,
-    family: NetworkFamily,
-    response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
-    caller_label: &'static str,
-) -> Option<RequestSender> {
-    register_with_timeout(
-        control_tx,
-        client_id,
-        family,
-        response_tx,
-        caller_label,
-        REGISTER_ACK_TIMEOUT,
-    )
-    .ok()
-}
-
-/// Shared registration and FIFO withdrawal for late acknowledgements.
 pub(super) fn register_with_timeout(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
-    family: NetworkFamily,
+    family: FamilyId,
+    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
     caller_label: &'static str,
     timeout: Duration,
@@ -108,6 +89,7 @@ pub(super) fn register_with_timeout(
         .send(NetworkProcessControl::RegisterRenderer {
             client_id,
             family,
+            ended,
             response_tx,
             ack_tx,
         })
@@ -160,7 +142,7 @@ pub(super) fn register_with_timeout(
             // fine, the broker exit drops `control_rx`
             // unconditionally so any orphan would have been
             // dropped too.
-            let _ = control_tx.send(NetworkProcessControl::UnregisterRenderer { client_id });
+            super::issuer::unregister(control_tx, client_id);
             Err(RegistrationError::Timeout)
         }
         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
@@ -185,7 +167,7 @@ pub(super) fn register_with_timeout(
 
 #[cfg(test)]
 mod tests {
-    //! Slot #10.6c unit tests for [`register_with_ack`].  The
+    //! Slot #10.6c unit tests for [`register_with_timeout`].  The
     //! integration coverage in `broker/tests/lifecycle.rs`
     //! exercises the live-broker happy path and the broker-
     //! exited disconnect path, but the **timeout** branch is
@@ -200,7 +182,7 @@ mod tests {
     use super::*;
 
     /// Slot #10.6c (Copilot R1 F1) regression: when the ack
-    /// times out, `register_with_ack` must NOT leave the
+    /// times out, `register_with_timeout` must NOT leave the
     /// `Register` message orphaned in `control_tx` — a stalled-
     /// but-alive broker that resumes draining later would
     /// process the Register, insert into `clients`, and never
@@ -221,7 +203,8 @@ mod tests {
         let sender = register_with_timeout(
             &control_tx,
             999,
-            NetworkFamily(999),
+            FamilyId(999),
+            std::sync::Arc::default(),
             response_tx,
             "test",
             Duration::from_millis(20),
@@ -260,13 +243,13 @@ mod tests {
         // No further messages.
         assert!(
             control_rx.try_recv().is_err(),
-            "extra control messages emitted by register_with_ack timeout branch — \
+            "extra control messages emitted by register_with_timeout timeout branch — \
              only Register + UnregisterRenderer are expected"
         );
     }
 
     /// Slot #10.6c regression: if `control_tx` is already
-    /// disconnected (broker has exited), `register_with_ack`
+    /// disconnected (broker has exited), `register_with_timeout`
     /// must take the SendError fast-fail branch and return
     /// `no sender` synchronously — no waiting on
     /// the ack channel at all.  Disconnect-after-Send is
@@ -281,7 +264,8 @@ mod tests {
         let sender = register_with_timeout(
             &control_tx,
             42,
-            NetworkFamily(42),
+            FamilyId(42),
+            std::sync::Arc::default(),
             response_tx,
             "test",
             // The timeout would only fire if we got past the
@@ -294,7 +278,7 @@ mod tests {
         assert!(
             elapsed < Duration::from_millis(100),
             "fast-fail branch took {elapsed:?}; expected sub-100 ms — \
-             register_with_ack waited on ack despite the dead control_tx"
+             register_with_timeout waited on ack despite the dead control_tx"
         );
     }
 
@@ -320,7 +304,8 @@ mod tests {
         let sender = register_with_timeout(
             &control_tx,
             7,
-            NetworkFamily(7),
+            FamilyId(7),
+            std::sync::Arc::default(),
             response_tx,
             "test",
             Duration::from_secs(2),
@@ -377,7 +362,8 @@ mod tests {
             let sender = register_with_timeout(
                 &control_tx_for_helper,
                 123,
-                NetworkFamily(123),
+                FamilyId(123),
+                std::sync::Arc::default(),
                 response_tx,
                 "test",
                 // Generous timeout: the disconnect should fire well

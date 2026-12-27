@@ -86,3 +86,43 @@ fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
         .unregistered
         .load(Ordering::Acquire));
 }
+
+#[test]
+fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
+    let process = spawn_network_process(test_client());
+    let first = process.create_renderer_handle();
+    let family = first.family();
+    let second = first.create_sibling_handle();
+    drop(first);
+    let (frame, _broker) = second
+        .create_frame_network(|| Ok(spawn_network_process(test_client())))
+        .unwrap()
+        .unwrap();
+    let (url, connections) = unanswered();
+    let answered = fetch(frame, &url);
+    let _held = connections.recv_timeout(LIMIT).unwrap();
+    process.end_family(family);
+    let (frame, response) = answered.recv_timeout(LIMIT).unwrap();
+    assert!(response.is_err());
+    assert!(matches!(
+        frame.subscribe_fetches(LIMIT),
+        Err(RegistrationError::Disconnected)
+    ));
+    assert!(frame
+        .create_frame_network(|| panic!("late spawn"))
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn retirement_during_spawn_discards_the_whole_broker() {
+    let process = spawn_network_process(test_client());
+    let root = process.create_renderer_handle();
+    let frame = root
+        .create_frame_network(|| {
+            process.end_family(root.family());
+            Ok(spawn_network_process(test_client()))
+        })
+        .unwrap();
+    assert!(frame.is_none());
+}

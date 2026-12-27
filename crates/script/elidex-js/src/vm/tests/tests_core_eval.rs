@@ -161,9 +161,12 @@ fn eval_get_global_reference_error() {
 
 #[test]
 fn eval_set_global_strict_mode_reference_error() {
-    // §8.1.1.2.5: assigning to an undeclared binding throws ReferenceError.
+    // The script has the directive, so assigning to an unresolvable reference
+    // throws a ReferenceError (ECMA-262 §6.2.5.6 PutValue step 2.a).
     assert_eq!(
-        eval_string("var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; } r;"),
+        eval_string(
+            "'use strict'; var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; } r;"
+        ),
         "Assignment to undeclared variable 'undeclared'",
     );
 }
@@ -171,7 +174,7 @@ fn eval_set_global_strict_mode_reference_error() {
 /// What `source` throws, as "name: message".
 fn thrown(source: &str) -> String {
     eval_string(&format!(
-        "var r = 'nothing'; try {{ {source} }} catch (e) {{ r = e.name + ': ' + e.message; }} r;"
+        "'use strict'; var r = 'nothing'; try {{ {source} }} catch (e) {{ r = e.name + ': ' + e.message; }} r;"
     ))
 }
 

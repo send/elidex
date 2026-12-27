@@ -8,6 +8,8 @@ pub mod compiled;
 pub(crate) mod control;
 pub mod disasm;
 pub mod opcode;
+#[cfg(test)]
+mod opcode_numbers;
 pub mod source_map;
 
 pub use compiled::{CompiledFunction, CompiledScript, Constant, ExceptionHandler, UpvalueDesc};

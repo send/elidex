@@ -312,42 +312,7 @@ fn resolve_text_decoration_line(
         // Non-inherited: keep default (none). Don't inherit from parent.
         return;
     };
-    style.text_decoration_line = match &value {
-        CssValue::Keyword(k) => keyword_to_decoration_line(k),
-        CssValue::List(items) => {
-            let mut result = TextDecorationLine::default();
-            for item in items {
-                if let CssValue::Keyword(k) = item {
-                    match k.as_str() {
-                        "underline" => result.underline = true,
-                        "overline" => result.overline = true,
-                        "line-through" => result.line_through = true,
-                        _ => {}
-                    }
-                }
-            }
-            result
-        }
-        _ => TextDecorationLine::default(),
-    };
-}
-
-fn keyword_to_decoration_line(k: &str) -> TextDecorationLine {
-    match k {
-        "underline" => TextDecorationLine {
-            underline: true,
-            ..TextDecorationLine::default()
-        },
-        "overline" => TextDecorationLine {
-            overline: true,
-            ..TextDecorationLine::default()
-        },
-        "line-through" => TextDecorationLine {
-            line_through: true,
-            ..TextDecorationLine::default()
-        },
-        _ => TextDecorationLine::default(),
-    }
+    style.text_decoration_line = TextDecorationLine::from_css_value(&value);
 }
 
 fn resolve_text_decoration_style(

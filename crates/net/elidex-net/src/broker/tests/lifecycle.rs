@@ -114,7 +114,7 @@ fn create_sibling_handle_synchronously_registers_cid() {
 /// clone, and poll-spin on the same clone until a probe send
 /// fails — the failure proves the broker thread has exited
 /// and `control_rx` has been dropped.  Then call
-/// `np.create_renderer_handle()`: the `register_with_ack`
+/// `np.create_renderer_handle()`: the `register_with_timeout`
 /// helper observes the dead control channel on its first
 /// `send`, takes the fast-fail branch, and returns
 /// `pre_unregistered=true`.  The deterministic gate
@@ -158,7 +158,7 @@ fn create_renderer_handle_post_shutdown_returns_pre_unregistered() {
     }
 
     // Broker is gone.  `np`'s `control_tx` clone is now
-    // disconnected, so `register_with_ack` takes the
+    // disconnected, so `register_with_timeout` takes the
     // SendError fast-fail path and returns
     // `pre_unregistered=true`.  The wall-clock ceiling has
     // to thread the needle (Copilot R7 → R8): tight enough

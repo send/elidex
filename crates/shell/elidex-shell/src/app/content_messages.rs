@@ -151,10 +151,9 @@ impl App {
                                 &page_url,
                                 update_via_cache,
                                 |validated_scope| {
-                                    let storage = self.origin_storage.as_ref()?;
                                     let key =
                                         elidex_storage_core::OriginKey::from_url(validated_scope)?;
-                                    storage.cache_connection(&key).ok()
+                                    self.origin_storage.cache_connection(&key).ok()
                                 },
                                 || np.create_renderer_handle(),
                                 &tab.channel,
@@ -354,7 +353,7 @@ impl App {
                 let nh = np.create_renderer_handle();
                 let family = nh.family();
                 let jar = Arc::clone(np.cookie_jar());
-                let web_storage = Arc::clone(&self.web_storage);
+                let web_storage = Arc::clone(self.origin_storage.web_storage());
                 // Mint via the disjoint `wake_proxy` field (an associated fn, not
                 // `&self`) so it coexists with the active `&mut mgr` borrow.
                 let wake = Self::wake_or_noop(self.wake_proxy.as_ref());

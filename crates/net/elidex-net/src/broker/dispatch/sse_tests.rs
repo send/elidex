@@ -32,7 +32,8 @@ async fn run(
     state.clients.insert(
         1,
         Client {
-            family: NetworkFamily(1),
+            family: FamilyId(1),
+            ended: Arc::default(),
             response_tx: tx,
         },
     );
