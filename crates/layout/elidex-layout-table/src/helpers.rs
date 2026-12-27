@@ -9,7 +9,7 @@ use elidex_layout_block::{
     FormattingDispatch, ItemContext, LayoutEnv, LayoutInput, PercentageBasis, UsedAssignment,
 };
 use elidex_plugin::{
-    BorderCollapse, ComputedStyle, CssSize, Display, EdgeSizes, LayoutBox, Point, Rect,
+    BorderCollapse, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect,
     TableLayout, WritingModeContext,
 };
 
@@ -187,18 +187,19 @@ pub(crate) fn collect_col_info(
     (widths, styles, col_groups)
 }
 
-/// The width of a column, column group or cell, a percentage resolved against `available`.
+/// The width of a column or column group, or of a cell in a fixed table.
 fn resolve_col_width(style: &ComputedStyle, available: Option<f32>) -> ColumnWidth {
+    resolve_width(&style.width, available)
+}
+
+/// `width` of a column, column group or cell, a percentage resolved against `available`.
+fn resolve_width(width: &Dimension, available: Option<f32>) -> ColumnWidth {
     // CSS Values 4 §10.11 applies to columns, column groups and cells.
-    if style.width.is_mixed() {
+    if width.is_mixed() {
         return ColumnWidth::Auto;
     }
-    match style
-        .width
-        .used_value(available)
-        .filter(|px| px.is_finite())
-    {
-        Some(px) if !style.width.depends_on_percentage() => ColumnWidth::Length(px.max(0.0)),
+    match width.used_value(available).filter(|px| px.is_finite()) {
+        Some(px) if !width.depends_on_percentage() => ColumnWidth::Length(px.max(0.0)),
         Some(px) if px > 0.0 => ColumnWidth::Percentage(px),
         _ => ColumnWidth::Auto,
     }
@@ -215,11 +216,13 @@ pub(crate) fn column_spacing(style: &ComputedStyle) -> f32 {
 }
 
 /// The content sizes of each cell on the inline axis of the table, whose flow is `flow`, as
-/// the columns read them (CSS Tables 3 §3.8.2). `env` is that of the table.
+/// the columns read them (CSS Tables 3 §3.8.2). `available` is as in [`collect_col_info`], and
+/// `env` that of the table.
 pub(crate) fn cell_sizes(
     dom: &mut EcsDom,
     cells: &[CellInfo],
     flow: WritingModeContext,
+    available: Option<f32>,
     env: &LayoutEnv<'_>,
 ) -> Vec<CellSizes> {
     let env = env.deeper_for_cells();
@@ -235,7 +238,7 @@ pub(crate) fn cell_sizes(
         sizes.push(CellSizes {
             min: pair.min_content,
             max: pair.max_content,
-            has_length: !width.is_auto() && !width.depends_on_percentage(),
+            width: resolve_width(width, available),
         });
     }
     sizes
@@ -338,7 +341,7 @@ pub(crate) fn compute_column_widths(
         }
         widths
     } else {
-        let mut sizes = cell_sizes(dom, cells, params.cell_flow, env);
+        let mut sizes = cell_sizes(dom, cells, params.cell_flow, Some(available_for_cols), env);
         // In the collapsing border model, subtract collapsed border half-widths
         // from intrinsic sizes (CSS 2.1 §17.6.2).
         if is_collapse {

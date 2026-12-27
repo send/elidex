@@ -645,7 +645,7 @@ fn auto_cell(min: f32, max: f32) -> algo::CellSizes {
     algo::CellSizes {
         min,
         max,
-        has_length: false,
+        width: algo::ColumnWidth::Auto,
     }
 }
 

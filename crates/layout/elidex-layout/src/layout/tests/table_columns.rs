@@ -158,15 +158,77 @@ fn a_cell_with_a_width_does_not_shrink() {
     check_columns(&[("width:120px", &[Row(&[wide, cell(40)])], &[100., 40.])]);
 }
 
+/// §3.8.3: the intrinsic percentage width of a column is "the largest of the percentage
+/// contributions of each cell that spans the column whose colSpan is 1" and of its columns.
 #[test]
 fn a_cell_with_a_percentage_width() {
     let half = |width| -> Cell { (Block(width, 10), 1, 1, "width:50%") };
     let quarter: Cell = (Block(40, 10), 1, 1, "width:25%");
+    let tenth = Col("width:10%", 1);
+    let long: Cell = (Block(40, 10), 1, 1, "width:200px");
+    let over_both: Cell = (Block(40, 10), 2, 1, "width:50%");
     check_columns(&[
         ("width:300px", &[Row(&[half(40), half(40)])], &[150., 150.]),
         ("width:300px", &[Row(&[half(10), half(30)])], &[150., 150.]),
         ("width:300px", &[Row(&[half(10), cell(30)])], &[150., 150.]),
-        ("width:300px", &[Row(&[quarter, cell(40)])], &[150., 150.]),
+        ("width:300px", &[Row(&[quarter, cell(40)])], &[75., 225.]),
+        // The larger percentage, of two cells and of a column and a cell.
+        (
+            "width:300px",
+            &[Row(&[quarter, cell(40)]), Row(&[half(40), cell(40)])],
+            &[150., 150.],
+        ),
+        (
+            "width:300px",
+            &[Row(&[half(40), cell(40)]), Row(&[quarter, cell(40)])],
+            &[150., 150.],
+        ),
+        (
+            "width:300px",
+            &[tenth, Row(&[quarter, cell(40)])],
+            &[75., 225.],
+        ),
+        // The length of a column or cell stays a minimum.
+        (
+            "width:300px",
+            &[C100, Row(&[quarter, cell(40)])],
+            &[100., 200.],
+        ),
+        (
+            "width:400px",
+            &[Row(&[quarter, cell(40)]), Row(&[long, cell(40)])],
+            &[200., 200.],
+        ),
+        // The percentage of a spanning cell is not read.
+        (
+            "width:300px",
+            &[
+                Row(&[over_both, cell(40)]),
+                Row(&[cell(40), cell(40), cell(40)]),
+            ],
+            &[100., 100., 100.],
+        ),
+    ]);
+}
+
+/// §3.8.3: a percentage is at most "100% minus the sum of the intrinsic percentage width of all
+/// prior columns".
+#[test]
+fn percentages_are_at_most_the_whole_table() {
+    let part = |css| -> Cell { (Block(10, 10), 1, 1, css) };
+    let sixty = part("width:60%");
+    check_columns(&[
+        ("width:300px", &[Row(&[sixty, sixty])], &[180., 120.]),
+        (
+            "width:300px",
+            &[Col("width:60%", 2), Row(&[cell(10), cell(10)])],
+            &[180., 120.],
+        ),
+        (
+            "width:300px",
+            &[Row(&[part("width:20%"), sixty, sixty])],
+            &[60., 180., 60.],
+        ),
     ]);
 }
 
@@ -177,6 +239,7 @@ fn percentages_fixed_layout_and_colspan() {
     let span: Cell = (Block(100, 10), 2, 1, "");
     let wide: Cell = (Block(40, 10), 1, 1, "width:100px");
     let half: Cell = (Block(40, 10), 1, 1, "width:50%");
+    let quarter: Cell = (Block(40, 10), 1, 1, "width:25%");
     check_columns(&[
         ("width:400px", &[Col("width:50%", 1), TWO], &[200., 200.]),
         ("width:400px", &[Group("width:25%", 1), TWO], &[100., 300.]),
@@ -186,6 +249,14 @@ fn percentages_fixed_layout_and_colspan() {
         (fixed, &[Row(&[wide, cell(40)])], &[100., 200.]),
         (fixed, &[Row(&[half, half])], &[150., 150.]),
         (fixed, &[Row(&[span]), UNEQUAL], &[150., 150.]),
+        // Only the first row counts, and its percentages.
+        (fixed, &[Row(&[quarter, cell(40)])], &[75., 225.]),
+        (
+            fixed,
+            &[Row(&[quarter, cell(40)]), Row(&[half, cell(40)])],
+            &[75., 225.],
+        ),
+        (fixed, &[UNEQUAL, Row(&[quarter, cell(40)])], &[150., 150.]),
         (
             "width:300px",
             &[Row(&[span, cell(40)])],

@@ -25,10 +25,10 @@ pub fn compute_table_intrinsic(
     let structure = table_structure(dom, table);
     let (cells, num_cols) = (&structure.cells, structure.num_cols);
 
-    let sizes = cell_sizes(dom, cells, flow, env);
+    let sizes = cell_sizes(dom, cells, flow, None, env);
     // A percentage of the size that is asked is cyclic (CSS Sizing 3 §5.2.1): no width.
     let (col_widths, _, _) = collect_col_info(dom, &structure.children, num_cols, None);
-    let columns = column_measures(num_cols, cells, &sizes, &col_widths);
+    let columns = column_measures(num_cols, cells, &sizes, &col_widths, f32::INFINITY);
 
     // §3.8.2: "For tables laid out in separated-borders mode containing at least one column, the
     // horizontal component of the computed value of the border-spacing property times one plus

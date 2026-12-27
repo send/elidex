@@ -25,7 +25,7 @@ fn sanitize_f32(v: f32) -> f32 {
 // table-layout: auto (CSS 2.1 §17.5.2.2)
 // ---------------------------------------------------------------------------
 
-/// The width that a `<col>` or `<colgroup>` specifies for a column.
+/// The width that a `<col>`, a `<colgroup>` or a cell specifies for a column.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ColumnWidth {
     #[default]
@@ -63,50 +63,75 @@ impl ColumnWidth {
 pub struct CellSizes {
     pub min: f32,
     pub max: f32,
-    /// Whether its `width` is a length.
-    pub has_length: bool,
+    pub width: ColumnWidth,
 }
 
-/// The measures of a column (CSS Tables 3 §3.8.3) and its sizing type (§3.9.3): auto,
-/// constrained (`Length`), or percent.
+/// The measures of a column (CSS Tables 3 §3.8.3), from which it has its sizing type (§3.9.3).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Column {
     pub min: f32,
     pub max: f32,
-    width: ColumnWidth,
+    /// The intrinsic percentage width, resolved.
+    percentage: f32,
+    /// The width that its `<col>` or `<colgroup>` gives it as a length, or zero.
+    length: f32,
+    /// §3.8.3: it "has a computed width that is not "auto", and is not a percentage".
+    constrained: bool,
     /// Whether a cell starts in it.
     originates: bool,
 }
 
 impl Column {
-    fn is_constrained(&self) -> bool {
-        matches!(self.width, ColumnWidth::Length(_))
+    fn is_auto(&self) -> bool {
+        self.percentage == 0.0 && !self.constrained
+    }
+
+    /// Whether it is a "pixel-column" (§3.9.3).
+    fn is_pixel(&self) -> bool {
+        self.percentage == 0.0 && self.constrained
     }
 }
 
 /// The measures of each column: the largest of its cells, whose sizes are `sizes`, and of the
-/// width in `col_widths` (CSS Tables 3 §3.8.3).
+/// width in `col_widths` (CSS Tables 3 §3.8.3). `available` is 100% of the percentages.
 ///
 /// A spanning cell is shared in proportion to the columns as they stand when it comes, not by
-/// the steps of §3.8.3 for "cells of span up to N".
+/// the steps of §3.8.3 for "cells of span up to N", and its percentage is not read.
 #[must_use]
 pub fn column_measures(
     num_cols: usize,
     cells: &[CellInfo],
     sizes: &[CellSizes],
     col_widths: &[ColumnWidth],
+    available: f32,
 ) -> Vec<Column> {
     let mut columns = vec![Column::default(); num_cols];
     for (column, &width) in columns.iter_mut().zip(col_widths) {
-        column.width = width;
+        match width {
+            ColumnWidth::Auto => {}
+            ColumnWidth::Length(px) => (column.length, column.constrained) = (px, true),
+            ColumnWidth::Percentage(px) => column.percentage = px,
+        }
     }
     for (cell, sizes) in cells.iter().zip(sizes) {
         let column = &mut columns[cell.col];
         column.originates = true;
-        // §3.8.3: constrained by "any of the cells spanning only that column".
-        if cell.colspan == 1 && sizes.has_length && column.width == ColumnWidth::Auto {
-            column.width = ColumnWidth::Length(0.0);
+        // §3.8.3: constrained by "any of the cells spanning only that column"; the percentage is
+        // "the largest of the percentage contributions of each cell that spans the column whose
+        // colSpan is 1, of its corresponding table-column" and column group.
+        if cell.colspan == 1 {
+            match sizes.width {
+                ColumnWidth::Auto => {}
+                ColumnWidth::Length(_) => column.constrained = true,
+                ColumnWidth::Percentage(px) => column.percentage = column.percentage.max(px),
+            }
         }
+    }
+    // §3.8.3: at most "100% minus the sum of the intrinsic percentage width of all prior columns".
+    let mut left = available;
+    for column in &mut columns {
+        column.percentage = column.percentage.min(left);
+        left -= column.percentage;
     }
 
     for (cell, sizes) in cells.iter().zip(sizes) {
@@ -117,7 +142,8 @@ pub fn column_measures(
             column.min = column.min.max(min);
             // §3.8.2: in a constrained column the outer max-content width is
             // "max(min-width, width, min-content width, min(max-width, width))".
-            let from_width = column.is_constrained() && !sizes.has_length;
+            let has_length = matches!(sizes.width, ColumnWidth::Length(_));
+            let from_width = column.constrained && !has_length;
             column.max = column.max.max(if from_width { min } else { max });
         } else {
             let spanned = &mut columns[cell.col..span_end_col(cell, num_cols)];
@@ -132,12 +158,13 @@ pub fn column_measures(
     }
 
     for column in &mut columns {
-        column.min = column.min.max(column.width.px());
+        column.min = column.min.max(column.length).max(column.percentage);
         // §3.9.3: every sizing-guess above the first gives a percent-column the larger of its
         // percentage and its min-content width.
-        column.max = match column.width {
-            ColumnWidth::Percentage(_) => column.min,
-            _ => column.max.max(column.min),
+        column.max = if column.percentage > 0.0 {
+            column.min
+        } else {
+            column.max.max(column.min)
         };
     }
     columns
@@ -159,10 +186,10 @@ pub fn auto_column_widths(
     available: f32,
 ) -> Vec<f32> {
     let available = sanitize_f32(available);
-    let columns = column_measures(num_cols, cells, sizes, col_widths);
+    let columns = column_measures(num_cols, cells, sizes, col_widths, available);
     let min_content = |column: &Column| column.min;
     let min_content_specified = |column: &Column| {
-        if column.is_constrained() {
+        if column.is_pixel() {
             column.max
         } else {
             column.min
@@ -203,21 +230,15 @@ fn distribute_excess(columns: &[Column], available: f32) -> Vec<f32> {
     let rules: [Rule; 6] = [
         // 1. "non-constrained columns that have originating cells with intrinsic percentage
         // width of 0% and with nonzero max-content width", "in proportion to max-content width"
-        (
-            |c| c.width == ColumnWidth::Auto && c.originates && c.max > 0.0,
-            |c| c.max,
-        ),
+        (|c| c.is_auto() && c.originates && c.max > 0.0, |c| c.max),
         // 2. those without the last condition, "by equal amounts"
-        (|c| c.width == ColumnWidth::Auto && c.originates, |_| 1.0),
+        (|c| c.is_auto() && c.originates, |_| 1.0),
         // 3. "constrained columns with intrinsic percentage width of 0% and with nonzero
         // max-content width", "in proportion to max-content width"
-        (|c| c.is_constrained() && c.max > 0.0, |c| c.max),
+        (|c| c.is_pixel() && c.max > 0.0, |c| c.max),
         // 4. "columns with intrinsic percentage width greater than 0%", "in proportion to
         // intrinsic percentage width"
-        (
-            |c| matches!(c.width, ColumnWidth::Percentage(_)),
-            |c| c.width.px(),
-        ),
+        (|c| c.percentage > 0.0, |c| c.percentage),
         // 5. "all columns that have originating cells", "by equal amounts"
         (|c| c.originates, |_| 1.0),
         // 6. "all columns", "by equal amounts"
