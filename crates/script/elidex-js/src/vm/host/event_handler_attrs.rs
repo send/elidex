@@ -819,7 +819,7 @@ fn handler_script_keeps_the_body_on_its_lines() {
 fn a_handler_is_strict_by_the_directive_of_its_body() {
     // The wrapper script, then the handler.
     let strictness = |body: &str| -> Vec<bool> {
-        let out = crate::parse_script(&handler_script("onclick", body));
+        let out = crate::parse_script(&handler_script("onclick", body, HandlerParameters::Event));
         assert!(out.errors.is_empty(), "{body:?}: {:?}", out.errors);
         let analysis = crate::analyze_scopes(&out.program);
         analysis
