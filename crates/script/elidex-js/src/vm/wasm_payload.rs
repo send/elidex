@@ -95,9 +95,15 @@ pub(crate) struct WasmMemoryPayload {
 /// at ctor / exports-wrap time (IMMUTABLE post-build: wasm validation
 /// fixes the table element type) and cached for JS-side `.set(idx,
 /// value)` coerce per declared kind.
+///
+/// `instance_id` is the `WasmInstance` that exports the table, `None` for one
+/// made by the constructor.  GC trace marks it: a function read from the table
+/// is given the wrapper it already has (WASM JS API §4.2), which the exports of
+/// the instance keep.
 pub(crate) struct WasmTablePayload {
     pub table: WasmTable,
     pub element_kind: WasmValueType,
+    pub instance_id: Option<ObjectId>,
 }
 
 /// `WebAssembly.Global` side-store payload (WASM JS API §5.5).
@@ -105,8 +111,11 @@ pub(crate) struct WasmTablePayload {
 /// `value_type` / `mutable` are read on demand via
 /// `WasmGlobal::value_type()` / `mutable()` (sentinel discipline per
 /// plan-memo §2.2 — no duplicate metadata fields).
+///
+/// `instance_id` as in [`WasmTablePayload`], for a global that holds a function.
 pub(crate) struct WasmGlobalPayload {
     pub global: WasmGlobal,
+    pub instance_id: Option<ObjectId>,
 }
 
 /// Exported function side-store payload (WASM JS API §5.6).

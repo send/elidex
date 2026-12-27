@@ -297,6 +297,7 @@ impl VmInner {
         self.idb_request_states.retain(|id, _| bit_get(marks, id.0));
         self.idb_transaction_states
             .retain(|id, _| bit_get(marks, id.0));
+        self.idb_unfinished.retain_live(|id| bit_get(marks, id.0));
         self.idb_database_states
             .retain(|id, _| bit_get(marks, id.0));
         self.idb_object_store_states

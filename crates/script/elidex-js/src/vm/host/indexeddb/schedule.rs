@@ -2,9 +2,9 @@
 //!
 //! The waiting is state of the entries themselves (`IdbTransactionState::seq`
 //! and `start`, `IdbRequestState::conn_queue`), and the decisions are the pure
-//! functions of [`elidex_indexeddb::scheduling`] over it: nothing here keeps a
-//! queue, so nothing has to tell it that a transaction has finished or that a
-//! connection has closed.
+//! functions of [`elidex_indexeddb::scheduling`] over it.  [`IdbUnfinished`] only
+//! says which entries to look at: a walk drops those that are through, so nothing
+//! has to tell it that a transaction has finished or that a connection has closed.
 //!
 //! `#11-idb-writers-wait-across-databases`
 //! VM defect: a deletion waits for every transaction that was created before it
@@ -12,8 +12,6 @@
 //! requests and connections of its own database.
 
 #![cfg(feature = "engine")]
-
-use std::collections::HashSet;
 
 use elidex_indexeddb::scheduling::{
     next_occupant, request_order, ConnQueueDesc, OccupantDesc, OccupantKind, StartStage,
@@ -24,9 +22,47 @@ use super::super::super::value::ObjectId;
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::conn_queue::{IdbConnQueueEntry, OpenRequestKind};
-use super::{factory, IdbTxnState};
+use super::{factory, IdbTransactionState, IdbTxnState};
+
+/// The transactions and open requests that every checkpoint looks at.  Their
+/// tables also hold the finished ones, for as long as script has the wrapper.
+///
+/// An id enters with its row or its `conn_queue`, and leaves in the walk that
+/// finds it through; so either list can name some that are through already, and
+/// who reads it still asks the row.
+///
+/// GC contract: the ids that are not through are roots (`gc/roots.rs`); the prune
+/// drops the ids of collected objects, which can be given out again.
+#[derive(Debug, Default)]
+pub(crate) struct IdbUnfinished {
+    /// The transactions that are not settled
+    /// ([`IdbTransactionState::is_settled`]).
+    pub(crate) transactions: Vec<ObjectId>,
+    /// The requests with an `IdbRequestState::conn_queue`.
+    pub(crate) open_requests: Vec<ObjectId>,
+}
+
+impl IdbUnfinished {
+    /// Forget all, together with the rows.
+    pub(crate) fn clear(&mut self) {
+        self.transactions.clear();
+        self.open_requests.clear();
+    }
+
+    /// Keep the ids for which `live` holds.
+    pub(crate) fn retain_live(&mut self, live: impl Fn(ObjectId) -> bool) {
+        self.transactions.retain(|id| live(*id));
+        self.open_requests.retain(|id| live(*id));
+    }
+}
 
 impl VmInner {
+    /// Add the state of the new transaction `id`.
+    pub(crate) fn insert_idb_transaction(&mut self, id: ObjectId, state: IdbTransactionState) {
+        self.idb_transaction_states.insert(id, state);
+        self.idb_unfinished.transactions.push(id);
+    }
+
     /// Take the first request of each connection queue as far as it can go,
     /// then let the next transaction or deletion reserve the backend and queue
     /// its task.
@@ -44,40 +80,19 @@ impl VmInner {
     }
 
     /// The requests that have a `conn_queue`, in no order.
-    ///
-    /// One whose upgrade is running is found through its transaction.  Only if
-    /// there are others does this look through all requests: every checkpoint
-    /// calls it, and an upgrade often makes a great many requests.  So while a
-    /// request is blocked, every checkpoint looks through all requests.
     pub(crate) fn conn_queue_requests(&mut self) -> Vec<ObjectId> {
-        if self.idb_conn_queue_bound == 0 {
-            return Vec::new();
-        }
-        // A set: the id of a request that is gone, which a finished transaction
-        // can still name, may have been given to a new one.
-        let upgrading: HashSet<ObjectId> = self
-            .idb_transaction_states
-            .values()
-            .filter_map(|t| t.upgrade_request)
-            .filter(|id| {
-                let request = self.idb_request_states.get(id);
-                request.is_some_and(|st| st.conn_queue.is_some())
-            })
-            .collect();
-        if upgrading.len() >= self.idb_conn_queue_bound {
-            return upgrading.into_iter().collect();
-        }
-        let all: Vec<ObjectId> = self
-            .idb_request_states
-            .iter()
-            .filter_map(|(id, st)| st.conn_queue.is_some().then_some(*id))
-            .collect();
-        self.idb_conn_queue_bound = all.len();
-        all
+        let requests = &self.idb_request_states;
+        let waiting = &mut self.idb_unfinished.open_requests;
+        waiting.retain(|id| requests.get(id).is_some_and(|st| st.conn_queue.is_some()));
+        waiting.clone()
     }
 
     fn reserve_backend(&mut self, open_requests: &[ObjectId]) {
-        let transactions = self.idb_transaction_states.iter().map(|(id, t)| {
+        let states = &self.idb_transaction_states;
+        let unfinished = &mut self.idb_unfinished.transactions;
+        unfinished.retain(|id| states.get(id).is_some_and(|t| !t.is_settled()));
+        let transactions = unfinished.iter().filter_map(|id| {
+            let t = states.get(id)?;
             let desc = OccupantDesc {
                 seq: t.seq,
                 kind: OccupantKind::Transaction {
@@ -88,7 +103,7 @@ impl VmInner {
                 start: t.start,
                 finished: t.state == IdbTxnState::Finished,
             };
-            (*id, desc)
+            Some((*id, desc))
         });
         let deletions = open_requests.iter().filter_map(|id| {
             let entry = self.idb_request_states.get(id)?.conn_queue.as_ref()?;

@@ -21,7 +21,7 @@ use elidex_indexeddb::{HeadDecision, IdbBackend, IdbDatabaseHandle};
 use super::super::super::value::{JsValue, ObjectId};
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
-use super::{database, factory, request, value, DeferredOutcome, IdbTxnState};
+use super::{database, factory, request, value, DeferredOutcome, IdbTransactionState, IdbTxnState};
 
 /// The place of an open request (§2.8.1) in its connection queue.
 #[derive(Debug)]
@@ -98,13 +98,18 @@ impl VmInner {
             .collect()
     }
 
+    /// The transactions that are not settled, and maybe some that are.
+    fn unfinished_transactions(&self) -> impl Iterator<Item = &IdbTransactionState> {
+        let ids = self.idb_unfinished.transactions.iter();
+        ids.filter_map(|id| self.idb_transaction_states.get(id))
+    }
+
     /// The connections to `db_name`, with what decides whether each is closed.
     /// One without an entry is closed: it was collected (§4.4), or its document
     /// or backend is gone.
     fn connections_to(&self, db_name: &str) -> (Vec<ObjectId>, Vec<ConnFact>) {
         let in_use: HashSet<ObjectId> = self
-            .idb_transaction_states
-            .values()
+            .unfinished_transactions()
             .filter(|t| t.state != IdbTxnState::Finished)
             .filter_map(|t| t.db)
             .collect();
@@ -135,8 +140,7 @@ impl VmInner {
 
     /// Whether an upgrade still owes `request_id` its outcome.
     fn has_running_upgrade(&self, request_id: ObjectId) -> bool {
-        self.idb_transaction_states
-            .values()
+        self.unfinished_transactions()
             .any(|t| t.upgrade_request == Some(request_id))
     }
 
@@ -166,7 +170,9 @@ impl VmInner {
 /// changed anything.
 fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) -> bool {
     // Its entry is taken out while the step is carried out, and does not come
-    // back if the request is processed.
+    // back if the request is processed.  Nothing in a step walks
+    // `IdbUnfinished::open_requests`, which would drop the request meanwhile; a
+    // collection keeps it there, because the stack marks the request.
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(request_id));
     let vm = &mut *scope;

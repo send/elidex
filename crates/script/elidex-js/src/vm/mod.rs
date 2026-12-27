@@ -1853,17 +1853,17 @@ pub(crate) struct VmInner {
     /// once via F2 `WasmTable::element_kind()` at ctor / exports-wrap
     /// time, immutable post-build).
     ///
-    /// GC contract: payload-free trace; sweep tail prunes entries
-    /// whose key was collected.  Cleared on `Vm::unbind`.
+    /// GC contract: trace marks `instance_id` if `Some`, so that the
+    /// functions of an exported table keep their wrappers; sweep tail
+    /// prunes entries whose key was collected.  Cleared on `Vm::unbind`.
     #[cfg(feature = "engine")]
     pub(crate) wasm_table_storage: HashMap<ObjectId, crate::vm::wasm_payload::WasmTablePayload>,
     /// `WebAssembly.Global` side-store (WASM JS API §5.5).  Keyed by
     /// the JS-visible Global wrapper's `ObjectId`.  Payload carries
-    /// the engine-indep `WasmGlobal` handle only; `value_type` /
+    /// the engine-indep `WasmGlobal` handle; `value_type` /
     /// `mutable` read on demand via handle accessors.
     ///
-    /// GC contract: payload-free trace; sweep tail prunes entries
-    /// whose key was collected.  Cleared on `Vm::unbind`.
+    /// GC contract: as `wasm_table_storage`.  Cleared on `Vm::unbind`.
     #[cfg(feature = "engine")]
     pub(crate) wasm_global_storage: HashMap<ObjectId, crate::vm::wasm_payload::WasmGlobalPayload>,
     /// Exported wasm function side-store (WASM JS API §5.6).  Keyed by
@@ -2302,12 +2302,10 @@ pub(crate) struct VmInner {
     /// clear.)
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
-    /// At least the number of entries of `idb_request_states` that have a
-    /// `conn_queue`, so that a checkpoint need not look through all requests.
-    /// Goes up with every new `conn_queue`; corrected by
-    /// [`VmInner::conn_queue_requests`].
+    /// The transactions and open requests that still have something to do, so
+    /// that a checkpoint need not look through all of them.
     #[cfg(feature = "engine")]
-    pub(crate) idb_conn_queue_bound: usize,
+    pub(crate) idb_unfinished: host::indexeddb::schedule::IdbUnfinished,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,

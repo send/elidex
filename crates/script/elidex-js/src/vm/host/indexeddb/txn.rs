@@ -350,7 +350,7 @@ pub(crate) fn create_transaction(
         prototype: vm.idb_transaction_prototype,
         extensible: true,
     });
-    vm.idb_transaction_states.insert(
+    vm.insert_idb_transaction(
         id,
         IdbTransactionState {
             cleanup_pending: true,

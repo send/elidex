@@ -1609,10 +1609,10 @@ pub enum ObjectKind {
     /// F2 `WasmTable::element_kind()`) live in
     /// `VmInner::wasm_table_storage`.
     ///
-    /// GC contract: no internal `ObjectId` references — element values
-    /// (funcref / externref) flow through the engine-bridge handle's
-    /// internal store; the JS side reaches them through `.get(idx)`
-    /// which freshly wraps each access.  Sweep tail prunes
+    /// GC contract: trace marks the instance that exports the table.
+    /// Element values stay in the engine-bridge handle's internal store;
+    /// `.get(idx)` finds the wrapper that a function already has, which
+    /// the exports of that instance keep.  Sweep tail prunes
     /// `wasm_table_storage` entries whose key was collected.
     #[cfg(feature = "engine")]
     WasmTable,
@@ -1623,8 +1623,8 @@ pub enum ObjectKind {
     /// per the plan-memo §2.2 sentinel discipline (no duplicate
     /// metadata fields).
     ///
-    /// GC contract: no internal `ObjectId` references.  Sweep tail
-    /// prunes `wasm_global_storage` entries whose key was collected.
+    /// GC contract: trace marks the instance that exports the global.  Sweep
+    /// tail prunes `wasm_global_storage` entries whose key was collected.
     #[cfg(feature = "engine")]
     WasmGlobal,
     /// Exported wasm function exotic (WASM JS API §5.6).  The instance-

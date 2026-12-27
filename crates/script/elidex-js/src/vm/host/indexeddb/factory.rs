@@ -163,7 +163,7 @@ fn queue_open_request(
             decision: None,
             stage: ConnQueueStage::default(),
         });
-        ctx.vm.idb_conn_queue_bound += 1;
+        ctx.vm.idb_unfinished.open_requests.push(request_id);
     }
     ctx.vm.idb_schedule();
     Ok(JsValue::Object(request_id))
@@ -311,7 +311,7 @@ pub(super) fn create_upgrade_transaction(
         Vec::new(),
         seq,
     );
-    vm.idb_transaction_states.insert(
+    vm.insert_idb_transaction(
         id,
         IdbTransactionState {
             state: IdbTxnState::Inactive,

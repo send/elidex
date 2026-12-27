@@ -73,6 +73,7 @@ pub(super) fn native_wasm_table_constructor(
         WasmTablePayload {
             table,
             element_kind,
+            instance_id: None,
         },
     );
     Ok(receiver)

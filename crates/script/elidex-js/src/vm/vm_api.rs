@@ -824,6 +824,7 @@ impl Vm {
             // stores are connection-scoped and have no meaning against the new
             // backend.
             self.inner.idb_transaction_states.clear();
+            self.inner.idb_unfinished.clear();
             self.inner.idb_database_states.clear();
             self.inner.idb_object_store_states.clear();
             self.inner.idb_index_states.clear();

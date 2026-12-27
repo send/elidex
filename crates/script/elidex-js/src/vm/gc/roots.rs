@@ -222,6 +222,9 @@ pub(super) struct GcRoots<'a> {
     /// the Promise be collected before its settlement target lands.
     #[cfg(feature = "engine")]
     pub(super) pending_fetches: &'a HashMap<elidex_net::broker::FetchId, ObjectId>,
+    /// Which rows of the two tables below can be roots.
+    #[cfg(feature = "engine")]
+    pub(super) idb_unfinished: &'a super::super::host::indexeddb::schedule::IdbUnfinished,
     /// In-flight IndexedDB transactions (D-20).  A non-`Finished`
     /// transaction is "live" — it will auto-commit/abort and fire its
     /// `complete` / `abort` event.  A zero-request transaction awaiting the
@@ -565,8 +568,10 @@ pub(super) fn mark_roots(
     // sweep; marking the wrapper fans out (gc/trace.rs IDB arms) to its db
     // back-ref + `on*` / listener handlers, so its `complete` event survives.
     #[cfg(feature = "engine")]
-    for (id, st) in roots.idb_transaction_states {
-        if st.state != super::super::host::indexeddb::IdbTxnState::Finished {
+    for id in &roots.idb_unfinished.transactions {
+        let finished = super::super::host::indexeddb::IdbTxnState::Finished;
+        let row = roots.idb_transaction_states.get(id);
+        if row.is_some_and(|st| st.state != finished) {
             mark_object(*id, obj_marks, work);
         }
     }
@@ -574,8 +579,9 @@ pub(super) fn mark_roots(
     // (j.2c) IndexedDB open requests in a connection queue — see the `idb_request_states`
     // field doc.
     #[cfg(feature = "engine")]
-    for (id, st) in roots.idb_request_states {
-        if st.conn_queue.is_some() {
+    for id in &roots.idb_unfinished.open_requests {
+        let row = roots.idb_request_states.get(id);
+        if row.is_some_and(|st| st.conn_queue.is_some()) {
             mark_object(*id, obj_marks, work);
         }
     }

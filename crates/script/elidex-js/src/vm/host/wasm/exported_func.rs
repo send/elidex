@@ -100,8 +100,8 @@ pub(super) fn build_exports_namespace(
         let export_id = match item {
             WasmExportItem::Func(func) => wrap_exported_func(ctx, instance_id, func)?,
             WasmExportItem::Memory(memory) => wrap_exported_memory(ctx, memory),
-            WasmExportItem::Table(table) => wrap_exported_table(ctx, table)?,
-            WasmExportItem::Global(global) => wrap_exported_global(ctx, global),
+            WasmExportItem::Table(table) => wrap_exported_table(ctx, instance_id, table)?,
+            WasmExportItem::Global(global) => wrap_exported_global(ctx, instance_id, global),
         };
         let name_sid = ctx.vm.strings.intern(&name);
         ctx.vm.define_shaped_property(
@@ -202,6 +202,7 @@ fn wrap_exported_memory(
 /// future-proposal HeapType variant (e.g. concrete func types).
 fn wrap_exported_table(
     ctx: &mut NativeContext<'_>,
+    instance_id: ObjectId,
     table: elidex_wasm_runtime::WasmTable,
 ) -> Result<ObjectId, VmError> {
     let element_kind = table
@@ -222,6 +223,7 @@ fn wrap_exported_table(
         WasmTablePayload {
             table,
             element_kind,
+            instance_id: Some(instance_id),
         },
     );
     Ok(table_id)
@@ -233,6 +235,7 @@ fn wrap_exported_table(
 /// §2.2 — no duplicate metadata fields).
 fn wrap_exported_global(
     ctx: &mut NativeContext<'_>,
+    instance_id: ObjectId,
     global: elidex_wasm_runtime::WasmGlobal,
 ) -> ObjectId {
     let proto = ctx
@@ -245,9 +248,13 @@ fn wrap_exported_global(
         prototype: Some(proto),
         extensible: true,
     });
-    ctx.vm
-        .wasm_global_storage
-        .insert(global_id, WasmGlobalPayload { global });
+    ctx.vm.wasm_global_storage.insert(
+        global_id,
+        WasmGlobalPayload {
+            global,
+            instance_id: Some(instance_id),
+        },
+    );
     global_id
 }
 

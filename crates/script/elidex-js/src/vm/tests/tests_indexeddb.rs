@@ -670,17 +670,17 @@ fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
         let upgrade = ObjectId(7002);
         let dispatching = ObjectId(7003);
         let committing = ObjectId(7004);
-        let states = &mut vm.inner.idb_transaction_states;
-        states.insert(created, synthetic(active, request(), None, true));
-        states.insert(
+        let inner = &mut vm.inner;
+        inner.insert_idb_transaction(created, synthetic(active, request(), None, true));
+        inner.insert_idb_transaction(
             upgrade,
             synthetic(active, Vec::new(), Some(ObjectId(9001)), false),
         );
         // Cleaned up before, and active again for an event of its request,
         // which has left the list.
-        states.insert(dispatching, synthetic(active, Vec::new(), None, false));
+        inner.insert_idb_transaction(dispatching, synthetic(active, Vec::new(), None, false));
         // `commit()` in the creating task, with a request outstanding.
-        states.insert(
+        inner.insert_idb_transaction(
             committing,
             synthetic(IdbTxnState::Committing, request(), None, true),
         );

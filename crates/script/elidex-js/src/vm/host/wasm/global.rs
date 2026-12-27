@@ -74,9 +74,13 @@ pub(super) fn native_wasm_global_constructor(
         unreachable!("ensure_instance_or_alloc returns an Object");
     };
     ctx.vm.get_object_mut(id).kind = ObjectKind::WasmGlobal;
-    ctx.vm
-        .wasm_global_storage
-        .insert(id, WasmGlobalPayload { global });
+    ctx.vm.wasm_global_storage.insert(
+        id,
+        WasmGlobalPayload {
+            global,
+            instance_id: None,
+        },
+    );
     Ok(receiver)
 }
 

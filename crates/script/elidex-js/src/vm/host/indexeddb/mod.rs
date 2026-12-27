@@ -57,7 +57,7 @@ mod record;
 mod register;
 pub(crate) mod request;
 mod retrieve;
-mod schedule;
+pub(crate) mod schedule;
 pub(crate) mod txn;
 pub(crate) mod value;
 
@@ -249,6 +249,13 @@ pub(crate) struct IdbTransactionState {
 }
 
 impl IdbTransactionState {
+    /// Whether nothing is left to do for the transaction.  An upgrade is finished
+    /// before its open request has its outcome, and until then that request holds
+    /// back the next one in its connection queue ([`conn_queue`]).
+    pub(super) fn is_settled(&self) -> bool {
+        self.state == IdbTxnState::Finished && self.upgrade_request.is_none()
+    }
+
     /// A freshly-`Active` transaction that waits to start, with the upgrade
     /// fields cleared (a normal `db.transaction(...)`).  The upgrade flow
     /// builds on this with `..IdbTransactionState::new_active(...)` + its
@@ -447,9 +454,13 @@ impl VmInner {
         // Ids first: `commit_transaction` borrows the whole `VmInner`.  It
         // never inserts or removes entries.
         let mut created: Vec<(u64, ObjectId)> = self
-            .idb_transaction_states
-            .iter_mut()
-            .filter_map(|(id, st)| std::mem::take(&mut st.cleanup_pending).then_some((st.seq, *id)))
+            .idb_unfinished
+            .transactions
+            .iter()
+            .filter_map(|id| {
+                let st = self.idb_transaction_states.get_mut(id)?;
+                std::mem::take(&mut st.cleanup_pending).then_some((st.seq, *id))
+            })
             .collect();
         // VM-defined: §2.7.1 states no order for the cleanup.  It is the
         // creation order here, which the `complete` events of the transactions

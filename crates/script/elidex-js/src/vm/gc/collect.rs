@@ -1295,6 +1295,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             pending_fetches: &self.pending_fetches,
             #[cfg(feature = "engine")]
+            idb_unfinished: &self.idb_unfinished,
+            #[cfg(feature = "engine")]
             idb_transaction_states: &self.idb_transaction_states,
             #[cfg(feature = "engine")]
             idb_request_states: &self.idb_request_states,
@@ -1523,6 +1525,10 @@ impl VmInner {
             &self.wasm_instance_storage,
             #[cfg(feature = "engine")]
             &self.wasm_memory_storage,
+            #[cfg(feature = "engine")]
+            &self.wasm_table_storage,
+            #[cfg(feature = "engine")]
+            &self.wasm_global_storage,
             #[cfg(feature = "engine")]
             &self.wasm_exported_func_storage,
             #[cfg(feature = "engine")]

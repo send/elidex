@@ -80,6 +80,7 @@ mod tests_destructuring_param;
 mod tests_destructuring_refusal;
 mod tests_dispatch_event;
 mod tests_document_global;
+mod tests_document_lifetime_stores;
 mod tests_document_location;
 mod tests_document_members;
 mod tests_document_methods;
