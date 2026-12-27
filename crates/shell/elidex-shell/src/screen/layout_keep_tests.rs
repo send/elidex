@@ -454,7 +454,7 @@ fn a_new_replaced_size_lays_out() {
         |p| control(p, |control| control.kind = FormControlKind::Password),
         |_| {},
     );
-    let axes: [(&str, fn(&mut IframeData)); 2] = [
+    let axes: [(_, fn(&mut IframeData)); 2] = [
         ("frame width", |frame| frame.width += 1),
         ("frame height", |frame| frame.height += 1),
     ];
