@@ -14,7 +14,7 @@ pub(crate) fn dimension_range(property: &str) -> Option<elidex_plugin::css_resol
     match property {
         "width" | "min-width" | "max-width" | "height" | "min-height" | "max-height"
         | "flex-basis" | "padding-left" | "padding-top" | "padding-right" | "padding-bottom"
-        | "column-gap" | "row-gap" => Some(LengthRange::NonNegative),
+        | "column-width" | "column-gap" | "row-gap" => Some(LengthRange::NonNegative),
         "margin-left" | "margin-right" | "margin-top" | "margin-bottom" | "left" | "top"
         | "right" | "bottom" => Some(LengthRange::All),
         _ => None,
@@ -140,6 +140,21 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         "border-bottom-right-radius" => apply_px(&mut style.border_radii[2], value),
         "border-bottom-left-radius" => apply_px(&mut style.border_radii[3], value),
         "row-gap" => apply_dimension(&mut style.row_gap, value),
+        // CSS Multicol 1 §§3.1–3.2, 4.2, 4.4. Rule widths arrive in
+        // computed pixels, including inherited and implicit endpoints.
+        "column-width" => apply_dimension(&mut style.column_width, value),
+        "column-count" => match value {
+            CssValue::Auto => style.column_count = None,
+            CssValue::Number(n) if n.is_finite() => {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                {
+                    style.column_count = Some(n.max(1.) as u32);
+                }
+            }
+            _ => {}
+        },
+        "column-rule-color" => apply_color(&mut style.column_rule_color, value),
+        "column-rule-width" => apply_px(&mut style.column_rule_width, value),
         "column-gap" => apply_dimension(&mut style.column_gap, value),
         "flex-basis" => apply_flex_basis(&mut style.flex_basis, value),
         "flex-grow" => apply_non_negative_number(&mut style.flex_grow, value),
@@ -594,3 +609,6 @@ mod tests {
         assert_eq!(style.list_style_type, ListStyleType::Square);
     }
 }
+
+#[cfg(test)]
+mod coverage;

@@ -43,6 +43,49 @@ impl IndexedRule {
         Self { rule, tracks }
     }
 
+    // CSS Multicol 1 §§4.2, 4.4. Only explicit lengths need snapping.
+    // Implicit and defaulted endpoints already come from computed style.
+    fn endpoint_value<'a>(
+        &'a self,
+        name: &str,
+        entry: Option<Entry>,
+        target: &'a super::KeyframeTarget<'_>,
+    ) -> Option<std::borrow::Cow<'a, CssValue>> {
+        use std::borrow::Cow::{Borrowed, Owned};
+        let value = if let Some(entry) = entry {
+            let frame = &self.rule.keyframes[entry.frame];
+            let specified = &frame.declarations[entry.declaration].value;
+            match (name, specified) {
+                (_, CssValue::Initial | CssValue::Inherit | CssValue::Unset) => {
+                    Owned((target.defaulted)(name, specified))
+                }
+                ("column-rule-width", CssValue::Length(..) | CssValue::Calc(_)) => {
+                    Owned(CssValue::Length(
+                        elidex_plugin::css_resolve::line_width::compute(specified, target.lengths),
+                        LengthUnit::Px,
+                    ))
+                }
+                _ => Borrowed(specified),
+            }
+        } else {
+            Borrowed(target.underlying?.get(name)?)
+        };
+        // CSS Color 4 §6.4. The shell snapshots color for every styled
+        // target. A caller with a partial snapshot can still supply the
+        // inherited color, which is also the basis for color itself.
+        if matches!(value.as_ref(), CssValue::Keyword(k) if k == "currentcolor") {
+            if name != "color" {
+                if let Some(color @ CssValue::Color(_)) =
+                    target.underlying.and_then(|map| map.get("color"))
+                {
+                    return Some(Borrowed(color));
+                }
+            }
+            return Some(Owned((target.defaulted)("color", &CssValue::Inherit)));
+        }
+        Some(value)
+    }
+
     pub(super) fn sample(
         &self,
         sample: KeyframeSample,
@@ -64,22 +107,8 @@ impl IndexedRule {
                     target.lengths
                 };
                 let endpoint = |entry: Option<Entry>| {
-                    let value = match entry {
-                        Some(entry) => {
-                            &self.rule.keyframes[entry.frame].declarations[entry.declaration].value
-                        }
-                        None => target.underlying?.get(name)?,
-                    };
-                    let computed;
-                    let value = if matches!(
-                        value,
-                        CssValue::Initial | CssValue::Inherit | CssValue::Unset
-                    ) {
-                        computed = (target.defaulted)(name, value);
-                        &computed
-                    } else {
-                        value
-                    };
+                    let endpoint = self.endpoint_value(name, entry, target)?;
+                    let value = endpoint.as_ref();
                     if let (Some(range), CssValue::Length(..) | CssValue::Calc(_)) =
                         (crate::apply::dimension_range(name), value)
                     {
@@ -178,8 +207,6 @@ fn computed_math(
                 | "bottom"
                 | "left"
                 | "vertical-align"
-                | "outline-offset"
-                | "text-indent"
                 | "letter-spacing"
                 | "word-spacing"
                 | "background-position"
@@ -209,6 +236,50 @@ mod tests {
                 engine.keyframe_values("fade", sample, None, None),
                 vec![("opacity".into(), CssValue::Number(0.75))]
             );
+        }
+    }
+
+    #[test]
+    fn currentcolor_uses_the_target_or_inherited_color_before_sampling() {
+        use crate::engine::KeyframeTarget;
+        use elidex_plugin::{CssColor, ResolveContext};
+        use std::collections::HashMap;
+        let mut engine = AnimationEngine::new();
+        engine.register_keyframes(parse_keyframes("colors",
+            "from {color:currentcolor; border-top-color:currentcolor; text-decoration-color:currentcolor}
+             to {color:red; border-top-color:red; text-decoration-color:red}"));
+        let ctx = ResolveContext::default();
+        let blue = CssValue::Color(CssColor::BLUE);
+        let black = CssValue::Color(CssColor::BLACK);
+        let underlying = HashMap::from([("color".into(), blue)]);
+        for snapshot in [Some(&underlying), None] {
+            let target = KeyframeTarget {
+                line_height: 16.,
+                lengths: &ctx,
+                font_lengths: &ctx,
+                underlying: snapshot,
+                defaulted: &|name, keyword| {
+                    assert_eq!((name, keyword), ("color", &CssValue::Inherit));
+                    black.clone()
+                },
+            };
+            let values = engine.keyframe_values_for_target("colors", 0.5, None, &target);
+            let inherited = CssValue::Color(CssColor::rgb(128, 0, 0));
+            assert!(
+                values.contains(&("color".into(), inherited.clone())),
+                "{values:?}"
+            );
+            let expected = if snapshot.is_some() {
+                CssValue::Color(CssColor::rgb(128, 0, 128))
+            } else {
+                inherited
+            };
+            for name in ["border-top-color", "text-decoration-color"] {
+                assert!(
+                    values.contains(&(name.into(), expected.clone())),
+                    "{values:?}"
+                );
+            }
         }
     }
 }
