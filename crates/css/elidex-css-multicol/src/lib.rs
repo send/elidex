@@ -87,8 +87,7 @@ impl CssPropertyHandler for MulticolHandler {
         match name {
             "column-count" => {
                 style.column_count = match value {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    CssValue::Number(n) => Some((*n as u32).max(1)),
+                    CssValue::Integer(n) => Some((*n).max(1).unsigned_abs()),
                     _ => None,
                 };
             }
@@ -136,9 +135,8 @@ impl CssPropertyHandler for MulticolHandler {
 
     fn get_computed(&self, name: &str, style: &ComputedStyle) -> CssValue {
         match name {
-            #[allow(clippy::cast_precision_loss)]
             "column-count" => match style.column_count {
-                Some(n) => CssValue::Number(n as f32),
+                Some(n) => CssValue::Integer(i32::try_from(n).unwrap_or(i32::MAX)),
                 None => CssValue::Auto,
             },
             "column-width" => style.column_width.to_css_value(),
@@ -196,20 +194,7 @@ fn parse_column_count(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    let n = input.expect_integer().map_err(|_| ParseError {
-        property: "column-count".into(),
-        input: String::new(),
-        message: "expected 'auto' or positive integer".into(),
-    })?;
-    if n < 1 {
-        return Err(ParseError {
-            property: "column-count".into(),
-            input: n.to_string(),
-            message: "column-count must be >= 1".into(),
-        });
-    }
-    #[allow(clippy::cast_precision_loss)]
-    Ok(CssValue::Number(n as f32))
+    elidex_plugin::css_resolve::strict::parse_positive_integer(input, "column-count")
 }
 
 /// Parse `column-width`: `auto` | non-negative length.
@@ -273,7 +258,7 @@ mod tests {
     #[test]
     fn parse_column_count_integer() {
         let result = parse_prop("column-count", "3");
-        assert_eq!(result[0].value, CssValue::Number(3.0));
+        assert_eq!(result[0].value, CssValue::Integer(3));
     }
 
     #[test]
@@ -399,7 +384,7 @@ mod tests {
         let handler = MulticolHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
-        handler.resolve("column-count", &CssValue::Number(4.0), &ctx, &mut style);
+        handler.resolve("column-count", &CssValue::Integer(4), &ctx, &mut style);
         assert_eq!(style.column_count, Some(4));
     }
 
@@ -482,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             handler.get_computed("column-count", &style),
-            CssValue::Number(3.0)
+            CssValue::Integer(3)
         );
         assert_eq!(
             handler.get_computed("column-width", &style),
@@ -597,7 +582,7 @@ mod tests {
 
     #[test]
     fn shorthand_columns_corner5b_count_only() {
-        // `columns: 3` — width=initial (auto) dropped; Number(3.0)→"3" (R3).
+        // `columns: 3` — width=initial (auto) dropped; Integer(3)→"3" (R3).
         let lh = [("column-width", "auto"), ("column-count", "3")];
         assert_eq!(ser("columns", &lh), Some("3".to_string()));
     }

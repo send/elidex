@@ -6,6 +6,26 @@
 use crate::{CalcExpr, CssValue, LengthUnit};
 use cssparser::{Parser, Token};
 
+/// CSS Fragmentation 3 §3.3 and CSS Multicol 1 §3.2: `<integer [1,∞]>`.
+pub fn parse_positive_integer(
+    input: &mut Parser<'_, '_>,
+    prop: &str,
+) -> Result<CssValue, crate::ParseError> {
+    let n = input.expect_integer().map_err(|_| crate::ParseError {
+        property: prop.into(),
+        input: String::new(),
+        message: "expected positive integer".into(),
+    })?;
+    if n < 1 {
+        return Err(crate::ParseError {
+            property: prop.into(),
+            input: n.to_string(),
+            message: "value must be >= 1".into(),
+        });
+    }
+    Ok(CssValue::Integer(n))
+}
+
 /// Try to parse a Dimension token or bare zero into a `CssValue`.
 ///
 /// Shared logic for `parse_length` and `parse_length_or_percentage`.
