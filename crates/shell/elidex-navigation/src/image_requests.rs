@@ -5,7 +5,7 @@ mod cpu;
 mod tests;
 mod transport;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -69,7 +69,7 @@ struct Driver {
     manual: bool,
     positions: usize,
     active: usize,
-    tasks: HashMap<usize, Arc<Task>>,
+    tasks: Vec<Arc<Task>>,
     rx: Receiver<Event>,
     #[cfg(test)]
     events: Option<Receiver<FetchEvent>>,
@@ -99,7 +99,7 @@ impl Driver {
             manual: false,
             positions: 0,
             active: 0,
-            tasks: HashMap::new(),
+            tasks: Vec::new(),
             rx,
             #[cfg(test)]
             events: None,
@@ -110,13 +110,14 @@ impl Driver {
         let Some(task) = Task::new(&self.jobs, input, row) else {
             return;
         };
-        self.tasks.insert(row, task.clone());
         #[cfg(test)]
         if self.manual {
+            self.tasks.push(task);
             return;
         }
         self.can_claim = true;
         task.schedule(self.inline_first);
+        self.tasks.push(task);
     }
 
     // Keep the subscription receiver entirely here. Poll it to Empty
@@ -209,7 +210,9 @@ impl Driver {
             }
             Notice::Cpu(Event::Started(row)) => {
                 self.positions -= 1;
-                self.tasks.remove(&row);
+                if let Some(index) = self.tasks.iter().position(|task| task.row == row) {
+                    self.tasks.swap_remove(index);
+                }
                 self.active += 1;
             }
             Notice::Cpu(Event::Finished(row)) => {

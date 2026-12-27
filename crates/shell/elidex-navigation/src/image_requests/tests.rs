@@ -304,7 +304,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     );
     assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);
-    assert!(driver.tasks.contains_key(&0));
+    assert!(driver.tasks.iter().any(|task| task.row == 0));
     assert_eq!(driver.rows[0].http_error, Some(404));
     assert_eq!(
         driver.rows[1].fetch_error.as_deref(),
@@ -331,7 +331,12 @@ fn a_worker_start_releases_a_position_before_completion() {
         );
     }
     assert_eq!(driver.positions, WINDOW);
-    let task = driver.tasks[&0].clone();
+    let task = driver
+        .tasks
+        .iter()
+        .find(|task| task.row == 0)
+        .unwrap()
+        .clone();
     rayon::spawn(move || {
         cpu::available().recv().unwrap();
         task.run(cpu::Permit);
@@ -455,7 +460,7 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
             .transport
             .expire(deadline + Duration::from_millis(100))
             .is_empty());
-        assert!(driver.tasks.contains_key(&0));
+        assert!(driver.tasks.iter().any(|task| task.row == 0));
     }
 }
 
@@ -522,7 +527,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
             Progress::Runnable
         ));
     }
-    assert!(driver.tasks.contains_key(&1));
+    assert!(driver.tasks.iter().any(|task| task.row == 1));
     assert_eq!(driver.positions, 2);
     let late = driver.transport.id_for(0);
     driver.step(&mut dom, &main, &mut parsed, 1);
@@ -538,7 +543,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
         driver.rows[0].fetch_error.as_deref(),
         Some("request timed out")
     );
-    assert!(!driver.tasks.contains_key(&0));
+    assert!(!driver.tasks.iter().any(|task| task.row == 0));
 }
 
 #[test]
@@ -791,7 +796,12 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
     cpu::available()
         .recv_timeout(Duration::from_secs(60))
         .unwrap();
-    driver.tasks[&0].run(cpu::Permit);
+    driver
+        .tasks
+        .iter()
+        .find(|task| task.row == 0)
+        .unwrap()
+        .run(cpu::Permit);
     assert!(matches!(driver.rx.try_recv(), Ok(Event::Started(0))));
     let body = png();
     driver.enqueue(1, Input::Body(body.clone()));
@@ -806,11 +816,16 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
     assert!(driver.jobs.image(0).is_none());
     assert!(matches!(driver.rx.try_recv(), Ok(Event::Retired)));
     driver.enqueue(2, Input::Local(page()));
-    assert!(!driver.tasks.contains_key(&2));
+    assert!(!driver.tasks.iter().any(|task| task.row == 2));
     cpu::available()
         .recv_timeout(Duration::from_secs(60))
         .unwrap();
-    driver.tasks[&1].run(cpu::Permit);
+    driver
+        .tasks
+        .iter()
+        .find(|task| task.row == 1)
+        .unwrap()
+        .run(cpu::Permit);
     assert!(driver.rx.is_empty());
     process.shutdown();
 }

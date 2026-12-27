@@ -220,8 +220,9 @@ impl Drop for Callback {
 }
 
 pub(super) struct Task {
-    jobs: Weak<Jobs>,
-    row: usize,
+    // Departure or retirement leaves a running task only the empty table and sender.
+    jobs: Arc<Jobs>,
+    pub(super) row: usize,
     claimed: AtomicBool,
 }
 
@@ -233,7 +234,7 @@ impl Task {
         }
         data.inputs.push((row, input));
         Some(Arc::new(Self {
-            jobs: Arc::downgrade(jobs),
+            jobs: jobs.clone(),
             row,
             claimed: AtomicBool::new(false),
         }))
@@ -250,21 +251,15 @@ impl Task {
         if self.claimed.swap(true, Ordering::Relaxed) {
             return;
         }
-        let Some(jobs) = self.jobs.upgrade() else {
-            return;
-        };
+        let jobs = &self.jobs;
         let Some(input) = jobs.input(self.row) else {
             return;
         };
         let _ = jobs.sender.try_send(Event::Started(self.row));
-        // A running decoder must not retain another row's payloads after departure.
-        drop(jobs);
         let result = catch_unwind(AssertUnwindSafe(|| input.decode()))
             .ok()
             .flatten();
-        if let Some(jobs) = self.jobs.upgrade() {
-            jobs.finish(self.row, result);
-        }
+        jobs.finish(self.row, result);
     }
 }
 
@@ -274,11 +269,9 @@ impl Drop for Task {
             return;
         }
         queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
-        if let Some(jobs) = self.jobs.upgrade() {
-            if jobs.input(self.row).is_some() {
-                let _ = jobs.sender.try_send(Event::Started(self.row));
-                jobs.finish(self.row, None);
-            }
+        if self.jobs.input(self.row).is_some() {
+            let _ = self.jobs.sender.try_send(Event::Started(self.row));
+            self.jobs.finish(self.row, None);
         }
     }
 }
