@@ -3,7 +3,7 @@
 Layout · per-PR plan of PR 5, draft 8, 2026-12-27 · under docs/plans/2026-12-intrinsic-contribution-producer.md
 ("the intrinsic umbrella", its unit PR 5, rows F and 7) and docs/plans/2026-12-layout-reuse-within-pass.md ("the
 layout umbrella", its §5.1 and §6) · PM 4010 (what this plan must contain, and the order PR 5 → K2-1 → K2-2 → K2-3),
-PM 2768, PM 4029 to 4040 (the measure is put right first; §7) · slots `#11-intrinsic-contribution-producer`, `#11-nested-flex-grid-items-laid-out-twice` · code read at
+PM 2768, PM 4029 to 4053 (the measure is put right first; §7) · slots `#11-intrinsic-contribution-producer`, `#11-nested-flex-grid-items-laid-out-twice` · code read at
 main 5fb8f3bbd
 
 **Words.** "Read" is a fact taken from the source at 5fb8f3bbd. "Derived" is worked out from the code and a
@@ -530,6 +530,7 @@ max-content. The items hold `ib` boxes as in §4.3.
 | M7d | M7 with two `<img>` 20×20 in place of the items | 20 / 20 (derived) | 20 / 40 | `replaced_content_size` gives their heights |
 | M8 | F > an item with `visibility: collapse` holding `ib(40)`, an item holding `ib(60)` | 100 / 100 | 60 / 60 | §9.9.1.1: "Considering only non-collapsed flex items" |
 | M8a | F with `height: 100px` > `<img style="height:50%">` of natural size 60×30 | 60 / 60 (derived) | 100 / 100 | the measure passes the container's height as the reference (invariant Q × S) |
+| M8b | F > an item holding `ib(40)`, an item `flex: 0 1 200px` holding `ib(60)` | 100 (derived) | 240; in layout 40 and 200 after 5-A | §9.9.1.1; §7 |
 | M9 | F > an item `flex: 1 1 content; width: 100px` holding three `ib(20)` | 100 / 100 | = | §9.9.3: the preferred size is the larger. In layout its base size is 60 and its minimum 20 (row 4a) |
 | M10 | F > a text run and an item | the run counts | = | the run is an item of the measure (§5.1) |
 
@@ -664,8 +665,10 @@ replaces a fit the entry already makes from the same measure, so it brings no ne
 **One kind of page is worse between 5-B and 5-A**: a container fitted to its content that holds an `auto` item beside one with a definite basis that can
 shrink. Page: `inline-flex` > an `auto` item holding `ib(40)`, an item `flex: 0 1 200px` holding `ib(60)`. Main: container 100, items 40 and 60. After 5-B: the container is
 240 as §9.9.1.1 says, but the `auto` item still starts from 240, and they are 131 and 109. After 5-A: 40 and 200, the specification's (all derived). 5-A
-cannot come first (W6), so 5-A's branch is made on 5-B's, both are reviewed before either lands, and they land one after the other. The driver runs
-this page and those of §5.4 in layout at both heads.
+cannot come first (W6), so 5-A's branch is made on 5-B's and they land one after the other (PM 4053): 5-B lands when the review of 5-A's diff has no
+finding left, 5-A is then put on main at once with no other layout pull request between, and if it stops for more than a day after its CI,
+the revert of 5-B goes to the PM. No test pins the numbers in between; the driver runs this page once at 5-B's head, with those of §5.4, and 5-A brings the
+test with 40 and 200.
 
 ## §8. The acceptance condition for K2-3
 
@@ -782,7 +785,7 @@ block, as the driver's file does.
 | `a_percentage_child_is_measured_as_auto` | row 13 | 5-A |
 | `items_of_a_fitted_container_keep_their_sizes` | §4.4 | 5-A |
 | `the_item_axis_decides_in_every_writing_mode` | X6 × X1: the four containers, each with a horizontal and a vertical item; row 6; and row 7 of the intrinsic umbrella, the two gaps in a vertical container | 5-A; 5-C adds the block-main halves |
-| `the_two_cases_of_the_ideal_algorithm` | M2, M3, M4 | 5-B |
+| `the_two_cases_of_the_ideal_algorithm` | M2, M3, M4; M8b in layout | 5-B; M8b 5-A |
 | `a_block_main_item_has_three_numbers_in_the_measure` | §5.1: the example; `flex-basis: content; width: 100px` with 20px of content; a stated minimum | 5-C |
 | `an_orthogonal_item_fits_the_stand_in_space` | §4.2: rows 7a, 7b; a hundred 20×40 boxes are 300 high in a 300px row; F1 and F4 see one height | 5-C |
 | `three_numbers_three_rules` | M9: the contribution 100, and a second page whose container size shows the base size 60 and the minimum 20; 5-A adds row 4a, the same three in layout | 5-B, 5-A |
@@ -889,7 +892,7 @@ min-content and max-content sizes after 5-B (M2, M3, M7, M8), and a track reads 
    (§10.1 D10 there): it calls `collect_col_info` and does not change it.
 3. Decided: 5-D is before 5-A, so before K2.
 4. Decided: 5-D and 5-B before 5-A, 5-C last (§9 Order; reported to the PM).
-   **Open, to the PM**: the page of §7 that is worse between 5-B and 5-A.
+   The page of §7 that is worse between 5-B and 5-A: decided (PM 4053), 5-A stacked on 5-B.
 5. **The inline-axis half of `#11-flex-item-percentage-after-cross-size` in 5-C.** It changes what F4 hands down,
    which is more than a size. Without it F1 and F4 see different widths (invariant S), so this plan takes it.
    Recommendation: keep it in 5-C, with its own commit and test.
@@ -917,7 +920,7 @@ size property as the used flex-basis. If that value is itself auto, then the use
 | Value | Kind |
 |---|---|
 | Layout counts of main: rows 3^d, columns 2^d and d + 1 at depth 1 to 4 or 8 | measured (the slot `#11-nested-flex-grid-items-laid-out-twice`; the flex crate's test) |
-| "Main" in §4.3 and §5.4, and the numbers of §7 | measured by the driver at 5fb8f3bbd, but for rows 3a, 3b, 8, 17, 23 and 24, M7a to M7d, M8a and M10, which are derived |
+| "Main" in §4.3 and §5.4, and the numbers of §7 | measured by the driver at 5fb8f3bbd, but for rows 3a, 3b, 8, 17, 23 and 24, M7a to M7d, M8a, M8b and M10, which are derived |
 | Every "After" value | derived |
 | The counts of §6 after PR 5 and after K2-3; all measure counts | derived |
 | "F1 returns the container's width less the item's edges for a block with `width: auto`" | read (`inline_geometry`, the F1 input in `collect_flex_items`) |
