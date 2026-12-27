@@ -115,7 +115,8 @@ impl NetworkFamily {
             return rejected(RegistrationError::Disconnected);
         }
         let client_id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let (response_tx, response_rx) = crossbeam_channel::unbounded();
+        let pending = super::renderer::Pending::default();
+        let (response_tx, response_rx) = pending.channel();
         let sender = match register_with_timeout(
             control,
             client_id,
@@ -150,7 +151,7 @@ impl NetworkFamily {
                 response_rx,
                 buffered: std::cell::RefCell::default(),
                 unregistered: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                outstanding_fetches: std::cell::RefCell::default(),
+                pending,
                 #[cfg(feature = "test-hooks")]
                 mock_responses: None,
                 #[cfg(feature = "test-hooks")]

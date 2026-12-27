@@ -51,7 +51,9 @@ impl PartialEq for ComponentValues {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+impl Eq for ComponentValues {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Component {
     pub kind: ComponentKind,
     pub span: Range<usize>,
@@ -59,7 +61,7 @@ pub struct Component {
     pub closed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentKind {
     Ident(String),
     Function(String),
@@ -345,11 +347,12 @@ impl ComponentValues {
     }
 }
 
-/// Computed custom properties shared by styles that inherit the same declarations.
+/// Computed custom properties shared by styles that inherit the same declarations. The map is
+/// `Eq`, so the comparison of two `Arc`s of it ends at once when they are the same one.
 pub type ComputedCustomProperties = std::collections::HashMap<String, ComputedCustom>;
 
 /// The computed value of an unregistered custom property (CSS Variables §2).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComputedCustom {
     Invalid,
     Value(ComponentValues),
@@ -358,6 +361,13 @@ pub enum ComputedCustom {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Arc` looks at the pointers first only when what it holds is `Eq`.
+    #[test]
+    fn a_shared_map_of_custom_properties_is_eq() {
+        fn is_eq<T: Eq>() {}
+        is_eq::<Arc<ComputedCustomProperties>>();
+    }
 
     #[test]
     fn components_share_source_and_preserve_nested_ranges() {

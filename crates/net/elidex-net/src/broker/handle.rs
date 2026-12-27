@@ -8,7 +8,10 @@
 //! the renderer can run in an OS-level sandbox without direct IO
 //! capability.
 
-use std::collections::{HashSet, VecDeque};
+use super::renderer::{Notice, Pending};
+#[cfg(any(test, doc))]
+use super::NetworkToRenderer;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(feature = "test-hooks")]
@@ -20,10 +23,7 @@ use crate::{NetClient, Request, Response};
 
 use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
 use super::requests::RequestSender;
-use super::{
-    BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
-    RendererToNetwork,
-};
+use super::{BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, RendererToNetwork};
 
 // ---------------------------------------------------------------------------
 // NetworkProcessHandle (Browser side)
@@ -137,7 +137,7 @@ pub struct NetworkHandle {
     /// Control channel for registering sibling handles (e.g., for workers).
     pub(super) control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
     /// Dedicated response channel (Network Process → this renderer).
-    pub(super) response_rx: crossbeam_channel::Receiver<NetworkToRenderer>,
+    pub(super) response_rx: crossbeam_channel::Receiver<Notice>,
     /// Events buffered while checking for retirement (drained by `drain_events()`).
     /// Uses `RefCell` for interior mutability (content thread is single-threaded).
     /// `VecDeque` for O(1) front-pop: the elidex-js VM's `tick_network`
@@ -145,7 +145,7 @@ pub struct NetworkHandle {
     /// ([`pop_buffered_front`](Self::pop_buffered_front)); with a `Vec`
     /// each `remove(0)` was O(n), making the drain O(n²) per tick on a
     /// busy WS/SSE stream (Codex R5-F2).
-    pub(super) buffered: std::cell::RefCell<VecDeque<NetworkToRenderer>>,
+    pub(super) buffered: std::cell::RefCell<VecDeque<Notice>>,
     /// Slot #10.6b: set to `true` once this handle's drain has
     /// observed the [`NetworkToRenderer::RendererUnregistered`]
     /// back-edge.  Sender on the broker side is the
@@ -171,26 +171,8 @@ pub struct NetworkHandle {
     /// `SeqCst` review nit (no other shared state needs to be
     /// observed in any particular order relative to this flag).
     pub(super) unregistered: Arc<AtomicBool>,
-    /// Slot #10.6b: in-flight [`FetchId`]s that the renderer has
-    /// submitted via `fetch_async` and for
-    /// which no terminal `FetchResponse` has yet been observed
-    /// on the response channel. A request submitted during removal
-    /// can outlive its receiver. When the renderer's
-    /// drain observes [`NetworkToRenderer::RendererUnregistered`],
-    /// every id still in this set gets a synthetic `Err` reply
-    /// pushed onto `buffered` so the renderer-side
-    /// `pending_fetches[id]` Promise settles on the very next
-    /// drain.  `drain_events` /
-    /// `drain_fetch_responses_only` route every observed
-    /// `FetchResponse(id, _)` through `process_response` which
-    /// removes `id` from this set before forwarding the event.
-    /// `RefCell` (not `Mutex`) because the renderer side is
-    /// single-threaded today; the borrow regions are short and
-    /// non-nested by construction (see `process_response` /
-    /// `fetch_async` — each call site borrows once for one
-    /// `insert` / `remove` / `drain` and drops the guard
-    /// immediately).
-    pub(super) outstanding_fetches: std::cell::RefCell<HashSet<FetchId>>,
+    /// One row per async fetch, from submission until consumption.
+    pub(super) pending: Pending,
     /// Test-only: when `Some`, [`Self::fetch_blocking`] reads from the
     /// map instead of going through the broker.  Populated via
     /// [`Self::mock_with_responses`]; absent (`None`) for every
@@ -267,7 +249,7 @@ impl NetworkHandle {
             // dropped `request_rx`, so the short-circuit is a
             // no-op for this path.
             unregistered: Arc::new(AtomicBool::new(false)),
-            outstanding_fetches: std::cell::RefCell::new(HashSet::new()),
+            pending: Pending::default(),
             #[cfg(feature = "test-hooks")]
             mock_responses: None,
             #[cfg(feature = "test-hooks")]
@@ -446,29 +428,9 @@ impl NetworkHandle {
     /// the elidex-js VM's async fetch path (M4-12 PR5) and by any
     /// embedder that drives its own event loop.
     ///
-    /// Mock handles short-circuit identically to
-    /// [`Self::fetch_blocking`] — the configured response is dropped
-    /// onto the internal `buffered` queue under the freshly-allocated
-    /// id, so a follow-up [`Self::drain_events`] returns the matching
-    /// `FetchResponse(id, ...)`.  Each mock URL still answers exactly
-    /// once (the `HashMap` `remove` is consumed on first match).
-    ///
-    /// Slot #10.6b: when this handle has already observed the
-    /// broker's [`NetworkToRenderer::RendererUnregistered`]
-    /// back-edge, the call short-circuits — a synthetic
-    /// `Err("renderer unregistered")` reply is buffered under
-    /// the new id so the renderer-side
-    /// `pending_fetches[id]` Promise settles on the next drain
-    /// without round-tripping through a broker that no longer
-    /// has a `clients` entry for us.  The race window where
-    /// the broker has started teardown but the marker has not
-    /// yet been observed locally is closed by the private
-    /// `outstanding_fetches` tracking — a `Fetch` sent in
-    /// that window is dropped by the broker's stale-cid gate,
-    /// but the id stays in `outstanding_fetches` until the
-    /// marker arrives, at which point the private
-    /// `process_response` helper synthesises a terminal
-    /// `Err` for it.
+    /// Mocks and failed submissions queue one local result. Once the
+    /// retirement marker arrives it fills any still-unanswered rows,
+    /// including requests discarded before the broker read them.
     pub fn fetch_async(&self, request: Request) -> FetchId {
         let fetch_id = FetchId::next();
 
@@ -489,21 +451,14 @@ impl NetworkHandle {
                 .unwrap()
                 .remove(&url_str)
                 .unwrap_or_else(|| Err(format!("mock: no response for {url_str}")));
-            self.buffered
-                .borrow_mut()
-                .push_back(NetworkToRenderer::FetchResponse(fetch_id, result));
+            self.local_reply(fetch_id, result);
             return fetch_id;
         }
 
         // Slot #10.6b layer 1: handles whose drain has already
         // observed `RendererUnregistered` short-circuit here.
         if self.check_unregistered() {
-            self.buffered
-                .borrow_mut()
-                .push_back(NetworkToRenderer::FetchResponse(
-                    fetch_id,
-                    Err("renderer unregistered".into()),
-                ));
+            self.local_reply(fetch_id, Err("renderer unregistered".into()));
             return fetch_id;
         }
 
@@ -512,7 +467,7 @@ impl NetworkHandle {
     }
 
     fn submit_async(&self, fetch_id: FetchId, request: Request) {
-        self.outstanding_fetches.borrow_mut().insert(fetch_id);
+        self.pending.reserve(fetch_id);
         if self
             .request_tx
             .send(BrokerRequest::Fetch(fetch_id, request))
@@ -524,13 +479,7 @@ impl NetworkHandle {
             if self.check_unregistered() {
                 return;
             }
-            self.outstanding_fetches.borrow_mut().remove(&fetch_id);
-            self.buffered
-                .borrow_mut()
-                .push_back(NetworkToRenderer::FetchResponse(
-                    fetch_id,
-                    Err("network process disconnected".into()),
-                ));
+            self.local_reply(fetch_id, Err("network process disconnected".into()));
         }
     }
 
@@ -666,106 +615,11 @@ impl NetworkHandle {
         !self.check_unregistered() && socket.send(self.client_id, cmd)
     }
 
-    /// Slot #10.6b helper: drain pending events on the response
-    /// channel through [`Self::process_response`] and return
-    /// whether the renderer-side `unregistered` flag is set.
-    /// Exit point for the synchronous short-circuit in
-    /// [`Self::fetch_async`] / [`Self::fetch_blocking`] /
-    /// [`Self::cancel_fetch`] / [`Self::send`].
-    ///
-    /// Fast path: if the flag is already `true`, return
-    /// immediately without touching the channel — the broker
-    /// emits the marker exactly once per cid, so once observed
-    /// re-polling can never flip the flag back.
     fn check_unregistered(&self) -> bool {
-        if self.unregistered.load(Ordering::Acquire) {
-            return true;
+        if !self.unregistered.load(Ordering::Acquire) {
+            self.collect_arrivals();
         }
-        // Drain the channel into `buffered` so a marker that
-        // arrived before this call has a chance to flip the
-        // flag.  Must hold one borrow of `buffered` for the
-        // whole loop because otherwise an interleaved
-        // `process_response` straggler-synthesis push would
-        // need a fresh borrow per call (RefCell would still
-        // allow it — they're sequential — but the single
-        // borrow is cheaper).
-        let mut buf = self.buffered.borrow_mut();
-        for evt in self.response_rx.try_iter().take(self.response_rx.len()) {
-            self.process_response(evt, &mut |e| buf.push_back(e));
-        }
-        drop(buf);
         self.unregistered.load(Ordering::Acquire)
-    }
-
-    fn settle_fetch(
-        &self,
-        id: FetchId,
-        result: Result<Response, String>,
-        emit: &mut impl FnMut(NetworkToRenderer),
-    ) {
-        // Only asynchronous requests are tracked on this channel.
-        if self.outstanding_fetches.borrow_mut().remove(&id) {
-            emit(NetworkToRenderer::FetchResponse(id, result));
-        }
-    }
-
-    /// Slot #10.6b helper: route an event through the
-    /// `outstanding_fetches` bookkeeping + the
-    /// [`NetworkToRenderer::RendererUnregistered`] back-edge.
-    /// `emit` receives every event the caller should forward
-    /// (i.e. fetch responses, WS events, SSE events); the
-    /// marker itself is consumed internally and replaced by
-    /// synthetic `FetchResponse(id, Err("renderer unregistered"))`
-    /// events for every still-tracked race-window fetch.
-    ///
-    /// Borrow scope: only `outstanding_fetches` is borrowed
-    /// (briefly, for removal or enumeration); the caller is free
-    /// to hold `buffered` borrowed across the call.
-    pub(super) fn process_response<F>(&self, evt: NetworkToRenderer, emit: &mut F)
-    where
-        F: FnMut(NetworkToRenderer),
-    {
-        match evt {
-            NetworkToRenderer::FetchResponse(id, result) => self.settle_fetch(id, result, emit),
-            NetworkToRenderer::RendererUnregistered => {
-                // Release: pairs with the Acquire load in
-                // `check_unregistered`.  No other shared state
-                // needs to be observed in any particular order
-                // relative to the flag, so SeqCst is unnecessary.
-                self.unregistered.store(true, Ordering::Release);
-                // Drain ids the broker silently dropped via
-                // its stale-cid gate (race-window submits
-                // between the broker's
-                // `synthesise_aborted_replies_for_client` step
-                // and `clients.remove`), and emit a terminal
-                // `Err` for each so the renderer-side
-                // `pending_fetches[id]` Promise settles.
-                //
-                // Sort the drained ids by ascending `FetchId`
-                // before emit so the synthetic tail is
-                // deterministic.  `HashSet::drain` order is
-                // non-deterministic; without the sort the
-                // `drain_events` /
-                // `drain_fetch_responses_only` "fetch replies
-                // in arrival order" doc contract would be
-                // violated for race-window stragglers
-                // (Copilot R2 HX4).  `FetchId` is a monotonic
-                // counter (`FETCH_ID_COUNTER` in `mod.rs`), so
-                // ascending id order matches submission
-                // order — the closest deterministic analogue
-                // to "arrival order" for events the broker
-                // never delivered.
-                let mut stragglers: Vec<FetchId> =
-                    self.outstanding_fetches.borrow().iter().copied().collect();
-                stragglers.sort_unstable_by_key(|id| id.0);
-                for id in stragglers {
-                    self.settle_fetch(id, Err("renderer unregistered".into()), emit);
-                }
-                // The marker itself is internal — never
-                // surfaced to JS / embedder code.
-            }
-            other => emit(other),
-        }
     }
 }
 
@@ -862,7 +716,7 @@ mod tests {
             let mut handle = NetworkHandle::disconnected();
             let mut requests = Requests::new();
             handle.request_tx = requests.register(1);
-            let (responses, rx) = crossbeam_channel::unbounded();
+            let (responses, rx) = handle.pending.channel();
             handle.response_rx = rx;
             let first = handle.fetch_async(Request::default());
             assert!(!handle.check_unregistered());
@@ -896,7 +750,7 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected);
             assert!(handle.drain_events().is_empty());
-            assert!(handle.outstanding_fetches.borrow().is_empty());
+            assert!(handle.pending.is_empty());
         }
     }
 

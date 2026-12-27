@@ -7,10 +7,10 @@ use std::time::Duration;
 #[test]
 fn blocking_wait_leaves_other_events_in_place() {
     let mut handle = NetworkHandle::disconnected();
-    let (responses, rx) = crossbeam_channel::unbounded();
+    let (responses, rx) = handle.pending.channel();
     handle.response_rx = rx;
     let other = FetchId::next();
-    handle.outstanding_fetches.borrow_mut().insert(other);
+    handle.pending.reserve(other);
     responses
         .send(NetworkToRenderer::FetchResponse(other, Err("other".into())))
         .unwrap();
@@ -41,7 +41,7 @@ fn unread_blocking_request_disconnects_on_retirement() {
     let mut handle = NetworkHandle::disconnected();
     let mut requests = Requests::new();
     handle.request_tx = requests.register(1);
-    let (responses, rx) = crossbeam_channel::unbounded();
+    let (responses, rx) = handle.pending.channel();
     handle.response_rx = rx;
     let (tx, answer) = crossbeam_channel::bounded(1);
     let id = FetchId::next();

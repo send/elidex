@@ -76,7 +76,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     let (_busy, events) = register(&mut state, busy);
     let (sender, _ordinary) = register(&mut state, cid);
     let (tx, control) = crossbeam_channel::unbounded();
-    let (sub, replies) = crossbeam_channel::unbounded();
+    let (sub, replies) = crate::broker::delivery::channel();
     sender.send(BrokerRequest::Subscribe(sub)).unwrap();
     // More than both turns can consume. Neither source can run dry.
     sockets(&mut state, busy, 0, 129);
@@ -84,6 +84,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     let cancel = FetchId::next();
     let start = FetchId::next();
     for id in [cancel, start] {
+        replies.reserve(id);
         sender
             .send(BrokerRequest::Fetch(id, Request::default()))
             .unwrap();
@@ -91,6 +92,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     assert!(state.turn(&control, &client));
     assert!(state.waiting.contains(cid, cancel));
     let expire = FetchId::next();
+    replies.reserve(expire);
     state.waiting.push(Pending {
         blocking: None,
         charge: None,
@@ -132,9 +134,9 @@ fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
     let (_keep, _) = register(&mut state, busy);
     let (sender, _ordinary) = register(&mut state, other);
     let (tx, control) = crossbeam_channel::unbounded();
-    let (sub, replies) = crossbeam_channel::unbounded();
+    let (sub, replies) = crate::broker::delivery::channel();
     let (gate, events) = crossbeam_channel::bounded(0);
-    state.clients.get_mut(&busy).unwrap().response_tx = gate;
+    state.clients.get_mut(&busy).unwrap().response_tx = gate.into();
     sockets(&mut state, busy, 0, 200);
     let ws = state.ws_handles[&(busy, 0)].event_rx.clone();
     let sse = state.sse_handles[&(busy, 0)].event_rx.clone();
@@ -147,6 +149,7 @@ fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
     let next = || events.recv_timeout(Duration::from_secs(5)).unwrap();
     next();
     let id = FetchId::next();
+    replies.reserve(id);
     sender.send(BrokerRequest::Subscribe(sub)).unwrap();
     sender
         .send(BrokerRequest::Fetch(id, Request::default()))

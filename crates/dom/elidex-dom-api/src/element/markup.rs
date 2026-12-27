@@ -31,10 +31,8 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
 /// HTML §13.3 step 5.2 (Text), restricted to HTML elements by §2.1.3
 /// XML compatibility. Always escape noscript until the node's scripting
 /// predicate is available (#11-scripting-disabled-predicate-no-document).
-fn text_children_literal(dom: &EcsDom, parent: Entity) -> bool {
-    dom.world().get::<&TagType>(parent).is_ok_and(|tag| {
-        RAW_TEXT_ELEMENTS.contains(&tag.0.as_str()) && dom.is_html_namespace(parent)
-    })
+fn text_children_literal(dom: &EcsDom, parent: Entity, name: &str) -> bool {
+    RAW_TEXT_ELEMENTS.contains(&name) && dom.is_html_namespace(parent)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -187,7 +185,7 @@ pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> DomString {
 }
 
 /// Serialize `entity` itself plus its descendants — opening tag with
-/// attributes, recursive child serialization, closing tag. Shadow
+/// attributes, serialized children, closing tag. Shadow
 /// roots remain skipped per default `SerializeOptions`; for `getHTML`
 /// callers needing shadow visibility, the entity tag is serialized
 /// here and the inner content is routed through
@@ -273,9 +271,7 @@ impl<'a> Walk<'a> {
 }
 
 fn serialize_outer(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
-    let mut html = Vec::new();
-    serialize_node(entity, dom, &mut html, false, walk);
-    DomString::from_units(html)
+    DomString::from_units(serialize(Entry::Node(entity), dom, walk).html)
 }
 
 /// Options controlling shadow root visibility for [`serialize_inner_html_with_options`].
@@ -325,23 +321,82 @@ pub fn serialize_inner_html_with_options(
 }
 
 fn serialize_children(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
-    // HTML §13.3 step 1 precedes even shadow template emission.
-    if dom
-        .world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|tag| walk.serializes_as_void(dom, entity, &tag.0))
-    {
-        return DomString::default();
+    DomString::from_units(serialize(Entry::Contents(entity), dom, walk).html)
+}
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Node(Entity),
+    Contents(Entity),
+}
+
+/// A cursor saves only the next exposed sibling, even for wide child lists.
+/// End tags resume from the stack because template and shadow content can
+/// belong to a different tree from the element being closed.
+enum Action {
+    Siblings { next: Entity, literal: bool },
+    EndElement(Entity),
+    EndTemplate,
+}
+
+#[derive(Default)]
+struct Output {
+    html: Vec<u16>,
+    #[cfg(test)]
+    peak: usize,
+}
+
+/// HTML §13.3 steps 1–6. All descendants, including selected shadow
+/// contents, enter through the same loop. Only open ancestors retain work.
+fn serialize(entry: Entry, dom: &EcsDom, walk: &Walk<'_>) -> Output {
+    let mut out = Output::default();
+    let mut pending = Vec::new();
+    match entry {
+        Entry::Node(node) => emit_node(node, dom, &mut out.html, false, walk, &mut pending),
+        Entry::Contents(node) => {
+            let tag = dom.world().get::<&TagType>(node).ok();
+            if tag
+                .as_ref()
+                .is_some_and(|tag| walk.serializes_as_void(dom, node, &tag.0))
+            {
+                return out;
+            }
+            let literal = tag.is_some_and(|tag| text_children_literal(dom, node, &tag.0));
+            schedule_contents(node, dom, &mut out.html, literal, walk.opts, &mut pending);
+        }
     }
-    let mut html = Vec::new();
-    emit_own_shadow_root_if_needed(entity, dom, &mut html, walk);
-    let raw_text = text_children_literal(dom, entity);
-    // HTML §13.3: a `<template>`'s serialized children are its *template
-    // contents* (the detached fragment), not its (empty) light children.
-    for child in dom.children_iter(serialization_children_root(entity, dom)) {
-        serialize_node(child, dom, &mut html, raw_text, walk);
+    while let Some(action) = pending.pop() {
+        #[cfg(test)]
+        {
+            out.peak = out.peak.max(pending.len() + 1);
+        }
+        match action {
+            Action::Siblings { next, literal } => {
+                if let Some(sibling) = dom.next_exposed_sibling(next) {
+                    pending.push(Action::Siblings {
+                        next: sibling,
+                        literal,
+                    });
+                }
+                emit_node(next, dom, &mut out.html, literal, walk, &mut pending);
+            }
+            Action::EndElement(node) => {
+                if let Ok(tag) = dom.world().get::<&TagType>(node) {
+                    out.html.extend("</".encode_utf16());
+                    out.html.extend(tag.0.encode_utf16());
+                    out.html.push(u16::from(b'>'));
+                }
+            }
+            Action::EndTemplate => out.html.extend("</template>".encode_utf16()),
+        }
     }
-    DomString::from_units(html)
+    out
+}
+
+fn schedule_children(parent: Entity, dom: &EcsDom, literal: bool, pending: &mut Vec<Action>) {
+    if let Some(next) = dom.first_exposed_child(parent) {
+        pending.push(Action::Siblings { next, literal });
+    }
 }
 
 /// The node whose children the HTML fragment serialization algorithm
@@ -392,39 +447,41 @@ fn shadow_root_should_emit(
     opts.serializable_shadow_roots && sr_component.serializable
 }
 
-/// Shared helper: if `entity` is a shadow host and the host's shadow
-/// root meets `opts`'s emission criteria, append a declarative
-/// `<template shadowrootmode>` block describing it. Called both at
-/// the [`serialize_inner_html_with_options`] entry (for the host the
-/// caller asked about) and inside [`serialize_node`] (for descendant
-/// shadow hosts encountered while walking the light tree).
-fn emit_own_shadow_root_if_needed(
+/// HTML §13.3 steps 3–5. Save light content first so any selected shadow
+/// template, including its closing tag, is emitted before the light tree.
+fn schedule_contents(
     entity: Entity,
     dom: &EcsDom,
     html: &mut Vec<u16>,
-    walk: &Walk<'_>,
+    literal: bool,
+    opts: &SerializeOptions,
+    pending: &mut Vec<Action>,
 ) {
+    schedule_children(
+        serialization_children_root(entity, dom),
+        dom,
+        literal,
+        pending,
+    );
+    // Neither branch of step 4.2 can select a root with the default options.
+    if !opts.serializable_shadow_roots && opts.explicit_shadow_roots.is_empty() {
+        return;
+    }
     let Some(sr) = dom.get_shadow_root(entity) else {
         return;
     };
     let Ok(sr_component) = dom.world().get::<&elidex_ecs::ShadowRoot>(sr) else {
         return;
     };
-    if !shadow_root_should_emit(sr, &sr_component, walk.opts) {
+    if !shadow_root_should_emit(sr, &sr_component, opts) {
         return;
     }
-    let sr_copy: elidex_ecs::ShadowRoot = *sr_component;
-    drop(sr_component);
-    emit_shadow_root_template(sr, &sr_copy, dom, html, walk);
+    emit_shadow_start(&sr_component, html);
+    pending.push(Action::EndTemplate);
+    schedule_children(sr, dom, false, pending);
 }
 
-fn emit_shadow_root_template(
-    sr: Entity,
-    sr_component: &elidex_ecs::ShadowRoot,
-    dom: &EcsDom,
-    html: &mut Vec<u16>,
-    walk: &Walk<'_>,
-) {
+fn emit_shadow_start(sr_component: &elidex_ecs::ShadowRoot, html: &mut Vec<u16>) {
     html.extend("<template shadowrootmode=\"".encode_utf16());
     html.extend(
         (match sr_component.mode {
@@ -454,25 +511,18 @@ fn emit_shadow_root_template(
     }
     // HTML §13.3 steps 4.2.8–9: #11-shadow-scoped-custom-element-registry.
     html.push(u16::from(b'>'));
-    for child in dom.children_iter(sr) {
-        serialize_node(child, dom, html, false, walk);
-    }
-    html.extend("</template>".encode_utf16());
 }
 
-fn serialize_node(
+/// HTML §13.3 step 5. Emit this node's prefix and leave its continuation
+/// on the driver's stack. A void element contributes only its start tag.
+fn emit_node(
     entity: Entity,
     dom: &EcsDom,
     html: &mut Vec<u16>,
     in_raw_text: bool,
     walk: &Walk<'_>,
+    pending: &mut Vec<Action>,
 ) {
-    // `EcsDom::children_iter` already skips ShadowRoot entities, so
-    // they never reach this function — shadow visibility is gated by
-    // [`emit_own_shadow_root_if_needed`] on the host instead, which
-    // handles both the outer entity (called from
-    // [`serialize_inner_html_with_options`]) and descendant hosts
-    // (called for every Element below).
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
         walk.push_text_data(&tc.0, in_raw_text, html);
         return;
@@ -543,19 +593,14 @@ fn serialize_node(
         if walk.serializes_as_void(dom, entity, &tag.0) {
             return;
         }
-        emit_own_shadow_root_if_needed(entity, dom, html, walk);
-        let child_raw_text = text_children_literal(dom, entity);
-        // HTML §13.3: a `<template>` serializes its template contents (the
-        // detached fragment), not its (empty) light children.
-        for child in dom.children_iter(serialization_children_root(entity, dom)) {
-            serialize_node(child, dom, html, child_raw_text, walk);
-        }
-        html.extend("</".encode_utf16());
-        html.extend(tag.0.encode_utf16());
-        html.push(u16::from(b'>'));
+        let literal = text_children_literal(dom, entity, &tag.0);
+        pending.push(Action::EndElement(entity));
+        schedule_contents(entity, dom, html, literal, walk.opts, pending);
         return;
     }
-    for child in dom.children_iter(entity) {
-        serialize_node(child, dom, html, false, walk);
-    }
+    schedule_children(entity, dom, false, pending);
 }
+
+#[cfg(test)]
+#[path = "tests_serialization_walk.rs"]
+mod tests_serialization_walk;

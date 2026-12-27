@@ -102,6 +102,46 @@ fn a_failed_read_is_remembered() {
     assert!(db.font_data(id).is_none());
 }
 
+/// The width of a text must not change while the database lives, so a candidate that could not
+/// be read stays out also when its file is back.
+#[test]
+fn a_candidate_that_could_not_be_read_is_not_tried_again() {
+    use crate::{shape_runs, FontStyle, ShapeAxis, TextMeasureParams};
+    let [first, second] = ["first", "second"].map(|name| TempFont::new(name, LATIN));
+    let mut fonts = fontdb::Database::new();
+    fonts.load_font_file(&first.0).unwrap();
+    fonts.load_font_file(&second.0).unwrap();
+    let db = FontDatabase::from_db(fonts);
+    let params = TextMeasureParams {
+        families: &["Straße Å"],
+        font_size: 16.,
+        weight: 400,
+        style: FontStyle::Normal,
+        letter_spacing: 0.,
+        word_spacing: 0.,
+    };
+    let candidate = db.query(params.families, 400, FontStyle::Normal).unwrap();
+    let file = [&first, &second][usize::from(candidate != ids(&db)[0])];
+    let selected = |db: &FontDatabase| {
+        let shaped = shape_runs(db, &params, "A", ShapeAxis::Horizontal);
+        shaped.map(|shaped| shaped.first_face)
+    };
+    std::fs::remove_file(&file.0).unwrap();
+    let without = selected(&db);
+    assert_ne!(without, Some(candidate), "control: it could not be read");
+    std::fs::write(&file.0, LATIN).unwrap();
+    assert_eq!(selected(&db), without);
+    assert!(!db.has_glyph(candidate, 'A'));
+
+    let mut fonts = fontdb::Database::new();
+    fonts.load_font_file(&file.0).unwrap();
+    let new = FontDatabase::from_db(fonts);
+    assert!(
+        new.has_glyph(ids(&new)[0], 'A'),
+        "control: a new database reads it"
+    );
+}
+
 #[test]
 fn shaping_keeps_the_file_for_glyphs_metrics_and_painting() {
     let file = TempFont::new("shaping", LATIN);

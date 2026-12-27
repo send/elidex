@@ -331,6 +331,12 @@ impl VmInner {
     pub(crate) fn drain_timers(&mut self, now: Instant) -> Vec<Result<(), String>> {
         let mut results: Vec<Result<(), String>> = Vec::new();
         loop {
+            // A timer that fires is a task: a worker that closes discards it
+            // (HTML §10.2.2 `dom-workerglobalscope-closing`).
+            #[cfg(feature = "engine")]
+            if self.worker_closing.is_set() {
+                break;
+            }
             // Peek before popping so that a future-dated head stays
             // scheduled; only entries whose deadline is `<= now` are
             // consumed this drain.

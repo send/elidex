@@ -251,7 +251,11 @@ impl VmInner {
     /// Passes `origin` straight through — see
     /// [`dispatch_message_event_at`](Self::dispatch_message_event_at) for the
     /// dedicated-worker `""` vs SW-incumbent origin contract.
+    /// The delivery is a task: a realm that closes discards it.
     pub(in crate::vm) fn dispatch_worker_message(&mut self, data_json: &str, origin: &str) {
+        if self.worker_closing.is_set() {
+            return;
+        }
         let global_id = self.global_object;
         let ObjectKind::HostObject {
             entity_bits: target_bits,
@@ -398,9 +402,8 @@ fn native_worker_close(
 ) -> Result<JsValue, VmError> {
     // HTML “close a worker” step 1 discards local tasks. Messages already
     // sent to the parent belong to its queue.
-    ctx.vm.pending_tasks.clear();
-    ctx.vm.deferred_tasks.clear();
-    ctx.vm.worker_close_requested = true;
+    ctx.vm.discard_tasks();
+    ctx.vm.worker_closing.set();
     Ok(JsValue::Undefined)
 }
 
