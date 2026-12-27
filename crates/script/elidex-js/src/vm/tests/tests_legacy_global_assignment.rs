@@ -24,17 +24,15 @@ mod legacy {
     use std::rc::Rc;
     use std::time::Duration;
 
-    use elidex_api_workers::{spawn_worker, WorkerToParent};
     use elidex_net::broker::NetworkHandle;
-    use elidex_net::CredentialsMode;
     use elidex_plugin::EngineMode;
     use url::Url;
 
     use super::super::super::test_helpers::with_page;
-    use super::super::super::worker_thread::run_worker_with_source;
     use super::super::tests_global_object_record::with_service_worker_vm;
     use super::super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
     use super::super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
+    use super::super::tests_worker_parent::{pump_until, with_main_vm_in};
     use super::super::Vm;
 
     /// Run `f` in a dedicated worker that can load each of `helpers` once.
@@ -391,46 +389,33 @@ mod legacy {
         });
     }
 
-    /// The first message of a dedicated worker whose script is `source`.
-    fn first_message(source: &'static str, mode: EngineMode) -> WorkerToParent {
-        let url = Url::parse(WORKER_URL).unwrap();
-        let handle = spawn_worker(String::new(), move |channel| {
-            run_worker_with_source(
-                source,
-                &url,
-                String::new(),
-                true,
-                CredentialsMode::SameOrigin,
-                None,
-                mode,
-                &channel,
-            );
-        });
-        // The sleep is a poll cadence, not a bound (`.config/nextest.toml`).
-        loop {
-            match handle.try_recv() {
-                Ok(message) => return message,
-                Err(crossbeam_channel::TryRecvError::Empty) => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("the worker exited without a message: {error}"),
-            }
-        }
-    }
-
     /// A worker's realm has the mode of the VM that spawns it.
     #[test]
     fn the_first_script_of_a_worker_has_the_options_of_its_realm() {
-        const SOURCE: &str = "first10 = 42; postMessage(first10); close();";
-        match first_message(SOURCE, EngineMode::BrowserCompat) {
-            WorkerToParent::PostMessage { data } => assert_eq!(data, "42"),
-            other => panic!("expected the message, got {other:?}"),
-        }
-        match first_message(SOURCE, EngineMode::BrowserCore) {
-            WorkerToParent::Error { message, .. } => {
-                assert!(message.contains("first10"), "{message}");
-            }
-            other => panic!("expected the error, got {other:?}"),
+        const SPAWN: &str = "globalThis.got = null; globalThis.failed = null;
+            const w = new Worker(
+                'data:text/javascript,first10 = 42; postMessage(first10); close();');
+            w.onmessage = function (e) { got = e.data; };
+            w.onerror = function (e) { failed = e.message; };";
+        for (mode, expected) in [
+            (EngineMode::BrowserCompat, "got === 42 && failed === null"),
+            (
+                EngineMode::BrowserCore,
+                "got === null && failed.includes('first10')",
+            ),
+        ] {
+            with_main_vm_in(mode, |vm| {
+                run(vm, &[SPAWN]);
+                assert!(
+                    pump_until(
+                        vm,
+                        "got !== null || failed !== null",
+                        Duration::from_secs(5)
+                    ),
+                    "neither a message nor an error from the worker under {mode:?}"
+                );
+                assert_true(vm, expected);
+            });
         }
     }
 }
