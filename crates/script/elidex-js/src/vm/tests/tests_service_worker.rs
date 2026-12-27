@@ -20,14 +20,16 @@ use elidex_api_sw::{
 use elidex_ecs::EcsDom;
 use elidex_net::broker::NetworkHandle;
 use elidex_net::{HttpVersion, Response as NetResponse};
-use elidex_plugin::{channel_pair, LocalChannel};
+use elidex_plugin::{channel_pair, ClosingFlag, LocalChannel};
 use elidex_script_session::SessionCore;
 use elidex_storage_core::SqliteConnection;
 
 use super::super::host::cache::CacheBackend;
 use super::super::host_data::HostData;
-use super::super::sw_thread::{deadline_passed, run_service_worker};
+use super::super::sw_thread::{deadline_passed, pump_lifetime, pump_response, run_service_worker};
+use super::super::value::JsValue;
 use super::super::Vm;
+use super::tests_worker::with_service_worker_vm;
 
 const SCRIPT_URL: &str = "https://example.com/sw.js";
 const SCOPE_URL: &str = "https://example.com/";
@@ -67,6 +69,7 @@ fn deadline_passed_some_is_now_at_or_after_the_deadline() {
 /// A spawned SW thread + the content-side channel driving it.
 struct Harness {
     content: LocalChannel<ContentToSw, SwToContent>,
+    closing: ClosingFlag,
     join: Option<JoinHandle<()>>,
 }
 
@@ -114,6 +117,8 @@ impl Harness {
         engine_mode: elidex_plugin::EngineMode,
     ) -> Self {
         let (sw_ch, content_ch) = channel_pair::<SwToContent, ContentToSw>();
+        let closing = ClosingFlag::default();
+        let sw_closing = closing.clone();
         let source = source.to_string();
         let join = std::thread::spawn(move || {
             let script_url = url::Url::parse(SCRIPT_URL).unwrap();
@@ -124,6 +129,7 @@ impl Harness {
                 &script_url,
                 &scope,
                 &sw_ch,
+                sw_closing,
                 nh,
                 cache_conn,
                 clients,
@@ -133,6 +139,7 @@ impl Harness {
         });
         Harness {
             content: content_ch,
+            closing,
             join: Some(join),
         }
     }
@@ -337,6 +344,30 @@ fn install_wait_until_never_settles_times_out() {
         }
     ));
     h.shutdown();
+}
+
+/// Terminate Service Worker, step 1.4: a message that waits is discarded.
+#[test]
+fn a_closing_service_worker_handles_no_message() {
+    let h = Harness::spawn("self.oninstall = () => {};");
+    h.closing.set();
+    h.send(ContentToSw::Install);
+    assert!(h.next_reply().is_none());
+}
+
+/// A pump that waits for a promise ends with the realm, long before its deadline.
+#[test]
+fn a_closing_service_worker_waits_for_no_promise() {
+    with_service_worker_vm(|vm| {
+        let JsValue::Object(promise) = vm.eval("new Promise(() => {})").unwrap() else {
+            panic!("a promise");
+        };
+        vm.inner.worker_closing.set();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        assert!(!pump_lifetime(&mut vm.inner, &[promise], Some(deadline)));
+        assert!(pump_response(&mut vm.inner, promise, Some(deadline)).is_none());
+        assert!(!deadline_passed(Some(deadline), std::time::Instant::now()));
+    });
 }
 
 #[test]

@@ -85,7 +85,7 @@ impl VmInner {
     pub(in crate::vm) fn tick_network(&mut self) {
         if let Some(handle) = self.network_handle.clone() {
             for (fetch_id, result) in handle.drain_fetch_responses_only() {
-                if self.worker_close_requested {
+                if self.worker_closing.is_set() {
                     break;
                 }
                 self.settle_fetch(fetch_id, result);
@@ -129,7 +129,7 @@ impl VmInner {
             // finding 3 sibling-conn keepalive).
             let batch = handle.buffered_len();
             for _ in 0..batch {
-                if self.worker_close_requested {
+                if self.worker_closing.is_set() {
                     break;
                 }
                 let Some(event) = handle.pop_buffered_front() else {

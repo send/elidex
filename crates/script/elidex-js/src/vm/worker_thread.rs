@@ -32,7 +32,7 @@ use crossbeam_channel::RecvTimeoutError;
 use elidex_api_workers::{ParentToWorker, WorkerToParent};
 use elidex_ecs::EcsDom;
 use elidex_net::broker::NetworkHandle;
-use elidex_plugin::LocalChannel;
+use elidex_plugin::{ClosingFlag, LocalChannel};
 use elidex_script_session::SessionCore;
 
 use super::host_data::HostData;
@@ -66,6 +66,7 @@ pub(crate) fn run_worker(
     network_handle: Option<NetworkHandle>,
     engine_mode: elidex_plugin::EngineMode,
     channel: &WorkerChannel,
+    closing: ClosingFlag,
 ) {
     let source = match obtain_worker_source(script_url, credentials, network_handle.as_ref()) {
         Ok(source) => source,
@@ -84,6 +85,7 @@ pub(crate) fn run_worker(
         network_handle,
         engine_mode,
         channel,
+        closing,
     );
 }
 
@@ -158,6 +160,7 @@ pub(crate) fn run_worker_with_source(
     network_handle: Option<NetworkHandle>,
     engine_mode: elidex_plugin::EngineMode,
     channel: &WorkerChannel,
+    closing: ClosingFlag,
 ) {
     // Declared before `vm` so they outlive it: `vm`'s `HostData` holds raw
     // pointers into `session` / `dom` and must drop first (reverse declaration
@@ -174,6 +177,7 @@ pub(crate) fn run_worker_with_source(
         credentials,
         engine_mode,
     );
+    vm.inner.worker_closing = closing;
     vm.install_host_data(HostData::new());
     if let Some(handle) = network_handle {
         vm.install_network_handle(Rc::new(handle));
@@ -199,7 +203,7 @@ pub(crate) fn run_worker_with_source(
     drain_outgoing(&mut vm, channel);
 
     loop {
-        if vm.inner.worker_close_requested {
+        if vm.inner.worker_closing.is_set() {
             let _ = channel.send(WorkerToParent::Closed);
             break;
         }
@@ -219,7 +223,7 @@ pub(crate) fn run_worker_with_source(
         vm.inner.pump_once();
         drain_outgoing(&mut vm, channel);
 
-        if vm.inner.worker_close_requested {
+        if vm.inner.worker_closing.is_set() {
             let _ = channel.send(WorkerToParent::Closed);
             break;
         }
@@ -241,12 +245,12 @@ impl VmInner {
     /// are tasks the closed event loop discards (HTML §10.2.2
     /// `dom-workerglobalscope-closing`: "timers stop firing, notifications for
     /// all pending background operations are dropped"). Tasks queued after the
-    /// flag never enter the queue (`queue_task`). The service-worker realm never
-    /// sets the flag.
+    /// flag never enter the queue (`queue_task`), and those that wait are discarded
+    /// (`run_first_task`).
     pub(crate) fn pump_once(&mut self) {
         self.settle_tasks_and_reactions();
         self.drain_microtasks();
-        if self.worker_close_requested {
+        if self.worker_closing.is_set() {
             return;
         }
         self.drain_timers(std::time::Instant::now());
