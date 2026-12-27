@@ -12,7 +12,9 @@ use super::{
 use crate::element::tree::extend_text_units;
 
 impl Range {
-    /// Concatenate text content within the range.
+    /// DOM §5.6 Range stringifier. For different containers the walk below
+    /// can include children before an Element start offset or omit children
+    /// before an Element end offset (`#11-range-tostring-boundary-text`).
     #[must_use]
     pub fn to_string(&self, dom: &EcsDom) -> DomString {
         if self.collapsed() {
@@ -276,9 +278,9 @@ impl Range {
     ///   into the fragment (steps 4.1/16.1/19.1) and the clone here uses
     ///   `create_text_with_owner` — a Comment needs a `create_comment_with_owner`
     ///   clone (non-trivial).
-    ///   Deferred to `#11-range-comment-extract-clone` (B1.3-ii plan §8); a
-    ///   same-container Comment `extractContents` is a no-op this slice
-    ///   (`deleteContents` on the same range DOES splice + record).
+    ///   A same-container Comment falls through to the child-list path:
+    ///   its data stays intact but the end moves to the start
+    ///   (`#11-range-comment-extract-clone`).
     #[allow(clippy::too_many_lines)]
     pub fn extract_contents(&mut self, dom: &mut EcsDom) -> (Entity, Vec<MutationRecord>) {
         // *extract* step 1: a new DocumentFragment whose node document is
@@ -447,6 +449,9 @@ impl Range {
     ) -> Option<(Entity, usize, Vec<MutationRecord>)> {
         let start_container = self.start_container;
         let start_offset = self.start_offset;
+        // Both reference selection and splitting test exactly Text here.
+        // CDATASection currently takes the child-container path
+        // (`#11-range-insert-node-validity`).
         let is_text = dom.node_kind(start_container) == Some(NodeKind::Text);
 
         // Spec step 2-5: compute referenceNode + parent.
@@ -575,8 +580,8 @@ impl Range {
         // `child_list_uncapped` (NOT `children_iter`): after expanding a
         // fragment wider than `MAX_ANCESTOR_DEPTH`, `parent` has more children
         // than the cap, so a capped `position`/`count` would under-count and
-        // step 13 would set the range end short of the inserted tail (Codex
-        // PR418 R2). Match the uncapped `apply_*` expansion.
+        // step 13 would set the end short of the inserted tail if the
+        // range is collapsed at that step. Match the uncapped expansion.
         let parent_children = dom.child_list_uncapped(parent);
         let new_offset = match reference_node {
             Some(rn) => parent_children.iter().position(|&c| c == rn).unwrap_or(0),

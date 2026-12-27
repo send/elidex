@@ -321,35 +321,15 @@ mod engine_feature {
         // -------------------------------------------------------------
         // D-8 PR-A2: Range / TreeWalker / NodeIterator live state
         // -------------------------------------------------------------
-        /// HostData-side `LiveRangeRegistry` (DOM §5.6 live ranges).  Shares the `Arc<Mutex<HashMap<RangeId, Range>>>`
-        /// hash with the `MutationBridge` installed via
-        /// `EcsDom::set_mutation_hook` at `Vm::bind`.  Hook fires
-        /// from engine-side mutations (insert / remove / text-change /
-        /// replace-data / split-text / normalize-merge) apply
-        /// boundary adjustments synchronously through the shared
-        /// `Arc`.  See `crates/dom/elidex-dom-api/src/range/live.rs`
-        /// for the consumer-side machinery and
-        /// `crates/dom/elidex-dom-api/src/mutation_bridge.rs` for
-        /// the multi-consumer wrapper that pairs with this field.
-        ///
-        /// **Persisted across unbind cycles?**  No — cleared by
-        /// `clear` on `Vm::unbind` (range identity does not span
-        /// rebinds; the JS-side Range wrappers re-register via
-        /// `document.createRange()` after rebind).
+        /// At bind, `EcsDom::set_mutation_dispatcher` installs a
+        /// `ConsumerDispatcher` whose live-range consumer shares this
+        /// registry's storage and adjusts boundaries synchronously.
+        /// Unbind currently clears registrations. A later
+        /// `document.createRange()` allocates a fresh ID and wrapper.
         pub(crate) live_range_registry: elidex_dom_api::LiveRangeRegistry,
-        /// Shared `Arc<Mutex<HashMap<NodeIteratorId, NodeIteratorState>>>`
-        /// held jointly with the `MutationBridge` installed on
-        /// `EcsDom`.  The shared half lets the bridge's
-        /// `after_remove_with_descendants` callback apply WHATWG
-        /// §6.1 NodeIterator pre-remove steps to every registered iterator
-        /// synchronously inside the engine fire site.
-        ///
-        /// **Lock ordering** (plan-v4 §A-NI-1 Round 2 IMP-3): the
-        /// bridge acquires `live_range_registry`'s inner `ranges`
-        /// lock FIRST, releases, then acquires this map's lock —
-        /// **no nested locking**.  Enforced syntactically by
-        /// disjoint-block scoping inside
-        /// `MutationBridge::after_remove_with_descendants`.
+        /// Shared with the dispatcher’s NodeIterator consumer for DOM §6.1
+        /// pre-remove steps. Dispatch calls the live-range handler first.
+        /// Its lock is released before the iterator handler takes this lock.
         pub(crate) node_iterator_states_shared:
             std::sync::Arc<std::sync::Mutex<HashMap<u64, elidex_dom_api::NodeIteratorState>>>,
         /// Per-iterator wrapper `ObjectId` cache.  Mirrors the
@@ -544,15 +524,8 @@ mod engine_feature {
 
     impl HostData {
         pub fn new() -> Self {
-            // D-8 PR-A2: create the shared `Arc<Mutex<HashMap>>` that
-            // binds HostData to the future `MutationBridge` via the
-            // canonical pair-construction in `Vm::bind`.  Held empty
-            // here; populated by VM-side NodeIterator ctor +
-            // adjusted by the bridge's
-            // `after_remove_with_descendants` hook.  The
-            // `LiveRangeRegistry` factory below produces the half
-            // owned by HostData; `Vm::bind` swaps it for the
-            // multi-consumer pair when wiring the hook.
+            // Bind replaces this empty registry with the one paired with
+            // the dispatcher's live-range consumer.
             let (live_range_registry, _initial_bridge_unused) =
                 elidex_dom_api::LiveRangeRegistry::new_pair();
             Self {
