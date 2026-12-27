@@ -566,6 +566,10 @@ async fn cancelling_one_h2_stream_leaves_its_sibling_alive() {
     };
     let client = async {
         transport.send(&request, None).await.unwrap();
+        // The first response can arrive before the pool observes SETTINGS.
+        // Both siblings must fit on the connection accepted by the peer.
+        let flow = transport.pool.test_flow().unwrap();
+        flow.wait_for_multiplexing().await;
         let (a, b) = tokio::join!(biased;transport.send(&request,Some(&cancel)),transport.send(&request,None));
         assert_eq!(a.unwrap_err().kind, NetErrorKind::Cancelled);
         b.unwrap();
