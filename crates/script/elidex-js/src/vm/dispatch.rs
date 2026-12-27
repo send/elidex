@@ -11,7 +11,6 @@ use super::coerce_ops::{
 };
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
-use super::global_env::GlobalReference;
 use super::value::{FrameCompletion, GeneratorStatus, JsValue, VmError};
 use super::VmInner;
 
@@ -203,21 +202,9 @@ impl VmInner {
                     }
                 }
                 Op::SetGlobalRef => {
-                    let name_idx = self.read_u32_op();
-                    let ic_idx = self.read_u32_op() as usize;
-                    // The value stays on the stack, a root, while a setter runs.
-                    let value = self.peek()?;
-                    let below = self.stack.len().checked_sub(2);
-                    let reference = below
-                        .and_then(|at| GlobalReference::from_stack_value(self.stack[at]))
-                        .ok_or_else(|| VmError::internal("no reference under the value"))?;
-                    match self.ic_set_global_ref(func_id, name_idx, ic_idx, reference, value) {
-                        Ok(()) => {
-                            self.pop()?;
-                            self.pop()?;
-                            self.stack.push(value);
-                        }
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    let store = self.read_global_store()?;
+                    if let Err(e) = self.set_global_ref(func_id, store) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::InitializeGlobalBinding => {

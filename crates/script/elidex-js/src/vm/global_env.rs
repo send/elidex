@@ -296,11 +296,18 @@ impl VmInner {
                 let found = self
                     .locate_in_object_record(name)
                     .ok_or_else(|| self.global_not_assignable(name))?;
-                if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
-                    self.fill_get_prop_ic(global, &found, cache.0, cache.1);
-                }
+                self.cache_own_global_data(&found, cache);
                 self.set_property_val(JsValue::Object(global), name, value)
             }
+        }
+    }
+
+    /// Record in the inline cache the place of a property of the global object
+    /// that was found, if it is an own data property.
+    pub(super) fn cache_own_global_data(&mut self, found: &FoundProperty, cache: (FuncId, usize)) {
+        if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
+            let global = self.global_object;
+            self.fill_get_prop_ic(global, found, cache.0, cache.1);
         }
     }
 

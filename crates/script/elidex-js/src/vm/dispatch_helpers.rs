@@ -8,6 +8,7 @@ use crate::bytecode::compiled::Constant;
 
 use super::coerce::to_number;
 use super::coerce_ops::to_numeric;
+use super::global_env::GlobalReference;
 use super::value::{FuncId, JsValue, StringId, VmError};
 use super::VmInner;
 
@@ -21,6 +22,15 @@ fn parse_bigint_literal(s: &str) -> Option<BigInt> {
         _ => (10, s),
     };
     BigInt::parse_bytes(digits.as_bytes(), radix)
+}
+
+/// The operands of a write through a reference to a global identifier.
+#[derive(Clone, Copy)]
+pub(super) struct GlobalStore {
+    pub(super) name_idx: u32,
+    pub(super) ic_idx: usize,
+    pub(super) reference: GlobalReference,
+    pub(super) value: JsValue,
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +273,46 @@ impl VmInner {
                 Err(e)
             }
         }
+    }
+
+    /// Read the operands of `Op::SetGlobalRef`: the name and the cache slot
+    /// from the bytecode, the reference and the value from the stack. The
+    /// value stays on the stack, a root, while a setter runs.
+    #[inline]
+    pub(super) fn read_global_store(&mut self) -> Result<GlobalStore, VmError> {
+        let name_idx = self.read_u32_op();
+        let ic_idx = self.read_u32_op() as usize;
+        let value = self.peek()?;
+        let below = self.stack.len().checked_sub(2);
+        let reference = below
+            .and_then(|at| GlobalReference::from_stack_value(self.stack[at]))
+            .ok_or_else(|| VmError::internal("no reference under the value"))?;
+        Ok(GlobalStore {
+            name_idx,
+            ic_idx,
+            reference,
+            value,
+        })
+    }
+
+    /// `Op::SetGlobalRef` — `[reference value -- value]`.
+    #[inline]
+    pub(super) fn set_global_ref(
+        &mut self,
+        func_id: FuncId,
+        store: GlobalStore,
+    ) -> Result<(), VmError> {
+        let GlobalStore {
+            name_idx,
+            ic_idx,
+            reference,
+            value,
+        } = store;
+        self.ic_set_global_ref(func_id, name_idx, ic_idx, reference, value)?;
+        self.pop()?;
+        self.pop()?;
+        self.stack.push(value);
+        Ok(())
     }
 
     /// `Op::IncProp` / `Op::DecProp` — `[object -- numeric]`, plus the name and
