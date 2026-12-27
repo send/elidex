@@ -491,3 +491,4 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
 }
 
 mod admission;
+mod capacity;

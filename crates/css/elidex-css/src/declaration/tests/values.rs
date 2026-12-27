@@ -263,8 +263,6 @@ fn parse_number_properties() {
         ("flex-grow", "2", 2.0),
         ("flex-shrink", "0", 0.0),
         ("line-height", "1.5", 1.5),
-        ("grid-column-start", "2", 2.0),
-        ("grid-row-end", "3", 3.0),
     ] {
         let decls = parse_single(prop, input);
         assert_eq!(decls.len(), 1, "{prop}: {input}");
@@ -278,8 +276,15 @@ fn parse_number_properties() {
 
 #[test]
 fn integer_literals_keep_their_exact_payload_and_css_text() {
-    for property in ["order", "z-index"] {
-        for n in [i32::MIN, -16_777_217, -1, 16_777_217, i32::MAX] {
+    for property in [
+        "order",
+        "z-index",
+        "grid-column-start",
+        "grid-column-end",
+        "grid-row-start",
+        "grid-row-end",
+    ] {
+        for n in [i32::MIN, -16_777_217, -1, 2, 3, 16_777_217, i32::MAX] {
             let input = n.to_string();
             let decls = parse_single(property, &input);
             assert_eq!(decls[0].value, CssValue::Integer(n));
@@ -943,5 +948,22 @@ fn content_alignment_cssom_round_trip() {
     }
     for input in ["safe stretch", "center end", "first", "unsafe space-around"] {
         assert!(parse_value_for_property("align-content", input, None).is_none());
+    }
+}
+
+#[test]
+fn plain_counter_names_keep_existing_css_wide_exclusions() {
+    for name in ["Initial", "INHERIT", "unset", "ReVeRt"] {
+        assert!(
+            parse_single("counter-reset", &format!("index 1 {name} 2")).is_empty(),
+            "{name}"
+        );
+    }
+    for name in ["revert-layer", "Revert-Rule"] {
+        assert_eq!(
+            parse_single("counter-reset", &format!("index 1 {name} 2")).len(),
+            1,
+            "{name}"
+        );
     }
 }

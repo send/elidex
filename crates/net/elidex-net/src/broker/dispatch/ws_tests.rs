@@ -13,6 +13,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     broker.clients.insert(
         cid,
         Client {
+            started: 0,
             family: FamilyId(cid),
             ended: Arc::default(),
             response_tx: feedback,

@@ -564,7 +564,12 @@ pub(super) fn parse_columns_shorthand(input: &mut Parser) -> Vec<Declaration> {
                         continue;
                     }
                     if count.is_none() {
-                        if let Ok(n) = input.try_parse(parse_column_count_value) {
+                        if let Ok(n) = input.try_parse(|i| {
+                            elidex_plugin::css_resolve::strict::parse_positive_integer(
+                                i,
+                                "column-count",
+                            )
+                        }) {
                             count = Some(n);
                             continue;
                         }
@@ -584,16 +589,6 @@ pub(super) fn parse_columns_shorthand(input: &mut Parser) -> Vec<Declaration> {
             },
         )
         .unwrap_or_default()
-}
-
-/// Parse an explicit count after disambiguating auto.
-fn parse_column_count_value(input: &mut Parser) -> Result<CssValue, ()> {
-    let n = input.expect_integer().map_err(|_| ())?;
-    if n < 1 {
-        return Err(());
-    }
-    #[allow(clippy::cast_precision_loss)]
-    Ok(CssValue::Number(n as f32))
 }
 
 /// Parse a color value, including `currentcolor` keyword.
@@ -668,8 +663,10 @@ pub(super) fn parse_counter_list(
                 }) else {
                     break;
                 };
-                // Reject CSS-wide keywords.
-                if matches!(ident.as_str(), "inherit" | "initial" | "unset" | "revert") {
+                // Preserve existing exclusions until #11-css-wide-revert-keyword.
+                if elidex_plugin::is_css_wide_keyword(&ident)
+                    && !matches!(ident.as_str(), "revert-layer" | "revert-rule")
+                {
                     return Err(());
                 }
                 items.push(CssValue::Keyword(ident));

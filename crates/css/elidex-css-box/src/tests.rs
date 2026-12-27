@@ -464,7 +464,7 @@ fn resolve_box_decoration_break() {
 #[test]
 fn parse_orphans() {
     let result = parse("orphans", "3");
-    assert_eq!(result[0].value, CssValue::Number(3.0));
+    assert_eq!(result[0].value, CssValue::Integer(3));
 }
 
 #[test]
@@ -480,9 +480,9 @@ fn resolve_orphans_widows() {
     let h = handler();
     let ctx = default_ctx();
     let mut style = ComputedStyle::default();
-    h.resolve("orphans", &CssValue::Number(5.0), &ctx, &mut style);
+    h.resolve("orphans", &CssValue::Integer(5), &ctx, &mut style);
     assert_eq!(style.orphans, 5);
-    h.resolve("widows", &CssValue::Number(3.0), &ctx, &mut style);
+    h.resolve("widows", &CssValue::Integer(3), &ctx, &mut style);
     assert_eq!(style.widows, 3);
 }
 

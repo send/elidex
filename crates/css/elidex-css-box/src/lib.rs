@@ -187,7 +187,9 @@ impl CssPropertyHandler for BoxHandler {
                 parse_keyword(input, &["auto", "avoid", "avoid-page", "avoid-column"])?
             }
             "box-decoration-break" => parse_keyword(input, &["slice", "clone"])?,
-            "orphans" | "widows" => parse_positive_integer(input, name)?,
+            "orphans" | "widows" => {
+                elidex_plugin::css_resolve::strict::parse_positive_integer(input, name)?
+            }
 
             // "overflow" shorthand is expanded into overflow-x/y by elidex-css
             // before reaching this handler. It remains in BOX_PROPERTIES for
@@ -340,19 +342,13 @@ impl CssPropertyHandler for BoxHandler {
                 );
             }
             "orphans" => {
-                if let CssValue::Number(n) = value {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    {
-                        style.orphans = (*n as u32).max(1);
-                    }
+                if let CssValue::Integer(n) = *value {
+                    style.orphans = n.max(1).unsigned_abs();
                 }
             }
             "widows" => {
-                if let CssValue::Number(n) = value {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    {
-                        style.widows = (*n as u32).max(1);
-                    }
+                if let CssValue::Integer(n) = *value {
+                    style.widows = n.max(1).unsigned_abs();
                 }
             }
 
@@ -408,7 +404,7 @@ impl CssPropertyHandler for BoxHandler {
                 CssValue::Keyword("auto".to_string())
             }
             "box-decoration-break" => CssValue::Keyword("slice".to_string()),
-            "orphans" | "widows" => CssValue::Number(2.0),
+            "orphans" | "widows" => CssValue::Integer(2),
 
             _ => CssValue::Initial,
         }
@@ -513,10 +509,8 @@ impl CssPropertyHandler for BoxHandler {
             "break-after" => keyword_from(&style.break_after),
             "break-inside" => keyword_from(&style.break_inside),
             "box-decoration-break" => keyword_from(&style.box_decoration_break),
-            #[allow(clippy::cast_precision_loss)]
-            "orphans" => CssValue::Number(style.orphans as f32),
-            #[allow(clippy::cast_precision_loss)]
-            "widows" => CssValue::Number(style.widows as f32),
+            "orphans" => CssValue::Integer(i32::try_from(style.orphans).unwrap_or(i32::MAX)),
+            "widows" => CssValue::Integer(i32::try_from(style.widows).unwrap_or(i32::MAX)),
 
             _ => CssValue::Initial,
         }
@@ -563,26 +557,6 @@ fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
 }
 
 /// Parse opacity: a number clamped to 0.0..=1.0.
-fn parse_positive_integer(
-    input: &mut cssparser::Parser<'_, '_>,
-    prop: &str,
-) -> Result<CssValue, ParseError> {
-    let n = input.expect_integer().map_err(|_| ParseError {
-        property: prop.into(),
-        input: String::new(),
-        message: "expected positive integer".into(),
-    })?;
-    if n < 1 {
-        return Err(ParseError {
-            property: prop.into(),
-            input: n.to_string(),
-            message: "value must be >= 1".into(),
-        });
-    }
-    #[allow(clippy::cast_precision_loss)]
-    Ok(CssValue::Number(n as f32))
-}
-
 fn parse_opacity(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
     let token = input.next().map_err(|_| ParseError {
         property: String::new(),

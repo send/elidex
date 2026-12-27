@@ -311,16 +311,16 @@ pub(crate) enum EndingsKind {
 }
 
 /// File API §3.1.1 selects CRLF on platforms that use it and LF elsewhere.
-/// The VM currently normalises CRLF, CR and LF to LF on every platform.
-fn normalize_line_endings_native(s: &str) -> String {
+fn normalize_line_endings_native(s: &str, crlf: bool) -> String {
+    let newline = if crlf { "\r\n" } else { "\n" };
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\r' {
-            if chars.peek() == Some(&'\n') {
+        if matches!(c, '\r' | '\n') {
+            if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
             }
-            out.push('\n');
+            out.push_str(newline);
         } else {
             out.push(c);
         }
@@ -421,7 +421,7 @@ fn append_usv_bytes(out: &mut Vec<u8>, raw: &str, endings: EndingsKind) {
     match endings {
         EndingsKind::Transparent => out.extend_from_slice(raw.as_bytes()),
         EndingsKind::Native => {
-            let normalised = normalize_line_endings_native(raw);
+            let normalised = normalize_line_endings_native(raw, cfg!(windows));
             out.extend_from_slice(normalised.as_bytes());
         }
     }
@@ -703,3 +703,13 @@ fn native_blob_array_buffer(
 // [`super::array_buffer::relative_index`].  Not hoisted into a
 // dedicated helpers module because it only serves these two call
 // sites at present.
+
+#[test]
+fn conversion_native_endings_fold_each_newline_once() {
+    let input = "α\rb\r\nc\n\n";
+    assert_eq!(normalize_line_endings_native(input, false), "α\nb\nc\n\n");
+    assert_eq!(
+        normalize_line_endings_native(input, true),
+        "α\r\nb\r\nc\r\n\r\n"
+    );
+}

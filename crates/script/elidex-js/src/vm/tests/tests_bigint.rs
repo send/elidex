@@ -279,3 +279,16 @@ fn bigint_as_int_n_fractional_bits_truncates() {
     // `ToIndex` (ECMA-262 §7.1.24) calls `ToIntegerOrInfinity` (§7.1.5), which truncates 8.5 to 8.
     assert_eq!(eval_string("BigInt.asIntN(8.5, 127n).toString()"), "127");
 }
+
+#[test]
+fn conversion_bigint_width_rejects_numbers_after_to_primitive() {
+    assert!(eval_bool(
+        "var errors = 0, calls = 0;
+         var val = {valueOf() { calls++; return 1; }};
+         for (var f of [BigInt.asIntN, BigInt.asUintN]) {
+             try { f(8, 1); } catch (e) { if (e instanceof TypeError) errors++; }
+             try { f(0, val); } catch (e) { if (e instanceof TypeError) errors++; }
+         }
+         errors === 4 && calls === 2 && BigInt(1) === 1n && BigInt.asIntN(8, '255') === -1n;"
+    ));
+}
