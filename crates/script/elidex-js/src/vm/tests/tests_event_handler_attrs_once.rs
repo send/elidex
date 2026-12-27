@@ -175,7 +175,8 @@ fn c5_iii_clone_idl_write_survives_insert() {
     });
 }
 
-// ---- C6 (guard): a DOMParser element's attribute is delivered at its insertion ----
+// ---- C6 (guard): a DOMParser element's handler, set at its creation, runs once the element is
+// in the live document ----
 #[test]
 fn c6_domparser_element_delivered_at_insert() {
     with_page(|vm| {
@@ -288,7 +289,7 @@ fn c12_removed_attribute_on_clone_delivers_nothing() {
     });
 }
 
-// ---- C13 (guard): both parser tiers deliver at insertion ----
+// ---- C13 (guard): both parser tiers deliver ----
 #[test]
 fn c13_both_parser_tiers_deliver() {
     with_page(|vm| {
@@ -341,7 +342,8 @@ fn c14_template_contents_handler_runs() {
     });
 }
 
-// ---- C15 (spec pin, W-K5 DOMParser): the raw value at the post-build insertion reads null ----
+// ---- C15 (spec pin, W-K5 DOMParser): the raw value set at creation reads null, before and
+// after an insertion into another DOMParser document ----
 #[test]
 fn c15_domparser_element_gets_raw_value_at_insertion() {
     with_page(|vm| {

@@ -140,8 +140,9 @@ fn compile_gate_does_not_gate_bound_document_targets() {
         // A detached main-document element: the node document is the bound
         // document — its raw handler compiles and runs.
         assert!(eval_bool(vm, "globalThis.detachedRan"));
-        // The Window entity: settings clause only (enabled here); HEAD's
-        // outcome under X-W — the raw value lands on the Window and runs.
+        // The Window entity: settings clause only (enabled here). The node
+        // document of `b2` is active, so its target is the Window (HTML
+        // §8.1.8.1 *determine the target of an event handler* step 4).
         assert!(eval_bool(vm, "globalThis.windowRan"));
     });
 }
@@ -361,10 +362,8 @@ fn c8g_multi_attribute_callback_survives_first_insertion() {
 }
 
 // ---- C8h (spec pin, NR8 (b)): a Window-reflecting body name in a DOMParser
-// document is element-targeted at HEAD (X-W); N1's getter reads null (arm 3:
-// the node clause fires) where HEAD compiled the attribute, and dispatch runs
-// nothing. Spec: null and nothing runs (the event handler IDL attribute's
-// getter: *determine the target of an event handler* step 3 returns null for a
+// document has no target: the getter reads null and dispatch runs nothing
+// (HTML §8.1.8.1 *determine the target of an event handler* step 3: null for a
 // node document that is not active) ----
 #[test]
 fn c8h_spec_pin_window_reflecting_body_name_in_domparser_doc() {
