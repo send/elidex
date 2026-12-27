@@ -64,6 +64,9 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
                 style.color = *c;
             }
         }
+        "background-position" | "background-size" => {
+            crate::interpolate::layers::apply(style, property, value);
+        }
         "background-color" => {
             if let CssValue::Color(c) = value {
                 style.background_color = *c;
