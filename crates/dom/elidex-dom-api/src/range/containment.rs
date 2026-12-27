@@ -113,7 +113,7 @@ fn partition_children(
         ChildPartition {
             first_partial: first,
             contained: list[lo..hi].to_vec(),
-            last_partial: last_partial,
+            last_partial,
         },
         (common, lo),
     ))
