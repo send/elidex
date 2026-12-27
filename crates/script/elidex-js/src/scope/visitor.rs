@@ -9,7 +9,7 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::span::Span;
 
-use super::{has_use_strict, BindingKind, ScopeKind, ScopePart, ScopeState};
+use super::{BindingKind, ScopeKind, ScopePart, ScopeState};
 
 /// Visit a statement for scope analysis.
 #[allow(clippy::too_many_lines)]
@@ -435,7 +435,7 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             match &arrow.body {
                 ArrowBody::Expression(e) => visit_expr(prog, state, *e),
                 ArrowBody::Block(stmts) => {
-                    for &s in stmts {
+                    for &s in stmts.iter() {
                         visit_stmt(prog, state, s);
                     }
                 }
@@ -488,7 +488,7 @@ fn visit_function_expression(prog: &Program, state: &mut ScopeState, func: &Func
 /// a declaration's name belongs to the enclosing scope, an expression's to the
 /// scope `visit_function_expression` makes.
 fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function) {
-    let has_strict = has_use_strict(prog, &func.body);
+    let has_strict = func.body.contains_use_strict();
     let is_strict = state.is_strict() || has_strict;
 
     // §14.1.2 Static Semantics: Early Errors — `"use strict"` directive is
@@ -519,7 +519,7 @@ fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function) {
 
     visit_params(prog, state, &func.params);
 
-    for &s in &func.body {
+    for &s in func.body.iter() {
         visit_stmt(prog, state, s);
     }
 

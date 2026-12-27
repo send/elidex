@@ -258,7 +258,7 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
     // §14.1.2 non-simple-parameter validation.
     state.push_scope(root_kind, true, Span::new(0, u32::MAX));
 
-    for &stmt_id in &program.body {
+    for &stmt_id in program.body.iter() {
         visitor::visit_stmt(program, &mut state, stmt_id);
     }
 
@@ -611,38 +611,6 @@ impl ScopeState {
         }
         self.add_binding(prog, target, name, BindingKind::Var, span, true);
     }
-}
-
-/// Check for "use strict" directive prologue.
-pub(super) fn has_use_strict(prog: &Program, body: &[NodeId<Stmt>]) -> bool {
-    // "use strict" is pure ASCII — use a const UTF-16 array to avoid
-    // allocating inside the loop.
-    const USE_STRICT_U16: &[u16] = &[
-        b'u' as u16,
-        b's' as u16,
-        b'e' as u16,
-        b' ' as u16,
-        b's' as u16,
-        b't' as u16,
-        b'r' as u16,
-        b'i' as u16,
-        b'c' as u16,
-        b't' as u16,
-    ];
-    for &stmt_id in body {
-        let stmt = prog.stmts.get(stmt_id);
-        if let StmtKind::Expression(expr_id) = &stmt.kind {
-            let expr = prog.exprs.get(*expr_id);
-            if let ExprKind::Literal(Literal::String(s)) = expr.kind {
-                if prog.interner.get(s) == USE_STRICT_U16 {
-                    return true;
-                }
-                continue; // other string directives
-            }
-        }
-        break; // non-directive statement
-    }
-    false
 }
 
 #[cfg(test)]

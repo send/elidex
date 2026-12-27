@@ -14,7 +14,7 @@ use crate::span::Span;
 #[derive(Debug)]
 pub struct Program {
     pub kind: ProgramKind,
-    pub body: Vec<NodeId<Stmt>>,
+    pub body: CodeBody,
     pub stmts: Arena<Stmt>,
     pub exprs: Arena<Expr>,
     pub patterns: Arena<Pattern>,
@@ -29,6 +29,68 @@ pub struct Program {
 pub enum ProgramKind {
     Script,
     Module,
+}
+
+// ── Code bodies ──────────────────────────────────────────────────────
+
+/// The statements of a body that can have a Directive Prologue (ECMA-262
+/// §11.2.1): of a Script or Module, of a function, and of an arrow function
+/// with a block.
+///
+/// It holds whether the prologue has a Use Strict Directive, which is read
+/// from the source text when it is made. Neither can be changed, so the mark
+/// stays true of the statements.
+#[derive(Debug, Clone)]
+pub struct CodeBody {
+    stmts: Vec<NodeId<Stmt>>,
+    use_strict: bool,
+}
+
+impl CodeBody {
+    /// `source` is the text that the spans of `exprs` point into.
+    pub(crate) fn new(
+        stmts: Vec<NodeId<Stmt>>,
+        stmt_arena: &Arena<Stmt>,
+        expr_arena: &Arena<Expr>,
+        source: &[u8],
+    ) -> Self {
+        // The prologue is the leading statements that are one string literal.
+        // The directive is compared as written, quotes included, so it has no
+        // EscapeSequence and no LineContinuation.
+        let use_strict = stmts
+            .iter()
+            .map_while(|&id| match stmt_arena.get(id).kind {
+                StmtKind::Expression(expr) => {
+                    let expr = expr_arena.get(expr);
+                    matches!(expr.kind, ExprKind::Literal(Literal::String(_))).then_some(expr.span)
+                }
+                _ => None,
+            })
+            .any(|span| {
+                matches!(
+                    source.get(span.start as usize..span.end as usize),
+                    Some(b"'use strict'" | b"\"use strict\"")
+                )
+            });
+        Self { stmts, use_strict }
+    }
+
+    /// FunctionBodyContainsUseStrict (ECMA-262 §15.2.2),
+    /// ConciseBodyContainsUseStrict (§15.3.2) and
+    /// AsyncConciseBodyContainsUseStrict (§15.9.2); for a Script or Module,
+    /// whether its Directive Prologue has a Use Strict Directive.
+    #[must_use]
+    pub fn contains_use_strict(&self) -> bool {
+        self.use_strict
+    }
+}
+
+impl std::ops::Deref for CodeBody {
+    type Target = [NodeId<Stmt>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.stmts
+    }
 }
 
 // ── Statements ───────────────────────────────────────────────────────
@@ -523,7 +585,7 @@ pub enum AssignOp {
 pub struct Function {
     pub name: Option<Atom>,
     pub params: Vec<Param>,
-    pub body: Vec<NodeId<Stmt>>,
+    pub body: CodeBody,
     pub is_async: bool,
     pub is_generator: bool,
     pub span: Span,
@@ -577,7 +639,7 @@ pub struct ArrowFunction {
 #[derive(Debug, Clone)]
 pub enum ArrowBody {
     Expression(NodeId<Expr>),
-    Block(Vec<NodeId<Stmt>>),
+    Block(CodeBody),
 }
 
 /// Shared class structure.

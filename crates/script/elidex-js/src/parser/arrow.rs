@@ -128,7 +128,7 @@ impl Parser<'_> {
             this.context.in_static_block = saved_in_static_block;
             this.context.in_derived_constructor = saved_in_derived_constructor;
             if matches!(this.at(), TokenKind::LBrace) {
-                ArrowBody::Block(this.parse_block_body())
+                ArrowBody::Block(this.parse_function_body())
             } else {
                 ArrowBody::Expression(this.parse_assignment_expression())
             }

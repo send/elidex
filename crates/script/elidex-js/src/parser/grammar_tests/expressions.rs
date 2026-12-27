@@ -99,7 +99,8 @@ pub(super) const ROWS: &[Group] = &[
     ]),
     valid("15.2", Script, &[
         "function f(a){ \"use strict\" }", "(a, b) => { \"use strict\" }",
-        "function f(a = 1){ x; \"use strict\" }",
+        "function f(a = 1){ x; \"use strict\" }", "function f(a = 1){ 'use\\x20strict' }",
+        "function f(a = 1){ 'use str\\\nict' }", "x = {a(b = 1){ 'use\\x20strict' }}",
     ]),
     valid("13.3", Script, &[
         "a.b", "a.b.c", "a[0]", "a[\"b\"]", "a[b, c]", "a()", "a(b)", "a(b,)", "a(b, c,)",
