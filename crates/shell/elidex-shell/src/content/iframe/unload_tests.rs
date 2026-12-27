@@ -396,13 +396,6 @@ fn a_frame_removed_by_the_parents_beforeunload_gets_no_event() {
 /// A real frame thread whose document has `script` and posts the type of both events. It
 /// is not started: [`IframeRegistry::activate`], or `Activate`, starts it.
 fn posting_thread(script: &str) -> IframeEntry {
-    posting_thread_with_storage(script, crate::content::test_support::test_web_storage())
-}
-
-fn posting_thread_with_storage(
-    script: &str,
-    storage: Arc<elidex_storage_core::WebStorageManager>,
-) -> IframeEntry {
     let html = format!(
         "<script>for (const type of ['beforeunload', 'unload'])
              window.addEventListener(type, () => parent.postMessage(type, '*'));
@@ -425,36 +418,7 @@ fn posting_thread_with_storage(
         Arc::default(),
         crate::DocumentActivation::new(true),
         SecurityOrigin::from_url(&base()),
-        Some(storage),
     )
-}
-
-#[test]
-fn frame_thread_writes_to_the_supplied_profile() {
-    let storage = crate::content::test_support::test_web_storage();
-    let entry = posting_thread_with_storage(
-        "localStorage.setItem('frame', 'loaded');",
-        Arc::clone(&storage),
-    );
-    let IframeHandle::OutOfProcess(mut frame) = entry.handle else {
-        panic!("expected a frame in a thread");
-    };
-    let (routes, _posted) = capture_routes();
-    frame
-        .channel
-        .send(BrowserToIframe::Activate {
-            visible: true,
-            routes,
-        })
-        .unwrap();
-    frame.channel.send(BrowserToIframe::Shutdown).unwrap();
-    frame.thread.take().unwrap().join().unwrap();
-    assert_eq!(
-        storage
-            .local_get("https://child.example", "frame")
-            .as_deref(),
-        Some("loaded")
-    );
 }
 
 /// B5. What a frame thread does for each of the three messages.
@@ -594,7 +558,7 @@ fn a_navigation_in_a_frame_thread_fires_both_events() {
             &child,
             &routes,
             &SecurityOrigin::from_url(&base()),
-            |url, viewport, grant, inputs| {
+            |url, viewport, grant, inputs, storage| {
                 crate::document_activation::build_url_with_handle(
                     url,
                     viewport,
@@ -602,7 +566,7 @@ fn a_navigation_in_a_frame_thread_fires_both_events() {
                     inputs,
                     Rc::clone(&network),
                     Arc::default(),
-                    Some(Arc::clone(&state.web_storage)),
+                    storage,
                 )
             },
         );

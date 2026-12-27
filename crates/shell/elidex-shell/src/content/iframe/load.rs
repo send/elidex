@@ -269,7 +269,6 @@ fn load_iframe_from_url(
                     ctx.transition_generation.clone(),
                     ctx.activation,
                     ctx.parent_origin.clone(),
-                    network.web_storage,
                 ));
             }
 
@@ -388,7 +387,6 @@ pub(in crate::content) fn make_out_of_process_entry(
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     activation: crate::DocumentActivation,
     parent_origin: SecurityOrigin,
-    web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
@@ -418,7 +416,8 @@ pub(in crate::content) fn make_out_of_process_entry(
             network_handle,
             font_db,
             None,
-            web_storage.clone(),
+            // A frame on its own thread keeps Web Storage in its document's VM.
+            None,
             elidex_plugin::Size::new(
                 crate::DEFAULT_VIEWPORT_WIDTH,
                 crate::DEFAULT_VIEWPORT_HEIGHT,
@@ -449,15 +448,6 @@ pub(in crate::content) fn make_out_of_process_entry(
             activation.visible,
             &routes,
             &parent_origin,
-            |url, viewport, grant, target| {
-                crate::document_activation::build_pipeline_from_url_for_activation(
-                    url,
-                    viewport,
-                    grant,
-                    target,
-                    web_storage.clone(),
-                )
-            },
         );
     });
 

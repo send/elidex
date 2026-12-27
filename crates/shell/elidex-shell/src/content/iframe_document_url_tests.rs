@@ -155,7 +155,7 @@ fn a_navigation_of_a_frame_thread_carries_the_top_level_creation_url() {
             &child,
             &capture_routes().0,
             &SecurityOrigin::from_url(&url("https://parent.example/")),
-            |url, viewport, grant, inputs| {
+            |url, viewport, grant, inputs, storage| {
                 crate::document_activation::build_url_with_handle(
                     url,
                     viewport,
@@ -163,7 +163,7 @@ fn a_navigation_of_a_frame_thread_carries_the_top_level_creation_url() {
                     inputs,
                     Rc::clone(&network),
                     std::sync::Arc::default(),
-                    Some(crate::content::test_support::test_web_storage()),
+                    storage,
                 )
             },
         );
@@ -223,6 +223,77 @@ fn a_worker_of_a_frame_takes_the_secure_context_of_the_top_level() {
         parent.append("a", "f.srcdoc = '<p></p>';");
         assert_eq!(worker_secure_context(parent.frame("a")), secure, "{page}");
     }
+}
+
+const FRAME_STORAGE_PAGE: &str = "<script>
+    localStorage.setItem('frame', 'written');
+    parent.postMessage(localStorage.getItem('frame'), '*');
+</script>";
+
+#[test]
+fn frame_thread_keeps_initial_storage_in_its_vm() {
+    let mut parent = Parent::new(
+        "<body><div id='log' data-seen=''></div><script>onmessage = e =>
+         document.getElementById('log').setAttribute('data-seen', e.data);</script>",
+    );
+    let child = url("https://child.example/");
+    serve_page(&mut parent.state, &child, FRAME_STORAGE_PAGE);
+    parent.append("f", "f.src = 'https://child.example/';");
+    let state = &mut parent.state;
+    let entry = state.iframes.get(iframe_entity(state)).unwrap();
+    assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
+
+    let mut last_frame = Instant::now();
+    let deadline = last_frame + Duration::from_secs(5);
+    while probe_attr(&state.pipeline, "log", "data-seen").as_deref() != Some("written") {
+        assert!(
+            Instant::now() < deadline,
+            "the child did not read its write"
+        );
+        assert!(event_loop::pump_turn(state, &mut last_frame).is_continue());
+    }
+    state.iframes.destroy_all();
+    assert_eq!(
+        state
+            .web_storage
+            .local_get(&child.origin().ascii_serialization(), "frame"),
+        None
+    );
+}
+
+#[test]
+fn frame_thread_keeps_navigated_storage_in_its_vm() {
+    let child = url("https://child.example/next");
+    let (mut state, _browser) = build_test_content_state_with_url("<p>old</p>", url(PARENT));
+    let (routes, posted) = capture_routes();
+    let (_parent, channel) = crate::ipc::channel_pair();
+    assert!(iframe::thread::handle_navigate(
+        &mut state.pipeline,
+        &child,
+        crate::DocumentActivation::new(true),
+        &channel,
+        &routes,
+        &SecurityOrigin::from_url(&url(PARENT)),
+        |url, viewport, grant, inputs, storage| {
+            assert!(storage.is_none());
+            crate::document_activation::build_url_with_handle(
+                url,
+                viewport,
+                grant,
+                inputs,
+                page_with_headers(url, &[], FRAME_STORAGE_PAGE),
+                std::sync::Arc::default(),
+                storage,
+            )
+        },
+    ));
+    assert_eq!(posted.try_recv().unwrap().data, "written");
+    assert_eq!(
+        state
+            .web_storage
+            .local_get(&child.origin().ascii_serialization(), "frame"),
+        None
+    );
 }
 
 /// The frame runs in a thread, where the test cannot evaluate a script, so the flag is

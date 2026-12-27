@@ -463,7 +463,6 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert!(
@@ -504,7 +503,6 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -550,7 +548,6 @@ fn document_cookie_throws_in_a_sandboxed_frame_with_an_opaque_origin() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts: Vec<_> = run_oop_and_collect_posts(entry)
         .into_iter()
@@ -586,7 +583,6 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -637,7 +633,6 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(

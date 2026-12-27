@@ -545,7 +545,6 @@ fn oop_iframe_vm_native_hidden_runs_focus_fixup() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts: Vec<String> = super::test_support::run_oop_and_collect_posts(entry)
         .into_iter()

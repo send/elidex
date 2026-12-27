@@ -217,7 +217,6 @@ fn e5_oop_iframe_initial_html_handler_runs() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
-        Some(crate::content::test_support::test_web_storage()),
     );
     let posts: Vec<String> = run_oop_and_collect_posts(entry)
         .into_iter()

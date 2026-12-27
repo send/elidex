@@ -246,7 +246,7 @@ fn a_frame_thread_keeps_its_document_for_an_answer_without_one() {
             &child,
             &capture_routes().0,
             &SecurityOrigin::from_url(&base()),
-            |url, viewport, grant, inputs| {
+            |url, viewport, grant, inputs, storage| {
                 crate::document_activation::build_url_with_handle(
                     url,
                     viewport,
@@ -254,7 +254,7 @@ fn a_frame_thread_keeps_its_document_for_an_answer_without_one() {
                     inputs,
                     Rc::clone(&network),
                     Arc::default(),
-                    Some(crate::content::test_support::test_web_storage()),
+                    storage,
                 )
             },
         );

@@ -326,7 +326,7 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
         &child,
         &capture_routes().0,
         &SecurityOrigin::from_url(&base()),
-        |url, viewport, grant, inputs| {
+        |url, viewport, grant, inputs, storage| {
             crate::document_activation::build_url_with_handle(
                 url,
                 viewport,
@@ -334,7 +334,7 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
                 inputs,
                 Rc::clone(&network),
                 std::sync::Arc::default(),
-                Some(crate::content::test_support::test_web_storage()),
+                storage,
             )
         },
     );
