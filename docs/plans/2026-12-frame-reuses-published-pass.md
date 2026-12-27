@@ -363,7 +363,7 @@ How the list was made: `insert_one`, `insert` and `spawn` with a style in the ar
 **The component.** `SinceLayout<T>` has three values:
 - `Same`: `T` is as layout last saw it, or was written with an equal value.
 - `Added`: there was no `T`.
-- `Was(Box<T>)`: the value that layout last saw. The first write of another value puts it there. Later writes leave it.
+- `Was(Box<T>)`: the value that layout last saw. The first write of a value that is not known to be equal puts it there (`is_known_equal`). Later writes leave it.
 
 `T` is a `StyleOutput`: `ComputedStyle`, `ListItemMarker`, `TextContent` of a generated node. No component counts as `Same`.
 
@@ -484,7 +484,7 @@ New rows in `frame_render_timing`, release, check off. The page is `STYLE` with 
 
 **The statistic.** Build main and the branch once each, with the same timing file (without the names that main does not have). One round is one start of one binary and gives, for each row, the median of its 60 renders. That is one sample. Run 15 rounds of each binary, in turn: main, branch, main, branch. The result is the ratio of the two medians of 15. Beside it, each round of the branch is divided by the round of main before it, and the 4th and the 12th of the 15 sorted ratios are given (an interval that holds the median with a probability of 96%). **If that interval contains the limit**, 15 more rounds of each are run, once, and the ratio of the medians of all 30 decides; the interval is then the 10th and the 21st. First do the same with main against main (A/A). If a ratio of the A/A run is outside 0.98 to 1.02, the machine is not quiet enough, and the run does not count. The PR body gives both tables, and says which pages gain nothing: those with a generated `::before` or `::after`, and those with an anonymous table box.
 
-**Custom properties.** `custom_properties` is an `Arc` of a map. When the value type of the map was only `PartialEq`, `==` compared the maps for every element, although the elements share one, and T5 was 1.28 × main. So `ComputedCustom` and its parts are `Eq`, which lets equal pointers end the comparison, and the walk keeps the old `Arc` of an element that declares custom properties when the new map equals it, so its descendants inherit the same pointer (E7). If another row fails, the number goes back to the plan; the comparison is not narrowed by hand.
+**Custom properties.** `custom_properties` is an `Arc` of a map. When the value type of the map was only `PartialEq`, `==` compared the maps for every element, although the elements share one, and T5 was 1.28 × main. So `ComputedCustom` and its parts are `Eq`, which lets equal pointers end the comparison, and the walk keeps the old `Arc` of an element that declares custom properties when the new map equals it, so its descendants inherit the same pointer (E7). T11 was then 1.08 × main: where the map has changed, every write compared the old and the new one. So a write does not look into two maps: another pointer counts as "perhaps changed" and moves the old style into `Was`. The comparison at the end stays exact, and the first difference ends it (E8). If another row fails, the number goes back to the plan; the comparison is not narrowed by hand.
 
 **The shell suite** takes at most 1.25 × the time of main, as in §6: each kept layout costs one more pass there.
 
@@ -524,6 +524,7 @@ New file `screen/layout_keep_tests.rs` (NEW). A helper `keeps` (NEW) and a helpe
 |---|---|---|
 | E6 | (`font_data/tests.rs`) a candidate whose file is away while a text is shaped; the file comes back; the same text: the same face as before. A new database reads the file | the failed read is not kept |
 | E7 | (`elidex-style`) `body` declares a custom property and a child inherits it. Resolved again with the same sheet: each has the same `Arc` as before. With another value: both have the new one | the walk does not keep the old map; it keeps the old map also when the new one differs |
+| E8 | (`style_output.rs`) a style is written with another `Arc` of custom properties: the old one is in `Was`. The node is yielded when the maps differ, and not when they are equal | the write looks into the maps; the end compares pointers |
 | E1 | (`style_output.rs`) every sequence of up to three of put A, put B, take, on a node with A and on one with nothing: `changed_style_outputs` yields the node exactly when the end differs from the start. After `settle_style_outputs` it yields nothing | a second write replaces `Was`; a removal not seen; `Added` and then removed counts as a change |
 | E2 | (`style_output.rs`) two nodes, one changed: it yields that one. A despawned node is not yielded. The boxes are gone after settling | the answer is one flag for the document |
 | E3 | (`animation.rs`) an active effect that samples another value: `apply_samples` leaves the target, and no other node, in `changed_style_outputs`. A sample equal to the value of the last layout, after a cascade with another one: no node. After `settle_style_outputs`, with no cascade before it, a sample leaves the target | the sample is written past `edit_style_output` |

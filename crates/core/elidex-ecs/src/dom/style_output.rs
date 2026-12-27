@@ -11,6 +11,8 @@
 //! What layout itself writes on a node (the style of an anonymous table box) goes past these
 //! functions: it is part of what that layout saw.
 
+use std::sync::Arc;
+
 use elidex_plugin::ComputedStyle;
 use hecs::Entity;
 
@@ -21,9 +23,21 @@ use crate::components::{ListItemMarker, TextContent};
 /// the writers of authored text advance the authored revision instead.
 ///
 /// Every type with an `impl` needs its row in `STYLE_OUTPUTS`.
-pub trait StyleOutput: hecs::Component + Clone + PartialEq {}
+pub trait StyleOutput: hecs::Component + Clone + PartialEq {
+    /// Asked at a write: `false` if `new` differs from this value, or if finding out would cost
+    /// too much for a question that is asked of every node. The comparison at the end is exact.
+    fn is_known_equal(&self, new: &Self) -> bool {
+        self == new
+    }
+}
 
-impl StyleOutput for ComputedStyle {}
+impl StyleOutput for ComputedStyle {
+    /// Two maps of custom properties are not looked into here. The cascade keeps the old map
+    /// where the new one equals it, so two maps mostly differ.
+    fn is_known_equal(&self, new: &Self) -> bool {
+        Arc::ptr_eq(&self.custom_properties, &new.custom_properties) && self == new
+    }
+}
 impl StyleOutput for ListItemMarker {}
 impl StyleOutput for TextContent {}
 
@@ -31,13 +45,13 @@ impl StyleOutput for TextContent {}
 /// counts as [`Same`](Self::Same).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum SinceLayout<T> {
-    /// It is as layout saw it, or was written with an equal value.
+    /// It is as layout saw it, or every write since found an equal value.
     #[default]
     Same,
     /// Layout saw none.
     Added,
-    /// The value that layout saw, once another was written or it was removed. Boxed, because
-    /// most nodes hold none.
+    /// The value that layout saw, once it was removed or one was written that is not known to be
+    /// equal. Boxed, because most nodes hold none.
     Was(Box<T>),
 }
 
@@ -91,7 +105,7 @@ impl EcsDom {
         match (there, since) {
             (Some(there), since) => {
                 let settled = matches!(since.as_deref(), None | Some(SinceLayout::Same));
-                let changes = settled && *there != value;
+                let changes = settled && !there.is_known_equal(&value);
                 let old = std::mem::replace(there, value);
                 if changes {
                     self.mark_since_layout(node, SinceLayout::Was(Box::new(old)));
@@ -297,6 +311,36 @@ mod tests {
                     assert_eq!(changed(&dom), [], "{name}: settled");
                 }
             }
+        }
+    }
+
+    /// E8.
+    #[test]
+    fn a_map_of_custom_properties_is_looked_into_at_the_end_only() {
+        use elidex_plugin::component_values::ComputedCustom;
+
+        let style = |names: &[&str]| {
+            let map = names
+                .iter()
+                .map(|name| ((*name).into(), ComputedCustom::Invalid));
+            ComputedStyle {
+                custom_properties: Arc::new(map.collect()),
+                ..ComputedStyle::default()
+            }
+        };
+        for (names, differs) in [(["--a"].as_slice(), false), (&["--a", "--b"], true)] {
+            let mut dom = EcsDom::new();
+            let old = style(&["--a"]);
+            let node = dom.world_mut().spawn((old.clone(),));
+            dom.put_style_output(node, old.clone());
+            let marked = |dom: &EcsDom| {
+                let since = dom.world().get::<&SinceLayout<ComputedStyle>>(node);
+                since.is_ok_and(|since| *since == SinceLayout::Was(Box::new(old.clone())))
+            };
+            assert!(!marked(&dom), "the same map");
+            dom.put_style_output(node, style(names));
+            assert!(marked(&dom), "another map");
+            assert_eq!(changed(&dom), vec![node; usize::from(differs)]);
         }
     }
 
