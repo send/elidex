@@ -75,7 +75,7 @@ use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
 mod screen;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
-use elidex_render::{BackgroundUses, DisplayList};
+use elidex_render::DisplayList;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
@@ -242,7 +242,6 @@ pub struct PipelineResult {
     generation: DocumentGeneration,
     /// The display list of the page. A build makes a new one.
     pub display_list: Arc<DisplayList>,
-    background_uses: BackgroundUses,
     /// The ECS DOM.
     pub dom: EcsDom,
     /// The document root entity.
@@ -800,14 +799,13 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
 
 impl PipelineResult {
     fn rebuild_screen_list(&mut self) {
-        let (list, uses) = elidex_render::build_screen_list(
+        let (list, _) = elidex_render::build_screen_list(
             &self.dom,
             &self.font_db,
             self.caret_visible,
             self.scroll_offset,
         );
         self.display_list = Arc::new(list);
-        self.background_uses = uses;
     }
 
     /// Paint without publishing. The reuse check can replay this part alone.

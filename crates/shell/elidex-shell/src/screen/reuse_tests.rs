@@ -361,31 +361,3 @@ fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
     assert_eq!(scrolled, format!("{expected:?}"));
     assert_eq!(SCREEN_PASSES.get(), passes);
 }
-
-#[test]
-fn each_screen_list_replaces_the_previous_background_sites() {
-    // Observe the generation used by the real build, before diagnostic replay.
-    let _off = check_off();
-    let mut page = build_pipeline_interactive(
-        "<div id=x></div>",
-        "#x{height:2000px;background:red url(tile)}",
-    );
-    let sites = |p: &PipelineResult| {
-        p.background_uses
-            .sites(p.dom.published_screen_generation().unwrap())
-            .unwrap()
-            .len()
-    };
-    assert_eq!(sites(&page), 1);
-    let passes = SCREEN_PASSES.get();
-    page.scroll_offset = elidex_plugin::Vector::new(0., 12.);
-    page.rebuild_screen_list();
-    assert_eq!(sites(&page), 1);
-    assert_eq!(SCREEN_PASSES.get(), passes);
-    eval(
-        &mut page,
-        "document.getElementById('x').style.setProperty('background-image','none')",
-    );
-    re_render(&mut page);
-    assert_eq!(sites(&page), 0);
-}
