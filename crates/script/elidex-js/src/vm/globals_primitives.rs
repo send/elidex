@@ -2,11 +2,12 @@
 //!
 //! Extracted from `vm/globals.rs` to keep that file under the
 //! 1000-line convention.  Covers `String` / `Number` / `Boolean` /
-//! `RegExp` / `Symbol` / `BigInt` prototypes and globals.  `Object.prototype` / `Array.prototype` /
-//! `Function.prototype` live in `globals_fundamentals.rs` and the Error
-//! constructor family in `globals_errors.rs`; the former bootstrap the
-//! prototype chain itself (Object.prototype must exist before any other
-//! prototype's `create_object_with_methods` call).
+//! `RegExp` / `Symbol` / `BigInt` prototypes and globals.
+//! `Object.prototype` / `Array.prototype` / `Function.prototype` live in
+//! `globals_fundamentals.rs` and the Error constructor family in
+//! `globals_errors.rs`; the former bootstrap the prototype chain itself
+//! (Object.prototype must exist before any other prototype's
+//! `create_object_with_methods` call).
 
 use super::natives::{
     native_string_char_at, native_string_char_code_at, native_string_ends_with,
@@ -31,8 +32,8 @@ use super::natives_string_ext::{
     native_string_pad_start, native_string_repeat, native_string_replace_all,
     native_string_trim_end, native_string_trim_start,
 };
-use super::shape::{self, PropertyAttrs};
-use super::value::{JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue};
+use super::shape::PropertyAttrs;
+use super::value::{JsValue, PropertyKey, PropertyValue};
 use super::{NativeFn, VmInner};
 
 impl VmInner {

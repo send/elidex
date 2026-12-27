@@ -45,7 +45,8 @@ fn console_has_the_operations_of_the_idl() {
 fn console_prototype_is_an_empty_object() {
     assert!(eval_bool(
         "let p = Object.getPrototypeOf(console);
-         p !== null && p !== Object.prototype && Reflect.ownKeys(p).length === 0
+         p !== null && p !== Object.prototype && Object.getOwnPropertyNames(p).length === 0
+             && Object.getOwnPropertySymbols(p).length === 0
              && Object.getPrototypeOf(p) === Object.prototype;"
     ));
     // Web IDL §3.13.1: the class string is the identifier of the namespace.
