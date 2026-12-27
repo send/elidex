@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
 use elidex_ecs::ImageData;
+use elidex_net::broker::{FamilySlot, NetworkFamily};
 use url::Url;
 
 use crate::image_decode::decode_image;
@@ -41,11 +42,13 @@ impl Input {
 
 pub(super) enum Event {
     Started(usize),
-    Finished(usize, Option<ImageData>),
+    Finished(usize, Option<FamilySlot<ImageData>>),
+    Retired,
 }
 
 struct Job {
-    input: Option<Input>,
+    family: NetworkFamily,
+    input: Option<FamilySlot<Input>>,
     settled: bool,
     row: usize,
     sender: Sender<Event>,
@@ -154,13 +157,19 @@ impl Drop for Callback {
 pub(super) struct Task(Mutex<Option<Job>>);
 
 impl Task {
-    pub(super) fn new(input: Input, row: usize, sender: Sender<Event>) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Some(Job {
+    pub(super) fn new(
+        family: &NetworkFamily,
+        input: Input,
+        row: usize,
+        sender: Sender<Event>,
+    ) -> Option<Arc<Self>> {
+        Some(Arc::new(Self(Mutex::new(Some(Job {
             settled: false,
-            input: Some(input),
+            family: family.clone(),
+            input: Some(family.hold(input)?),
             row,
             sender,
-        }))))
+        })))))
     }
 
     pub(super) fn schedule(self: &Arc<Self>, inline_first: bool) {
@@ -178,9 +187,12 @@ impl Task {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             if let Some(mut job) = job {
-                let input = job.input.take().expect("unclaimed input");
+                let Some(input) = job.input.take().expect("unclaimed input").take() else {
+                    job.settled = true;
+                    return;
+                };
                 let _ = job.sender.send(Event::Started(job.row));
-                let result = input.decode();
+                let result = input.decode().and_then(|image| job.family.hold(image));
                 let _ = job.sender.send(Event::Finished(job.row, result));
                 job.settled = true;
             }
@@ -225,13 +237,14 @@ mod tests {
         };
         let first = take();
         let second = take();
+        let family = elidex_net::broker::NetworkHandle::disconnected().family();
         let jobs: Vec<_> = (0..4)
-            .map(|i| Task::new(Input::Body(bytes::Bytes::new()), i, tx.clone()))
+            .map(|i| Task::new(&family, Input::Body(bytes::Bytes::new()), i, tx.clone()).unwrap())
             .collect();
         for job in &jobs {
             job.schedule(false);
         }
-        let cancelled = Task::new(Input::Panic, 4, tx);
+        let cancelled = Task::new(&family, Input::Panic, 4, tx).unwrap();
         cancelled.schedule(false);
         let weak = Arc::downgrade(&cancelled);
         drop(cancelled);

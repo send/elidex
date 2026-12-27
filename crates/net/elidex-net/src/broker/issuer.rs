@@ -22,7 +22,57 @@ impl Target {
         }
     }
 }
-type Targets = Vec<Target>;
+#[derive(Debug, Default)]
+struct Targets {
+    brokers: Vec<Target>,
+    slots: std::collections::HashMap<u64, Weak<dyn Release>>,
+}
+
+trait Release: Send + Sync {
+    fn release(&self);
+}
+
+impl<T: Send> Release for Mutex<Option<T>> {
+    fn release(&self) {
+        let value = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        drop(value);
+    }
+}
+
+/// A single-use payload. The owner can claim it once. Ending its
+/// family drops an unclaimed value even if the owner stops running.
+pub struct FamilySlot<T> {
+    family: NetworkFamily,
+    id: u64,
+    value: Arc<Mutex<Option<T>>>,
+}
+
+impl<T> FamilySlot<T> {
+    /// Claim the payload unless the family has already ended.
+    pub fn take(self) -> Option<T> {
+        let mut value = self
+            .value
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The acquire load orders the claim against end. A concurrent
+        // release waits only for this move, never for work on the value.
+        if self.family.retired() {
+            return None;
+        }
+        value.take()
+    }
+}
+
+impl<T> Drop for FamilySlot<T> {
+    fn drop(&mut self) {
+        if let Some(targets) = self.family.targets().as_mut() {
+            targets.slots.remove(&self.id);
+        }
+    }
+}
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -41,11 +91,14 @@ pub struct NetworkFamily {
 }
 
 impl NetworkFamily {
-    fn new(targets: Targets) -> Self {
+    fn new(brokers: Vec<Target>) -> Self {
         Self {
             id: FamilyId(NEXT.fetch_add(1, Ordering::Relaxed)),
             ended: Arc::default(),
-            targets: Arc::new(Mutex::new(Some(targets))),
+            targets: Arc::new(Mutex::new(Some(Targets {
+                brokers,
+                ..Targets::default()
+            }))),
         }
     }
 
@@ -72,11 +125,48 @@ impl NetworkFamily {
         !self.ended.load(Ordering::Acquire)
     }
 
+    /// A missing network connection still permits local work. Only an
+    /// explicit family end revokes an owner's authority to run locally.
+    #[must_use]
+    pub fn retired(&self) -> bool {
+        self.id.0 != 0 && !self.live()
+    }
+
+    /// Attach one payload to the family. Values must be safe to drop
+    /// promptly on the closing thread. No user code runs under the lock.
+    pub fn hold<T: Send + 'static>(&self, payload: T) -> Option<FamilySlot<T>> {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let value = Arc::new(Mutex::new(Some(payload)));
+        let weak = Arc::downgrade(&value);
+        if let Some(targets) = self.targets().as_mut() {
+            targets.slots.insert(id, weak);
+        } else if self.retired() {
+            return None;
+        }
+        Some(FamilySlot {
+            family: self.clone(),
+            id,
+            value,
+        })
+    }
+
     /// Retire every member without waiting for a renderer or a broker reply.
     pub(super) fn end(self) {
-        self.ended.store(true, Ordering::Release);
-        let targets = self.targets().take();
-        for target in targets.into_iter().flatten() {
+        let Some(targets) = ({
+            let mut guard = self.targets();
+            self.ended.store(true, Ordering::Release);
+            guard.take()
+        }) else {
+            return;
+        };
+        for slot in targets
+            .slots
+            .into_values()
+            .filter_map(|weak| weak.upgrade())
+        {
+            slot.release();
+        }
+        for target in targets.brokers {
             if let Some(control) = target.control().upgrade() {
                 let _ = control.send(match target {
                     Target::Shared(_) => NetworkProcessControl::EndFamily(self.id),
@@ -98,8 +188,12 @@ impl NetworkFamily {
             let Some(targets) = guard.as_mut() else {
                 return NetworkHandle::disconnected();
             };
-            targets.retain(|target| target.control().strong_count() != 0);
-            targets.push(Target::Dedicated(Arc::downgrade(control)));
+            targets
+                .brokers
+                .retain(|target| target.control().strong_count() != 0);
+            targets
+                .brokers
+                .push(Target::Dedicated(Arc::downgrade(control)));
         }
         self.issue(control, "create_frame_handle", REGISTER_ACK_TIMEOUT)
             .0
@@ -178,6 +272,53 @@ pub(super) fn unregister(control: &Control, client_id: u64) {
 mod tests {
     use super::*;
     use crate::broker::requests::Requests;
+
+    #[test]
+    fn revoke_unread_values_without_holding_the_family_lock() {
+        struct Probe(NetworkFamily);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                assert!(self.0.targets.try_lock().is_ok());
+            }
+        }
+        let family = NetworkFamily::new(Vec::new());
+        let taken = family.hold(Probe(family.clone())).unwrap();
+        let dropped = family.hold(Probe(family.clone())).unwrap();
+        assert!(taken.take().is_some());
+        drop(dropped);
+        assert!(family.targets().as_ref().unwrap().slots.is_empty());
+        let unread = family.hold(Probe(family.clone())).unwrap();
+        family.clone().end();
+        assert!(unread.take().is_none());
+        assert!(family.hold(Probe(family.clone())).is_none());
+    }
+
+    #[test]
+    fn ending_the_family_revokes_a_subscription_body_before_consumption() {
+        let family = NetworkFamily::new(Vec::new());
+        let (publisher, events) = crate::broker::delivery::for_family(family.clone());
+        let id = crate::broker::FetchId::next();
+        events.reserve(id);
+        let body = bytes::Bytes::from(vec![1, 2, 3]);
+        let response = crate::Response {
+            status: 200,
+            headers: vec![],
+            body: body.clone(),
+            url: url::Url::parse("https://example.test/").unwrap(),
+            version: crate::HttpVersion::H1,
+            url_list: vec![],
+            is_redirect_tainted: false,
+        };
+        publisher
+            .send(crate::broker::FetchEvent::Response(id, Ok(response)))
+            .unwrap();
+        assert!(!body.is_unique());
+        family.end();
+        assert!(body.is_unique());
+        assert!(
+            matches!(events.try_recv(),Ok(crate::broker::FetchEvent::Response(actual,Err(_))) if actual==id)
+        );
+    }
 
     #[test]
     fn end_does_not_wait_for_an_ack_and_the_late_ack_grants_no_sender() {

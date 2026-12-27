@@ -3,13 +3,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use super::{FetchEvent, FetchId};
+use super::{FamilySlot, FetchEvent, FetchId, NetworkFamily};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Select, Sender, TryRecvError};
 
 #[derive(Default)]
 struct Row {
     started: Option<Instant>,
-    terminal: Option<FetchEvent>,
+    terminal: Option<FamilySlot<FetchEvent>>,
 }
 
 // Rows hold values only. The family and retirement marker determine liveness.
@@ -23,6 +23,7 @@ enum Notice {
 
 #[derive(Debug)]
 pub(super) struct Publisher {
+    family: NetworkFamily,
     notices: Sender<Notice>,
     rows: Weak<Rows>,
 }
@@ -32,11 +33,17 @@ pub(super) struct Deliveries {
     rows: Arc<Rows>,
 }
 
+#[cfg(test)]
 pub(super) fn channel() -> (Publisher, Deliveries) {
+    for_family(NetworkFamily::disconnected())
+}
+
+pub(super) fn for_family(family: NetworkFamily) -> (Publisher, Deliveries) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let rows = Arc::new(Mutex::new(BTreeMap::new()));
     (
         Publisher {
+            family,
             notices: tx,
             rows: Arc::downgrade(&rows),
         },
@@ -65,7 +72,7 @@ impl Publisher {
                 Notice::Start(id)
             }
             terminal => {
-                row.terminal = Some(terminal);
+                row.terminal = Some(self.family.hold(terminal).ok_or(())?);
                 Notice::Finish(id)
             }
         };
@@ -105,7 +112,11 @@ impl Deliveries {
                 let at = rows.get_mut(&id.0)?.started.take()?;
                 Some(FetchEvent::Started(id, at))
             }
-            Some(Notice::Finish(id)) => rows.remove(&id.0)?.terminal,
+            Some(Notice::Finish(id)) => rows
+                .remove(&id.0)?
+                .terminal?
+                .take()
+                .or_else(|| Some(FetchEvent::Response(id, Err("aborted".into())))),
             // The FIFO is disconnected and empty. This also covers an
             // accepted request discarded before the broker read its inbox.
             None => rows

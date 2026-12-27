@@ -62,7 +62,7 @@ pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
-pub use issuer::NetworkFamily;
+pub use issuer::{FamilySlot, NetworkFamily};
 
 // ---------------------------------------------------------------------------
 // ID types

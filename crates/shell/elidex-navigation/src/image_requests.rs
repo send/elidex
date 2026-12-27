@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
-use elidex_net::broker::{FetchEvent, NetworkHandle};
+use elidex_net::broker::{FamilySlot, FetchEvent, NetworkFamily, NetworkHandle};
 use url::Url;
 
 use crate::loader::{display_reference, is_ok_status};
@@ -56,7 +56,17 @@ impl<'a> Parsed<'a> {
     }
 }
 
+struct Wake(Sender<Event>);
+
+impl Drop for Wake {
+    fn drop(&mut self) {
+        let _ = self.0.try_send(Event::Retired);
+    }
+}
+
 struct Driver {
+    family: NetworkFamily,
+    _wake: Option<FamilySlot<Wake>>,
     rows: Vec<Row>,
     transport: Transport,
     can_claim: bool,
@@ -82,9 +92,11 @@ enum Notice {
 }
 
 impl Driver {
-    fn new() -> Self {
+    fn new(family: NetworkFamily) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
+            _wake: family.hold(Wake(tx.clone())),
+            family,
             rows: Vec::new(),
             transport: Transport::default(),
             can_claim: false,
@@ -103,7 +115,9 @@ impl Driver {
     }
 
     fn enqueue(&mut self, row: usize, input: Input) {
-        let task = Task::new(input, row, self.tx.clone());
+        let Some(task) = Task::new(&self.family, input, row, self.tx.clone()) else {
+            return;
+        };
         self.tasks.insert(row, task.clone());
         #[cfg(test)]
         if self.manual {
@@ -180,7 +194,7 @@ impl Driver {
 
     fn apply(&mut self, dom: &mut EcsDom, notice: Notice) {
         match notice {
-            Notice::Timer => {}
+            Notice::Timer | Notice::Cpu(Event::Retired) => {}
             Notice::Disconnected => {
                 for row in self.transport.disconnect() {
                     self.failures.push((row, "broker disconnected".into()));
@@ -208,7 +222,7 @@ impl Driver {
             }
             Notice::Cpu(Event::Finished(row, image)) => {
                 self.active -= 1;
-                dom.complete_image(&self.rows[row].attempt, image);
+                dom.complete_image(&self.rows[row].attempt, image.and_then(FamilySlot::take));
             }
             Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
@@ -262,6 +276,9 @@ impl Driver {
         budget: usize,
     ) -> Progress {
         for _ in 0..budget {
+            if self.family.retired() {
+                return Progress::Done;
+            }
             if let Some((row, reason)) = self.failures.pop() {
                 self.fail_fetch(dom, row, reason);
                 continue;
@@ -330,7 +347,11 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
     if sources.is_empty() {
         return;
     }
-    for row in Driver::new().drive(dom, main, Parsed::new(document, base, &sources)) {
+    let family = main.family();
+    for row in Driver::new(family.clone()).drive(dom, main, Parsed::new(document, base, &sources)) {
+        if family.retired() {
+            break;
+        }
         let failed = dom
             .image_dimensions(sources[row.representative].entity)
             .is_none();
