@@ -135,7 +135,7 @@ pub struct JsCalleeInfo {
 ///   constructible: `Crypto`, `SubtleCrypto`, `Storage`, `Selection`,
 ///   `TreeWalker`, `NodeIterator`, `CustomElementRegistry`,
 ///   `ReadableStreamDefaultController`, `BeforeUnloadEvent`,
-///   `FileList`, `TouchList`, `DataTransferItem(List)`,
+///   `FileList`, `DOMStringList`, `TouchList`, `DataTransferItem(List)`,
 ///   `CanvasRenderingContext2D`, `OffscreenCanvasRenderingContext2D`,
 ///   `AbortSignal` (no `constructor()` in its WebIDL — instances come
 ///   from `new AbortController().signal` / the static `AbortSignal.abort`

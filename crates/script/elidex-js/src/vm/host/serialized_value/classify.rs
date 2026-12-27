@@ -210,6 +210,8 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // FileReader is an EventTarget and is not serializable.
         ObjectKind::File => CloneKind::Unclonable("File"),
         ObjectKind::FileList => CloneKind::Unclonable("FileList"),
+        // HTML §2.6.5: not `[Serializable]`.
+        ObjectKind::DOMStringList(_) => CloneKind::Unclonable("DOMStringList"),
         ObjectKind::FileReader => CloneKind::Unclonable("FileReader"),
         // WebCrypto §10 / §14 — Crypto / SubtleCrypto are not
         // structured-cloneable (no [Serializable] / [Transferable]

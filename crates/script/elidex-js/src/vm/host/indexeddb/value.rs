@@ -32,6 +32,13 @@ pub(super) fn backend_error_to_dom_exception(
     dom_exception_object(vm, name_sid, &err.to_string())
 }
 
+/// Create a sorted name list (§2) with `names`: a new `DOMStringList`.
+pub(super) fn sorted_name_list(vm: &mut VmInner, mut names: Vec<String>) -> JsValue {
+    elidex_indexeddb::sort_names(&mut names);
+    let strings = names.iter().map(|name| vm.strings.intern(name)).collect();
+    JsValue::Object(vm.create_dom_string_list(strings))
+}
+
 /// A new `DOMException` wrapper.
 pub(super) fn dom_exception_object(vm: &mut VmInner, name: StringId, message: &str) -> ObjectId {
     match vm.build_dom_exception(name, message) {

@@ -248,7 +248,7 @@ pub(crate) fn native_os_get_auto_increment(
     Ok(JsValue::Boolean(auto_increment))
 }
 
-/// `store.indexNames` (§4.5).  Sorted `Array<string>` (no `DOMStringList`).
+/// `store.indexNames` (§4.5).
 pub(crate) fn native_os_get_index_names(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -258,15 +258,10 @@ pub(crate) fn native_os_get_index_names(
     let (db, store, _) = store_ctx(ctx, id)?;
     let backend = ctx.vm.require_idb_backend()?;
     // The indexes of a deleted store are gone with it.
-    let mut names = check_source(ctx.vm, &backend, id)
+    let names = check_source(ctx.vm, &backend, id)
         .and_then(|()| backend.list_index_names(&db, &store))
         .unwrap_or_default();
-    names.sort();
-    let elems: Vec<JsValue> = names
-        .iter()
-        .map(|n| JsValue::String(ctx.vm.strings.intern(n)))
-        .collect();
-    Ok(JsValue::Object(ctx.vm.create_array_object(elems)))
+    Ok(value::sorted_name_list(ctx.vm, names))
 }
 
 /// `store.transaction` → the owning `IDBTransaction` (§4.5).

@@ -302,8 +302,7 @@ pub(crate) fn native_db_get_version(
     Ok(JsValue::Number(version as f64))
 }
 
-/// `db.objectStoreNames` (§4.4).  A DOMStringList in the spec; this VM has no
-/// `DOMStringList`, so the bridge returns a sorted `Array<string>` (v1).
+/// `db.objectStoreNames` (§4.4).
 pub(crate) fn native_db_get_object_store_names(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -312,13 +311,8 @@ pub(crate) fn native_db_get_object_store_names(
     let id = require_db_this(ctx, this, "objectStoreNames")?;
     let db_name = db_name_of(ctx, id);
     let backend = ctx.vm.require_idb_backend()?;
-    let mut names = backend.list_store_names(&db_name).unwrap_or_default();
-    names.sort();
-    let elems: Vec<JsValue> = names
-        .iter()
-        .map(|n| JsValue::String(ctx.vm.strings.intern(n)))
-        .collect();
-    Ok(JsValue::Object(ctx.vm.create_array_object(elems)))
+    let names = backend.list_store_names(&db_name).unwrap_or_default();
+    Ok(value::sorted_name_list(ctx.vm, names))
 }
 
 /// `db.close()` (§4.4).

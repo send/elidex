@@ -1224,6 +1224,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.dom_string_list_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.sw_registration_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
