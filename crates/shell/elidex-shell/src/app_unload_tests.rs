@@ -28,7 +28,8 @@ const PAGE: &str = r"<script>
 /// manager on a directory of its own.
 fn app_on(html: &str, network: Rc<NetworkHandle>) -> (App, Arc<WebStorageManager>, PathBuf) {
     let profile = std::env::temp_dir().join(format!("elidex-unload-{}", uuid::Uuid::new_v4()));
-    let storage = Arc::new(WebStorageManager::new(profile.clone()));
+    let owner = elidex_storage_core::OriginStorageManager::new(profile.clone());
+    let storage = Arc::clone(owner.web_storage());
     let pipeline = crate::build_pipeline_interactive_shared(
         html,
         Some(base()),
@@ -43,7 +44,7 @@ fn app_on(html: &str, network: Rc<NetworkHandle>) -> (App, Arc<WebStorageManager
         None,
     );
     let mut app = App::new_interactive_with_url(pipeline, "elidex".to_string());
-    app.web_storage = Arc::clone(&storage);
+    app.origin_storage = owner;
     (app, storage, profile)
 }
 

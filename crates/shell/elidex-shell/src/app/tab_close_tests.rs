@@ -127,8 +127,8 @@ fn a_close_does_not_wait_and_the_tab_goes_when_its_thread_has_ended() {
 fn a_repeated_close_removes_a_tab_that_does_not_end_only_after_the_grace() {
     let profile = std::env::temp_dir().join(format!("elidex-close-{}", uuid::Uuid::new_v4()));
     let mut app = threaded_app();
-    app.web_storage = Arc::new(WebStorageManager::new(profile.clone()));
-    let written_by_page = Arc::clone(&app.web_storage);
+    app.origin_storage = elidex_storage_core::OriginStorageManager::new(profile.clone());
+    let written_by_page = Arc::clone(app.origin_storage.web_storage());
     let tab = held_tab(&mut app, |_| {});
     written_by_page
         .local_set("https://example.com", "k", "v")

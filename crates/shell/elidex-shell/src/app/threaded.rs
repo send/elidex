@@ -549,7 +549,7 @@ impl App {
         let nh = np.create_renderer_handle();
         let family = nh.family();
         let jar = std::sync::Arc::clone(np.cookie_jar());
-        let web_storage = std::sync::Arc::clone(&self.web_storage);
+        let web_storage = std::sync::Arc::clone(self.origin_storage.web_storage());
         let (browser_ch, content_ch) =
             crate::ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
         // Mint via the disjoint `wake_proxy` field (an associated fn, not `&self`)

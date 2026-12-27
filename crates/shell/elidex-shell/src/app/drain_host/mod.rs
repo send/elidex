@@ -85,7 +85,7 @@
 //!    different method set that messages the content thread, which runs its own
 //!    content-mode `DrainHost`.
 //! 2. The inline path has NO service-worker machinery: `new_interactive_with_url`
-//!    sets `network_process: None` and `origin_storage: None`.
+//!    sets `network_process: None`.
 //! 3. Its navigation body issues a DIRECT blocking fetch with no SW hook
 //!    (`load_url_into_pipeline` → `elidex_navigation::receive_document` →
 //!    `fetch_blocking`). Content-mode's SW-fetch **wait loop**, which re-dispatches

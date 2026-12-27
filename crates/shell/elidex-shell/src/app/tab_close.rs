@@ -120,7 +120,7 @@ impl App {
         let Some(_tab) = self.remove_tab(id) else {
             return;
         };
-        self.web_storage.flush_dirty();
+        self.origin_storage.web_storage().flush_dirty();
     }
 
     /// Take the tab `id` out. If it was active, its neighbour becomes active.

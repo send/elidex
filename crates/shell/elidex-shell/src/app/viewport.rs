@@ -265,7 +265,7 @@ impl App {
         let nh = np.create_renderer_handle();
         let family = nh.family();
         let jar = Arc::clone(np.cookie_jar());
-        let web_storage = Arc::clone(&self.web_storage);
+        let web_storage = Arc::clone(self.origin_storage.web_storage());
         let wake = Self::wake_or_noop(self.wake_proxy.as_ref());
         let (browser_ch, content_ch) =
             crate::ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
