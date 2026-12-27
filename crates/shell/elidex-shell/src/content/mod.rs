@@ -317,7 +317,8 @@ impl ContentState {
         );
     }
 
-    /// Sync canvas pixels and `caret_visible` to the pipeline, then re-render.
+    /// Bring the page up to date and build its display list: script gets what is due
+    /// before and after the paint, and the frames follow the tree.
     ///
     /// Canvas `ImageData` sync is deferred to this point (once per frame)
     /// instead of per-draw-call for efficiency.
@@ -329,11 +330,10 @@ impl ContentState {
     /// Invalidates `focusable_cache` on any document-tree version change.
     fn re_render(&mut self) {
         self.pipeline.sync_dirty_canvases();
-        self.pipeline.caret_visible = self.caret_visible;
 
         // Drain any pending JS scroll (scrollTo/scrollBy) and apply the requested
         // offset so the display list builds toward it. The CLAMP is deferred to
-        // AFTER `crate::re_render` recomputes layout (below): a script that
+        // AFTER [`Self::paint`] recomputes layout: a script that
         // mutated layout and scrolled in the same turn — e.g. appended tall
         // content then `scrollTo` its bottom — must clamp against the NEW content
         // size, not the stale pre-layout one (Codex R6 "clamp script scrolls
@@ -347,8 +347,6 @@ impl ContentState {
             self.viewport_scroll.scroll_offset = offset;
         }
 
-        // Sync viewport scroll offset to pipeline for display list building.
-        self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;
         // Echo to the JS-observable consumers (scrollX/scrollY + the document-root
         // ScrollState for getBoundingClientRect) through the shared chokepoint.
         self.echo_viewport_scroll();
@@ -364,18 +362,23 @@ impl ContentState {
         // frame late (Codex S2 R5). The complementary ASYNCHRONOUS case (the
         // iframe element made non-focusable by any mutation, VM-native included,
         // e.g. `iframe.hidden = true`) is reconciled only by the ungated step-17
-        // focus fixup inside `crate::re_render` — see pass 2 below.
+        // focus fixup inside `crate::settle_before_paint` — see pass 2 below.
         event_handlers::reconcile_focused_iframe(self);
 
         // The update of a frame in this thread runs in the page's. Its new list is
         // recorded for the message that also carries the page's.
         iframe::re_render_all_iframes(self);
 
-        crate::re_render(&mut self.pipeline);
+        crate::settle_before_paint(&mut self.pipeline);
+        self.paint();
+        if pending_scroll.is_some() {
+            // The echo above had the content size from before this layout.
+            self.echo_viewport_scroll();
+        }
 
         // §4.3.8 version-delta — the ONE "did the DOM tree change this turn?"
         // signal replacing the boa flush-record stream. Snapshot AFTER
-        // `crate::re_render` so any external-record flush mutations are folded in.
+        // `crate::settle_before_paint` so any external-record flush mutations are folded in.
         // Every DOM-mutation class (childList / attribute / characterData) bumps
         // the document root's `inclusive_descendants_version` via `rev_version`'s
         // ancestor propagation; a detached-subtree mutation does NOT move the root
@@ -388,30 +391,6 @@ impl ContentState {
         let dom_changed = current_dom_version != self.last_render_dom_version;
         self.last_render_dom_version = current_dom_version;
 
-        // Now that layout boxes reflect this turn's mutations, refresh the
-        // viewport scroll dimensions and clamp the offset against the fresh
-        // content size, then re-sync the (possibly clamped) offset to the display
-        // list + the JS-observable echo when it moved. Two paths need this:
-        //  - a script `scrollTo`/`scrollBy` applied pre-layout used the unclamped
-        //    request (the pre-layout echo above), so "scroll to the bottom of
-        //    just-added content" lands on the NEW max instead of the stale old
-        //    max and lost (Codex R6); and
-        //  - a resize / content shrink with no pending scroll can push the
-        //    existing offset past the new max, which must likewise re-clamp +
-        //    re-sync this frame rather than leaving the display list / bridge /
-        //    document-root `ScrollState` stale until some later render (F4).
-        // `clamp_scroll` only ever shrinks the offset, so the display list built
-        // in `crate::re_render` (with the pre-layout offset) already carries a
-        // `PushScrollOffset` wrapper to patch — no 0→non-zero rebuild needed here.
-        let pre_clamp_offset = self.viewport_scroll.scroll_offset;
-        scroll::update_viewport_scroll_dimensions(self);
-        let clamped_offset = self.viewport_scroll.scroll_offset;
-        if pending_scroll.is_some() || clamped_offset != pre_clamp_offset {
-            self.pipeline.scroll_offset = clamped_offset;
-            Arc::make_mut(&mut self.pipeline.display_list).update_scroll_offset(clamped_offset);
-            self.echo_viewport_scroll();
-        }
-
         // Invalidate the focusable cache on any document-tree change. The
         // §4.3.8 version-delta replaces the record-fed
         // `should_invalidate_focusable_cache`: under the VM flip the flush record
@@ -423,10 +402,10 @@ impl ContentState {
         }
 
         // Reconcile the focused-iframe side field — pass 2 of 2, the ASYNCHRONOUS
-        // case, AFTER `crate::re_render`'s step-17 focus fixup. When a parent
+        // case, AFTER the step-17 focus fixup of `crate::settle_before_paint`. When a parent
         // mutation makes the focused `<iframe>` non-focusable (e.g.
         // `iframe.hidden = true`), the fixup (WHATWG HTML "update the rendering"
-        // step 17) runs INSIDE `crate::re_render` above — after pass 1 ran with the
+        // step 17) runs INSIDE `crate::settle_before_paint` above — after pass 1 ran with the
         // bit still set — and moves the parent's focus to the viewport through the
         // canonical transition, which also fired `blur` at the `<iframe>` element.
         // By now the bit is cleared, so `current_focus` no longer points at the
@@ -435,11 +414,11 @@ impl ContentState {
         // routing stops. A non-focusable iframe is not composited, so its display
         // list staleness is moot — `blur_iframe_focus` flags `needs_render`, which the
         // next turn consumes (`any_iframe_needs_render`; Codex S2 R8). (The parent / in-process / OOP step-17
-        // fixup itself shares the one `crate::re_render` chokepoint — see there.)
+        // fixup itself shares the one `crate::settle_before_paint` chokepoint — see there.)
         event_handlers::reconcile_focused_iframe(self);
 
         // `MutationObserver` + CE delivery for the flushed records is now internal
-        // to `crate::re_render` (via `deliver_records_and_drain`); re-delivering
+        // to `crate::settle_before_paint` (via `deliver_records_and_drain`); re-delivering
         // here would DOUBLE-FIRE observers, so this stage no longer delivers the
         // records after layout — only the layout-derived observers below.
 
@@ -468,6 +447,26 @@ impl ContentState {
         // `docs/plans/2026-12-frame-display-lists.md` §6.2 removes this build.
         if iframes_changed || lazy_loaded {
             self.pipeline.display_list = crate::display_list(&self.pipeline);
+        }
+    }
+
+    /// Style, layout and display list of the page as it is now, with this thread's scroll
+    /// offset and caret. It runs no script and waits for no frame thread.
+    fn paint(&mut self) {
+        self.pipeline.caret_visible = self.caret_visible;
+        let offset = self.viewport_scroll.scroll_offset;
+        self.pipeline.scroll_offset = offset;
+        crate::paint(&mut self.pipeline);
+
+        // Clamp to the new layout: a script that added content and scrolled to its end
+        // means the new end, and content that shrank can leave the offset past it. The
+        // clamp only shrinks the offset, so the list has a `PushScrollOffset` to patch.
+        scroll::update_viewport_scroll_dimensions(self);
+        let clamped = self.viewport_scroll.scroll_offset;
+        if clamped != offset {
+            self.pipeline.scroll_offset = clamped;
+            Arc::make_mut(&mut self.pipeline.display_list).update_scroll_offset(clamped);
+            self.echo_viewport_scroll();
         }
     }
 

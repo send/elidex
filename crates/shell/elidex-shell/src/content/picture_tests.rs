@@ -205,13 +205,29 @@ fn a_wheel_scroll_sends_the_page_and_leaves_the_frame() {
         let update = sent_once(&browser);
         assert!(update.frames.is_empty());
         picture.apply(update);
-        let shown = picture.page().iter().find_map(|item| match item {
-            DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
-            _ => None,
-        });
-        assert_eq!(shown, Some(offset));
+        assert_eq!(list_offset(picture.page()), Some(offset));
         assert!(Arc::ptr_eq(picture.frame(&id).unwrap(), &list));
     }
+}
+
+/// The offset of the page's list.
+fn list_offset(list: &DisplayList) -> Option<f32> {
+    list.iter().find_map(|item| match item {
+        DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
+        _ => None,
+    })
+}
+
+/// C8f of `docs/plans/2026-12-beforeunload-prompt.md`: the page is at the top, so the list
+/// that was sent before has no offset to patch.
+#[test]
+fn a_scroll_by_script_is_in_the_list_of_its_turn() {
+    let (mut state, browser, picture) = shown("<div style='height:3000px'></div>");
+    assert_eq!(list_offset(picture.page()), None);
+    eval(&mut state.pipeline, "window.scrollTo(0, 100)");
+    turn(&mut state);
+    let page = sent_once(&browser).page.expect("a list of the page");
+    assert_eq!(list_offset(&page), Some(100.));
 }
 
 /// R10: inline mode loads no frame. Its picture has the reference and an empty table. R2
