@@ -239,7 +239,8 @@ fn an_arrow_default_reads_the_enclosing_arguments() {
     ]);
 }
 
-/// Strict code refuses `arguments` as a binding name (§13.1.1), so no
+/// `arguments` as a binding name is refused in all code, until
+/// `#11-vm-legacy-identifier-forms` (§13.1.1 refuses it in strict code), so no
 /// accepted program reaches steps 17 and 18.
 #[test]
 fn a_binding_named_arguments_is_refused() {

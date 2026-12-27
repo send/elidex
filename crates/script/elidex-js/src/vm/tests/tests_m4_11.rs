@@ -675,7 +675,8 @@ fn delete_prop_primitive_boxes() {
 #[test]
 fn delete_prop_string_length_throws() {
     // StringWrapper.length is non-configurable → [[Delete]] returns false →
-    // §13.5.1.2 strict throw.
+    // `delete` throws (§13.5.1.2 step 4.f): core runs all code with the strict
+    // instructions.
     eval_throws("delete (new String('abc')).length;");
 }
 

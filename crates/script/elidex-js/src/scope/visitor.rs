@@ -428,7 +428,12 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
         ExprKind::Function(f) => visit_function_expression(prog, state, f),
         ExprKind::Class(c) => visit_class(prog, state, c),
         ExprKind::Arrow(arrow) => {
-            state.push_expression_scope(ScopeKind::Function, state.is_strict(), arrow.span);
+            let body = match &arrow.body {
+                ArrowBody::Block(body) => Some(body),
+                ArrowBody::Expression(_) => None,
+            };
+            let is_strict = function_strictness(prog, state, &arrow.params, body, arrow.span);
+            state.push_expression_scope(ScopeKind::Function, is_strict, arrow.span);
             let arrow_scope_idx = state.current_scope();
             state.scopes[arrow_scope_idx].is_arrow = true;
             visit_params(prog, state, &arrow.params);
@@ -477,29 +482,45 @@ fn visit_function_expression(prog: &Program, state: &mut ScopeState, func: &Func
     };
     state.push_expression_scope(ScopeKind::Block, state.is_strict(), func.span);
     // CreateImmutableBinding(name, false): a write from strict code throws a
-    // TypeError, as a write to a `const` does, and all code here is strict.
+    // TypeError, as a write to a `const` does.  Core runs all code with the
+    // strict store; a write from code that is not strict is
+    // `#11-vm-legacy-function-name-binding-write`.
     let scope = state.current_scope();
     state.add_binding(prog, scope, name, BindingKind::Const, func.span, false);
     visit_function(prog, state, func);
     state.pop_scope();
 }
 
+/// Whether the code of a function with `params` is strict (ECMA-262 §11.2.2):
+/// the code around it is, or its body has a Use Strict Directive.  `body` is
+/// `None` for an arrow function with an expression body, which can have none.
+///
+/// The directive with parameters that are not simple is an early error, whatever
+/// the code around: §15.2.1, §15.3.1, §15.4.1, §15.5.1, §15.6.1, §15.8.1 and
+/// §15.9.1.
+fn function_strictness(
+    prog: &Program,
+    state: &mut ScopeState,
+    params: &[Param],
+    body: Option<&CodeBody>,
+    span: Span,
+) -> bool {
+    let directive = body.is_some_and(CodeBody::contains_use_strict);
+    if directive && has_non_simple_params(prog, params) && !state.at_error_limit() {
+        state.errors.push(crate::error::JsParseError {
+            kind: crate::error::JsParseErrorKind::StrictModeViolation,
+            span,
+            message: "\"use strict\" not allowed in function with non-simple parameters".into(),
+        });
+    }
+    state.is_strict() || directive
+}
+
 /// Visit a function's parameters and body in its own scope.  It binds no name:
 /// a declaration's name belongs to the enclosing scope, an expression's to the
 /// scope `visit_function_expression` makes.
 fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function) {
-    let has_strict = func.body.contains_use_strict();
-    let is_strict = state.is_strict() || has_strict;
-
-    // §14.1.2 Static Semantics: Early Errors — `"use strict"` directive is
-    // illegal with non-simple parameters regardless of surrounding strictness.
-    if has_strict && has_non_simple_params(prog, func) && !state.at_error_limit() {
-        state.errors.push(crate::error::JsParseError {
-            kind: crate::error::JsParseErrorKind::StrictModeViolation,
-            span: func.span,
-            message: "\"use strict\" not allowed in function with non-simple parameters".into(),
-        });
-    }
+    let is_strict = function_strictness(prog, state, &func.params, Some(&func.body), func.span);
 
     state.push_expression_scope(ScopeKind::Function, is_strict, func.span);
 
@@ -702,8 +723,8 @@ fn visit_field_initializer(
 }
 
 /// S4: Check if a function has non-simple parameters (destructuring, default, rest).
-fn has_non_simple_params(prog: &Program, func: &Function) -> bool {
-    func.params
+fn has_non_simple_params(prog: &Program, params: &[Param]) -> bool {
+    params
         .iter()
         .any(|p| p.rest || p.default.is_some() || !p.is_simple_identifier(&prog.patterns))
 }

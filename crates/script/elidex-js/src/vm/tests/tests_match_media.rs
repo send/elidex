@@ -168,8 +168,8 @@ fn new_media_query_list_throws() {
 
 #[test]
 fn matches_is_readonly() {
-    // RO accessor (no setter) → strict-mode assignment throws (elidex is
-    // strict-only).
+    // RO accessor (no setter) → the assignment throws: core runs all code with
+    // the strict instructions.
     let mut vm = new_vm();
     assert!(eval_bool(
         &mut vm,
@@ -300,8 +300,8 @@ fn media_query_list_event_constructible() {
 
 #[test]
 fn media_query_list_event_defaults_and_readonly() {
-    // Defaults: matches=false, media="". matches/media are RO (strict assign
-    // throws).
+    // Defaults: matches=false, media="". matches/media are RO, and the
+    // assignment throws: core runs all code with the strict instructions.
     let mut vm = new_vm();
     assert!(eval_bool(
         &mut vm,

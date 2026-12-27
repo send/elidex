@@ -97,6 +97,12 @@ pub(super) const ROWS: &[Group] = &[
         "function f(a = 1){ \"use strict\" }", "function f({a}){ \"use strict\" }",
         "(...a) => { \"use strict\" }", "async function f(a = 1){ \"use strict\" }",
     ]),
+    invalid("15.3.1", Script, &[
+        "(a = 1) => { \"use strict\" }", "({a}) => { \"use strict\" }",
+    ]),
+    invalid("15.9.1", Script, &[
+        "async (a = 1) => { \"use strict\" }",
+    ]),
     valid("15.2", Script, &[
         "function f(a){ \"use strict\" }", "(a, b) => { \"use strict\" }",
         "function f(a = 1){ x; \"use strict\" }", "function f(a = 1){ 'use\\x20strict' }",

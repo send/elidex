@@ -515,11 +515,11 @@ fn typed_array_from_iterator_receives_source_as_this() {
     let mut vm = Vm::new();
     // Spec §7.4.3 GetIteratorFromMethod calls the iterator
     // method with `source` as the receiver — `Call(method,
-    // source)`.  In this VM, `function () {}` literals default
-    // to strict-mode `this` binding (no auto-boxing via
-    // `OrdinaryCallBindThis`), so a primitive `source = 7`
-    // surfaces as `typeof this === "number"` inside the
-    // installed iterator.  Catches a regression where the
+    // source)`.  `this` is not coerced (§10.2.1.2) in any
+    // code, until `#11-vm-legacy-this-coercion`, so a
+    // primitive `source = 7` surfaces as `typeof this ===
+    // "number"` inside the installed iterator.  Catches a
+    // regression where the
     // iterator method is called with `Undefined` / `Null` / a
     // boxed wrapper instead of the original primitive `source`.
     assert!(eval_bool(

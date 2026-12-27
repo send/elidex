@@ -1,6 +1,6 @@
 # LegacySemantics PR-2 — the strictness determination
 
-**Status**: plan, before `/elidex-plan-review`. Lane: VM P4. Umbrella: `docs/plans/2026-12-vm-legacy-semantics.md` (accepted).
+**Status**: reviewed by `/elidex-plan-review`, and implemented in the branch that holds this file. Lane: VM P4. Umbrella: `docs/plans/2026-12-vm-legacy-semantics.md` (accepted).
 It decides what this PR does (§4 D-4, §6); this plan decides how. A terminal slice: one PR.
 
 Paths without a crate are relative to `crates/script/elidex-js/src/`. Code was read at `0604bf195`, the fixtures of PR-1

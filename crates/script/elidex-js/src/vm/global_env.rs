@@ -348,7 +348,8 @@ impl VmInner {
     /// them. Every check comes before the first binding, so a script that is
     /// refused leaves nothing behind.
     ///
-    /// Step 12 is for sloppy code, which core does not have.
+    /// Step 12 is for code that is not strict:
+    /// `#11-vm-legacy-web-compat-forms`.
     pub(super) fn global_declaration_instantiation(
         &mut self,
         func_id: FuncId,
@@ -469,9 +470,9 @@ impl VmInner {
     /// CreateGlobalVarBinding (ECMA-262 §9.1.1.4.16). Its `deletable` argument
     /// is true for the `var`s and functions of any eval whose code is not
     /// strict, direct or indirect (§19.2.1.4; §19.2.1.1 steps 13, 14 and 19
-    /// decide strictEval and the variable environment). Core code is always
-    /// strict, so its evals create no global bindings, and neither this nor the
-    /// function form below takes the argument.
+    /// decide strictEval and the variable environment). The bindings of an eval
+    /// that is not strict are `#11-vm-legacy-sloppy-eval-declarations`, so
+    /// neither this nor the function form below takes the argument.
     fn create_global_var_binding(&mut self, name: StringId) {
         if self.own_global_attrs(name).is_none() {
             // Does nothing if the object is not extensible: step 5 asks for it.

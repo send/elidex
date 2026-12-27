@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn arrow_duplicate_param_error() {
-        // E9/§15.3.1: arrow functions always strict — no duplicate params
+        // E9: an arrow function's parameters are UniqueFormalParameters (§15.3).
         let out = parse_script("(a, a) => {};");
         assert!(
             out.errors.iter().any(|e| e.message.contains("Duplicate")),

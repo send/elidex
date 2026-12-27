@@ -472,8 +472,9 @@ fn username_setter_replaces() {
 fn origin_is_readonly_silently_ignored() {
     let mut vm = Vm::new();
     // A WebIDL readonly attribute has no setter: [[Set]] returns false,
-    // which PutValue turns into a TypeError in strict code.  Read after write must
-    // still return the original origin.
+    // which PutValue turns into a TypeError in strict code; core runs all code
+    // with the strict instructions.  Read after write must still return the
+    // original origin.
     assert_eq!(
         eval_string(
             &mut vm,

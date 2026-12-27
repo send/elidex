@@ -117,10 +117,10 @@ fn anchor_url_accessor_full_decomposition() {
 
 #[test]
 fn anchor_origin_is_readonly() {
-    // No setter installed for `origin` — attempted assignment throws in
-    // strict mode (silent no-op in sloppy).  Either way the value is
-    // unchanged.  Use try/catch to tolerate the strict-mode throw and
-    // assert the post-state.
+    // No setter installed for `origin` — attempted assignment throws, as core
+    // runs all code with the strict instructions.  Either way the value is
+    // unchanged.  Use try/catch to tolerate the throw and assert the
+    // post-state.
     let out = run("var a = document.createElement('a'); \
          a.href = 'https://example.com/'; \
          var before = a.origin; \
