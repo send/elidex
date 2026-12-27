@@ -1,13 +1,15 @@
 //! CSS Grid property resolution.
 
 use elidex_plugin::{
-    ComputedStyle, CssValue, GridAutoFlow, GridLine, GridTemplateAreas, JustifyItems, JustifySelf,
+    ComputedStyle, CssValue, GridAutoFlow, GridTemplateAreas, JustifyItems, JustifySelf,
 };
 
 use super::helpers::resolve_keyword_enum_prop;
 use super::helpers::{resolve_prop, PropertyMap};
 use super::ResolveContext;
-use elidex_plugin::css_resolve::grid::{resolve_auto_track_list, resolve_track_list};
+use elidex_plugin::css_resolve::grid::{
+    resolve_auto_track_list, resolve_grid_line, resolve_track_list,
+};
 
 /// Resolve grid container and item properties.
 pub(super) fn resolve_grid_properties(
@@ -139,81 +141,6 @@ fn resolve_template_areas(value: &CssValue) -> GridTemplateAreas {
     }
 }
 
-/// CSS Grid spec maximum line number magnitude (CSS Grid Level 1 §6.2).
-const MAX_GRID_LINE: i32 = 10_000;
-
-/// Resolve a `CssValue` to a `GridLine`.
-///
-/// Line numbers are clamped to [-10000, 10000] per CSS Grid spec.
-/// Non-finite values (NaN/Infinity) resolve to `Auto`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // CSS grid line numbers are small
-fn resolve_grid_line(value: &CssValue) -> GridLine {
-    match value {
-        CssValue::Number(n) if n.is_finite() => {
-            let line = (*n as i32).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
-            if line == 0 {
-                GridLine::Auto
-            } else {
-                GridLine::Line(line)
-            }
-        }
-        // Named ident
-        CssValue::Keyword(ident) if ident != "none" && ident != "auto" => {
-            GridLine::Named(ident.clone())
-        }
-        CssValue::List(items) if items.len() == 2 && items[0].as_keyword() == Some("span") => {
-            if let Some(n) = items[1].as_number() {
-                if n.is_finite() {
-                    #[allow(clippy::cast_sign_loss)]
-                    let span = (n as u32).min(MAX_GRID_LINE as u32);
-                    if span >= 1 {
-                        GridLine::Span(span)
-                    } else {
-                        GridLine::Auto
-                    }
-                } else {
-                    GridLine::Auto
-                }
-            } else {
-                GridLine::Auto
-            }
-        }
-        // span-named: [Keyword("span-named"), Number(n), Keyword(ident)]
-        CssValue::List(items)
-            if items.len() == 3 && items[0].as_keyword() == Some("span-named") =>
-        {
-            if let (Some(n), Some(ident)) = (items[1].as_number(), items[2].as_keyword()) {
-                if n.is_finite() {
-                    let span = (n as u32).max(1).min(MAX_GRID_LINE as u32);
-                    GridLine::SpanNamed(ident.to_string(), span)
-                } else {
-                    GridLine::Auto
-                }
-            } else {
-                GridLine::Auto
-            }
-        }
-        // Named with index: [Number, Keyword] or [Keyword, Number]
-        CssValue::List(items) if items.len() == 2 => match (&items[0], &items[1]) {
-            (CssValue::Number(n), CssValue::Keyword(ident))
-            | (CssValue::Keyword(ident), CssValue::Number(n)) => {
-                if n.is_finite() {
-                    let idx = (*n as i32).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
-                    if idx != 0 {
-                        GridLine::NamedWithIndex(ident.clone(), idx)
-                    } else {
-                        GridLine::Auto
-                    }
-                } else {
-                    GridLine::Auto
-                }
-            }
-            _ => GridLine::Auto,
-        },
-        _ => GridLine::Auto,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -300,27 +227,20 @@ mod tests {
         let parent = ComputedStyle::default();
         let ctx = default_ctx();
         let cases: Vec<(&str, CssValue, GridLine)> = vec![
-            (
-                "grid-column-start",
-                CssValue::Number(3.0),
-                GridLine::Line(3),
-            ),
-            ("grid-column-start", CssValue::Number(0.0), GridLine::Auto),
+            ("grid-column-start", CssValue::Integer(3), GridLine::Line(3)),
+            ("grid-column-start", CssValue::Integer(0), GridLine::Auto),
             (
                 "grid-row-end",
-                CssValue::List(vec![
+                CssValue::SpaceList(vec![
                     CssValue::Keyword("span".to_string()),
-                    CssValue::Number(2.0),
+                    CssValue::Integer(2),
                 ]),
                 GridLine::Span(2),
             ),
-            ("grid-column-end", CssValue::Number(5.0), GridLine::Line(5)),
+            ("grid-column-end", CssValue::Integer(5), GridLine::Line(5)),
             (
                 "grid-row-start",
-                CssValue::List(vec![
-                    CssValue::Keyword("span".into()),
-                    CssValue::Number(3.0),
-                ]),
+                CssValue::SpaceList(vec![CssValue::Keyword("span".into()), CssValue::Integer(3)]),
                 GridLine::Span(3),
             ),
         ];
@@ -375,11 +295,9 @@ mod tests {
             CssValue::Length(100.0, LengthUnit::Px),
             CssValue::Length(2.0, LengthUnit::Fr),
         ]);
-        let line_val = CssValue::Number(3.0);
-        let span_val = CssValue::List(vec![
-            CssValue::Keyword("span".into()),
-            CssValue::Number(2.0),
-        ]);
+        let line_val = CssValue::Integer(3);
+        let span_val =
+            CssValue::SpaceList(vec![CssValue::Keyword("span".into()), CssValue::Integer(2)]);
         let mut winners: PropertyMap = HashMap::new();
         winners.insert("grid-template-columns", &tracks);
         winners.insert("grid-row-start", &line_val);
@@ -396,14 +314,11 @@ mod tests {
         );
         assert_eq!(cols.to_css_string(), "100px 2fr");
         let rs = crate::get_computed("grid-row-start", &style);
-        assert_eq!(rs, CssValue::Number(3.0));
+        assert_eq!(rs, CssValue::Integer(3));
         let re = crate::get_computed("grid-row-end", &style);
         assert_eq!(
             re,
-            CssValue::List(vec![
-                CssValue::Keyword("span".into()),
-                CssValue::Number(2.0),
-            ])
+            CssValue::SpaceList(vec![CssValue::Keyword("span".into()), CssValue::Integer(2),])
         );
     }
 
@@ -414,12 +329,12 @@ mod tests {
         let ctx = default_ctx();
         for (value, prop, expected) in [
             (
-                CssValue::Number(99999.0),
+                CssValue::Integer(99999),
                 "grid-column-start",
                 GridLine::Line(10_000),
             ),
             (
-                CssValue::Number(-99999.0),
+                CssValue::Integer(-99999),
                 "grid-row-start",
                 GridLine::Line(-10_000),
             ),
