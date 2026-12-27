@@ -65,7 +65,9 @@ impl PipelineResult {
             return;
         }
         let mut event = DispatchEvent::new("beforeunload", self.window_target());
-        event.payload = elidex_plugin::EventPayload::BeforeUnload;
+        event.payload = elidex_plugin::EventPayload::BeforeUnload {
+            return_value: String::new(),
+        };
         event.cancelable = true;
         event.bubbles = false;
         self.fire_while_unloading(&mut event);
