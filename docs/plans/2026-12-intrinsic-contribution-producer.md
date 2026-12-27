@@ -390,6 +390,12 @@ balancing. Each unit's plan lists the remaining call sites and says which of the
 | PR 3 | Floats and absolutely positioned boxes fit with the one measure (row 9) | Last in the chain, but free to go earlier (§10.1 D17): it needs only the entry | the entry PR; L1's positioning PR, and the first of its follow-ups that touches the same function (§10.1 D13). Row 9's 57×43 for a grid whose tracks come from `grid-template-areas` also needs PR 4 (row 1) |
 | Text-item PR | A run of direct text in a flex or grid container is an item (rows 8, F1; §6.4) | Its own slot and plan (§10.1 D14). It adds no box and waits for no box work | II-1; L1's first font PR. Not BX-2c |
 
+**Rows taken ahead of their unit** (PM 4029, 4033, 4039, 4040). docs/plans/2026-12-flex-items-measured.md puts the measure right before PR 5 makes flex
+items as wide as it says. Its PR 5-0a takes from PR 2 the rows 11 and T2 and, of row T, the column widths by content: the measures of §3.8.2 and §3.8.3, and the
+distribution of §3.9.3 without percentage columns. Its PR 5-0b takes from PR 3 floats side by side in a block. Left for PR 2: row 6; the used width of an `auto` table
+(§3.9.1) and its centring; percentage columns; collapsed borders in the measure; and the minimum of a cell with a stated width, which is
+main's until then. Where the text below says that rows 11 and T2 are "still wrong" for PR 5, this paragraph replaces it.
+
 **What PR 5 and PR 4 get from their predecessors, and what they do without PR 2.** They run before the
 table work, so for a table inside a flex or grid item:
 
@@ -1201,7 +1207,7 @@ mode × border model × fit target (none, shrink, grid area). Constraints for th
 
 - *A cell needs its content sizes, not its contribution.* A cell with `width: 20px` that holds an 80px
   box that cannot break has an outer min-content width of 80; one with `width: 100px` and a content
-  minimum of 20 has 20 (§3.8.2: "max(min-width, min-content width)", with `width` entering only the
+  minimum of 20 has 20 (main's minimum of such a cell stays until this PR; §3.8.2: "max(min-width, min-content width)", with `width` entering only the
   max-content width). The contribution of §5.1 gives 20 and 100. So the column measure asks for content
   sizes and `OwnSizing`. In collapsed-borders mode the cell's border is half the winning border.
 - *A table's stated width does not skip its measure.* A table with `width: 20px` and a GRIDMIN of 80 is
