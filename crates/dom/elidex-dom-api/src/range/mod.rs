@@ -4,6 +4,7 @@
 //! manipulating the range boundaries and extracting/deleting content.
 
 mod boundary;
+mod containment;
 pub mod live;
 mod mutation;
 mod static_range;
@@ -115,26 +116,9 @@ impl Range {
     /// Find the common ancestor container of start and end.
     #[must_use]
     pub fn common_ancestor_container(&self, dom: &EcsDom) -> Entity {
-        // Collect ancestors of start_container.
-        let mut ancestors = Vec::new();
-        let mut node = self.start_container;
-        ancestors.push(node);
-        while let Some(parent) = dom.get_parent(node) {
-            ancestors.push(parent);
-            node = parent;
-        }
-
-        // Walk up from end_container to find first match.
-        let mut node = self.end_container;
-        loop {
-            if ancestors.contains(&node) {
-                return node;
-            }
-            match dom.get_parent(node) {
-                Some(parent) => node = parent,
-                None => return node,
-            }
-        }
+        let bounds = containment::Bounds::from(self);
+        containment::common_ancestor(&bounds, dom)
+            .unwrap_or_else(|| containment::end_root(&bounds, dom))
     }
 }
 
@@ -501,3 +485,6 @@ mod tests;
 mod tests_adjust;
 #[cfg(test)]
 mod tests_position;
+
+#[cfg(test)]
+mod tests_contents;

@@ -6,68 +6,46 @@ use elidex_script_session::{
     apply_append_child, apply_insert_before, apply_remove_child, apply_replace_data, MutationRecord,
 };
 
+use super::containment::{contained_text_nodes, is_text_node, resolve};
 use super::{
     children_between_offsets, compare_points, next_in_preorder_global, node_length, Range,
 };
-use crate::element::tree::extend_text_units;
 
 impl Range {
     /// Concatenate text content within the range.
     #[must_use]
     pub fn to_string(&self, dom: &EcsDom) -> DomString {
-        if self.collapsed() {
+        let Some(resolved) = resolve(self.into(), dom) else {
             return DomString::default();
+        };
+        let (start, from) = resolved.bounds.start;
+        let (end, to) = resolved.bounds.end;
+        // DOM §5.6 stringifier steps 2–5. Cuts may split a surrogate pair.
+        if start == end && is_text_node(start, dom) {
+            return dom
+                .world()
+                .get::<&TextContent>(start)
+                .ok()
+                .and_then(|text| text.0.slice(from..to))
+                .unwrap_or_default();
         }
-
-        // Simple case: same container, text node.
-        if self.start_container == self.end_container {
-            if let Ok(tc) = dom.world().get::<&TextContent>(self.start_container) {
-                let start = self.start_offset.min(tc.0.len());
-                let end = self.end_offset.min(tc.0.len());
-                return tc.0.slice(start..end).unwrap_or_default();
+        let mut units = Vec::new();
+        if is_text_node(start, dom) {
+            if let Ok(text) = dom.world().get::<&TextContent>(start) {
+                units.extend(text.0.units().skip(from));
             }
-            // Non-text container: collect text from children in range.
-            let mut result = Vec::new();
-            for child in children_between_offsets(
-                self.start_container,
-                self.start_offset,
-                self.end_offset,
-                dom,
-            ) {
-                extend_text_units(child, dom, &mut result);
+        }
+        for node in contained_text_nodes(&resolved, dom) {
+            if let Ok(text) = dom.world().get::<&TextContent>(node) {
+                units.extend(text.0.units());
             }
-            return DomString::from_units(result);
         }
-
-        // Different containers: collect partial start, full middle, partial end.
-        // Simplified: walk pre-order from start to end collecting text.
-        let mut result = Vec::new();
-
-        // Partial start text.
-        if let Ok(tc) = dom.world().get::<&TextContent>(self.start_container) {
-            result.extend(tc.0.units().skip(self.start_offset));
-        }
-
-        // Walk from start_container to end_container in pre-order.
-        let mut current = self.start_container;
-        while let Some(next) = next_in_preorder_global(current, dom) {
-            if next == self.end_container {
-                break;
+        if is_text_node(end, dom) {
+            if let Ok(text) = dom.world().get::<&TextContent>(end) {
+                units.extend(text.0.units().take(to));
             }
-            if dom.node_kind(next) == Some(NodeKind::Text) {
-                if let Ok(tc) = dom.world().get::<&TextContent>(next) {
-                    result.extend(tc.0.units());
-                }
-            }
-            current = next;
         }
-
-        // Partial end text.
-        if let Ok(tc) = dom.world().get::<&TextContent>(self.end_container) {
-            result.extend(tc.0.units().take(self.end_offset));
-        }
-
-        DomString::from_units(result)
+        DomString::from_units(units)
     }
 
     /// Among visited candidates, keep contained nodes whose parent is not also
