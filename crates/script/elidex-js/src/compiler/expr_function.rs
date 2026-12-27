@@ -252,7 +252,7 @@ pub(super) enum FunctionCreation {
     /// MakeConstructor at step 17.
     ClassConstructor {
         /// The class has no ClassHeritage and has a public instance field, so
-        /// the constructor starts by defining the fields.
+        /// the constructor defines the fields before its parameter prologue.
         initializes_fields: bool,
     },
 }
@@ -316,18 +316,6 @@ pub(super) fn compile_nested_function(
     child_fc.is_async = func.is_async;
     child_fc.is_generator = func.is_generator;
 
-    if matches!(
-        creation,
-        FunctionCreation::ClassConstructor {
-            initializes_fields: true
-        }
-    ) {
-        // §10.2.2 [[Construct]] step 6.b, for a base constructor: before the
-        // parameters are evaluated (step 8).
-        child_fc.emit(Op::InitializeFields);
-        child_fc.emit(Op::Pop);
-    }
-
     initialize_var_slots(&mut child_fc, func_scopes, func.params.len());
 
     // Populate the `arguments` local only when actually referenced.
@@ -348,6 +336,21 @@ pub(super) fn compile_nested_function(
                 child_fc.emit(Op::Pop);
             }
         }
+    }
+
+    if matches!(
+        creation,
+        FunctionCreation::ClassConstructor {
+            initializes_fields: true
+        }
+    ) {
+        // §10.2.2 [[Construct]] step 6.b, for a base constructor: before the
+        // parameters are evaluated (step 8).  The spec also defines the fields
+        // before it makes `arguments` (step 8, §10.2.11 step 22), but script
+        // cannot see the order of those two.  `arguments` comes first so that no
+        // frame owns the list of arguments while an initializer runs.
+        child_fc.emit(Op::InitializeFields);
+        child_fc.emit(Op::Pop);
     }
 
     // Apply parameter defaults and unpack destructuring patterns.

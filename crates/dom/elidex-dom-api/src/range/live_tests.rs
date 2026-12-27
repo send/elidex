@@ -78,14 +78,9 @@ fn bridge_after_text_change_clamps_boundary() {
 
 #[test]
 fn bridge_after_replace_data_with_overflow_count_uses_clamped_span() {
-    // PR186 R3 #1 regression: `replace_text_data` must pass the
-    // CLAMPED count to `after_replace_data` so the bridge
-    // boundary-adjustment math operates on the actual spliced
-    // span. With offset=1, count=99 (clamped to 4), replacement=""
-    // on "hello": a boundary at off=5 (the OLD end) should shift
-    // by `replacement_len - clamped_count = 0 - 4 = -4` →
-    // off=1, NOT collapse to offset=1 via the "inside splice"
-    // rule that would fire if the unclamped count=99 were passed.
+    // DOM §4.10 replace data steps 8–9 include the end of the removed
+    // interval. Offset 5 is inside (1, 5] and collapses to 1. The same
+    // result with a raw count of 99 cannot establish which count was sent.
     let mut dom = EcsDom::new();
     let (mut reg, bridge) = LiveRangeRegistry::new_pair();
     dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
@@ -98,9 +93,7 @@ fn bridge_after_replace_data_with_overflow_count_uses_clamped_span() {
     r.set_end(t, 5);
     let id = reg.register(r);
 
-    // count=99 past end → clamped to 4 ("ello"). Result: "h" +
-    // "" + "" = "h" (length 1). Boundary at 5 was past the
-    // splice end; spec rule shifts it by `0 - 4 = -4` → 1.
+    // Removing the suffix "ello" leaves "h".
     assert_eq!(
         dom.replace_text_data(t, 1, 99, &elidex_plugin::DomString::default()),
         Some(1)
@@ -367,11 +360,9 @@ fn finalize_pending_idempotent_on_empty_queue() {
 
 #[test]
 fn destroy_entity_collapses_boundary_on_live_descendant() {
-    // PR186 R2 #3 regression: `destroy_entity` fires the
-    // `after_remove` hook BEFORE orphaning children, so a Range
-    // boundary on a still-live descendant of the destroyed subtree
-    // is reached via `is_ancestor_or_self` and collapsed to
-    // `(parent, removed_index)` per DOM §5.6 live range pre-remove steps 4–5.
+    // The removal event supplies an inclusive descendant snapshot before
+    // orphaning children. DOM §5.6 live range pre-remove steps 4–5 move
+    // a boundary in that snapshot to (parent, removed_index).
     let (mut reg, bridge) = LiveRangeRegistry::new_pair();
     let mut dom = EcsDom::new();
     dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
@@ -568,4 +559,54 @@ fn wide_parent_remove_and_insert_shift_live_range_offsets() {
     assert!(dom.insert_before(parent, extra, children[at + 1]));
     assert_eq!(offsets(&mut reg, &dom, after), (at + 2, at + 3));
     assert_eq!(offsets(&mut reg, &dom, at_index), (at, at));
+}
+
+#[test]
+fn preflight_repairs_the_copy_only() {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let start = dom.create_text_ownerless_fixture("x");
+    let end = dom.create_text_ownerless_fixture("y");
+    let mut range = Range::new_with_owner(start, document);
+    range.set_start(start, 1);
+    range.set_end(end, 1);
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(super::super::make_range_only_test_dispatcher(bridge));
+    let id = registry.register(range);
+    let live = registry.range_ref(id).unwrap();
+    assert!(dom.destroy_entity(start));
+    let stored = || {
+        let map = registry.ranges.lock().unwrap();
+        let row = &map[&id];
+        let r = row.get();
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset,
+            row.version(),
+        )
+    };
+    let before = stored();
+    assert_eq!(before, (start, 1, end, 1, 0));
+    let copy = live.read(&dom).unwrap();
+    assert_eq!((copy.start_container, copy.start_offset), (document, 0));
+    assert_eq!(stored(), before);
+    let count = dom.world().len();
+    assert!(live.delete_contents(&mut dom).is_empty());
+    assert_eq!(stored(), before);
+    assert_eq!(
+        live.extract_contents(&mut dom).unwrap_err().kind,
+        elidex_script_session::DomApiErrorKind::InvalidStateError
+    );
+    assert_eq!(stored(), before);
+    assert_eq!(dom.world().len(), count);
+    registry.unregister(id).unwrap();
+    assert!(registry.range_ref(id).is_none());
+    assert!(live.read(&dom).is_none());
+    assert_eq!(
+        live.insert_node(&mut dom, end).unwrap_err().kind,
+        elidex_script_session::DomApiErrorKind::InvalidStateError
+    );
+    assert_eq!(dom.world().len(), count);
 }

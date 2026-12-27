@@ -23,9 +23,9 @@
 //! of one virtual call per element; the cap parameter bounds runaway
 //! iterators independently of the dispatch.
 
-#![cfg(feature = "engine")]
-
-use super::value::{JsValue, NativeContext, PropertyKey, VmError};
+#[cfg(feature = "engine")]
+use super::value::PropertyKey;
+use super::value::{JsValue, NativeContext, VmError};
 
 /// Caller-supplied wording for [`webidl_sequence_to_vec`]'s three
 /// iterator-protocol failure modes.  Pre-formatted so each interface
@@ -130,6 +130,7 @@ where
 
 /// Web IDL §3.2.25 step 11 and §3.2.10. Resolve the method only once
 /// for `(DOMString or sequence<DOMString>)`. Both consumers take UTF-8.
+#[cfg(feature = "engine")]
 pub(super) fn dom_string_or_sequence(
     ctx: &mut NativeContext<'_>,
     input: JsValue,

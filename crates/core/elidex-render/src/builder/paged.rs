@@ -55,9 +55,11 @@ pub fn build_paged_display_lists(
         if !fragment.is_blank {
             let mut ctx = PaintContext {
                 dom,
-                font_db,
+                output: crate::builder::Output::Paint {
+                    font_db,
+                    caret_visible: false,
+                },
                 dl: &mut dl,
-                caret_visible: false,
                 scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
                 counter_state,
                 paged: true,
@@ -188,9 +190,11 @@ pub fn build_paged_display_lists_interleaved(
 
             let mut ctx = PaintContext {
                 dom: &*dom,
-                font_db,
+                output: crate::builder::Output::Paint {
+                    font_db,
+                    caret_visible: false,
+                },
                 dl: &mut dl,
-                caret_visible: false,
                 scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
                 counter_state,
                 paged: true,

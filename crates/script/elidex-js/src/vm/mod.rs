@@ -60,6 +60,7 @@ mod natives_array_hof;
 mod natives_bigint;
 mod natives_boolean;
 mod natives_collections;
+mod natives_console;
 mod natives_date;
 #[cfg(feature = "engine")]
 mod natives_event;
@@ -370,7 +371,7 @@ pub(crate) struct VmInner {
     /// (`"log"` / `"warn"` / …), so it is stored un-allocated. A retrievable
     /// test oracle for embedders ([`Vm::console_messages`], the S5-6 B26
     /// accessor replacing the boa runtime's `ConsoleOutput` capture); oldest
-    /// entries drop first once [`natives::CONSOLE_CAPTURE_LIMIT`] is reached.
+    /// entries drop first once [`natives_console::CONSOLE_CAPTURE_LIMIT`] is reached.
     ///
     /// **Deliberately NOT cleared on [`Vm::unbind`]** (unlike the identity
     /// caches unbind clears): under the batch-bind model, `unbind`
@@ -380,6 +381,9 @@ pub(crate) struct VmInner {
     /// Cross-navigation accumulation is unreachable pre-B1 (one Vm per
     /// navigation, the flip's F18 invariant), and the buffer is bounded.
     pub(crate) console_capture: VecDeque<(&'static str, String)>,
+    /// The count map, group stack and timer table of the `console` namespace
+    /// object (Console Standard §1.2, §1.3, §1.4). A VM has one such object.
+    pub(crate) console_state: natives_console::ConsoleState,
     /// Host-provided data for browser shell integration (event listeners,
     /// DOM wrappers, timers, etc.).  `None` when the VM runs standalone
     /// (e.g., in unit tests without the `engine` feature).
@@ -2749,11 +2753,11 @@ pub(crate) struct VmInner {
     /// queue (that is Window-target only).
     #[cfg(feature = "engine")]
     pub(crate) worker_outgoing: Vec<String>,
-    /// Set when the worker scope calls `close()` (WHATWG HTML §10.2.1.2 /
-    /// the §10.2.2 closing flag). The worker thread loop observes it and
-    /// exits after the current tick. Always `false` in a Window VM.
+    /// The closing flag of a worker realm (WHATWG HTML §10.2.2), shared with the
+    /// parent's handle: `close()` sets it here, `terminate()` there. Read before
+    /// each task; the worker thread loop exits on it. Never set in a Window VM.
     #[cfg(feature = "engine")]
-    pub(crate) worker_close_requested: bool,
+    pub(crate) worker_closing: elidex_plugin::ClosingFlag,
     /// Main-side registry of spawned dedicated workers
     /// ([`WorkerId`](elidex_api_workers::WorkerId) → transport handle), keyed
     /// the same as each `Worker` object's `WorkerRef` ECS component (WHATWG

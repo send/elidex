@@ -89,14 +89,20 @@ pub(crate) fn emit_form_control(
     style: &ComputedStyle,
     ctx: &mut super::PaintContext<'_>,
 ) {
-    let font_db = ctx.font_db;
+    let super::Output::Paint {
+        font_db,
+        caret_visible,
+    } = ctx.output
+    else {
+        return;
+    };
     let dl = &mut *ctx.dl;
     let is_focused = ctx
         .dom
         .world()
         .get::<&elidex_ecs::ElementState>(entity)
         .is_ok_and(|s| s.contains(elidex_ecs::ElementState::FOCUS));
-    let caret_visible = ctx.caret_visible;
+
     match fcs.kind {
         FormControlKind::TextInput
         | FormControlKind::TextArea

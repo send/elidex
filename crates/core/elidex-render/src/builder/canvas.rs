@@ -1,4 +1,5 @@
 //! Screen canvas backgrounds (CSS Backgrounds 3 §2.11).
+use super::backgrounds::{BackgroundSite, Output};
 use super::paint::background_layer;
 use crate::display_list::{DisplayItem, DisplayList};
 use elidex_ecs::{BoxFragment, EcsDom, Entity};
@@ -10,7 +11,12 @@ use elidex_plugin::{
 
 /// Select one source for color and images, and return it so the walk skips
 /// its box background. A missing resource does not turn a URL into none.
-pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) -> Option<Entity> {
+pub(super) fn paint(
+    dom: &EcsDom,
+    scroll: Option<Vector>,
+    dl: &mut DisplayList,
+    output: &mut Output,
+) -> Option<Entity> {
     let document = dom.document_root()?;
     let viewport = dom.world().get::<&ScreenViewport>(document).ok()?.0;
     let root = dom.first_element_child(document)?;
@@ -42,7 +48,8 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
     // Compositing 1 §8.3: the canvas belongs to the root group even
     // when the body supplies the background.
     let color = style.background_color;
-    if color.a > 0 {
+    let mut layers = output.layers(BackgroundSite::Canvas, source);
+    if layers.painting() && color.a > 0 {
         dl.push(DisplayItem::SolidRect {
             rect: viewport,
             color,
@@ -80,6 +87,9 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
             } else {
                 continue;
             };
+            if !layers.paint(i, &layer) {
+                continue;
+            }
             let Some(item) = background_layer(
                 &layer,
                 i,

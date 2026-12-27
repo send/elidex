@@ -352,7 +352,7 @@ fn native_worker_constructor(
     // `BrowserCore`/`App` document's workers must not silently reset to the
     // default (they install the same policy-gated surface).
     let engine_mode = ctx.vm.engine_mode;
-    let handle = spawn_worker(name, move |channel| {
+    let handle = spawn_worker(name, move |channel, closing| {
         crate::vm::worker_thread::run_worker(
             &resolved,
             worker_name,
@@ -361,6 +361,7 @@ fn native_worker_constructor(
             sibling,
             engine_mode,
             &channel,
+            closing,
         );
     });
     let worker_id = ctx.vm.worker_registry.register(handle);

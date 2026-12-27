@@ -87,15 +87,15 @@ impl VmInner {
             // Snapshot both counts before running script. GC may collect
             // more notices during a reaction, but they belong to a later tick.
             let batch = handle.visit_fetches(|fetch_id, result| {
-                if self.worker_close_requested {
+                if self.worker_closing.is_set() {
                     return false;
                 }
                 self.settle_fetch(fetch_id, result);
                 self.drain_microtasks();
-                !self.worker_close_requested
+                !self.worker_closing.is_set()
             });
             for _ in 0..batch {
-                if self.worker_close_requested {
+                if self.worker_closing.is_set() {
                     break;
                 }
                 let Some(event) = handle.pop_buffered_front() else {

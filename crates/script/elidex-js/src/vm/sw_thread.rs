@@ -37,7 +37,7 @@ use elidex_api_sw::{ClientSnapshot, ContentToSw, LifecycleEvent, SwResponse, SwT
 use elidex_ecs::EcsDom;
 use elidex_net::broker::NetworkHandle;
 use elidex_net::CredentialsMode;
-use elidex_plugin::LocalChannel;
+use elidex_plugin::{ClosingFlag, LocalChannel};
 use elidex_script_session::SessionCore;
 use elidex_storage_core::SqliteConnection;
 
@@ -83,6 +83,7 @@ pub fn sw_thread_main(
     script_url: url::Url,
     scope: url::Url,
     channel: LocalChannel<SwToContent, ContentToSw>,
+    closing: ClosingFlag,
     network_handle: NetworkHandle,
     cache_conn: Arc<Mutex<SqliteConnection>>,
     initial_clients: Vec<ClientSnapshot>,
@@ -108,6 +109,7 @@ pub fn sw_thread_main(
         &script_url,
         &scope,
         &channel,
+        closing,
         network_handle,
         cache_conn,
         initial_clients,
@@ -159,6 +161,7 @@ pub(crate) fn run_service_worker(
     script_url: &url::Url,
     scope: &url::Url,
     channel: &SwChannel,
+    closing: ClosingFlag,
     network_handle: NetworkHandle,
     cache_conn: Arc<Mutex<SqliteConnection>>,
     initial_clients: Vec<ClientSnapshot>,
@@ -178,6 +181,7 @@ pub(crate) fn run_service_worker(
         CredentialsMode::SameOrigin,
         engine_mode,
     );
+    vm.inner.worker_closing = closing;
     vm.install_host_data(HostData::new());
     vm.install_network_handle(Rc::new(network_handle));
     // The SW's environment-settings API base URL is its script URL (HTML
@@ -230,7 +234,10 @@ pub(crate) fn run_service_worker(
         );
         match channel.recv_timeout(timeout) {
             Ok(msg) => {
-                if !handle_message(&mut vm, channel, msg, pump_timeout) {
+                // Terminate Service Worker, step 1.4: a message that waits is discarded.
+                if vm.inner.worker_closing.is_set()
+                    || !handle_message(&mut vm, channel, msg, pump_timeout)
+                {
                     break; // Shutdown
                 }
                 // Reset AFTER handling (a respondWith / waitUntil pump can take
@@ -404,10 +411,14 @@ fn run_fetch(
 // ---------------------------------------------------------------------------
 
 /// Drain microtasks + timers + network until **all** `promises` are settled
-/// (returns `true`), any rejects (`false`), or `deadline` passes (`false`;
-/// `None` = no deadline).
+/// (returns `true`), any rejects (`false`), the realm closes (`false`), or
+/// `deadline` passes (`false`; `None` = no deadline).
 /// An empty list (no `waitUntil`) settles immediately → `true`.
-fn pump_lifetime(vm: &mut VmInner, promises: &[ObjectId], deadline: Option<Instant>) -> bool {
+pub(super) fn pump_lifetime(
+    vm: &mut VmInner,
+    promises: &[ObjectId],
+    deadline: Option<Instant>,
+) -> bool {
     loop {
         vm.pump_once();
         let mut all_settled = true;
@@ -421,7 +432,7 @@ fn pump_lifetime(vm: &mut VmInner, promises: &[ObjectId], deadline: Option<Insta
         if all_settled {
             return true;
         }
-        if deadline_passed(deadline, Instant::now()) {
+        if vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now()) {
             return false;
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -429,9 +440,9 @@ fn pump_lifetime(vm: &mut VmInner, promises: &[ObjectId], deadline: Option<Insta
 }
 
 /// Drain microtasks + timers + network until `promise` settles, returning the
-/// fulfilled value (`Some`) or `None` on rejection / timeout (`deadline:
-/// None` = no deadline).
-fn pump_response(
+/// fulfilled value (`Some`) or `None` on rejection / closing / timeout
+/// (`deadline: None` = no deadline).
+pub(super) fn pump_response(
     vm: &mut VmInner,
     promise: ObjectId,
     deadline: Option<Instant>,
@@ -443,7 +454,7 @@ fn pump_response(
             PromiseStatus::Rejected => return None,
             PromiseStatus::Pending => {}
         }
-        if deadline_passed(deadline, Instant::now()) {
+        if vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now()) {
             return None;
         }
         std::thread::sleep(POLL_INTERVAL);

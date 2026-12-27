@@ -22,6 +22,8 @@ mod flex_baseline_groups;
 mod flex_collapsed;
 mod flex_placement;
 mod flexible_lengths;
+mod float_inline_position;
+mod float_intrinsic;
 mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;

@@ -151,7 +151,7 @@ fn range_boundary_collapses_on_full_data_replace() {
     // `t.data = 'hey'` is `setData`, which DOM §4.10 defines as
     // "replace data with node, offset 0, count node's length, data new
     // value". The "replace data" live-range steps 8-9 then collapse any
-    // boundary inside the replaced span `[0, length]` to the offset (0):
+    // boundary in (0, length] to offset 0. A boundary at 0 stays there:
     // a range at (2, 5) over "hello" → (0, 0). (Before B1.3-i, `setData`
     // routed through `set_text_data`/`TextChange`, which merely *clamped*
     // boundaries to the new length [→ (2, 3)] — not spec-faithful. B1.3-i
@@ -568,5 +568,24 @@ fn split_text_parented_range_end_migrates_to_new_node() {
     )
     .unwrap();
     assert_eq!(eval_str(&mut vm, SPLIT_BOUNDS), "t,2,n,3");
+    vm.unbind();
+}
+
+#[test]
+fn selection_delete_collapses_the_same_range_between_paragraphs() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(
+        "globalThis.div=document.createElement('div');
+        document.appendChild(div);
+        const p=document.createElement('p'),q=document.createElement('q');
+        const a=document.createTextNode('ab'),b=document.createTextNode('cd');
+        div.appendChild(p); div.appendChild(q); p.appendChild(a); q.appendChild(b);
+        globalThis.s=document.getSelection(); s.setBaseAndExtent(a,1,b,1);
+        globalThis.held=s.getRangeAt(0); s.deleteFromDocument();",
+    )
+    .unwrap();
+    assert_eq!(eval_str(&mut vm,"s.getRangeAt(0) === held && held.collapsed && held.startContainer === div ? div.textContent : 'lost'"),"ad");
+    assert_eq!(eval_num(&mut vm, "held.startOffset"), 1.0);
     vm.unbind();
 }

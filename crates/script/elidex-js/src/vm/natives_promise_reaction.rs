@@ -37,10 +37,7 @@ pub(super) fn run_reaction(
 ) {
     if let ReactionTarget::Custom(record) = target {
         let ObjectKind::PromiseCapability {
-            resolve,
-            reject,
-            combinator,
-            ..
+            resolve, reject, ..
         } = vm.get_object(record).kind
         else {
             unreachable!()
@@ -48,13 +45,7 @@ pub(super) fn run_reaction(
         let (callback, value) = match handler {
             Some(id) => match vm.call(id, JsValue::Undefined, &[resolution]) {
                 Ok(v) => (resolve, v),
-                Err(e) => {
-                    if let Some(owner) = combinator.filter(|_| e.is_resource_limit()) {
-                        fail_reaction_owner(vm, ReactionOwner::Promise(owner), &e);
-                        return;
-                    }
-                    (reject, vm.vm_error_to_thrown(&e))
-                }
+                Err(e) => (reject, vm.vm_error_to_thrown(&e)),
             },
             None if kind == ReactionKind::Reject => (reject, resolution),
             None => (resolve, resolution),
