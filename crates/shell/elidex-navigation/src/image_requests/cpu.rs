@@ -2,12 +2,15 @@
 //! closures hold neither a permit nor a strong reference to the body.
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Weak;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Weak,
+};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
 use elidex_ecs::ImageData;
-use elidex_net::broker::{FamilySlot, NetworkFamily};
+use elidex_net::broker::{FamilyTable, NetworkFamily};
 use url::Url;
 
 use crate::image_decode::decode_image;
@@ -45,28 +48,75 @@ impl Input {
 
 pub(super) enum Event {
     Started(usize),
-    Finished(usize, Option<FamilySlot<ImageData>>),
+    Finished(usize),
     Retired,
 }
 
-struct Job {
-    family: NetworkFamily,
-    input: Option<FamilySlot<Input>>,
-    settled: bool,
-    row: usize,
-    sender: Sender<Event>,
+// Only the bounded set of queued inputs and unread results occupy space.
+// Row numbers belong to the driver and are never reused.
+#[derive(Default)]
+struct Payloads {
+    inputs: Vec<(usize, Input)>,
+    images: Vec<(usize, ImageData)>,
 }
 
-impl Drop for Job {
-    fn drop(&mut self) {
-        if self.settled {
-            return;
+pub(super) struct Jobs {
+    family: NetworkFamily,
+    sender: Sender<Event>,
+    payloads: Mutex<Payloads>,
+}
+
+impl FamilyTable for Jobs {
+    fn retire(&self) {
+        let unread = std::mem::take(&mut *self.lock());
+        drop(unread);
+        let _ = self.sender.try_send(Event::Retired);
+    }
+}
+
+impl Jobs {
+    pub(super) fn new(family: NetworkFamily, sender: Sender<Event>) -> Arc<Self> {
+        Arc::new(Self {
+            family,
+            sender,
+            payloads: Mutex::default(),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Payloads> {
+        self.payloads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn input(&self, row: usize) -> Option<Input> {
+        let mut data = self.lock();
+        if self.family.retired() {
+            return None;
         }
-        // A job dropped before starting also returns its window position.
-        if self.input.is_some() {
-            let _ = self.sender.send(Event::Started(self.row));
+        let pos = data.inputs.iter().position(|(i, _)| *i == row)?;
+        Some(data.inputs.swap_remove(pos).1)
+    }
+
+    pub(super) fn image(&self, row: usize) -> Option<ImageData> {
+        let mut data = self.lock();
+        if self.family.retired() {
+            return None;
         }
-        let _ = self.sender.send(Event::Finished(self.row, None));
+        let pos = data.images.iter().position(|(i, _)| *i == row)?;
+        Some(data.images.swap_remove(pos).1)
+    }
+
+    fn finish(&self, row: usize, result: Option<ImageData>) {
+        if let Some(image) = result {
+            let mut data = self.lock();
+            if self.family.retired() {
+                return;
+            }
+            data.images.push((row, image));
+        }
+        // Independent rows may notify in either order. Each row sends Started first.
+        let _ = self.sender.try_send(Event::Finished(row));
     }
 }
 
@@ -157,22 +207,24 @@ impl Drop for Callback {
     }
 }
 
-pub(super) struct Task(Mutex<Option<Job>>);
+pub(super) struct Task {
+    jobs: Weak<Jobs>,
+    row: usize,
+    claimed: AtomicBool,
+}
 
 impl Task {
-    pub(super) fn new(
-        family: &NetworkFamily,
-        input: Input,
-        row: usize,
-        sender: Sender<Event>,
-    ) -> Option<Arc<Self>> {
-        Some(Arc::new(Self(Mutex::new(Some(Job {
-            settled: false,
-            family: family.clone(),
-            input: Some(family.hold(input)?),
+    pub(super) fn new(jobs: &Arc<Jobs>, input: Input, row: usize) -> Option<Arc<Self>> {
+        let mut data = jobs.lock();
+        if jobs.family.retired() {
+            return None;
+        }
+        data.inputs.push((row, input));
+        Some(Arc::new(Self {
+            jobs: Arc::downgrade(jobs),
             row,
-            sender,
-        })))))
+            claimed: AtomicBool::new(false),
+        }))
     }
 
     pub(super) fn schedule(self: &Arc<Self>, inline_first: bool) {
@@ -183,37 +235,38 @@ impl Task {
     }
 
     pub(super) fn run(&self, _permit: Permit) {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            let job = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(mut job) = job {
-                let Some(input) = job.input.take().expect("unclaimed input").take() else {
-                    job.settled = true;
-                    return;
-                };
-                let _ = job.sender.send(Event::Started(job.row));
-                let result = input.decode().and_then(|image| job.family.hold(image));
-                let _ = job.sender.send(Event::Finished(job.row, result));
-                job.settled = true;
-            }
-        }));
+        if self.claimed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let Some(jobs) = self.jobs.upgrade() else {
+            return;
+        };
+        let Some(input) = jobs.input(self.row) else {
+            return;
+        };
+        let _ = jobs.sender.try_send(Event::Started(self.row));
+        // A running decoder must not retain another row's payloads after departure.
+        drop(jobs);
+        let result = catch_unwind(AssertUnwindSafe(|| input.decode()))
+            .ok()
+            .flatten();
+        if let Some(jobs) = self.jobs.upgrade() {
+            jobs.finish(self.row, result);
+        }
     }
 }
 
 impl Drop for Task {
     fn drop(&mut self) {
-        // Claimed tasks were already popped. A cancelled job must not
-        // leave a weak entry behind a blocked pool indefinitely.
-        if self
-            .0
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
-        {
-            queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
+        if *self.claimed.get_mut() {
+            return;
+        }
+        queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
+        if let Some(jobs) = self.jobs.upgrade() {
+            if jobs.input(self.row).is_some() {
+                let _ = jobs.sender.try_send(Event::Started(self.row));
+                jobs.finish(self.row, None);
+            }
         }
     }
 }
@@ -241,26 +294,27 @@ mod tests {
         let first = take();
         let second = take();
         let family = elidex_net::broker::NetworkHandle::disconnected().family();
+        let table = Jobs::new(family, tx);
         let jobs: Vec<_> = (0..4)
-            .map(|i| Task::new(&family, Input::Body(bytes::Bytes::new()), i, tx.clone()).unwrap())
+            .map(|i| Task::new(&table, Input::Body(bytes::Bytes::new()), i).unwrap())
             .collect();
         for job in &jobs {
             job.schedule(false);
         }
-        let cancelled = Task::new(&family, Input::Panic, 4, tx).unwrap();
+        let cancelled = Task::new(&table, Input::Panic, 4).unwrap();
         cancelled.schedule(false);
         let weak = Arc::downgrade(&cancelled);
         drop(cancelled);
         assert!(!queue().jobs.iter().any(|job| job.ptr_eq(&weak)));
         assert!(matches!(rx.try_recv(), Ok(Event::Started(4))));
-        assert!(matches!(rx.try_recv(), Ok(Event::Finished(4, None))));
+        assert!(matches!(rx.try_recv(), Ok(Event::Finished(4))));
         assert!(rx.is_empty());
         // Keep one permit throughout so start order also reflects claim order.
         assert!(run_next(first));
         for i in 0..4 {
             let next = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
             assert!(matches!(next(), Event::Started(row) if row == i));
-            assert!(matches!(next(), Event::Finished(row, None) if row == i));
+            assert!(matches!(next(), Event::Finished(row) if row == i));
         }
         drop(jobs);
         drop(second);

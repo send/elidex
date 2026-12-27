@@ -25,51 +25,27 @@ impl Target {
 #[derive(Debug, Default)]
 struct Targets {
     brokers: Vec<Target>,
-    slots: std::collections::HashMap<u64, Weak<dyn Release>>,
+    tables: Vec<Weak<dyn FamilyTable>>,
 }
 
-trait Release: Send + Sync {
-    fn release(&self);
+/// Storage owned by one subscriber or image driver. A family never
+/// holds its registration lock while calling a table.
+pub trait FamilyTable: Send + Sync {
+    /// Detach unread payloads under the table lock, then drop them outside it.
+    fn retire(&self);
 }
 
-impl<T: Send> Release for Mutex<Option<T>> {
-    fn release(&self) {
-        let value = self
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        drop(value);
-    }
-}
-
-/// A single-use payload. The owner can claim it once. Ending its
-/// family drops an unclaimed value even if the owner stops running.
-pub struct FamilySlot<T> {
+/// Keeps a table registered until its owner goes away.
+#[must_use]
+pub struct FamilyRegistration {
     family: NetworkFamily,
-    id: u64,
-    value: Arc<Mutex<Option<T>>>,
+    table: Weak<dyn FamilyTable>,
 }
 
-impl<T> FamilySlot<T> {
-    /// Claim the payload unless the family has already ended.
-    pub fn take(self) -> Option<T> {
-        let mut value = self
-            .value
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The acquire load orders the claim against end. A concurrent
-        // release waits only for this move, never for work on the value.
-        if self.family.retired() {
-            return None;
-        }
-        value.take()
-    }
-}
-
-impl<T> Drop for FamilySlot<T> {
+impl Drop for FamilyRegistration {
     fn drop(&mut self) {
         if let Some(targets) = self.family.targets().as_mut() {
-            targets.slots.remove(&self.id);
+            targets.tables.retain(|table| !table.ptr_eq(&self.table));
         }
     }
 }
@@ -132,22 +108,26 @@ impl NetworkFamily {
         self.id.0 != 0 && !self.live()
     }
 
-    /// Attach one payload to the family. Values must be safe to drop
-    /// promptly on the closing thread. No user code runs under the lock.
-    pub fn hold<T: Send + 'static>(&self, payload: T) -> Option<FamilySlot<T>> {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let value = Arc::new(Mutex::new(Some(payload)));
-        let weak = Arc::downgrade(&value);
-        if let Some(targets) = self.targets().as_mut() {
-            targets.slots.insert(id, weak);
-        } else if self.retired() {
-            return None;
+    /// Register once per table. A table arriving after shutdown is
+    /// retired immediately. A disconnected local client has no family.
+    pub fn register_table<T: FamilyTable + 'static>(&self, table: &Arc<T>) -> FamilyRegistration {
+        let weak: Weak<dyn FamilyTable> = Arc::<T>::downgrade(table);
+        let registered = {
+            let mut guard = self.targets();
+            if let Some(targets) = guard.as_mut() {
+                targets.tables.push(weak.clone());
+                true
+            } else {
+                false
+            }
+        };
+        if !registered && self.retired() {
+            table.retire();
         }
-        Some(FamilySlot {
+        FamilyRegistration {
             family: self.clone(),
-            id,
-            value,
-        })
+            table: weak,
+        }
     }
 
     /// Retire every member without waiting for a renderer or a broker reply.
@@ -159,12 +139,8 @@ impl NetworkFamily {
         }) else {
             return;
         };
-        for slot in targets
-            .slots
-            .into_values()
-            .filter_map(|weak| weak.upgrade())
-        {
-            slot.release();
+        for table in targets.tables.into_iter().filter_map(|weak| weak.upgrade()) {
+            table.retire();
         }
         for target in targets.brokers {
             if let Some(control) = target.control().upgrade() {
@@ -274,23 +250,28 @@ mod tests {
     use crate::broker::requests::Requests;
 
     #[test]
-    fn revoke_unread_values_without_holding_the_family_lock() {
-        struct Probe(NetworkFamily);
-        impl Drop for Probe {
-            fn drop(&mut self) {
+    fn tables_retire_once_outside_the_registration_lock() {
+        struct Probe(NetworkFamily, AtomicBool);
+        impl FamilyTable for Probe {
+            fn retire(&self) {
                 assert!(self.0.targets.try_lock().is_ok());
+                assert!(!self.1.swap(true, Ordering::Relaxed));
             }
         }
         let family = NetworkFamily::new(Vec::new());
-        let taken = family.hold(Probe(family.clone())).unwrap();
-        let dropped = family.hold(Probe(family.clone())).unwrap();
-        assert!(taken.take().is_some());
-        drop(dropped);
-        assert!(family.targets().as_ref().unwrap().slots.is_empty());
-        let unread = family.hold(Probe(family.clone())).unwrap();
+        let probe = || Arc::new(Probe(family.clone(), AtomicBool::default()));
+        let removed = probe();
+        drop(family.register_table(&removed));
+        assert!(family.targets().as_ref().unwrap().tables.is_empty());
+        let live = probe();
+        let _registration = family.register_table(&live);
         family.clone().end();
-        assert!(unread.take().is_none());
-        assert!(family.hold(Probe(family.clone())).is_none());
+        family.clone().end();
+        let late = probe();
+        let _late = family.register_table(&late);
+        assert!(!removed.1.load(Ordering::Relaxed));
+        assert!(live.1.load(Ordering::Relaxed));
+        assert!(late.1.load(Ordering::Relaxed));
     }
 
     #[test]

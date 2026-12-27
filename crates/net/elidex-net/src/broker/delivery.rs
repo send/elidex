@@ -3,23 +3,36 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use super::{FamilySlot, FetchEvent, FetchId, NetworkFamily};
+use super::{FamilyRegistration, FamilyTable, FetchEvent, FetchId, NetworkFamily};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Select, Sender, TryRecvError};
 
 #[derive(Default)]
 struct Row {
     started: Option<Instant>,
-    terminal: Option<Terminal>,
-}
-
-enum Terminal {
-    NotStarted,
-    Failure(String),
-    Success(FamilySlot<super::Response>),
+    terminal: Option<FetchEvent>,
 }
 
 // Rows hold values only. The family and retirement marker determine liveness.
 type Rows = Mutex<BTreeMap<u64, Row>>;
+
+impl FamilyTable for Rows {
+    fn retire(&self) {
+        let mut unread = Vec::new();
+        let mut rows = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for row in rows.values_mut() {
+            if let Some(FetchEvent::Response(id, Ok(_))) = row.terminal {
+                unread.push(
+                    row.terminal
+                        .replace(FetchEvent::Response(id, Err("aborted".into()))),
+                );
+            }
+        }
+        drop(rows);
+        drop(unread);
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Notice {
@@ -37,6 +50,8 @@ pub(super) struct Publisher {
 pub(super) struct Deliveries {
     notices: Receiver<Notice>,
     rows: Arc<Rows>,
+    family: NetworkFamily,
+    _registration: FamilyRegistration,
 }
 
 #[cfg(test)]
@@ -49,11 +64,16 @@ pub(super) fn for_family(family: NetworkFamily) -> (Publisher, Deliveries) {
     let rows = Arc::new(Mutex::new(BTreeMap::new()));
     (
         Publisher {
-            family,
+            family: family.clone(),
             notices: tx,
             rows: Arc::downgrade(&rows),
         },
-        Deliveries { notices: rx, rows },
+        Deliveries {
+            notices: rx,
+            _registration: family.register_table(&rows),
+            rows,
+            family,
+        },
     )
 }
 
@@ -72,47 +92,50 @@ impl Publisher {
         if row.terminal.is_some() {
             return Err(());
         }
-        let terminal = match event {
+        let notice = match event {
             FetchEvent::Started(_, at) => {
                 row.started = Some(at);
-                None
+                Notice::Start(id)
             }
-            // A committed failure carries no body to revoke. If end
-            // raced a mock Start, finish its reserved row in place.
-            FetchEvent::NotStarted(_) => Some(Terminal::NotStarted),
-            FetchEvent::Response(_, Err(reason)) => Some(Terminal::Failure(reason)),
-            FetchEvent::Response(_, Ok(response)) => Some(
-                self.family
-                    .hold(response)
-                    .map_or_else(|| Terminal::Failure("aborted".into()), Terminal::Success),
-            ),
-        };
-        let notice = if terminal.is_some() {
-            row.terminal = terminal;
-            Notice::Finish(id)
-        } else {
-            Notice::Start(id)
+            // After retirement keep committed failures and finish even a
+            // late mock success in place. Drop its body after unlocking.
+            FetchEvent::Response(_, Ok(_)) if self.family.retired() => {
+                row.terminal = Some(FetchEvent::Response(id, Err("aborted".into())));
+                Notice::Finish(id)
+            }
+            terminal => {
+                row.terminal = Some(terminal);
+                Notice::Finish(id)
+            }
         };
         // The nonblocking enqueue and value write have the same order.
-        self.notices.try_send(notice).map_err(|_| {
-            rows.remove(&id.0);
-        })
+        if self.notices.try_send(notice).is_err() {
+            let discarded = rows.remove(&id.0);
+            drop(rows);
+            drop(discarded);
+            return Err(());
+        }
+        Ok(())
     }
 }
 
 impl Deliveries {
     pub(super) fn reserve(&self, id: FetchId) {
-        self.rows
+        let discarded = self
+            .rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.0, Row::default());
+        drop(discarded);
     }
 
     pub(super) fn withdraw(&self, id: FetchId) {
-        self.rows
+        let discarded = self
+            .rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&id.0);
+        drop(discarded);
     }
 
     pub(super) fn register<'a>(&'a self, select: &mut Select<'a>) -> usize {
@@ -129,18 +152,22 @@ impl Deliveries {
                 let at = rows.get_mut(&id.0)?.started.take()?;
                 Some(FetchEvent::Started(id, at))
             }
-            Some(Notice::Finish(id)) => Some(match rows.remove(&id.0)?.terminal? {
-                Terminal::NotStarted => FetchEvent::NotStarted(id),
-                Terminal::Failure(reason) => FetchEvent::Response(id, Err(reason)),
-                Terminal::Success(slot) => {
-                    FetchEvent::Response(id, slot.take().ok_or_else(|| "aborted".into()))
+            Some(Notice::Finish(id)) => {
+                let terminal = rows.remove(&id.0)?.terminal?;
+                let retired = self.family.retired();
+                drop(rows);
+                if retired && matches!(terminal, FetchEvent::Response(_, Ok(_))) {
+                    return Some(FetchEvent::Response(id, Err("aborted".into())));
                 }
-            }),
-            // The FIFO is disconnected and empty. This also covers an
-            // accepted request discarded before the broker read its inbox.
-            None => rows
-                .pop_first()
-                .map(|(id, _)| FetchEvent::Response(FetchId(id), Err("aborted".into()))),
+                Some(terminal)
+            }
+            // After committed notices, settle accepted but abandoned IDs.
+            None => {
+                let (id, row) = rows.pop_first()?;
+                drop(rows);
+                drop(row);
+                Some(FetchEvent::Response(FetchId(id), Err("aborted".into())))
+            }
         }
     }
 

@@ -153,14 +153,9 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
         .unwrap();
     for inline in [false, true] {
         let (tx, rx) = crossbeam_channel::unbounded();
+        let jobs = cpu::Jobs::new(NetworkHandle::disconnected().family(), tx);
         for (row, input) in [Input::Panic, Input::Body(png())].into_iter().enumerate() {
-            let task = Task::new(
-                &NetworkHandle::disconnected().family(),
-                input,
-                row,
-                tx.clone(),
-            )
-            .unwrap();
+            let task = Task::new(&jobs, input, row).unwrap();
             if inline {
                 pool.install(|| {
                     cpu::available()
@@ -178,7 +173,9 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
             }
             let event = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
             assert!(matches!(event(),Event::Started(i) if i==row));
-            assert!(matches!(event(),Event::Finished(i,img) if i==row && img.is_some()==(row==1)));
+            assert!(
+                matches!(event(),Event::Finished(i) if i==row && jobs.image(i).is_some()==(row==1))
+            );
         }
         assert!(rx.is_empty());
     }
@@ -351,7 +348,7 @@ fn a_worker_start_releases_a_position_before_completion() {
     release.send(()).unwrap();
     assert!(matches!(
         driver.rx.recv_timeout(Duration::from_secs(60)),
-        Ok(Event::Finished(0, None))
+        Ok(Event::Finished(0))
     ));
 }
 
@@ -796,10 +793,10 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
     process.end_family(family);
     assert!(weak.upgrade().is_none());
     assert!(body.is_unique());
-    let Event::Finished(0, Some(slot)) = driver.rx.try_recv().unwrap() else {
+    let Event::Finished(0) = driver.rx.try_recv().unwrap() else {
         panic!("missing completion")
     };
-    assert!(slot.take().is_none());
+    assert!(driver.jobs.image(0).is_none());
     assert!(matches!(driver.rx.try_recv(), Ok(Event::Retired)));
     driver.enqueue(2, Input::Local(page()));
     assert!(!driver.tasks.contains_key(&2));

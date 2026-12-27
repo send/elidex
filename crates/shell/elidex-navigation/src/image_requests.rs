@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, TryRecvError};
 use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
-use elidex_net::broker::{FamilySlot, FetchEvent, NetworkFamily, NetworkHandle};
+use elidex_net::broker::{FamilyRegistration, FetchEvent, NetworkFamily, NetworkHandle};
 use url::Url;
 
 use crate::loader::{display_reference, is_ok_status};
@@ -56,17 +56,10 @@ impl<'a> Parsed<'a> {
     }
 }
 
-struct Wake(Sender<Event>);
-
-impl Drop for Wake {
-    fn drop(&mut self) {
-        let _ = self.0.try_send(Event::Retired);
-    }
-}
-
 struct Driver {
     family: NetworkFamily,
-    _wake: Option<FamilySlot<Wake>>,
+    jobs: Arc<cpu::Jobs>,
+    _registration: FamilyRegistration,
     rows: Vec<Row>,
     transport: Transport,
     can_claim: bool,
@@ -77,7 +70,6 @@ struct Driver {
     positions: usize,
     active: usize,
     tasks: HashMap<usize, Arc<Task>>,
-    tx: Sender<Event>,
     rx: Receiver<Event>,
     #[cfg(test)]
     events: Option<Receiver<FetchEvent>>,
@@ -94,8 +86,10 @@ enum Notice {
 impl Driver {
     fn new(family: NetworkFamily) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
+        let jobs = cpu::Jobs::new(family.clone(), tx);
         Self {
-            _wake: family.hold(Wake(tx.clone())),
+            _registration: family.register_table(&jobs),
+            jobs,
             family,
             rows: Vec::new(),
             transport: Transport::default(),
@@ -107,7 +101,6 @@ impl Driver {
             positions: 0,
             active: 0,
             tasks: HashMap::new(),
-            tx,
             rx,
             #[cfg(test)]
             events: None,
@@ -115,7 +108,7 @@ impl Driver {
     }
 
     fn enqueue(&mut self, row: usize, input: Input) {
-        let Some(task) = Task::new(&self.family, input, row, self.tx.clone()) else {
+        let Some(task) = Task::new(&self.jobs, input, row) else {
             return;
         };
         self.tasks.insert(row, task.clone());
@@ -220,9 +213,9 @@ impl Driver {
                 self.tasks.remove(&row);
                 self.active += 1;
             }
-            Notice::Cpu(Event::Finished(row, image)) => {
+            Notice::Cpu(Event::Finished(row)) => {
                 self.active -= 1;
-                dom.complete_image(&self.rows[row].attempt, image.and_then(FamilySlot::take));
+                dom.complete_image(&self.rows[row].attempt, self.jobs.image(row));
             }
             Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
