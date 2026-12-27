@@ -39,7 +39,7 @@ fn advertised_samples_reach_their_style_fields() {
     check("order", &integer, |s| s.order = 8);
     check("z-index", &integer, |s| s.z_index = Some(8));
     check("font-weight", &number, |s| s.font_weight = 8);
-    check("column-count", &number, |s| s.column_count = Some(8));
+    check("column-count", &integer, |s| s.column_count = Some(8));
     check("flex-grow", &number, |s| s.flex_grow = 8.);
     check("flex-shrink", &number, |s| s.flex_shrink = 8.);
     check(
@@ -94,8 +94,8 @@ fn multicol_samples_round_before_narrowing_and_reset_auto() {
     let mut style = ComputedStyle::default();
     let count = |progress| {
         interpolate(
-            &CssValue::Number(2.),
-            &CssValue::Number(3.),
+            &CssValue::Integer(2),
+            &CssValue::Integer(3),
             progress,
             "column-count",
         )
