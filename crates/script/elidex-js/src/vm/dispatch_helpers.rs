@@ -276,8 +276,9 @@ impl VmInner {
     }
 
     /// Read the operands of a write through a reference to a global name: the
-    /// name and the cache slot from the bytecode, the reference and the value from the stack. The
-    /// value stays on the stack, a root, while a setter runs.
+    /// name and the cache slot from the bytecode, the reference and the value
+    /// from the stack. The value stays on the stack, a root, while a setter
+    /// runs.
     #[inline]
     pub(super) fn read_global_store(&mut self) -> Result<GlobalStore, VmError> {
         let name_idx = self.read_u32_op();

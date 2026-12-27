@@ -48,8 +48,8 @@ impl DeclarativeBinding {
         self.value.ok_or(BindingRefusal::Uninitialized)
     }
 
-    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) steps 3 to 5, in strict code,
-    /// where step 5 always throws.
+    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) steps 3 to 5, in both kinds of
+    /// code: a `const` is a strict binding, so step 2 makes step 5 throw.
     #[inline]
     pub(super) fn set_mutable(&mut self, value: JsValue) -> Result<(), BindingRefusal> {
         if self.value.is_none() {

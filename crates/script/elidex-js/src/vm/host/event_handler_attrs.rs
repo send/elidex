@@ -768,6 +768,12 @@ impl VmInner {
     /// ([`compile_function_expression`] rejects a body that closes the
     /// function), so no queues need draining.
     ///
+    /// The options are those of the gate
+    /// ([`CompileOptions::for_event_handler`]): LegacySemantics is not
+    /// installed, whatever the realm's policy is (VM-defined). Without the
+    /// object environments below, a free name that one of them binds would be
+    /// taken for unresolvable. The facet that makes them removes the gate.
+    ///
     /// The special inline-handler scope chain (`with(document)
     /// with(form-owner) with(element)`) is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 1); `event` + `this` = currentTarget

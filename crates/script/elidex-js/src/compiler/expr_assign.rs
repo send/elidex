@@ -211,7 +211,8 @@ pub(super) fn emit_reference_for_store(
 
 /// The store of `atom` by what [`emit_reference_for_store`] returned for it:
 /// `[value -- value]`, or `[reference value -- value]` on the line of the left
-/// side.
+/// side. The write through a reference is asked of the lowering of
+/// LegacySemantics first, and is `Op::SetGlobalRef` where that declines.
 pub(super) fn compile_store_via(
     fc: &mut FunctionCompiler,
     prog: &Program,

@@ -11,7 +11,8 @@
 //! other two files are the code with nothing installed.
 //!
 //! `non_strict.txt` has strict code too: the functions that a `nested/`
-//! directive covers, and the code of the `class/` sources (§11.2.2).
+//! directive covers, and the code of the classes in the `class/` sources and in
+//! `class-in-function` (§11.2.2).
 //!
 //! Each entry is the source, the text of `disassemble_script` and the bytes of
 //! every function, in the order the disassembler prints them. A function is
@@ -19,12 +20,15 @@
 //!
 //! # Renewal
 //!
-//! `ELIDEX_RENEW_BYTECODE_PINS=1` writes the files of the build, and the tests then fail.
-//! Who may renew what (`docs/plans/2026-12-vm-legacy-semantics.md` §6): a core
-//! PR outside the LegacySemantics program that changes what the compiler emits
-//! renews both files, with the diff in its review. A PR of that program never
-//! renews `strict.txt`; in `non_strict.txt` it changes only the sites it
-//! switches on, and none in strict code.
+//! `strict.txt` and `non_strict.txt` are compared in every build row,
+//! `non_strict_legacy.txt` only with `engine` and `compat-webapi`.
+//! `ELIDEX_RENEW_BYTECODE_PINS=1` writes the files of the build, and the tests
+//! then fail. Who may renew what (`docs/plans/2026-12-vm-legacy-semantics.md`):
+//! a core PR outside the LegacySemantics program that changes what the compiler
+//! emits renews the files that change, with the diff in its review. A PR of
+//! that program renews neither `strict.txt` nor `non_strict.txt`; in
+//! `non_strict_legacy.txt` it changes only the sites it switches on, and none
+//! in strict code.
 //!
 //! CI runs the tests with all features. The rows without `compat-webapi` are
 //! run by hand for each PR of the program.

@@ -111,7 +111,8 @@ pub enum Op {
     ResolveGlobal,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (§6.2.5.6) through what
-    /// `ResolveGlobal` answered.
+    /// `ResolveGlobal` answered, with `[[Strict]]` true. The forms that
+    /// LegacySemantics does not lower use it in code of either strictness.
     SetGlobalRef,
     /// Operand: u32 (constant index for name). `[value -- value]`  ECMA-262
     /// §9.1.1.4.4 InitializeBinding for a top-level `let`, `const` or `class`.
