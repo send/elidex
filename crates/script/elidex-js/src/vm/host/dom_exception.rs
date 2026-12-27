@@ -29,8 +29,8 @@
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
-    StringId, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
 use super::platform_object::generic_interface;
@@ -89,9 +89,7 @@ fn require_dom_exception_this(
     match this {
         JsValue::Object(id) => ctx
             .vm
-            .dom_exception_states
-            .get(&id)
-            .copied()
+            .dom_exception_state(id)
             .ok_or_else(|| wrong_brand(attr)),
         _ => Err(wrong_brand(attr)),
     }
@@ -331,16 +329,21 @@ impl VmInner {
     /// pre-interned (it varies per call site — each `VmError`
     /// message string).
     pub(crate) fn build_dom_exception(&mut self, name: StringId, message: &str) -> JsValue {
+        let message = self.strings.intern(message);
+        JsValue::Object(self.alloc_dom_exception(name, message))
+    }
+
+    /// The one allocation of a `DOMException` that the constructor does not make.
+    pub(super) fn alloc_dom_exception(&mut self, name: StringId, message: StringId) -> ObjectId {
         let proto = self.dom_exception_prototype;
         let id = self.alloc_platform_object(generic_interface!(DOMException), proto);
-        let msg_sid = self.strings.intern(message);
-        self.dom_exception_states.insert(
-            id,
-            DomExceptionState {
-                name,
-                message: msg_sid,
-            },
-        );
-        JsValue::Object(id)
+        self.dom_exception_states
+            .insert(id, DomExceptionState { name, message });
+        id
+    }
+
+    /// The name and the message of `id`, where it is a `DOMException`.
+    pub(super) fn dom_exception_state(&self, id: ObjectId) -> Option<DomExceptionState> {
+        self.dom_exception_states.get(&id).copied()
     }
 }

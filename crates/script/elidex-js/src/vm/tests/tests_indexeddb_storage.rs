@@ -6,7 +6,8 @@
 use super::tests_indexeddb_common::{eval_string, in_store, script_log, with_vm};
 
 /// The values of Appendix A of
-/// `docs/plans/2026-12-serialized-value-and-idb-storage.md` and a CryptoKey,
+/// `docs/plans/2026-12-serialized-value-and-idb-storage.md`, the other
+/// serializable interfaces and a CryptoKey,
 /// each at the top, under a property and in an Array, in a store without an
 /// index and in one with an index.
 #[test]
@@ -26,6 +27,8 @@ fn each_value_is_read_back_with_and_without_an_index() {
                  '\ud800', {{ ['\udc00']: 1 }}, new ImageData(1, 1), nan, 0n, Object(0n),
                  new Number(NaN), new Number(-Infinity), -Infinity, [undefined], new Error('m'),
                  {{ x: 1 }}, [1], new Blob(['x']),
+                 new DOMException('m', 'DataError'), new DOMRect(1, -2, NaN, -0),
+                 new DOMRectReadOnly(1, 2, 3, 4),
              ];
              const run = (key) => {{
                  values.push(key);
@@ -42,11 +45,11 @@ fn each_value_is_read_back_with_and_without_an_index() {
                      r.onsuccess = () => __log.push('shared ' + (r.result.a === r.result.b));
                      const all = store.count();
                      all.onsuccess = () =>
-                         __log.push('records ' + (all.result === 3 * (values.length - 1)));
+                         __log.push('records ' + (all.result === 3 * values.length));
                      for (const i of {indexes}) {{
                          const indexed = store.index(i).count();
                          indexed.onsuccess = () =>
-                             __log.push('indexed ' + (indexed.result === values.length - 1));
+                             __log.push('indexed ' + (indexed.result === values.length));
                      }}
                  }};
              }};
@@ -58,14 +61,12 @@ fn each_value_is_read_back_with_and_without_an_index() {
             want.push("indexed true");
         }
         let lines: Vec<_> = got.split("; ").collect();
-        assert_eq!(lines.len(), 42 * 3 + want.len(), "{indexes}: {got}");
-        let (rows, checks) = lines.split_at(42 * 3);
-        // `ImageData` is value 29.
-        let want_row = |line: &str| match line.strip_prefix("29 ") {
-            Some(refused) => refused.ends_with(":DataCloneError"),
-            None => line.ends_with(":same"),
-        };
-        assert!(rows.iter().all(|line| want_row(line)), "{indexes}: {got}");
+        assert_eq!(lines.len(), 45 * 3 + want.len(), "{indexes}: {got}");
+        let (rows, checks) = lines.split_at(45 * 3);
+        assert!(
+            rows.iter().all(|line| line.ends_with(":same")),
+            "{indexes}: {got}"
+        );
         assert_eq!(checks, want, "{indexes}");
     }
 }
@@ -136,6 +137,69 @@ fn a_blob_is_indexed_by_its_size_and_type() {
          b.onsuccess = () => __log.push('type ' + b.result);",
     );
     assert_eq!(got, "size 1; type 1");
+}
+
+/// The attributes of these interfaces are accessors of a prototype, and a key path
+/// reads own properties of the clone (§7.1).
+#[test]
+fn a_key_path_finds_no_attribute_of_a_platform_object() {
+    let got = in_store(
+        "{ keyPath: 'width' }",
+        "[]",
+        "attempt('image', () => store.put(new ImageData(2, 1)));
+         attempt('rect', () => store.put(new DOMRect(1, 2, 3, 4)));
+         attempt('fixed', () => store.put(new DOMRectReadOnly(1, 2, 3, 4)));
+         attempt('control', () => store.put({ width: 5 }));",
+    );
+    assert_eq!(
+        got,
+        "image:DataError; rect:DataError; fixed:DataError; control=5"
+    );
+    let got = in_store(
+        "",
+        "['width', 'v.width', 'name', 'message']",
+        "store.put(new ImageData(2, 1), 1);
+         store.put({ v: new ImageData(2, 1) }, 2);
+         store.put(new DOMRect(1, 2, 3, 4), 3);
+         store.put(new DOMRectReadOnly(1, 2, 3, 4), 4);
+         store.put(new DOMException('m', 'DataError'), 5);
+         attempt('records', () => store.count());
+         for (const i of store.indexNames) attempt(i, () => store.index(i).count());
+         store.put({ width: 5 }, 6);
+         attempt('control', () => store.index('width').count());",
+    );
+    assert_eq!(
+        got,
+        "records=5; message=0; name=0; v.width=0; width=0; control=1"
+    );
+}
+
+/// §7.2 defines the generated key as a property of the clone, and the serialization
+/// of a platform object has its state only.
+#[test]
+fn a_generated_key_is_not_in_a_platform_object_read_back() {
+    for (path, value) in [
+        ("id", "new ImageData(2, 3)"),
+        ("width", "new ImageData(2, 3)"),
+        ("id", "new DOMRect(5, 6, 7, 8)"),
+        ("width", "new DOMRect(5, 6, 7, 8)"),
+        ("id", "new DOMRectReadOnly(5, 6, 7, 8)"),
+        ("id", "new DOMException('m', 'DataError')"),
+        ("message", "new DOMException('m', 'DataError')"),
+    ] {
+        let got = in_store(
+            &format!("{{ keyPath: '{path}', autoIncrement: true }}"),
+            "[]",
+            &format!(
+                "const v = {value}, before = show(v);
+                 const put = store.put(v), got = store.get(1);
+                 put.onsuccess = () => __log.push('key ' + put.result);
+                 got.onsuccess = () =>
+                     __log.push(show(got.result) === before, 'id' in got.result, show(v) === before);"
+            ),
+        );
+        assert_eq!(got, "key 1; true; false; true", "{path}: {value}");
+    }
 }
 
 /// The keys that only a stored record can hold are keys of an index and of an

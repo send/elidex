@@ -5,7 +5,7 @@ use super::super::super::value::{ObjectKind, VmError};
 use super::super::super::VmInner;
 use super::super::host_brand::interface_of;
 use super::super::platform_object::{platform_body, PlatformBody};
-use super::interfaces::Interface;
+use super::interfaces::Steps;
 
 /// Compact intermediate discriminator — lets the dispatch read a
 /// single owned value instead of continuing to hold `&Object` borrows
@@ -29,8 +29,8 @@ pub(in crate::vm::host) enum CloneKind {
     TypedArray,
     DataView,
     CryptoKey,
-    /// A platform object with the steps of its interface.
-    Platform(&'static Interface),
+    /// A platform object, with the identifier and the steps of its interface.
+    Platform(&'static str, &'static Steps),
     Unclonable(&'static str),
 }
 
@@ -42,7 +42,7 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::PlatformObject(slots) => {
             let interface = interface_of(slots.brand());
             match platform_body(interface) {
-                PlatformBody::Generic(Some(steps)) => CloneKind::Platform(steps),
+                PlatformBody::Generic(Some(steps)) => CloneKind::Platform(interface.name(), steps),
                 PlatformBody::Generic(None) | PlatformBody::OwnKind(_) => {
                     CloneKind::Unclonable(interface.name())
                 }

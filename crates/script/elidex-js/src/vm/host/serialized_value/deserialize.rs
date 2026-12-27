@@ -22,7 +22,7 @@ use super::super::array_buffer::create_array_buffer_from_bytes;
 use super::super::platform_object::platform_body;
 use super::super::typed_array_methods::subclass_prototype_for;
 use super::classify::data_clone_error;
-use super::interfaces::{Interface, INTERFACES};
+use super::interfaces::{Steps, INTERFACES};
 use super::Record;
 
 type Val = Value<StringId>;
@@ -42,8 +42,8 @@ pub(super) fn deserialize(vm: &mut VmInner, mut record: Record) -> Result<JsValu
 }
 
 /// The objects made so far.
-struct Targets<'a> {
-    vm: VmStackScope<'a>,
+pub(super) struct Targets<'a> {
+    pub(super) vm: VmStackScope<'a>,
     /// The stack slot of node 0; the others follow by id.
     base: usize,
 }
@@ -66,6 +66,17 @@ impl<'a> Targets<'a> {
         id
     }
 
+    /// The sub-deserialization of step 25.4, for the steps of an interface, of a node
+    /// that comes before the platform object's own; `None` for any other, as no
+    /// object is made for it yet and the serializer writes no such field. The steps
+    /// ask before they push anything on the stack.
+    pub(super) fn made(&self, node: NodeId) -> Option<ObjectId> {
+        match self.vm.stack.get(self.base.checked_add(node.index())?) {
+            Some(JsValue::Object(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
     /// Steps 2 and 3.
     fn value(&mut self, value: &Val) -> JsValue {
         match value {
@@ -79,9 +90,9 @@ impl<'a> Targets<'a> {
         }
     }
 
-    /// Steps 7 to 23: the object of a node, with nothing in it that names another
-    /// node but a view's buffer. No interface of the table has such a field, so a
-    /// platform object is complete here.
+    /// Steps 7 to 23, and 25.4: the object of a node, with nothing in it that names
+    /// another node but a view's buffer and what the steps of an interface take of
+    /// the nodes before. So a platform object is complete here.
     fn create(&mut self, record: &mut Record, id: NodeId) -> Result<ObjectId, VmError> {
         if let Some(bytes) = record.take_bytes(id) {
             return Ok(create_array_buffer_from_bytes(&mut self.vm, bytes));
@@ -120,11 +131,10 @@ impl<'a> Targets<'a> {
                 return Ok(vm.create_error_object(prototype));
             }
             Node::Platform { interface, fields } => {
-                // Step 23.2: an interface is exposed when the table has it.
-                let steps = interface_named(vm, *interface);
-                return steps
-                    .and_then(|steps| (steps.deserialize)(vm, fields))
-                    .ok_or_else(|| data_clone_error(vm, "platform object"));
+                // Step 23.2: an interface is exposed when it has steps.
+                return steps_of(vm, *interface)
+                    .and_then(|steps| (steps.deserialize)(self, fields))
+                    .ok_or_else(|| data_clone_error(&self.vm, "platform object"));
             }
         };
         Ok(alloc(vm, kind, prototype))
@@ -369,7 +379,8 @@ fn regexp(vm: &mut VmInner, source: StringId, flags: StringId) -> Result<ObjectI
     }
 }
 
-fn interface_named(vm: &VmInner, name: StringId) -> Option<&'static Interface> {
+/// The steps of the interface whose identifier is `name`.
+fn steps_of(vm: &VmInner, name: StringId) -> Option<&'static Steps> {
     let name = vm.strings.get(name);
     let is_name = |identifier: &str| identifier.encode_utf16().eq(name.iter().copied());
     PlatformInterface::ALL
@@ -377,8 +388,8 @@ fn interface_named(vm: &VmInner, name: StringId) -> Option<&'static Interface> {
         .find(|interface| is_name(interface.name()))
         .and_then(|interface| platform_body(*interface).steps())
         .or_else(|| {
-            let mut steps = INTERFACES.iter().copied();
-            steps.find(|interface| is_name(interface.name))
+            let mut others = INTERFACES.iter();
+            others.find(|(name, _)| is_name(name)).map(|row| row.1)
         })
 }
 

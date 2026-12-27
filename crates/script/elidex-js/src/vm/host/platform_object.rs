@@ -7,19 +7,21 @@ use super::super::shape::ROOT_SHAPE;
 use super::super::value::{Object, ObjectId, ObjectKind, PlatformSlots, PropertyStorage};
 use super::super::VmInner;
 use super::host_brand::{brand_of, interface_of};
-use super::serialized_value::interfaces::Interface;
+use super::serialized_value::interfaces::{
+    Steps, DOM_EXCEPTION, DOM_RECT, DOM_RECT_READ_ONLY, IMAGE_DATA,
+};
 
 /// What the instances of an interface are to the VM. The steps are those of a
 /// serializable interface (HTML §2.7.1).
 pub(in crate::vm) enum PlatformBody {
     /// Of the kind [`ObjectKind::PlatformObject`].
-    Generic(Option<&'static Interface>),
+    Generic(Option<&'static Steps>),
     /// Of another kind, which answers for them when they are serialized.
-    OwnKind(Option<&'static Interface>),
+    OwnKind(Option<&'static Steps>),
 }
 
 impl PlatformBody {
-    pub(super) fn steps(self) -> Option<&'static Interface> {
+    pub(in crate::vm) fn steps(self) -> Option<&'static Steps> {
         match self {
             Self::Generic(steps) | Self::OwnKind(steps) => steps,
         }
@@ -28,11 +30,11 @@ impl PlatformBody {
 
 pub(in crate::vm) const fn platform_body(interface: PlatformInterface) -> PlatformBody {
     match interface {
-        PlatformInterface::DOMException
-        | PlatformInterface::DOMRect
-        | PlatformInterface::DOMRectReadOnly
-        | PlatformInterface::ImageData
-        | PlatformInterface::ByteLengthQueuingStrategy
+        PlatformInterface::DOMException => PlatformBody::Generic(Some(&DOM_EXCEPTION)),
+        PlatformInterface::DOMRect => PlatformBody::Generic(Some(&DOM_RECT)),
+        PlatformInterface::DOMRectReadOnly => PlatformBody::Generic(Some(&DOM_RECT_READ_ONLY)),
+        PlatformInterface::ImageData => PlatformBody::Generic(Some(&IMAGE_DATA)),
+        PlatformInterface::ByteLengthQueuingStrategy
         | PlatformInterface::Clients
         | PlatformInterface::CountQueuingStrategy
         | PlatformInterface::History

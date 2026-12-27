@@ -212,7 +212,7 @@ pub(super) fn native_image_data_constructor(
         .vm
         .promote_to_platform(inst_id, generic_interface!(ImageData))
     {
-        set_image_data_props(ctx, inst_id, width, height, data_id)?;
+        set_image_data_props(ctx.vm, inst_id, width, height, data_id)?;
     }
     Ok(JsValue::Object(inst_id))
 }
@@ -285,25 +285,74 @@ fn checked_image_bytes(width: u32, height: u32) -> Result<usize, VmError> {
         })
 }
 
-/// Build a fresh `ImageData` object (own `data` / `width` / `height`) backed by
-/// a freshly-allocated `Uint8ClampedArray` holding `pixels` (getImageData /
-/// createImageData). The constructor's data overload instead reuses the
-/// caller's array via [`set_image_data_props`].
+/// Build a fresh `ImageData` object backed by a freshly-allocated
+/// `Uint8ClampedArray` holding `pixels` (getImageData / createImageData).
 fn build_image_data(
     ctx: &mut NativeContext<'_>,
     width: u32,
     height: u32,
     pixels: Vec<u8>,
 ) -> Result<JsValue, VmError> {
-    let proto = ctx.vm.image_data_prototype;
-    let inst = ctx
-        .vm
-        .alloc_platform_object(generic_interface!(ImageData), proto);
-    let mut g = ctx.vm.push_temp_root(JsValue::Object(inst));
-    let mut ctx2 = NativeContext::new_call(&mut g);
-    let data_id = make_uint8_clamped_array(&mut ctx2, pixels)?;
-    set_image_data_props(&mut ctx2, inst, width, height, data_id)?;
+    let data_id = make_uint8_clamped_array(ctx, pixels)?;
+    let mut vm = ctx.vm.push_temp_root(JsValue::Object(data_id));
+    let inst = alloc_image_data(&mut vm, width, height, data_id)?;
     Ok(JsValue::Object(inst))
+}
+
+/// The one allocation of an `ImageData` that the constructor does not make. The
+/// caller roots `data_id`.
+fn alloc_image_data(
+    vm: &mut VmInner,
+    width: u32,
+    height: u32,
+    data_id: ObjectId,
+) -> Result<ObjectId, VmError> {
+    let proto = vm.image_data_prototype;
+    let inst = vm.alloc_platform_object(generic_interface!(ImageData), proto);
+    set_image_data_props(vm, inst, width, height, data_id)?;
+    Ok(inst)
+}
+
+/// The array, the width and the height of an `ImageData`, which its constructor
+/// wrote as data properties that do not change. No script runs.
+pub(in crate::vm::host) fn image_data_state(
+    vm: &VmInner,
+    id: ObjectId,
+) -> Option<(ObjectId, f64, f64)> {
+    let own = |name| {
+        let key = PropertyKey::String(name);
+        match vm.get_object(id).storage.get(key, &vm.shapes)?.0 {
+            PropertyValue::Data(value) => Some(*value),
+            PropertyValue::Accessor { .. } => None,
+        }
+    };
+    let known = &vm.well_known;
+    match (own(known.data)?, own(known.width)?, own(known.height)?) {
+        (JsValue::Object(data), JsValue::Number(width), JsValue::Number(height)) => {
+            Some((data, width, height))
+        }
+        _ => None,
+    }
+}
+
+/// An `ImageData` with this state, or `None` where none can have it: `data_id` is
+/// not a `Uint8ClampedArray`, a dimension is not a positive integer, or the array
+/// does not have 4 × `width` × `height` elements. The caller roots `data_id`.
+pub(in crate::vm::host) fn image_data_from_state(
+    vm: &mut VmInner,
+    data_id: ObjectId,
+    width: f64,
+    height: f64,
+) -> Option<ObjectId> {
+    let ObjectKind::TypedArray {
+        element_kind: ElementKind::Uint8Clamped,
+        ..
+    } = vm.get_object(data_id).kind
+    else {
+        return None;
+    };
+    let (width, height) = (image_data_dim_value(width)?, image_data_dim_value(height)?);
+    alloc_image_data(vm, width, height, data_id).ok()
 }
 
 /// Set the `data` / `width` / `height` own properties on an `ImageData`
@@ -323,7 +372,7 @@ fn build_image_data(
 /// nonzero dims but zero-length data.
 #[allow(clippy::similar_names)]
 fn set_image_data_props(
-    ctx: &mut NativeContext<'_>,
+    vm: &mut VmInner,
     inst: ObjectId,
     width: u32,
     height: u32,
@@ -332,27 +381,27 @@ fn set_image_data_props(
     let expected = (width as usize)
         .checked_mul(height as usize)
         .and_then(|wh| wh.checked_mul(4));
-    if expected.is_none() || expected != typed_array_byte_len(ctx.vm, data_id) {
+    if expected.is_none() || expected != typed_array_byte_len(vm, data_id) {
         return Err(VmError::range_error(
             "Failed to construct 'ImageData': the requested dimensions are too large.",
         ));
     }
-    let data_sid = ctx.vm.well_known.data;
-    let width_sid = ctx.vm.well_known.width;
-    let height_sid = ctx.vm.well_known.height;
-    ctx.vm.define_shaped_property(
+    let data_sid = vm.well_known.data;
+    let width_sid = vm.well_known.width;
+    let height_sid = vm.well_known.height;
+    vm.define_shaped_property(
         inst,
         PropertyKey::String(data_sid),
         PropertyValue::Data(JsValue::Object(data_id)),
         shape::PropertyAttrs::WEBIDL_RO_PERMANENT,
     );
-    ctx.vm.define_shaped_property(
+    vm.define_shaped_property(
         inst,
         PropertyKey::String(width_sid),
         PropertyValue::Data(JsValue::Number(f64::from(width))),
         shape::PropertyAttrs::WEBIDL_RO_PERMANENT,
     );
-    ctx.vm.define_shaped_property(
+    vm.define_shaped_property(
         inst,
         PropertyKey::String(height_sid),
         PropertyValue::Data(JsValue::Number(f64::from(height))),
@@ -481,9 +530,10 @@ fn read_image_data_object(
     Ok((width, height, bytes))
 }
 
-/// Validate an `ImageData` `width`/`height` own property: a positive integral
-/// value within `u32` range (the invariant a genuine `ImageData` always holds).
-/// `None` rejects zero / fractional / non-finite / out-of-range spoofs.
+/// Validate an `ImageData` `width`/`height`, of an own property or of a stored
+/// record: a positive integral value within `u32` range (the invariant a genuine
+/// `ImageData` always holds). `None` rejects zero / fractional / non-finite /
+/// out-of-range spoofs.
 fn image_data_dim_value(n: f64) -> Option<u32> {
     if n.is_finite() && n.fract() == 0.0 && n >= 1.0 && n <= f64::from(u32::MAX) {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

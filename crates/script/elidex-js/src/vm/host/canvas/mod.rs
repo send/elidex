@@ -39,7 +39,7 @@ use super::super::{coerce, shape, NativeFn, VmInner};
 use super::event_target::entity_from_this;
 use super::platform_object::generic_interface;
 
-mod image_data;
+pub(super) mod image_data;
 
 /// `CanvasRenderingContext2D.prototype` methods (HTML §4.12.5.1).
 const CONTEXT_METHODS: &[(&str, NativeFn)] = &[

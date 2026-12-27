@@ -324,6 +324,19 @@ fn platform_object_census() {
     );
 }
 
+#[test]
+fn the_serializable_platform_interfaces() {
+    let serializable: Vec<_> = PlatformInterface::ALL
+        .iter()
+        .filter(|&&interface| platform_body(interface).steps().is_some())
+        .map(|interface| interface.name())
+        .collect();
+    assert_eq!(
+        serializable,
+        ["DOMException", "DOMRect", "DOMRectReadOnly", "ImageData"]
+    );
+}
+
 /// What `platform_body` says of an interface is so of an instance.
 #[test]
 fn every_platform_interface_is_what_platform_body_says() {

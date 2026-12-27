@@ -58,10 +58,10 @@ const MUTABLE: GenericInterface = generic_interface!(DOMRect);
 /// prunes collected keys.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DomRectState {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) width: f64,
+    pub(super) height: f64,
 }
 
 /// Computed edges (W3C Geometry §3): NaN-safe min/max of a coordinate and
@@ -116,9 +116,7 @@ fn require_dom_rect(
     match this {
         JsValue::Object(id) => ctx
             .vm
-            .dom_rect_states
-            .get(&id)
-            .copied()
+            .dom_rect_state(id)
             .ok_or_else(|| read_wrong_brand(attr)),
         _ => Err(read_wrong_brand(attr)),
     }
@@ -433,7 +431,7 @@ fn from_rect_impl(
         width,
         height,
     };
-    Ok(ctx.vm.alloc_dom_rect(interface, state))
+    Ok(JsValue::Object(ctx.vm.alloc_dom_rect(interface, state)))
 }
 
 fn native_dom_rect_readonly_from_rect(
@@ -467,13 +465,22 @@ impl VmInner {
 
     /// Allocate a fresh `DOMRectReadOnly` / `DOMRect` instance and record
     /// its side-table state.  Chokepoint for non-constructor allocation
-    /// (`fromRect` + [`Self::build_dom_rect_readonly`]).  The constructor
-    /// path instead reuses its `new` receiver.
-    fn alloc_dom_rect(&mut self, interface: GenericInterface, state: DomRectState) -> JsValue {
+    /// (`fromRect`, [`Self::build_dom_rect_readonly`] and the deserialization
+    /// steps).  The constructor path instead reuses its `new` receiver.
+    pub(super) fn alloc_dom_rect(
+        &mut self,
+        interface: GenericInterface,
+        state: DomRectState,
+    ) -> ObjectId {
         let proto = self.dom_rect_prototype_of(interface);
         let id = self.alloc_platform_object(interface, proto);
         self.dom_rect_states.insert(id, state);
-        JsValue::Object(id)
+        id
+    }
+
+    /// The coordinates of `id`, where it is a `DOMRectReadOnly` or a `DOMRect`.
+    pub(super) fn dom_rect_state(&self, id: ObjectId) -> Option<DomRectState> {
+        self.dom_rect_states.get(&id).copied()
     }
 
     /// Mint a fresh read-only `DOMRectReadOnly` from four `f64` coordinates
@@ -498,7 +505,7 @@ impl VmInner {
             width,
             height,
         };
-        self.alloc_dom_rect(READ_ONLY, state)
+        JsValue::Object(self.alloc_dom_rect(READ_ONLY, state))
     }
 
     /// Install `DOMRectReadOnly` + `DOMRect` (prototypes + constructors +
