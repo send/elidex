@@ -20,12 +20,13 @@ use crate::intrinsic::{compute_block_intrinsic, compute_intrinsic_sizes, content
 use crate::{FitTarget, FormattingDispatch, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
 use elidex_ecs::InlineFlow;
 use elidex_plugin::{Position, Size, WhiteSpace, WritingMode};
-use elidex_text::TextMeasureParams;
+use elidex_text::{ShapeAxis, TextMeasureParams};
 use std::cell::{Cell, RefCell};
 
 mod checks;
 mod counts;
 mod grid_item;
+mod no_wrap;
 mod values_a;
 mod values_b;
 
@@ -304,6 +305,11 @@ impl Fx {
 
     /// `w(t)`: the measured width of `t` in the tests' font.
     fn w(&self, t: &str) -> f32 {
+        self.advance(t, ShapeAxis::Horizontal)
+    }
+
+    /// The measured advance of `t` in the tests' font on the inline axis `axis`.
+    fn advance(&self, t: &str, axis: ShapeAxis) -> f32 {
         let s = st(Display::Block);
         let params = TextMeasureParams {
             families: FAMILIES,
@@ -313,7 +319,7 @@ impl Fx {
             letter_spacing: 0.0,
             word_spacing: 0.0,
         };
-        elidex_text::measure_text(&self.fonts, &params, t).map_or(0.0, |m| m.width)
+        elidex_text::measure_on_axis(&self.fonts, &params, t, axis).map_or(0.0, |m| m.width)
     }
 
     /// The precondition of every case that uses text: 5 < `w(x)` < 50 and `s` = `w(" ")` > 0.
@@ -330,10 +336,12 @@ impl Fx {
 
     /// The widest line of `d`'s inline content after layout: the furthest inline-axis end of
     /// any member of any `InlineFlow` on `d`'s children (a text member's end is its start plus
-    /// `w` of its text without the trailing spaces, which hang (CSS Text 3 §4.1.3); an atomic
+    /// the advance of its text without the trailing spaces, which hang (CSS Text 3 §4.1.3); an atomic
     /// member's is its margin box's end).
     fn widest_line(&self, d: Entity) -> f32 {
-        let vertical = !crate::get_style(&self.dom, d).writing_mode.is_horizontal();
+        let style = crate::get_style(&self.dom, d);
+        let vertical = !style.writing_mode.is_horizontal();
+        let axis = ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
         let mut widest = 0.0_f32;
         for child in self.dom.composed_children(d) {
             let Ok(flow) = self.dom.world().get::<&InlineFlow>(child) else {
@@ -344,7 +352,7 @@ impl Fx {
                     let end = match run {
                         elidex_ecs::InlineFlowRun::Text {
                             text, inline_start, ..
-                        } => inline_start + self.w(text.trim_end_matches(' ')),
+                        } => inline_start + self.advance(text.trim_end_matches(' '), axis),
                         elidex_ecs::InlineFlowRun::AtomicBox { entity, .. } => {
                             let mb = self
                                 .dom
