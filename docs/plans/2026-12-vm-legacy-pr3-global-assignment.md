@@ -21,8 +21,8 @@ In: umbrella §5 rows 4 and 5, and the path that carries the policy to the compi
 supreme goal, ECS and layering is the umbrella's §0 "Position"; nothing here adds entity state, and `vm/host/` changes
 only in the options that its two calls of the compiler pass.
 
-**Lands first**: the setters of the `[Replaceable]` attributes on `Window.prototype` and of `opener`, in a PR of their
-own (branch `vm-window-replaceable`, the `[Replaceable]` part of `#11-window-platform-object-rigor-engine-wide`). Without
+**Landed first**: the setters of the `[Replaceable]` attributes on `Window.prototype` and of `opener`, in a PR of their
+own (#1473, 716a39e9f, the `[Replaceable]` part of `#11-window-platform-object-rigor-engine-wide`). Without
 them `length = 0` or `parent = x`, a TypeError on main, would leave the old value with no error after this PR, though Web
 IDL §3.7.6 makes the assigned value the property's. That is the silent wrong write that R-6 forbids.
 
