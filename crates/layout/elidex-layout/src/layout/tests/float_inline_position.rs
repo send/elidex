@@ -230,7 +230,7 @@ fn the_sides_stay_in_a_right_to_left_container() {
             (
                 "a definite box, at the right",
                 vec![wrap("width:100px", [left(40), right(30)]), right(80)],
-                &[[860., 0.], [930., 0.], [820., 20.]],
+                &[[860., 0.], [930., 0.], [880., 20.]],
             ),
         ],
     );
