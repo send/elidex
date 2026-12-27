@@ -295,9 +295,9 @@ mod tests {
 
     #[test]
     fn ending_the_family_revokes_a_subscription_body_before_consumption() {
+        use crate::broker::{FetchEvent, FetchId};
         let family = NetworkFamily::new(Vec::new());
         let (publisher, events) = crate::broker::delivery::for_family(family.clone());
-        use crate::broker::{FetchEvent, FetchId};
         let a = FetchId::next();
         let b = FetchId::next();
         let id = FetchId::next();
