@@ -32,7 +32,7 @@ pub enum ColumnWidth {
     #[default]
     Auto,
     Length(f32),
-    /// A percentage above zero, resolved.
+    /// A percentage, resolved; zero is none.
     Percentage(f32),
 }
 
@@ -56,15 +56,6 @@ impl ColumnWidth {
     pub(crate) fn specified(self) -> Option<f32> {
         Some(self.px()).filter(|px| *px > 0.0)
     }
-
-    /// This width of a column, or that of its `group` if this is none or zero.
-    pub(crate) fn or(self, group: Self) -> Self {
-        if self.px() > 0.0 || group == Self::Auto {
-            self
-        } else {
-            group
-        }
-    }
 }
 
 /// The terms of a cell's outer sizes on the inline axis of its table (CSS Tables 3 §3.8.2). A
@@ -85,11 +76,14 @@ pub struct Column {
     pub min: f32,
     pub max: f32,
     /// The intrinsic percentage width, resolved.
-    percentage: f32,
-    /// The width that its `<col>` or `<colgroup>` gives it as a length, or zero.
-    length: f32,
+    pub(crate) percentage: f32,
+    /// The outer min-content width of its `<col>` and `<colgroup>` (§3.8.2), or zero. Their outer
+    /// max-content width, "max(min-width, min(max-width, width))", is never more.
+    pub(crate) length: f32,
+    /// The width that `table-layout: fixed` reads from them.
+    pub(crate) fixed: Option<f32>,
     /// §3.8.3: it "has a computed width that is not "auto", and is not a percentage".
-    constrained: bool,
+    pub(crate) constrained: bool,
     /// Whether a cell starts in it.
     originates: bool,
 }
@@ -105,8 +99,8 @@ impl Column {
     }
 }
 
-/// The measures of each column: the largest of its cells, whose sizes are `sizes`, and of the
-/// width in `col_widths` (CSS Tables 3 §3.8.3). `available` is 100% of the percentages.
+/// The measures of each column: the largest of its cells, whose sizes are `sizes`, and of what
+/// `col_widths` has of it (CSS Tables 3 §3.8.3). `available` is 100% of the percentages.
 ///
 /// A spanning cell is shared in proportion to the columns as they stand when it comes, not by
 /// the steps of §3.8.3 for "cells of span up to N".
@@ -115,17 +109,11 @@ pub fn column_measures(
     num_cols: usize,
     cells: &[CellInfo],
     sizes: &[CellSizes],
-    col_widths: &[ColumnWidth],
+    col_widths: &[Column],
     available: f32,
 ) -> Vec<Column> {
-    let mut columns = vec![Column::default(); num_cols];
-    for (column, &width) in columns.iter_mut().zip(col_widths) {
-        match width {
-            ColumnWidth::Auto => {}
-            ColumnWidth::Length(px) => (column.length, column.constrained) = (px, true),
-            ColumnWidth::Percentage(px) => column.percentage = px,
-        }
-    }
+    let mut columns = col_widths.to_vec();
+    columns.resize(num_cols, Column::default());
     for (cell, sizes) in cells.iter().zip(sizes) {
         let column = &mut columns[cell.col];
         column.originates = true;
@@ -196,7 +184,7 @@ pub fn auto_column_widths(
     num_cols: usize,
     cells: &[CellInfo],
     sizes: &[CellSizes],
-    col_widths: &[ColumnWidth],
+    col_widths: &[Column],
     available: f32,
 ) -> Vec<f32> {
     let available = sanitize_f32(available);

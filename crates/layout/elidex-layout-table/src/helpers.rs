@@ -14,7 +14,7 @@ use elidex_plugin::{
 };
 
 use crate::algo::{
-    auto_column_widths, fixed_column_widths, CellSizes, CollapsedBorders, ColumnWidth,
+    auto_column_widths, fixed_column_widths, CellSizes, CollapsedBorders, Column, ColumnWidth,
 };
 use crate::grid::CellInfo;
 use crate::ColGroupBorderInfo;
@@ -108,7 +108,7 @@ pub(crate) fn build_table_layout_box(
 /// width is none.
 ///
 /// Returns `(col_widths, col_styles, col_group_infos)` where:
-/// - `col_widths[c]` is the width from the `<col>` covering column `c`
+/// - `col_widths[c]` is what the `<col>` and `<colgroup>` covering column `c` give it
 /// - `col_styles[c]` is the `ComputedStyle` of the `<col>` covering column `c` (if any)
 /// - `col_group_infos` records each `<colgroup>` range and style
 #[must_use]
@@ -118,11 +118,11 @@ pub(crate) fn collect_col_info(
     num_cols: usize,
     available_for_cols: Option<f32>,
 ) -> (
-    Vec<ColumnWidth>,
+    Vec<Column>,
     Vec<Option<ComputedStyle>>,
     Vec<ColGroupBorderInfo>,
 ) {
-    let mut widths = vec![ColumnWidth::Auto; num_cols];
+    let mut widths = vec![Column::default(); num_cols];
     let mut styles: Vec<Option<ComputedStyle>> = vec![None; num_cols];
     let mut col_groups: Vec<ColGroupBorderInfo> = Vec::new();
     let mut col_idx = 0;
@@ -135,6 +135,7 @@ pub(crate) fn collect_col_info(
         match child_style.display {
             Display::TableColumnGroup => {
                 let group_start = col_idx;
+                let group = resolve_col_width(&child_style, Column::default(), available_for_cols);
                 let mut col_child = dom.get_first_child(child);
                 while let Some(cc) = col_child {
                     if col_idx >= num_cols {
@@ -143,8 +144,7 @@ pub(crate) fn collect_col_info(
                     let cc_style = elidex_layout_block::get_style(dom, cc);
                     if cc_style.display == Display::TableColumn {
                         let span = col_span_count(dom, cc);
-                        let w = resolve_col_width(&cc_style, available_for_cols)
-                            .or(resolve_col_width(&child_style, available_for_cols));
+                        let w = resolve_col_width(&cc_style, group, available_for_cols);
                         for _ in 0..span {
                             if col_idx < num_cols {
                                 widths[col_idx] = w;
@@ -160,6 +160,7 @@ pub(crate) fn collect_col_info(
                     let span = col_span_count(dom, child);
                     for _ in 0..span {
                         if col_idx < num_cols {
+                            widths[col_idx] = group;
                             col_idx += 1;
                         }
                     }
@@ -172,7 +173,7 @@ pub(crate) fn collect_col_info(
             }
             Display::TableColumn => {
                 let span = col_span_count(dom, child);
-                let w = resolve_col_width(&child_style, available_for_cols);
+                let w = resolve_col_width(&child_style, Column::default(), available_for_cols);
                 for _ in 0..span {
                     if col_idx < num_cols {
                         widths[col_idx] = w;
@@ -187,9 +188,31 @@ pub(crate) fn collect_col_info(
     (widths, styles, col_groups)
 }
 
-/// The width of a column or column group, or of a cell in a fixed table.
-fn resolve_col_width(style: &ComputedStyle, available: Option<f32>) -> ColumnWidth {
-    resolve_width(&style.width, available)
+/// `column`, which has what its group gives, with the larger of the sizes and of the percentages
+/// (CSS Tables 3 §3.8.3). Fixed layout has the width of the group where `style` has none.
+fn resolve_col_width(style: &ComputedStyle, mut column: Column, available: Option<f32>) -> Column {
+    let width = limited_width(&style.width, &style.max_width, available);
+    let min = resolve_width(&style.min_width, available).length();
+    column.length = column.length.max(min).max(width.length());
+    match width {
+        ColumnWidth::Auto => {}
+        ColumnWidth::Length(_) => column.constrained = true,
+        ColumnWidth::Percentage(px) => column.percentage = column.percentage.max(px),
+    }
+    let fixed = resolve_width(&style.width, available).specified();
+    column.fixed = fixed.or(column.fixed);
+    column
+}
+
+/// `width`, a percentage at most `max` (CSS Tables 3 §3.8.2, "percentage contributions").
+fn limited_width(width: &Dimension, max: &Dimension, available: Option<f32>) -> ColumnWidth {
+    let width = resolve_width(width, available);
+    match (width, resolve_width(max, available)) {
+        (ColumnWidth::Percentage(px), ColumnWidth::Percentage(max)) => {
+            ColumnWidth::Percentage(px.min(max))
+        }
+        _ => width,
+    }
 }
 
 /// `width` of a column, column group or cell, a percentage resolved against `available`.
@@ -200,7 +223,7 @@ fn resolve_width(width: &Dimension, available: Option<f32>) -> ColumnWidth {
     }
     match width.used_value(available).filter(|px| px.is_finite()) {
         Some(px) if !width.depends_on_percentage() => ColumnWidth::Length(px.max(0.0)),
-        Some(px) if px > 0.0 => ColumnWidth::Percentage(px),
+        Some(px) => ColumnWidth::Percentage(px.max(0.0)),
         _ => ColumnWidth::Auto,
     }
 }
@@ -230,17 +253,17 @@ pub(crate) fn cell_sizes(
     for cell in cells {
         let (content, own) = cell_content_sizes(dom, cell.entity, flow, &env);
         let style = elidex_layout_block::get_style(dom, cell.entity);
-        let width = if flow.is_horizontal() {
-            &style.width
+        let (width, max) = if flow.is_horizontal() {
+            (&style.width, &style.max_width)
         } else {
-            &style.height
+            (&style.height, &style.max_height)
         };
         sizes.push(CellSizes {
             content,
             min_width: own.min,
             width: match own.preferred {
                 Stated::Length(px) => ColumnWidth::Length(px),
-                Stated::Auto | Stated::Cyclic(_) => resolve_width(width, available),
+                Stated::Auto | Stated::Cyclic(_) => limited_width(width, max, available),
             },
             max_width: own.maximum().unwrap_or(f32::INFINITY),
             edges: own.edges,
@@ -277,7 +300,7 @@ pub(crate) struct TableColumnInput<'a> {
     pub(crate) cell_styles: &'a [ComputedStyle],
     pub(crate) collapsed_borders: &'a [CollapsedBorders],
     /// Per-column widths from `<col>`/`<colgroup>` elements (CSS 2.1 §17.5.2.1).
-    pub(crate) col_element_widths: &'a [ColumnWidth],
+    pub(crate) col_element_widths: &'a [Column],
     pub(crate) num_cols: usize,
     pub(crate) available_for_cols: f32,
     pub(crate) is_collapse: bool,
@@ -312,7 +335,7 @@ pub(crate) fn compute_column_widths(
             .iter()
             .map(|&(i, _)| {
                 let cs = &cell_styles[i];
-                let raw = resolve_col_width(cs, Some(available_for_cols)).specified();
+                let raw = resolve_width(&cs.width, Some(available_for_cols)).specified();
                 // In the collapsing border model, subtract collapsed border half-widths
                 // from explicit cell widths (CSS 2.1 §17.6.2, F-4 fix).
                 if is_collapse {
@@ -330,7 +353,7 @@ pub(crate) fn compute_column_widths(
         let col_widths: Vec<Option<f32>> = params
             .col_element_widths
             .iter()
-            .map(|width| width.specified())
+            .map(|column| column.fixed)
             .collect();
         let mut widths = fixed_column_widths(
             num_cols,
