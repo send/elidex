@@ -24,7 +24,7 @@ impl Input {
             #[cfg(test)]
             Self::Panic => panic!("injected failure"),
         };
-        decode_image(&mut bytes.to_vec()).ok()
+        decode_image(&mut Vec::from(bytes)).ok()
     }
 }
 
@@ -115,7 +115,7 @@ impl Task {
                         }
                     }
                 }));
-            })
+            });
         }));
     }
 

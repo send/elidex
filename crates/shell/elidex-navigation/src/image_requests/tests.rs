@@ -1,5 +1,4 @@
 use super::*;
-use elidex_net::broker::FetchSubscription;
 use std::time::Duration;
 
 fn page() -> Url {
@@ -36,28 +35,14 @@ fn collision_does_not_alias_distinct_urls() {
     assert_eq!(index.rows[0].targets.len(), 2);
 }
 
-fn subscription() -> (NetworkHandle, FetchSubscription) {
-    let main = NetworkHandle::mock_with_responses(vec![]);
-    let sub = main.subscribe_fetches(Duration::from_millis(500)).unwrap();
-    (main, sub)
-}
-
 #[test]
 fn a_refusal_pauses_only_while_a_peer_can_settle() {
-    let (main, sub) = subscription();
+    let main = NetworkHandle::mock_with_responses(vec![]);
     let mut t = Transport::default();
     for i in 0..2 {
         assert!(t.submit(&main, i, page()));
     }
-    let events = t.subscription.as_ref().unwrap().events();
-    let ids: Vec<_> = events
-        .try_iter()
-        .filter_map(|e| match e {
-            FetchEvent::Started(id, _) => Some(id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(ids.len(), 2);
+    let ids = [t.id_for(0), t.id_for(1)];
     let fail = |id| FetchEvent::Response(id, Err(String::new()));
     assert_eq!(t.apply(fail(ids[1])), Some((1, None)));
     assert!(t.paused);
@@ -65,24 +50,21 @@ fn a_refusal_pauses_only_while_a_peer_can_settle() {
     assert!(t.paused);
     assert_eq!(t.apply(fail(ids[0])), Some((0, None)));
     assert!(!t.paused);
-    drop(sub);
 }
 
 #[test]
 fn silence_guard_and_late_start_are_distinct() {
-    let (main, _sub) = subscription();
+    let main = NetworkHandle::mock_with_responses(vec![]);
     let mut t = Transport::default();
     assert!(t.submit(&main, 0, page()));
     let guard = t.deadline().unwrap();
-    let id = match t.subscription.as_ref().unwrap().events().recv().unwrap() {
-        FetchEvent::Started(id, _) => id,
-        _ => panic!("missing start"),
-    };
-    assert!(t.expire(guard - Duration::from_secs(29)).is_empty());
-    let assigned = guard - Duration::from_secs(31);
+    let id = t.id_for(0);
+    let before_guard = |secs| guard.checked_sub(Duration::from_secs(secs)).unwrap();
+    assert!(t.expire(before_guard(29)).is_empty());
+    let assigned = before_guard(31);
     t.apply(FetchEvent::Started(id, assigned));
-    assert_eq!(t.deadline(), Some(guard - Duration::from_secs(1)));
-    assert_eq!(t.expire(guard - Duration::from_secs(1)), [0]);
+    assert_eq!(t.deadline(), Some(before_guard(1)));
+    assert_eq!(t.expire(before_guard(1)), [0]);
     assert!(t.apply(FetchEvent::NotStarted(id)).is_none());
     assert!(t.submit(&main, 1, page()));
     assert!(t.submit(&main, 2, page()));
@@ -200,4 +182,118 @@ fn a_full_single_thread_pool_can_publish_many_images() {
             .zip(&inputs)
             .all(|(req, src)| req.url == base.join(&src.src).unwrap()));
     });
+}
+
+#[test]
+fn disconnect_keeps_local_images_and_received_bodies() {
+    use std::fmt::Write;
+    let mut local = String::from("data:image/png,");
+    for byte in png() {
+        write!(local, "%{byte:02X}").unwrap();
+    }
+    let main = NetworkHandle::disconnected();
+    let inputs = sources(&["unavailable", &local, "unreachable"]);
+    let rows = Driver::new().drive(&page(), &main, &inputs);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.image.is_some())
+            .collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    let mut driver = Driver::new();
+
+    driver.positions = 1;
+    driver.enqueue(0, Input::Body(png()));
+    driver.apply(Notice::Disconnected);
+    assert_eq!(driver.positions, 1);
+    assert!(driver.tasks.contains_key(&0));
+}
+
+#[test]
+fn a_worker_start_releases_a_position_before_completion() {
+    let mut driver = Driver::new();
+
+    for row in 0..WINDOW {
+        driver.positions += 1;
+        driver.enqueue(row, Input::Body(png()));
+    }
+    assert_eq!(driver.positions, WINDOW);
+    // Inject a start while the worker still owns the job.
+    let task = driver.tasks[&0].clone();
+    driver.apply(Notice::Cpu(Event::Started(0)));
+    assert_eq!(driver.positions, WINDOW - 1);
+    assert_eq!(driver.active, 1);
+    driver.positions += 1;
+    driver.enqueue(WINDOW, Input::Body(png()));
+    assert_eq!(driver.tasks.len(), WINDOW);
+    drop(task);
+}
+
+#[test]
+fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
+    let base = page();
+    let main = NetworkHandle::mock_with_responses(vec![response(base.clone(), 200, png())]);
+    let mut driver = Driver::new();
+
+    assert!(driver.transport.submit(&main, 0, base));
+    driver.positions = 1;
+    let Some(Notice::Fetch(FetchEvent::Started(id, at))) = driver.receive(false) else {
+        panic!("missing assignment")
+    };
+    driver.apply(Notice::Fetch(FetchEvent::Started(id, at)));
+    let deadline = driver.transport.deadline().unwrap();
+    driver.apply(Notice::Fetch(FetchEvent::Started(id, deadline)));
+    assert_eq!(driver.transport.deadline(), Some(deadline));
+    while let Some(event) = driver.receive(false) {
+        driver.apply(event);
+    }
+    assert!(driver
+        .transport
+        .expire(deadline + Duration::from_secs(1))
+        .is_empty());
+    driver.apply(Notice::Fetch(FetchEvent::NotStarted(id)));
+    assert_eq!(driver.tasks.len(), 1);
+    assert_eq!(driver.positions, 1);
+}
+
+#[test]
+fn a_wait_for_connection_uses_the_original_response_deadline() {
+    // Six HTTP/1.1 connections. A peer holds one for 20 s, the five
+    // others return at 16 s. The sixth 16 s image cannot finish by 30 s.
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut t = Transport::default();
+    for row in 0..WINDOW {
+        assert!(t.submit(&main, row, page()));
+    }
+    let ids: Vec<_> = (0..WINDOW).map(|row| t.id_for(row)).collect();
+    let start = Instant::now();
+    let seconds = Duration::from_secs;
+    for &id in &ids {
+        t.apply(FetchEvent::Started(id, start));
+    }
+    assert!(t.expire(start + seconds(16)).is_empty());
+    for (i, &id) in ids[..5].iter().enumerate() {
+        assert_eq!(
+            t.apply(FetchEvent::Response(id, response(page(), 200, png()).1))
+                .unwrap()
+                .0,
+            i
+        );
+    }
+    assert!(t.submit(&main, 6, page()));
+    let last = t.id_for(6);
+    t.apply(FetchEvent::Started(last, start + seconds(16)));
+    assert!(t.expire(start + seconds(20)).is_empty());
+    assert_eq!(t.expire(start + seconds(30)), [5]);
+    assert!(t
+        .apply(FetchEvent::Response(ids[5], response(page(), 200, png()).1))
+        .is_none());
+    assert!(t.expire(start + seconds(32)).is_empty());
+    assert_eq!(
+        t.apply(FetchEvent::Response(last, response(page(), 200, png()).1))
+            .unwrap()
+            .0,
+        6
+    );
+    assert!(t.deadline().is_none());
 }

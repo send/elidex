@@ -36,6 +36,14 @@ pub(super) struct Transport {
 }
 
 impl Transport {
+    #[cfg(test)]
+    pub(super) fn id_for(&self, row: usize) -> FetchId {
+        self.waits
+            .iter()
+            .find_map(|(&id, &(index, _))| (index == row).then_some(id))
+            .unwrap()
+    }
+
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.waits.values().map(|(_, d)| d.at()).min()
     }
@@ -52,7 +60,7 @@ impl Transport {
             }
             match main.subscribe_fetches(remaining.min(Duration::from_millis(500))) {
                 Ok(sub) => self.subscription = Some(sub),
-                Err(RegistrationError::Timeout) => continue,
+                Err(RegistrationError::Timeout) => {}
                 Err(RegistrationError::Disconnected) => {
                     self.closed = true;
                     return false;
@@ -63,17 +71,13 @@ impl Transport {
             return false;
         }
         let sub = self.subscription.as_ref().expect("registered");
-        match sub.submit(make_get_request(url), Some(start_by)) {
-            Ok(id) => {
-                self.waits
-                    .insert(id, (row, Deadline::Silent(start_by + TIMEOUT)));
-                true
-            }
-            Err(_) => {
-                self.paused = !self.waits.is_empty();
-                false
-            }
-        }
+        let Ok(id) = sub.submit(make_get_request(url), Some(start_by)) else {
+            self.paused = !self.waits.is_empty();
+            return false;
+        };
+        self.waits
+            .insert(id, (row, Deadline::Silent(start_by + TIMEOUT)));
+        true
     }
 
     pub(super) fn apply(&mut self, event: FetchEvent) -> Option<Delivery> {

@@ -137,10 +137,10 @@ impl Driver {
         let never = crossbeam_channel::never();
         let net = net.unwrap_or(&never);
         let idle = crossbeam_channel::never();
-        let permits = if !self.tasks.is_empty() {
-            cpu::available()
-        } else {
+        let permits = if self.tasks.is_empty() {
             &idle
+        } else {
+            cpu::available()
         };
         let timer = self
             .transport
