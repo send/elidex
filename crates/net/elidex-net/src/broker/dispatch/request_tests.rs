@@ -395,7 +395,7 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
     let tx = Arc::new(tx);
     let control = Arc::clone(&tx);
     let root = std::thread::spawn(move || {
-        crate::broker::issuer::Scope::new(Default::default())
+        crate::broker::issuer::Scope::new(crate::broker::registry::ClientRegistry::default())
             .issue(&control, None, "test", Duration::from_millis(500))
             .0
     });
