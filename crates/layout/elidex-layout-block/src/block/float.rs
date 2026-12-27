@@ -339,9 +339,9 @@ mod tests {
     fn a_float_fits_in_a_room_up_to_the_slack_too_narrow() {
         for side in [Float::Left, Float::Right] {
             for (missing, y) in [(1.0 / 64.0, 0.0), (1.25 / 64.0, 100.0)] {
-                let mut ctx = FloatContext::new(800.0);
-                ctx.place_float(side, 700.0, 100.0, 0.0);
-                let pos = ctx.place_float(side, 100.0 + missing, 100.0, 0.0);
+                let mut ctx = FloatContext::default();
+                ctx.place_float(side, 700.0, 100.0, 0.0, [0.0, 800.0]);
+                let pos = ctx.place_float(side, 100.0 + missing, 100.0, 0.0, [0.0, 800.0]);
                 assert_eq!(pos.y, y, "{side:?}, {missing} missing");
             }
         }
