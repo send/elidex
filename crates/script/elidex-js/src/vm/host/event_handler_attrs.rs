@@ -24,7 +24,8 @@
 //! attribute:
 //!
 //! - **normal pair** ([`native_event_handler_get`] / [`native_event_handler_set`]):
-//!   the receiver is any handler-bearing node. Used for GlobalEventHandlers /
+//!   the receiver is a handler-bearing node, and for a WindowEventHandlers name
+//!   one whose interface has it. Used for GlobalEventHandlers /
 //!   WindowEventHandlers (on Window) / DocumentAndElementEventHandlers /
 //!   Document-specific attributes.
 //! - **body pair** ([`native_body_weh_get`] / [`native_body_weh_set`]):
@@ -304,7 +305,7 @@ impl VmInner {
 }
 
 // ---------------------------------------------------------------------------
-// Shared backend (normal): receiver = any handler-bearing node
+// Shared backend (normal): receiver = a handler-bearing node
 // ---------------------------------------------------------------------------
 
 /// Brand check for the normal (non-delegating) handler accessors. The
@@ -316,17 +317,36 @@ impl VmInner {
 /// [`require_receiver`]: `Ok(None)` for an unbound / non-wrapper receiver
 /// (detach-tolerant silent no-op), `Err` ("Illegal invocation") for a
 /// bound wrapper of the wrong kind.
+///
+/// A WindowEventHandlers name takes only a Window, a worker's node (its global
+/// scope and the `Worker` object have some of the names) or an `SVGSVGElement`
+/// (Web IDL §3.7.6 Attributes: a receiver that does not implement the interface
+/// is a `TypeError`). `HTMLBodyElement` has the body pair. So a borrowed
+/// accessor cannot reach the Window's handlers through a `body` or a `frameset`.
 fn require_handler_receiver(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &str,
 ) -> Result<Option<elidex_ecs::Entity>, VmError> {
-    require_receiver(ctx, this, "EventTarget", method, |kind| {
-        matches!(
-            kind,
-            NodeKind::Element | NodeKind::Document | NodeKind::Window | NodeKind::Worker
-        )
-    })
+    let window_name = EVENT_HANDLER_ATTRS.contains(&(method, HandlerScope::Window));
+    let mut element = false;
+    let entity = require_receiver(ctx, this, "EventTarget", method, |kind| {
+        element = kind == NodeKind::Element;
+        match kind {
+            NodeKind::Window | NodeKind::Worker | NodeKind::Element => true,
+            NodeKind::Document => !window_name,
+            _ => false,
+        }
+    })?;
+    if window_name
+        && element
+        && entity.is_some_and(|entity| !super::elements::is_svg_svg_element(ctx.host(), entity))
+    {
+        return Err(VmError::type_error(format!(
+            "Failed to execute '{method}' on 'WindowEventHandlers': Illegal invocation"
+        )));
+    }
+    Ok(entity)
 }
 
 /// Shared getter for every event-handler IDL attribute (WHATWG HTML

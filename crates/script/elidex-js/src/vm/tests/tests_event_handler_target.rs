@@ -258,6 +258,58 @@ fn t32_window_onerror_attribute_has_five_parameters() {
     assert_eq!(got, "5,true,true,1,true", "T-32");
 }
 
+// ---- T-32b: the handler of an attribute that was never read (*the event handler processing
+// algorithm* steps 5 to 7: five arguments for an ErrorEvent, one for another event) ----
+#[test]
+fn t32b_unread_window_onerror_attribute_runs_with_its_arguments() {
+    let got = cell(
+        r"
+        window.a = [];
+        document.body.setAttribute('onerror', 'window.a.push(arguments.length)');
+        window.dispatchEvent(new ErrorEvent('error'));
+        window.dispatchEvent(new Event('error'));
+        r.push(window.a.join('/'));",
+    );
+    assert_eq!(got, "5/1", "T-32b");
+}
+
+// ---- T-48: a borrowed WindowEventHandlers accessor (Web IDL §3.7.6 Attributes) ----
+#[test]
+fn t48_borrowed_window_accessors_reject_other_elements() {
+    let got = cell(
+        r"
+        window.onhashchange = fn;
+        window.onmessage = fn;
+        var refused = (f) => { try { f(); return false } catch (e) { return e instanceof TypeError } };
+        for (var [owner, name] of [[window, 'onhashchange'], [SVGSVGElement.prototype, 'onhashchange'],
+                                   [Worker.prototype, 'onmessage']]) {
+            var d = Object.getOwnPropertyDescriptor(owner, name);
+            for (var node of [document.body, document.createElement('frameset'), el, document]) {
+                r.push(refused(() => d.get.call(node)) && refused(() => d.set.call(node, null)));
+            }
+        }
+        r.push(window.onhashchange === fn, window.onmessage === fn);",
+    );
+    assert_eq!(got, ["true"; 14].join(","), "T-48");
+}
+
+// ---- T-48b: the elements that have the accessors keep them ----
+#[test]
+fn t48b_window_accessors_accept_their_own_elements() {
+    let got = cell(
+        r"
+        el.innerHTML = '<svg></svg>';
+        var svg = el.firstChild;
+        var d = Object.getOwnPropertyDescriptor(SVGSVGElement.prototype, 'onhashchange');
+        d.set.call(svg, fn);
+        r.push(d.get.call(svg) === fn, window.onhashchange === null);
+        var b = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document.body), 'onhashchange');
+        b.set.call(document.body, fn);
+        r.push(b.get.call(document.body) === fn, window.onhashchange === fn);",
+    );
+    assert_eq!(got, "true,true,true,true", "T-48b");
+}
+
 // ---- T-36: red (WD-5; SQ-6's rule on a removal and on null) ----
 #[test]
 fn t36_domparser_body_removal_and_null_keep_window_handler() {
