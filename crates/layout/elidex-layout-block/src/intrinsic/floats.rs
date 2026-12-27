@@ -35,9 +35,9 @@ impl Floats {
         }
     }
 
-    /// Put a float of the outer size `size` beside the others of `side`.
-    pub(super) fn place(&mut self, side: usize, size: f32) {
-        self.held[side] = Some(self.edges[side] + self.beside(side) + size.max(0.0));
+    /// Put a float of the outer size `outer` beside the others of `side`.
+    pub(super) fn place(&mut self, side: usize, outer: f32) {
+        self.held[side] = Some(self.edges[side] + self.beside(side) + outer.max(0.0));
     }
 
     /// The same floats in a child that shares them; `held` comes back from it.
