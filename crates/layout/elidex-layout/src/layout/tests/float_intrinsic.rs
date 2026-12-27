@@ -260,8 +260,8 @@ fn floats_side_by_side_add_up() {
     check(&side_by_side());
 }
 
-/// Layout puts the floats that the size counts side by side at one block position, when the
-/// holder is as wide as that size.
+/// Layout puts the floats that the size counts side by side at one block position, each after
+/// the other and inside the holder, when the holder is as wide as that size.
 #[test]
 fn layout_puts_the_counted_floats_side_by_side() {
     let mut differences = Differences::default();
@@ -272,6 +272,45 @@ fn layout_puts_the_counted_floats_side_by_side() {
             assert!(laid_out.floats.len() > 1);
             for (index, [_, y]) in laid_out.positions().into_iter().enumerate() {
                 differences.check(&format!("{what}, {holder:?}, y of float {index}"), y, 0.);
+            }
+            let mut spans: Vec<[f32; 2]> = (laid_out.floats.iter().zip(laid_out.positions()))
+                .map(|(&float, [x, _])| {
+                    let width = get_layout(&laid_out.page.dom, float)
+                        .margin_box()
+                        .size
+                        .width;
+                    [x, x + width]
+                })
+                .collect();
+            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let apart = spans.windows(2).all(|pair| pair[0][1] <= pair[1][0] + 0.05);
+            assert!(
+                apart && spans[spans.len() - 1][1] <= max + 0.05,
+                "{what}, {holder:?}: {spans:?}"
+            );
+        }
+    }
+    differences.done();
+}
+
+/// The rounded sum of the widths, less those of the first floats, can be a little less than the
+/// last one. It fits all the same.
+#[test]
+fn floats_with_fractional_widths_fit_in_their_sum() {
+    let mut differences = Differences::default();
+    let widths = ["33.3px", "44.7px", "50.1px", "61.4px", "28.35px"];
+    for side in ["left", "right"] {
+        for first in 0..widths.len() {
+            for second in (0..widths.len()).filter(|&second| second != first) {
+                for third in (0..widths.len()).filter(|&third| third != first && third != second) {
+                    let children = [first, second, third]
+                        .map(|index| leaf(&format!("float:{side};width:{}", widths[index])));
+                    let laid_out = Holder::InlineBlock.lay_out("", &children);
+                    for (index, [_, y]) in laid_out.positions().into_iter().enumerate() {
+                        let what = format!("{side}, {first} {second} {third}, y of float {index}");
+                        differences.check(&what, y, 0.);
+                    }
+                }
             }
         }
     }

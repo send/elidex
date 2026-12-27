@@ -18,6 +18,11 @@ use elidex_plugin::{Clear, Float, Point, Rect};
 /// regardless of writing mode (CSS Writing Modes L3 §3.3).
 type PlacedFloat = Rect;
 
+/// How much wider than its room a float may be and still fit. The specification has no such
+/// rule; it is elidex's choice. A box that takes the width of its floats is as wide as their
+/// rounded sum, and what the first ones leave of it can be a little less than the last one.
+const FIT_SLACK: f32 = 1.0 / 64.0;
+
 /// Extension helpers for `PlacedFloat`.
 trait PlacedFloatExt {
     /// Returns `true` if this float overlaps the vertical span `[y, y+height)`.
@@ -67,7 +72,7 @@ impl FloatContext {
         let (left, right) = loop {
             let (left, right) = self.room_at(y, margin_box_height, edges);
             let next_y = self.next_clear_y(y, margin_box_height);
-            if margin_box_width <= right - left || next_y <= y {
+            if margin_box_width <= right - left + FIT_SLACK || next_y <= y {
                 break (left, right);
             }
             y = next_y;
@@ -77,7 +82,7 @@ impl FloatContext {
             Float::Left => left,
             // A float wider than the room keeps its right edge at the right end of the room
             // (rule 1 for a right float), so it may pass the left end.
-            Float::Right if margin_box_width <= right - left => {
+            Float::Right if margin_box_width <= right - left + FIT_SLACK => {
                 (right - margin_box_width).max(left)
             }
             Float::Right => right - margin_box_width,
