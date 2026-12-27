@@ -6,8 +6,7 @@ use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, Writing
 use elidex_text::ShapeAxis;
 
 use super::floats::Floats;
-use super::own::{own_sizing_of, Stated};
-use super::{intrinsic_contribution, ContentQuestion};
+use super::{contribution, intrinsic_contribution, ContentQuestion};
 use crate::block::FlowChild;
 
 #[cfg(test)]
@@ -80,7 +79,8 @@ pub(super) fn child_reference(
 ///
 /// - a float of the outer size w adds w to its side and gives L + R;
 /// - a run, and a block that may not overlap the floats, of the size c gives L + R + c;
-/// - any other block shares the floats (`BlockWalk::shared_block`);
+/// - any other block shares the floats, and of a block with a definite size only the floats are
+///   asked (`Floats::inside`);
 /// - `clear` sets its sides to zero.
 ///
 /// It is an estimate from above: a measure knows no heights, so a float counts as beside
@@ -92,11 +92,15 @@ pub fn compute_block_intrinsic(
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    block_sizes(dom, question, env, &mut Floats::default())
+    let mut floats = Floats::default();
+    let mut sizes = block_sizes(dom, question, env, &mut floats);
+    // The one place that keeps a sum of finite sizes finite.
+    sizes.max_content = sizes.max_content.max(floats.widest).min(f32::MAX);
+    sizes
 }
 
 /// `floats` are those beside the first child, and afterwards those beside what follows the last.
-fn block_sizes(
+pub(super) fn block_sizes(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
@@ -106,7 +110,10 @@ fn block_sizes(
     let child_reference = child_reference(style, question.reference());
     let kinds: Vec<FlowChild> = children
         .iter()
-        .map(|&child| crate::block::flow_child(crate::try_get_style(dom, child).as_ref()))
+        .map(|&child| {
+            let style = dom.world().get::<&ComputedStyle>(child).ok();
+            crate::block::flow_child(style.as_deref())
+        })
         .collect();
     let has_block_child = question.beside_blocks
         || kinds
@@ -171,73 +178,38 @@ impl BlockWalk<'_, '_> {
     /// The contribution of a block-level child beside `floats`, which then has the floats
     /// beside what follows it.
     fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
-        let style = crate::get_style(dom, child);
-        floats.clear(style.clear);
+        let (flow, reference, room) = (self.flow, self.reference, floats.room);
+        // A child without a style is in a run (`flow_child`).
+        let Ok((clear, float, establishes_bfc)) =
+            dom.world().get::<&ComputedStyle>(child).map(|style| {
+                let establishes_bfc = crate::block::establishes_bfc(&style, flow.writing_mode);
+                (style.clear, style.float, establishes_bfc)
+            })
+        else {
+            return IntrinsicSizes::default();
+        };
+        floats.clear(clear);
+        let mut env = self.env.deeper();
         // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
         // not overlap a float.
-        if !crate::block::establishes_bfc(&style, self.flow.writing_mode)
-            && crate::helpers::replaced_size(dom, child, None).is_none()
-        {
-            return self.shared_block(dom, child, &style, floats);
+        if !establishes_bfc && crate::helpers::replaced_size(dom, child, None).is_none() {
+            return contribution(dom, child, flow, reference, &env, room, Some(floats));
         }
-        let side = (style.float != Float::None).then(|| usize::from(style.float == Float::Right));
+        let side = (float != Float::None).then(|| usize::from(float == Float::Right));
         if floats.skips(side) {
             return IntrinsicSizes::default();
         }
-        let env = self.env.deeper();
-        let mut sizes = intrinsic_contribution(dom, child, self.flow, self.reference, &env);
+        if room.size.is_some() {
+            // The size of this box did not need the float. The question adds no way into a
+            // layout: an orthogonal box in it without a stated size counts zero.
+            env = self.env.deeper_without_probes();
+        }
+        let mut sizes = contribution(dom, child, flow, reference, &env, room, None);
         if let Some(side) = side {
             floats.place(side, sizes.max_content);
             sizes.max_content = 0.0;
         }
         sizes.max_content += floats.width();
-        sizes
-    }
-
-    /// The contribution of a block in the block formatting context of its parent, which shares
-    /// the floats. A box with a definite inline size is at the start edge of its container (CSS
-    /// 2 §10.3.3), so the floats in it on that side count outside it; those on its end side hang
-    /// on its own edge and do not. The rest of its contents is not asked.
-    fn shared_block(
-        &self,
-        dom: &mut EcsDom,
-        child: Entity,
-        style: &ComputedStyle,
-        floats: &mut Floats,
-    ) -> IntrinsicSizes {
-        let env = self.env.deeper();
-        if env.depth >= crate::MAX_LAYOUT_DEPTH {
-            return IntrinsicSizes::default();
-        }
-        #[cfg(test)]
-        super::count_measure(child);
-        let horizontal = self.flow.is_horizontal();
-        let own = own_sizing_of(dom, child, style, horizontal);
-        let definite = matches!(own.preferred, Stated::Length(_));
-        let end = usize::from(!self.flow.is_inline_reversed());
-        let mut inside = floats.inside(style, horizontal);
-        inside.skipped[end] |= definite;
-        let children = super::participating_children(dom, child);
-        // A percentage on the asked axis is cyclic (CSS Sizing 3 §5.2.1).
-        let mut reference = self.reference;
-        if horizontal {
-            reference.width = None;
-        } else {
-            reference.height = None;
-        }
-        let question = ContentQuestion {
-            entity: child,
-            style,
-            children: &children,
-            beside_blocks: false,
-            reference,
-        };
-        let content = block_sizes(dom, &question, &env, &mut inside);
-        floats.held = inside.held;
-        let mut sizes = own.contribution(|| content);
-        if definite {
-            sizes.max_content = sizes.max_content.max(floats.width());
-        }
         sizes
     }
 

@@ -119,11 +119,10 @@ pub fn stack_block_children(
     let mut last_child_margin_block_end: Option<f32> = None;
 
     // CSS 2.1 §9.5: BFC-establishing elements create their own FloatContext.
-    // FloatContext works in abstract 2D space: "containing_width" = inline-axis size,
-    // "y" positions = block-axis distances from the content start of the box that owns it.
+    // FloatContext works in abstract 2D space: "x" and "y" positions are inline-axis and
+    // block-axis distances from the content start of the box that owns it.
     let inline_containing = input.basis.inline().unwrap_or(0.0);
-    let used_inline = super::helpers::used_inline_size(input, wm);
-    let local_ctx = RefCell::new(FloatContext::new(used_inline));
+    let local_ctx = RefCell::new(FloatContext::default());
     let floats = input
         .float_ctx
         .filter(|_| !is_bfc)
@@ -407,7 +406,7 @@ pub fn stack_block_children(
         let child_start = wm.block_vector(cursor_block);
         let mut child_input = LayoutInput {
             offset: input.offset + child_start,
-            float_ctx: Some(floats.moved_by(cursor_block)),
+            float_ctx: Some(floats.moved_by(0.0, cursor_block)),
             break_token: child_bt,
             item_context: crate::ItemContext::NormalFlow,
             ..*input

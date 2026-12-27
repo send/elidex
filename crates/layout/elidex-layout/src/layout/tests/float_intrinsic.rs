@@ -260,8 +260,8 @@ fn floats_side_by_side_add_up() {
     check(&side_by_side());
 }
 
-/// Layout puts the floats that the size counts side by side at one block position, when the
-/// holder is as wide as that size.
+/// Layout puts the floats that the size counts side by side at one block position, each after
+/// the other and inside the holder, when the holder is as wide as that size.
 #[test]
 fn layout_puts_the_counted_floats_side_by_side() {
     let mut differences = Differences::default();
@@ -272,6 +272,45 @@ fn layout_puts_the_counted_floats_side_by_side() {
             assert!(laid_out.floats.len() > 1);
             for (index, [_, y]) in laid_out.positions().into_iter().enumerate() {
                 differences.check(&format!("{what}, {holder:?}, y of float {index}"), y, 0.);
+            }
+            let mut spans: Vec<[f32; 2]> = (laid_out.floats.iter().zip(laid_out.positions()))
+                .map(|(&float, [x, _])| {
+                    let width = get_layout(&laid_out.page.dom, float)
+                        .margin_box()
+                        .size
+                        .width;
+                    [x, x + width]
+                })
+                .collect();
+            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let apart = spans.windows(2).all(|pair| pair[0][1] <= pair[1][0] + 0.05);
+            assert!(
+                apart && spans[spans.len() - 1][1] <= max + 0.05,
+                "{what}, {holder:?}: {spans:?}"
+            );
+        }
+    }
+    differences.done();
+}
+
+/// The rounded sum of the widths, less those of the first floats, can be a little less than the
+/// last one. It fits all the same.
+#[test]
+fn floats_with_fractional_widths_fit_in_their_sum() {
+    let mut differences = Differences::default();
+    let widths = ["33.3px", "44.7px", "50.1px", "61.4px", "28.35px"];
+    for side in ["left", "right"] {
+        for first in 0..widths.len() {
+            for second in (0..widths.len()).filter(|&second| second != first) {
+                for third in (0..widths.len()).filter(|&third| third != first && third != second) {
+                    let children = [first, second, third]
+                        .map(|index| leaf(&format!("float:{side};width:{}", widths[index])));
+                    let laid_out = Holder::InlineBlock.lay_out("", &children);
+                    for (index, [_, y]) in laid_out.positions().into_iter().enumerate() {
+                        let what = format!("{side}, {first} {second} {third}, y of float {index}");
+                        differences.check(&what, y, 0.);
+                    }
+                }
             }
         }
     }
@@ -493,6 +532,228 @@ fn the_floats_of_a_definite_block() {
             vec![right(70), wrap("width:50px", [left(40)])],
             110.,
             70.,
+        ),
+    ]);
+}
+
+/// What the floats took before a `clear` counts, also where the box that holds them is narrower.
+#[test]
+fn a_clear_in_a_block_does_not_lower_what_the_floats_took() {
+    check(&[
+        (
+            "in a definite box",
+            vec![
+                right(70),
+                wrap("width:50px", [left(40), leaf("clear:both")]),
+            ],
+            110.,
+            70.,
+        ),
+        (
+            "in a box with a maximum",
+            vec![
+                right(70),
+                wrap("max-width:50px", [left(40), leaf("clear:both")]),
+            ],
+            110.,
+            70.,
+        ),
+    ]);
+}
+
+/// CSS Sizing 3 §5.2.1: a percentage is cyclic only where the container's size depends on the
+/// contents.
+#[test]
+fn percentages_in_a_definite_block_resolve() {
+    check(&[
+        (
+            "a width",
+            vec![
+                wrap("width:100px", [leaf("float:left;width:50%")]),
+                left(80),
+            ],
+            130.,
+            100.,
+        ),
+        (
+            "a margin",
+            vec![
+                wrap(
+                    "width:100px",
+                    [leaf("float:left;width:40px;margin-right:10%")],
+                ),
+                left(80),
+            ],
+            130.,
+            100.,
+        ),
+        // The box in it is 90 wide.
+        (
+            "in an auto box",
+            vec![
+                wrap(
+                    "width:100px",
+                    [wrap("padding-left:10%", [leaf("float:left;width:50%")])],
+                ),
+                left(80),
+            ],
+            135.,
+            100.,
+        ),
+        (
+            "in a box without a definite size",
+            vec![wrap("", [leaf("float:left;width:50%")]), left(80)],
+            80.,
+            80.,
+        ),
+    ]);
+}
+
+/// CSS 2 §10.3.3: an `auto` start margin alone puts the box at the end edge.
+#[test]
+fn a_block_with_auto_margins() {
+    check(&[
+        (
+            "at the end, a right float in it",
+            vec![wrap("width:100px;margin-left:auto", [right(40)]), right(80)],
+            120.,
+            100.,
+        ),
+        (
+            "at the end, a left float in it",
+            vec![wrap("width:100px;margin-left:auto", [left(40)]), left(80)],
+            100.,
+            100.,
+        ),
+        // In the middle. The later float needs 140 to be beside the one in the box, so this is
+        // a known limit of the estimate.
+        (
+            "in the middle",
+            vec![wrap("width:100px;margin:0 auto", [left(40)]), left(80)],
+            120.,
+            100.,
+        ),
+    ]);
+}
+
+/// The floats that have no room in a narrow block go below the others, also in a wide holder.
+#[test]
+fn floats_wrap_in_a_block_of_a_limited_size() {
+    let gallery = |css: &str| {
+        let row = [left(100), left(100), left(100), left(100), left(100)];
+        vec![wrap(css, row)]
+    };
+    let shrunk = |css: &str| {
+        let float = wrap("float:left", [inline(60), inline(60)]);
+        vec![wrap(css, [float]), left(80)]
+    };
+    check(&[
+        ("a definite size", gallery("width:300px"), 300., 300.),
+        ("a maximum size", gallery("max-width:300px"), 300., 100.),
+        (
+            "in the middle",
+            gallery("width:300px;margin:0 auto"),
+            300.,
+            300.,
+        ),
+        (
+            "a float too wide",
+            vec![wrap("width:50px", [left(70)])],
+            70.,
+            50.,
+        ),
+        // The float has an automatic size, so it is as wide as the block and not 120.
+        (
+            "a shrunk float, definite",
+            shrunk("width:100px"),
+            180.,
+            100.,
+        ),
+        (
+            "a shrunk float, maximum",
+            shrunk("max-width:100px"),
+            180.,
+            80.,
+        ),
+    ]);
+}
+
+/// Blocks with a stated size and orthogonal floats nested by turns: a question of the measure
+/// lays none of them out, so each is laid out as often as without the question.
+#[test]
+fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
+    for size in ["width:100px;height:100px", ""] {
+        for depth in 1..=4 {
+            let mut page = Page::new();
+            let mut parent = page.body;
+            let mut mode = "vertical-rl";
+            for _ in 0..depth {
+                let holder = page.add(parent, "display:inline-block");
+                let block = page.add(holder, "width:100px;height:100px");
+                parent = page.add(block, &format!("float:left;writing-mode:{mode};{size}"));
+                mode = if mode == "vertical-rl" {
+                    "horizontal-tb"
+                } else {
+                    "vertical-rl"
+                };
+            }
+            TRACK_CHILD.set(Some(parent));
+            TRACK_TOTAL.set(0);
+            page.layout();
+            assert_eq!(TRACK_TOTAL.get(), 1, "{size:?}, depth {depth}");
+        }
+    }
+    // A table neither: it counts by its stated size.
+    let table = "float:left;writing-mode:vertical-rl;display:table;width:40px;height:20px";
+    let laid_out =
+        Holder::InlineBlock.lay_out("", &[wrap("width:50px", [wrap(table, [])]), left(60)]);
+    assert_eq!(laid_out.size().width, 100.);
+    let mut page = Page::new();
+    let holder = page.add(page.body, "display:inline-block");
+    let block = page.add(holder, "width:50px");
+    TRACK_CHILD.set(Some(page.add(block, table)));
+    TRACK_TOTAL.set(0);
+    page.layout();
+    assert_eq!(TRACK_TOTAL.get(), 1, "a table");
+}
+
+/// An orthogonal float gives its stated block size, and a table at least its rows.
+#[test]
+fn an_orthogonal_float_with_a_stated_size() {
+    const VERTICAL: &str = "float:left;writing-mode:vertical-rl;height:20px";
+    check(&[
+        (
+            "a block",
+            vec![
+                leaf(&format!("{VERTICAL};width:40px;padding-left:5px")),
+                left(60),
+            ],
+            105.,
+            60.,
+        ),
+        (
+            "with a maximum",
+            vec![
+                leaf(&format!("{VERTICAL};width:40px;max-width:30px")),
+                left(60),
+            ],
+            90.,
+            60.,
+        ),
+        (
+            "a table with a larger row",
+            vec![
+                wrap(
+                    &format!("{VERTICAL};display:table;width:10px;border-spacing:0"),
+                    [wrap(
+                        "display:table-row",
+                        [wrap("display:table-cell;padding:0", [leaf("width:50px")])],
+                    )],
+                ),
+                left(60),
+            ],
+            110.,
+            60.,
         ),
     ]);
 }
