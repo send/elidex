@@ -163,9 +163,11 @@ impl Task {
         }))))
     }
 
-    pub(super) fn schedule(self: &Arc<Self>) {
+    pub(super) fn schedule(self: &Arc<Self>, inline_first: bool) {
         queue().jobs.push_back(Arc::downgrade(self));
-        dispatch();
+        if !inline_first {
+            dispatch();
+        }
     }
 
     pub(super) fn run(&self, _permit: Permit) {
@@ -227,10 +229,10 @@ mod tests {
             .map(|i| Task::new(Input::Body(bytes::Bytes::new()), i, tx.clone()))
             .collect();
         for job in &jobs {
-            job.schedule();
+            job.schedule(false);
         }
         let cancelled = Task::new(Input::Panic, 4, tx);
-        cancelled.schedule();
+        cancelled.schedule(false);
         let weak = Arc::downgrade(&cancelled);
         drop(cancelled);
         assert!(!queue().jobs.iter().any(|job| job.ptr_eq(&weak)));

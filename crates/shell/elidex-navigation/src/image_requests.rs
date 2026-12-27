@@ -60,6 +60,7 @@ struct Driver {
     rows: Vec<Row>,
     transport: Transport,
     can_claim: bool,
+    inline_first: bool,
     failures: Vec<(usize, String)>,
     #[cfg(test)]
     manual: bool,
@@ -87,6 +88,7 @@ impl Driver {
             rows: Vec::new(),
             transport: Transport::default(),
             can_claim: false,
+            inline_first: false,
             failures: Vec::new(),
             #[cfg(test)]
             manual: false,
@@ -108,7 +110,7 @@ impl Driver {
             return;
         }
         self.can_claim = true;
-        task.schedule();
+        task.schedule(self.inline_first);
     }
 
     // Keep the subscription receiver entirely here. Poll it to Empty
@@ -305,6 +307,9 @@ impl Driver {
     }
 
     fn drive(mut self, dom: &mut EcsDom, main: &NetworkHandle, mut parsed: Parsed<'_>) -> Vec<Row> {
+        // For one source the blocking owner will immediately be available
+        // to help. Keep FIFO order but avoid waking a competing worker.
+        self.inline_first = parsed.sources.len() == 1;
         loop {
             match self.step(dom, main, &mut parsed, BUDGET) {
                 Progress::Runnable => {}
