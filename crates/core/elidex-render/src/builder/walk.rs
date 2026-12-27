@@ -11,11 +11,10 @@ use elidex_plugin::{
     ListStyleType, MulticolInfo, Position, Size, Visibility,
 };
 use elidex_style::counter::{apply_implicit_list_counters_from_dom, CounterState};
-use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
 
-use super::backgrounds::{BackgroundSite, BackgroundUse, Layers};
+use super::backgrounds::{BackgroundSite, Output};
 use super::clips::{ClippedGroup, Open};
 use super::columns::PaintColumns;
 use super::form::emit_form_control;
@@ -32,9 +31,9 @@ use super::{emit_background, emit_borders, emit_inline_run, emit_list_marker_wit
 /// recursive `walk` call needs, reducing per-call argument counts.
 pub(crate) struct PaintContext<'a> {
     pub(crate) dom: &'a EcsDom,
-    pub(crate) font_db: &'a FontDatabase,
+    pub(crate) output: Output<'a>,
+    /// Shared effect stack storage. Only paint returns the resulting list.
     pub(crate) dl: &'a mut DisplayList,
-    pub(crate) caret_visible: bool,
     /// Viewport scroll offset.
     ///
     /// This is the same value used for the root-level `PushScrollOffset`
@@ -57,8 +56,6 @@ pub(crate) struct PaintContext<'a> {
     /// would do unused work (markers/pseudo read pre-layout components), so its
     /// reset/increment processing is skipped (scope push/pop stay for balance).
     pub(crate) paged: bool,
-    /// Selection shares the effect stack, but skips text, borders and replaced pixels.
-    pub(crate) uses: Option<&'a mut Vec<BackgroundUse>>,
     /// The element that already contributed its background to the screen canvas.
     pub(crate) canvas_source: Option<Entity>,
     /// Its opacity encloses the screen canvas as well as the box tree.
@@ -341,7 +338,7 @@ pub(crate) fn walk(
                     ctx.select_fragment(node.fragmentainer);
                 }
             }
-            if ctx.uses.is_none() && i == 0 && style.display == Display::ListItem {
+            if i == 0 && style.display == Display::ListItem {
                 maybe_emit_list_marker(ctx, entity);
             }
             let shown = match (fragments.get(i), &effects) {
@@ -363,19 +360,17 @@ pub(crate) fn walk(
                         style,
                         bg_offset,
                         ctx.dl,
-                        Layers::at(ctx.uses.as_deref_mut(), BackgroundSite::Fragment(i), entity),
+                        ctx.output.layers(BackgroundSite::Fragment(i), entity),
                     );
                 }
-                if ctx.uses.is_none() {
+                // HTML §15.4.1: a connected iframe replaces its children in both walks.
+                let frame = single_box
+                    .then(|| ctx.dom.iframe_navigable(entity))
+                    .flatten();
+                has_children = frame.is_none();
+                if matches!(ctx.output, Output::Paint { .. }) {
                     emit_borders(paint_box, style, omit, radii, ctx.dl);
-                }
-
-                // Per-entity replaced content / form / column rules: single-box only
-                // (a box that broke as a block container is none of these; it can keep a
-                // `MulticolInfo` of an earlier layout). Kept in the pre-C-1 paint order — background, border,
-                // then column-rules / image / iframe / form.
-                if single_box {
-                    if ctx.uses.is_none() {
+                    if single_box {
                         if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {
                             super::paint::emit_column_rules(lb, style, &info, ctx.dl);
                         }
@@ -394,31 +389,21 @@ pub(crate) fn walk(
                                 });
                             }
                         }
-                    }
-                    // An `<iframe>` is a replaced element (HTML §15.4.1): its children are not
-                    // painted. While connected it has a content navigable (HTML §7.3.1.3),
-                    // which its box shows.
-                    if let Some(navigable) = ctx.dom.iframe_navigable(entity) {
-                        if ctx.uses.is_none() {
+                        if let Some(navigable) = frame {
                             ctx.dl.push(DisplayItem::Frame {
                                 navigable,
                                 offset: lb.content.origin,
                                 clip: lb.content,
                             });
-                        }
-                        has_children = false;
-                        break;
-                    }
-                    // The engine draws a control's content only where layout substitutes
-                    // it (`is_replaced`); a `<button>`, `<meter>`, `<progress>`
-                    // and `<output>` paint their laid-out children instead.
-                    if ctx.uses.is_none()
-                        && elidex_layout_block::helpers::is_replaced(ctx.dom, entity)
-                    {
-                        if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
-                            emit_form_control(entity, lb, &fcs, style, ctx);
+                        } else if elidex_layout_block::helpers::is_replaced(ctx.dom, entity) {
+                            if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
+                                emit_form_control(entity, lb, &fcs, style, ctx);
+                            }
                         }
                     }
+                }
+                if !has_children {
+                    break;
                 }
             }
 
@@ -598,7 +583,7 @@ fn emit_track(ctx: &mut PaintContext, cell: Entity, track: Entity, cell_box: &La
             Some(images),
             &style,
             ctx.dl,
-            Layers::at(ctx.uses.as_deref_mut(), BackgroundSite::Cell(cell), track),
+            ctx.output.layers(BackgroundSite::Cell(cell), track),
         );
     }
 }
@@ -849,6 +834,9 @@ fn walk_child_with_fixed_check(
 /// component by `elidex-style`'s generated-content pass — the single source of
 /// marker text. Render reads it here, owning only the `visibility` paint guard.
 fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
+    let Some(fonts) = ctx.output.fonts() else {
+        return;
+    };
     if let Ok(child_style) = ctx.dom.world().get::<&ComputedStyle>(child) {
         if child_style.display == Display::ListItem
             && child_style.list_style_type != ListStyleType::None
@@ -871,13 +859,7 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
                 },
             };
             if ctx.open_for_marker(child, &fragments) {
-                emit_list_marker_with_counter(
-                    content,
-                    &child_style,
-                    &marker_text,
-                    ctx.font_db,
-                    ctx.dl,
-                );
+                emit_list_marker_with_counter(content, &child_style, &marker_text, fonts, ctx.dl);
             }
         }
     }

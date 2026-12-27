@@ -1,5 +1,5 @@
 //! Screen canvas backgrounds (CSS Backgrounds 3 §2.11).
-use super::backgrounds::{BackgroundSite, BackgroundUse, Layers};
+use super::backgrounds::{BackgroundSite, Output};
 use super::paint::background_layer;
 use crate::display_list::{DisplayItem, DisplayList};
 use elidex_ecs::{BoxFragment, EcsDom, Entity};
@@ -15,7 +15,7 @@ pub(super) fn paint(
     dom: &EcsDom,
     scroll: Option<Vector>,
     dl: &mut DisplayList,
-    uses: Option<&mut Vec<BackgroundUse>>,
+    output: &mut Output,
 ) -> Option<Entity> {
     let document = dom.document_root()?;
     let viewport = dom.world().get::<&ScreenViewport>(document).ok()?.0;
@@ -48,7 +48,7 @@ pub(super) fn paint(
     // Compositing 1 §8.3: the canvas belongs to the root group even
     // when the body supplies the background.
     let color = style.background_color;
-    let mut layers = Layers::at(uses, BackgroundSite::Canvas, source);
+    let mut layers = output.layers(BackgroundSite::Canvas, source);
     if layers.painting() && color.a > 0 {
         dl.push(DisplayItem::SolidRect {
             rect: viewport,

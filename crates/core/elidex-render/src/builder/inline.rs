@@ -146,9 +146,9 @@ pub(crate) fn emit_inline_run(
         }
     }
 
-    if ctx.uses.is_some() {
+    let Some(fonts) = ctx.output.fonts() else {
         return;
-    }
+    };
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
         Ok(s) => s.clone(),
@@ -188,7 +188,7 @@ pub(crate) fn emit_inline_run(
         lb: &lb,
         parent_style: &parent_style,
     };
-    emit_styled_segments(&run_ctx, ctx.font_db, ctx.dl, &mut ctx.inline_parents);
+    emit_styled_segments(&run_ctx, fonts, ctx.dl, &mut ctx.inline_parents);
 }
 
 /// Recursively collect styled text segments from inline entities.

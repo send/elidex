@@ -28,70 +28,59 @@ pub struct BackgroundUse {
     pub index: usize,
 }
 
-/// Select on the current screen or in a single already laid-out page.
-/// Page selection neither paginates nor advances document counters.
-#[derive(Clone, Copy, Debug)]
-pub enum BackgroundOutput {
-    /// The generation from [`EcsDom::published_screen_generation`].
-    Screen(u64),
-    /// Layout generation of the current page.
-    Page(u32),
-}
-
-/// Return the URL sites visited by paint, or `None` for a stale screen.
-/// No resource lookup, registration or request is needed to select a layer.
+/// Select URL sites for the given [`EcsDom::published_screen_generation`].
+/// Return `None` for a stale screen. Every painted URL is selected, but an
+/// empty clip or zero background size may still suppress a selected layer
+/// (CSS Backgrounds 3 §§2.3, 2.9).
 #[must_use]
-pub fn background_uses(
-    dom: &EcsDom,
-    fonts: &FontDatabase,
-    output: BackgroundOutput,
-) -> Option<Vec<BackgroundUse>> {
-    let page = match output {
-        BackgroundOutput::Screen(generation) => {
-            if dom.published_screen_generation()? != generation {
-                return None;
-            }
-            None
-        }
-        BackgroundOutput::Page(generation) => Some(generation),
-    };
+pub fn background_uses(dom: &EcsDom, generation: u64) -> Option<Vec<BackgroundUse>> {
+    if dom.published_screen_generation()? != generation {
+        return None;
+    }
     let mut uses = Vec::new();
     let _ = super::walk_output(
         dom,
-        fonts,
-        false,
+        Output::Select(&mut uses),
         elidex_plugin::Vector::<f32>::ZERO,
-        Some(&mut uses),
-        page,
     );
     Some(uses)
 }
 
-/// Dispatch each eligible layer to exactly one consumer. Canvas geometry can
-/// exclude individual attachments, so dispatch after choosing its area.
-pub(crate) enum Layers<'a> {
-    Paint,
-    Select(&'a mut Vec<BackgroundUse>, BackgroundSite, Entity),
+pub(crate) enum Output<'a> {
+    Paint {
+        font_db: &'a FontDatabase,
+        caret_visible: bool,
+    },
+    Select(&'a mut Vec<BackgroundUse>),
 }
 
-impl<'a> Layers<'a> {
-    pub(super) fn at(
-        uses: Option<&'a mut Vec<BackgroundUse>>,
-        site: BackgroundSite,
-        source: Entity,
-    ) -> Self {
-        match uses {
-            Some(out) => Self::Select(out, site, source),
-            None => Self::Paint,
+impl<'a> Output<'a> {
+    pub(super) fn fonts(&self) -> Option<&'a FontDatabase> {
+        match self {
+            Self::Paint { font_db, .. } => Some(font_db),
+            Self::Select(_) => None,
         }
     }
+    pub(super) fn layers(&mut self, site: BackgroundSite, source: Entity) -> Layers<'_> {
+        match self {
+            Self::Paint { .. } => Layers::default(),
+            Self::Select(out) => Layers(Some((out, site, source))),
+        }
+    }
+}
 
+/// Dispatch each eligible layer to exactly one consumer. Canvas geometry can
+/// exclude individual attachments, so dispatch after choosing its area.
+#[derive(Default)]
+pub(crate) struct Layers<'a>(Option<(&'a mut Vec<BackgroundUse>, BackgroundSite, Entity)>);
+
+impl Layers<'_> {
     pub(super) fn painting(&self) -> bool {
-        matches!(self, Self::Paint)
+        self.0.is_none()
     }
 
     pub(super) fn paint(&mut self, index: usize, layer: &BackgroundLayer<'_>) -> bool {
-        let Self::Select(out, site, source) = self else {
+        let Some((out, site, source)) = &mut self.0 else {
             return true;
         };
         if matches!(layer.image, BackgroundImage::Url(_)) {

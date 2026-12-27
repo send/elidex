@@ -8,6 +8,7 @@
 //! to a single space. Whitespace-only text is discarded.
 
 mod backgrounds;
+use backgrounds::Output;
 mod bidi;
 mod canvas;
 mod clips;
@@ -43,7 +44,7 @@ fn group_alpha(style: &ComputedStyle) -> Option<f32> {
 
 // Re-export sub-module items used across sibling modules.
 use crate::display_list::DisplayItem;
-pub use backgrounds::{background_uses, BackgroundOutput, BackgroundSite, BackgroundUse};
+pub use backgrounds::{background_uses, BackgroundSite, BackgroundUse};
 pub(super) use bidi::bidi_visual_order;
 pub(super) use glyph::{families_as_refs, place_glyphs_vertical};
 pub(super) use inline::{emit_inline_run, StyledTextSegment};
@@ -146,17 +147,17 @@ pub fn build_display_list_with_scroll(
     caret_visible: bool,
     scroll_offset: Vector,
 ) -> DisplayList {
-    walk_output(dom, font_db, caret_visible, scroll_offset, None, None)
+    walk_output(
+        dom,
+        Output::Paint {
+            font_db,
+            caret_visible,
+        },
+        scroll_offset,
+    )
 }
 
-fn walk_output(
-    dom: &EcsDom,
-    font_db: &FontDatabase,
-    caret_visible: bool,
-    scroll_offset: Vector,
-    mut uses: Option<&mut Vec<BackgroundUse>>,
-    page: Option<u32>,
-) -> DisplayList {
+fn walk_output(dom: &EcsDom, mut output: Output, scroll_offset: Vector) -> DisplayList {
     let mut dl = DisplayList::default();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
@@ -164,7 +165,6 @@ fn walk_output(
     // document are one group, even if the body supplied the background.
     let screen_root = dom
         .document_root()
-        .filter(|_| page.is_none())
         .and_then(|doc| dom.first_element_child(doc));
     let root_alpha = screen_root
         .and_then(|root| dom.world().get::<&elidex_plugin::ComputedStyle>(root).ok())
@@ -172,32 +172,26 @@ fn walk_output(
     if let Some(alpha) = root_alpha {
         dl.push(DisplayItem::PushOpacity { alpha });
     }
-    let canvas_source = if page.is_none() {
-        canvas::paint(
-            dom,
-            has_scroll.then_some(scroll_offset),
-            &mut dl,
-            uses.as_deref_mut(),
-        )
-    } else {
-        None
-    };
+    let canvas_source = canvas::paint(
+        dom,
+        has_scroll.then_some(scroll_offset),
+        &mut dl,
+        &mut output,
+    );
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
 
     let mut ctx = PaintContext {
         dom,
-        font_db,
+        output,
         dl: &mut dl,
-        caret_visible,
         scroll_offset,
         counter_state: CounterState::new(),
         paged: false,
         canvas_source,
         screen_root,
-        uses,
-        expected_generation: page,
+        expected_generation: None,
         continuation_entities: None,
         columns: columns::PaintColumns::default(),
         open: Vec::new(),

@@ -152,7 +152,7 @@ fn background_color_cycles_short_clip_list_over_none_slots() {
         &style,
         Vector::<f32>::ZERO,
         &mut dl,
-        super::super::backgrounds::Layers::Paint,
+        super::super::backgrounds::Layers::default(),
     );
     assert_eq!(dl.len(), 1);
     let DisplayItem::RoundedRect { rect, radii, .. } = dl.iter().next().unwrap() else {
@@ -607,7 +607,7 @@ fn background_layer_case(image: BackgroundImage) -> DisplayList {
         &style,
         Vector::<f32>::ZERO,
         &mut dl,
-        super::super::backgrounds::Layers::Paint,
+        super::super::backgrounds::Layers::default(),
     );
     dl
 }
@@ -726,7 +726,7 @@ fn layer_geometry_full_page_pattern_is_one_command() {
         &style,
         Vector::<f32>::ZERO,
         &mut dl,
-        super::super::backgrounds::Layers::Paint,
+        super::super::backgrounds::Layers::default(),
     );
     let [DisplayItem::LinearGradient {
         painting_area,
