@@ -15,6 +15,8 @@
 //! `execute` is a thin dispatch onto the existing `ops::*` / `index::*` /
 //! `cursor::*` / `retrieve` algorithms; it adds no behaviour of its own.
 
+use elidex_serialized_value::SerializedValue;
+
 use crate::backend::{BackendError, IdbBackend};
 use crate::cursor::{CursorDirection, IdbCursorState};
 use crate::key::IdbKey;
@@ -40,7 +42,7 @@ pub enum RetrievalKind {
 /// The cursor variants run against a cursor's [`IdbCursorState`], passed to
 /// [`RequestOperation::execute`] (the cursor is owned by the host's cursor
 /// object, not by the operation).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum RequestOperation {
     /// `IDBObjectStore.put()` (§4.5 add or put): §6.1 store a record into an
     /// object store, overwriting.
@@ -106,24 +108,24 @@ pub enum RequestOperation {
     /// cursor with a key and a primary key.
     CursorContinuePrimaryKey { key: IdbKey, primary_key: IdbKey },
     /// `IDBCursor.update(value)` (§4.9): §6.1 store a record into an object
-    /// store, `value` (JSON) at the cursor's current record.
-    CursorUpdate { value: String },
+    /// store, `value` at the cursor's current record.
+    CursorUpdate { value: SerializedValue },
     /// `IDBCursor.delete()` (§4.9): §6.4 delete records from an object store,
     /// the cursor's current record.
     CursorDelete,
 }
 
 /// The owned result of [`RequestOperation::execute`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum RequestResult {
     /// `put` / `add`: the stored record's key.
     StoredKey(IdbKey),
-    /// `get` / `index.get`: the first matching record's value (JSON), if any.
-    Value(Option<String>),
+    /// `get` / `index.get`: the first matching record's value, if any.
+    Value(Option<SerializedValue>),
     /// `getKey` / `index.getKey`: the first matching record's key, if any.
     Key(Option<IdbKey>),
-    /// [`RetrievalKind::Value`]: the values (JSON).
-    Values(Vec<String>),
+    /// [`RetrievalKind::Value`]: the values.
+    Values(Vec<SerializedValue>),
     /// [`RetrievalKind::Key`]: the primary keys.
     Keys(Vec<IdbKey>),
     /// [`RetrievalKind::Record`]: the records, each with its value.
@@ -136,7 +138,7 @@ pub enum RequestResult {
     /// cursor's primary key, which the host holds).
     Updated,
     /// A cursor open / iteration moved the cursor; the new position is read
-    /// from the cursor state at delivery.
+    /// from the cursor state when the operation has run.
     CursorMoved,
 }
 
@@ -150,7 +152,7 @@ impl RequestOperation {
     ///
     /// Whatever the underlying `ops` / `index` / `cursor` algorithm returns.
     pub fn execute(
-        &self,
+        self,
         backend: &IdbBackend,
         cursor: Option<&mut IdbCursorState>,
     ) -> Result<RequestResult, BackendError> {
@@ -159,31 +161,31 @@ impl RequestOperation {
                 db_name,
                 store_name,
                 record,
-            } => ops::put(backend, db_name, store_name, record).map(RequestResult::StoredKey),
+            } => ops::put(backend, &db_name, &store_name, record).map(RequestResult::StoredKey),
             Self::Add {
                 db_name,
                 store_name,
                 record,
-            } => ops::add(backend, db_name, store_name, record).map(RequestResult::StoredKey),
-            Self::Get { source, query } => read_value(backend, source, query),
-            Self::GetKey { source, query } => read_key(backend, source, query),
+            } => ops::add(backend, &db_name, &store_name, record).map(RequestResult::StoredKey),
+            Self::Get { source, query } => read_value(backend, &source, &query),
+            Self::GetKey { source, query } => read_key(backend, &source, &query),
             Self::GetAll {
                 source,
                 kind,
                 range,
                 direction,
                 count,
-            } => read_multiple(backend, source, *kind, range.as_ref(), *direction, *count),
+            } => read_multiple(backend, &source, kind, range.as_ref(), direction, count),
             Self::Delete {
                 db_name,
                 store_name,
                 query,
-            } => ops::delete(backend, db_name, store_name, query).map(|()| RequestResult::Done),
+            } => ops::delete(backend, &db_name, &store_name, &query).map(|()| RequestResult::Done),
             Self::Clear {
                 db_name,
                 store_name,
-            } => ops::clear(backend, db_name, store_name).map(|()| RequestResult::Done),
-            Self::Count { source, range } => count_records(backend, source, range.as_ref()),
+            } => ops::clear(backend, &db_name, &store_name).map(|()| RequestResult::Done),
+            Self::Count { source, range } => count_records(backend, &source, range.as_ref()),
             Self::CursorOpen => {
                 let c = require_cursor(cursor)?;
                 c.position_first(backend)
@@ -196,11 +198,11 @@ impl RequestOperation {
             }
             Self::CursorAdvance { count } => {
                 let c = require_cursor(cursor)?;
-                cursor::advance(backend, c, *count).map(|()| RequestResult::CursorMoved)
+                cursor::advance(backend, c, count).map(|()| RequestResult::CursorMoved)
             }
             Self::CursorContinuePrimaryKey { key, primary_key } => {
                 let c = require_cursor(cursor)?;
-                cursor::continue_primary_key(backend, c, key, primary_key)
+                cursor::continue_primary_key(backend, c, &key, &primary_key)
                     .map(|()| RequestResult::CursorMoved)
             }
             Self::CursorUpdate { value } => {
@@ -342,7 +344,8 @@ fn count_records(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::test_support;
+    use crate::ops::test_support::{self, stored};
+    use crate::test_record::{bytes, canonical, record};
 
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();
@@ -366,8 +369,45 @@ mod tests {
         b
     }
 
-    fn run(b: &IdbBackend, op: &RequestOperation) -> Result<RequestResult, BackendError> {
-        op.execute(b, None)
+    /// A [`RequestResult`] with its values in the form that compares.
+    #[derive(Debug, PartialEq)]
+    enum Shown {
+        StoredKey(IdbKey),
+        Value(Option<Vec<u8>>),
+        Key(Option<IdbKey>),
+        Values(Vec<Vec<u8>>),
+        Keys(Vec<IdbKey>),
+        Count(u64),
+        Done,
+        Updated,
+        CursorMoved,
+    }
+
+    fn show(result: RequestResult) -> Shown {
+        match result {
+            RequestResult::StoredKey(key) => Shown::StoredKey(key),
+            RequestResult::Value(value) => Shown::Value(value.map(|v| canonical(&v))),
+            RequestResult::Key(key) => Shown::Key(key),
+            RequestResult::Values(values) => Shown::Values(values.iter().map(canonical).collect()),
+            RequestResult::Keys(keys) => Shown::Keys(keys),
+            RequestResult::Records(_) => panic!("no test reads records"),
+            RequestResult::Count(n) => Shown::Count(n),
+            RequestResult::Done => Shown::Done,
+            RequestResult::Updated => Shown::Updated,
+            RequestResult::CursorMoved => Shown::CursorMoved,
+        }
+    }
+
+    fn run(b: &IdbBackend, op: RequestOperation) -> Result<Shown, BackendError> {
+        op.execute(b, None).map(show)
+    }
+
+    fn step(
+        b: &IdbBackend,
+        cur: &mut IdbCursorState,
+        op: RequestOperation,
+    ) -> Result<Shown, BackendError> {
+        op.execute(b, Some(cur)).map(show)
     }
 
     fn store() -> RecordSource {
@@ -417,22 +457,16 @@ mod tests {
             store_name: "s".into(),
             record: s_record(9, r#""nine""#),
         };
-        assert_eq!(run(&b, &put).unwrap(), RequestResult::StoredKey(k(9)));
-        assert_eq!(
-            ops::get(&b, "db", "s", &k(9)).unwrap().as_deref(),
-            Some(r#""nine""#)
-        );
+        assert_eq!(run(&b, put).unwrap(), Shown::StoredKey(k(9)));
+        assert_eq!(stored(&b, "db", "s", &k(9)), Some(bytes(r#""nine""#)));
         // Put over the existing key overwrites it ...
         let again = RequestOperation::Put {
             db_name: "db".into(),
             store_name: "s".into(),
             record: s_record(9, r#""again""#),
         };
-        assert_eq!(run(&b, &again).unwrap(), RequestResult::StoredKey(k(9)));
-        assert_eq!(
-            ops::get(&b, "db", "s", &k(9)).unwrap().as_deref(),
-            Some(r#""again""#)
-        );
+        assert_eq!(run(&b, again).unwrap(), Shown::StoredKey(k(9)));
+        assert_eq!(stored(&b, "db", "s", &k(9)), Some(bytes(r#""again""#)));
         // ... and Add in its place fails.
         let add = RequestOperation::Add {
             db_name: "db".into(),
@@ -440,13 +474,10 @@ mod tests {
             record: s_record(9, r#""third""#),
         };
         assert!(matches!(
-            run(&b, &add),
+            run(&b, add),
             Err(BackendError::ConstraintError(_))
         ));
-        assert_eq!(
-            ops::get(&b, "db", "s", &k(9)).unwrap().as_deref(),
-            Some(r#""again""#)
-        );
+        assert_eq!(stored(&b, "db", "s", &k(9)), Some(bytes(r#""again""#)));
     }
 
     #[test]
@@ -458,53 +489,53 @@ mod tests {
             query,
         };
         assert_eq!(
-            run(&b, &get(KeyQuery::Key(k(2)))).unwrap(),
-            RequestResult::Value(Some(r#"{"v":2}"#.into()))
+            run(&b, get(KeyQuery::Key(k(2)))).unwrap(),
+            Shown::Value(Some(bytes(r#"{"v":2}"#)))
         );
         assert_eq!(
-            run(&b, &get(KeyQuery::Range(range()))).unwrap(),
-            RequestResult::Value(Some(r#"{"v":1}"#.into()))
+            run(&b, get(KeyQuery::Range(range()))).unwrap(),
+            Shown::Value(Some(bytes(r#"{"v":1}"#)))
         );
         assert_eq!(
-            run(&b, &get(KeyQuery::Key(k(99)))).unwrap(),
-            RequestResult::Value(None)
+            run(&b, get(KeyQuery::Key(k(99)))).unwrap(),
+            Shown::Value(None)
         );
         let get_key = |query| RequestOperation::GetKey {
             source: store(),
             query,
         };
         assert_eq!(
-            run(&b, &get_key(KeyQuery::Key(k(2)))).unwrap(),
-            RequestResult::Key(Some(k(2)))
+            run(&b, get_key(KeyQuery::Key(k(2)))).unwrap(),
+            Shown::Key(Some(k(2)))
         );
         assert_eq!(
-            run(&b, &get_key(KeyQuery::Key(k(99)))).unwrap(),
-            RequestResult::Key(None)
+            run(&b, get_key(KeyQuery::Key(k(99)))).unwrap(),
+            Shown::Key(None)
         );
         assert_eq!(
-            run(&b, &get_key(KeyQuery::Range(range()))).unwrap(),
-            RequestResult::Key(Some(k(1)))
+            run(&b, get_key(KeyQuery::Range(range()))).unwrap(),
+            Shown::Key(Some(k(1)))
         );
         let got = run(
             &b,
-            &get_all(store(), RetrievalKind::Value, Some(range()), None),
+            get_all(store(), RetrievalKind::Value, Some(range()), None),
         )
         .unwrap();
         assert_eq!(
             got,
-            RequestResult::Values(vec![r#"{"v":1}"#.into(), r#"{"v":2}"#.into()])
+            Shown::Values(vec![bytes(r#"{"v":1}"#), bytes(r#"{"v":2}"#)])
         );
-        let got = run(&b, &get_all(store(), RetrievalKind::Key, None, Some(2))).unwrap();
-        assert_eq!(got, RequestResult::Keys(vec![k(1), k(2)]));
+        let got = run(&b, get_all(store(), RetrievalKind::Key, None, Some(2))).unwrap();
+        assert_eq!(got, Shown::Keys(vec![k(1), k(2)]));
         let got = run(
             &b,
-            &RequestOperation::Count {
+            RequestOperation::Count {
                 source: store(),
                 range: None,
             },
         )
         .unwrap();
-        assert_eq!(got, RequestResult::Count(3));
+        assert_eq!(got, Shown::Count(3));
     }
 
     #[test]
@@ -515,23 +546,17 @@ mod tests {
             store_name: "s".into(),
             query,
         };
-        assert_eq!(
-            run(&b, &del(KeyQuery::Key(k(3)))).unwrap(),
-            RequestResult::Done
-        );
+        assert_eq!(run(&b, del(KeyQuery::Key(k(3)))).unwrap(), Shown::Done);
         assert_eq!(test_support::keys(&b, "db", "s"), [k(1), k(2)]);
         let b = setup();
         let range = IdbKeyRange::bound(k(1), k(2), false, false).unwrap();
-        assert_eq!(
-            run(&b, &del(KeyQuery::Range(range))).unwrap(),
-            RequestResult::Done
-        );
+        assert_eq!(run(&b, del(KeyQuery::Range(range))).unwrap(), Shown::Done);
         assert_eq!(test_support::keys(&b, "db", "s"), [k(3)]);
         let clear = RequestOperation::Clear {
             db_name: "db".into(),
             store_name: "s".into(),
         };
-        assert_eq!(run(&b, &clear).unwrap(), RequestResult::Done);
+        assert_eq!(run(&b, clear).unwrap(), Shown::Done);
         assert_eq!(ops::count(&b, "db", "s", None).unwrap(), 0);
     }
 
@@ -543,57 +568,54 @@ mod tests {
             query,
         };
         assert_eq!(
-            run(&b, &get(KeyQuery::Key(k(20)))).unwrap(),
-            RequestResult::Value(Some(r#"{"id":2,"age":20}"#.into()))
+            run(&b, get(KeyQuery::Key(k(20)))).unwrap(),
+            Shown::Value(Some(bytes(r#"{"id":2,"age":20}"#)))
         );
         let range = IdbKeyRange::lower_bound(k(20), false);
         assert_eq!(
-            run(&b, &get(KeyQuery::Range(range))).unwrap(),
-            RequestResult::Value(Some(r#"{"id":2,"age":20}"#.into()))
+            run(&b, get(KeyQuery::Range(range))).unwrap(),
+            Shown::Value(Some(bytes(r#"{"id":2,"age":20}"#)))
         );
         let get_key = |query| RequestOperation::GetKey {
             source: by_age(),
             query,
         };
         assert_eq!(
-            run(&b, &get_key(KeyQuery::Key(k(30)))).unwrap(),
-            RequestResult::Key(Some(k(3)))
+            run(&b, get_key(KeyQuery::Key(k(30)))).unwrap(),
+            Shown::Key(Some(k(3)))
         );
         // A range returns the PRIMARY key of the first record in it.
         let range = IdbKeyRange::lower_bound(k(20), false);
         assert_eq!(
-            run(&b, &get_key(KeyQuery::Range(range))).unwrap(),
-            RequestResult::Key(Some(k(2)))
+            run(&b, get_key(KeyQuery::Range(range))).unwrap(),
+            Shown::Key(Some(k(2)))
         );
-        let keys = run(&b, &get_all(by_age(), RetrievalKind::Key, None, None)).unwrap();
-        assert_eq!(keys, RequestResult::Keys(vec![k(1), k(2), k(3)]));
+        let keys = run(&b, get_all(by_age(), RetrievalKind::Key, None, None)).unwrap();
+        assert_eq!(keys, Shown::Keys(vec![k(1), k(2), k(3)]));
         let n = run(
             &b,
-            &RequestOperation::Count {
+            RequestOperation::Count {
                 source: by_age(),
                 range: None,
             },
         )
         .unwrap();
-        assert_eq!(n, RequestResult::Count(3));
+        assert_eq!(n, Shown::Count(3));
         let range = IdbKeyRange::lower_bound(k(20), false);
         let vals = run(
             &b,
-            &get_all(by_age(), RetrievalKind::Value, Some(range), None),
+            get_all(by_age(), RetrievalKind::Value, Some(range), None),
         )
         .unwrap();
         assert_eq!(
             vals,
-            RequestResult::Values(vec![
-                r#"{"id":2,"age":20}"#.into(),
-                r#"{"id":3,"age":30}"#.into()
+            Shown::Values(vec![
+                bytes(r#"{"id":2,"age":20}"#),
+                bytes(r#"{"id":3,"age":30}"#)
             ])
         );
-        let limited = run(&b, &get_all(by_age(), RetrievalKind::Value, None, Some(1))).unwrap();
-        assert_eq!(
-            limited,
-            RequestResult::Values(vec![r#"{"id":1,"age":10}"#.into()])
-        );
+        let limited = run(&b, get_all(by_age(), RetrievalKind::Value, None, Some(1))).unwrap();
+        assert_eq!(limited, Shown::Values(vec![bytes(r#"{"id":1,"age":10}"#)]));
     }
 
     fn store_cursor() -> IdbCursorState {
@@ -606,26 +628,21 @@ mod tests {
         let mut cur = store_cursor();
         // Cursor variants need a cursor state.
         assert!(matches!(
-            run(&b, &RequestOperation::CursorOpen),
+            run(&b, RequestOperation::CursorOpen),
             Err(BackendError::Internal(_))
         ));
         assert_eq!(
-            RequestOperation::CursorOpen
-                .execute(&b, Some(&mut cur))
-                .unwrap(),
-            RequestResult::CursorMoved
+            step(&b, &mut cur, RequestOperation::CursorOpen).unwrap(),
+            Shown::CursorMoved
         );
         assert_eq!(cur.current().unwrap().key, k(1));
-        let cont = RequestOperation::CursorContinue { key: None };
-        assert_eq!(
-            cont.execute(&b, Some(&mut cur)).unwrap(),
-            RequestResult::CursorMoved
-        );
+        let cont = || RequestOperation::CursorContinue { key: None };
+        assert_eq!(step(&b, &mut cur, cont()).unwrap(), Shown::CursorMoved);
         assert_eq!(cur.current().unwrap().key, k(2));
-        let adv = RequestOperation::CursorAdvance { count: 1 };
-        adv.execute(&b, Some(&mut cur)).unwrap();
+        let adv = || RequestOperation::CursorAdvance { count: 1 };
+        step(&b, &mut cur, adv()).unwrap();
         assert_eq!(cur.current().unwrap().key, k(3));
-        adv.execute(&b, Some(&mut cur)).unwrap();
+        step(&b, &mut cur, adv()).unwrap();
         assert!(cur.current().is_none(), "exhausted");
         // A failing iteration surfaces the cursor fn's error.
         let mut cur = store_cursor();
@@ -633,7 +650,7 @@ mod tests {
             .execute(&b, Some(&mut cur))
             .unwrap();
         b.delete_object_store("db", "s").unwrap();
-        assert!(cont.execute(&b, Some(&mut cur)).is_err());
+        assert!(step(&b, &mut cur, cont()).is_err());
     }
 
     #[test]
@@ -683,40 +700,24 @@ mod tests {
         RequestOperation::CursorOpen
             .execute(&b, Some(&mut cur))
             .unwrap();
-        let upd = RequestOperation::CursorUpdate {
-            value: r#"{"v":100}"#.into(),
+        let upd = || RequestOperation::CursorUpdate {
+            value: record(r#"{"v":100}"#),
         };
+        assert_eq!(step(&b, &mut cur, upd()).unwrap(), Shown::Updated);
+        assert_eq!(stored(&b, "db", "s", &k(1)), Some(bytes(r#"{"v":100}"#)));
         assert_eq!(
-            upd.execute(&b, Some(&mut cur)).unwrap(),
-            RequestResult::Updated
-        );
-        assert_eq!(
-            ops::get(&b, "db", "s", &k(1)).unwrap().as_deref(),
-            Some(r#"{"v":100}"#)
-        );
-        assert_eq!(
-            RequestOperation::CursorDelete
-                .execute(&b, Some(&mut cur))
-                .unwrap(),
-            RequestResult::Done
+            step(&b, &mut cur, RequestOperation::CursorDelete).unwrap(),
+            Shown::Done
         );
         assert!(ops::get(&b, "db", "s", &k(1)).unwrap().is_none());
         // The record is gone: a second delete() succeeds (§6.4), and update()
         // creates a record (§4.9 update's NOTE).
         assert_eq!(
-            RequestOperation::CursorDelete
-                .execute(&b, Some(&mut cur))
-                .unwrap(),
-            RequestResult::Done
+            step(&b, &mut cur, RequestOperation::CursorDelete).unwrap(),
+            Shown::Done
         );
-        assert_eq!(
-            upd.execute(&b, Some(&mut cur)).unwrap(),
-            RequestResult::Updated
-        );
-        assert_eq!(
-            ops::get(&b, "db", "s", &k(1)).unwrap().as_deref(),
-            Some(r#"{"v":100}"#)
-        );
+        assert_eq!(step(&b, &mut cur, upd()).unwrap(), Shown::Updated);
+        assert_eq!(stored(&b, "db", "s", &k(1)), Some(bytes(r#"{"v":100}"#)));
     }
 
     /// Several records share one index key; `continuePrimaryKey` jumps past a
@@ -759,10 +760,7 @@ mod tests {
             key: k(10),
             primary_key: k(3),
         };
-        assert_eq!(
-            op.execute(&b, Some(&mut cur)).unwrap(),
-            RequestResult::CursorMoved
-        );
+        assert_eq!(step(&b, &mut cur, op).unwrap(), Shown::CursorMoved);
         let at = cur.current().unwrap();
         assert_eq!((at.key.clone(), at.primary_key.clone()), (k(10), k(3)));
         // A plain continue from the first row lands on pk 2 instead.

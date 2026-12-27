@@ -125,6 +125,33 @@ pub(crate) const ATTEMPT: &str = "globalThis.attempt = (label, fn) => {
     } catch (e) { __log.push(label + ':' + (e.name || e)); }
 };";
 
+/// Runs `script`, then the tasks it queues, and returns `__log`.
+pub(crate) fn script_log(script: &str) -> String {
+    with_vm(|vm| {
+        vm.eval(&format!(
+            "globalThis.__log = [];
+             {STORED}
+             {ATTEMPT}
+             {script}"
+        ))
+        .unwrap();
+        eval_string(vm, "globalThis.__log.join('; ')")
+    })
+}
+
+/// Runs `body` on `store`, a new store made with `options` that has an index on
+/// each path of `indexes` (named by its path), in its upgrade.
+pub(crate) fn in_store(options: &str, indexes: &str, body: &str) -> String {
+    script_log(&format!(
+        "const open = indexedDB.open('storage', 1);
+         open.onupgradeneeded = () => {{
+             const store = open.result.createObjectStore('s', {options});
+             for (const i of {indexes}) store.createIndex(i, i);
+             {body}
+         }};"
+    ))
+}
+
 /// Defines `log(s)`, which appends to the string `L`, and `watch(tag, target)`,
 /// which logs the events of a request or transaction as `tag:type` and returns
 /// it.  An `error` carries the error's name, `upgradeneeded` the old version.
@@ -275,3 +302,41 @@ pub(crate) fn announced(vm: &mut Vm) -> Vec<(String, u64, Option<u64>)> {
         .map(|r| (r.db_name, r.old_version, r.new_version))
         .collect()
 }
+
+/// Defines `show(v)`, which renders a value with its kind and all it holds, and
+/// `stored(store, label, value, key)`, which adds `value`, reads it back and logs
+/// to `__log` whether the two render the same, or the exception `add` threw.
+pub(crate) const STORED: &str = r"globalThis.show = (v, seen = new Map()) => {
+    if (typeof v === 'string') return JSON.stringify(v);
+    if (typeof v === 'bigint') return v + 'n';
+    if (v === null || typeof v !== 'object') return Object.is(v, -0) ? '-0' : String(v);
+    if (seen.has(v)) return '^' + seen.get(v);
+    seen.set(v, seen.size);
+    const props = () => Object.keys(v).map((k) => k + ':' + show(v[k], seen)).join();
+    const bytes = (a) => Array.from(a).join('.');
+    if (Array.isArray(v)) return '[' + v.length + ';' + props() + ']';
+    for (const wrapper of [Number, String, Boolean, BigInt])
+        if (v instanceof wrapper) return wrapper.name + ' ' + show(v.valueOf(), seen);
+    if (v instanceof Date) return 'Date ' + v.getTime();
+    if (v instanceof RegExp) return 'RegExp ' + String(v);
+    if (v instanceof Map) return 'Map ' + show([...v], seen);
+    if (v instanceof Set) return 'Set ' + show([...v], seen);
+    if (v instanceof ArrayBuffer) return 'ArrayBuffer ' + bytes(new Uint8Array(v));
+    if (v instanceof DataView)
+        return 'DataView ' + bytes(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    if (v instanceof Uint8Array) return 'Uint8Array ' + bytes(v);
+    if (v instanceof Blob) return 'Blob ' + v.size + ' ' + v.type;
+    if (v instanceof CryptoKey)
+        return 'CryptoKey ' + [v.type, v.extractable, v.algorithm.name, v.usages].join();
+    if (v instanceof Error) return 'Error ' + v.name + ' ' + show(v.message, seen) + props();
+    return '{' + props() + '}';
+};
+globalThis.stored = (store, label, value, key) => {
+    const want = show(value);
+    try { store.add(value, key); } catch (e) { __log.push(label + ':' + e.name); return; }
+    const g = store.get(key);
+    g.onsuccess = () => {
+        const got = show(g.result);
+        __log.push(label + (got === want ? ':same' : ': ' + got + ' is not ' + want));
+    };
+};";

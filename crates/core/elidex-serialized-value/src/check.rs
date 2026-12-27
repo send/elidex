@@ -57,23 +57,24 @@ impl<H: StringHandle> SerializedValue<H> {
 
 /// Validates a string-table record, the two rules of the table included.
 pub(crate) fn validate_table(record: &SerializedValue) -> Result<(), Invalid> {
-    let mut used = vec![false; record.strings.len()];
+    let mut used = Marks::new(record.strings.len());
     validate(
         record,
         |name: StrId| {
-            *used.get_mut(name.0 as usize).ok_or(Invalid::StringRange)? = true;
-            Ok(())
+            used.mark(name.0 as usize)
+                .map(|_| ())
+                .ok_or(Invalid::StringRange)
         },
         |name| record.text(name).unwrap_or_default(),
     )?;
-    if !used.iter().all(|&used| used) {
+    if used.left != 0 {
         return Err(Invalid::UnusedString);
     }
-    let mut seen = HashSet::with_capacity(record.strings.len());
-    if !record.strings.iter().all(|s| seen.insert(s)) {
-        return Err(Invalid::RepeatedString);
+    if all_differ(record.strings.iter()) {
+        Ok(())
+    } else {
+        Err(Invalid::RepeatedString)
     }
-    Ok(())
 }
 
 /// Validates a record in time linear in its size. `used` is given every use of a
@@ -203,31 +204,72 @@ fn walk<S: StringForm + Copy>(
     record: &SerializedValue<S>,
     mut used: impl FnMut(S) -> Result<(), Invalid>,
 ) -> Result<(), Invalid> {
-    let mut seen = vec![false; record.nodes.len()];
-    let mut work = Vec::new();
-    let mut left = record.nodes.len();
-    let mut visit = |part: Part<S>, work: &mut Vec<NodeId>| match part {
+    let mut seen = Marks::new(record.nodes.len());
+    // The node to go on with, and the others that wait. Most nodes have at most one
+    // node inside, and then nothing is allocated.
+    let mut next = None;
+    let mut others = Vec::new();
+    let mut visit = |part: Part<S>, next: &mut Option<NodeId>, others: &mut Vec<NodeId>| match part
+    {
         Part::Name(name) => used(name),
         Part::Node(id) => {
-            let seen = seen.get_mut(id.index()).ok_or(Invalid::NodeRange)?;
-            if !*seen {
-                *seen = true;
-                left -= 1;
-                work.push(id);
+            if seen.mark(id.index()).ok_or(Invalid::NodeRange)? {
+                others.extend(next.replace(id));
             }
             Ok(())
         }
     };
-    part_of(&record.root, &mut |part| visit(part, &mut work))?;
-    while let Some(id) = work.pop() {
+    part_of(&record.root, &mut |part| {
+        visit(part, &mut next, &mut others)
+    })?;
+    while let Some(id) = next.take().or_else(|| others.pop()) {
         if let Some(node) = record.nodes.get(id.index()) {
-            parts(record, node, &mut |part| visit(part, &mut work))?;
+            parts(record, node, &mut |part| {
+                visit(part, &mut next, &mut others)
+            })?;
         }
     }
-    if left == 0 {
+    if seen.left == 0 {
         Ok(())
     } else {
         Err(Invalid::Unreachable)
+    }
+}
+
+/// A mark for each index below a length. The first 64 take no allocation.
+struct Marks {
+    len: usize,
+    /// How many indices have no mark.
+    left: usize,
+    first: u64,
+    rest: Vec<bool>,
+}
+
+impl Marks {
+    fn new(len: usize) -> Self {
+        Self {
+            len,
+            left: len,
+            first: 0,
+            rest: vec![false; len.saturating_sub(64)],
+        }
+    }
+
+    /// Whether the mark is new; `None` for an index past the length.
+    fn mark(&mut self, index: usize) -> Option<bool> {
+        if index >= self.len {
+            return None;
+        }
+        let new = if index < 64 {
+            let bit = 1 << index;
+            let new = self.first & bit == 0;
+            self.first |= bit;
+            new
+        } else {
+            !std::mem::replace(self.rest.get_mut(index - 64)?, true)
+        };
+        self.left -= usize::from(new);
+        Some(new)
     }
 }
 
@@ -314,12 +356,22 @@ where
     Ok(())
 }
 
-/// Each name once. The set is fresh, so that its cost is that of this run.
+/// Each name once.
 fn check_unique<S: Eq + Hash>(
-    mut names: impl ExactSizeIterator<Item = S> + Clone,
+    names: impl ExactSizeIterator<Item = S> + Clone,
 ) -> Result<(), Invalid> {
+    if all_differ(names) {
+        Ok(())
+    } else {
+        Err(Invalid::RepeatedName)
+    }
+}
+
+/// Whether no two names are equal. The set is fresh, so that its cost is that of
+/// this list.
+fn all_differ<S: Eq + Hash>(mut names: impl ExactSizeIterator<Item = S> + Clone) -> bool {
     // Time stays linear: the lists compared pairwise have a constant bound.
-    let once = if names.len() <= 8 {
+    if names.len() <= 8 {
         names
             .clone()
             .enumerate()
@@ -327,11 +379,6 @@ fn check_unique<S: Eq + Hash>(
     } else {
         let mut seen = HashSet::with_capacity(names.len());
         names.all(|name| seen.insert(name))
-    };
-    if once {
-        Ok(())
-    } else {
-        Err(Invalid::RepeatedName)
     }
 }
 
@@ -349,13 +396,13 @@ fn check_date(time: Num) -> Result<(), Invalid> {
     }
 }
 
-fn is(text: &[u16], ascii: &str) -> bool {
+pub(crate) fn is(text: &[u16], ascii: &str) -> bool {
     text.iter().copied().eq(ascii.encode_utf16())
 }
 
 /// An array index (ECMA-262 §6.1.7): the canonical decimal form of an integer
 /// up to 2^32 - 2.
-fn is_array_index(text: &[u16]) -> bool {
+pub(crate) fn is_array_index(text: &[u16]) -> bool {
     if text.is_empty() || text.len() > 10 || (text.len() > 1 && text[0] == u16::from(b'0')) {
         return false;
     }

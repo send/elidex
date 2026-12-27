@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::check::{validate_table, Invalid};
 use crate::value::{
-    BigInt, ElementKind, ErrorName, Field, Node, NodeId, Num, Run, SerializedValue, Str, StrId,
+    BigInt, ElementKind, ErrorName, Field, Node, NodeId, Num, Run, SerializedValue, StrId, Strings,
     Value, ViewKind,
 };
 
@@ -97,7 +97,7 @@ impl SerializedValue<StrId> {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Encoder(vec![VERSION]);
         out.count(self.strings.len());
-        for string in &self.strings {
+        for string in self.strings.iter() {
             out.count(string.len());
             out.0
                 .extend(string.iter().flat_map(|unit| unit.to_le_bytes()));
@@ -120,8 +120,12 @@ impl SerializedValue<StrId> {
         if input.byte()? != VERSION {
             return Err(DecodeError::UnknownVersion);
         }
-        let strings = input.list(1, Decoder::string)?;
-        fits_u32(strings.len())?;
+        let count = input.count(1)?;
+        fits_u32(count)?;
+        let mut strings = Strings::with_capacity(count);
+        for _ in 0..count {
+            input.string(&mut strings)?;
+        }
         // Every node takes a byte at least.
         let count = input.count(1)?;
         fits_u32(count)?;
@@ -435,11 +439,12 @@ impl<'a> Decoder<'a> {
         self.take(count)
     }
 
-    fn string(&mut self) -> Result<Str, DecodeError> {
+    fn string(&mut self, table: &mut Strings) -> Result<(), DecodeError> {
         let count = self.count(2)?;
         let units = self.take(count.checked_mul(2).ok_or(DecodeError::Truncated)?)?;
         let (pairs, _) = units.as_chunks();
-        Ok(pairs.iter().map(|&pair| u16::from_le_bytes(pair)).collect())
+        table.push(pairs.iter().map(|&pair| u16::from_le_bytes(pair)));
+        Ok(())
     }
 
     fn str(&mut self) -> Result<StrId, DecodeError> {

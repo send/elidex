@@ -102,8 +102,42 @@ pub enum Elem {}
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StrId(pub(crate) u32);
 
-/// One string of the table, as UTF-16 code units.
-pub(crate) type Str = Box<[u16]>;
+/// The string table: the UTF-16 code units of every string, one after the other,
+/// and where each string ends.
+#[derive(Debug, Default)]
+pub struct Strings {
+    units: Vec<u16>,
+    ends: Vec<usize>,
+}
+
+impl Strings {
+    /// Room for `count` strings of any length.
+    pub(crate) fn with_capacity(count: usize) -> Self {
+        Self {
+            units: Vec::new(),
+            ends: Vec::with_capacity(count),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub(crate) fn push(&mut self, units: impl IntoIterator<Item = u16>) {
+        self.units.extend(units);
+        self.ends.push(self.units.len());
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&[u16]> {
+        let end = *self.ends.get(index)?;
+        let start = index.checked_sub(1).map_or(0, |before| self.ends[before]);
+        self.units.get(start..end)
+    }
+
+    pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = &[u16]> + Clone {
+        (0..self.len()).map(|index| self.get(index).unwrap_or_default())
+    }
+}
 
 /// A BigInt: a sign and little-endian magnitude bytes, with no zero byte at the
 /// most significant end. Zero has no bytes and no sign.
@@ -281,7 +315,7 @@ pub trait StringForm {
 impl StringForm for StrId {
     // The box keeps a `Value` at 16 bytes.
     type BigInt = Box<BigInt>;
-    type Table = Vec<Str>;
+    type Table = Strings;
 }
 
 /// A string of a pool that the record's owner holds.
@@ -352,6 +386,6 @@ impl SerializedValue<StrId> {
     /// The code units of a string of the table.
     #[must_use]
     pub fn text(&self, id: StrId) -> Option<&[u16]> {
-        self.strings.get(id.0 as usize).map(|s| &**s)
+        self.strings.get(id.0 as usize)
     }
 }

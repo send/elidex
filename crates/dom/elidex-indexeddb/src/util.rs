@@ -1,21 +1,49 @@
 //! Shared utilities for `IndexedDB` backend modules.
 
+use elidex_serialized_value::SerializedValue;
+use rusqlite::types::ValueRef;
+
 use crate::backend::BackendError;
 use crate::key::IdbKey;
 
-/// A stored value, read for `purpose`.  The JSON reader refuses some of what the
-/// storage form holds (an unpaired surrogate, deep nesting); such a value is an
-/// error here, never a record left out of an index or written without its key
-/// (`#11-idb-structured-clone-storage`).
-pub(crate) fn parse_stored_value(
-    value: &str,
-    purpose: &str,
-) -> Result<serde_json::Value, BackendError> {
-    serde_json::from_str(value).map_err(|e| {
-        BackendError::Internal(format!(
-            "the stored value cannot be read for {purpose}: {e}"
-        ))
-    })
+/// `NotReadableError` for a stored value: §6.2 step 3 of "retrieve a value from
+/// an object store", and VM-defined for the other reads and for a record that
+/// does not decode.
+fn not_readable(detail: &str) -> BackendError {
+    tracing::debug!("a stored value cannot be read: {detail}");
+    BackendError::NotReadable("a stored value cannot be read".into())
+}
+
+/// The result of a step of a statement that selects the value column.  `SQLite`
+/// reads the column while it steps, so an error of the step is a failure to read
+/// the value.  A failure to prepare the statement is not one.
+pub(crate) fn value_step<T>(step: rusqlite::Result<T>) -> Result<T, BackendError> {
+    step.map_err(|e| not_readable(&e.to_string()))
+}
+
+/// The record in the column `index` of `row`.  Every failure to read the column
+/// is [`not_readable`].
+pub(crate) fn stored_value(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> Result<SerializedValue, BackendError> {
+    let column = value_step(row.get_ref(index))?;
+    let ValueRef::Blob(bytes) = column else {
+        return Err(not_readable("the column is no BLOB"));
+    };
+    SerializedValue::decode(bytes).map_err(|e| not_readable(&format!("{e:?}")))
+}
+
+/// The value in the first row of `select`, whose one column is the value column;
+/// `None` without a row.
+pub(crate) fn first_value(
+    select: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Option<SerializedValue>, BackendError> {
+    let mut rows = select.query(params)?;
+    value_step(rows.next())?
+        .map(|row| stored_value(row, 0))
+        .transpose()
 }
 
 /// A stored key.  One that cannot be read is an error here, never a record that

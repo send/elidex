@@ -62,7 +62,8 @@ fn factor() -> usize {
     // The size of an item over the least number of bytes it takes.
     let per_byte = [
         (size_of::<Node<StrId>>(), 1),
-        (size_of::<Box<[u16]>>(), 1),
+        // Where a string of the table ends.
+        (size_of::<usize>(), 1),
         (value, 1),
         (value + size_of::<BigInt>(), 2),
         (size_of::<Node<StrId>>() + size_of::<BigInt>(), 2),

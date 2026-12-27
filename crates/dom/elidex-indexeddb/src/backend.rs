@@ -77,6 +77,8 @@ pub enum BackendError {
     NotFoundError(String),
     /// Invalid key, key path, or key range.
     DataError(String),
+    /// A stored value cannot be read.
+    NotReadable(String),
     /// Write attempted in a read-only transaction.
     ReadOnlyError(String),
     /// Operation attempted on an inactive transaction.
@@ -100,6 +102,7 @@ impl BackendError {
             Self::ConstraintError(_) => "ConstraintError",
             Self::NotFoundError(_) => "NotFoundError",
             Self::DataError(_) => "DataError",
+            Self::NotReadable(_) => "NotReadableError",
             Self::ReadOnlyError(_) => "ReadOnlyError",
             Self::TransactionInactiveError(_) => "TransactionInactiveError",
             Self::VersionError(_) => "VersionError",
@@ -117,6 +120,7 @@ impl std::fmt::Display for BackendError {
             Self::ConstraintError(msg)
             | Self::NotFoundError(msg)
             | Self::DataError(msg)
+            | Self::NotReadable(msg)
             | Self::ReadOnlyError(msg)
             | Self::TransactionInactiveError(msg)
             | Self::VersionError(msg)
@@ -296,12 +300,12 @@ impl IdbBackend {
             params![db_name, store_name, key_path, i32::from(auto_increment)],
         )?;
 
-        // Create data table: key_data BLOB (serialized IdbKey), value TEXT (JSON)
+        // Create data table: key_data BLOB (serialized IdbKey), value BLOB (a serialized record)
         let table = util::data_table_name(db_name, store_name);
         self.conn().execute_batch(&format!(
             "CREATE TABLE [{table}] (
                 key_data BLOB NOT NULL PRIMARY KEY,
-                value    TEXT NOT NULL
+                value    BLOB NOT NULL
             )"
         ))?;
 

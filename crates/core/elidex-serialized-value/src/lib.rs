@@ -101,11 +101,13 @@ mod build;
 mod bytes;
 mod check;
 mod convert;
+mod inject;
 mod value;
 
 pub use build::{BuildError, Builder, OpenRun, Reserved};
 pub use bytes::DecodeError;
 pub use check::Invalid;
+pub use inject::{InjectError, Injected};
 pub use value::{
     BigInt, Elem, ElementKind, ErrorName, Field, Node, NodeId, Num, Prop, Run, SerializedValue,
     StrId, StringForm, StringHandle, Value, ViewKind,

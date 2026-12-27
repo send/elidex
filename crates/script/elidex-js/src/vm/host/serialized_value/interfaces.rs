@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use elidex_indexeddb::key_path::{BLOB_BYTES_FIELD, BLOB_INTERFACE, BLOB_TYPE_FIELD};
 use elidex_serialized_value::{Field, Value};
 
 use super::super::super::value::{ObjectId, StringId, VmError};
@@ -26,13 +27,13 @@ pub(super) struct Interface {
 /// are in memory and never change, so there is no snapshot state, and the clone
 /// shares them.
 pub(super) static BLOB: Interface = Interface {
-    name: "Blob",
+    name: BLOB_INTERFACE,
     serialize: |vm, id| {
         let bytes = Field::Bytes(blob_bytes(vm, id));
         let blob_type = Field::Value(Value::String(blob_type(vm, id)));
         Ok(vec![
-            (vm.strings.intern("bytes"), bytes),
-            (vm.strings.intern("type"), blob_type),
+            (vm.strings.intern(BLOB_BYTES_FIELD), bytes),
+            (vm.strings.intern(BLOB_TYPE_FIELD), blob_type),
         ])
     },
     deserialize: |vm, fields| {
@@ -41,7 +42,9 @@ pub(super) static BLOB: Interface = Interface {
         else {
             return None;
         };
-        if *bytes_name != vm.strings.intern("bytes") || *type_name != vm.strings.intern("type") {
+        if *bytes_name != vm.strings.intern(BLOB_BYTES_FIELD)
+            || *type_name != vm.strings.intern(BLOB_TYPE_FIELD)
+        {
             return None;
         }
         Some(create_blob_from_bytes(vm, Arc::clone(bytes), *blob_type))
