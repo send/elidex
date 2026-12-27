@@ -39,6 +39,7 @@ pub(super) enum Reply {
 
 /// Construct before spawning so even a failed spawn releases the slot.
 pub(super) struct CancelMapEntryGuard {
+    pub(super) work: Arc<super::work::ClientWork>,
     pub(super) token: crate::CancelHandle,
     pub(super) map: CancelMap,
     pub(super) key: (u64, FetchId),
@@ -83,6 +84,7 @@ impl Drop for CancelMapEntryGuard {
             }
         }
         drop(entries);
+        self.work.finish(super::work::Operation::Fetch(self.key.1));
         drop(self.body.take());
         drop(self.slot.take());
         let _ = self.done.send(());
@@ -123,6 +125,7 @@ mod tests {
         let map_for_worker = Arc::clone(&map);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
+                work: Arc::default(),
                 body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
@@ -158,6 +161,7 @@ mod tests {
         );
         {
             let _entry = CancelMapEntryGuard {
+                work: Arc::default(),
                 body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
@@ -186,6 +190,7 @@ mod tests {
             },
         );
         let guard = CancelMapEntryGuard {
+            work: Arc::default(),
             body: None,
             slot: None,
             done: crossbeam_channel::unbounded().0,

@@ -54,10 +54,12 @@ mod delivery;
 mod dispatch;
 mod handle;
 mod issuer;
+mod outbox;
 mod register;
 mod registry;
 mod renderer;
 mod requests;
+mod work;
 
 pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed};
 pub use handle::{
@@ -196,7 +198,7 @@ enum NetworkProcessControl {
     RegisterRenderer {
         /// Unique client identifier.
         client_id: u64,
-        ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        work: std::sync::Arc<work::ClientWork>,
         /// Channel to send responses/events to this renderer.
         response_tx: renderer::Output,
         /// One-shot registration reply. Its sender can submit requests

@@ -13,6 +13,7 @@ fn spawn_loopback(url: url::Url, protocols: Vec<String>, origin: String) -> WsHa
         origin,
         port,
         crate::connector::TcpDial::LOOPBACK,
+        crate::CancelHandle::new(),
     )
 }
 

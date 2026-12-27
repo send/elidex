@@ -135,6 +135,26 @@ impl Scope {
         self.0.registry.retire(self.0.id);
     }
 
+    pub(super) fn registry(&self) -> &ClientRegistry {
+        &self.0.registry
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn mock_client(&self, handle: &mut NetworkHandle, parent: Option<u64>) -> bool {
+        let (output, rx) = handle.pending.channel();
+        let Some(id) =
+            self.0
+                .registry
+                .mock(parent.unwrap_or(self.0.id), &handle.control_tx, output)
+        else {
+            return false;
+        };
+        handle.client_id = id;
+        handle.scope = self.clone();
+        handle.response_rx = rx;
+        true
+    }
+
     pub(super) fn retire(&self, client: u64) {
         self.0.registry.retire(client);
     }

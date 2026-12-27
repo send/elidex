@@ -317,8 +317,16 @@ impl NetworkHandle {
             );
         }
         #[cfg(feature = "test-hooks")]
-        if self.mock_responses.is_some() && self.scope.live() {
-            return (Self::disconnected().with_mock_of(self), Ok(()));
+        if self.mock_responses.is_some() {
+            let mut handle = Self::disconnected().with_mock_of(self);
+            return if self.scope.mock_client(&mut handle, parent) {
+                (handle, Ok(()))
+            } else {
+                (
+                    Self::disconnected(),
+                    Err(super::RegistrationError::Disconnected),
+                )
+            };
         }
 
         self.scope
@@ -351,7 +359,6 @@ impl NetworkHandle {
     /// logs if `source` is a mock.
     #[cfg(feature = "test-hooks")]
     fn with_mock_of(mut self, source: &Self) -> Self {
-        self.scope = source.scope.clone();
         self.mock_responses.clone_from(&source.mock_responses);
         self.recorded_requests.clone_from(&source.recorded_requests);
         self.recorded_outgoing.clone_from(&source.recorded_outgoing);
@@ -375,7 +382,9 @@ impl NetworkHandle {
             .map(|(u, r)| (u.to_string(), r))
             .collect();
         let mut handle = Self::disconnected();
-        handle.scope = Scope::new(ClientRegistry::default());
+        if !Scope::new(ClientRegistry::default()).mock_client(&mut handle, None) {
+            return Self::disconnected();
+        }
         handle.mock_responses = Some(Arc::new(Mutex::new(map)));
         handle.recorded_requests = Some(Arc::new(Mutex::new(Vec::new())));
         handle.recorded_outgoing = Some(Arc::new(Mutex::new(Vec::new())));
@@ -424,23 +433,16 @@ impl NetworkHandle {
         let fetch_id = FetchId::next();
 
         #[cfg(feature = "test-hooks")]
-        if let Some(ref map) = self.mock_responses {
-            // Mock short-circuit runs BEFORE the unregister
-            // gate so the test-hooks path stays oblivious to
-            // the broker-lifecycle layer — mock handles are
-            // disconnected() copies whose `unregistered` flag
-            // never flips, but skipping the gate altogether
-            // keeps this branch a pure deterministic answer.
-            if let Some(ref log) = self.recorded_requests {
-                log.lock().unwrap().push(request.clone());
+        if self.mock_responses.is_some() {
+            let result = self.fetch_blocking(request);
+            if self
+                .scope
+                .registry()
+                .with_client(self.client_id, |_| self.local_reply(fetch_id, result))
+                .is_none()
+            {
+                self.local_reply(fetch_id, Err("renderer unregistered".into()));
             }
-            let url_str = request.url.to_string();
-            let result = map
-                .lock()
-                .unwrap()
-                .remove(&url_str)
-                .unwrap_or_else(|| Err(format!("mock: no response for {url_str}")));
-            self.local_reply(fetch_id, result);
             return fetch_id;
         }
 
@@ -456,19 +458,28 @@ impl NetworkHandle {
     }
 
     fn submit_async(&self, fetch_id: FetchId, request: Request) {
-        self.pending.reserve(fetch_id);
-        if self
-            .request_tx
-            .send(BrokerRequest::Fetch(fetch_id, request))
-            .is_err()
-        {
-            // Removal publishes the marker before retiring the inbox.
-            // Drain it with this ID still tracked so all pending replies
-            // are emitted once, in submission order.
-            if self.check_unregistered() {
-                return;
+        let submit = || {
+            self.pending.reserve(fetch_id);
+            self.request_tx
+                .send(BrokerRequest::Fetch(fetch_id, request))
+        };
+        if self.client_id == 0 {
+            // Standalone endpoints have no registration. A test broker can
+            // still provide an inbox to exercise marker ordering.
+            if submit().is_err() && !self.check_unregistered() {
+                self.local_reply(fetch_id, Err("network process disconnected".into()));
             }
-            self.local_reply(fetch_id, Err("network process disconnected".into()));
+        } else if self
+            .scope
+            .registry()
+            .with_client(self.client_id, |_| {
+                if submit().is_err() {
+                    self.local_reply(fetch_id, Err("network process disconnected".into()));
+                }
+            })
+            .is_none()
+        {
+            self.local_reply(fetch_id, Err("renderer unregistered".into()));
         }
     }
 
@@ -491,18 +502,20 @@ impl NetworkHandle {
         // live path from the caller's perspective.
         #[cfg(feature = "test-hooks")]
         if let Some(ref map) = self.mock_responses {
-            // Record the request for later inspection (Referer
-            // header verification, etc.).  Cloned because the
-            // request itself is consumed below by the URL lookup.
-            if let Some(ref log) = self.recorded_requests {
-                log.lock().unwrap().push(request.clone());
-            }
-            let url_str = request.url.to_string();
-            return map
-                .lock()
-                .unwrap()
-                .remove(&url_str)
-                .unwrap_or_else(|| Err(format!("mock: no response for {url_str}")));
+            return self
+                .scope
+                .registry()
+                .with_client(self.client_id, |_| {
+                    if let Some(ref log) = self.recorded_requests {
+                        log.lock().unwrap().push(request.clone());
+                    }
+                    let url_str = request.url.to_string();
+                    map.lock()
+                        .unwrap()
+                        .remove(&url_str)
+                        .unwrap_or_else(|| Err(format!("mock: no response for {url_str}")))
+                })
+                .unwrap_or_else(|| Err("renderer unregistered".into()));
         }
 
         // Slot #10.6b layer 1: short-circuit a handle whose
@@ -526,14 +539,33 @@ impl NetworkHandle {
         }
         let deadline = std::time::Instant::now() + timeout;
         let (tx, rx) = crossbeam_channel::bounded(1);
-        self.request_tx
-            .send(BrokerRequest::Scheduled(
+        let submit = || {
+            self.request_tx.send(BrokerRequest::Scheduled(
                 fetch_id,
                 request,
                 Some(deadline),
-                Some(tx),
+                Some(tx.clone()),
             ))
-            .map_err(|()| self.blocking_disconnect())?;
+        };
+        let accepted = if self.client_id == 0 {
+            submit().is_ok()
+        } else {
+            self.scope
+                .registry()
+                .with_client(self.client_id, |dest| {
+                    dest.blocking.insert(fetch_id, tx.clone());
+                    if submit().is_err() {
+                        dest.blocking.remove(&fetch_id);
+                        return false;
+                    }
+                    true
+                })
+                .unwrap_or(false)
+        };
+        drop(tx);
+        if !accepted {
+            return Err(self.blocking_disconnect());
+        }
         self.wait_for_fetch(fetch_id, deadline, rx)
     }
 
@@ -554,6 +586,13 @@ impl NetworkHandle {
         // A ready value can win recv_deadline even past the deadline.
         // Check before consuming it, including after the blocking wait.
         let result = rx.recv_deadline(deadline);
+        let active = self.client_id == 0
+            || self
+                .scope
+                .registry()
+                .with_client(self.client_id, |dest| dest.blocking.remove(&fetch_id))
+                .flatten()
+                .is_some();
         if std::time::Instant::now() >= deadline
             || matches!(result, Err(crossbeam_channel::RecvTimeoutError::Timeout))
         {
@@ -566,7 +605,10 @@ impl NetworkHandle {
                 )));
             return Err("fetch timeout (30s)".into());
         }
-        result.map_err(|_| self.blocking_disconnect())?
+        match result.map_err(|_| self.blocking_disconnect())? {
+            Ok(_) if !active => Err("aborted".into()),
+            other => other,
+        }
     }
 
     /// Send a message to the Network Process without waiting for a response.
@@ -591,7 +633,15 @@ impl NetworkHandle {
                 return false;
             }
         }
-        self.request_tx.send(BrokerRequest::Message(msg)).is_ok()
+        let submit = || self.request_tx.send(BrokerRequest::Message(msg)).is_ok();
+        if self.client_id == 0 {
+            submit()
+        } else {
+            self.scope
+                .registry()
+                .with_client(self.client_id, |_| submit())
+                .unwrap_or(false)
+        }
     }
 
     /// Enqueue a script command at the worker boundary, in script order.

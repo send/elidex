@@ -14,7 +14,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         cid,
         Client {
             started: 0,
-            ended: Arc::default(),
+            work: Arc::default(),
             response_tx: feedback.into(),
         },
     );
@@ -28,6 +28,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         "http://example.com".into(),
         port,
         crate::connector::TcpDial::LOOPBACK,
+        crate::CancelHandle::new(),
     );
     broker.add_ws((cid, 0), worker);
     let (stream, _) = listener.accept().unwrap();

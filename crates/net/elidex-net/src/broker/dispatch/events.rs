@@ -74,9 +74,15 @@ impl NetworkProcessState {
                     match source {
                         Source::Ws(key) => {
                             self.ws_handles.remove(&key);
+                            if let Some(client) = self.clients.get(&cid) {
+                                client.work.finish(super::Operation::WebSocket(key.1));
+                            }
                         }
                         Source::Sse(key) => {
                             self.sse_handles.remove(&key);
+                            if let Some(client) = self.clients.get(&cid) {
+                                client.work.finish(super::Operation::EventSource(key.1));
+                            }
                         }
                     }
                     continue;

@@ -231,7 +231,7 @@ pub struct WsHandle {
 #[must_use]
 pub fn spawn_ws_thread(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
     let (_, port) = ws_command_channel();
-    spawn_ws_thread_with_port(url, protocols, origin, port)
+    spawn_ws_thread_with_port(url, protocols, origin, port, CancelHandle::new())
 }
 
 pub(crate) fn spawn_ws_thread_with_port(
@@ -239,6 +239,7 @@ pub(crate) fn spawn_ws_thread_with_port(
     protocols: Vec<String>,
     origin: String,
     port: WsCommandPort,
+    cancel: CancelHandle,
 ) -> WsHandle {
     spawn_with_dial(
         url,
@@ -246,6 +247,7 @@ pub(crate) fn spawn_ws_thread_with_port(
         origin,
         port,
         crate::connector::TcpDial::STREAM,
+        cancel,
     )
 }
 
@@ -255,6 +257,7 @@ pub(crate) fn spawn_with_dial(
     origin: String,
     port: WsCommandPort,
     dial: crate::connector::TcpDial,
+    cancel: CancelHandle,
 ) -> WsHandle {
     let id = WsId::next();
     let WsCommandPort {
@@ -266,7 +269,6 @@ pub(crate) fn spawn_with_dial(
     // Memory is bounded by the 4MiB max_message_size + TCP backpressure.
     let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<WsEvent>();
 
-    let cancel = CancelHandle::new();
     let worker_cancel = cancel.clone();
     let thread = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()

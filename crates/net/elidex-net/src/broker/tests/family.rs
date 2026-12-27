@@ -124,3 +124,75 @@ fn retirement_during_spawn_discards_the_whole_broker() {
         .unwrap();
     assert!(frame.is_none());
 }
+
+#[test]
+fn dropping_the_root_stops_its_renderer_but_spares_another_root() {
+    let broker = spawn_network_process(test_client());
+    let (owner, renderer) = broker.create_root();
+    let (other_owner, other) = broker.create_root();
+    let sub = renderer.subscribe_fetches(LIMIT).unwrap();
+    drop(owner);
+    assert!(sub.submit(Request::default(), None).is_err());
+    assert_eq!(renderer.create_sibling_handle().client_id(), 0);
+    assert_ne!(other.create_sibling_handle().client_id(), 0);
+    other_owner.end();
+    other_owner.end();
+    assert_eq!(other.create_sibling_handle().client_id(), 0);
+}
+
+#[test]
+fn subscription_follows_its_renderer_not_its_sibling() {
+    let broker = spawn_network_process(test_client());
+    let (_owner, renderer) = broker.create_root();
+    let sibling = renderer.create_sibling_handle();
+    let sub = renderer.subscribe_fetches(LIMIT).unwrap();
+    drop(renderer);
+    assert!(sub.submit(Request::default(), None).is_err());
+    assert!(sibling.subscribe_fetches(LIMIT).is_ok());
+}
+
+#[test]
+fn ending_root_inside_visit_replaces_only_unread_successes() {
+    let broker = spawn_network_process(test_client());
+    let (owner, renderer) = broker.create_root();
+    let first = FetchId::next();
+    let second = FetchId::next();
+    for id in [first, second] {
+        renderer.local_reply(id, Ok(super::ok_response()));
+    }
+    let mut seen = Vec::new();
+    renderer.visit_fetches(|id, value| {
+        seen.push((id, value.map(|r| r.status)));
+        owner.end();
+        true
+    });
+    assert_eq!(seen, [(first, Ok(200)), (second, Err("aborted".into()))]);
+    renderer.visit_fetches(|_, _| panic!("duplicate terminal"));
+}
+
+#[test]
+fn blocking_success_is_committed_at_consumption() {
+    let broker = spawn_network_process(test_client());
+    let (owner, renderer) = broker.create_root();
+    for retire in [false, true] {
+        let id = FetchId::next();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.send(Ok(super::ok_response())).unwrap();
+        renderer
+            .scope
+            .registry()
+            .with_client(renderer.client_id, |dest| {
+                assert!(dest.blocking.insert(id, tx).is_none());
+            })
+            .unwrap();
+        if retire {
+            owner.end();
+        }
+        let value = renderer.wait_for_fetch(id, std::time::Instant::now() + LIMIT, rx);
+        if retire {
+            assert_eq!(value.unwrap_err(), "aborted");
+        } else {
+            assert_eq!(value.unwrap().status, 200);
+        }
+    }
+}

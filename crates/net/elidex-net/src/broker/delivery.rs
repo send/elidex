@@ -1,27 +1,27 @@
 //! One notification per event. The subscriber owns all undelivered values.
-use std::collections::BTreeMap;
+use super::outbox::{self, Flush, Store};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use super::{FetchEvent, FetchId};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Select, Sender, TryRecvError};
 
-#[derive(Default)]
-struct Row {
+#[derive(Debug, Default)]
+pub(super) struct Row {
     started: Option<Instant>,
     terminal: Option<FetchEvent>,
 }
 
-// Rows hold values only. The family and retirement marker determine liveness.
-type Rows = Mutex<BTreeMap<u64, Row>>;
+type Rows = Store<Row, Notice>;
+pub(super) type Batch = Flush<Row, Notice>;
 
 #[derive(Clone, Copy, Debug)]
-enum Notice {
+pub(super) enum Notice {
     Start(FetchId),
     Finish(FetchId),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Publisher {
     notices: Sender<Notice>,
     rows: Weak<Rows>,
@@ -34,7 +34,7 @@ pub(super) struct Deliveries {
 
 pub(super) fn channel() -> (Publisher, Deliveries) {
     let (tx, rx) = crossbeam_channel::unbounded();
-    let rows = Arc::new(Mutex::new(BTreeMap::new()));
+    let rows = Arc::new(Mutex::new(outbox::Queue::default()));
     (
         Publisher {
             notices: tx,
@@ -46,33 +46,55 @@ pub(super) fn channel() -> (Publisher, Deliveries) {
 
 impl Publisher {
     pub(super) fn send(&self, event: FetchEvent) -> Result<(), ()> {
-        let rows = self.rows.upgrade().ok_or(())?;
-        let mut rows = rows
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let id = match &event {
-            FetchEvent::Started(id, _)
-            | FetchEvent::Response(id, _)
-            | FetchEvent::NotStarted(id) => *id,
-        };
-        let row = rows.get_mut(&id.0).ok_or(())?;
-        if row.terminal.is_some() {
-            return Err(());
-        }
-        let notice = match event {
-            FetchEvent::Started(_, at) => {
-                row.started = Some(at);
-                Notice::Start(id)
+        outbox::flush(self.stage(event)?)
+    }
+
+    pub(super) fn stage(&self, event: FetchEvent) -> Result<Option<Batch>, ()> {
+        outbox::stage(&self.rows, &self.notices, |rows, queue| {
+            let id = match &event {
+                FetchEvent::Started(id, _)
+                | FetchEvent::Response(id, _)
+                | FetchEvent::NotStarted(id) => *id,
+            };
+            let row = rows.get_mut(&id.0).ok_or(())?;
+            if row.terminal.is_some() {
+                return Err(());
             }
-            terminal => {
-                row.terminal = Some(terminal);
-                Notice::Finish(id)
-            }
-        };
-        // The nonblocking enqueue and value write have the same order.
-        self.notices.try_send(notice).map_err(|_| {
-            rows.remove(&id.0);
+            let notice = match event {
+                FetchEvent::Started(_, at) => {
+                    row.started = Some(at);
+                    Notice::Start(id)
+                }
+                terminal => {
+                    row.terminal = Some(terminal);
+                    Notice::Finish(id)
+                }
+            };
+            queue.push_back(notice);
+            Ok(())
         })
+    }
+
+    pub(super) fn retire(&self, discard: &mut Vec<super::Response>) -> Option<Batch> {
+        outbox::stage(&self.rows, &self.notices, |rows, queue| {
+            for (&key, row) in rows {
+                let id = FetchId(key);
+                match &row.terminal {
+                    Some(FetchEvent::Response(_, Ok(_))) => {}
+                    Some(_) => continue,
+                    None => queue.push_back(Notice::Finish(id)),
+                }
+                if let Some(FetchEvent::Response(_, Ok(body))) = row
+                    .terminal
+                    .replace(FetchEvent::Response(id, Err("aborted".into())))
+                {
+                    discard.push(body);
+                }
+            }
+            Ok(())
+        })
+        .ok()
+        .flatten()
     }
 }
 
@@ -81,6 +103,7 @@ impl Deliveries {
         self.rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .rows
             .insert(id.0, Row::default());
     }
 
@@ -88,6 +111,7 @@ impl Deliveries {
         self.rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .rows
             .remove(&id.0);
     }
 
@@ -100,6 +124,7 @@ impl Deliveries {
             .rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rows = &mut rows.rows;
         match notice {
             Some(Notice::Start(id)) => {
                 let at = rows.get_mut(&id.0)?.started.take()?;
@@ -138,6 +163,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retirement_queues_abort_behind_unflushed_start() {
+        let (tx, rx) = channel();
+        let id = FetchId::next();
+        rx.reserve(id);
+        let at = Instant::now();
+        let batch = tx.stage(FetchEvent::Started(id, at)).unwrap();
+        assert!(tx.retire(&mut Vec::new()).is_none());
+        assert!(rx.notices.is_empty());
+        outbox::flush(batch).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(FetchEvent::Started(key,t)) if key == id && t == at));
+        assert!(
+            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == "aborted")
+        );
+        assert!(rx.notices.is_empty());
+    }
+
+    #[test]
+    fn retirement_replaces_unflushed_success_in_place() {
+        let (tx, rx) = channel();
+        let id = FetchId::next();
+        rx.reserve(id);
+        let batch = tx
+            .stage(FetchEvent::Response(
+                id,
+                Ok(super::super::tests::ok_response()),
+            ))
+            .unwrap();
+        let mut discarded = Vec::new();
+        assert!(tx.retire(&mut discarded).is_none());
+        assert_eq!(discarded.len(), 1);
+        assert!(rx.notices.is_empty());
+        outbox::flush(batch).unwrap();
+        assert!(
+            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == "aborted")
+        );
+        assert!(rx.notices.is_empty());
+    }
+
+    #[test]
     fn readiness_does_not_consume_the_last_notice() {
         let (tx, rx) = channel();
         let id = FetchId::next();
@@ -156,7 +220,7 @@ mod tests {
         drop(tx);
         assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==id));
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
-        assert!(rx.rows.lock().unwrap().is_empty());
+        assert!(rx.rows.lock().unwrap().rows.is_empty());
     }
 
     #[test]
@@ -179,7 +243,7 @@ mod tests {
             matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e=="aborted")
         );
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
-        assert!(rx.rows.lock().unwrap().is_empty());
+        assert!(rx.rows.lock().unwrap().rows.is_empty());
     }
 
     #[test]

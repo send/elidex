@@ -33,7 +33,7 @@ async fn run(
         1,
         Client {
             started: 0,
-            ended: Arc::default(),
+            work: Arc::default(),
             response_tx: tx.into(),
         },
     );

@@ -1,7 +1,6 @@
 use super::*;
 use crate::broker::issuer::test_client_id;
 use crate::broker::requests::RequestSender;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn register(
     state: &mut NetworkProcessState,
@@ -16,7 +15,7 @@ pub(super) fn register(
 fn register_family(
     state: &mut NetworkProcessState,
     client_id: u64,
-    ended: Arc<AtomicBool>,
+    ended: Arc<ClientWork>,
 ) -> (
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
@@ -26,7 +25,7 @@ fn register_family(
     assert!(
         state.handle_control(NetworkProcessControl::RegisterRenderer {
             client_id,
-            ended,
+            work: ended,
             response_tx: response_tx.into(),
             ack_tx
         })
@@ -103,7 +102,7 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
     let mut state = NetworkProcessState::new(4);
     state.active_workers = 4;
     let client = Arc::new(NetClient::default());
-    let ended = Arc::new(AtomicBool::new(false));
+    let ended = Arc::new(ClientWork::default());
     let (a, _ra) = register_family(&mut state, 1, ended.clone());
     let (b, _rb) = register_family(&mut state, 2, ended.clone());
     let (other, _rc) = register(&mut state, 3);
@@ -117,7 +116,7 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
         fetch(&b);
     }
     let second = fetch(&other);
-    ended.store(true, Ordering::Release);
+    drop(ended.detach());
     for client_id in [1, 2] {
         state.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
     }
@@ -138,14 +137,14 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
 #[test]
 fn ended_family_declines_registration_without_a_receiver() {
     let mut state = NetworkProcessState::new(1);
-    let ended = Arc::new(AtomicBool::new(false));
-    ended.store(true, Ordering::Release);
+    let ended = Arc::new(ClientWork::default());
+    drop(ended.detach());
 
     let (response_tx, _responses) = crossbeam_channel::unbounded();
     let (ack_tx, ack) = crossbeam_channel::bounded(1);
     state.handle_control(NetworkProcessControl::RegisterRenderer {
         client_id: 2,
-        ended,
+        work: ended,
         response_tx: response_tx.into(),
         ack_tx,
     });

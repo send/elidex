@@ -12,6 +12,7 @@ use std::time::Duration;
 use std::time::Instant;
 mod events;
 mod waiting;
+use super::work::{ClientWork, Operation};
 use super::FetchEvent;
 use events::{Connection, Source};
 use waiting::{Pending, Waiting};
@@ -118,7 +119,7 @@ pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 /// A registered renderer.
 struct Client {
     started: usize,
-    ended: Arc<std::sync::atomic::AtomicBool>,
+    work: Arc<ClientWork>,
     response_tx: super::renderer::Output,
 }
 
@@ -263,13 +264,6 @@ impl NetworkProcessState {
         }
     }
 
-    // A family can end after the control queue was drained this turn.
-    fn retired(&self, cid: u64) -> bool {
-        self.clients
-            .get(&cid)
-            .is_none_or(|c| c.ended.load(std::sync::atomic::Ordering::Acquire))
-    }
-
     fn handle_request(&mut self, cid: u64, msg: BrokerRequest, client: &Arc<NetClient>) {
         // A stale handle must not consume fetch slots or open WS/SSE
         // connections after its renderer and response sender are gone.
@@ -352,7 +346,8 @@ impl NetworkProcessState {
                     }
                     return;
                 }
-                if self.retired(cid) {
+                let Some(cancel) = self.clients[&cid].work.start(Operation::WebSocket(conn_id))
+                else {
                     let _ = self.clients[&cid]
                         .response_tx
                         .send(NetworkToRenderer::WebSocketEvent(
@@ -360,8 +355,9 @@ impl NetworkProcessState {
                             WsEvent::failure(),
                         ));
                     return;
-                }
-                let handle = crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands);
+                };
+                let handle =
+                    crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands, cancel);
                 self.add_ws((cid, conn_id), handle);
             }
             RendererToNetwork::WebSocketClose(conn_id) => {
@@ -394,7 +390,10 @@ impl NetworkProcessState {
                 // credentialless policy. The worker selects per URL.
                 let cookie_jar = (!client.credentialless && (origin.is_none() || with_credentials))
                     .then(|| client.cookie_jar_arc());
-                if self.retired(cid) {
+                let Some(cancel) = self.clients[&cid]
+                    .work
+                    .start(Operation::EventSource(conn_id))
+                else {
                     let _ =
                         self.clients[&cid]
                             .response_tx
@@ -403,13 +402,14 @@ impl NetworkProcessState {
                                 SseEvent::FatalError("renderer unregistered".into()),
                             ));
                     return;
-                }
-                let handle = crate::sse::spawn_sse_thread(
+                };
+                let handle = crate::sse::spawn_cancellable(
                     url,
                     last_event_id,
                     cookie_jar,
                     origin,
                     with_credentials,
+                    cancel,
                 );
                 self.add_sse((cid, conn_id), handle);
             }
@@ -577,7 +577,15 @@ impl NetworkProcessState {
                 self.not_started(&item);
                 continue;
             }
-            if self.retired(item.client) {
+            let Some((cancel, batch)) = self.clients.get(&item.client).and_then(|c| {
+                c.work.start_with(Operation::Fetch(item.id), || {
+                    self.subscribers
+                        .get(&item.client)?
+                        .stage(FetchEvent::Started(item.id, at))
+                        .ok()
+                        .flatten()
+                })
+            }) else {
                 self.fail_fetch(
                     item.client,
                     item.id,
@@ -585,7 +593,7 @@ impl NetworkProcessState {
                     item.blocking.as_ref(),
                 );
                 continue;
-            }
+            };
             let registered = self.clients.get_mut(&item.client).expect("live client");
             registered.started += 1;
             if registered.started == self.max_concurrent_fetches {
@@ -593,10 +601,7 @@ impl NetworkProcessState {
             }
             self.active_workers += 1;
             self.parents += 1;
-            if let Some(events) = self.subscribers.get(&item.client) {
-                let _ = events.send(FetchEvent::Started(item.id, at));
-            }
-            let cancel = crate::CancelHandle::new();
+            let _ = super::outbox::flush(batch);
             self.cancel_tokens
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -630,6 +635,7 @@ impl NetworkProcessState {
             None => Reply::Renderer(self.clients[&cid].response_tx.clone()),
         };
         let guard = CancelMapEntryGuard {
+            work: self.clients[&cid].work.clone(),
             token: cancel,
             map: Arc::clone(&self.cancel_tokens),
             key: (cid, fetch_id),
@@ -661,20 +667,20 @@ impl NetworkProcessState {
         match ctrl {
             NetworkProcessControl::RegisterRenderer {
                 client_id,
-                ended,
+                work,
                 response_tx,
                 ack_tx,
             } => {
                 // Without the ack, the caller gets a handle that is
                 // unregistered from the start.
-                if ended.load(std::sync::atomic::Ordering::Acquire) {
+                if !work.active() {
                     return true;
                 }
                 self.clients.insert(
                     client_id,
                     Client {
                         started: 0,
-                        ended,
+                        work,
                         response_tx,
                     },
                 );
@@ -754,7 +760,7 @@ mod tests {
             cid,
             Client {
                 started: 0,
-                ended: Arc::default(),
+                work: Arc::default(),
                 response_tx: tx.into(),
             },
         );
@@ -800,7 +806,7 @@ mod tests {
             cid,
             Client {
                 started: 0,
-                ended: Arc::default(),
+                work: Arc::default(),
                 response_tx: tx.into(),
             },
         );
@@ -936,7 +942,7 @@ mod tests {
         // cancel field on the handle still observes the
         // dispatch-site `cancel.cancel()` call we're testing.
         let url = url::Url::parse("http://127.0.0.1:1/stream").unwrap();
-        let handle = crate::sse::spawn_sse_thread(url, None, None, None, false);
+        let handle = crate::sse::spawn_cancellable(url, None, None, None, false);
         let observer = handle.cancel.clone();
         assert!(
             !observer.is_cancelled(),
@@ -951,7 +957,7 @@ mod tests {
             cid,
             Client {
                 started: 0,
-                ended: Arc::default(),
+                work: Arc::default(),
                 response_tx: resp_tx.into(),
             },
         );

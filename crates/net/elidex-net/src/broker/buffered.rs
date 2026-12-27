@@ -52,8 +52,8 @@ impl NetworkHandle {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::ok_response;
     use super::*;
-    use crate::HttpVersion;
 
     /// Construct a `NetworkHandle` whose response channel is held
     /// open by the returned `Sender`, so a test can inject events
@@ -68,19 +68,6 @@ mod tests {
         let (tx, rx) = handle.pending.channel();
         handle.response_rx = rx;
         (handle, tx)
-    }
-
-    fn ok_response() -> Response {
-        let url = url::Url::parse("http://example.com/r").unwrap();
-        Response {
-            status: 200,
-            headers: Vec::new(),
-            body: bytes::Bytes::from_static(b"ok"),
-            url: url.clone(),
-            version: HttpVersion::H1,
-            url_list: vec![url],
-            is_redirect_tainted: false,
-        }
     }
 
     #[test]

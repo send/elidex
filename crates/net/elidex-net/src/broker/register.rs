@@ -78,7 +78,7 @@ pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 fn register_with_timeout(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
-    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    work: std::sync::Arc<super::work::ClientWork>,
     response_tx: super::renderer::Output,
     caller_label: &'static str,
     timeout: Duration,
@@ -86,7 +86,7 @@ fn register_with_timeout(
     send_registration(
         control_tx,
         client_id,
-        ended,
+        work,
         response_tx,
         caller_label,
         timeout,
@@ -106,7 +106,7 @@ pub(super) struct PendingRegistration {
 pub(super) fn send_registration(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
-    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    work: std::sync::Arc<super::work::ClientWork>,
     response_tx: super::renderer::Output,
     caller_label: &'static str,
     timeout: Duration,
@@ -117,7 +117,7 @@ pub(super) fn send_registration(
     if control_tx
         .send(NetworkProcessControl::RegisterRenderer {
             client_id,
-            ended,
+            work,
             response_tx,
             ack_tx,
         })

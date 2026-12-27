@@ -1,9 +1,9 @@
-//! Opt-in fetch timing and results on a dedicated sibling connection.
+//! Opt-in fetch timing and results on a dedicated child connection.
 use super::{BrokerRequest, FetchId, NetworkHandle, RendererToNetwork, Request, Response};
 use std::time::{Duration, Instant};
 
 /// A registration timeout permits retry. A disconnected broker or ended
-/// family cannot issue this sibling.
+/// family cannot issue this child.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistrationError {
     /// The broker did not acknowledge within the caller's budget.
@@ -27,14 +27,12 @@ pub enum FetchEvent {
     Response(FetchId, Result<Response, String>),
 }
 
-/// A fetch-only sibling. Use [`Self::register`] for non-consuming
+/// A fetch-only child. Use [`Self::register`] for non-consuming
 /// readiness. After queued events, outstanding IDs yield one abort
 /// each before the receiver reports disconnection.
 pub struct FetchSubscription {
     handle: NetworkHandle,
     events: super::delivery::Deliveries,
-    #[cfg(feature = "test-hooks")]
-    mock: Option<super::delivery::Publisher>,
 }
 
 impl NetworkHandle {
@@ -45,26 +43,24 @@ impl NetworkHandle {
         timeout: Duration,
     ) -> Result<FetchSubscription, RegistrationError> {
         let (handle, status) = self.register_endpoint(Some(self.client_id), timeout);
-        let (tx, events) = super::delivery::channel();
-        #[cfg(feature = "test-hooks")]
-        if handle.mock_responses.is_some() {
-            return Ok(FetchSubscription {
-                handle,
-                events,
-                mock: Some(tx),
-            });
-        }
         status?;
+        let (tx, events) = super::delivery::channel();
         handle
-            .request_tx
-            .send(BrokerRequest::Subscribe(tx))
-            .map_err(|()| RegistrationError::Disconnected)?;
-        Ok(FetchSubscription {
-            handle,
-            events,
-            #[cfg(feature = "test-hooks")]
-            mock: None,
-        })
+            .scope
+            .registry()
+            .with_client(handle.client_id, |dest| {
+                dest.subscriber = Some(tx.clone());
+                #[cfg(feature = "test-hooks")]
+                if handle.mock_responses.is_some() {
+                    return Ok(());
+                }
+                handle
+                    .request_tx
+                    .send(BrokerRequest::Subscribe(tx))
+                    .map_err(|()| RegistrationError::Disconnected)
+            })
+            .ok_or(RegistrationError::Disconnected)??;
+        Ok(FetchSubscription { handle, events })
     }
 }
 
@@ -76,30 +72,43 @@ impl FetchSubscription {
         start_by: Option<Instant>,
     ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
-        self.events.reserve(id);
-        self.enqueue(id, request, start_by).map_err(|()| {
-            self.events.withdraw(id);
-            SendFailed(id)
-        })?;
-        Ok(id)
-    }
-
-    fn enqueue(&self, id: FetchId, request: Request, start_by: Option<Instant>) -> Result<(), ()> {
+        let registry = self.handle.scope.registry();
         #[cfg(feature = "test-hooks")]
-        if let Some(tx) = &self.mock {
+        if self.handle.mock_responses.is_some() {
+            let tx = registry
+                .with_client(self.handle.client_id, |dest| {
+                    let tx = dest.subscriber.clone()?;
+                    self.events.reserve(id);
+                    Some(tx)
+                })
+                .flatten()
+                .ok_or(SendFailed(id))?;
             let at = Instant::now();
             let event = if start_by.is_some_and(|end| at >= end) {
                 FetchEvent::NotStarted(id)
             } else {
-                tx.send(FetchEvent::Started(id, at))?;
+                if tx.send(FetchEvent::Started(id, at)).is_err() {
+                    return Ok(id);
+                }
                 FetchEvent::Response(id, self.handle.fetch_blocking(request))
             };
-            tx.send(event)?;
-            return Ok(());
+            // A concurrent retirement may have committed the abort already.
+            let _ = tx.send(event);
+            return Ok(id);
         }
-        self.handle
-            .request_tx
-            .send(BrokerRequest::Scheduled(id, request, start_by, None))
+        registry
+            .with_client(self.handle.client_id, |_| {
+                self.events.reserve(id);
+                self.handle
+                    .request_tx
+                    .send(BrokerRequest::Scheduled(id, request, start_by, None))
+                    .map_err(|()| {
+                        self.events.withdraw(id);
+                        SendFailed(id)
+                    })?;
+                Ok(id)
+            })
+            .unwrap_or(Err(SendFailed(id)))
     }
 
     /// Cancel a waiting or running request on this connection.

@@ -55,3 +55,16 @@ pub(super) fn test_client() -> NetClient {
         ..Default::default()
     })
 }
+
+pub(super) fn ok_response() -> crate::Response {
+    let url = url::Url::parse("http://example.com/r").unwrap();
+    crate::Response {
+        status: 200,
+        headers: Vec::new(),
+        body: bytes::Bytes::from_static(b"ok"),
+        url: url.clone(),
+        version: crate::HttpVersion::H1,
+        url_list: vec![url],
+        is_redirect_tainted: false,
+    }
+}
