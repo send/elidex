@@ -328,3 +328,19 @@ fn an_application_without_tabs_is_finished_only_after_its_first_tab() {
     let app_mode = app_at("", base());
     assert!(!app_mode.is_finished());
 }
+
+#[test]
+fn normal_removal_retires_the_retained_network() {
+    let mut app = threaded_app();
+    let process = spawn_network_process(client(true));
+    let handle = process.create_renderer_handle();
+    app.network_process = Some(process);
+    let (id, wakes) = add_tab(&mut app, handle.family(), |_| {});
+    wakes.recv_timeout(LIMIT).unwrap();
+    app.request_close(id, Instant::now());
+    app.pump_browser_messages();
+    assert!(!tab_ids(&app).contains(&id));
+    assert!(!handle
+        .create_sibling_handle()
+        .send(elidex_net::broker::RendererToNetwork::WebSocketClose(7)));
+}

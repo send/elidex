@@ -5,7 +5,7 @@
 //! OS thread spawned by [`super::handle::spawn_network_process`]
 //! and owns the [`NetworkProcessState`] for the broker's lifetime.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
@@ -23,8 +23,8 @@ use crate::NetClient;
 
 use super::cancel::{CancelMap, CancelMapEntryGuard, Reply};
 use super::{
-    BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
-    RendererToNetwork, Request,
+    BrokerRequest, FamilyId, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
+    Request,
 };
 
 #[cfg(test)]
@@ -105,7 +105,8 @@ pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
 /// A registered renderer.
 struct Client {
-    family: NetworkFamily,
+    family: FamilyId,
+    ended: Arc<std::sync::atomic::AtomicBool>,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
 }
 
@@ -114,9 +115,6 @@ struct NetworkProcessState {
     requests: Requests,
     /// Registered renderer clients, by `client_id`.
     clients: HashMap<u64, Client>,
-    /// The families that were ended. An owner that is left behind can make a
-    /// sibling at any later time, so an entry stays until the broker exits.
-    ended_families: HashSet<NetworkFamily>,
     /// Active WebSocket connections: `(client_id, conn_id)` → `WsHandle`.
     ws_handles: HashMap<(u64, u64), WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
@@ -163,7 +161,6 @@ impl NetworkProcessState {
             max_concurrent_fetches,
             requests: Requests::new(),
             clients: HashMap::new(),
-            ended_families: HashSet::new(),
             ws_handles: HashMap::new(),
             sse_handles: HashMap::new(),
             active_workers: 0,
@@ -186,6 +183,13 @@ impl NetworkProcessState {
                 None => break,
             }
         }
+    }
+
+    // A family can end after the control queue was drained this turn.
+    fn retired(&self, cid: u64) -> bool {
+        self.clients
+            .get(&cid)
+            .is_none_or(|c| c.ended.load(std::sync::atomic::Ordering::Acquire))
     }
 
     fn handle_request(&mut self, cid: u64, msg: BrokerRequest, client: &Arc<NetClient>) {
@@ -224,13 +228,12 @@ impl NetworkProcessState {
         if !self.clients.contains_key(&cid) {
             return;
         }
-        let msg = match msg {
+        match msg {
             BrokerRequest::Fetch(fetch_id, request) => {
-                return self.handle_fetch(cid, fetch_id, request, client)
+                self.handle_fetch(cid, fetch_id, request, client);
             }
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
-                return;
             }
             BrokerRequest::Scheduled(id, request, deadline) => {
                 self.enqueue(
@@ -242,10 +245,12 @@ impl NetworkProcessState {
                     },
                     client,
                 );
-                return;
             }
-            BrokerRequest::Message(msg) => msg,
-        };
+            BrokerRequest::Message(msg) => self.handle_message(cid, msg, client),
+        }
+    }
+
+    fn handle_message(&mut self, cid: u64, msg: RendererToNetwork, client: &NetClient) {
         match msg {
             RendererToNetwork::CancelFetch(fetch_id) => {
                 self.handle_cancel_fetch(cid, fetch_id);
@@ -274,6 +279,15 @@ impl NetworkProcessState {
                             WsEvent::failure(),
                         ));
                     }
+                    return;
+                }
+                if self.retired(cid) {
+                    let _ = self.clients[&cid]
+                        .response_tx
+                        .send(NetworkToRenderer::WebSocketEvent(
+                            conn_id,
+                            WsEvent::failure(),
+                        ));
                     return;
                 }
                 let handle = crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands);
@@ -309,6 +323,16 @@ impl NetworkProcessState {
                 // credentialless policy. The worker selects per URL.
                 let cookie_jar = (!client.credentialless && (origin.is_none() || with_credentials))
                     .then(|| client.cookie_jar_arc());
+                if self.retired(cid) {
+                    let _ =
+                        self.clients[&cid]
+                            .response_tx
+                            .send(NetworkToRenderer::EventSourceEvent(
+                                conn_id,
+                                SseEvent::FatalError("renderer unregistered".into()),
+                            ));
+                    return;
+                }
                 let handle = crate::sse::spawn_sse_thread(
                     url,
                     last_event_id,
@@ -445,6 +469,10 @@ impl NetworkProcessState {
                 self.not_started(&item);
                 continue;
             }
+            if self.retired(item.client) {
+                self.fail_fetch(item.client, item.id, "renderer unregistered");
+                continue;
+            }
             self.active_workers += 1;
             if let Some(events) = self.subscribers.get(&item.client) {
                 let _ = events.send(FetchEvent::Started(item.id, at));
@@ -504,18 +532,20 @@ impl NetworkProcessState {
             NetworkProcessControl::RegisterRenderer {
                 client_id,
                 family,
+                ended,
                 response_tx,
                 ack_tx,
             } => {
                 // Without the ack, the caller gets a handle that is
                 // unregistered from the start.
-                if self.ended_families.contains(&family) {
+                if ended.load(std::sync::atomic::Ordering::Acquire) {
                     return true;
                 }
                 self.clients.insert(
                     client_id,
                     Client {
                         family,
+                        ended,
                         response_tx,
                     },
                 );
@@ -530,9 +560,6 @@ impl NetworkProcessState {
                 true
             }
             NetworkProcessControl::EndFamily(family) => {
-                if !self.ended_families.insert(family) {
-                    return true;
-                }
                 let members: Vec<u64> = self
                     .clients
                     .iter()
@@ -651,7 +678,8 @@ mod tests {
         state.clients.insert(
             cid,
             Client {
-                family: NetworkFamily(cid),
+                family: FamilyId(cid),
+                ended: Arc::default(),
                 response_tx: tx,
             },
         );
@@ -691,7 +719,8 @@ mod tests {
         state.clients.insert(
             cid,
             Client {
-                family: NetworkFamily(cid),
+                family: FamilyId(cid),
+                ended: Arc::default(),
                 response_tx: tx,
             },
         );
@@ -841,7 +870,8 @@ mod tests {
         state.clients.insert(
             cid,
             Client {
-                family: NetworkFamily(cid),
+                family: FamilyId(cid),
+                ended: Arc::default(),
                 response_tx: resp_tx,
             },
         );
