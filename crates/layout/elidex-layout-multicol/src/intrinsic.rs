@@ -29,12 +29,16 @@ pub fn compute_multicol_intrinsic(
 ) -> IntrinsicSizes {
     let mut content = IntrinsicSizes::default();
     let mut spanners = IntrinsicSizes::default();
-    for segment in split_segments(dom, question.children()) {
+    let segments = split_segments(dom, question.children());
+    // The spanner that ends a segment is a block-level child of the box.
+    let beside_blocks = segments.len() > 1;
+    for segment in segments {
         let (largest, children) = match &segment {
             Segment::Normal(children) => (&mut content, children.as_slice()),
             Segment::Spanner(child) => (&mut spanners, std::slice::from_ref(child)),
         };
-        let sizes = compute_block_intrinsic(dom, &question.for_children(children), env);
+        let sizes =
+            compute_block_intrinsic(dom, &question.for_children(children, beside_blocks), env);
         largest.min_content = largest.min_content.max(sizes.min_content);
         largest.max_content = largest.max_content.max(sizes.max_content);
     }

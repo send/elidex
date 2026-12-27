@@ -241,3 +241,38 @@ fn a_vertical_container_counts_its_columns_down_the_page() {
     }
     differences.done();
 }
+
+/// The text and atomics of a segment are measured as in a block container that has the
+/// spanner among its children: an orthogonal atomic by its block extent, an inline box with its
+/// edges.
+#[test]
+fn the_runs_beside_a_spanner_are_measured_as_beside_a_block() {
+    const ORTHOGONAL: &str = "display:inline-block;writing-mode:vertical-rl;width:70px;height:20px";
+    const PADDED: &str = "display:inline;padding:0 20px";
+    let mut differences = Differences::default();
+    for child in [ORTHOGONAL, PADDED] {
+        for spanner_first in [false, true] {
+            let [block, multicol] = ["", "column-width:500px;column-gap:10px"].map(|css| {
+                let mut page = Page::new();
+                let body = page.body;
+                let (holder, multicol) = Holder::InlineBlock.add(&mut page, body, css);
+                let spanner = "column-span:all;width:1px;height:20px";
+                if spanner_first {
+                    page.add(multicol, spanner);
+                }
+                let inline = page.add(multicol, child);
+                let text = page.dom.create_text_ownerless_fixture("ab");
+                assert!(page.dom.append_child(inline, text));
+                if !spanner_first {
+                    page.add(multicol, spanner);
+                }
+                page.layout();
+                width(&page, holder)
+            });
+            assert!(block > 40., "{child}: {block}");
+            let what = format!("{child}, spanner first: {spanner_first}");
+            differences.check(&what, &[multicol], &[block]);
+        }
+    }
+    differences.done();
+}
