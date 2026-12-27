@@ -111,7 +111,10 @@ pub(crate) fn native_typed_array_fill(
         element_kind: ek,
         ..
     } = parts;
+    // §23.2.3.9 steps 4–5 precede *both* bounds, even for an empty range.
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
+    let mut scratch = [0_u8; 8];
+    let bpe = super::typed_array::coerce_element_to_le_bytes(ctx, ek, value, &mut scratch)?;
 
     let start_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let end_arg = args.get(2).copied().unwrap_or(JsValue::Undefined);
@@ -124,13 +127,9 @@ pub(crate) fn native_typed_array_fill(
         other => relative_index_u32(ctx.to_number(other)?, len_elem),
     };
 
+    // Step 8: any of the three conversions could detach the buffer.
+    parts.validate_bounds(ctx, "fill")?;
     if end_idx > start_idx {
-        // Coerce the user-supplied `value` exactly once — `valueOf`
-        // / `Symbol.toPrimitive` may have observable side effects,
-        // and the spec runs the conversion before any element
-        // writes (so a thrown coercion leaves the array unmodified).
-        let mut scratch = [0_u8; 8];
-        let bpe = super::typed_array::coerce_element_to_le_bytes(ctx, ek, value, &mut scratch)?;
         // Compute `abs` in `usize` with checked arithmetic so a
         // malformed receiver (which the upstream view-relative
         // bounds check would normally catch) cannot wrap u32 in

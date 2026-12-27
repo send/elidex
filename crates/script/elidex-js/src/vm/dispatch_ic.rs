@@ -42,10 +42,15 @@ impl VmInner {
             if let Some(slot) = self.ic_hit(func_id, ic_idx, obj_id) {
                 return self.resolve_slot(slot, obj_val);
             }
-            // The kinds that `get_property_val` reads in their own way have
-            // virtual names, so the ordinary walk is all that is left.
             let name_id = self.constant_to_string_id(func_id, name_idx)?;
             return match self.locate_property(obj_id, PropertyKey::String(name_id))? {
+                // A plain receiver can share its layout and prototype with
+                // a TypedArray. Never cache a prototype hit that would mask
+                // the latter's integer-indexed [[Get]] (§10.4.5.5).
+                #[cfg(feature = "engine")]
+                Some(found) if found.hops == 1 && self.is_canonical_numeric_name(name_id) => {
+                    self.resolve_property(found.result, obj_val)
+                }
                 Some(found) => self.ic_get_found(func_id, ic_idx, obj_id, &found),
                 None => Ok(JsValue::Undefined),
             };

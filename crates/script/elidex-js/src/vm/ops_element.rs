@@ -234,17 +234,11 @@ impl VmInner {
         use super::host;
         match self.get_object(id).kind {
             ObjectKind::HtmlCollection | ObjectKind::NodeList | ObjectKind::NamedNodeMap => {
-                // ECMA-262 §7.1.21 step 3. Only array indices can bypass
-                // string conversion before Web IDL named property lookup.
-                let key = match key {
-                    JsValue::Number(n) if try_as_array_index(n).is_none() => {
-                        match to_string(self, key) {
-                            Ok(sid) => JsValue::String(sid),
-                            Err(err) => return Some(Err(err)),
-                        }
-                    }
-                    _ => key,
-                };
+                // Non-index numbers use the ordinary name probe below.
+                // NodeList has no named getter.
+                if matches!(key, JsValue::Number(n) if try_as_array_index(n).is_none()) {
+                    return None;
+                }
                 // Visibility can query other host objects. Finish it before
                 // borrowing the DOM for the indexed or named lookup.
                 if let JsValue::String(sid) = key {
@@ -443,16 +437,26 @@ impl VmInner {
                 JsValue::Number(n) if n.is_finite() => {
                     let mut name = String::with_capacity(24);
                     super::coerce_format::write_number_es(n, &mut name);
-                    let Some(sid) = self.strings.lookup(&name) else {
-                        if let Some(i) = try_as_array_index(n) {
-                            if let Some(p) = super::array_index::lookup_for_get(self, id, i, None)?
-                            {
-                                return self.resolve_slot(p.slot, obj);
-                            }
+                    if let Some(sid) = self.strings.lookup(&name) {
+                        sid
+                    } else if let Some(i) = try_as_array_index(n) {
+                        if let Some(p) = super::array_index::lookup_for_get(self, id, i, None)? {
+                            return self.resolve_slot(p.slot, obj);
                         }
                         return Ok(missing);
-                    };
-                    sid
+                    } else {
+                        // §7.1.21 step 3. Only a supported name needs an ID
+                        // for Web IDL visibility and the normal property walk.
+                        #[cfg(feature = "engine")]
+                        let supported =
+                            super::host::legacy_own::supports_uninterned_name(self, id, &name)?;
+                        #[cfg(not(feature = "engine"))]
+                        let supported = false;
+                        if !supported {
+                            return Ok(missing);
+                        }
+                        self.strings.intern(&name)
+                    }
                 }
                 _ => to_string(self, key)?,
             };
@@ -573,6 +577,22 @@ impl VmInner {
         }
     }
 
+    #[cfg(feature = "engine")]
+    pub(super) fn is_canonical_numeric_name(&mut self, sid: StringId) -> bool {
+        // Only numeric spellings, NaN and Infinity can be canonical.
+        // Avoid a number round trip for ordinary prototype method names.
+        matches!(
+            self.strings
+                .get(sid)
+                .first()
+                .and_then(|&c| u8::try_from(c).ok()),
+            Some(b'-' | b'0'..=b'9' | b'I' | b'N')
+        ) && !matches!(
+            classify_typed_array_string_key(self, sid),
+            TypedArrayStringKey::NotNumeric
+        )
+    }
+
     // §§10.4.5.6–7. None for non-numeric names, otherwise whether the index is invalid.
     #[cfg(feature = "engine")]
     pub(super) fn invalid_typed_index(
@@ -593,12 +613,13 @@ impl VmInner {
         let PropertyKey::String(sid) = key else {
             return None;
         };
+        // As in walk_property, an absent heap slot ends the lookup.
         let ObjectKind::TypedArray {
             buffer_id,
             byte_length,
             element_kind,
             ..
-        } = self.get_object(id).kind
+        } = self.objects.get(id.0 as usize)?.as_ref()?.kind
         else {
             return None;
         };
@@ -675,7 +696,7 @@ impl VmInner {
     /// ECMA-262 §10.4.5.18 TypedArraySetElement. Only non-numeric keys
     /// fall through to ordinary property assignment.
     #[cfg(feature = "engine")]
-    fn try_typed_array_element_set(
+    pub(super) fn try_typed_array_element_set(
         &mut self,
         id: super::value::ObjectId,
         key: JsValue,

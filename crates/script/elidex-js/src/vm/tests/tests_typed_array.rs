@@ -757,3 +757,24 @@ fn conversion_typed_array_store_precedes_index_check() {
          n === 6 && a[0] === 6 && errors === 2;"
     ));
 }
+
+#[test]
+fn conversion_typed_array_named_numeric_key_skips_prototype() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "
+        var a = new Uint8Array(0), n = 0, v = {valueOf(){return ++n;}};
+        Uint8Array.prototype.NaN = 42;
+        function write(x) { x.NaN = v; x['NaN'] = v; }
+        function read(x) { return x.NaN; }
+        var plain = Object.create(Uint8Array.prototype);
+        var hidden = read(plain) === 42 && read(a) === undefined;
+        write(a); write(a);
+        var other = Object.create(a);
+        other.NaN = v;
+        a.normal = 3;
+        hidden && a.NaN === undefined && a.normal === 3 && n === 4 &&
+        !Object.prototype.hasOwnProperty.call(other, 'NaN');
+    "
+    ));
+}
