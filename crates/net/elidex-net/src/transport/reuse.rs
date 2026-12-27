@@ -742,20 +742,23 @@ async fn fresh_retry_waits_behind_an_earlier_dial_after_eof() {
         NetErrorKind::Other,
     ] {
         let (_, peer, request) = setup().await;
-        let transport = HttpTransport::with_config(TransportConfig {
+        let mut transport = HttpTransport::with_config(TransportConfig {
             allow_private_ips: true,
             max_connections_per_origin: 1,
-            request_timeout: Duration::from_secs(2),
+            request_timeout: Duration::from_secs(4),
             ..Default::default()
         });
+        transport.reuse_wait = Duration::from_secs(2);
+        let registered = std::cell::Cell::new(false);
         let cancel = crate::CancelHandle::new();
         let client = async {
             transport.send(&request, None).await.unwrap();
-            transport
-                .send(&request, Some(&cancel))
-                .await
-                .unwrap_err()
-                .kind
+            let result = transport.send(&request, Some(&cancel)).await;
+            assert!(
+                registered.get(),
+                "retry ended before registration: {result:?}"
+            );
+            result.unwrap_err().kind
         };
         let server = async {
             let (mut first, _) = peer.accept().await.unwrap();
@@ -771,6 +774,7 @@ async fn fresh_retry_waits_behind_an_earlier_dial_after_eof() {
             while transport.waiting() != 1 {
                 tokio::task::yield_now().await;
             }
+            registered.set(true);
             if outcome == NetErrorKind::Cancelled {
                 cancel.cancel();
             }
@@ -784,6 +788,8 @@ async fn fresh_retry_waits_behind_an_earlier_dial_after_eof() {
             if outcome == NetErrorKind::Other {
                 let (mut retry, _) = peer.accept().await.unwrap();
                 assert!(head(&mut retry).await.starts_with(b"GET "));
+                // This case checks the retry count. The redirect test checks
+                // credentials by reusing a successful retry for the next PUT.
                 drop(retry);
             }
         };
@@ -795,5 +801,75 @@ async fn fresh_retry_waits_behind_an_earlier_dial_after_eof() {
         assert_eq!(kind, outcome);
         assert_eq!(transport.waiting(), 0);
         assert!(peer.accept().now_or_never().is_none());
+    }
+}
+
+#[tokio::test]
+async fn cancelled_waiter_wins_over_deadline_and_stream_changes() {
+    for ended in [false, true] {
+        for cancelled in [true, false] {
+            tokio::time::timeout(Duration::from_secs(6), async {
+                let (mut transport, peer, request) = setup().await;
+                Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+                let mut first = Box::pin(transport.send(&request, None));
+                let mut tcp = tokio::select! {
+                    r = &mut first => panic!("{r:?}"),
+                    s = async {
+                        let (mut s, _) = peer.accept().await.unwrap();
+                        s.read_exact(&mut [0;24]).await.unwrap();
+                        s.write_all(&[0,0,6,4,0,0,0,0,0,0,3,0,0,0,1]).await.unwrap();
+                        headers(&mut s, 1).await;
+                        s
+                    } => s
+                };
+                let flow = transport.pool.test_flow().unwrap();
+                let mut short = request.clone();
+                short.url.set_path("/waiting");
+                let limit = Duration::from_secs(2);
+                transport
+                    .deadline_override
+                    .set((short.url.clone(), limit))
+                    .unwrap();
+                let cancel = crate::CancelHandle::new();
+                let mut waiting = Box::pin(transport.send(&short, Some(&cancel)));
+                tokio::time::pause();
+                assert!(waiting.as_mut().now_or_never().is_none());
+                assert_eq!(transport.waiting(), 1);
+                tokio::time::advance(limit).await;
+                tokio::time::resume();
+                // Do not poll the waiter until every competing event is ready.
+                let live = if ended {
+                    drop(tcp);
+                    while !flow.ended() {
+                        tokio::task::yield_now().await;
+                    }
+                    None
+                } else {
+                    tcp.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2])
+                        .await
+                        .unwrap();
+                    flow.wait_for_multiplexing().await;
+                    Some(tcp)
+                };
+                if cancelled {
+                    cancel.cancel();
+                }
+                let expected = if cancelled {
+                    NetErrorKind::Cancelled
+                } else {
+                    NetErrorKind::Timeout
+                };
+                assert_eq!(waiting.await.unwrap_err().kind, expected);
+                assert_eq!(transport.waiting(), 0);
+                drop(first);
+                if let Some(mut peer) = live {
+                    while let Ok((kind, _, _)) = frame(&mut peer).await {
+                        assert_ne!(kind, 1, "expired request sent HEADERS");
+                    }
+                }
+            })
+            .await
+            .unwrap();
+        }
     }
 }

@@ -72,6 +72,11 @@ fn client(short: Option<url::Url>) -> crate::NetClient {
         },
         ..Default::default()
     });
+    client
+        .transport
+        .reuse_override
+        .set(Duration::from_secs(3))
+        .unwrap();
     if let Some(url) = short {
         client
             .transport
@@ -118,7 +123,13 @@ fn full_origin_waits_until_reuse_or_its_own_deadline() {
             a.events().recv_timeout(WAIT),
             Ok(FetchEvent::Response(_, Ok(_)))
         ));
-        if !expires {
+        if expires {
+            held[0].set_nonblocking(true).unwrap();
+            assert_eq!(
+                held[0].peek(&mut [0]).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        } else {
             receive(&held[0]);
             held[0].write_all(OK).unwrap();
             assert!(

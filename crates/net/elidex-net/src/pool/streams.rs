@@ -42,6 +42,15 @@ impl Flow {
     }
 
     #[cfg(test)]
+    pub(super) async fn wait_for_zero(&self) {
+        self.state
+            .subscribe()
+            .wait_for(|s| s.limit == 0 && !s.ended)
+            .await
+            .unwrap();
+    }
+
+    #[cfg(test)]
     pub(crate) async fn wait_for_multiplexing(&self) {
         self.state
             .subscribe()

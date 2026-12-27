@@ -2,6 +2,23 @@ use super::*;
 use futures_util::FutureExt;
 use tokio::net::TcpListener;
 
+use futures_util::task::{waker, ArcWake};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::Context;
+
+struct Count(AtomicUsize);
+impl ArcWake for Count {
+    fn wake_by_ref(this: &Arc<Self>) {
+        this.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .expect("capacity wait stalled")
+}
+
 fn make_pool(max: usize, total: usize) -> ConnectionPool {
     let connector = Connector::with_config(crate::connector::ConnectorConfig {
         allow_private_ips: true,
@@ -22,7 +39,7 @@ async fn endpoint() -> (TcpListener, url::Url) {
 async fn capacity_wait_preserves_order_after_cancellation() {
     let (_peer, url) = endpoint().await;
     let pool = make_pool(1, 1);
-    let first = pool.acquire(&url, true, false).await.unwrap();
+    let first = bounded(pool.acquire(&url, true, false)).await.unwrap();
     let mut waiting: Vec<_> = (0..10)
         .map(|_| Box::pin(pool.acquire(&url, true, false)))
         .collect();
@@ -50,11 +67,12 @@ async fn capacity_wait_preserves_order_after_cancellation() {
 async fn capacity_wait_can_reuse_during_global_pressure() {
     let (_peer, url) = endpoint().await;
     let pool = make_pool(2, 1);
-    let PooledConnection::H1(mut first) = pool.acquire(&url, true, false).await.unwrap().0 else {
+    let PooledConnection::H1(mut first) = bounded(pool.acquire(&url, true, false)).await.unwrap().0
+    else {
         panic!()
     };
-    first.sender.ready().await.unwrap();
-    let _permit = pool.global_semaphore.acquire().await.unwrap();
+    bounded(first.sender.ready()).await.unwrap();
+    let _permit = bounded(pool.global_semaphore.acquire()).await.unwrap();
     let mut next = Box::pin(pool.acquire(&url, true, false));
     assert!(next.as_mut().now_or_never().is_none());
     pool.checkin(&url, first, true);
@@ -97,7 +115,7 @@ async fn older_stream_waiter_keeps_priority_after_a_dial_candidate_changes() {
     origin.active_h1 = 1;
     origin.h2_sender[1] = Some(h2.clone());
     pool.pools.lock().unwrap().insert(key, origin);
-    let permit = pool.global_semaphore.acquire().await.unwrap();
+    let permit = bounded(pool.global_semaphore.acquire()).await.unwrap();
     let mut p = Box::pin(pool.acquire(&url, true, false));
     let mut fresh = Box::pin(pool.acquire(&url, true, true));
     assert!(p.as_mut().now_or_never().is_none());
@@ -140,17 +158,17 @@ async fn old_stream_release_cannot_wake_a_replacement_or_let_late_requests_pass(
     pool.finish_h2(&url, true, &new.id, false);
     let mut late = Box::pin(pool.acquire(&url, true, false));
     assert!(late.as_mut().now_or_never().is_none());
-    let (PooledConnection::H2(conn), true) = early.await.unwrap() else {
+    let (PooledConnection::H2(conn), true) = bounded(early).await.unwrap() else {
         panic!()
     };
     assert!(Arc::ptr_eq(&conn.id, &new.id));
     new.flow.publish(2, false);
-    assert!(late.await.unwrap().1);
+    assert!(bounded(late).await.unwrap().1);
     new.flow.publish(1, false);
     pool.finish_h2(&url, true, &new.id, false);
     assert!(pool.acquire(&url, true, false).now_or_never().is_none());
     pool.finish_h2(&url, true, &new.id, false);
-    assert!(pool.acquire(&url, true, false).await.unwrap().1);
+    assert!(bounded(pool.acquire(&url, true, false)).await.unwrap().1);
     pool.finish_h2(&url, true, &new.id, true);
     assert!(pool.pools.lock().unwrap().is_empty());
 }
@@ -168,8 +186,14 @@ async fn fresh_waiter_cannot_block_an_independent_stream() {
     let mut fresh = Box::pin(pool.acquire(&url, true, true));
     assert!(fresh.as_mut().now_or_never().is_none());
     let mut other = Box::pin(pool.acquire(&url, true, false));
-    assert!(other.as_mut().now_or_never().is_none());
+    let calls = Arc::new(Count(AtomicUsize::new(0)));
+    let wake = waker(calls.clone());
+    assert!(
+        std::future::Future::poll(other.as_mut(), &mut Context::from_waker(&wake)).is_pending()
+    );
+    calls.0.store(0, Ordering::Relaxed);
     h2.flow.publish(2, false);
+    assert!(calls.0.load(Ordering::Relaxed) > 0);
     assert!(
         tokio::time::timeout(Duration::from_secs(1), other)
             .await
@@ -185,23 +209,15 @@ async fn fresh_waiter_cannot_block_an_independent_stream() {
 
 #[tokio::test]
 async fn only_the_head_wakes_on_a_single_return() {
-    use futures_util::task::{waker, ArcWake};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::task::Context;
-    struct Count(AtomicUsize);
-    impl ArcWake for Count {
-        fn wake_by_ref(this: &Arc<Self>) {
-            this.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
     for count in [72, 1000] {
         let (_peer, url) = endpoint().await;
         let pool = make_pool(1, 1);
-        let (PooledConnection::H1(mut h), _) = pool.acquire(&url, true, false).await.unwrap()
+        let (PooledConnection::H1(mut h), _) =
+            bounded(pool.acquire(&url, true, false)).await.unwrap()
         else {
             panic!()
         };
-        h.sender.ready().await.unwrap();
+        bounded(h.sender.ready()).await.unwrap();
         let calls = Arc::new(Count(AtomicUsize::new(0)));
         let wake = waker(calls.clone());
         let mut waiting: Vec<_> = (0..count)
@@ -258,7 +274,7 @@ async fn first_stream_wait_returns_both_dial_slots_and_survives_cleanup() {
         true,
         h2.id.clone(),
         &mut slot,
-        pool.global_semaphore.acquire().await.unwrap(),
+        bounded(pool.global_semaphore.acquire()).await.unwrap(),
     );
     let mut first = Box::pin(h2.flow.first());
     assert!(first.as_mut().now_or_never().is_none());
@@ -282,7 +298,7 @@ async fn first_stream_wait_returns_both_dial_slots_and_survives_cleanup() {
     drop(other_conn);
     pool.release_h1(&other);
     h2.flow.publish(1, false);
-    first.await.unwrap();
+    bounded(first).await.unwrap();
     pool.update(&key, |o| o.h2_sender[1] = Some(h2.clone()));
     drop(opening);
     assert!(waiting[0].as_mut().now_or_never().is_none());
@@ -299,12 +315,13 @@ async fn only_the_last_slot_is_reserved_for_an_older_dial() {
         for fresh in [false, true] {
             let (_peer, url) = endpoint().await;
             let pool = make_pool(limit, 1);
-            let (PooledConnection::H1(mut h), _) = pool.acquire(&url, true, false).await.unwrap()
+            let (PooledConnection::H1(mut h), _) =
+                bounded(pool.acquire(&url, true, false)).await.unwrap()
             else {
                 panic!()
             };
-            h.sender.ready().await.unwrap();
-            let permit = pool.global_semaphore.acquire().await.unwrap();
+            bounded(h.sender.ready()).await.unwrap();
+            let permit = bounded(pool.global_semaphore.acquire()).await.unwrap();
             let mut older = Box::pin(pool.acquire(&url, false, fresh));
             assert!(older.as_mut().now_or_never().is_none());
             pool.checkin(&url, h, true);
@@ -332,11 +349,12 @@ async fn reuse_after_a_permit_grant_returns_it_for_another_origin() {
     let (_peer, url) = endpoint().await;
     let (_other, second) = endpoint().await;
     let pool = make_pool(2, 1);
-    let (PooledConnection::H1(mut h), _) = pool.acquire(&url, true, false).await.unwrap() else {
+    let (PooledConnection::H1(mut h), _) = bounded(pool.acquire(&url, true, false)).await.unwrap()
+    else {
         panic!()
     };
-    h.sender.ready().await.unwrap();
-    let permit = pool.global_semaphore.acquire().await.unwrap();
+    bounded(h.sender.ready()).await.unwrap();
+    let permit = bounded(pool.global_semaphore.acquire()).await.unwrap();
     let mut next = Box::pin(pool.acquire(&url, true, false));
     assert!(next.as_mut().now_or_never().is_none());
     drop(permit);
@@ -352,4 +370,123 @@ async fn reuse_after_a_permit_grant_returns_it_for_another_origin() {
     pool.release_h1(&url);
     pool.release_h1(&second);
     assert!(pool.pools.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actual_zero_settings_release_both_slots_and_wake_the_next_dial() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for cancel in [false, true] {
+        bounded(async {
+            let (peer, url) = endpoint().await;
+            let key = OriginKey::from_url(&url).unwrap();
+            let mut pool = make_pool(1, 1);
+            pool.loopback_h2 = true;
+            pool.wait_for_zero_once = true.into();
+            let mut first = Box::pin(pool.acquire(&url, true, false));
+            let server = async {
+                let (mut tcp, _) = peer.accept().await.unwrap();
+                tcp.read_exact(&mut [0; 24]).await.unwrap();
+                tcp.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0])
+                    .await
+                    .unwrap();
+                while pool.pools.lock().unwrap()[&key].opening[1].is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                tcp
+            };
+            let tcp = tokio::select! {
+                socket = server => socket,
+                _ = &mut first => panic!("first stream bypassed zero SETTINGS"),
+            };
+            assert_eq!(pool.global_semaphore.available_permits(), 1);
+            assert_eq!(pool.pools.lock().unwrap()[&key].active_h1, 0);
+            let mut next = Box::pin(pool.acquire(&url, true, false));
+            assert!(next.as_mut().now_or_never().is_none());
+            assert_eq!(pool.waiting(), 1);
+            let release = async {
+                if cancel {
+                    drop(first);
+                    drop(tcp);
+                } else {
+                    drop(tcp);
+                    assert!(first.await.is_err());
+                }
+            };
+            let (result, ()) = tokio::join!(biased; next, release);
+            let (PooledConnection::H2(conn), false) = result.unwrap() else {
+                panic!()
+            };
+            pool.finish_h2(&url, true, &conn.id, true);
+            assert!(pool.pools.lock().unwrap().is_empty());
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn returned_h1_displaces_a_fresh_permit_waiter_until_checkout() {
+    bounded(async {
+        let (_peer, url) = endpoint().await;
+        let key = OriginKey::from_url(&url).unwrap();
+        let pool = make_pool(2, 1);
+        let (PooledConnection::H1(mut idle), _) = pool.acquire(&url, true, false).await.unwrap()
+        else {
+            panic!()
+        };
+        idle.sender.ready().await.unwrap();
+        let (h2, _server) = multiplexed().await;
+        pool.update(&key, |origin| {
+            origin.active_h1 += 1;
+            origin.h2_sender[1] = Some(h2.clone());
+        });
+        let permit = pool.global_semaphore.acquire().await.unwrap();
+        let mut normal = Box::pin(pool.acquire(&url, true, false));
+        let mut fresh = Box::pin(pool.acquire(&url, true, true));
+        assert!(normal.as_mut().now_or_never().is_none());
+        assert!(fresh.as_mut().now_or_never().is_none());
+        pool.release_h1(&url);
+        assert!(fresh.as_mut().now_or_never().is_none());
+        drop(permit);
+        assert_eq!(pool.global_semaphore.available_permits(), 0);
+        pool.checkin(&url, idle, true);
+        assert!(fresh.as_mut().now_or_never().is_none());
+        assert_eq!(pool.global_semaphore.available_permits(), 1);
+        assert!(matches!(normal.await, Ok((PooledConnection::H1(_), true))));
+        assert!(!fresh.await.unwrap().1);
+        pool.release_h1(&url);
+        pool.release_h1(&url);
+        pool.finish_h2(&url, true, &h2.id, true);
+        assert!(pool.pools.lock().unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cancelling_an_in_progress_dial_wakes_the_registered_successor() {
+    bounded(async {
+        let (peer, url) = endpoint().await;
+        let mut pool = make_pool(1, 1);
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        pool.connect_gate = Some(gate.clone());
+        let mut first = Box::pin(pool.acquire(&url, true, false));
+        let _peer = tokio::select! {
+            s = peer.accept() => s.unwrap(),
+            _ = &mut first => panic!("connection crossed closed gate"),
+        };
+        let mut next = Box::pin(pool.acquire(&url, true, false));
+        let calls = Arc::new(Count(AtomicUsize::new(0)));
+        let wake = waker(calls.clone());
+        assert!(
+            std::future::Future::poll(next.as_mut(), &mut Context::from_waker(&wake)).is_pending()
+        );
+        assert_eq!(pool.waiting(), 1);
+        calls.0.store(0, Ordering::Relaxed);
+        drop(first);
+        assert!(calls.0.load(Ordering::Relaxed) > 0);
+        gate.add_permits(2);
+        assert!(!next.await.unwrap().1);
+        pool.release_h1(&url);
+        assert!(pool.pools.lock().unwrap().is_empty());
+    })
+    .await;
 }

@@ -61,6 +61,8 @@ impl Default for TransportConfig {
 /// HTTP transport that sends requests through a connection pool.
 pub struct HttpTransport {
     #[cfg(test)]
+    pub(crate) reuse_override: std::sync::OnceLock<Duration>,
+    #[cfg(test)]
     pub(crate) deadline_override: std::sync::OnceLock<(url::Url, Duration)>,
     pool: Arc<ConnectionPool>,
     config: TransportConfig,
@@ -103,6 +105,8 @@ impl HttpTransport {
             pool,
             config,
             reuse_wait: Duration::from_millis(10),
+            #[cfg(test)]
+            reuse_override: std::sync::OnceLock::new(),
             #[cfg(test)]
             deadline_override: std::sync::OnceLock::new(),
         }
@@ -224,7 +228,10 @@ impl HttpTransport {
 
             // Read body with size limit
             let body = self.read_body(hyper_resp.into_body(), version).await?;
-            guard.finish(deadline, self.reuse_wait).await;
+            let wait = self.reuse_wait;
+            #[cfg(test)]
+            let wait = self.reuse_override.get().copied().unwrap_or(wait);
+            guard.finish(deadline, wait).await;
 
             Ok(Response {
                 status,

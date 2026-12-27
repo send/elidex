@@ -144,6 +144,8 @@ pub struct ConnectionPool {
     pools: Arc<Mutex<HashMap<OriginKey, OriginPool>>>,
     global_semaphore: tokio::sync::Semaphore,
     #[cfg(test)]
+    wait_for_zero_once: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
     pub(crate) loopback_h2: bool,
     #[cfg(test)]
     pub(crate) connect_gate: Option<Arc<tokio::sync::Semaphore>>,
@@ -174,6 +176,8 @@ impl ConnectionPool {
         Self {
             connectors: [Arc::new(connector.separate_sessions()), Arc::new(connector)],
             cleanup: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            wait_for_zero_once: false.into(),
             #[cfg(test)]
             loopback_h2: false,
             #[cfg(test)]
@@ -324,6 +328,13 @@ impl ConnectionPool {
             NetError::with_source(NetErrorKind::Other, "HTTP connection task failed", e)
         })??;
         if let PooledConnection::H2(sender) = &connection {
+            #[cfg(test)]
+            if self
+                .wait_for_zero_once
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
+                sender.flow.wait_for_zero().await;
+            }
             let _opening =
                 wait::Opening::begin(self, key, credentials, sender.id.clone(), &mut slot, permit);
             sender.flow.first().await?;
