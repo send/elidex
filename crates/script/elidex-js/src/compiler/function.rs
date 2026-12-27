@@ -481,6 +481,7 @@ mod tests {
     use super::super::stmt::compile_stmt;
     use super::*;
     use crate::ast::StmtKind;
+    use crate::vm::CompileOptions;
 
     fn analyze(source: &str) -> (Program, ScopeAnalysis) {
         let output = crate::parse_script(source);
@@ -732,7 +733,8 @@ mod tests {
         for source in SCOPED {
             let (program, mut analysis) = analyze(source);
             analysis.stmt_scopes.clear();
-            let error = compile(&program, &analysis, source).expect_err(source);
+            let error = compile(&program, &analysis, source, CompileOptions::not_installed())
+                .expect_err(source);
             assert!(
                 error.message.contains("no scope found"),
                 "{source}: {error}"
@@ -747,7 +749,8 @@ mod tests {
         for part in [ScopePart::TryBlock, ScopePart::Catch, ScopePart::Finalizer] {
             let (program, mut analysis) = analyze(source);
             analysis.stmt_scopes.remove(&(program.body[0], part));
-            let error = compile(&program, &analysis, source).expect_err(source);
+            let error = compile(&program, &analysis, source, CompileOptions::not_installed())
+                .expect_err(source);
             assert!(
                 error
                     .message
@@ -766,7 +769,13 @@ mod tests {
             for scope_idx in analysis.stmt_scopes.values_mut() {
                 *scope_idx = other;
             }
-            let error = compile(&program, &analysis, &source).expect_err(&source);
+            let error = compile(
+                &program,
+                &analysis,
+                &source,
+                CompileOptions::not_installed(),
+            )
+            .expect_err(&source);
             assert!(
                 error.message.contains("scope of another function"),
                 "{source}: {error}"

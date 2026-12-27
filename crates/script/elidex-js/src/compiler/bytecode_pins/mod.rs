@@ -32,6 +32,7 @@ use std::fmt::Write as _;
 use crate::bytecode::compiled::{CompiledFunction, Constant, FunctionName};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 use sources::{non_strict_sources, strict_sources, Source, DIRECTIVE};
 
@@ -57,7 +58,7 @@ fn bytes_of(func: &CompiledFunction, place: &str, out: &mut String) {
 }
 
 fn entry(source: &Source) -> String {
-    let script = compile_script(&source.text)
+    let script = compile_script(&source.text, CompileOptions::not_installed())
         .unwrap_or_else(|e| panic!("{} does not compile: {e}", source.name));
     let mut out = format!(
         "{ENTRY}{}\n----- source\n{}\n----- disassembly\n{}----- bytes\n",

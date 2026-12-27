@@ -56,7 +56,7 @@ use elidex_script_session::{
 
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
-use super::super::{NativeFn, VmInner};
+use super::super::{CompileOptions, NativeFn, VmInner};
 use super::dispatch_target::{target_from_this, DispatchTarget};
 use super::event_target::require_receiver;
 use crate::compiler::compile_function_expression;
@@ -682,6 +682,10 @@ fn activate_event_handler(
     }
 }
 
+/// What [`CompileOptions::for_event_handler`] takes. Only this file can make
+/// one, and [`VmInner::lazy_compile_handler`] does.
+pub(in crate::vm) struct HandlerGate(());
+
 impl VmInner {
     /// Compile an inline handler body as `function name(event) { <body> }`
     /// ([`handler_script`]) and return the callable's `ObjectId` (WHATWG HTML
@@ -713,7 +717,8 @@ impl VmInner {
         name: &str,
         body: &str,
     ) -> Result<Option<ObjectId>, VmError> {
-        let script = match compile_function_expression(&handler_script(name, body)) {
+        let options = CompileOptions::for_event_handler(HandlerGate(()));
+        let script = match compile_function_expression(&handler_script(name, body), options) {
             Ok(script) => script,
             Err(e) if e.is_resource_limit() => return Err(e.into()),
             Err(e) => {

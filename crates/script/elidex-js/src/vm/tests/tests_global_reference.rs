@@ -20,6 +20,7 @@ use super::tests_script_evaluation::{self as script_evaluation, run};
 use super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 /// `script` as strict code: every script of this file is.
 fn strict(script: &str) -> String {
@@ -519,7 +520,7 @@ fn what_runs_before_a_name_is_resolved_is_seen_by_it() {
 
 /// The pc and the name of each op of the listing, nested functions included.
 fn ops(source: &str) -> Vec<(u32, String)> {
-    disassemble_script(&compile_script(&strict(source)).unwrap())
+    disassemble_script(&compile_script(&strict(source), CompileOptions::not_installed()).unwrap())
         .lines()
         .filter_map(|line| {
             let (pc, rest) = line.trim().split_once(": ")?;
@@ -580,7 +581,7 @@ fn the_reference_ops_have_the_line_of_the_name() {
         "0;\nvar [x\n=\n1] = [];",
         "0;\n[x\n=\n1] = [];",
     ] {
-        let script = compile_script(&strict(source)).unwrap();
+        let script = compile_script(&strict(source), CompileOptions::not_installed()).unwrap();
         let found: Vec<u32> = ops(source)
             .into_iter()
             .filter(|(_, op)| op == "ResolveGlobal" || op == "SetGlobalRef")

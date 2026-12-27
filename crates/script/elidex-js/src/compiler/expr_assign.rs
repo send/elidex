@@ -492,6 +492,7 @@ pub(super) fn emit_type_error(
 mod tests {
     use super::*;
     use crate::compiler::resolve::build_function_scopes;
+    use crate::vm::CompileOptions;
     use crate::{analyze_scopes, parse_script};
 
     #[test]
@@ -511,7 +512,7 @@ mod tests {
                 let source = format!(
                     "function g() {{ const x = 1; {update}; function f() {{ {update}; }} }}"
                 );
-                let script = compile_script(&source).unwrap();
+                let script = compile_script(&source, CompileOptions::not_installed()).unwrap();
                 let outer = nested(&script.top_level).unwrap();
                 let inner = nested(outer).unwrap();
                 for (function, load) in [(outer, Op::GetLocal), (inner, Op::GetUpvalue)] {

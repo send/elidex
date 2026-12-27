@@ -17,6 +17,7 @@ pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
 mod collections;
+mod compile_options;
 mod construct_admission;
 #[cfg(feature = "engine")]
 pub mod consumer_dispatcher;
@@ -107,6 +108,7 @@ pub(crate) mod worker_thread;
 #[cfg(feature = "engine")]
 pub(crate) mod wrapper_intern;
 
+pub(crate) use compile_options::CompileOptions;
 #[cfg(feature = "engine")]
 pub(crate) use temp_root::VmTempRoot;
 
