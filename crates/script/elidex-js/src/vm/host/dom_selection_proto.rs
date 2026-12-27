@@ -295,10 +295,7 @@ pub(super) fn require_selection_receiver(
 // Error mapping (SelectionError → DOMException)
 // ---------------------------------------------------------------------------
 
-/// Map engine selection errors to JS exceptions. For removeRange() with a
-/// different Range, the engine supplies InvalidState and this mapper emits
-/// InvalidStateError. Selection API §3 requires NotFoundError
-/// (#11-selection-api-algorithm-conformance).
+/// Map selection errors to DOM exceptions (Selection API §3).
 ///
 /// Shared with sibling [`super::dom_selection_mutation`].
 pub(super) fn map_selection_error(
@@ -318,6 +315,10 @@ pub(super) fn map_selection_error(
         SelectionError::InvalidState => (
             ctx.vm.well_known.dom_exc_invalid_state_error,
             "Selection has no current Range",
+        ),
+        SelectionError::NotFound => (
+            ctx.vm.well_known.dom_exc_not_found_error,
+            "The range is not associated with this selection",
         ),
         SelectionError::OutOfRange => (
             ctx.vm.well_known.dom_exc_index_size_error,
@@ -589,15 +590,11 @@ fn native_selection_get_direction(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     require_selection_receiver(ctx, this, "direction")?;
-    let d = read_selection(ctx, "direction", |s, reg, dom, _doc| {
-        s.current_direction(reg, dom)
-    })?;
+    let d = read_selection(ctx, "direction", |s, _, _, _| s.current_direction())?;
     let sid = match d {
         SelectionDirection::Forward => ctx.vm.well_known.selection_dir_forward,
         SelectionDirection::Backward => ctx.vm.well_known.selection_dir_backward,
-        // For an empty or genuinely directionless selection, §3 returns "none" and the
-        // VM returns "directionless" (#11-selection-api-algorithm-conformance, facet c).
-        SelectionDirection::Directionless => ctx.vm.well_known.selection_dir_directionless,
+        SelectionDirection::Directionless => ctx.vm.well_known.selection_dir_none,
     };
     Ok(JsValue::String(sid))
 }
