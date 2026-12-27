@@ -152,7 +152,7 @@ pub fn parse_value_for_property(
 /// `#ff0000`). [`CssValue::to_css_string`] comma-joins every
 /// [`CssValue::List`] because the type does not record its separator
 /// (slot `#11-cssvalue-list-separator-fidelity`); for space-separated
-/// list properties (`text-decoration-line`, grid track lists) the
+/// list properties (e.g. grid track lists) the
 /// comma-joined string does NOT re-parse, so the declaration silently
 /// vanishes from cascade-visible CSS. Before this single-derivation
 /// unification the inline path stored raw attribute substrings (which
