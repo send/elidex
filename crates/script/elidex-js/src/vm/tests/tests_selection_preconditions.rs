@@ -726,7 +726,7 @@ fn selection_change_coalesces_until_dispatch() {
 
 #[test]
 fn selection_change_does_not_cross_documents() {
-    for replace in [false, true] {
+    for (replace, select_next) in [(false, false), (false, true), (true, false)] {
         let mut vm = Vm::new();
         let mut session = elidex_script_session::SessionCore::new();
         let mut dom = elidex_ecs::EcsDom::new();
@@ -764,9 +764,45 @@ fn selection_change_does_not_cross_documents() {
         unsafe { bind_vm(&mut vm, &mut session, &mut dom, next) };
         run(
             &mut vm,
-            "document.addEventListener('selectionchange', () => { n += 10; })",
+            if select_next {
+                "document.addEventListener('selectionchange', () => { n += 10; }); document.getSelection().collapse(document, 0)"
+            } else {
+                "document.addEventListener('selectionchange', () => { n += 10; })"
+            },
         );
-        assert_eq!(count(&mut vm), if replace { 1.0 } else { 0.0 });
+        let expected = if select_next {
+            10.0
+        } else if replace {
+            1.0
+        } else {
+            0.0
+        };
+        assert_eq!(count(&mut vm), expected);
         vm.unbind();
     }
+}
+
+#[test]
+fn selection_change_observes_a_call_before_unbind() {
+    let mut vm = Vm::new();
+    let mut session = elidex_script_session::SessionCore::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    let root = dom.create_document_root();
+    // SAFETY: both objects remain live throughout both brackets.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+    run(&mut vm, SETUP);
+    let JsValue::Object(f) = vm
+        .eval("s.collapse(pre, 0); () => s.getRangeAt(0).setEnd(pre, 1)")
+        .unwrap()
+    else {
+        panic!("expected callback");
+    };
+    assert_eq!(vm.get_global("n"), Some(JsValue::Number(1.0)));
+    vm.call(f, JsValue::Undefined, &[]).unwrap();
+    vm.unbind();
+    // SAFETY: the first bracket has closed over the same host objects.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+    run(&mut vm, "0");
+    assert_eq!(count(&mut vm), 2.0);
+    vm.unbind();
 }

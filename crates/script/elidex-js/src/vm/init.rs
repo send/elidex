@@ -298,6 +298,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 task_turn: super::host::pending_tasks::TaskTurn::Idle,
                 #[cfg(feature = "engine")]
+                selectionchange_fired: false,
+                #[cfg(feature = "engine")]
                 deferred_tasks: VecDeque::new(),
                 outstanding_rejections: HashSet::new(),
                 pending_rejections: Vec::new(),

@@ -13,6 +13,12 @@ impl Vm {
     /// Clear host pointers after JS execution.  No-op if unbound.
     #[allow(clippy::too_many_lines)] // bookkeeping over many side tables — splitting would just add forwarding noise
     pub fn unbind(&mut self) {
+        // Vm::call can edit the live range without a task checkpoint.
+        // Compare while the bracket still owns the registration.
+        #[cfg(feature = "engine")]
+        if self.inner.is_bound() {
+            super::host::dom_selection_proto::check_selection_boundaries(&mut self.inner);
+        }
         // No bind reaches another World (`WorldBinding`, claimed at
         // `HostData::bind`), so a reason below that names another DOM no longer
         // holds. Each clear stays until its owner moves it
@@ -673,7 +679,7 @@ impl Vm {
 #[cfg(feature = "engine")]
 impl super::VmInner {
     pub(super) fn discard_document_tasks(&mut self) {
-        // HTML "destroy a document" step 5: remove its tasks without running
+        // HTML "destroy a document" step 6: remove its tasks without running
         // them.  The promises that wait for a report go with them.
         self.pending_tasks.clear();
         self.pending_rejections.clear();
@@ -682,6 +688,8 @@ impl super::VmInner {
         self.task_turn.cancel();
         if let Some(host) = self.host_data.as_deref_mut() {
             host.selectionchange_pending = None;
+            // The closing bracket must not requeue a discarded boundary edit.
+            host.selection_state = None;
         }
     }
 }

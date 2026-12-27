@@ -2776,6 +2776,9 @@ pub(crate) struct VmInner {
     pub(crate) pending_tasks: VecDeque<host::pending_tasks::PendingTask>,
     #[cfg(feature = "engine")]
     pub(crate) task_turn: host::pending_tasks::TaskTurn,
+    /// Yield to the host after one selectionchange dispatch per VM turn.
+    #[cfg(feature = "engine")]
+    pub(crate) selectionchange_fired: bool,
     #[cfg(feature = "engine")]
     pub(crate) deferred_tasks: VecDeque<host::pending_tasks::PendingTask>,
 }

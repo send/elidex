@@ -200,7 +200,7 @@ impl TaskTurn {
         }
     }
 
-    fn defers(self, task: &PendingTask) -> bool {
+    fn defers(self, task: &PendingTask, selectionchange_fired: bool) -> bool {
         if !matches!(self, Self::Draining | Self::Notifying) {
             return false;
         }
@@ -208,7 +208,7 @@ impl TaskTurn {
         // host before dispatching another selectionchange in this case.
         #[cfg(feature = "engine")]
         if matches!(task, PendingTask::SelectionChange(_)) {
-            return true;
+            return selectionchange_fired;
         }
         matches!(task, PendingTask::PostMessage { .. })
             || (self == Self::Notifying && task.is_rejection_notification())
@@ -249,7 +249,7 @@ impl VmInner {
         if self.worker_close_requested {
             return;
         }
-        if self.task_turn.defers(&task) {
+        if self.task_turn.defers(&task, self.selectionchange_fired) {
             self.deferred_tasks.push_back(task);
             return;
         }
@@ -310,6 +310,7 @@ impl VmInner {
         {
             return false;
         }
+        self.selectionchange_fired = false;
         // Check edits made by the initiating script while still idle.
         // Edits during the turn are checked after CE reactions below.
         #[cfg(feature = "engine")]
