@@ -52,7 +52,8 @@ impl FloatContext {
     ///
     /// The float is placed at or below `cursor_y`, at the left or right one of `edges`, the
     /// content edges of its containing block, or beside the floats that reach past that edge
-    /// (CSS 2 §9.5.1, rules 1 to 3 and 7).
+    /// (CSS 2 §9.5.1, rules 1 and 2). It goes down only for a float that is in its way
+    /// (rules 3, 7 and 8), so one that is wider than its containing block can pass the far edge.
     ///
     /// The positions given and returned are distances from the content start of the box that
     /// owns this context.
@@ -62,28 +63,36 @@ impl FloatContext {
         margin_box_width: f32,
         margin_box_height: f32,
         cursor_y: f32,
-        edges: [f32; 2],
+        [left, right]: [f32; 2],
     ) -> Point {
         let mut y = cursor_y;
-        // Drop below floats until the new float fits horizontally.
-        let (left, right) = loop {
-            let (left, right) = self.room_at(y, margin_box_height, edges);
+        let x = loop {
+            let (lefts, rights) = self.ends_beside(y, margin_box_height);
+            // Rule 3: the float may not pass a float of the other side.
+            // Rule 7: beside a float of its own side it may not pass the far edge "unless it is
+            // already as far to the left as possible", which it is when that float does not
+            // reach the near edge.
+            let (x, fits) = if float_side == Float::Right {
+                let x = right.min(rights) - margin_box_width;
+                let at_edge = rights >= right - FIT_SLACK;
+                (
+                    x.max(lefts),
+                    x >= lefts - FIT_SLACK && (at_edge || x >= left - FIT_SLACK),
+                )
+            } else {
+                let x = left.max(lefts);
+                let end = x + margin_box_width;
+                let at_edge = lefts <= left + FIT_SLACK;
+                (
+                    x,
+                    end <= rights + FIT_SLACK && (at_edge || end <= right + FIT_SLACK),
+                )
+            };
             let next_y = self.next_clear_y(y, margin_box_height);
-            if margin_box_width <= right - left + FIT_SLACK || next_y <= y {
-                break (left, right);
+            if fits || next_y <= y {
+                break x;
             }
             y = next_y;
-        };
-
-        let x = match float_side {
-            Float::Left => left,
-            // A float wider than the room keeps its right edge at the right end of the room
-            // (rule 1 for a right float), so it may pass the left end.
-            Float::Right if margin_box_width <= right - left + FIT_SLACK => {
-                (right - margin_box_width).max(left)
-            }
-            Float::Right => right - margin_box_width,
-            Float::None => return Point::new(edges[0], y), // shouldn't happen
         };
 
         let placed = Rect::new(x, y, margin_box_width, margin_box_height);
@@ -91,7 +100,7 @@ impl FloatContext {
         match float_side {
             Float::Left => self.left_floats.push(placed),
             Float::Right => self.right_floats.push(placed),
-            Float::None => {}
+            Float::None => {} // shouldn't happen
         }
 
         Point::new(x, y)
@@ -111,28 +120,28 @@ impl FloatContext {
         }
     }
 
-    /// The left and right ends of what the floats beside the span `[y, y+height)` leave free
-    /// between `edges`.
-    fn room_at(&self, y: f32, height: f32, [left, right]: [f32; 2]) -> (f32, f32) {
+    /// Among the floats beside the span `[y, y+height)`, the furthest right edge of a left float
+    /// and the furthest left edge of a right one; infinite where there is none.
+    fn ends_beside(&self, y: f32, height: f32) -> (f32, f32) {
         let beside = |float: &&PlacedFloat| float.overlaps_span(y, height);
         (
             self.left_floats
                 .iter()
                 .filter(beside)
                 .map(Rect::right)
-                .fold(left, f32::max),
+                .fold(f32::NEG_INFINITY, f32::max),
             self.right_floats
                 .iter()
                 .filter(beside)
                 .map(|float| float.origin.x)
-                .fold(right, f32::min),
+                .fold(f32::INFINITY, f32::min),
         )
     }
 
     /// Find the next Y coordinate where a float clears (lowest bottom of
     /// the shallowest float that overlaps the vertical span `[y, y+height)`).
     ///
-    /// Uses the same overlap condition as `room_at()` so that
+    /// Uses the same overlap condition as `ends_beside()` so that
     /// `place_float()` correctly drops below floats that start within
     /// the new float's height span, not just at or above `y`.
     fn next_clear_y(&self, y: f32, height: f32) -> f32 {
