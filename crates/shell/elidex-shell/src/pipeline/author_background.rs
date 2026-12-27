@@ -117,8 +117,6 @@ fn loaded_author_backgrounds() {
 
 #[test]
 fn parsed_images_share_a_decode_and_survive_failure() {
-    use elidex_ecs::ImageData;
-
     let url = Url::parse("https://example.test/page/index.html").unwrap();
     let image = url.join("shared.png").unwrap();
     let mut png = std::io::Cursor::new(Vec::new());
@@ -142,11 +140,7 @@ fn parsed_images_share_a_decode_and_survive_failure() {
     assert_eq!(requests.len(), 3);
     let pixels = |id: &str| {
         let node = page.dom.find_by_id(page.document, id).unwrap();
-        page.dom
-            .world()
-            .get::<&ImageData>(node)
-            .ok()
-            .map(|image| image.pixels.clone())
+        page.dom.image_for_paint(node).map(|image| image.pixels)
     };
     assert!(pixels("failed").is_none());
     assert_eq!(pixels("a").unwrap().id(), pixels("b").unwrap().id());

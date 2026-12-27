@@ -68,7 +68,7 @@ fn replaced(p: &mut Page, node: Entity) {
         height: 1,
         pixels: vec![0; 4].into(),
     };
-    p.dom.world_mut().insert_one(node, image).unwrap();
+    p.dom.set_image_fixture(node, Some(image));
 }
 
 fn positioned(display: Display, position: Position) -> ComputedStyle {

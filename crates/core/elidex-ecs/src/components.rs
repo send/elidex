@@ -467,10 +467,7 @@ pub struct OutputDefaultValue(pub elidex_plugin::DomString);
 #[derive(Clone, Debug, Default)]
 pub struct OutputValueOverride(pub Option<elidex_plugin::DomString>);
 
-/// Decoded image pixel data for `<img>` elements.
-///
-/// Stored as a component on image entities after the image has been
-/// fetched and decoded. Pixel data is RGBA8 format (4 bytes per pixel).
+/// RGBA8 bitmap owned by a document image entry or directly by a canvas.
 #[derive(Debug, Clone)]
 pub struct ImageData {
     /// RGBA8 pixel data (width × height × 4 bytes).
@@ -507,16 +504,6 @@ pub struct LinkStylesheet {
     /// cache uses it as the O(1) divergence key, since a void `<link>`
     /// has no `inclusive_descendants_version` child-mutation signal.
     pub version: u64,
-}
-
-/// Decoded background image layers for CSS `background-image`.
-///
-/// Each entry corresponds to a background layer. `None` entries indicate
-/// layers that are not URL-based (e.g. gradients, or `none`).
-#[derive(Debug, Clone)]
-pub struct BackgroundImages {
-    /// Per-layer decoded image data. `None` = gradient or none.
-    pub layers: Vec<Option<Arc<ImageData>>>,
 }
 
 /// The kind of DOM node (WHATWG DOM §4.4 Node.nodeType).

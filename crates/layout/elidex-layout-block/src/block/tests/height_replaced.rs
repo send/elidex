@@ -588,9 +588,7 @@ fn a_default_size_is_not_a_ratio() {
     let mut style = block_style();
     style.width = Dimension::Length(600.0);
     let (mut dom, entity) = make_dom_with_image(style, 60, 30);
-    dom.world_mut()
-        .remove_one::<ImageData>(entity)
-        .expect("an image");
+    dom.set_image_fixture(entity, None);
     // 300x150 by default.
     let frame = elidex_ecs::IframeData::default();
     dom.world_mut().insert_one(entity, frame).expect("a frame");

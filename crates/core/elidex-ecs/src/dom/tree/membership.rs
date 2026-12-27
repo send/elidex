@@ -60,6 +60,7 @@ impl EcsDom {
 
     pub(in crate::dom) fn despawn_with_link_revision(&mut self, entity: Entity) {
         self.advance_link_revision();
+        self.release_images(entity);
         let _ = self.world.despawn(entity);
     }
 

@@ -344,16 +344,14 @@ fn normal_replaced_and_auto_block_margin() {
                 0.,
                 paged,
                 |dom, _, item| {
-                    dom.world_mut()
-                        .insert_one(
-                            item,
-                            elidex_ecs::ImageData {
-                                width: 60,
-                                height: 30,
-                                pixels: vec![0; 7200].into(),
-                            },
-                        )
-                        .unwrap();
+                    dom.set_image_fixture(
+                        item,
+                        Some(elidex_ecs::ImageData {
+                            width: 60,
+                            height: 30,
+                            pixels: vec![0; 7200].into(),
+                        }),
+                    );
                 },
             );
             assert_eq!(lb.content.size, Size::new(width, height));

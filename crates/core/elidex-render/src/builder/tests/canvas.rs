@@ -289,24 +289,17 @@ fn canvas_image_repeats_from_the_root_box_through_the_margin_after_scroll() {
 
 #[test]
 fn canvas_image_uses_body_resources_and_root_geometry_in_layer_order() {
-    use elidex_ecs::{BackgroundImages, ImageData};
+    use elidex_ecs::ImageData;
     let (mut dom, root, body) = document(
         "margin:10px; padding:12px; height:1000px; color:red",
         "height:20px; margin:4px; color:blue; background-image:linear-gradient(currentcolor,blue),url(tile.png); background-origin:content-box; background-size:10px 20px; background-position:right bottom; background-repeat:no-repeat; background-attachment:fixed,scroll",
     );
-    let image = std::sync::Arc::new(ImageData {
+    let image = ImageData {
         pixels: vec![255u8; 4].into(),
         width: 1,
         height: 1,
-    });
-    dom.world_mut()
-        .insert_one(
-            body,
-            BackgroundImages {
-                layers: vec![None, Some(image)],
-            },
-        )
-        .unwrap();
+    };
+    dom.set_background_images_fixture(body, vec![None, Some(image)]);
     let viewport = Size::new(300., 200.);
     let scroll = Vector::new(0., 850.);
     let list = screen(&mut dom, viewport, scroll);

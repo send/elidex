@@ -1,6 +1,6 @@
 //! Shared layout helpers used across layout algorithm crates.
 
-use elidex_ecs::{EcsDom, Entity, ImageData};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{
     AlignItems, AlignSelf, ComputedStyle, Dimension, Direction, Display, EdgeSizes, Size,
     WritingMode, WritingModeContext,
@@ -426,7 +426,7 @@ pub fn get_intrinsic_size(dom: &EcsDom, entity: Entity) -> Option<Size> {
 }
 
 enum ReplacedContent<'a> {
-    Image(&'a ImageData),
+    Image((u32, u32)),
     /// `substitutes` is false for a `<button>`: sized from its natural size, but its children
     /// are laid out and painted ([`ControlBox::Button`]).
     Control {
@@ -490,8 +490,8 @@ fn with_replaced_content<T>(
     entity: Entity,
     read: impl FnOnce(ReplacedContent<'_>) -> T,
 ) -> Option<T> {
-    if let Ok(img) = dom.world().get::<&ImageData>(entity) {
-        Some(read(ReplacedContent::Image(&img)))
+    if let Some(img) = dom.image_dimensions(entity) {
+        Some(read(ReplacedContent::Image(img)))
     } else if let Ok(control) = dom.world().get::<&elidex_form::FormControlState>(entity) {
         let substitutes = match control_box(dom, entity, &control) {
             ControlBox::Drawn => true,
@@ -590,7 +590,7 @@ pub fn is_compressible_replaced(dom: &EcsDom, entity: Entity) -> bool {
             | Kind::Hidden => false,
         };
     }
-    dom.world().get::<&ImageData>(entity).is_ok()
+    dom.image_dimensions(entity).is_some()
         || dom.world().get::<&elidex_ecs::IframeData>(entity).is_ok()
 }
 
@@ -673,7 +673,7 @@ pub(crate) fn replaced_size(
         let is_image = matches!(content, ReplacedContent::Image(_));
         let lays_out_children = !content.substitutes();
         let size = established.unwrap_or_else(|| match content {
-            ReplacedContent::Image(img) => Size::new(img.width as f32, img.height as f32),
+            ReplacedContent::Image((width, height)) => Size::new(width as f32, height as f32),
             ReplacedContent::Iframe(frame) => Size::new(frame.width as f32, frame.height as f32),
             ReplacedContent::Control { control, .. } => {
                 let size = elidex_form::form_intrinsic_size(control);

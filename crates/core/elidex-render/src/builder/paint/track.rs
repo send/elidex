@@ -1,6 +1,6 @@
 //! The backgrounds of table rows and row groups, drawn by the cells (CSS Tables 3 §5.3.2).
 
-use elidex_ecs::BackgroundImages;
+use elidex_ecs::BackgroundSource;
 
 use elidex_plugin::{BoxModel, ComputedStyle, Vector};
 
@@ -13,7 +13,7 @@ use crate::display_list::{DisplayItem, DisplayList};
 pub(crate) fn emit_track_background(
     track: &dyn BoxModel,
     cell: &dyn BoxModel,
-    bg_images: Option<&BackgroundImages>,
+    bg_images: Option<BackgroundSource<'_>>,
     style: &ComputedStyle,
     dl: &mut DisplayList,
 ) {
