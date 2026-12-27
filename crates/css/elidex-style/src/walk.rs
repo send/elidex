@@ -1,10 +1,13 @@
 //! DOM tree walking for style resolution.
 
+use std::sync::Arc;
+
 use elidex_css::media::MediaEnvironment;
 use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
+use elidex_plugin::component_values::ComputedCustomProperties;
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
 use crate::cascade::{
@@ -234,9 +237,26 @@ fn compute_element_style(
     );
 
     let animation = build_anim_style_from_winners(&winners);
-    style.custom_properties = resolved.custom;
+    style.custom_properties = if Arc::ptr_eq(&resolved.custom, &parent_style.custom_properties) {
+        resolved.custom
+    } else {
+        same_or_new(dom, entity, resolved.custom)
+    };
 
     (style, animation)
+}
+
+/// The map of custom properties that `entity` has, when it equals `new`. The descendants inherit
+/// the pointer, so comparing their styles with the ones they have needs no look into the map.
+fn same_or_new(
+    dom: &EcsDom,
+    entity: Entity,
+    new: Arc<ComputedCustomProperties>,
+) -> Arc<ComputedCustomProperties> {
+    match dom.world().get::<&ComputedStyle>(entity) {
+        Ok(style) if style.custom_properties == new => Arc::clone(&style.custom_properties),
+        _ => new,
+    }
 }
 
 pub(crate) fn preliminary_root(

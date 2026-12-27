@@ -37,6 +37,30 @@ fn only_local_custom_declarations_fork_the_inherited_table() {
     assert_eq!(serialize_resolved_value("--y", &child), "10px");
 }
 
+/// E7.
+#[test]
+fn an_equal_table_of_custom_properties_stays_the_same_one() {
+    use std::sync::Arc;
+
+    let (mut dom, _, _, body) = build_simple_dom();
+    let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+    dom.append_child(body, child);
+    let mut tables = |value: &str| {
+        let css = format!("body {{ --x: {value} }}");
+        let sheet = parse_stylesheet(&css, Origin::Author);
+        resolve_styles(&mut dom, &[&sheet], Size::new(1920., 1080.));
+        [body, child].map(|node| get_style(&dom, node).custom_properties)
+    };
+    let first = tables("10px");
+    let again = tables("10px");
+    let other = tables("20px");
+    for node in [0, 1] {
+        assert!(Arc::ptr_eq(&first[node], &again[node]));
+        assert_ne!(first[node], other[node]);
+    }
+    assert!(Arc::ptr_eq(&other[0], &other[1]));
+}
+
 #[test]
 fn list_style_type_substitution_and_inheritance() {
     use elidex_plugin::ListStyleType;

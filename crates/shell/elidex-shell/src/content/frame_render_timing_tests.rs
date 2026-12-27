@@ -1,6 +1,6 @@
 //! How long one page render takes when nothing, a frame or one input has changed. A
 //! measurement: run it by name in the release profile. The rows R1 to R5 are those of
-//! `docs/plans/2026-12-frame-reuses-published-pass.md` §8, T1 to T10 those of its §18.
+//! `docs/plans/2026-12-frame-reuses-published-pass.md` §8, T1 to T11 those of its §18.
 //!
 //! To compare with a build that keeps no layout, give `probe::layouts` the body `0` and
 //! `probe::since_layout_size` the body `0`: only these two use names of that change.
@@ -294,6 +294,13 @@ fn layout_keep_timing() {
     let mut p = keep_page(&format!("{properties}}} {COLOUR}"));
     let node = first_block(&p);
     renders("T5 custom properties, one colour", &mut p, hover(node));
+
+    let mut p = keep_page(&format!("{properties}}} :root.k {{ --p0: other }}"));
+    renders("T11 one custom property of the root", &mut p, |p, n| {
+        let class = if n % 2 == 0 { "k" } else { "" };
+        let root = "document.documentElement";
+        eval(p, &format!("{root}.setAttribute('class', '{class}')"));
+    });
 
     let mut p = many_rows_page(COLOUR);
     let node = p.dom.query_by_tag("a")[0];
