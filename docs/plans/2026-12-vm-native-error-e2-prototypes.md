@@ -78,10 +78,11 @@ record format.
 `ResourceLimit` to `RangeError`, as today. `Display` for `VmError` uses the same function through `name()`, and its
 text does not change. `InternalError` has no class in any spec and stays an `Error` (VM-defined).
 
-**`VmErrorKind::CompileError` gives `SyntaxError`** (decided by the driver). One path gives it to script. `importScripts` compiles the imported
-source (`vm/host/worker_scope.rs`), and a parse error arrives as a plain `Error`. The spec asks for a SyntaxError:
-ParseScript (ECMA-262 §16.1.5) returns SyntaxError objects, *create a classic script* step 11.1 stores the first as the
-error to rethrow, and *run a classic script* steps 6 and 8.1 (HTML §8.1.4.4) rethrow it.
+**`VmErrorKind::CompileError` gives `SyntaxError`** (decided by the driver). One path gives it to script.
+`importScripts` compiles the imported source (`vm/host/worker_scope.rs`), and a parse error arrives as a plain `Error`.
+The spec asks for a SyntaxError: ParseScript (ECMA-262 §16.1.5) returns SyntaxError objects, *create a classic script*
+step 11.1 stores the first as the error to rethrow, and *run a classic script* steps 6 and 8.1 (HTML §8.1.4.4) rethrow
+it.
 
 So `error_class()` has one arm more, from `CompileError` to `SyntaxError`. It is the choice of a class at a construction
 site, which is axis B. `Display` keeps its own arm for `CompileError`, so the text on the Rust side does not change.
@@ -128,13 +129,16 @@ objects.
 
 | Reader | How it reads | After E2 |
 |---|---|---|
-| Text of an uncaught exception, `exception_text` → `name_message_text` (`vm/error.rs`) | data property, own **or inherited**, no getter | the prototype's `name`; same text |
-| `Error.prototype.toString` (`vm/natives.rs`) | Get | the prototype's `name`; same text |
+| Text of an uncaught exception, `exception_text` → `name_message_text` (`vm/error.rs`) | data property, own **or inherited**, no getter | the prototype's `name` |
+| `Error.prototype.toString` (`vm/natives.rs`) | Get | the prototype's `name` |
 | Console, and the unhandled-rejection line (`vm/natives.rs`, `vm/natives_promise.rs`) | `to_display_string`, so through `toString` | the same |
 | Structured clone and IndexedDB storage, the serializer's `error` step | Get (HTML §2.7.4 step 18.1) | the same class name |
 | IndexedDB key path | the record, where an Error has no own `name` | unchanged |
 
 Nothing in `vm/host/wasm/` reads it. No reader asks for an own property, so none has to change.
+The result is the same **while script leaves the prototypes alone**. When script writes `TypeError.prototype.name`, the
+first four readers now see the new value (§1.6). `Display` for a `VmError` is another text: it comes from the kind, not
+from an object, and does not change.
 
 ### §1.6 What a page sees
 
@@ -146,6 +150,7 @@ Nothing in `vm/host/wasm/` reads it. No reader asks for an own property, so none
 | `Object.getOwnPropertyNames(new TypeError('m'))` is `message` | §20.5.6.1.1 step 3 |
 | `class M extends Error {}` with a `name` on `M.prototype`: `e.name` finds it. Today the own `name` hides it | the same |
 | `this.name = 'M'` in a constructor makes an **enumerable** own property, so `Object.keys` and `JSON.stringify` show it. Today it writes to the hidden one | the same, and §10.1.9.1 OrdinarySet |
+| After `TypeError.prototype.name = 'X'`, `throw new TypeError('m')` prints `Uncaught X: m`, and `String(e)` is `X: m`. Today both say `TypeError: m` | §20.5.3.4 for `String(e)`; the printed text is VM-defined |
 | A clone has no own `name` | HTML §2.7.7 step 22 |
 | `throw Object.create(TypeError.prototype)` prints `Uncaught TypeError` | VM-defined text |
 | A parse error in `importScripts` is a SyntaxError | §1.2 |
@@ -207,7 +212,8 @@ one line of the installer that P writes; alone it would edit the same function t
 | WHATWG HTML §8.1.4.4 Calling scripts | run a classic script, 6 and 8.1 | parse error, rethrow | `error_class` | ✓ | yes |
 | WebAssembly JavaScript Interface §5.10 Error Objects | 2.1 | three classes | `install_error_class`, `wasm_error_to_js_value` | ✓, but for the attributes of `constructor` | yes |
 
-Attributes that a clause does not name are { W, ¬E, C } (ECMA-262 §18).
+Attributes that a clause does not name are { W, ¬E, C } (ECMA-262 §18). The own `name` of a built-in function is the
+exception in the same section: { ¬W, ¬E, C }. `create_native_function_keyed` gives every constructor that today.
 Breadth: 3 specs, 15 rows, one PR by the measure of `preflight.py`.
 
 ### §3.1 User-input touch audit
@@ -224,14 +230,16 @@ and 943 lines. "Red" is the expected result at the base; the implementation runs
 
 | Cell | Asserts | Base |
 |---|---|---|
-| T-SHAPE | In a window, a dedicated worker and a service worker, for `Error`, the six classes and AggregateError: the prototypes are pairwise distinct; the parent of each prototype and constructor; own `constructor`, `name`, `message` with value and attributes; the attributes of `prototype`; the prototypes tag `[object Object]` | red |
-| T-WASM-SHAPE | The three Wasm classes, in the same three realms: the parent of constructor and prototype, `name`, `message`. It does not assert the attributes of `constructor`, which are installer PR 4's | red (constructor's parent) |
-| T-MAKE | For each of the eleven classes, with and without `new`: the prototype is the class's; own names are `message` when given (plus `errors` for AggregateError), and no `message` for no argument and for `undefined` | red |
+| T-SHAPE | In a window, a dedicated worker and a service worker, for `Error`, the six classes and AggregateError: the prototypes are pairwise distinct; the parent of each prototype and constructor; own `constructor`, `name`, `message` with value and attributes; the attributes of `prototype`; the constructor's own `name`, its value and { ¬W, ¬E, C } (green at the base); the prototypes tag `[object Object]` | red |
+| T-WASM-SHAPE | The three Wasm classes, in the same three realms: the parent of constructor and prototype, `name`, `message`; `prototype.constructor` is own and is the same constructor; the constructor's own `name` as in T-SHAPE. The attributes of `prototype.constructor` are installer PR 4's and are not asserted | red (constructor's parent) |
+| T-MAKE | For each of the eleven classes, with and without `new`: the prototype is the class's; own names are `message` when given (plus `errors` for AggregateError), and no `message` when it is absent or `undefined`. For AggregateError these are `AggregateError([])` and `AggregateError([], undefined)` | red |
+| T-AGG-NOARG | `AggregateError()`, with and without `new`, throws an error with %TypeError.prototype% (§20.5.7.1.1 step 5, GetIterator of `undefined`) | red (the prototype) |
 | T-THROW | One script for each class: `null.x`, an undeclared name, `new Array(-1)`, `JSON.parse('{')`, `decodeURIComponent('%')`. The caught error's prototype is the class's and its only own name is `message` | red |
 | T-THROW-KIND | Unit: `vm_error_to_thrown` for each `VmErrorKind`, through an exhaustive `match` so that a new kind does not compile without a row. `ResourceLimit` gives RangeError, `InternalError` gives Error, `CompileError` gives SyntaxError | red |
 | T-ANY | `Promise.any([])` and `Promise.any([Promise.reject(1)])`: %AggregateError.prototype%, own names `message` and `errors` | red |
 | T-WASM-BRIDGE | A compile error, a link error and a trap: the prototype of each class, own name `message` | green, stays |
 | T-SUBCLASS | `class X extends RangeError`: instance, prototype and static chains; `new X().name` is `'RangeError'`; with a `name` on `X.prototype`, that one, also in `String(e)`; `this.name = 'X'` is own and enumerable | red |
+| T-NAME-CHANGED | After `TypeError.prototype.name = 'X'`: the text of an uncaught `new TypeError('m')` is `Uncaught X: m`, `String(e)` is `X: m`, and an uncaught RangeError and the `Display` text of `VmError::type_error('m')` keep theirs | red |
 | T-CLONE | For `Error` and the six: the clone has the class's prototype and no own `name`. A TypeError whose `name` is set to `'RangeError'` clones on %RangeError.prototype%. AggregateError and the Wasm classes clone on %Error.prototype%. One row in a worker realm | red |
 | T-DOMEX | `new DOMException('m', 'SyntaxError')`: `instanceof Error`, and of none of the six; `Object.getPrototypeOf(DOMException) === Function.prototype` | red (the six) |
 | T-PROTO-FIXED | Assigning or redefining `prototype` on `TypeError` and on a class that extends it throws a TypeError, and `new` still gives the old prototype | green, stays |
@@ -240,15 +248,42 @@ and 943 lines. "Red" is the expected result at the base; the implementation runs
 
 ### §4.2 Existing tests that change
 
+**The population: tests that depend on an error's own `name`.** One search for each way to see or lose an own property:
+`git grep -hP '<pattern>' a156f122d -- crates | wc -l`. The hits in a test function that makes, catches or names an
+error (251 functions, found with a script) were read one by one; the others were skimmed. "On an error" counts lines,
+DOMExceptions included. None is outside `elidex-js`. The search does reach the other crates: `getOwnPropertyDescriptors?\b`
+has 3 lines in `elidex-shell`.
+
+| Pattern | Lines | On an error |
+|---|---|---|
+| `getOwnPropertyNames` | 69 | 4 |
+| `getOwnPropertyDescriptors?\b` | 354 | 11 |
+| `hasOwnProperty` / `Object\.hasOwn\b` / `propertyIsEnumerable` / `Reflect\.ownKeys` | 105 / 11 / 24 / 1 | 2 / 0 / 0 / 0 |
+| `Object\.(keys\|values\|entries)\b` | 187 | 13 |
+| `JSON\.stringify` | 192 | 2 |
+| `\bfor ?\(((const\|let\|var) )?\w+ in\b` | 122 | 1 |
+| `Object\.assign` / `\{ ?\.\.\.\w` | 52 / 46 | 2 / 1 |
+| `setPrototypeOf` | 94 | 4 |
+| `delete [\w.]+\.name\b` | 11 | 4 |
+| `\.name ?= ?[^=>]` | 68 | 10 |
+| `defineProperty\([\w.]+, ?'name'\|(acc\|hid)\([^;]*'name'` | 21 | 15 |
+
+(`\|` is `|` in the command.) Lines on an error that are not in the next table keep their result: they look at
+enumerable properties, at `message`, `cause` or `errors`, or set the `name` that they read.
+
 | Test | Change and reason |
 |---|---|
 | `tests_promise.rs` `promise_any_aggregate_error_has_own_name_matching_ctor_path` | It pins the deviation. T-ANY replaces it |
 | `tests_promise.rs` `error_constructors_callable_without_new`, `error_instance_name_and_message_are_non_enumerable`, `vm_thrown_type_error_inherits_from_error_prototype` | Assert the class instead of `Error`; comments that describe an own `name` or the shared prototype go |
+| `tests_string_complement.rs` `new_error_undefined_skips_message_property` (moved first, §5) | The own names of `new Error(undefined)` are `''`, not `'name'`; the comment names §20.5.1.1 step 3 |
+| `tests_indexeddb_value.rs` `an_error_object_is_stored`, case `reprototyped` | `true TypeError true` becomes `true Error true`. On the prototype `{}` the error has no `name` any more, so HTML §2.7.4 steps 18.1-18.2 store `Error` |
 | `tests_error_data.rs` T-PROMO-UPGRADE, row `el.name` | `'TypeError'` becomes `'undefined'`: the constructor writes nothing on the element. This is the new value that the umbrella §4 asks for. `tagName` still kills E1's M18 |
 | `tests_error_data.rs` T-ENUM | `name` leaves the list of own names |
+| `tests_error_data.rs` T-NAME-UNIT | The result stays. Its comment says that script cannot see the chosen name; it can now, in T-CLONE |
 | `tests_error_data.rs` T-CLONE-NAME-GET; `tests_serialize_changes.rs` row "inherited name among the six" and `INHERITED` | The `delete e.name` that uncovered the inherited name goes |
-| `tests_serialize_changes.rs`, rows "enumerable own name" and "frozen own name" | `own w-c` becomes `not own` |
+| `tests_serialize_changes.rs`, rows "enumerable own name" and "frozen own name" | `own w-c` becomes `not own`, and the comment on the constructors' `name` goes |
 | `tests_exception_text.rs` `text_of_an_object_created_on_an_error_prototype` | `Uncaught TypeError` |
+| `tests_exception_text.rs` `error_instance_reads_name_and_message` | The results stay. The comment that the constructors set an own `name` goes |
 | `tests_dom_exception.rs`, `tests_websocket/ctor.rs` | The comments that say `instanceof SyntaxError` cannot be tested go, and the assertion comes |
 | `tests_global_object_record.rs` `BUILTINS`, `tests_platform_object_census/recipes.rs` | `EvalError` is a new global |
 | `tests_callframe_construct_mode.rs`, `tests_gc_host_objects.rs`, `gc/tests.rs` | Read the array instead of a field |
@@ -268,7 +303,7 @@ TypeError 353, RangeError 38, ReferenceError 13, SyntaxError 3, EvalError 0, URI
 
 1. *On the correct head some may turn red, because the VM throws another class than the test says.* The shared
    prototype hid that. Read the spec step for each. If the VM is right, correct the test. If the VM is wrong, do not
-   bend the test: report the site to the driver with the step.
+   bend the test. E2 corrects the VM only when that is one line; every other site is listed, with its step, for the PM.
 2. *Under the PM's mutation (the throw path uses `Error.prototype`) they turn red if the VM made the error.*
    Three read by hand:
 
@@ -298,12 +333,13 @@ it. T-THROW-KIND checks every kind, so no class depends on such a test.
 | M6 The constructors' [[Prototype]] stays %Function.prototype%: for the ECMAScript rows, and for the Wasm rows | T-SHAPE; T-WASM-SHAPE |
 | M7 The own `name` stays: in `error_ctor_impl`; in the throw path; in `build_aggregate_error`; in the deserializer | T-MAKE; T-THROW; T-ANY; T-CLONE |
 | M8 A row of the table has the function of another class | T-MAKE, the rows without `new` |
-| M9 `Error.prototype` is used by `AggregateError()` without `new`; by `build_aggregate_error` | T-MAKE; T-ANY |
+| M9 `Error.prototype` is used by `AggregateError([])` without `new`; by `build_aggregate_error` | T-MAKE; T-ANY |
 | M10 Two arms of `wasm_error_to_js_value` exchanged | T-WASM-BRIDGE |
 | M11 `message` is defined when the argument is `undefined` | T-MAKE |
 | M12 `constructor` with `BUILTIN` on the ECMAScript prototypes | T-SHAPE |
-| M13 `error_prototypes` is not in the GC roots | T-GC |
-| M14 E1's M17: `serialized_error_name` gives `Error` for every value. Script can see it now | T-CLONE |
+| M13 No `constructor` on the prototype: of an ECMAScript class; of a Wasm class | T-SHAPE; T-WASM-SHAPE |
+| M14 `error_prototypes` is not in the GC roots | T-GC |
+| M15 E1's M17: `serialized_error_name` gives `Error` for every value. Script can see it now | T-CLONE |
 
 ### §4.5 What the implementation measures
 
@@ -316,15 +352,23 @@ it. T-THROW-KIND checks every kind, so no class depends on such a test.
 
 Commits:
 
-1. `ErrorClass`, the array and `error_class()`. No behaviour change: the native errors' slots hold `Error.prototype`.
-2. Everything else in the code, with the tests. §2 says why it cannot be split.
-3. The plans: this slot closed in the umbrella, and the lines of §5.1.
+1. A pure move that splits `vm/tests/tests_string_complement.rs` (1039 lines; about 770 after it). Its seams, from its
+   own banners and test names: "Global URI encoding/decoding" (10 tests) goes to `tests_uri.rs` (NEW); "BoundFunction
+   [[Construct]]" and the other `bind_*` tests (10) go to `tests_bound_function.rs` (NEW); the four error tests
+   ("SyntaxError / URIError constructors", `new_error_undefined_…`, `error_to_string_…`) go to
+   `tests_error_prototypes.rs`, which this commit makes.
+2. `ErrorClass`, the array and `error_class()`. No behaviour change: the native errors' slots hold `Error.prototype`,
+   and the arm for `CompileError` waits for commit 3.
+3. Everything else in the code, with the tests. §2 says why it cannot be split.
+4. The plans: this slot closed in the umbrella, and the lines of §5.1. The umbrella's §5 obligation to add a pointer row
+   **NE** to the VM P4 slice plan and slot ledger is removed; the PM withdrew it, because E2 closes the slot.
 
 **Sizes.** `vm/mod.rs` (2799 lines) and `vm/gc/collect.rs` (1588) are over 1000. Both shrink: five fields and five roots
 go, and one of each comes. The first edit is inside one struct declaration and the second in a flat list of roots, whose
-split `docs/plans/2026-07-vm-p4-touch-time-split-record.md` assigns. No split comes first.
+split `docs/plans/2026-07-vm-p4-touch-time-split-record.md` assigns. So only the test file is split first.
 
-**Estimate.** Code: about 190 lines added and 330 removed. Tests: about 380 added and 90 removed. Not measured.
+**Estimate.** Code: about 190 lines added and 330 removed. Tests: about 420 added and 100 removed, and
+about 270 moved by commit 1. Not measured.
 
 ### §5.1 Neighbours
 
@@ -334,13 +378,9 @@ split `docs/plans/2026-07-vm-p4-touch-time-split-record.md` assigns. No split co
 | R-JS-3 | Turns T-PROMO-UPGRADE to the spec outcome. The value of `el.name` is already the spec's after E2 |
 | `#11-wasm-limits-range-error` | After E2 its tests can use `instanceof` |
 
-Statements in other plans that are true until E2 lands, and that commit 3 corrects: the umbrella §1 (row E2) and §4;
+Statements in other plans that are true until E2 lands, and that commit 4 corrects: the umbrella §1 (row E2) and §4;
 `docs/plans/2026-12-serialized-value-and-idb-storage.md` §4.8 and its row of this slot in §7.2; the installer's §3 row
-for ECMA-262 §20.5.6.2, its sentence on %Error% and its row of this slot; the native-construct contract's rows that
-list `EvalError` as absent and the prototypes as open.
-
-## §6. Open point
-
-For the PM: the umbrella §5 owes a pointer row **NE** in the VM P4 slice plan, which was never written
-(`grep -c '\*\*NE\*\*' docs/plans/2026-07-vm-p4-slice-plan.md` gives 0). E2 closes the slot, so the row would point to
-closed work. Recommended: withdraw the obligation in commit 3.
+for ECMA-262 §20.5.6.2, its sentence on %Error% and its row of this slot; and
+`docs/plans/2026-11-vm-native-construct-contract.md`: `:150`, `:154`, `:165` and `:699` list `EvalError` as absent and the
+prototypes as open; `:310-311` and `:531` name `error_entry`, which becomes `native_error_constructor`; `:96` and `:511`
+count five NativeErrors, which are six, so their total of 28 constructors is 29. Its `:769` is E1's own count of ten and stays.
