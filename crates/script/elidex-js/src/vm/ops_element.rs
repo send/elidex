@@ -234,6 +234,17 @@ impl VmInner {
         use super::host;
         match self.get_object(id).kind {
             ObjectKind::HtmlCollection | ObjectKind::NodeList | ObjectKind::NamedNodeMap => {
+                // ECMA-262 §7.1.21 step 3. Only array indices can bypass
+                // string conversion before Web IDL named property lookup.
+                let key = match key {
+                    JsValue::Number(n) if try_as_array_index(n).is_none() => {
+                        match to_string(self, key) {
+                            Ok(sid) => JsValue::String(sid),
+                            Err(err) => return Some(Err(err)),
+                        }
+                    }
+                    _ => key,
+                };
                 // Visibility can query other host objects. Finish it before
                 // borrowing the DOM for the indexed or named lookup.
                 if let JsValue::String(sid) = key {

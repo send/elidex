@@ -256,3 +256,20 @@ fn html_collection_dot_and_computed_reads_share_named_visibility() {
     ");
     assert_eq!(out, "ok");
 }
+
+#[test]
+fn conversion_children_negative_key_uses_named_property() {
+    // Set the ID outside JS so the VM has not interned its spelling.
+    let result = run_with_setup(
+        "var list = document.body.children;
+         [list[-12345] === list[0], list[-0] === list[0]].join(',');",
+        |dom, doc| {
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+            dom.set_attribute(child, "id", "-12345");
+            assert!(dom.append_child(body, child));
+        },
+    );
+    assert_eq!(result, "true,true");
+}
