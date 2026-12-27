@@ -79,7 +79,7 @@ use elidex_render::{build_display_list_with_scroll, DisplayList};
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
-use screen::{FrameDuties, Screen};
+use screen::{FrameDuties, LayoutRun, Screen};
 use winit::event_loop::EventLoop;
 
 use animation::{
@@ -361,23 +361,21 @@ fn screen_cascade(
 
 impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
-        #[cfg(not(test))]
-        let _ = target;
         capture_before_change(dom, self.screen.document);
-        let reused = self.screen.current(dom, FrameDuties::Open);
-        if !reused {
-            self.run_pass(dom, FrameDuties::Open);
-        }
+        let kept = self.screen.current(dom, FrameDuties::Open)
+            || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
+        #[cfg(not(test))]
+        let _ = (target, kept);
         #[cfg(test)]
-        if reused && screen::check::enabled() {
+        if kept && screen::check::enabled() {
             let document = self.screen.document;
             let rerun = screen::check::Rerun::start(dom, document, Some(target));
-            self.run_pass(dom, rerun.duties());
+            let _ = self.run_pass(dom, rerun.duties());
             rerun.finish(dom, document, Some(target));
         }
     }
 
-    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) {
+    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
         let screen = &self.screen;
         let pass = screen.begin(dom, &mut self.animations, duties);
         animation::apply_samples(
@@ -388,7 +386,7 @@ impl ScreenRead {
             screen.media.resolution_dppx,
             &self.animations,
         );
-        pass.finish(dom);
+        pass.finish(dom)
     }
 }
 
@@ -788,13 +786,13 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Listener JS running mid-render → `#11-fixup-author-js-render-phase`.
     crate::content::focus::focus_fixup(result);
 
-    let reused = Screen::from(&*result).current(&result.dom, FrameDuties::Done);
-    if !reused {
-        style_and_layout(result);
-    }
+    let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
+        || style_and_layout(result) == LayoutRun::Kept;
     result.display_list = display_list(result);
+    #[cfg(not(test))]
+    let _ = kept;
     #[cfg(test)]
-    if reused && screen::check::enabled() {
+    if kept && screen::check::enabled() {
         screen::check::rerun_frame(result);
     }
 }
@@ -811,7 +809,7 @@ fn display_list(page: &PipelineResult) -> Arc<DisplayList> {
 
 /// The style and layout of one frame, from the transition baseline to the published
 /// pass.
-fn style_and_layout(result: &mut PipelineResult) {
+fn style_and_layout(result: &mut PipelineResult) -> LayoutRun {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
@@ -849,7 +847,7 @@ fn style_and_layout(result: &mut PipelineResult) {
     // Phase 4: Apply animated values from active transitions/animations to ComputedStyle.
     apply_active_animations(result);
 
-    pass.finish(&mut result.dom);
+    pass.finish(&mut result.dom)
 }
 
 /// Run the browser from a URL string, opening a window.

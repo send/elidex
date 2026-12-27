@@ -129,20 +129,10 @@ pub(super) fn emit_inline_flow(
         let mut tree = FragmentPaint::for_fragment(ctx, parent, run, fragment, &mut groups);
         let start = atomics.len();
         for line in &fragment.lines {
-            // Split the line's runs: `Text` runs (bidi-reordered for paint) vs atomics
-            // (collected here, `walk()`-ed after the flow borrow drops — Option (c):
-            // atomics are NOT in the reorder adapter, they paint at their baked box).
-            let mut text_runs: Vec<(Entity, &str, f32)> = Vec::new();
-            for run in &line.runs {
-                match run {
-                    InlineFlowRun::Text {
-                        entity,
-                        text,
-                        inline_start,
-                    } => text_runs.push((*entity, text.as_str(), *inline_start)),
-                    InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
-                }
-            }
+            let text_runs = split_runs(&line.runs, &mut atomics);
+            let Some(fonts) = ctx.output.fonts() else {
+                continue;
+            };
             let order = visual_order(&text_runs, direction);
             let mut emit = |entity, text: &str, cursor: &mut f32| {
                 groups.path_to(dom, parent, Some(entity), &mut ctx.inline_parents);
@@ -162,7 +152,7 @@ pub(super) fn emit_inline_flow(
                     line.block_start,
                     line.block_size,
                     line.justify_word_spacing,
-                    ctx.font_db,
+                    fonts,
                     dl,
                 );
             };
@@ -215,6 +205,27 @@ pub(super) fn emit_inline_flow(
     for atomic in atomics {
         paint_atomic(ctx, atomic);
     }
+}
+
+fn split_runs<'a>(
+    runs: &'a [InlineFlowRun],
+    atomics: &mut Vec<Entity>,
+) -> Vec<(Entity, &'a str, f32)> {
+    // Split the line's runs: `Text` runs (bidi-reordered for paint) vs atomics
+    // (collected here, `walk()`-ed after the flow borrow drops — Option (c):
+    // atomics are NOT in the reorder adapter, they paint at their baked box).
+    let mut text_runs: Vec<(Entity, &str, f32)> = Vec::new();
+    for run in runs {
+        match run {
+            InlineFlowRun::Text {
+                entity,
+                text,
+                inline_start,
+            } => text_runs.push((*entity, text.as_str(), *inline_start)),
+            InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
+        }
+    }
+    text_runs
 }
 
 // CSS Color 4 §3.3, CSS Break 3 §5.5. Each inline ancestor has one

@@ -127,11 +127,12 @@ fn range_delete_contents_same_text() {
     let mut range = Range::new(t1);
     range.set_start(t1, 1);
     range.set_end(t1, 4);
-    range.delete_contents(&mut dom);
+    let live = registered(&mut dom, range);
+    live.delete_contents(&mut dom);
 
     let tc = dom.world().get::<&TextContent>(t1).unwrap();
     assert_eq!(tc.0, "Ho");
-    assert!(range.collapsed());
+    assert!(live.read(&dom).unwrap().collapsed());
 }
 
 #[test]
@@ -140,7 +141,7 @@ fn range_delete_contents_splits_text() {
     let mut range = Range::new(t1);
     range.set_start(t1, 2);
     range.set_end(t1, 4);
-    range.delete_contents(&mut dom);
+    registered(&mut dom, range).delete_contents(&mut dom);
 
     let tc = dom.world().get::<&TextContent>(t1).unwrap();
     assert_eq!(tc.0, "Heo");
@@ -152,7 +153,9 @@ fn range_extract_contents() {
     let mut range = Range::new(t1);
     range.set_start(t1, 1);
     range.set_end(t1, 4);
-    let (frag, _records) = range.extract_contents(&mut dom);
+    let (frag, _records) = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom)
+        .unwrap();
 
     // Fragment should contain "ell".
     let children: Vec<_> = dom.children_iter(frag).collect();
@@ -168,7 +171,7 @@ fn range_extract_contents() {
 /// Codex PR418 R1 — `deleteContents` over a cross-container range spanning a
 /// nested subtree must emit **one** childList removal record per top-level
 /// contained node (DOM §5.6 deleteContents step 4), NOT an extra record per descendant.
-/// Before the `contained_top_level_nodes` fix, `<wrap><inner/></wrap>` produced
+/// Before the contained-root fix, `<wrap><inner/></wrap>` produced
 /// a spurious second removal record targeting the already-detached `wrap`.
 #[test]
 fn range_delete_contents_omits_nested_removal_records() {
@@ -188,7 +191,7 @@ fn range_delete_contents_omits_nested_removal_records() {
     let mut range = Range::new(root);
     range.set_start(t1, 1);
     range.set_end(t2, 0);
-    let records = range.delete_contents(&mut dom);
+    let records = crate::range::registered(&mut dom, range).delete_contents(&mut dom);
 
     // §5.6 deleteContents cross-container order = step 9 start-trunc →
     // step 10 removals → step 11 end-trunc. Both boundary nodes are
@@ -212,11 +215,7 @@ fn range_delete_contents_omits_nested_removal_records() {
     assert_eq!(kids, vec![t1, t2]);
 }
 
-/// Codex PR418 R2 — a cross-container range that starts on an **element** with
-/// `start_offset > 0` must not remove (or emit records for) the siblings before
-/// that offset. The preorder candidate walk starts at the container's first
-/// child, so without the DOM §5.6 containment filter `c0` (index 0) would be
-/// wrongly removed when the range starts at `root[1]`.
+/// DOM §5.6 deleteContents step 4 excludes children before the start offset.
 #[test]
 fn range_delete_contents_excludes_nodes_before_element_start_offset() {
     let mut dom = EcsDom::new();
@@ -235,7 +234,7 @@ fn range_delete_contents_excludes_nodes_before_element_start_offset() {
     let mut range = Range::new(root);
     range.set_start(root, 1);
     range.set_end(tail, 0);
-    let records = range.delete_contents(&mut dom);
+    let records = crate::range::registered(&mut dom, range).delete_contents(&mut dom);
 
     // Start container `root` is an Element (not CharacterData) → no step-9
     // record; c1, c2 are the contained top-level removals (step 10); the
@@ -254,14 +253,6 @@ fn range_delete_contents_excludes_nodes_before_element_start_offset() {
     assert_eq!(kids, vec![c0, tail]);
 }
 
-// Codex PR418 R2 (fragment wider than MAX_ANCESTOR_DEPTH → uncapped new_offset)
-// is fixed by-construction: `insert_node` now reads `nodes` / `new_offset`
-// through `child_list_uncapped`, the SAME uncapped accessor `apply_*` uses to
-// expand the fragment, so the move count and the offset count cannot diverge.
-// No dedicated test — exercising it needs >10,000 appended children, an O(n²)
-// sibling-walk that costs ~24s and only re-asserts the cap constant, which the
-// supported-surface testing policy does not warrant for a by-construction fix.
-
 /// This fixture checks the engine restriction `#11-range-insert-node-validity`.
 /// Rejecting a ShadowRoot at a Text boundary must leave the text unsplit. DOM §5.6
 /// insert step 6 checks pre-insertion validity before step 7 splits Text.
@@ -278,10 +269,10 @@ fn range_insert_node_rejects_shadow_root_before_split() {
     let mut range = Range::new(t);
     range.set_start(t, 2);
     range.set_end(t, 2);
-    let outcome = range.insert_node(&mut dom, shadow);
+    let outcome = registered(&mut dom, range).insert_node(&mut dom, shadow);
 
     assert!(
-        outcome.is_none(),
+        outcome.is_err(),
         "inserting a ShadowRoot must be rejected, not inserted"
     );
     // The text node must NOT have been split — still the original single node.
@@ -324,7 +315,7 @@ fn range_delete_utf16_offsets() {
     let mut range = Range::new(t);
     range.set_start(t, 1);
     range.set_end(t, 3);
-    range.delete_contents(&mut dom);
+    registered(&mut dom, range).delete_contents(&mut dom);
 
     let tc = dom.world().get::<&TextContent>(t).unwrap();
     assert_eq!(tc.0, "AB");
@@ -352,14 +343,10 @@ fn range_insert_node() {
     range.set_end(t1, 2);
 
     let new_elem = dom.create_element_ownerless_fixture("b", Attributes::default());
-    let outcome = range.insert_node(&mut dom, new_elem);
-    let (parent, new_offset, _records) =
-        outcome.expect("insert_node into attached text node must succeed");
-    assert_eq!(parent, root);
-    // root pre-call: [t1].  After split: [head, tail].  After insert
-    // before tail: [head, new_elem, tail].  Spec step 10-11 newOffset
-    // = tail's post-insert index (= 2) per `Range::insert_node` doc.
-    assert_eq!(new_offset, 2);
+    let live = registered(&mut dom, range);
+    live.insert_node(&mut dom, new_elem).unwrap();
+    let updated = live.read(&dom).unwrap();
+    assert_eq!((updated.end_container, updated.end_offset), (root, 2));
 
     // t1 should be "He", then <b>, then "llo".
     let children: Vec<_> = dom.children_iter(root).collect();
@@ -385,7 +372,9 @@ fn range_extract_contents_element_children() {
     let mut range = Range::new(div);
     range.set_start(div, 1);
     range.set_end(div, 2);
-    let (frag, _records) = range.extract_contents(&mut dom);
+    let (frag, _records) = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom)
+        .unwrap();
 
     // Fragment should contain <b>.
     let frag_children: Vec<_> = dom.children_iter(frag).collect();
@@ -408,7 +397,9 @@ fn range_extract_contents_cross_container() {
     let mut range = Range::new(t1);
     range.set_start(t1, 3); // "Hel|lo" -> extract "lo"
     range.set_end(t2, 3); // " Wo|rld" -> extract " Wo"
-    let (frag, _records) = range.extract_contents(&mut dom);
+    let (frag, _records) = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom)
+        .unwrap();
 
     // t1 should be "Hel".
     let tc1 = dom.world().get::<&TextContent>(t1).unwrap();
@@ -448,7 +439,8 @@ fn comment_delete_contents_adjusts_other_live_ranges() {
     let mut deleter = Range::new(comment);
     deleter.set_start(comment, 1);
     deleter.set_end(comment, 4);
-    deleter.delete_contents(&mut dom);
+    let id_delete = reg.register(deleter);
+    reg.range_ref(id_delete).unwrap().delete_contents(&mut dom);
 
     let cd = dom
         .world()
@@ -537,43 +529,70 @@ fn host_range(t: &HostTree) -> Range {
     range
 }
 
-#[test]
-fn next_in_preorder_global_does_not_enter_shadow_root_a() {
-    // (a) no light child: host -> its next tree sibling.
-    let t = build_host_tree(LightShape::None);
-    assert_eq!(next_in_preorder_global(t.host, &t.dom), Some(t.post));
-}
-
-#[test]
-fn next_in_preorder_global_does_not_enter_shadow_root_b() {
-    // (b) light child stored before the root: l -> the host's sibling.
-    let t = build_host_tree(LightShape::Before);
+fn light_containment(shape: LightShape) {
+    let t = build_host_tree(shape);
+    let mut r = Range::new(t.body);
+    r.set_start(t.pre, 3);
+    r.set_end(t.post, 0);
+    let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
+    assert_eq!(containment::contained_roots(&resolved), [t.host]);
     assert_eq!(
-        next_in_preorder_global(t.light.unwrap(), &t.dom),
-        Some(t.post)
+        containment::contained_text_nodes(&resolved, &t.dom),
+        t.light.into_iter().collect::<Vec<_>>()
     );
 }
-
 #[test]
-fn next_in_preorder_global_does_not_enter_shadow_root_c() {
-    // (c) contrast: from the shadow root itself, its first child.
-    let t = build_host_tree(LightShape::None);
-    let first = t.dom.children_iter(t.sr).next();
-    assert!(first.is_some());
-    assert_eq!(next_in_preorder_global(t.sr, &t.dom), first);
+fn light_only_a() {
+    light_containment(LightShape::None);
 }
-
 #[test]
-fn next_in_preorder_global_does_not_enter_shadow_root_d() {
-    // (d) the after shape: the first stored child is the shadow root.
-    let t = build_host_tree(LightShape::After);
-    assert_eq!(next_in_preorder_global(t.host, &t.dom), t.light);
+fn light_only_b() {
+    light_containment(LightShape::Before);
+}
+#[test]
+fn shadow_contents_c() {
+    let mut t = build_host_tree(LightShape::None);
+    let inside = t.dom.get_parent(t.sp_text).unwrap();
+    assert!(t.dom.set_text_data(t.sp_text, "in").is_some());
+    let mut r = Range::new(t.sr);
+    r.select_node_contents(t.sr, &t.dom);
+    let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
+    assert_eq!(
+        containment::contained_roots(&resolved),
+        t.dom.child_list_uncapped(t.sr)
+    );
+    assert_eq!(
+        containment::contained_text_nodes(&resolved, &t.dom),
+        [t.sp_text]
+    );
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    t.dom
+        .set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let id = registry.register(r);
+    let mut observer = Range::new(t.sp_text);
+    observer.set_start(t.sp_text, 1);
+    observer.set_end(t.sp_text, 1);
+    let other = registry.register(observer);
+    let live = registry.range_ref(id).unwrap();
+    assert_eq!(live.read(&t.dom).unwrap().to_string(&t.dom), "in");
+    let records = live.delete_contents(&mut t.dom);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].target, t.sr);
+    assert_eq!(records[0].removed_nodes, [inside]);
+    assert!(t.dom.child_list_uncapped(t.sr).is_empty());
+    let adjusted = registry.range_ref(other).unwrap().read(&t.dom).unwrap();
+    assert!(adjusted.collapsed());
+    assert_eq!((adjusted.start_container, adjusted.start_offset), (t.sr, 0));
+}
+#[test]
+fn light_only_d() {
+    light_containment(LightShape::After);
 }
 
 fn delete_contents_over_host(shape: LightShape) {
     let mut t = build_host_tree(shape);
-    let mut range = host_range(&t);
-    let records = range.delete_contents(&mut t.dom);
+    let range = host_range(&t);
+    let records = crate::range::registered(&mut t.dom, range).delete_contents(&mut t.dom);
     match t.light {
         None => assert!(records.is_empty(), "no node is contained"),
         Some(l) => {
@@ -610,8 +629,10 @@ fn delete_contents_over_host_leaves_shadow_root_linked_p1c() {
 fn extract_contents_over_host_leaves_shadow_root_linked_p2() {
     // No light child.
     let mut t = build_host_tree(LightShape::None);
-    let mut range = host_range(&t);
-    let (out, records) = range.extract_contents(&mut t.dom);
+    let range = host_range(&t);
+    let (out, records) = crate::range::registered(&mut t.dom, range)
+        .extract_contents(&mut t.dom)
+        .unwrap();
     assert_eq!(t.dom.children_iter(out).count(), 0);
     assert!(records.is_empty());
     assert_eq!(t.dom.get_shadow_root(t.host), Some(t.sr));
@@ -622,8 +643,10 @@ fn extract_contents_over_host_leaves_shadow_root_linked_p2() {
 fn extract_contents_over_host_leaves_shadow_root_linked_p2_light() {
     // Light child before the root.
     let mut t = build_host_tree(LightShape::Before);
-    let mut range = host_range(&t);
-    let (out, records) = range.extract_contents(&mut t.dom);
+    let range = host_range(&t);
+    let (out, records) = crate::range::registered(&mut t.dom, range)
+        .extract_contents(&mut t.dom)
+        .unwrap();
     assert_eq!(
         t.dom.children_iter(out).collect::<Vec<_>>(),
         vec![t.light.unwrap()]
@@ -639,8 +662,10 @@ fn extract_contents_over_host_leaves_shadow_root_linked_p2_light() {
 fn extract_contents_over_host_leaves_shadow_root_linked_p2c() {
     // Light child after the root: the host's first stored child is the root.
     let mut t = build_host_tree(LightShape::After);
-    let mut range = host_range(&t);
-    let (out, records) = range.extract_contents(&mut t.dom);
+    let range = host_range(&t);
+    let (out, records) = crate::range::registered(&mut t.dom, range)
+        .extract_contents(&mut t.dom)
+        .unwrap();
     assert_eq!(
         t.dom.children_iter(out).collect::<Vec<_>>(),
         vec![t.light.unwrap()]

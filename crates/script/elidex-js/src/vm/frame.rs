@@ -384,7 +384,8 @@ pub struct CallFrame {
     /// `Box<[u64]>` (no backing allocation) when local_count ≤ 64.
     pub tdz_overflow: Box<[u64]>,
     /// Actual arguments passed to this call (for `arguments` object creation).
-    /// Only populated when the compiled function has a `CreateArguments` opcode.
+    /// Only populated when the compiled function has a `CreateArguments` opcode,
+    /// which takes the list before any script of the call runs.
     pub actual_args: Option<Vec<JsValue>>,
     /// Stack position to truncate to on return (accounts for callee/receiver
     /// slots below `base` that the caller left on the stack).

@@ -223,7 +223,16 @@ impl VmInner {
     ///   finally is in scope, no body runs — the generator is marked
     ///   Completed directly.
     ///
+    /// Only a call that resumes the body pushes a frame and asks
+    /// [`check_frame`](super::resource_limit::check_frame): a completed or
+    /// running generator, and `return` / `throw` of one that has not started,
+    /// answer without it.
+    ///
     /// Failure modes (same across variants):
+    /// - The frame is refused → `ResourceLimit`; the generator stays
+    ///   suspended.
+    /// - Generator not started → `Return(v)` returns `(v, true)` and
+    ///   `Throw(e)` surfaces the thrown value; both complete the generator.
     /// - Generator already Running → TypeError.
     /// - Generator already Completed → `Normal` returns
     ///   `(undefined, true)`; `Return(v)` returns `(v, true)`; `Throw(e)`
@@ -238,11 +247,14 @@ impl VmInner {
         // CP-2 (P0a-1 §4.3): before the generator is taken and marked
         // Running, so a failed check leaves it resumable.
         super::resource_limit::check_entry(super::resource_limit::EntryKind::Resume)?;
+        // Read before the generator is borrowed.
+        let (frames, slots) = (self.frames.len(), self.stack.len());
         // ── Early exits + lift the suspended frame in one borrow ────────
         //
         // Hot path (Normal + SuspendedYield → take the frame, transition
         // to Running) takes a single `get_object_mut`; the cold error /
-        // already-completed branches short-circuit out before the take.
+        // completed, running and not-started branches short-circuit out
+        // before the take, and push no frame.
         let (suspended, status) = {
             let ObjectKind::Generator(state) = &mut self.get_object_mut(gen_id).kind else {
                 return Err(VmError::type_error("resume on non-Generator"));
@@ -255,8 +267,8 @@ impl VmInner {
                     return Ok((v, true));
                 }
                 (GeneratorStatus::Completed, FrameCompletion::Throw(e)) => {
-                    // §25.4.1.4: throw on a completed iterator propagates
-                    // the reason as the thrown completion.
+                    // ECMA-262 §27.8.3.4 GeneratorResumeAbrupt step 3: the
+                    // completion itself.
                     return Err(VmError::throw(e));
                 }
                 (GeneratorStatus::Running, _) => {
@@ -264,7 +276,22 @@ impl VmInner {
                         "Cannot resume a generator that is already running",
                     ));
                 }
+                // ECMA-262 §27.8.3.4 GeneratorResumeAbrupt steps 2-3: a
+                // generator that has not started is completed without running
+                // its body.  Its frame never ran: no cell and no handler.
+                (GeneratorStatus::SuspendedStart, FrameCompletion::Return(v)) => {
+                    state.status = GeneratorStatus::Completed;
+                    state.suspended = None;
+                    return Ok((v, true));
+                }
+                (GeneratorStatus::SuspendedStart, FrameCompletion::Throw(e)) => {
+                    state.status = GeneratorStatus::Completed;
+                    state.suspended = None;
+                    return Err(VmError::throw(e));
+                }
                 (status, _) => {
+                    // Before the take, so a refused generator stays suspended.
+                    super::resource_limit::check_frame(frames, slots)?;
                     state.status = GeneratorStatus::Running;
                     (state.suspended.take().expect("suspended frame"), status)
                 }

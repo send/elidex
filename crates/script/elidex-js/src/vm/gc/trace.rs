@@ -350,9 +350,11 @@ pub(super) fn trace_work_list(
                 }
             }
             ObjectKind::PromiseCapability {
-                result, resolve, reject, combinator,
+                result,
+                resolve,
+                reject,
             } => {
-                for id in [*result, *resolve, *reject].into_iter().chain(*combinator) {
+                for id in [*result, *resolve, *reject] {
                     mark_object(id, obj_marks, work);
                 }
             }

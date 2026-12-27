@@ -6,6 +6,7 @@
 //! less than the `elidex_plugin::SCRIPT_THREAD_STACK_SIZE` page script gets.
 
 use super::super::error::STACK_EXHAUSTED_MSG;
+use super::super::resource_limit::MAX_JS_FRAMES;
 use super::super::value::JsValue;
 use super::super::Vm;
 use crate::stack_guard::test_seam;
@@ -167,13 +168,21 @@ fn script_catches_the_error_and_goes_on() {
     });
 }
 
-/// Calls from JS to JS take no Rust stack, so the guard does not limit them.
+/// Calls from JS to JS take no Rust stack; the frames have a limit of their
+/// own (`resource_limit::check_frame`).
 #[test]
-fn recursion_without_a_native_is_not_limited() {
+fn recursion_without_a_native_ends_at_the_frame_limit() {
     on_thread(PAGE_THREAD, || {
         let mut vm = Vm::new();
-        let deep = "function f(n) { return n === 0 ? 0 : 1 + f(n - 1); } f(50000) === 50000;";
-        assert!(matches!(vm.eval(deep).unwrap(), JsValue::Boolean(true)));
+        vm.eval("function f(n) { return n === 0 ? 0 : 1 + f(n - 1); }")
+            .unwrap();
+        // The script's own frame and that of `f(0)` count.
+        let deepest = MAX_JS_FRAMES - 2;
+        let at = format!("f({deepest}) === {deepest};");
+        assert!(matches!(vm.eval(&at).unwrap(), JsValue::Boolean(true)));
+        let error = vm.eval(&format!("f({});", deepest + 1)).unwrap_err();
+        assert!(error.is_resource_limit(), "{error:?}");
+        assert!(matches!(vm.eval(&at).unwrap(), JsValue::Boolean(true)));
     });
 }
 

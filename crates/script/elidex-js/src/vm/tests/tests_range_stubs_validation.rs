@@ -365,7 +365,7 @@ fn insert_node_document_fragment_fans_out_children() {
     assert_eq!(eval_str(&mut vm, "root.childNodes[0].tagName"), "A");
     assert_eq!(eval_str(&mut vm, "root.childNodes[1].tagName"), "B");
     assert_eq!(eval_str(&mut vm, "root.childNodes[2].tagName"), "C");
-    // The VM uses pre-call collapsedness (#11-range-insert-node-step13-timing) to set end = (root, fragment.length = 3).
+    // DOM §5.6 insert step 13 extends the still-collapsed range by the fragment width.
     assert_eq!(eval_num(&mut vm, "r.startOffset"), 0.0);
     assert_eq!(eval_num(&mut vm, "r.endOffset"), 3.0);
     vm.unbind();
@@ -521,5 +521,61 @@ fn prototypes_survive_gc_after_global_removal() {
     let _ = vm.eval("r.cloneRange();").unwrap();
     let _ = vm.eval("w.firstChild();").unwrap();
     let _ = vm.eval("it.nextNode();").unwrap();
+    vm.unbind();
+}
+
+#[test]
+fn inverted_registration_is_refused_before_extract() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(TREE_SETUP).unwrap();
+    vm.eval("globalThis.r = document.createRange(); r.selectNodeContents(t);")
+        .unwrap();
+    let host = vm.inner.host_data.as_mut().unwrap();
+    let (tree, registry) = host.split_dom_and_live_ranges();
+    assert_eq!(registry.len(), 1);
+    let id = elidex_dom_api::RangeId(registry.next_id_marker() - 1);
+    registry
+        .with_range_mut(id, tree, |r, _| {
+            r.set_start(r.start_container, 4);
+            r.set_end(r.end_container, 1);
+        })
+        .unwrap();
+    assert_eq!(eval_str(&mut vm, "r.toString()"), "");
+    vm.eval("r.deleteContents()").unwrap();
+    assert_eq!(
+        eval_str(
+            &mut vm,
+            "(function(){ try { r.extractContents(); return 'ok'; } catch(e) { return e.name; } })()"
+        ),
+        "InvalidStateError"
+    );
+    assert_eq!(eval_str(&mut vm, "t.data"), "hello");
+    assert_eq!(eval_num(&mut vm, "r.startOffset"), 4.0);
+    assert_eq!(eval_num(&mut vm, "r.endOffset"), 1.0);
+    vm.unbind();
+}
+
+#[test]
+#[ignore = "VM P4 C4: preserve a held Range across same-document brackets"]
+fn held_range_survives_rebind() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(TREE_SETUP).unwrap();
+    vm.eval("globalThis.held = document.createRange(); held.setStart(t,1); held.setEnd(t,4);")
+        .unwrap();
+    vm.unbind();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    assert_eq!(
+        eval_str(
+            &mut vm,
+            "held.startContainer === t && held.endContainer === t ? held.toString() : 'lost'"
+        ),
+        "ell"
+    );
+    assert_eq!(eval_num(&mut vm, "held.startOffset"), 1.0);
+    assert_eq!(eval_num(&mut vm, "held.endOffset"), 4.0);
+    vm.eval("held.setEnd(t,3)").unwrap();
+    assert_eq!(eval_str(&mut vm, "held.toString()"), "el");
     vm.unbind();
 }

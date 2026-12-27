@@ -208,7 +208,7 @@ fn run_combinator(
     };
     let iterable = args.first().copied().unwrap_or(JsValue::Undefined);
     let mut roots = ctx.vm.push_stack_scope();
-    let (result, target) = capability(&mut roots, ctor, None)?;
+    let (result, target) = capability(&mut roots, ctor)?;
     roots.stack.push(JsValue::Object(result));
     let outer = match target {
         ReactionTarget::Capability(id) => {
@@ -388,7 +388,7 @@ fn subscribe(
     let target = if Some(ctor) == vm.promise_constructor {
         internal
     } else {
-        super::natives_promise_capability::capability(vm, ctor, Some(result))?.1
+        super::natives_promise_capability::capability(vm, ctor)?.1
     };
     then_impl_internal(vm, src, Some(fulfill), Some(reject), target)
 }

@@ -336,8 +336,8 @@ fn generator_closure_write_between_yields_is_preserved() {
 fn generator_return_on_never_started_skips_body_entirely() {
     // `.return(v)` on a generator that hasn't been `.next()`'d yet
     // (status = SuspendedStart) must not execute any body code — it
-    // just completes with `v`.  Exercises the no-finally short-circuit
-    // in `resume_generator` on the SuspendedStart path.
+    // just completes with `v`.  Exercises the SuspendedStart arm of
+    // `resume_generator`, which pushes no frame.
     assert_eq!(
         eval_global_number(
             "globalThis.ran = 0; \
