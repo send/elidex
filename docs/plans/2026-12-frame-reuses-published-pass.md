@@ -377,6 +377,8 @@ How the list was made: `insert_one`, `insert` and `spawn` with a style in the ar
 - An entity that left the tree: `authored_revision` moved, so `layout_inputs_hold` has refused already.
 - A detached entity: the walk does not write on it, so it stays `Same`. Every connected entity that the pass writes is compared. One that it does not write has its old value.
 
+**The ratchet of the render phase's tree writes** (`.claude/tools/render_constructs_ratchet.py`) counts the three functions when they name `TextContent`, because a generated text is tree data. Its row E5 is the same write as before under the new name. Style outputs of other types are not tree data and are not counted, as before.
+
 **Equality** is `PartialEq` of the type. A NaN is unequal to itself, so layout runs. `0.0` and `-0.0` are equal; `crates/layout` never asks for the sign of a zero (`is_sign`, `signum`, `copysign`, `atan2` give 0; the control `to_bits` hits). The value is always written, also when it is equal, so readers see what they see today.
 
 **Cost for a page of about 1,100 elements.** S is the size of `ComputedStyle`: by adding up its fields about 1 KB, not measured; the timing test prints it.

@@ -13,7 +13,9 @@ scripts/rust_lex.py, so a call that spans lines is one match):
   `produce`: in the five paths (PATHS), a production line of a writer call (`.verb(` for the 19 WRITER_VERBS), a
              creator call (CREATOR), a marker insert (an `insert` / `insert_one` whose argument list holds
              AnonymousTableMarker or PseudoElementMarker) or a content write (`insert` / `insert_one` naming
-             `TextContent`, a typed TextContent binding or mutable borrow, `set_text_data(`, `replace_text_data(`).
+             `TextContent`, a typed TextContent binding or mutable borrow, `set_text_data(`, `replace_text_data(`,
+             or `put_style_output` / `edit_style_output` / `take_style_output` naming `TextContent`; the same three
+             on another type write a style output and no tree data, and are not counted).
   `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct`
              declaration, a `use` item or a `produce` marker match.
 Limit: grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
@@ -82,6 +84,8 @@ WRITER_RE = re.compile(r"\.\s*(%s)\s*\(" % "|".join(WRITER_VERBS))
 CREATOR_RE = re.compile(r"(?<![A-Za-z0-9_])%s\s*\(|\.\s*spawn\s*\(" % _CREATOR_NAME)
 CREATOR_NAME_FULL = re.compile(_CREATOR_NAME)
 INSERT_RE = re.compile(r"(?<![A-Za-z0-9_])(insert_one|insert)\s*\(")
+STYLE_OUTPUT_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:put|edit|take)_style_output\s*(?P<type>::\s*<[\w\s:]*>)?\s*\(")
 CONTENT_FN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:set_text_data|replace_text_data)\s*\(")
 MARKER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % "|".join(MARKERS))
 TEXTCONTENT_RE = re.compile(r"\bTextContent\b")
@@ -124,7 +128,7 @@ FROZEN = {
         ('produce', 'mark', 'let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);'),
     )),
     "E5": ("BX-3", (
-        ('produce', 'content', 'let _ = dom.world_mut().insert_one(entity, TextContent(text.into()));'),
+        ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
     )),
     "K1": ("BX-3", (
@@ -583,6 +587,12 @@ def produce_hits(an):
             if not src.in_test(m.start()):
                 out.append(Hit("produce", "content", src.path, src.line_of(m.start()),
                                src.key_text(m.start(), m.end() - 1)))
+        for m in STYLE_OUTPUT_RE.finditer(mk):
+            op = m.end() - 1
+            named = (m.group("type") or "") + mk[op + 1:src.pairs[op]]
+            # A typed closure parameter is counted above.
+            if TEXTCONTENT_RE.search(named) and not CONTENT_BINDING.search(mk, op, src.pairs[op]):
+                add("content", m.start(), op)
         for m in INSERT_RE.finditer(mk):
             op = m.end() - 1
             args = mk[op + 1:src.pairs[op]]

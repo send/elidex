@@ -695,6 +695,21 @@ class Controls(Scratch):
                      "fn f() { w.get::<&mut elidex_ecs::TextContent>(e); }"):
             p, _, _ = fx_hits(self, {LX: code})
             self.assertEqual([h.kind for h in p], ["content"], code)
+    def test_style_output_of_text_is_a_content_write(self):
+        for code in ("dom.put_style_output(e, TextContent(t));", "dom.put_style_output::<TextContent>(e, t);",
+                     "dom.edit_style_output(e, |t: &mut TextContent| *t = v);",
+                     "dom.edit_style_output(e, |t| *t = TextContent(v));",
+                     "dom.edit_style_output::<elidex_ecs::TextContent>(e, f);", "dom.take_style_output::<TextContent>(e);"):
+            p, _, _ = fx_hits(self, {LX: "fn f() {\n    %s\n}\n" % code})
+            self.assertEqual([h.kind for h in p], ["content"], code)
+
+    def test_other_style_outputs_are_not_counted(self):
+        for code in ("dom.put_style_output(e, style.clone());", "dom.put_style_output::<ComputedStyle>(e, s);",
+                     "dom.put_style_output(e, ListItemMarker(t));", "dom.take_style_output::<ListItemMarker>(e);",
+                     "dom.edit_style_output(e, |s: &mut ComputedStyle| s.overflow_x = v);"):
+            p, _, _ = fx_hits(self, {LX: "fn f() {\n    %s\n}\n" % code})
+            self.assertEqual(p, [], code)
+
     def test_C_verb(self): c_verb(self)
     def test_C_forms(self): c_forms(self)
     def test_C_read(self): c_read(self)
@@ -798,7 +813,7 @@ FROZEN_LITERAL = {
         ('produce', 'mark', 'let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);'),
     ]),
     "E5": ("BX-3", [
-        ('produce', 'content', 'let _ = dom.world_mut().insert_one(entity, TextContent(text.into()));'),
+        ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
     ]),
     "K1": ("BX-3", [
