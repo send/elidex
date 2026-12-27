@@ -907,9 +907,14 @@ impl VmInner {
                     let key_count = usize::from(self.read_u16_op());
                     self.op_set_instance_elements(key_count)?;
                 }
-                // It only starts the call: an error here is a VM invariant
-                // violation, propagated and not made catchable.
-                Op::InitializeFields => self.op_initialize_fields()?,
+                // It pushes the frame of the initializer.  A refused push is
+                // thrown here, as for any call (ECMA-262 §10.2.2 [[Construct]]
+                // step 6.c, §13.3.7.1 SuperCall step 12).
+                Op::InitializeFields => {
+                    if let Err(e) = self.op_initialize_fields() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::SetPrototype | Op::SetLiteralPrototype => {
                     let parent = self.pop()?;
                     let child = self.peek()?;

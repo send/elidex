@@ -11,6 +11,8 @@
 //! this file holds the shared helpers and fixtures;
 //!
 //! - [`entry`] — identity, CP-1 / CP-2 / CP-3, D-13, B-1 / B-2;
+//! - `frame` — the question before a frame is pushed
+//!   (`docs/plans/2026-12-vm-frame-depth-limit.md` §6);
 //! - [`sink`] — D-16, the failed internal reaction step's owner;
 //! - `boundary` — the engine boundary (D-14, D-15, async start);
 //! - `handler` — an event handler's source at its first compile (D-1, D-2) and
@@ -83,6 +85,7 @@ fn with_doc_vm(body: impl FnOnce(&mut Vm)) {
 }
 
 mod entry;
+mod frame;
 mod sink;
 
 #[cfg(feature = "engine")]

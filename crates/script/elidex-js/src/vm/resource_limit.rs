@@ -10,11 +10,16 @@
 //! need a larger reserve, which depends on wasmtime's own limit; that check is
 //! not there yet (`#11-vm-call-depth-guard`, plan PR-1b).
 //!
+//! [`check_frame`] is asked where a frame that stays is pushed:
+//! `push_js_call_frame`, `call_internal` and, for a generator or async
+//! function, `resume_generator`.
+//!
 //! # Test-only injection
 //!
 //! `inject` arms one failure: the n-th check of one `CheckKind` on the
 //! current thread fails with C-1's kind ([`VmError::resource_limit`], or
-//! [`CompileErrorKind::ResourceLimit`](crate::compiler::CompileErrorKind::ResourceLimit) for `CheckKind::Compile`).  The rules:
+//! [`CompileErrorKind::ResourceLimit`](crate::compiler::CompileErrorKind::ResourceLimit) for `CheckKind::Compile`).  `CheckKind::Frame` is the
+//! question of [`check_frame`].  The rules:
 //!
 //! - **Per thread.**  The state is a thread-local, so tests running on
 //!   parallel threads never see each other's injection.
@@ -30,8 +35,8 @@
 //!   same thread (`--test-threads=1`) starts clean.  `count` restores its
 //!   state on exit the same way.
 //! - **Counting.**  `count` runs a body and returns how many checks of a
-//!   kind it performed, so a cell derives `n` from a dry run of the same body
-//!   instead of guessing it.  Counting and an armed injection are
+//!   kind it performed, so a cell can derive `n` from a dry run of the same
+//!   body; the frame cells assert the count as a literal instead.  Counting and an armed injection are
 //!   independent; counts do not nest.
 //!
 //! The boundary hooks (`compile_hook`, `hook`) sit at the entry of
@@ -73,6 +78,16 @@ pub(crate) fn check_entry(kind: EntryKind) -> Result<(), VmError> {
     }
 }
 
+/// Asked before one more frame is pushed, with the number of frames and the
+/// length of the value stack as they are before the push.
+#[inline]
+pub(crate) fn check_frame(frames: usize, slots: usize) -> Result<(), VmError> {
+    #[cfg(test)]
+    hook(CheckKind::Frame)?;
+    let _ = (frames, slots);
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) use injection::*;
 
@@ -83,8 +98,8 @@ mod injection {
 
     use super::{CompileError, CompileErrorKind, EntryKind, VmError};
 
-    /// A kind of check: one of the four entries, or one of the four boundary
-    /// hooks.
+    /// A kind of check: one of the four entries, one of the four boundary
+    /// hooks, or the question before a frame.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum CheckKind {
         Entry(EntryKind),
@@ -96,6 +111,8 @@ mod injection {
         JsonStringify,
         /// The entry of `dispatch_vm_simple_event`.
         SimpleEventDispatch,
+        /// [`check_frame`](super::check_frame).
+        Frame,
     }
 
     /// Where an injected failure lands: the n-th check (from 1, counted from
@@ -113,6 +130,7 @@ mod injection {
         // Its hook and its cell are behind `engine`.
         #[cfg_attr(not(feature = "engine"), allow(dead_code))]
         SimpleEventDispatch(u32),
+        Frame(u32),
     }
 
     impl InjectAt {
@@ -123,6 +141,7 @@ mod injection {
                 Self::JsonParse(n) => (CheckKind::JsonParse, n),
                 Self::JsonStringify(n) => (CheckKind::JsonStringify, n),
                 Self::SimpleEventDispatch(n) => (CheckKind::SimpleEventDispatch, n),
+                Self::Frame(n) => (CheckKind::Frame, n),
             }
         }
     }
