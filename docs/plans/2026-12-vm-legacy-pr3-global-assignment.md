@@ -430,9 +430,9 @@ The assignable ones, from every IDL file of webref (357 specifications), asked w
 | Realm | Missing, with a setter of its own | Owner |
 |---|---|---|
 | Window | 28 of `GlobalEventHandlers` (`oncommand`, `oncopy`, `oncut`, `onpaste`, four `onwebkit…`, the animation, touch, selection, overscroll and snap handlers, `onpointerrawupdate`, `onbeforexrselect`, `onfencedtreeclick`, `oninstallresult`) and 3 of `WindowEventHandlers` (`ongamepadconnected`, `ongamepaddisconnected`, `onportalactivate`) | `#11-event-handler-attrs-mixin-coverage` |
-| Window | `status` | `#11-window-html-attributes-missing` (NEW, proposed) |
+| Window | `status` | `#11-window-html-attributes-missing` |
 | Window | `onorientationchange`, `ondeviceorientation`, `ondeviceorientationabsolute`, `ondevicemotion`, `onappinstalled`, `onbeforeinstallprompt`, `browser` | the feature itself, which elidex does not have |
-| Service worker | `onrejectionhandled`, `onunhandledrejection`, `onerror`, `onlanguagechange`, `onoffline`, `ononline`, `onmessageerror` | `#11-sw-rejection-handler-attributes` (the last five proposed as an addition) |
+| Service worker | `onrejectionhandled`, `onunhandledrejection`, `onerror`, `onlanguagechange`, `onoffline`, `ononline`, `onmessageerror` | `#11-sw-rejection-handler-attributes` |
 | Service worker | the handlers of push, notifications, sync, periodic sync, background fetch, cookie store, content index and payments; `browser` | the feature itself |
 | Dedicated worker | `onrtctransform` | the feature itself |
 
