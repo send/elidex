@@ -786,8 +786,9 @@ fn col_width_in_fixed_layout_no_col() {
     let cell_widths = vec![Some(100.0), Some(200.0)];
     let col_widths: Vec<Option<f32>> = vec![None, None];
     let widths = algo::fixed_column_widths(2, &cells, &cell_widths, &col_widths, 400.0);
-    assert!(approx_eq(widths[0], 100.0));
-    assert!(approx_eq(widths[1], 200.0));
+    // The 100px left over goes to the two in proportion to their widths.
+    assert!(approx_eq(widths[0], 400.0 / 3.0));
+    assert!(approx_eq(widths[1], 800.0 / 3.0));
 }
 
 #[test]

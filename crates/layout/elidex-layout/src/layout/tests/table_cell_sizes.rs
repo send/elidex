@@ -196,6 +196,69 @@ fn a_column_and_its_group_both_count() {
     ]);
 }
 
+/// CSS Tables 3 §3.9.3.2, fixed mode: with a width on every column, what is left over goes to
+/// the columns with a length in proportion to it, or else to those with a percentage.
+#[test]
+fn space_left_over_in_a_fixed_table_with_a_width_on_every_column() {
+    const FIXED: &str = "table-layout:fixed;width:300px";
+    let (short, long) = (Col("width:50px", 1), Col("width:100px", 1));
+    let cells = [styled(40, "width:50px"), styled(40, "width:100px")];
+    let spanning = [
+        (Block(40, 10), 2, 1, "width:100px"),
+        styled(40, "width:100px"),
+    ];
+    let three = Row(&[cell(40), cell(40), cell(40)]);
+    check_columns(&[
+        (FIXED, &[Group("width:100px", 2, &[]), TWO], &[150., 150.]),
+        (FIXED, &[short, long, TWO], &[100., 200.]),
+        (FIXED, &[Row(&cells)], &[100., 200.]),
+        // Each column of the spanning cell has a length of 50px.
+        (FIXED, &[Row(&spanning), three], &[75., 75., 150.]),
+        // The percentage column keeps its 150px.
+        (
+            FIXED,
+            &[Col("width:60px", 1), Col("width:50%", 1), TWO],
+            &[150., 150.],
+        ),
+        (
+            FIXED,
+            &[Col("width:20%", 1), Col("width:30%", 1), TWO],
+            &[120., 180.],
+        ),
+        // Nothing is left over.
+        (FIXED, &[long, Col("width:200px", 1), TWO], &[100., 200.]),
+        (FIXED, &[Col("width:200px", 2), TWO], &[200., 200.]),
+    ]);
+}
+
+/// A spanning cell over empty columns gives each of them an equal part of its width.
+#[test]
+fn a_spanning_cell_over_empty_columns() {
+    let spanning = [(Block(0, 0), 2, 1, "width:200px")];
+    check_columns(&[(
+        "display:inline-table",
+        &[Row(&spanning), Row(&[cell(0), cell(0)])],
+        &[100., 100.],
+    )]);
+}
+
+/// The sizes of a cell can be finite and their sum with its padding not.
+#[test]
+fn the_columns_are_finite_when_the_sum_of_a_width_and_padding_is_not() {
+    let mut page = Page::new();
+    let css = format!("display:table;{NO_SPACING};width:2e38px");
+    let table = page.add(page.body, &css);
+    let row = page.add(table, "display:table-row");
+    let first = "display:table-cell;padding:0 0 0 1e38px;width:3e38px;box-sizing:content-box";
+    let cells = [first, "display:table-cell;padding:0"].map(|css| page.add(row, css));
+    page.layout();
+    for cell in cells {
+        let border = get_layout(&page.dom, cell).border_box();
+        let (x, width) = (border.origin.x, border.size.width);
+        assert!(x.is_finite() && width.is_finite(), "x {x}, width {width}");
+    }
+}
+
 /// The measure, the columns and the box of a cell count the same borders, so that each cell
 /// holds its content and the table is as wide as its measure.
 #[test]
