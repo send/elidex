@@ -13,7 +13,7 @@
 use elidex_ecs::{EcsDom, Entity, ShadowRootMode, MAX_ANCESTOR_DEPTH};
 
 use super::test_support::{
-    append, compat, elem, entry, init_fresh, is_marked, page, raw, take_uncompiled, Entry,
+    activate, append, compat, elem, entry, init_fresh, is_marked, page, raw, take_uncompiled, Entry,
 };
 use super::PreBindHandlerAttrsProcessed;
 
@@ -30,7 +30,8 @@ fn u7_first_bind_delivers_second_bind_is_noop() {
     let (doc, body) = page(&mut dom);
     let button = elem(&mut dom, "button", &[("onclick", "A")]);
     append(&mut dom, body, button);
-    init_fresh(&mut dom, doc, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(
         entry(&dom, button, "click"),
         raw("A"),
@@ -39,7 +40,7 @@ fn u7_first_bind_delivers_second_bind_is_noop() {
     assert!(is_marked(&dom, button), "U7: button marked");
     assert!(doc_marked(&dom, doc), "U7: document marked");
     take_uncompiled(&mut dom, button, "click");
-    init_fresh(&mut dom, doc, compat());
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(
         entry(&dom, button, "click"),
         Entry::NoSource,
@@ -76,7 +77,8 @@ fn u8_world(dom: &mut EcsDom) -> (Entity, Entity, Entity, Entity) {
 fn u8_i_bind_skips_other_document() {
     let mut dom = EcsDom::new();
     let (doc, other, _in_tpl, _in_shadow) = u8_world(&mut dom);
-    init_fresh(&mut dom, doc, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(
         entry(&dom, other, "click"),
         Entry::Absent,
@@ -90,7 +92,8 @@ fn u8_i_bind_skips_other_document() {
 fn u8_ii_bind_delivers_inside_template_contents() {
     let mut dom = EcsDom::new();
     let (doc, _other, in_tpl, _in_shadow) = u8_world(&mut dom);
-    init_fresh(&mut dom, doc, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(
         entry(&dom, in_tpl, "click"),
         raw("window.hit = 2"),
@@ -104,7 +107,8 @@ fn u8_ii_bind_delivers_inside_template_contents() {
 fn u8_iii_bind_delivers_inside_shadow_tree() {
     let mut dom = EcsDom::new();
     let (doc, _other, _in_tpl, in_shadow) = u8_world(&mut dom);
-    init_fresh(&mut dom, doc, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(
         entry(&dom, in_shadow, "click"),
         raw("window.hit = 3"),
@@ -132,6 +136,7 @@ fn u10_bind_reaches_past_the_depth_cap() {
         top = parent;
     }
     append(&mut dom, body, top);
+    let active = activate(&mut dom, doc);
     // The bind runs on a thread with a fixed, small stack, so the cell does
     // not depend on the test harness's default stack size: an iterative walk
     // keeps its work list on the heap and fits, while a recursive one needs a
@@ -139,7 +144,7 @@ fn u10_bind_reaches_past_the_depth_cap() {
     std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(U10_BIND_STACK_BYTES)
-            .spawn_scoped(s, || init_fresh(&mut dom, doc, compat()))
+            .spawn_scoped(s, || init_fresh(&mut dom, compat(), active))
             .expect("U10: spawn the bind thread")
             .join()
             .expect("U10: the bind thread completes");
@@ -165,7 +170,8 @@ fn u11_bind_reaches_past_the_breadth_cap() {
         append(&mut dom, parent, c);
         children.push(c);
     }
-    init_fresh(&mut dom, doc, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
     assert!(
         is_marked(&dom, children[0]),
         "U11: the first child is marked"
@@ -194,7 +200,8 @@ fn u12_bind_keyed_on_bound_document() {
     append(&mut dom, body2, in_d2);
     let in_root = elem(&mut dom, "button", &[("onclick", "R")]);
     append(&mut dom, root_body, in_root);
-    init_fresh(&mut dom, d2, compat());
+    let active = activate(&mut dom, d2);
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(
         entry(&dom, in_d2, "click"),
         raw("A"),

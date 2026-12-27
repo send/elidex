@@ -11,27 +11,35 @@ use elidex_ecs::{EcsDom, Entity, Namespace, ShadowRootMode};
 use elidex_plugin::EngineMode;
 
 use super::test_support::{
-    append, compat, elem, entry, foreign_elem, init_fresh, install, is_marked, page, raw,
+    activate, append, compat, elem, entry, foreign_elem, init_fresh, install, is_marked, page, raw,
     take_uncompiled, Entry,
 };
 use super::{
-    is_window_delegating_pair, process_before_handler_write,
-    WINDOW_REFLECTING_BODY_ELEMENT_EVENT_HANDLER_SET,
+    is_window_delegating_pair, process_before_handler_write, process_handler_content_attributes,
+    ActiveDocument, ProcessingTiming, WINDOW_REFLECTING_BODY_ELEMENT_EVENT_HANDLER_SET,
 };
 use crate::{HandlerScope, EVENT_HANDLER_ATTRS};
 
 /// Live page with the consumer installed: `(dom, p1, p2)`, where `p1`,
 /// `p2` are two connected `<div>` containers under `body`.
 fn live_page(policy: elidex_plugin::SpecLevelPolicy) -> (EcsDom, Entity, Entity) {
+    let (dom, p1, p2, _) = live_page_active(policy);
+    (dom, p1, p2)
+}
+
+/// [`live_page`] with its active document and Window.
+fn live_page_active(
+    policy: elidex_plugin::SpecLevelPolicy,
+) -> (EcsDom, Entity, Entity, ActiveDocument) {
     let mut dom = EcsDom::new();
-    let (_doc, body) = page(&mut dom);
-    dom.create_window_root();
-    install(&mut dom, policy);
+    let (doc, body) = page(&mut dom);
+    let active = activate(&mut dom, doc);
+    install(&mut dom, policy, Some(active));
     let p1 = elem(&mut dom, "div", &[]);
     let p2 = elem(&mut dom, "div", &[]);
     append(&mut dom, body, p1);
     append(&mut dom, body, p2);
-    (dom, p1, p2)
+    (dom, p1, p2, active)
 }
 
 // ---- U1 (red, K-1): a marked element is skipped at a later insertion ----
@@ -57,8 +65,8 @@ fn u1_second_insertion_does_not_reraw() {
 // ---- U2 (D-T7): a move writes no Window-delegating pair ----
 #[test]
 fn u2_window_delegating_pair_not_written_at_move() {
-    let (mut dom, p1, p2) = live_page(compat());
-    let window = dom.window_entity().expect("window");
+    let (mut dom, p1, p2, active) = live_page_active(compat());
+    let window = active.window;
     let b = elem(&mut dom, "body", &[]);
     append(&mut dom, p1, b);
     let _ = dom.set_attribute(b, "onhashchange", "X");
@@ -116,16 +124,28 @@ fn u3_i_excluded_ordinary_pair_marks_element() {
     );
 }
 
-// ---- U3 (ii) guard: an excluded Window-delegating pair is never wired on the Window ----
+// ---- U3 (ii): an excluded Window-delegating pair is not wired on the Window at either delivery ----
 #[test]
 fn u3_ii_excluded_window_delegating_pair_not_wired() {
-    let (mut dom, p1, p2) = live_page(core_policy());
-    let window = dom.window_entity().expect("window");
-    let b = elem(&mut dom, "body", &[("onstorage", "globalThis.hit = 1")]);
-    append(&mut dom, p1, b);
-    assert_eq!(entry(&dom, window, "storage"), Entry::Absent);
-    append(&mut dom, p2, b);
-    assert_eq!(entry(&dom, window, "storage"), Entry::Absent);
+    for timing in [ProcessingTiming::Bind, ProcessingTiming::Creation] {
+        for (policy, expect) in [
+            (core_policy(), Entry::Absent),
+            // Control: the policy that installs `onstorage`.
+            (compat(), raw("globalThis.hit = 1")),
+        ] {
+            let mut dom = EcsDom::new();
+            let (doc, _body) = page(&mut dom);
+            let active = activate(&mut dom, doc);
+            let b = elem(&mut dom, "body", &[("onstorage", "globalThis.hit = 1")]);
+            process_handler_content_attributes(&mut dom, b, policy, timing, Some(active));
+            assert_eq!(
+                entry(&dom, active.window, "storage"),
+                expect,
+                "U3 (ii): {timing:?}"
+            );
+            assert_eq!(entry(&dom, b, "storage"), Entry::Absent);
+        }
+    }
 }
 
 // ---- U4 (guard): an element with no handler attribute is never marked ----
@@ -179,7 +199,7 @@ fn u5_iii_entry_on_processed_element_changes_nothing() {
     let e = elem(&mut dom, "div", &[("onclick", "A")]);
     append(&mut dom, p1, e);
     take_uncompiled(&mut dom, e, "click");
-    process_before_handler_write(&mut dom, e, "onclick", compat());
+    process_before_handler_write(&mut dom, e, "onclick", compat(), None);
     assert_eq!(entry(&dom, e, "click"), Entry::NoSource);
 }
 
@@ -193,7 +213,7 @@ fn u5_iii_entry_on_marked_element_keeps_marker() {
         is_marked(&dom, e),
         "U5 (iii): marked at its first insertion"
     );
-    process_before_handler_write(&mut dom, e, "onclick", compat());
+    process_before_handler_write(&mut dom, e, "onclick", compat(), None);
     assert!(is_marked(&dom, e));
 }
 
@@ -215,9 +235,9 @@ fn u6_clone_is_unmarked() {
 fn u9_shadow_direct_element_is_processed_at_its_insertion_only() {
     let mut dom = EcsDom::new();
     let (doc, body) = page(&mut dom);
-    dom.create_window_root();
-    init_fresh(&mut dom, doc, compat());
-    install(&mut dom, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
+    install(&mut dom, compat(), Some(active));
     let h = elem(&mut dom, "div", &[]);
     append(&mut dom, body, h);
     let sr = dom
@@ -228,12 +248,12 @@ fn u9_shadow_direct_element_is_processed_at_its_insertion_only() {
     assert!(is_marked(&dom, x), "U9: marked at its insertion");
     assert_eq!(entry(&dom, x, "click"), raw("A"));
     // An IDL write's store state: a `click` entry with no source.
-    process_before_handler_write(&mut dom, x, "onclick", compat());
+    process_before_handler_write(&mut dom, x, "onclick", compat(), None);
     take_uncompiled(&mut dom, x, "click");
     let p2 = elem(&mut dom, "div", &[]);
     append(&mut dom, body, p2);
     append(&mut dom, p2, h); // host move
-    init_fresh(&mut dom, doc, compat()); // second bind: fresh consumer
+    init_fresh(&mut dom, compat(), active); // second bind: fresh consumer
     assert_eq!(
         entry(&dom, x, "click"),
         Entry::NoSource,
@@ -244,8 +264,8 @@ fn u9_shadow_direct_element_is_processed_at_its_insertion_only() {
 // ---- P1 (i) (white-box guard, A2-MIN-1): Window-delegating-only element is not marked ----
 #[test]
 fn p1_i_window_delegating_only_element_unmarked() {
-    let (mut dom, p1, _p2) = live_page(compat());
-    let window = dom.window_entity().expect("window");
+    let (mut dom, p1, _p2, active) = live_page_active(compat());
+    let window = active.window;
     let b = elem(&mut dom, "body", &[("onhashchange", "X")]);
     append(&mut dom, p1, b);
     assert!(!is_marked(&dom, b), "P1 (i): not marked");
@@ -266,7 +286,7 @@ fn p1_ii_mixed_element_marked() {
 }
 
 /// WindowEventHandlers members, `.claude/tools/webref idl html WindowEventHandlers`.
-const WEH_LITERAL: [&str; 18] = [
+pub(super) const WEH_LITERAL: [&str; 18] = [
     "onafterprint",
     "onbeforeprint",
     "onbeforeunload",
@@ -288,7 +308,7 @@ const WEH_LITERAL: [&str; 18] = [
 ];
 
 /// Window-reflecting body element event handler set (WHATWG HTML §8.1.8.2).
-const REFLECTING_LITERAL: [&str; 6] = [
+pub(super) const REFLECTING_LITERAL: [&str; 6] = [
     "onblur", "onerror", "onfocus", "onload", "onresize", "onscroll",
 ];
 
@@ -305,7 +325,7 @@ fn p2_classifier_derivation_and_fixed_ratchet() {
         if *scope == HandlerScope::Window {
             assert!(
                 is_window_delegating_pair(&dom, body, name),
-                "{name} on body (HEAD's predicate `scope == Window && is_body_element` ⊆ X-W)"
+                "{name} on body"
             );
             assert!(
                 is_window_delegating_pair(&dom, frameset, name),
@@ -368,9 +388,10 @@ fn attribute_handler_prebind_and_dynamic_sources_preserve_units() {
     let source = elidex_plugin::DomString::from_units(vec![39, 0xd800, 0xd83d, 0xde00, 39]);
     dom.set_attribute(button, "onclick", source.clone());
     append(&mut dom, body, button);
-    init_fresh(&mut dom, doc, compat());
+    let active = activate(&mut dom, doc);
+    init_fresh(&mut dom, compat(), active);
     assert_eq!(entry(&dom, button, "click"), Entry::Raw(source.clone()));
-    install(&mut dom, compat());
+    install(&mut dom, compat(), Some(active));
     dom.set_attribute(button, "onclick", "replacement");
     assert_eq!(entry(&dom, button, "click"), raw("replacement"));
     dom.set_attribute(button, "onclick", source.clone());

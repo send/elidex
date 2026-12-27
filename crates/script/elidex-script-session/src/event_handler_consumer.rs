@@ -1,35 +1,38 @@
 //! [`EventHandlerAttributeConsumer`] — inline event-handler content
 //! attribute detector (WHATWG HTML §8.1.8.1).
 //!
-//! Dual-arm [`MutationDispatcher`](elidex_ecs::MutationDispatcher)
-//! consumer (mirrors the `FormControlReconciler` AttributeChange +
-//! Insert shape). It realises the *attribute change steps* for
-//! event-handler content attributes at three timings
-//! (`ProcessingTiming`), each element processed once (umbrella
+//! [`MutationDispatcher`](elidex_ecs::MutationDispatcher) consumer. It
+//! realises *synchronize event handlers* for event-handler content attributes
+//! at four timings (`ProcessingTiming`; umbrella
 //! `docs/plans/2026-10-event-handler-attrs-at-creation.md`):
 //!
 //! - **Bind** — [`EventHandlerAttributeConsumer::initialize_from_tree`]
 //!   walks the bound document's pre-bind tree once, before the dispatcher
 //!   is installed (pre-bind nodes never produced a [`MutationEvent`]).
-//! - **Insert (Arm 2 — [`MutationEvent::Insert`])**: parser / `innerHTML` /
-//!   `outerHTML` / `setHTMLUnsafe` bake attributes into the `Attributes`
-//!   component at `create_element_with_owner` time and do **not** fire
-//!   `AttributeChange`. WHATWG HTML defines no event-handler
+//! - **Creation** ([`MutationEvent::SubtreeCreated`]): a clone or a fragment
+//!   parse created a subtree. The spec's own point: WHATWG DOM §4.4 *clone a
+//!   single node* step 2.6 and WHATWG HTML §13.2.6.1 *create an element for a
+//!   token* step 25 append each attribute at the element's creation. The
+//!   attributes are baked into the `Attributes` component, with no
+//!   `AttributeChange`, so the arm walks the created subtree.
+//! - **Insert** ([`MutationEvent::Insert`]): processes what neither a creation
+//!   event nor the bind reached. WHATWG HTML defines no event-handler
 //!   *insertion steps* (the hook that WHATWG DOM §4.2.3 Mutation algorithms'
-//!   *insert* runs); the Insert arm is an
+//!   *insert* runs); the arm is an
 //!   interim mechanism recorded by slot
-//!   `#11-eh-attrs-creation-time-call-sites`, which realises the creation-time
-//!   attribute processing at insertion. It walks the inserted subtree
+//!   `#11-eh-attrs-creation-time-call-sites`. It walks the inserted subtree
 //!   itself: `Insert` fires per inserted node (no descendants slice —
 //!   unlike `Remove`).
-//! - **First handler write** — the **Arm 1 — [`MutationEvent::AttributeChange`]**
+//! - **First handler write** — the [`MutationEvent::AttributeChange`]
 //!   arm (dynamic `setAttribute` / `removeAttribute`, fired at the
 //!   `EcsDom::set_attribute` chokepoint) and the VM's IDL setters first
 //!   process the element's creation-time attributes
 //!   (`process_before_handler_write`).
 //!
-//! Window-delegating `<body>` / `<frameset>` pairs (X-W) are delivered at
-//! bind and insertion and never at the first write.
+//! Window-delegating `<body>` / `<frameset>` pairs are delivered at bind and
+//! creation, never at insertion or at the first write. Every delivery goes to
+//! [`determine_event_handler_target`](crate::determine_event_handler_target)'s
+//! result.
 //!
 //! # Layering
 //!
@@ -51,9 +54,9 @@ use elidex_ecs::{EcsDom, Entity, MutationEvent};
 use std::sync::{Arc, Mutex};
 
 use crate::event_handler_processing::{
-    clear_inline_handler, event_handler_attr_lookup, is_event_handler_content_attribute_of,
-    process_before_handler_write, process_bound_document, process_handler_content_attributes,
-    resolve_handler_target, set_inline_handler, ProcessingTiming,
+    clear_inline_handler, determine_event_handler_target, event_handler_content_attribute_row,
+    process_before_handler_write, process_bound_document, process_created_subtree,
+    process_handler_content_attributes, set_inline_handler, ActiveDocument, ProcessingTiming,
 };
 
 /// Which mixin / interface an event-handler IDL attribute belongs to
@@ -220,7 +223,7 @@ pub const WORKER_EVENT_HANDLER_ATTRS: &[&str] = &[
 pub const WORKER_OBJECT_EVENT_HANDLER_ATTRS: &[&str] = &["onmessage", "onmessageerror", "onerror"];
 
 /// If `name` is a name in the event handler table (whether it is a content
-/// attribute *of an element* is `is_event_handler_content_attribute_of`'s
+/// attribute *of an element* is `event_handler_content_attribute_row`'s
 /// question), return its
 /// event type (the name with the leading `on` stripped). Linear scan —
 /// only on attribute mutations / element inserts, not a hot path.
@@ -347,9 +350,9 @@ impl HandlerRemovals {
 }
 
 /// Inline event-handler content-attribute consumer. Per-entity handler state lives
-/// in the [`EventListeners`](crate::EventListeners) ECS component; the consumer carries removal notices and the
-/// session's [`SpecLevelPolicy`](elidex_plugin::SpecLevelPolicy) (immutable, set at
-/// construction).
+/// in the [`EventListeners`](crate::EventListeners) ECS component; the consumer carries removal notices, the
+/// session's [`SpecLevelPolicy`](elidex_plugin::SpecLevelPolicy) and the binding's
+/// [`ActiveDocument`] (`None` for a worker), both immutable, set at construction.
 ///
 /// The policy gates the **content-attribute** install seam by the SAME Web-API
 /// core/compat policy as the **IDL accessor** seam (`install_handler_attr_family`,
@@ -365,36 +368,47 @@ impl HandlerRemovals {
 pub struct EventHandlerAttributeConsumer {
     removed: Option<Arc<Mutex<Vec<ListenerId>>>>,
     policy: elidex_plugin::SpecLevelPolicy,
+    active: Option<ActiveDocument>,
 }
 
 impl EventHandlerAttributeConsumer {
     /// Construct a consumer that gates handler-attr wiring by `policy` — the session's
     /// engine-wide [`SpecLevelPolicy`](elidex_plugin::SpecLevelPolicy) derived from its
-    /// [`EngineMode`](elidex_plugin::EngineMode) (VM-side, at construction).
+    /// [`EngineMode`](elidex_plugin::EngineMode) (VM-side, at construction) — and
+    /// targets handlers by the binding's `active` document.
     #[must_use]
-    pub fn with_policy(policy: elidex_plugin::SpecLevelPolicy) -> Self {
+    pub fn with_policy(
+        policy: elidex_plugin::SpecLevelPolicy,
+        active: Option<ActiveDocument>,
+    ) -> Self {
         Self {
             policy,
+            active,
             removed: None,
         }
     }
 
     /// Pair a binding's consumer with the engine that owns the handler values.
     #[must_use]
-    pub fn new_pair(policy: elidex_plugin::SpecLevelPolicy) -> (HandlerRemovals, Self) {
+    pub fn new_pair(
+        policy: elidex_plugin::SpecLevelPolicy,
+        active: Option<ActiveDocument>,
+    ) -> (HandlerRemovals, Self) {
         let removals = HandlerRemovals::default();
         let consumer = Self {
             policy,
+            active,
             removed: Some(Arc::clone(&removals.0)),
         };
         (removals, consumer)
     }
 
-    /// Bind pass over the bound `document`'s shadow-including tree (umbrella
+    /// Bind pass over the bound `document`'s shadow-including tree and the
+    /// template contents in it, nested ones included (umbrella
     /// D-5 / D-11). Realises WHATWG HTML §13.2.6.1 Creating and inserting
-    /// nodes, *create an element for a token* step 17.2 (the parser appended
-    /// the attributes before any bind) and §8.1.8.1 Event handlers, *attribute
-    /// change steps*; running them at the first bind instead of at creation has
+    /// nodes, *create an element for a token* step 25 (the parser appended
+    /// the attributes before any bind) and §8.1.8.1 Event handlers, *synchronize
+    /// event handlers*; running them at the first bind instead of at creation has
     /// no spec step — it is an elidex mechanism (D-5). Called by
     /// `ConsumerDispatcher::initialize_consumers` before the dispatcher is
     /// installed.
@@ -403,7 +417,7 @@ impl EventHandlerAttributeConsumer {
     /// a document already marked [`PreBindHandlerAttrsProcessed`](crate::PreBindHandlerAttrsProcessed)
     /// is not walked again.
     pub fn initialize_from_tree(&mut self, dom: &mut EcsDom, document: Entity) {
-        process_bound_document(dom, document, self.policy);
+        process_bound_document(dom, document, self.policy, self.active);
     }
 
     /// Dispatch entry invoked by the binding-layer composer.
@@ -420,14 +434,21 @@ impl EventHandlerAttributeConsumer {
                     handle_attribute_change(self, node, name, old_value, new_value, dom);
                 }
             }
-            MutationEvent::Insert { node, .. } => handle_insert(self.policy, node, dom),
+            MutationEvent::Insert { node, .. } => {
+                handle_insert(self.policy, node, dom, self.active);
+            }
+            MutationEvent::SubtreeCreated { root, cause } => {
+                process_created_subtree(dom, root, cause, self.policy, self.active);
+            }
             _ => {}
         }
     }
 }
 
-/// Arm 1 — dynamic `setAttribute` / `removeAttribute` (WHATWG DOM §4.9
-/// attribute change steps + HTML §8.1.8.1).
+/// Dynamic `setAttribute` / `removeAttribute`: the attribute change steps (WHATWG
+/// HTML §2.1.4 DOM trees, step 12), which run *synchronize event handlers* (HTML
+/// §8.1.8.1 Event handlers) steps 1–3, 8 and 9. Its step 4 (CSP) is not
+/// modelled.
 fn handle_attribute_change(
     consumer: &EventHandlerAttributeConsumer,
     node: Entity,
@@ -437,17 +458,15 @@ fn handle_attribute_change(
     dom: &mut EcsDom,
 ) {
     let policy = consumer.policy;
-    let Some((event_type, scope)) = event_handler_attr_lookup(name) else {
+    let active = consumer.active;
+    // Attribute change steps step 12 (WHATWG HTML §2.1.4 DOM trees): a name
+    // that is not an event handler content attribute of
+    // `node` returns, with no set and no clear, before the policy filter.
+    // Step 1 is not realised (no attribute namespace is modelled;
+    // slot `#11-attribute-namespace-model`).
+    let Some((event_type, _)) = event_handler_content_attribute_row(dom, node, name) else {
         return;
     };
-    // Attribute change steps step 1, local-name half (WHATWG HTML §8.1.8.1
-    // Event handlers): a name that is not an event handler content attribute of
-    // `node` returns, with no set and no clear, before the policy filter. The
-    // namespace half is not realised (no attribute namespace is modelled;
-    // slot `#11-attribute-namespace-model`).
-    if !is_event_handler_content_attribute_of(dom, node, name) {
-        return;
-    }
     // A2: gate the content-attribute install seam by the same source as the IDL seam.
     // A `Legacy` handler attr (`onstorage`) excluded in `BrowserCore`/`App` must not be
     // wired here either — else the content-attribute path re-exposes `window.onstorage`
@@ -456,16 +475,18 @@ fn handle_attribute_change(
     if !policy.installs(event_handler_attr_spec_level(name)) {
         return;
     }
+    // *Synchronize event handlers* steps 1–2: a null target, no set and no clear.
+    let Some(target) = determine_event_handler_target(dom, node, name, active) else {
+        return;
+    };
     // D-4 / D-8: the first handler write on an unprocessed element processes
     // its creation-time handler attributes first (restricted; see the entry).
-    process_before_handler_write(dom, node, name, policy);
-    let event_type = event_type.to_string();
-    let target = resolve_handler_target(node, scope, dom);
+    process_before_handler_write(dom, node, name, policy, active);
     match new_value {
-        Some(src) => set_inline_handler(target, &event_type, src.clone(), dom),
+        Some(src) => set_inline_handler(target, event_type, src.clone(), dom),
         // An absent content attribute cannot clear an IDL-only value.
         None if old_value.is_some() => {
-            let id = clear_inline_handler(target, &event_type, dom);
+            let id = clear_inline_handler(target, event_type, dom);
             if let (Some(id), Some(removed)) = (id, &consumer.removed) {
                 removed
                     .lock()
@@ -477,14 +498,19 @@ fn handle_attribute_change(
     }
 }
 
-/// Arm 2 — parser / innerHTML baked-attr spawn. WHATWG HTML defines no
+/// Insertion of elements that no creation event reached. WHATWG HTML defines no
 /// event-handler *insertion steps* (the hook that WHATWG DOM §4.2.3 Mutation
 /// algorithms' *insert* runs): this arm is an
 /// elidex mechanism, recorded by slot `#11-eh-attrs-creation-time-call-sites`.
 /// `Insert` fires per inserted root only (no descendants slice), and
 /// [`EcsDom::traverse_descendants`] excludes the root, so process the
 /// inserted `node` itself plus every descendant.
-fn handle_insert(policy: elidex_plugin::SpecLevelPolicy, node: Entity, dom: &mut EcsDom) {
+fn handle_insert(
+    policy: elidex_plugin::SpecLevelPolicy,
+    node: Entity,
+    dom: &mut EcsDom,
+    active: Option<ActiveDocument>,
+) {
     // Collect the walk set first (closure captures only the Vec), then
     // process each entity: a write touches only `EventListeners` and the
     // entity's own marker, which no later read in this arm reads.
@@ -494,7 +520,13 @@ fn handle_insert(policy: elidex_plugin::SpecLevelPolicy, node: Entity, dom: &mut
         true
     });
     for entity in entities {
-        process_handler_content_attributes(dom, entity, policy, ProcessingTiming::Insertion);
+        process_handler_content_attributes(
+            dom,
+            entity,
+            policy,
+            ProcessingTiming::Insertion,
+            active,
+        );
     }
 }
 
@@ -551,19 +583,24 @@ mod spec_level_tests {
     // re-expose `window.onstorage` after the IDL accessor was excluded (split surface).
     #[test]
     fn onstorage_content_attribute_gated_by_policy() {
-        use super::EventHandlerAttributeConsumer;
+        use super::{ActiveDocument, EventHandlerAttributeConsumer};
         use crate::EventListeners;
         use elidex_ecs::{Attributes, EcsDom, MutationEvent};
         use elidex_plugin::EngineMode;
 
         fn wires_onstorage(policy: elidex_plugin::SpecLevelPolicy) -> bool {
             let mut dom = EcsDom::new();
+            let document = dom.create_document_root();
+            let window = dom.create_window_root();
             // A `body`: `onstorage` is a WindowEventHandlers name, an event handler
-            // content attribute of body and frameset only (T3-a, HTML §8.1.8.2). With
-            // no Window in this bare DOM it lands on the element
-            // (`resolve_handler_target`'s fallback).
-            let el = dom.create_element_ownerless_fixture("body", Attributes::default());
-            let mut consumer = EventHandlerAttributeConsumer::with_policy(policy);
+            // content attribute of body and frameset only (T3-a, HTML §8.1.8.2),
+            // whose target is the Window.
+            let owner = dom.node_document_for_new_nodes(document);
+            let el = dom.create_element_with_owner("body", Attributes::default(), owner);
+            let mut consumer = EventHandlerAttributeConsumer::with_policy(
+                policy,
+                Some(ActiveDocument { document, window }),
+            );
             consumer.handle(
                 &MutationEvent::AttributeChange {
                     node: el,
@@ -574,7 +611,7 @@ mod spec_level_tests {
                 &mut dom,
             );
             dom.world()
-                .get::<&EventListeners>(el)
+                .get::<&EventListeners>(window)
                 .is_ok_and(|l| l.find_event_handler("storage").is_some())
         }
 

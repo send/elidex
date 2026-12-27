@@ -24,15 +24,19 @@
 //! attribute:
 //!
 //! - **normal pair** ([`native_event_handler_get`] / [`native_event_handler_set`]):
-//!   `entity_from_this` is the target. Used for GlobalEventHandlers /
+//!   the receiver is any handler-bearing node. Used for GlobalEventHandlers /
 //!   WindowEventHandlers (on Window) / DocumentAndElementEventHandlers /
 //!   Document-specific attributes.
-//! - **body-delegation pair** ([`native_body_weh_get`] / [`native_body_weh_set`]):
-//!   redirects the target to the Window entity (WHATWG HTML §8.1.8.1
-//!   *determine the target of an event handler* —
-//!   `<body>.onbeforeunload` reads/writes the Window's handler). Used
+//! - **body pair** ([`native_body_weh_get`] / [`native_body_weh_set`]):
+//!   the receiver must be an `HTMLBodyElement`. Used
 //!   only for the WindowEventHandlers overrides installed on
 //!   `HTMLBodyElement.prototype`.
+//!
+//! The pairs differ in the receiver check only. Both take the target from
+//! [`elidex_script_session::determine_event_handler_target`] (WHATWG HTML
+//! §8.1.8.1 *determine the target of an event handler*):
+//! `<body>.onbeforeunload` and `<body>.onfocus` read and write the Window's
+//! handler.
 //!
 //! ## Lazy compile
 //!
@@ -46,12 +50,12 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_ecs::NodeKind;
+use elidex_ecs::{EcsDom, Entity, NodeKind};
 use elidex_script_session::{
-    event_handler_attr_event_type, event_handler_attr_spec_level, EventListeners, HandlerCompiled,
-    HandlerReconcile, HandlerScope, ListenerId, ScriptFailure,
-    DEDICATED_WORKER_EVENT_HANDLER_ATTRS, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS,
-    WORKER_OBJECT_EVENT_HANDLER_ATTRS,
+    determine_event_handler_target, event_handler_attr_event_type, event_handler_attr_spec_level,
+    ActiveDocument, EventListeners, HandlerCompiled, HandlerParameters, HandlerReconcile,
+    HandlerScope, ListenerId, ScriptFailure, DEDICATED_WORKER_EVENT_HANDLER_ATTRS,
+    EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 
 use super::super::shape::PropertyAttrs;
@@ -300,7 +304,7 @@ impl VmInner {
 }
 
 // ---------------------------------------------------------------------------
-// Shared backend (normal): target = `entity_from_this`
+// Shared backend (normal): receiver = any handler-bearing node
 // ---------------------------------------------------------------------------
 
 /// Brand check for the normal (non-delegating) handler accessors. The
@@ -326,8 +330,9 @@ fn require_handler_receiver(
 }
 
 /// Shared getter for every event-handler IDL attribute (WHATWG HTML
-/// §8.1.8.1 "the event handler IDL attributes" — getter / "getting the
-/// current value of the event handler"; WebIDL §3.7.6). Recovers its
+/// §8.1.8.1 Event handlers, the getter of an event handler IDL attribute,
+/// steps 1–3: determine the target, null if it is null, get the current value
+/// of the event handler; WebIDL §3.7.6). Recovers its
 /// event type from `ctx.bound_key()`. Returns the current callable, or
 /// `null` (never `undefined` — an unset handler attribute reads as
 /// `null` per the WebIDL `EventHandler?` nullable type).
@@ -337,14 +342,22 @@ fn native_event_handler_get(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let event_type = bound_event_type(ctx);
-    let Some(entity) = require_handler_receiver(ctx, this, &format!("on{event_type}"))? else {
+    let name = format!("on{event_type}");
+    let Some(entity) = require_handler_receiver(ctx, this, &name)? else {
         return Ok(JsValue::Null);
     };
-    read_event_handler(ctx, DispatchTarget::Node(entity), &event_type)
+    let Some(target) = dom_and_active_document(ctx)
+        .and_then(|(dom, active)| determine_event_handler_target(dom, entity, &name, active))
+    else {
+        return Ok(JsValue::Null);
+    };
+    read_event_handler(ctx, DispatchTarget::Node(target), &event_type)
 }
 
 /// Shared setter for every event-handler IDL attribute (WHATWG HTML
-/// §8.1.8.1 — setter / "activate an event handler"; WebIDL §3.7.6). A
+/// §8.1.8.1 Event handlers, the setter of an event handler IDL attribute,
+/// steps 1–4: determine the target, return if it is null, then deactivate or
+/// activate the event handler; WebIDL §3.7.6). A
 /// JS object activates the handler; any non-object value
 /// (including `null`/`undefined`) clears it to `null` silently (the
 /// WebIDL `EventHandler?` conversion does not throw).
@@ -358,9 +371,14 @@ fn native_event_handler_set(
     let Some(entity) = require_handler_receiver(ctx, this, &name)? else {
         return Ok(JsValue::Undefined);
     };
+    let Some(target) = dom_and_active_document(ctx)
+        .and_then(|(dom, active)| determine_event_handler_target(dom, entity, &name, active))
+    else {
+        return Ok(JsValue::Undefined);
+    };
     marshal_before_handler_write(ctx, entity, &name);
     let value = handler_value(args);
-    activate_event_handler(ctx, DispatchTarget::Node(entity), &event_type, value);
+    activate_event_handler(ctx, DispatchTarget::Node(target), &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -383,6 +401,9 @@ fn vm_handler_target(ctx: &NativeContext<'_>, this: JsValue) -> Option<DispatchT
 /// Shared getter for a non-entity EventTarget's event-handler IDL
 /// attribute (`signal.onabort`, `req.onsuccess`, …).  Recovers its event
 /// type from `ctx.bound_key()`; returns the current callable or `null`.
+/// The target is the receiver: a VmObject is never a `body` or `frameset`
+/// element (WHATWG HTML §8.1.8.1 *determine the target of an event handler*
+/// step 1).
 pub(super) fn native_vm_event_handler_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -398,6 +419,7 @@ pub(super) fn native_vm_event_handler_get(
 /// Shared setter for a non-entity EventTarget's event-handler IDL
 /// attribute.  An object activates the handler; any non-object
 /// (incl. `null`/`undefined`) clears it (WebIDL `EventHandler?`).
+/// The target is the receiver, as for [`native_vm_event_handler_get`].
 pub(super) fn native_vm_event_handler_set(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -413,15 +435,12 @@ pub(super) fn native_vm_event_handler_set(
 }
 
 // ---------------------------------------------------------------------------
-// Body-delegation backend: target = Window entity (HTML §8.1.8.1)
+// Body backend: receiver = an `HTMLBodyElement`
 // ---------------------------------------------------------------------------
 
-/// Brand check for the body-delegation accessors: the receiver must be an
-/// `HTMLBodyElement` (WHATWG HTML §8.1.8.1 *determine the target of an event
-/// handler* — only `<body>`/`<frameset>` delegate WindowEventHandlers to the
-/// Window; §8.1.8.2 lists the attributes; §4.3.1 The body element:
-/// `HTMLBodyElement includes WindowEventHandlers`). Without this, the
-/// accessor would redirect to the Window from *any* receiver via `.call()`.
+/// Brand check for the body accessors: the receiver must be an
+/// `HTMLBodyElement` (WHATWG HTML §4.3.1 The body element:
+/// `HTMLBodyElement includes WindowEventHandlers`).
 /// A wrapper that is not an HTML `body` (`is_html_body_element`) is a
 /// `TypeError` ("Illegal invocation"; Web IDL §3.7.6 Attributes). A
 /// non-wrapper receiver returns `Ok(None)` (getter `null`, setter no-op) — a
@@ -445,27 +464,39 @@ fn require_body_receiver(
     Ok(entity)
 }
 
-/// `HTMLBodyElement.prototype` WindowEventHandlers getter — brand-checks
-/// the `<body>` receiver, then delegates to the Window object (WHATWG HTML
-/// §8.1.8.1 *determine the target of an event handler*). No-op (`null`) if no Window is bound.
+/// The shared core of the body pair: the receiver check, then WHATWG HTML
+/// §8.1.8.1 *determine the target of an event handler* for the `body` element
+/// and `name`. `(body, target)`, or `None` for a non-wrapper receiver and for a
+/// null target.
+fn body_handler_target(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    name: &str,
+) -> Result<Option<(Entity, Entity)>, VmError> {
+    let Some(body) = require_body_receiver(ctx, this, name)? else {
+        return Ok(None);
+    };
+    Ok(dom_and_active_document(ctx)
+        .and_then(|(dom, active)| determine_event_handler_target(dom, body, name, active))
+        .map(|target| (body, target)))
+}
+
+/// `HTMLBodyElement.prototype` WindowEventHandlers getter (WHATWG HTML §8.1.8.1
+/// Event handlers, the getter steps 1–3): `null` if the target is null.
 fn native_body_weh_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let event_type = bound_event_type(ctx);
-    if require_body_receiver(ctx, this, &format!("on{event_type}"))?.is_none() {
-        return Ok(JsValue::Null);
-    }
-    let Some(window_entity) = ctx.host().window_entity() else {
+    let Some((_, target)) = body_handler_target(ctx, this, &format!("on{event_type}"))? else {
         return Ok(JsValue::Null);
     };
-    read_event_handler(ctx, DispatchTarget::Node(window_entity), &event_type)
+    read_event_handler(ctx, DispatchTarget::Node(target), &event_type)
 }
 
-/// `HTMLBodyElement.prototype` WindowEventHandlers setter — brand-checks
-/// the `<body>` receiver, then delegates to the Window object (WHATWG HTML
-/// §8.1.8.1 *determine the target of an event handler*). No-op if no Window is bound.
+/// `HTMLBodyElement.prototype` WindowEventHandlers setter (WHATWG HTML §8.1.8.1
+/// Event handlers, the setter steps 1–4): no-op if the target is null.
 fn native_body_weh_set(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -473,15 +504,12 @@ fn native_body_weh_set(
 ) -> Result<JsValue, VmError> {
     let event_type = bound_event_type(ctx);
     let name = format!("on{event_type}");
-    let Some(body) = require_body_receiver(ctx, this, &name)? else {
-        return Ok(JsValue::Undefined);
-    };
-    let Some(window_entity) = ctx.host().window_entity() else {
+    let Some((body, target)) = body_handler_target(ctx, this, &name)? else {
         return Ok(JsValue::Undefined);
     };
     marshal_before_handler_write(ctx, body, &name);
     let value = handler_value(args);
-    activate_event_handler(ctx, DispatchTarget::Node(window_entity), &event_type, value);
+    activate_event_handler(ctx, DispatchTarget::Node(target), &event_type, value);
     Ok(JsValue::Undefined)
 }
 
@@ -498,6 +526,17 @@ fn bound_event_type(ctx: &NativeContext<'_>) -> String {
         .bound_key()
         .expect("event-handler accessor missing bound_key");
     ctx.get_utf8(sid)
+}
+
+/// The bound DOM and the active document, read per call: `None` when unbound.
+/// The pair's second half is `None` on a worker VM, whose global is its own
+/// target all the same.
+fn dom_and_active_document<'a>(
+    ctx: &'a mut NativeContext<'_>,
+) -> Option<(&'a mut EcsDom, Option<ActiveDocument>)> {
+    let host = ctx.host_if_bound()?;
+    let active = host.active_document();
+    Some((host.dom(), active))
 }
 
 impl VmInner {
@@ -555,7 +594,7 @@ impl VmInner {
                 )
             });
         match action {
-            HandlerReconcile::Compile(source) => {
+            HandlerReconcile::Compile { source, parameters } => {
                 let name = self.host_data.as_deref_mut().and_then(|host| {
                     let listeners = host.dom().world().get::<&EventListeners>(entity).ok()?;
                     Some(format!("on{}", listeners.find_entry(id)?.event_type))
@@ -563,8 +602,11 @@ impl VmInner {
                 let Some(name) = name else {
                     return Err(VmError::internal("a raw handler has no listener entry"));
                 };
-                let compiled =
-                    self.lazy_compile_handler(&name, &event_handler_source_for_vm(&source));
+                let compiled = self.lazy_compile_handler(
+                    &name,
+                    &event_handler_source_for_vm(&source),
+                    parameters,
+                );
                 // A callable stored for an earlier value is stale whatever the
                 // outcome is: the value is raw.
                 self.remove_listener_and_prune_back_ref(id);
@@ -635,15 +677,15 @@ fn read_event_handler(
 /// Marshal a handler IDL write on `element` into
 /// [`elidex_script_session::process_before_handler_write`] (umbrella D-6),
 /// with the policy the session's consumer is built with. Called after
-/// receiver resolution and before activation.
+/// target determination and before activation.
 fn marshal_before_handler_write(
     ctx: &mut NativeContext<'_>,
     element: elidex_ecs::Entity,
     name: &str,
 ) {
     let policy = ctx.vm.spec_level_policy;
-    if let Some(host) = ctx.host_if_bound() {
-        elidex_script_session::process_before_handler_write(host.dom(), element, name, policy);
+    if let Some((dom, active)) = dom_and_active_document(ctx) {
+        elidex_script_session::process_before_handler_write(dom, element, name, policy, active);
     }
 }
 
@@ -683,7 +725,8 @@ fn activate_event_handler(
 }
 
 impl VmInner {
-    /// Compile an inline handler body as `function name(event) { <body> }`
+    /// Compile an inline handler body as `function name(event) { <body> }`, or
+    /// with the five parameters of the Window's `onerror`, as `parameters` says
     /// ([`handler_script`]) and return the callable's `ObjectId` (WHATWG HTML
     /// §8.1.8.1 "getting the current value of the event handler" — compile
     /// step). Returns `Ok(None)` if the body is not parsable, after reporting
@@ -704,16 +747,14 @@ impl VmInner {
     /// The special inline-handler scope chain (`with(document)
     /// with(form-owner) with(element)`) is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 1); `event` + `this` = currentTarget
-    /// cover the common case. The 5-argument `onerror` signature is deferred
-    /// (`#11-event-handler-attribute-edge-cases`, facet 2). It cannot arise from
-    /// a content attribute today: `<body onerror>` stays on the body element
-    /// (`#11-event-handler-target-determination`, facet 4).
+    /// cover the common case.
     pub(in crate::vm) fn lazy_compile_handler(
         &mut self,
         name: &str,
         body: &str,
+        parameters: HandlerParameters,
     ) -> Result<Option<ObjectId>, VmError> {
-        let script = match compile_function_expression(&handler_script(name, body)) {
+        let script = match compile_function_expression(&handler_script(name, body, parameters)) {
             Ok(script) => script,
             Err(e) if e.is_resource_limit() => return Err(e.into()),
             Err(e) => {
@@ -733,14 +774,20 @@ impl VmInner {
 
 /// The script whose value is an inline handler's function: in parentheses, the
 /// `sourceText` of HTML §8.1.8.1 *get the current value of the event handler*
-/// step 3.9, which is then the function's own text.
-fn handler_script(name: &str, body: &str) -> String {
-    format!("(function {name}(event) {{\n{body}\n}})")
+/// step 3.9, which is then the function's own text. Which of the step's two
+/// branches applies is `parameters`
+/// ([`elidex_script_session::reconcile_event_handler`] decides it).
+fn handler_script(name: &str, body: &str, parameters: HandlerParameters) -> String {
+    let parameters = match parameters {
+        HandlerParameters::Event => "event",
+        HandlerParameters::WindowError => "event, source, lineno, colno, error",
+    };
+    format!("(function {name}({parameters}) {{\n{body}\n}})")
 }
 
 #[test]
 fn handler_script_keeps_the_body_on_its_lines() {
-    let script = handler_script("onclick", "1;\n)");
+    let script = handler_script("onclick", "1;\n)", HandlerParameters::Event);
     let errors = crate::parse_script(&script).errors;
     let starts = crate::bytecode::compiled::CompiledScript::compute_line_starts(&script);
     // The body's second line, after the line of the function's head.

@@ -327,7 +327,10 @@ fn e7_initial_html_handler_in_declarative_shadow_root_runs() {
     );
 }
 
-// ---- E8 (guard, K-0 T-a1 later binds, T-a2 shadow): three brackets ----
+// ---- E8 (guard): three brackets ----
+// The clone is processed and marked at its creation, so neither its insertion
+// under the shadow root, nor a later bind, nor a move of the host writes over the
+// IDL handler.
 #[test]
 fn e8_shadow_direct_clone_keeps_idl_handler_across_binds() {
     let (mut pipeline, _np) = build_main_document(concat!(

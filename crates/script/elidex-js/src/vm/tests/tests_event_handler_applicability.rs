@@ -82,7 +82,9 @@ fn t_a3_parser_built_svg_element_keeps_every_name() {
     });
 }
 
-// ---- T-A4 (red; AP-8, D-T8 (b)): a non-applicable handler-named attribute does not count toward D-8 ----
+// ---- T-A4 (AP-8): a clone with a non-applicable handler-named attribute keeps an IDL write ----
+// The clone is processed and marked at its creation, whichever names it carries;
+// the count toward D-8 itself is U-A1's (session crate).
 #[test]
 fn t_a4_non_applicable_name_does_not_defeat_the_write_entry() {
     with_page(|vm| {
@@ -97,7 +99,7 @@ fn t_a4_non_applicable_name_does_not_defeat_the_write_entry() {
         );
         assert_eq!(
             got, "true,true",
-            "T-A4: one deliverable name, processed at the write, then `fn` replaces it"
+            "T-A4: processed at the clone's creation, then `fn` replaces it"
         );
     });
 }

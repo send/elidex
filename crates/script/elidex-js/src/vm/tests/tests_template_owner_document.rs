@@ -567,6 +567,8 @@ fn t20_control() {
 }
 
 // ---- T22: a raw handler in contents reads null ----
+// The raw value is set at the fragment parse, the element's creation; the compile
+// gate reads it as null while the node document is the inert one.
 const T22: &str = "tpl.innerHTML = '<b onclick=\"1\">'; var x = tpl.content.firstChild;";
 
 #[test]

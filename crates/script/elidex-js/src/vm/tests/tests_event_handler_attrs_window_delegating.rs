@@ -170,7 +170,9 @@ fn c20_i_mixed_body_write_leaves_window_handler() {
     });
 }
 
-// ---- C20 (ii) (guard, X-W at T-a3, mixed DOMParser element; fresh VM) ----
+// ---- C20 (ii) (guard, mixed DOMParser element; fresh VM) ----
+// The pair's target is null in the DOMParser document at the element's creation,
+// and the write to `onclick` concerns that pair only.
 #[test]
 fn c20_ii_mixed_domparser_body_write_leaves_window_null() {
     with_page(|vm| {

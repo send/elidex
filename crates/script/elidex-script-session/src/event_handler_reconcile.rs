@@ -26,7 +26,7 @@
 //! no user scripting switch). Which one the gate implements is N4's choice
 //! (N4 of the IBP-sandbox node memo `docs/plans/2026-09-ibp-sandbox.md`).
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, NodeKind};
 
 use crate::event_listener::{EventListeners, ListenerId};
 use crate::outcome::ScriptFailure;
@@ -51,7 +51,23 @@ pub enum HandlerReconcile {
     /// pass the outcome to [`complete_event_handler_compile`]. The source is
     /// still in the entry: the spec writes the value only once the compile has
     /// an outcome (steps 3.7.1 and 3.12).
-    Compile(elidex_plugin::DomString),
+    Compile {
+        /// The uncompiled script body (step 3.3).
+        source: elidex_plugin::DomString,
+        /// The function's parameter list (step 3.9).
+        parameters: HandlerParameters,
+    },
+}
+
+/// The parameter list of the function a raw handler compiles to: the two
+/// branches of step 3.9's *sourceText* and *ParameterList*.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandlerParameters {
+    /// `(event)`.
+    Event,
+    /// `(event, source, lineno, colno, error)`: "If name is onerror and
+    /// eventTarget is a Window object".
+    WindowError,
 }
 
 /// What compiling a raw handler's source found.
@@ -73,7 +89,8 @@ pub enum HandlerCompiled {
 /// 3. pending source and `scripting_disabled(dom)` →
 ///    [`HandlerReconcile::Suppressed`] (the source is not taken);
 /// 4. pending source, gate false → [`HandlerReconcile::Compile`] (the source
-///    is read, not taken).
+///    is read, not taken), with step 3.9's branch: the entry is for `error` and
+///    `entity` is a Window, or not.
 ///
 /// `scripting_disabled` is called at most once, only in arm 3's position. An
 /// entity without an [`EventListeners`] component yields `Unchanged`.
@@ -83,7 +100,7 @@ pub fn reconcile_event_handler(
     id: ListenerId,
     scripting_disabled: impl FnOnce(&EcsDom) -> bool,
 ) -> HandlerReconcile {
-    let source = {
+    let (source, is_error) = {
         let Ok(listeners) = dom.world().get::<&EventListeners>(entity) else {
             return HandlerReconcile::Deactivated;
         };
@@ -96,12 +113,17 @@ pub fn reconcile_event_handler(
         else {
             return HandlerReconcile::Unchanged;
         };
-        raw.source.clone()
+        (raw.source.clone(), entry.event_type == "error")
     };
     if scripting_disabled(dom) {
         return HandlerReconcile::Suppressed;
     }
-    HandlerReconcile::Compile(source)
+    let parameters = if is_error && dom.node_kind(entity) == Some(NodeKind::Window) {
+        HandlerParameters::WindowError
+    } else {
+        HandlerParameters::Event
+    };
+    HandlerReconcile::Compile { source, parameters }
 }
 
 /// Write the outcome of compiling entry `id`'s raw value
@@ -170,6 +192,14 @@ mod tests {
         (r, calls.get())
     }
 
+    /// The compile decision for an element's handler.
+    fn compile(source: elidex_plugin::DomString) -> HandlerReconcile {
+        HandlerReconcile::Compile {
+            source,
+            parameters: HandlerParameters::Event,
+        }
+    }
+
     fn with_listeners(dom: &mut EcsDom, el: Entity, f: impl FnOnce(&mut EventListeners)) {
         f(&mut dom.world_mut().get::<&mut EventListeners>(el).unwrap());
     }
@@ -223,17 +253,11 @@ mod tests {
     fn raw_with_open_gate_compiles_and_the_outcome_takes_the_source() {
         let (mut dom, el, id) = handler_fixture();
         with_listeners(&mut dom, el, |l| l.set_uncompiled(id, "A"));
-        assert_eq!(
-            run(&mut dom, el, id, false),
-            (HandlerReconcile::Compile("A".into()), 1)
-        );
+        assert_eq!(run(&mut dom, el, id, false), (compile("A".into()), 1));
         assert_eq!(source_of(&dom, el, id), Some("A".into()));
 
         complete_event_handler_compile(&mut dom, el, id, Err(ScriptFailure));
-        assert_eq!(
-            run(&mut dom, el, id, false),
-            (HandlerReconcile::Compile("A".into()), 1)
-        );
+        assert_eq!(run(&mut dom, el, id, false), (compile("A".into()), 1));
 
         for outcome in [HandlerCompiled::Compiled, HandlerCompiled::NotParsable] {
             with_listeners(&mut dom, el, |l| l.set_uncompiled(id, "A"));
@@ -248,6 +272,34 @@ mod tests {
         }
     }
 
+    /// Step 3.9: five parameters iff the name is `onerror` and the target is a
+    /// Window.
+    #[test]
+    fn only_the_windows_error_handler_has_five_parameters() {
+        let mut dom = EcsDom::new();
+        let window = dom.create_window_root();
+        let el = dom.create_element_ownerless_fixture("div", Attributes::default());
+        for (target, event_type, parameters) in [
+            (window, "error", HandlerParameters::WindowError),
+            (window, "load", HandlerParameters::Event),
+            (el, "error", HandlerParameters::Event),
+        ] {
+            let mut listeners = EventListeners::new();
+            let id = listeners.add_event_handler(event_type);
+            listeners.set_uncompiled(id, "A");
+            dom.world_mut().insert_one(target, listeners).unwrap();
+            let (decision, _) = run(&mut dom, target, id, false);
+            assert_eq!(
+                decision,
+                HandlerReconcile::Compile {
+                    source: "A".into(),
+                    parameters
+                },
+                "{event_type} on {target:?}"
+            );
+        }
+    }
+
     #[test]
     fn suppression_preserves_code_units_until_compilation() {
         let (mut dom, el, id) = handler_fixture();
@@ -259,10 +311,7 @@ mod tests {
             (HandlerReconcile::Suppressed, 1)
         );
         assert_eq!(source_of(&dom, el, id), Some(source.clone()));
-        assert_eq!(
-            run(&mut dom, el, id, false),
-            (HandlerReconcile::Compile(source), 1)
-        );
+        assert_eq!(run(&mut dom, el, id, false), (compile(source), 1));
     }
 
     /// C8f (v): an entity with no `EventListeners` component.

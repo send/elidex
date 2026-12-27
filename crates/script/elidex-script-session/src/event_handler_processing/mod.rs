@@ -2,13 +2,19 @@
 //! (umbrella `docs/plans/2026-10-event-handler-attrs-at-creation.md`,
 //! slice a; per-PR plan `docs/plans/2026-10-eh-attrs-slice-a.md`).
 //!
-//! The realisation of the *attribute change steps* (WHATWG HTML §8.1.8.1
-//! Event handlers) for event-handler content attributes, at three timings
-//! ([`ProcessingTiming`]): the bound document's first bind, insertion, and
-//! the first handler write. The consumer's arms
-//! (`event_handler_consumer.rs`) and the VM's IDL setters call into here.
+//! The realisation of *synchronize event handlers* (WHATWG HTML §8.1.8.1
+//! Event handlers), run by the attribute change steps (HTML §2.1.4 DOM trees),
+//! for event-handler content attributes, at four timings
+//! ([`ProcessingTiming`]): the bound document's first bind, the creation of a
+//! subtree by a clone or a fragment parse, insertion, and the first handler
+//! write. *Determine the target of an event handler* is
+//! [`determine_event_handler_target`], which the VM's IDL accessors call too.
+//! The consumer's arms (`event_handler_consumer.rs`) and the VM's IDL setters
+//! call into here.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, Namespace, TagType, TemplateContentsWalk};
+use elidex_ecs::{
+    Attributes, CreationCause, EcsDom, Entity, Namespace, TagType, TemplateContentsWalk,
+};
 use elidex_plugin::SpecLevelPolicy;
 
 use crate::event_handler_consumer::{
@@ -29,20 +35,22 @@ pub struct ActiveDocument {
 /// The origin element's creation-time event-handler content attributes have
 /// been processed (umbrella D-1). Unit, `Send + Sync`, sparse: inserted only
 /// on an element that carries at least one handler content attribute of its own
-/// (applicable to the element, `is_event_handler_content_attribute_of`) of an
+/// (`event_handler_content_attribute_row`) of an
 /// ordinary pair.
 ///
 /// WHATWG DOM §4.9 Interface Element, *append an attribute* step 4 (each
 /// creation-time attribute runs the attribute change steps once); WHATWG HTML
-/// §8.1.8.1 Event handlers, *attribute change steps*.
+/// §8.1.8.1 Event handlers, *synchronize event handlers*.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HandlerAttrsProcessed;
 
-/// The bound Document's pre-bind tree has had its handler content attributes
-/// processed by the bind pass (umbrella D-5). Unit, on the Document entity.
+/// The bound Document's pre-bind shadow-including tree, and the template
+/// contents in it, nested ones included, have had their handler content
+/// attributes processed by the bind pass (umbrella D-5). Unit, on the Document
+/// entity.
 ///
 /// WHATWG HTML §13.2.6.1 Creating and inserting nodes, *create an element for
-/// a token* step 17.2 (the parser appended the attributes before any bind).
+/// a token* step 25 (the parser appended the attributes before any bind).
 /// The once-per-document bind point itself has no spec step: it is an elidex
 /// mechanism (D-5).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -55,74 +63,82 @@ pub const WINDOW_REFLECTING_BODY_ELEMENT_EVENT_HANDLER_SET: [&str; 6] = [
 ];
 
 /// The timing at which [`process_handler_content_attributes`] runs (umbrella
-/// K-0's T-a1 / T-a2 / T-a3). No spec step defines it: an elidex mechanism,
-/// recorded by slot `#11-eh-attrs-creation-time-call-sites`.
+/// K-0's T-a1 / T-a2 / T-a3, and creation). Only [`Self::Creation`] is the
+/// spec's own point; the others are an elidex mechanism, recorded by slot
+/// `#11-eh-attrs-creation-time-call-sites`.
+///
+/// A Window-delegating pair is delivered at bind and creation, never at
+/// insertion or at the first write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProcessingTiming {
     /// T-a1: the bound document's first bind.
     Bind,
+    /// The creation of the element by a clone or a fragment parse: WHATWG DOM
+    /// §4.4 Interface Node, *clone a single node* step 2.6; WHATWG HTML
+    /// §13.2.6.1 Creating and inserting nodes, *create an element for a token*
+    /// step 25.
+    Creation,
     /// T-a2: the consumer's Insert arm.
     Insertion,
     /// T-a3: the first handler write that passes the D-8 restriction.
     HandlerWrite,
 }
 
-/// Run the attribute change steps for `element`'s event-handler content
-/// attributes (umbrella D-2), in `Attributes` order. WHATWG HTML §8.1.8.1 Event
-/// handlers, *attribute change steps* 1–5.6, per attribute (step 1's
-/// local-name half by [`is_event_handler_content_attribute_of`]); WHATWG DOM
-/// §4.9 Interface Element, *append an attribute* step 4.
+/// Run *synchronize event handlers* (WHATWG HTML §8.1.8.1 Event handlers, steps
+/// 1–3, 8 and 9) for each of `element`'s event-handler content attributes
+/// (umbrella D-2), in `Attributes` order: the attribute change steps (HTML
+/// §2.1.4 DOM trees, step 12, whose name test is
+/// [`event_handler_content_attribute_row`]) that WHATWG DOM §4.9 Interface
+/// Element, *append an attribute* step 4 runs for each.
 ///
-/// Not realised: step 1's namespace half (no attribute namespace is modelled;
-/// slot `#11-attribute-namespace-model`), step 3 (a null target, which `determine the target of an
-/// event handler` step 3 yields when the node document is not an active
-/// document, is not modelled; target determination is slot
-/// `#11-event-handler-target-determination`, T3) and step 5.1 (CSP — not
-/// modelled).
+/// Not realised: HTML §2.1.4 step 1 (no attribute namespace is modelled; slot
+/// `#11-attribute-namespace-model`) and *synchronize event handlers* step 4
+/// (CSP is not modelled).
 ///
-/// Ordinary pairs are processed once (K-1): skipped when `element` is
-/// already marked. Window-delegating pairs (X-W) bypass the once rule: they
-/// are delivered at [`ProcessingTiming::Bind`] and
-/// [`ProcessingTiming::Insertion`] and never at
-/// [`ProcessingTiming::HandlerWrite`]. `element` is marked iff it carries at
-/// least one ordinary handler content attribute of its own, policy-excluded or not.
+/// Every handler content attribute is delivered at
+/// [`ProcessingTiming::Creation`], to
+/// [`determine_event_handler_target`]'s target; a null target gets nothing.
+/// At the other timings an ordinary pair is delivered once (K-1: not when
+/// `element` is already marked), and a Window-delegating pair at
+/// [`ProcessingTiming::Bind`] only: DOM §4.2.3 Mutation algorithms, *insert*
+/// runs no step that sets a handler, so an insertion leaves the Window's
+/// handlers alone. `element` is marked iff it carries at least one ordinary
+/// handler content attribute of its own, policy-excluded or not.
 pub(crate) fn process_handler_content_attributes(
     dom: &mut EcsDom,
     element: Entity,
     policy: SpecLevelPolicy,
     timing: ProcessingTiming,
+    active: Option<ActiveDocument>,
 ) {
     let marked = is_processed(dom, element);
-    // Marked: ordinary pairs are skipped, and only `body` / `frameset` have
-    // Window-delegating pairs, so nothing would be delivered.
-    if marked && !is_body_or_frameset(dom, element) {
+    // Neither timing delivers a Window-delegating pair, and a marked element's
+    // ordinary pairs are skipped at both.
+    if marked
+        && matches!(
+            timing,
+            ProcessingTiming::Insertion | ProcessingTiming::HandlerWrite
+        )
+    {
         return;
     }
-    // Snapshot (name, event_type, scope, value); no `Attributes` → nothing to do
+    // Snapshot (name, event_type, value); no `Attributes` → nothing to do
     // (Document, Window, text nodes, shadow-root entities).
-    let snapshot: Vec<(String, String, HandlerScope, elidex_plugin::DomString)> = {
+    let snapshot: Vec<(String, &'static str, elidex_plugin::DomString)> = {
         let Ok(attrs) = dom.world().get::<&Attributes>(element) else {
             return;
         };
         attrs
             .iter()
             .filter_map(|(name, value)| Some((name.as_scalar()?, value)))
-            .filter(|(name, _)| is_event_handler_content_attribute_of(dom, element, name))
             .filter_map(|(name, value)| {
-                event_handler_attr_lookup(name).map(|(event_type, scope)| {
-                    (
-                        name.to_owned(),
-                        event_type.to_owned(),
-                        scope,
-                        value.to_owned(),
-                    )
-                })
+                event_handler_content_attribute_row(dom, element, name)
+                    .map(|(event_type, _)| (name.to_owned(), event_type, value.to_owned()))
             })
             .collect()
     };
     let mut carries_ordinary = false;
-    let mut writes: Vec<(HandlerScope, String, elidex_plugin::DomString)> = Vec::new();
-    for (name, event_type, scope, value) in snapshot {
+    for (name, event_type, value) in snapshot {
         let window_delegating = is_window_delegating_pair(dom, element, &name);
         if !window_delegating {
             // Counted before the policy filter: an element whose only ordinary
@@ -133,26 +149,106 @@ pub(crate) fn process_handler_content_attributes(
             continue;
         }
         let deliver = match (window_delegating, timing) {
-            (true, ProcessingTiming::Bind | ProcessingTiming::Insertion) => true,
-            (true, ProcessingTiming::HandlerWrite) => false,
+            (_, ProcessingTiming::Creation) | (true, ProcessingTiming::Bind) => true,
+            (true, ProcessingTiming::Insertion | ProcessingTiming::HandlerWrite) => false,
             (false, _) => !marked,
         };
-        if deliver {
-            writes.push((scope, event_type, value));
+        if !deliver {
+            continue;
         }
-    }
-    for (scope, event_type, value) in writes {
-        let target = resolve_handler_target(element, scope, dom);
-        set_inline_handler(target, &event_type, value, dom);
+        if let Some(target) = determine_event_handler_target(dom, element, &name, active) {
+            set_inline_handler(target, event_type, value, dom);
+        }
     }
     if carries_ordinary && !marked {
         let _ = dom.world_mut().insert_one(element, HandlerAttrsProcessed);
     }
 }
 
+/// *Determine the target of an event handler* (WHATWG HTML §8.1.8.1 Event
+/// handlers), given `target` (the element or other `EventTarget` that exposes
+/// the handler) and `name` (with its `on`). `None` is the spec's null.
+///
+/// - Steps 1–2 (`is_window_delegating_pair` is false): `target` itself.
+/// - Step 3: null unless `target`'s node document ([`EcsDom::node_document`])
+///   is an active document. The engine holds one browsing context, so that is
+///   `active.document`. A node without a resolvable node document (test-built)
+///   counts as in it, as the compile gate treats it.
+/// - Step 4: that document's relevant global object, `active.window`.
+///
+/// `active` is `None` where the engine has no active document (a worker): it is
+/// read only after steps 1–2, so a worker's global still targets itself.
+#[must_use]
+pub fn determine_event_handler_target(
+    dom: &EcsDom,
+    target: Entity,
+    name: &str,
+    active: Option<ActiveDocument>,
+) -> Option<Entity> {
+    if !is_window_delegating_pair(dom, target, name) {
+        return Some(target);
+    }
+    let active = active?;
+    let node_document = dom.node_document(target).unwrap_or(active.document);
+    (node_document == active.document).then_some(active.window)
+}
+
+/// Process the elements of a [`elidex_ecs::MutationEvent::SubtreeCreated`] at
+/// their creation: every pair class, each element marked
+/// ([`ProcessingTiming::Creation`]).
+///
+/// - [`CreationCause::Clone`]: the nodes the clone call created, in WHATWG DOM
+///   §4.4 Interface Node, *clone a node*'s order (light children, step 5, before
+///   shadow children, step 6.7), then the contents of each cloned `template`
+///   among them (HTML §4.12.3 The template element, cloning steps).
+/// - [`CreationCause::FragmentParse`]: every element reachable from `root`,
+///   shadow trees and template contents included. Wherever two of them write
+///   one handler (`body` and `frameset` elements of the light tree) the walk's
+///   order is the parser's creation order (T3 memo §4.5).
+///
+/// In a document without a browsing context the same processing runs: an
+/// ordinary pair's raw value is set on the element and reads null until the
+/// element's node document has one (HTML §8.1.8.1, *get the current value of
+/// the event handler* step 3.2), and a Window-delegating pair's target is null.
+pub(crate) fn process_created_subtree(
+    dom: &mut EcsDom,
+    root: Entity,
+    cause: CreationCause,
+    policy: SpecLevelPolicy,
+    active: Option<ActiveDocument>,
+) {
+    let mut created = Vec::new();
+    match cause {
+        CreationCause::Clone(scope) => {
+            dom.for_each_clone_created(root, scope, &mut |e| created.push(e));
+            // `for_each_clone_created` does not enter template contents; from a
+            // first-level fragment the walk reaches the nested ones itself.
+            let fragments: Vec<Entity> = created
+                .iter()
+                .filter_map(|&e| dom.template_contents_fragment(e))
+                .collect();
+            for fragment in fragments {
+                dom.for_each_uncapped_shadow_inclusive(
+                    fragment,
+                    TemplateContentsWalk::Include,
+                    &mut |e| created.push(e),
+                );
+            }
+        }
+        CreationCause::FragmentParse => {
+            dom.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |e| {
+                created.push(e);
+            });
+        }
+    }
+    for node in created {
+        process_handler_content_attributes(dom, node, policy, ProcessingTiming::Creation, active);
+    }
+}
+
 /// Write-side entry, called before a handler write (umbrella D-4 / D-8): by
 /// the consumer's AttributeChange arm after its lookup and policy check, and
-/// by both VM element setters after receiver resolution (D-6).
+/// by both VM element setters, each after target determination (D-6).
 ///
 /// Processes `element` only if it is unmarked, the written pair is not
 /// Window-delegating, and `name` is `element`'s only deliverable ordinary
@@ -164,6 +260,7 @@ pub fn process_before_handler_write(
     element: Entity,
     name: &str,
     policy: SpecLevelPolicy,
+    active: Option<ActiveDocument>,
 ) {
     if is_processed(dom, element) {
         return;
@@ -174,13 +271,30 @@ pub fn process_before_handler_write(
     if !is_only_deliverable_ordinary_name(dom, element, name, policy) {
         return;
     }
-    process_handler_content_attributes(dom, element, policy, ProcessingTiming::HandlerWrite);
+    process_handler_content_attributes(
+        dom,
+        element,
+        policy,
+        ProcessingTiming::HandlerWrite,
+        active,
+    );
 }
 
 /// The bind pass (umbrella D-5 / D-11): process every element of the bound
-/// `document`'s shadow-including tree, uncapped, template contents excluded,
-/// once per document.
-pub(crate) fn process_bound_document(dom: &mut EcsDom, document: Entity, policy: SpecLevelPolicy) {
+/// `document`'s shadow-including tree, uncapped, template contents included
+/// (WHATWG HTML §4.12.3 The template element), once per document.
+///
+/// The contents' node document is the inert template document, so a raw value
+/// written there reads null and does not run while its node document is not the
+/// bound document (C1 INV-C; HTML §8.1.8.1, *get the current value of the event
+/// handler* step 3.2); an insertion, or `adoptNode` of the element or of the
+/// contents fragment, ends that.
+pub(crate) fn process_bound_document(
+    dom: &mut EcsDom,
+    document: Entity,
+    policy: SpecLevelPolicy,
+    active: Option<ActiveDocument>,
+) {
     if !dom.contains(document)
         || dom
             .world()
@@ -190,11 +304,11 @@ pub(crate) fn process_bound_document(dom: &mut EcsDom, document: Entity, policy:
         return;
     }
     let mut nodes = Vec::new();
-    dom.for_each_uncapped_shadow_inclusive(document, TemplateContentsWalk::Exclude, &mut |e| {
+    dom.for_each_uncapped_shadow_inclusive(document, TemplateContentsWalk::Include, &mut |e| {
         nodes.push(e);
     });
     for node in nodes {
-        process_handler_content_attributes(dom, node, policy, ProcessingTiming::Bind);
+        process_handler_content_attributes(dom, node, policy, ProcessingTiming::Bind, active);
     }
     let _ = dom
         .world_mut()
@@ -205,9 +319,14 @@ fn is_processed(dom: &EcsDom, element: Entity) -> bool {
     dom.world().get::<&HandlerAttrsProcessed>(element).is_ok()
 }
 
-/// `true` iff `name` is an event handler content attribute of `element`: the
-/// local-name half of the *attribute change steps* step 1 (WHATWG HTML §8.1.8.1
-/// Event handlers). Which names an element has: HTML §8.1.8.2 (lists (i) and
+/// The row of [`EVENT_HANDLER_ATTRS`] for `name`, as (event type, scope), iff
+/// `name` is "the name of an event handler content attribute on element" (WHATWG
+/// HTML §2.1.4 DOM trees, attribute change steps for the HTML Standard, step
+/// 12). `None` for a name that is not in the table, for a row that is not
+/// `element`'s, and for an entity that is not an element. The only function that
+/// returns a row for a name.
+///
+/// Which names an element has: HTML §8.1.8.2 (lists (i) and
 /// (ii), the `GlobalEventHandlers` names, on every HTML element; list (iii),
 /// the `WindowEventHandlers` names, on `body` and `frameset` only; list (iv),
 /// Document objects, on no element), and, for the `HandlerScope::Global` rows
@@ -219,23 +338,25 @@ fn is_processed(dom: &EcsDom, element: Entity) -> bool {
 /// JavaScript (`MathMLElement includes GlobalEventHandlers`: the
 /// `GlobalEventHandlers` names only).
 ///
-/// Every reader of "the handler content attributes of this element" applies it
+/// Every reader of "the handler content attributes of this element" calls it
 /// (the snapshot of [`process_handler_content_attributes`], the count of
-/// [`is_only_deliverable_ordinary_name`], the consumer's AttributeChange arm).
+/// [`is_only_deliverable_ordinary_name`], the consumer's AttributeChange arm),
+/// and [`is_window_delegating_pair`] reads its scope from it.
 /// No wildcard: a new `Namespace` or `HandlerScope` does not compile until it
-/// is placed.
+/// is placed. Linear scan, off the hot path.
 ///
-/// Not realised: step 1's namespace half (no attribute namespace is modelled;
+/// Not realised: HTML §2.1.4 step 1 (no attribute namespace is modelled;
 /// slot `#11-attribute-namespace-model`).
-pub(crate) fn is_event_handler_content_attribute_of(
+pub(crate) fn event_handler_content_attribute_row(
     dom: &EcsDom,
     element: Entity,
     name: &str,
-) -> bool {
-    let Some((_, scope)) = event_handler_attr_lookup(name) else {
-        return false;
-    };
-    match (dom.namespace_of(element), scope) {
+) -> Option<(&'static str, HandlerScope)> {
+    if !dom.is_element(element) {
+        return None;
+    }
+    let &(attr, scope) = EVENT_HANDLER_ATTRS.iter().find(|(attr, _)| *attr == name)?;
+    let applicable = match (dom.namespace_of(element), scope) {
         // SVG2 §15.8: every name on every SVG element; G: HTML §8.1.8.2 lists (i) and
         // (ii), the partial mixins, MathML Core §2.2.3.
         (
@@ -254,11 +375,13 @@ pub(crate) fn is_event_handler_content_attribute_of(
         // W on MathML; D (HTML list (iv): Document objects) on HTML and MathML.
         (Namespace::MathMl, HandlerScope::Window)
         | (Namespace::Html | Namespace::MathMl, HandlerScope::DocumentOnly) => false,
-    }
+    };
+    // The event type is the name minus `on`.
+    applicable.then_some((&attr[2..], scope))
 }
 
 /// `true` iff `name` is the one and only event handler content attribute of
-/// `element` (per [`is_event_handler_content_attribute_of`]) that is ordinary
+/// `element` (per [`event_handler_content_attribute_row`]) that is ordinary
 /// (not Window-delegating) and installed by `policy`. Stops at the first
 /// mismatch or second hit.
 fn is_only_deliverable_ordinary_name(
@@ -271,62 +394,35 @@ fn is_only_deliverable_ordinary_name(
         return false;
     };
     let mut deliverable = attrs.iter().filter_map(|(n, _)| n.as_scalar()).filter(|n| {
-        is_event_handler_content_attribute_of(dom, element, n)
+        event_handler_content_attribute_row(dom, element, n).is_some()
             && policy.installs(event_handler_attr_spec_level(n))
             && !is_window_delegating_pair(dom, element, n)
     });
     deliverable.next() == Some(name) && deliverable.next().is_none()
 }
 
-/// Steps 1–2 of *determining the target of an event handler* (WHATWG HTML
+/// Steps 1–2 of *determine the target of an event handler* (WHATWG HTML
 /// §8.1.8.1 Event handlers): `true` iff those steps do not return the
-/// element. Reads the tag and the name only (umbrella X-W).
+/// element. Reads the element's class and the name only; the
+/// `WindowEventHandlers` names are the [`HandlerScope::Window`] rows of
+/// [`event_handler_content_attribute_row`].
 pub(crate) fn is_window_delegating_pair(dom: &EcsDom, element: Entity, name: &str) -> bool {
     is_body_or_frameset(dom, element)
         && (matches!(
-            event_handler_attr_lookup(name),
+            event_handler_content_attribute_row(dom, element, name),
             Some((_, HandlerScope::Window))
         ) || WINDOW_REFLECTING_BODY_ELEMENT_EVENT_HANDLER_SET.contains(&name))
 }
 
-/// `true` if `element` is a `body` or a `frameset` element, its tag compared
-/// ASCII-case-insensitively as [`is_body_element`] compares it. The class test
-/// of steps 1–2 of *determining the target of an event handler* (WHATWG HTML
-/// §8.1.8.1 Event handlers).
+/// `true` if `element` is a `body` element or a `frameset` element of the HTML
+/// namespace, its tag compared ASCII-case-insensitively: step 1 of *determine
+/// the target of an event handler* (WHATWG HTML §8.1.8.1 Event handlers).
 fn is_body_or_frameset(dom: &EcsDom, element: Entity) -> bool {
-    dom.world()
-        .get::<&TagType>(element)
-        .is_ok_and(|t| t.0.eq_ignore_ascii_case("body") || t.0.eq_ignore_ascii_case("frameset"))
-}
-
-/// If `name` is a name in the event handler table (`EVENT_HANDLER_ATTRS`),
-/// return its event type (name minus `on`) and [`HandlerScope`]. Linear scan, off the hot
-/// path. The scope drives `<body>` WindowEventHandlers delegation (below).
-pub(crate) fn event_handler_attr_lookup(name: &str) -> Option<(&str, HandlerScope)> {
-    EVENT_HANDLER_ATTRS
-        .iter()
-        .find(|(attr, _)| *attr == name)
-        .map(|(attr, scope)| (&attr[2..], *scope))
-}
-
-/// Resolve the entity whose [`EventListeners`] component should hold an
-/// inline handler for `(origin, scope)`. WindowEventHandlers content
-/// attributes on a `<body>` element delegate to the Window object (WHATWG
-/// HTML §8.1.8.2) — the IDL accessors read/write the Window, so the inline
-/// source must land there too. Everything else stays on the origin entity.
-pub(crate) fn resolve_handler_target(origin: Entity, scope: HandlerScope, dom: &EcsDom) -> Entity {
-    if scope == HandlerScope::Window && is_body_element(origin, dom) {
-        dom.window_entity().unwrap_or(origin)
-    } else {
-        origin
-    }
-}
-
-/// `true` if `entity` is an HTML `<body>` element.
-fn is_body_element(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| t.0.eq_ignore_ascii_case("body"))
+    dom.is_html_namespace(element)
+        && dom
+            .world()
+            .get::<&TagType>(element)
+            .is_ok_and(|t| t.0.eq_ignore_ascii_case("body") || t.0.eq_ignore_ascii_case("frameset"))
 }
 
 /// Ensure an event-handler listener exists for `(entity, event_type)` and
@@ -346,7 +442,8 @@ pub(crate) fn set_inline_handler(
     }
 }
 
-/// HTML §8.1.8.1 attribute change steps: removal deactivates the handler.
+/// HTML §8.1.8.1 *synchronize event handlers* step 3: a removal deactivates the
+/// handler.
 pub(crate) fn clear_inline_handler(
     entity: Entity,
     event_type: &str,
@@ -374,6 +471,7 @@ mod test_support {
     };
     use elidex_plugin::SpecLevelPolicy;
 
+    use super::ActiveDocument;
     use crate::{EventHandlerAttributeConsumer, EventListeners};
 
     /// Test-local [`MutationDispatcher`] wrapping only the consumer under test.
@@ -385,18 +483,32 @@ mod test_support {
         }
     }
 
-    /// Install a dispatcher holding a fresh consumer built with `policy`.
-    pub(super) fn install(dom: &mut EcsDom, policy: SpecLevelPolicy) {
+    /// Install a dispatcher holding a fresh consumer built with `policy` and
+    /// `active`.
+    pub(super) fn install(
+        dom: &mut EcsDom,
+        policy: SpecLevelPolicy,
+        active: Option<ActiveDocument>,
+    ) {
         let displaced = dom.set_mutation_dispatcher(Box::new(ConsumerHook(
-            EventHandlerAttributeConsumer::with_policy(policy),
+            EventHandlerAttributeConsumer::with_policy(policy, active),
         )));
         assert!(displaced.is_none(), "one dispatcher per test DOM");
     }
 
-    /// Run the bind pass with a **fresh** consumer, as production rebuilds the
-    /// consumer at every bind (umbrella H13).
-    pub(super) fn init_fresh(dom: &mut EcsDom, document: Entity, policy: SpecLevelPolicy) {
-        EventHandlerAttributeConsumer::with_policy(policy).initialize_from_tree(dom, document);
+    /// Run the bind pass over `active`'s document with a **fresh** consumer, as
+    /// production rebuilds the consumer at every bind (umbrella H13).
+    pub(super) fn init_fresh(dom: &mut EcsDom, policy: SpecLevelPolicy, active: ActiveDocument) {
+        EventHandlerAttributeConsumer::with_policy(policy, Some(active))
+            .initialize_from_tree(dom, active.document);
+    }
+
+    /// `document` with a new Window: the pair a bind has.
+    pub(super) fn activate(dom: &mut EcsDom, document: Entity) -> ActiveDocument {
+        ActiveDocument {
+            document,
+            window: dom.create_window_root(),
+        }
     }
 
     /// Spawn `tag` with `attrs` baked into `Attributes` (no `AttributeChange`,
