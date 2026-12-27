@@ -126,6 +126,48 @@ program's child-list split (PM 160); fix-delta review fixes.
 
 **Rev 6.6** (2026-11-03) — hand-stamp rule corrected per PM 293: C0b-first, C0b removes both stamps; rule stated once in H9.
 
+**Erratum 2026-12-03** (no rev bump; carried by the RC-1a / RC-1b plan PR, branch `range-rc1-plan`) — RC-1 is two
+slices; D13 (a) has another owner; one false statement is corrected. The entry applies records that are already
+adopted and adds no decision: the architect ruling `2026-12-02-range-rc1-order-split-null-parent` r3 (adopted in
+full, PM 1374, 2026-12-02), PM 1384 (2026-12-03), and PM 747 Q-2 / PM 758 Q-16 (the tree-model umbrella,
+`docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md`, #648), which this memo had not yet reflected.
+
+1. **RC-1 is RC-1a and RC-1b** (ruling r3 Q-2, PASS with two conditions; overturns §1's "RC-1 is one PR", ratified
+   PM 215-249). **RC-1a**: containment, the live-range reference, toString / deleteContents / insertNode on them;
+   per-PR plan `docs/plans/2026-12-range-rc1a-containment-live-range-ref.md`. **RC-1b**: the engine→host error contract (E3) complete; per-PR plan `docs/plans/2026-12-range-rc1b-engine-error-contract.md`. Owner of both: L3.
+   Edges (PM 1374): RC-0a → RC-1a; RC-2a → RC-1a (the program order of PM 249; no code dependency); RC-1a → RC-1b;
+   {RC-2a, RC-1a} → RC-2b; {RC-2b, RC-1b} → RC-3; RC-4 waits on neither RC-1a nor RC-1b.
+2. **The ruling's two conditions.** (i) The edge **{RC-2b, RC-1b} → RC-3** is written (§1, §9): surroundContents
+   uses extract and RC-1a's insert, and the InvalidNodeTypeError kind with its host mapping is RC-1b's deliverable;
+   the carrier of "the error and the records produced before it" (E3) is RC-3's own, as its first consumer, and
+   neither RC-1a nor RC-1b adds it. (ii) RC-1b's owner (L3), scope and removal list were fixed when the split was
+   approved (PM 1374): the scope is E3 as §2 and §5.1 state it, and the list of host-side Range decisions it removes
+   is §1 of its per-PR plan. The slots the error contract closes take RC-1b as their close target, not RC-1:
+   `#11-selection-error-fold` (§8's row, edited) and facet (f) of `#11-selection-api-algorithm-conformance` (a ledger
+   row this memo does not hold). Between RC-1a and RC-1b the engine decides insertNode's and extractContents' errors
+   and the host decides the others: **RC-1a's completion is not E3's completion.**
+3. **The null-parent step** (`require_attached_node`; ruling r3 Q-3 = A). §2 E3 already folds it into the engine;
+   the slice that does so is RC-1b. Its order against the tree-model program's `tr` is free, and both orders are
+   written in that umbrella's `tr` row and §7.2 by its erratum of the same date.
+4. **D13 (a) is the tree-model program's, and RC-1a waits for it** (PM 747 Q-2, PM 758 Q-16; ruling r3 Q-1 = B; PM
+   1384). The exposed child list for Range's three position / length derivations (`child_index_in_ancestor`,
+   `child_index`, `node_length`) is delivered by the tree-model slice **`tidx`**, ordered before that program's
+   `ta`, which also closes `#11-range-compare-points-shadow-index`. Edge: **`tidx` → RC-1a**. `tidx`'s per-PR plan
+   is written on branch `tree-model-tidx-plan`, and its row in the tree-model umbrella is added by that plan's PR.
+   D13 (b), the walk, was half-fixed by tq (#670) and is finished by RC-1a's enumeration, which deletes the walk.
+5. **Correction (§8, the `#11-live-range-bridge-wide-sibling-index` row).** "Range's own derivations are uncapped
+   (B3)" was false when written and is false at `1855906e`: `node_length` is `children_iter(node).count()` and
+   `child_index` is a `children_iter` position (`range/mod.rs:467-490`), and `children_iter` stops after
+   `MAX_ANCESTOR_DEPTH` (10,000) children. Only `insert_node`'s step 13 read the uncapped list. B3's cap policy
+   (§2) is the target state: `tidx` makes it true for the three derivations, and RC-1a's enumeration reads only the
+   uncapped list by construction.
+6. **Edited in place**: §1's table (rows RC-1a and RC-1b in place of RC-1; the Depends-on cells of RC-2b and RC-3),
+   §5's order sentence and a note under §5.1's heading, §8's two rows named above, §9's *Order* paragraph and its
+   #578 bullet. **Everything else is left as written and is read through this entry**: "RC-1" in the remaining text
+   names RC-1a where the item is containment, the live range, toString, deleteContents or insertNode; RC-1b where
+   it is E3 (the error fold); and `tidx` where it is D13 (a) (§2 B3's "(D13 (a) and (b), RC-1)", §5.1's Scope and
+   its DoD greps 3-4). The per-PR plans record, premise by premise, what else has moved since `27b50dfe`.
+
 ## §0. Frame, premises, decisions
 
 ### §0.1 The decision and how this memo refines the cut
@@ -692,9 +734,10 @@ checks the dispositions asked for:
     one is a comment (`vm/lifecycle.rs:251`). The 19 production lines form these sites; the struct initialiser
     `dispatcher: None` in `EcsDom`'s constructor (`mod.rs:138`) is construction, not removal:
     - **The slot's own methods** (`mod.rs:167`/`:171` set, `:175`/`:176` clear, `:181`/`:184` take): definitions only.
-    - **Bind and unbind**: `Vm::bind` installs the `ConsumerDispatcher` (`vm/vm_api.rs:316`, and `debug_assert`s that
-      nothing was displaced), and `Vm::unbind` clears it (`vm/lifecycle.rs:34`). Outside that span the VM is unbound,
-      its natives run no clone pass today (`host_if_bound()`, §0.3 item 29), so the coverage is today's.
+    - **Bind and unbind** (PM 1843 Q11). At the RC-1a plan base, bind installs the dispatcher and unbind
+      removes it. The VM's native clone path requires a bound host. VM P4 C4 extends dispatcher coverage
+      across same-World brackets and owns its eventual removal. RC-1a depends on dispatch during a bound
+      mutation and does not require registrations to disappear at unbind.
     - `EcsDom::despawn_subtree` (take `crates/core/elidex-ecs/src/dom/tree/teardown.rs:209`, restore `:240`): an
       event-free structural teardown; it despawns and creates nothing.
     - `EcsDom::begin_detached_fragment` (definition `teardown.rs:293`, take at `:300`) and its two callers, the strict
@@ -791,9 +834,10 @@ per-PR plan that passes plan-review under this umbrella is a terminal unit.
 |---|---|---|---|---|
 | RC-0a | Pure-move test splits: `range/live.rs`, `selection.rs`, `range/tests.rs`, VM `tests_range.rs`, `node_methods/tests/clone.rs`, and `elidex-ecs` `dom/tests/mutation_hook.rs` unless C0c's prerequisite split has already landed (whichever lands first carries it; Layout applied this in the C0 program plan, PM 258 / 273) (§7) | — | — | not required (pure move; `git diff --color-moved`) |
 | RC-2a | The clone-creation event: `MutationEvent::CloneCreated { root, scope }` and its two dispatch-time consumer arms (D-g′, §4.3 conditions 1-5); `cloneNode` moves onto it, and the VM post-pass and `enqueue_subtree_upgrade_reactions` are deleted; D14; the #466 I2 / I3 reversal (§4.3). `cloneNode(false)` on a clonable shadow host is a `SelfOnly` root with a shadow tree, so both `CloneScope` values are live in this slice | RC-0a (its `node_methods/tests/clone.rs` split, and its `dom/tests/mutation_hook.rs` split unless C0c's prerequisite landed it first, §7); no code dependency on RC-1, and first in the program order (PM 249, §9); lands **before C1**, which rebases on D14 and depends on all of RC-2a (PM 215 Q-Y2, PM 216, PM 249; §9); shares the `MutationEvent` census with C0c's `Adopt`, and the shadow-branch hand stamp of `node_methods/clone.rs` with C0b (§9) | `#11-clone-shadow-children-subtree` | required; also a review venue for the #466 reversal (R6-3, §5.2a) |
-| RC-1 | Containment primitives; exposed child list for every Range index, length and walk (D13); live-range reference; toString, deleteContents, Selection.deleteFromDocument, insertNode (steps 1, 6, 13) moved onto them; extract's enumeration and its final boundary (newNode / newOffset) moved to the canonical set, the shared helper and `LiveRangeRef` (interim body); `DomApiErrorKind` gains `WrongDocumentError` / `InvalidNodeTypeError` with mapper arms; `RangePointError`, the host-side Range DOMException decisions of `range_proto.rs` and `range_proto_mutation.rs`, and the StaticRange constructor's doctype check fold into `DomApiError` (E3; no engine Attr branch, R61-1) | RC-0a; after RC-2a in the program order (PM 249; no code dependency) | `#11-range-tostring-boundary-text`; proposed D4, D5 (both halves), D10, D11, D12, D13 | required |
-| RC-2b | One "contents" algorithm for clone and extract; cloneContents; every clone through the canonical entry, so each clone root fires RC-2a's event (per partial child, per contained child, per CharacterData clone); D6, D7, D9; keeps RC-1's D4 / D5 extract controls green. A6 (fragment creation site): owner and calls per §2 C3 (R6-4) | RC-1, RC-2a; not gated on C0b (§2 C3 states both orders) | `#11-range-extract-partial-ancestor-clone`, `#11-range-comment-extract-clone`, `#11-range-full-impl` clone part; proposed D9 | required |
-| RC-3 | surroundContents | RC-2b | `#11-range-full-impl` surround part | required |
+| RC-1a | Containment primitives (the child partition, checked before the first write); live-range reference; toString, deleteContents, Selection.deleteFromDocument, insertNode (steps 1, 6, 13) moved onto them; extract's enumeration and its final boundary (newNode / newOffset) moved to the canonical set, the shared helper and `LiveRangeRef` (interim body); insertNode's and extract's errors returned by the engine through the existing mapper (two kinds that exist). **Not in it**: the exposed child list for Range's index and length derivations (D13 (a)), which is the tree-model program's `tidx`; and E3, which is RC-1b's. Per-PR plan: `docs/plans/2026-12-range-rc1a-containment-live-range-ref.md` (erratum 2026-12-03) | **`tidx`** (tree-model program; PM 747 Q-2, PM 1384); RC-0a; after RC-2a in the program order (PM 249; no code dependency) | `#11-range-tostring-boundary-text`; D4, D5 (both halves), D10, D11, D12 (D13 is closed by `tidx`, not here) | required |
+| RC-1b | E3 complete: `DomApiErrorKind` gains `WrongDocumentError` / `InvalidNodeTypeError` with mapper arms; `RangePointError`, the host-side Range DOMException decisions of `range_proto.rs` (among them the null-parent step, `require_attached_node`), and the StaticRange constructor's doctype check fold into `DomApiError` (no engine Attr branch, R61-1); `SelectionError` as its per-PR plan decides (§8). Owner L3; what it removes is listed in its per-PR plan, `docs/plans/2026-12-range-rc1b-engine-error-contract.md` §1 (erratum 2026-12-03; PM 1374). RC-1a's landing does not complete E3; RC-1b's does | RC-1a; either order against the tree-model program's `tr` | `#11-selection-error-fold`; facet (f) of `#11-selection-api-algorithm-conformance` | required |
+| RC-2b | One "contents" algorithm for clone and extract; cloneContents; every clone through the canonical entry, so each clone root fires RC-2a's event (per partial child, per contained child, per CharacterData clone); D6, D7, D9; keeps RC-1a's D4 / D5 extract controls green. A6 (fragment creation site): owner and calls per §2 C3 (R6-4) | RC-1a, RC-2a; not gated on C0b (§2 C3 states both orders) | `#11-range-extract-partial-ancestor-clone`, `#11-range-comment-extract-clone`, `#11-range-full-impl` clone part; proposed D9 | required |
+| RC-3 | surroundContents | RC-2b, RC-1b (the InvalidNodeTypeError kind and its host mapping; the records-plus-error carrier is RC-3's own; erratum 2026-12-03) | `#11-range-full-impl` surround part | required |
 | RC-0b | Pure-move split of `html_fragment.rs` inline tests (§7); lands **before N9** (PM 207, touch-time split: the first toucher splits; N9 rebases onto it) | — | — | not required |
 | RC-4 | createContextualFragment through the session fragment-parse path; adds the `Fragment` value to N9's `ParserScriptingMode` and maps it in both parser backends (the script-element half is unobservable in elidex, §5.4) | RC-0b; three landings, no order claimed (PM 215 Q-Y1, PM 216): **IBP-sandbox N9** (the enum, F11; N4's J12 route before it), **C0b** (`EcsDom::node_document`, and C0b's new-node entry `EcsDom::node_document_for_new_nodes(source)`, PM 223 / 227 / 244), **C1** (kept per PM 216; its reason moved to C0b, so it is a PM question, §5.4); independent of RC-1..3 (§5.4, §9) | `#11-range-full-impl` contextual part (the slot closes when RC-2b, RC-3, RC-4 have all landed) | required |
 
@@ -964,7 +1008,7 @@ ECS-native.
   program does not otherwise edit (RC-1 touches only `delete_from_document`). So it is the proposed
   `#11-selection-error-fold` (§8). RC-1's per-PR plan may fold it instead, if its diff already touches those
   methods, and records the outcome. What stays in the host is VM state, not spec steps:
-  `detached_range_error` (`:303-308`, a Range used after `Vm::unbind`) and the receiver / argument brand checks. The
+  `detached_range_error` (a missing `range_ref(id)` registration raises InvalidStateError before the engine call, PM 1838) and the receiver / argument brand checks. The
   fold needs two kinds the enum lacks (§0.2). So **RC-1** adds
   `WrongDocumentError` and `InvalidNodeTypeError` to `DomApiErrorKind` (`types.rs:195-219`, `#[non_exhaustive]`).
   It adds their `dom_api_error_to_vm_error` arms, mapped to `wk.dom_exc_wrong_document_error` /
@@ -1104,8 +1148,8 @@ where the number has moved before (extract's partially-contained-child steps, §
 
 ### §4.2 Live-range reference (RC-1)
 
-`LiveRangeRegistry` already shares its map with the bridge through `Arc<Mutex<HashMap<RangeId, Range>>>`
-(`range/live.rs:336-338`). RC-1 adds an owned handle, `LiveRangeRef` (NEW) = (that `Arc`, `RangeId`), obtained from the
+`LiveRangeRegistry` already shares its map with the bridge through `Arc<Mutex<HashMap<RangeId, RegisteredRange>>>`
+(#1487). Keep boundary writes inside the registered entry’s versioned edit operation. RC-1a adds an owned handle, `LiveRangeRef` (NEW) = (that `Arc`, `RangeId`), obtained from the
 registry, with a read (applying the dangling-collapse rule of `finalize_pending` to its own entry) and a boundary write.
 The engine methods take `(&LiveRangeRef, &mut EcsDom)`. **RC-1 does not use `split_dom_and_live_ranges`**: that
 accessor hands out a shared `&EcsDom` (§0.2), and the engine needs `&mut`. The VM reads the handle from the
@@ -1369,8 +1413,9 @@ claimed; coverage is the engine-independent unit tests (`crates/dom/elidex-dom-a
 plus JS-level VM tests (`crates/script/elidex-js/src/vm/tests/tests_range.rs`, split in RC-0a) and MutationObserver
 tests (`crates/script/elidex-js/src/vm/tests/tests_mutation_observer/range_ops.rs`).
 
-The subsections keep their numbering (§5.1 RC-1, §5.2a RC-2a, …); the landing order is §9's, RC-0a → RC-2a → RC-1 →
-RC-2b → RC-3 (PM 249, Q-Z4).
+The subsections keep their numbering (§5.1 RC-1, §5.2a RC-2a, …); the landing order is §9's, RC-0a → RC-2a → RC-1a →
+RC-2b → RC-3 (PM 249, Q-Z4), with RC-1b after RC-1a and before RC-3 (erratum 2026-12-03; §5.1 covers both RC-1a
+and RC-1b).
 
 **Null-registry documents (R6-1).** `#11-document-null-registry-adopt-reset` (§9) is a pre-existing, engine-wide
 defect: elidex is predicted to upgrade custom elements early in a cloned document and in a `createHTMLDocument`
@@ -1384,6 +1429,11 @@ upgrade for a template-content clone". RC-2a, RC-2b and RC-4 create elements and
 their DoDs; RC-1 and RC-3 create no element (RC-3's clones are CharacterData, §5.3).
 
 ### §5.1 RC-1 — containment primitives, exposed index, live-range reference, toString, deleteContents, insertNode
+
+*Erratum 2026-12-03 (header): this section was written for one PR and is not rewritten. Its containment, live-range,
+toString, deleteContents and insertNode items are **RC-1a**'s (`docs/plans/2026-12-range-rc1a-containment-live-range-ref.md`); its E3 items (the error fold) are **RC-1b**'s
+(`docs/plans/2026-12-range-rc1b-engine-error-contract.md`); its "exposed index" items (D13 (a): the three derivations, and DoD greps 3-4) are the tree-model program's
+`tidx`, which RC-1a waits for.*
 
 - **Scope**: `range/containment.rs` (NEW): contained, partially contained, common ancestor (today
   `common_ancestor_container`, `range/mod.rs:121-145`, moves here), the commonAncestor child partition, contained-node
@@ -1937,10 +1987,10 @@ owner with a one-line reason; PM 249 (Q-Z5) assigned every owner as proposed):
 | `#11-attr-clone-node` | `CloneNode` on an Attribute entity returns NotSupportedError (`node_methods/clone.rs:120-125`). **Reachable from Rust only** (R61-1, measured at `27b50dfe`, verified 2026-11-03; Rev 6 said "through `document.createAttribute`", which was wrong): the VM has no JS `createAttribute`, and a VM Attr is an `ObjectKind::Attr` wrapper whose prototype is `Attr.prototype` with `Object.prototype` as parent (`vm/host/attr_proto.rs:134-146`), not `Node.prototype`, so `attr.cloneNode` is `undefined` in the VM and the native `cloneNode` (which takes a `HostObject` `this`) is never reached. The dom-api `CreateAttribute` handler that spawns an Attribute entity (`char_data/attr.rs:18-38`) is named by no VM `invoke_dom_api` call and no Wasm host function (§0.3 item 32). As with D3, it is a Rust-API defect; from script the visible defect is the missing `Attr.cloneNode`, which belongs to the Attr model | not a Range defect: a range never holds an Attr, and RC-2a does not plan to edit `CloneNode`'s `invoke` (`node_methods/clone.rs:91`) (§5.2a; if it does, the fix folds into RC-2a). **Fold candidate** (PM decides): the open `#11-dom-api-attr-entity-model-unification` (the `elidex-dom-api` Attr handlers keep a second Attr-identity mode; ledger, that slot's entry), since an Attr clone needs the Attr entity model that slot settles | an Attr-node program, the fold, or RC-2a's diff touching that `match` | L3 (PM 249): the stub is in `CloneNode`'s `invoke` in `elidex-dom-api`, beside the Attr handlers of its fold candidate; the reachability above goes to that slot's owner with D16 (hand-off H10) | 2026-12-01 |
 | `#11-script-element-prepare-lifecycle` (replaces Rev 3's conditional script-run slot) | elidex keeps no script-element "already started" or parser-document state (`git grep -n -i -w -E 'already_started\|parser_document' -- crates` = 0; the strict parser omits it on purpose, `text_only.rs:50-54`). So HTML §13.2.6.4.4 script start tag steps 2-3 cannot be represented: parser scripting modes Inert and Fragment give the same element, and the spec's difference (Inert's scripts never run; Fragment's run when inserted, HTML §4.12.1.1 prepare the script element) is not modelled. **Neighbour**: the closed `#11-tags-T2a-script-load-lifecycle` (roadmap `m4-12-platform-gap-roadmap.md`, that slot's row: "CLOSED 2026-05-16 (sweep A10 close-as-won't-fix)", about the `async` / `defer` load lifecycle of a dynamic `<script>.src`). This slot differs: it is the "already started" / parser-document state that decides *whether* an inserted parsed script runs at all, which createContextualFragment (Fragment) and innerHTML (Inert) must tell apart; T2a was about *when* a fetched script runs. The won't-fix reason (framework demand for dynamic `.src`) does not cover it | the defect is in script-element processing (dynamic script execution), not in Range; RC-4 adds the `Fragment` value and its tree mapping, which is all that is observable today (§5.4) | RC-4's per-PR plan answering (a), or a dynamic script-execution program | VM lane (PM 249; L3 fallback): script prepare and the "already started" state sit at the script-execution boundary (the VM / script-session path), not in the DOM algorithms; L3 is the fallback, since RC-4's question (a) informs it | 2026-12-01 |
 | `#11-html5ever-fragment-scripting-mode` (conditional, §5.4 (e)) | the html5ever backend's tree for a Fragment-mode parse differs from the strict backend's (e.g. `<noscript>` with scripting enabled) | only if RC-4's question (e) finds a difference; a tolerant-path parser defect, not a Range one | RC-4's per-PR plan answering (e) | L3 (PM 249): only RC-4's question (e) can find it, and the Fragment mapping in the html5ever backend is RC-4's code | 2026-12-01 |
-| `#11-live-range-bridge-wide-sibling-index` (X5) | past `MAX_ANCESTOR_DEPTH` (10,000) previous siblings, `EcsDom::index_in_parent` returns `None` and the tree primitives fire no `MutationEvent` (`navigation.rs:55-75`; `tree/mutation.rs:46`, `:75`, `:191`), so live ranges (and every other consumer) miss those updates | pre-existing and engine-wide (the bridge and every consumer share the fire site), not a Range-algorithm defect; Range's own derivations are uncapped (B3) | a wide-DOM program, or a report of a missed live-range update | L3 (PM 249): the live-range bridge (`range/live.rs`) is L3's; the fire site in `elidex-ecs` is shared, so its plan coordinates with every consumer's owner | 2026-12-01 |
+| `#11-live-range-bridge-wide-sibling-index` (X5) | past `MAX_ANCESTOR_DEPTH` (10,000) previous siblings, `EcsDom::index_in_parent` returns `None` and the tree primitives fire no `MutationEvent` (`navigation.rs:55-75`; `tree/mutation.rs:46`, `:75`, `:191`), so live ranges (and every other consumer) miss those updates | pre-existing and engine-wide (the bridge and every consumer share the fire site), not a Range-algorithm defect. Range's own derivations are **not** all uncapped at `1855906e` (`node_length` and `child_index` read the capped `children_iter`); the tree-model slice `tidx` makes B3's cap policy true for them (erratum 2026-12-03, item 5) | a wide-DOM program, or a report of a missed live-range update | L3 (PM 249): the live-range bridge (`range/live.rs`) is L3's; the fire site in `elidex-ecs` is shared, so its plan coordinates with every consumer's owner | 2026-12-01 |
 | `#11-ce-reactions-method-scope-drain` (its own slot, PM 249; E2; the full registration text is in §9) | `[CEReactions]` methods do not invoke their element queue before returning (HTML §4.13.6 `[CEReactions]` steps 1-4); elidex drains only at checkpoints (§0.2, §9) | engine-wide (§9) | §9 | L3 (PM 249, §9; Q-Z2): it owns the CE reactions and `#11-ce-element-queue-grouping` | 2026-12-01 |
 | `#11-fragment-parse-ce-upgrade-timing` (conditional, §5.4 (d)) | parsed custom elements get their upgrade reaction at insertion instead of at creation (HTML §13.2.6.1 steps 13, 15) | only if RC-4's question (d) finds a difference; a parser-path defect shared with innerHTML. Its fix should reuse or generalise RC-2a's `MutationEvent::CloneCreated` (a creation event the CE consumer handles at dispatch, §4.3) instead of adding a second creation mechanism such as an `ElementsCreated` event (R4 Ax2; one issue, one way); a parse runs inside `begin_detached_fragment`, where no event reaches a consumer, so such an event fires after the dispatcher is restored (§0.3 item 34) | RC-4's per-PR plan answering (d) | L3 (PM 249): the CE reaction consumer and RC-2a's creation event are L3's, and RC-4's question (d) finds it | 2026-12-01 |
-| `#11-selection-error-fold` | `SelectionError` (`selection.rs:119-133`, five variants) keeps its own host mapper `map_selection_error` (`vm/host/dom_selection_proto.rs:304-335`), a second engine→host error mapper beside `dom_api_error_to_vm_error` after RC-1 folds `RangePointError` (E3; one issue, one way) | measured, not silent: every variant maps to the right DOMException today; its callers are the Selection API methods (18 production `SelectionError::` lines in `selection.rs`, verified 2026-11-03), which the program does not otherwise edit, so folding them is a Selection API change, not a Range one. RC-1's per-PR plan may fold it if its diff touches those methods (E3) | RC-1's per-PR plan (fold there or leave), or the next Selection API touch | L3 (PM 249): the Selection API engine (`selection.rs`) and its VM natives are L3's, and RC-1 sets the canonical error form it folds into | 2026-12-01 |
+| `#11-selection-error-fold` | `SelectionError` (`selection.rs:119-133`, five variants) keeps its own host mapper `map_selection_error` (`vm/host/dom_selection_proto.rs:304-335`), a second engine→host error mapper beside `dom_api_error_to_vm_error` after RC-1b folds `RangePointError` (E3; one issue, one way) | measured, not silent: every variant maps to the right DOMException today; its callers are the Selection API methods (18 production `SelectionError::` lines in `selection.rs`, verified 2026-11-03), which the program does not otherwise edit, so folding them is a Selection API change, not a Range one. RC-1b's per-PR plan may fold it if its diff touches those methods (E3); it does, and folds it (that plan's D-7) | RC-1b (close target re-pointed from RC-1, erratum 2026-12-03) | L3 (PM 249): the Selection API engine (`selection.rs`) and its VM natives are L3's, and RC-1b sets the canonical error form it folds into | 2026-12-01 |
 | `#11-document-null-registry-adopt-reset` (owner L3, PM 249; R6-1; the full registration text is in §9) | elidex has no document whose custom element registry is null and no adopt-time registry reset (DOM §4.5 adopt step 3.3.2), so custom elements in cloned and `createHTMLDocument` documents are predicted to be upgraded there (read from the code, not run) and DOMParser documents are unmeasured (their parse runs with the dispatcher removed, `inert_document.rs:112`), where Chromium upgrades them only once they enter the main document (§0.4 D15, §0.3 item 33) | engine-wide (§9) | §9 | L3 (PM 249, §9; Q-Z3): it owns the CE registry association and the CE consumer that C0c's `Adopt` arm feeds | 2026-12-01 |
 
 The two conditional slots (`#11-fragment-parse-ce-upgrade-timing`, `#11-html5ever-fragment-scripting-mode`) are
@@ -1954,10 +2004,13 @@ question (d) for parsed-element upgrade timing, and otherwise the slice that own
 
 ## §9. Order, suspension points, cross-lane dependencies, definition of done
 
-**Order.** RC-0a → RC-2a → RC-1 → RC-2b → RC-3; RC-0b before N9; RC-4 after its three landings (RC-4 is independent
-of RC-1..3). RC-2a goes first (PM 249, Q-Z4): it has no code dependency on RC-1 (§5.2a), and Layout confirmed that
-C1 depends on all of RC-2a, so **RC-2a lands before C1**. RC-2b needs both RC-1 and RC-2a. No Layout order is
-stated (PM 215 Q-Y1). Cross-lane:
+**Order.** RC-0a → RC-2a → RC-1a → RC-2b → RC-3, with RC-1a → RC-1b → RC-3; RC-0b before N9; RC-4 after its three
+landings (RC-4 is independent of RC-1a, RC-1b, RC-2 and RC-3). RC-2a goes first (PM 249, Q-Z4): it has no code
+dependency on RC-1a (§5.2a), and Layout confirmed that C1 depends on all of RC-2a, so **RC-2a lands before C1**.
+The edges, as dependencies (erratum 2026-12-03; PM 1374, PM 1384): **`tidx` → RC-1a** (the tree-model program's
+slice; RC-1a's code does not land before it); RC-0a → RC-1a; RC-2a → RC-1a (program order only); RC-1a → RC-1b;
+{RC-2a, RC-1a} → RC-2b; **{RC-2b, RC-1b} → RC-3**; RC-4 waits on neither RC-1a nor RC-1b. RC-2b does not wait on
+RC-1b, and RC-1b does not wait on RC-2a or RC-2b. No Layout order is stated (PM 215 Q-Y1). Cross-lane:
 
 - **Suspension points (PM decision 201).** Each RC is a suspension point: after any merged slice, L3 may switch to
   the P1 umbrella once **C0b** has landed. PM 201 wrote "L3 switches to P1 at a slice boundary once C0 lands" before
@@ -1970,7 +2023,8 @@ stated (PM 215 Q-Y1). Cross-lane:
   slice, so once it has landed L3 may switch to P1 before RC-2a starts (PM 201; the order RC-0a → RC-2a → RC-1 → …
   is PM 249's).
 - **PR #578 has landed** (`169a0a7c`). `LiveRangeRef` is written against the post-#578 `engine_feature/` layout
-  (§4.2); RC-1 no longer waits for anything outside the program.
+  (§4.2). RC-1a waits for one thing outside the program, the tree-model slice `tidx` (erratum 2026-12-03); RC-1b
+  waits for nothing outside it.
 - **L3 and the C0 program (PM 244 / 258).** L3 depends on **C0b only** (RC-4's reader and entry; and C0b is the
   P1 switch-back point, above). C0b also carries `EcsDom::adopt` (PM 258: every insertion adopts at the
   three linking primitives and at the session's fragment arm), which fires only the existing `Remove` of adopt step 2. C0a (the replace record order, PM 160 / 244)

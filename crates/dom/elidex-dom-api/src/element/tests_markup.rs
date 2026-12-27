@@ -3,7 +3,7 @@
 //! of `tests_tree.rs` together with the code they test (`element/markup.rs`).
 
 use super::*;
-use elidex_ecs::{Attributes, EcsDom, ShadowRootMode};
+use elidex_ecs::{Attributes, EcsDom, Namespace, NewNodeOwner, ShadowRootMode};
 use elidex_plugin::JsValue;
 use elidex_script_session::{DomApiHandler, SessionCore};
 
@@ -202,7 +202,7 @@ fn serialize_escapes_synthetic_is_value() {
     let html = html.to_scalar();
     assert!(
         html.contains("is=\"x&quot; onclick=&quot;evil\""),
-        "synthetic is value must route through escape_attr: {html}"
+        "synthetic is value must use attribute escaping: {html}"
     );
 }
 
@@ -344,4 +344,268 @@ fn attribute_key_serialization_uses_code_point_order() {
             expected
         );
     }
+}
+
+#[test]
+fn xml_serialization_uses_attribute_rules_for_synthetic_is() {
+    let mut dom = EcsDom::new();
+    let button = dom.create_element_ownerless_fixture("button", Attributes::default());
+    let state = elidex_custom_elements::CustomElementState::for_created_element(
+        "button",
+        Some(&"x-\t>\u{a0}".into()),
+        elidex_ecs::Namespace::Html,
+    )
+    .unwrap();
+    dom.world_mut().insert_one(button, state).unwrap();
+    assert_eq!(
+        serialize_node_to_string(button, &dom),
+        "<button is=\"x-&#9;>\u{a0}\"></button>"
+    );
+}
+
+fn text_parent(name: &str, ns: Namespace, data: &str) -> (EcsDom, elidex_ecs::Entity) {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ns(
+        name,
+        ns,
+        Attributes::default(),
+        NewNodeOwner::ownerless_fixture(),
+    );
+    let child = dom.create_text_ownerless_fixture(data);
+    assert!(dom.append_child(parent, child));
+    (dom, parent)
+}
+
+#[test]
+fn u1_html_text_replacements() {
+    for (input, expected) in [
+        ("&", "&amp;"),
+        ("\u{a0}", "&nbsp;"),
+        ("<", "&lt;"),
+        (">", "&gt;"),
+        ("\"", "\""),
+    ] {
+        let (dom, node) = text_parent("p", Namespace::Html, input);
+        assert_eq!(serialize_inner_html(node, &dom), expected);
+    }
+}
+
+#[test]
+fn u2_html_attribute_replacements() {
+    for (input, expected) in [
+        ("&", "&amp;"),
+        ("\u{a0}", "&nbsp;"),
+        ("<", "&lt;"),
+        (">", "&gt;"),
+        ("\"", "&quot;"),
+    ] {
+        let mut dom = EcsDom::new();
+        let node = dom.create_element_ownerless_fixture("button", Attributes::default());
+        let state = elidex_custom_elements::CustomElementState::for_created_element(
+            "button",
+            Some(&format!("x-{input}").into()),
+            Namespace::Html,
+        )
+        .unwrap();
+        dom.world_mut().insert_one(node, state).unwrap();
+        dom.set_attribute(node, "title", input);
+        assert_eq!(
+            serialize_outer_html(node, &dom),
+            format!("<button is=\"x-{expected}\" title=\"{expected}\"></button>").as_str()
+        );
+    }
+}
+
+#[test]
+fn u3_html_adjacent_replacements_preserve_units() {
+    use elidex_plugin::DomString;
+    let (dom, node) = text_parent("p", Namespace::Html, "a\u{a0}<&b");
+    assert_eq!(serialize_inner_html(node, &dom), "a&nbsp;&lt;&amp;b");
+    let mut dom = EcsDom::new();
+    let node = dom.create_element_ownerless_fixture("p", Attributes::default());
+    let input = DomString::from_units(vec![0xd800, 34, 38, 160, 60, 62, 0xdc00]);
+    dom.set_attribute(node, "a", input.clone());
+    let text = dom.create_text_ownerless_fixture(input);
+    assert!(dom.append_child(node, text));
+    let expected: Vec<u16> = "<p a=\""
+        .encode_utf16()
+        .chain([0xd800])
+        .chain("&quot;&amp;&nbsp;&lt;&gt;".encode_utf16())
+        .chain([0xdc00])
+        .chain("\">".encode_utf16())
+        .chain([0xd800])
+        .chain("\"&amp;&nbsp;&lt;&gt;".encode_utf16())
+        .chain([0xdc00])
+        .chain("</p>".encode_utf16())
+        .collect();
+    assert_eq!(
+        serialize_outer_html(node, &dom).units().collect::<Vec<_>>(),
+        expected
+    );
+}
+
+const RAW_PARENTS: [&str; 7] = [
+    "script",
+    "style",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "plaintext",
+];
+
+#[test]
+fn u4_literal_entry() {
+    for name in RAW_PARENTS {
+        let (dom, node) = text_parent(name, Namespace::Html, "<&>");
+        assert_eq!(serialize_inner_html(node, &dom), "<&>", "{name}");
+    }
+}
+
+#[test]
+fn u4_literal_recursion() {
+    for name in RAW_PARENTS {
+        let (dom, node) = text_parent(name, Namespace::Html, "<&>");
+        assert_eq!(
+            serialize_outer_html(node, &dom),
+            format!("<{name}><&></{name}>").as_str()
+        );
+    }
+}
+
+#[test]
+fn u5_svg_entry() {
+    for name in ["style", "script"] {
+        let (dom, node) = text_parent(name, Namespace::Svg, "<&>");
+        assert_eq!(serialize_inner_html(node, &dom), "&lt;&amp;&gt;");
+    }
+}
+
+#[test]
+fn u5_svg_recursion() {
+    for name in ["style", "script"] {
+        let (mut dom, node) = text_parent(name, Namespace::Svg, "<&>");
+        let root = dom.create_element_ns(
+            "svg",
+            Namespace::Svg,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        assert!(dom.append_child(root, node));
+        assert_eq!(
+            serialize_outer_html(root, &dom),
+            format!("<svg><{name}>&lt;&amp;&gt;</{name}></svg>").as_str()
+        );
+    }
+}
+
+fn noscript_document(
+    create: fn(&mut EcsDom) -> elidex_ecs::Entity,
+) -> (EcsDom, elidex_ecs::Entity, elidex_ecs::Entity) {
+    let mut dom = EcsDom::new();
+    let doc = create(&mut dom);
+    let owner = dom.node_document_for_new_nodes(doc);
+    let parent = dom.create_element_with_owner("div", Attributes::default(), owner);
+    let ns = dom.create_element_with_owner("noscript", Attributes::default(), owner);
+    let text = dom.create_text_with_owner("<p>&", owner);
+    assert!(dom.append_child(doc, parent));
+    assert!(dom.append_child(parent, ns));
+    assert!(dom.append_child(ns, text));
+    (dom, parent, ns)
+}
+
+#[test]
+fn u6_noscript_escaped_bound_like_entry() {
+    // #11-scripting-disabled-predicate-no-document (1): neither fixture has a null browsing context marker.
+    let (dom, _, ns) = noscript_document(EcsDom::create_document_root);
+    assert_eq!(serialize_inner_html(ns, &dom), "&lt;p&gt;&amp;");
+}
+
+#[test]
+fn u6_noscript_escaped_bound_like_recursion() {
+    // #11-scripting-disabled-predicate-no-document (1): both fixtures will use literal text.
+    let (dom, parent, _) = noscript_document(EcsDom::create_document_root);
+    assert_eq!(
+        serialize_outer_html(parent, &dom),
+        "<div><noscript>&lt;p&gt;&amp;</noscript></div>"
+    );
+}
+
+#[test]
+fn u6_noscript_escaped_plain_document_entry() {
+    // #11-scripting-disabled-predicate-no-document (1): neither fixture has a null browsing context marker.
+    let (dom, _, ns) = noscript_document(EcsDom::create_document_node);
+    assert_eq!(serialize_inner_html(ns, &dom), "&lt;p&gt;&amp;");
+}
+
+#[test]
+fn u6_noscript_escaped_plain_document_recursion() {
+    // #11-scripting-disabled-predicate-no-document (1): both fixtures will use literal text.
+    let (dom, parent, _) = noscript_document(EcsDom::create_document_node);
+    assert_eq!(
+        serialize_outer_html(parent, &dom),
+        "<div><noscript>&lt;p&gt;&amp;</noscript></div>"
+    );
+}
+
+#[test]
+fn html_void_entries_skip_children_only_in_html_namespace() {
+    for name in [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source",
+        "track", "wbr", "basefont", "bgsound", "frame", "keygen", "param",
+    ] {
+        let (dom, node) = text_parent(name, Namespace::Html, "x");
+        assert_eq!(serialize_inner_html(node, &dom), "", "{name}");
+        assert_eq!(
+            serialize_outer_html(node, &dom),
+            format!("<{name}>").as_str()
+        );
+        assert_eq!(dom.children_iter(node).count(), 1);
+        let (dom, node) = text_parent(name, Namespace::Svg, "x");
+        assert_eq!(serialize_inner_html(node, &dom), "x");
+        assert_eq!(
+            serialize_outer_html(node, &dom),
+            format!("<{name}>x</{name}>").as_str()
+        );
+    }
+}
+
+#[test]
+fn html_shadow_template_order_and_selection() {
+    let (mut dom, host) = text_parent("div", Namespace::Html, "light");
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            elidex_ecs::ShadowInit {
+                mode: ShadowRootMode::Closed,
+                delegates_focus: true,
+                serializable: true,
+                clonable: true,
+                slot_assignment: elidex_ecs::SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let nested = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(root, nested));
+    let inner = dom.attach_shadow(nested, ShadowRootMode::Open).unwrap();
+    let child = dom.create_text_ownerless_fixture("nested");
+    assert!(dom.append_child(inner, child));
+    let start = r#"<template shadowrootmode="closed" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""><span>"#;
+    let end = "</span></template>light";
+    assert_eq!(serialize_inner_html(host, &dom), "light");
+    let mut opts = SerializeOptions {
+        serializable_shadow_roots: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        serialize_inner_html_with_options(host, &dom, &opts),
+        format!("{start}{end}").as_str()
+    );
+    opts.serializable_shadow_roots = false;
+    opts.explicit_shadow_roots.extend([inner, root]);
+    assert_eq!(
+        serialize_inner_html_with_options(host, &dom, &opts),
+        format!("{start}<template shadowrootmode=\"open\">nested</template>{end}").as_str()
+    );
 }

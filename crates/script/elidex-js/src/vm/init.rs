@@ -278,6 +278,7 @@ impl Vm {
                 object_constructor: None,
                 active_bound_key: None,
                 console_capture: VecDeque::new(),
+                console_state: super::natives_console::ConsoleState::default(),
                 host_data: None,
                 #[cfg(feature = "engine")]
                 dom_registry: std::rc::Rc::new(

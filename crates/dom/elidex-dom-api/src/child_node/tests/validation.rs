@@ -351,3 +351,51 @@ fn ensure_validity_document_rejects_fragment_with_cdata_child() {
     let err = ensure_pre_insertion_validity(doc, frag, None, &dom).unwrap_err();
     assert_eq!(err.kind, DomApiErrorKind::HierarchyRequestError);
 }
+
+/// DOM §4.2.3 checks every child of a Document, including the last one
+/// after a long run of Comments. Validation has only a shared DOM borrow.
+#[test]
+fn document_validity_after_wide_comment_prefix() {
+    for existing_element in [true, false] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let comments: Vec<_> = (0..elidex_ecs::MAX_ANCESTOR_DEPTH)
+            .map(|_| dom.create_comment_ownerless_fixture(""))
+            .collect();
+        assert!(dom.insert_children_before(doc, &comments, None));
+        let element = dom.create_element_ownerless_fixture("html", Attributes::default());
+        let doctype = dom.create_document_type(
+            "html",
+            "",
+            "",
+            elidex_ecs::NewNodeOwner::ownerless_fixture(),
+        );
+        for candidate in [element, doctype] {
+            ensure_pre_insertion_validity(doc, candidate, None, &dom).unwrap();
+        }
+        let existing = if existing_element {
+            dom.create_element_ownerless_fixture("html", Attributes::default())
+        } else {
+            dom.create_document_type(
+                "html",
+                "",
+                "",
+                elidex_ecs::NewNodeOwner::ownerless_fixture(),
+            )
+        };
+        assert!(dom.append_child(doc, existing));
+        let before = dom.child_list_uncapped(doc);
+        let reject = |node| {
+            let error = ensure_pre_insertion_validity(doc, node, None, &dom).unwrap_err();
+            assert_eq!(error.kind, DomApiErrorKind::HierarchyRequestError);
+        };
+        reject(doctype);
+        if existing_element {
+            reject(element);
+            ensure_pre_insertion_validity(doc, doctype, Some(existing), &dom).unwrap();
+        } else {
+            ensure_pre_insertion_validity(doc, element, None, &dom).unwrap();
+        }
+        assert_eq!(dom.child_list_uncapped(doc), before);
+    }
+}
