@@ -248,10 +248,10 @@ impl SelectionState {
     /// and [`Self::extend`] (which reads it together with the range's
     /// root in one registry lookup).
     fn anchor_of(&self, range: &Range) -> (Entity, usize) {
-        if self.direction != SelectionDirection::Forward {
-            (range.end_container, range.end_offset)
-        } else {
+        if self.direction == SelectionDirection::Forward {
             (range.start_container, range.start_offset)
+        } else {
+            (range.end_container, range.end_offset)
         }
     }
 
@@ -261,10 +261,10 @@ impl SelectionState {
     pub fn focus(&self, registry: &mut LiveRangeRegistry, dom: &EcsDom) -> Option<(Entity, usize)> {
         let id = self.active_range_id?;
         registry.with_range(id, dom, |range, _| {
-            if self.direction != SelectionDirection::Forward {
-                (range.start_container, range.start_offset)
-            } else {
+            if self.direction == SelectionDirection::Forward {
                 (range.end_container, range.end_offset)
+            } else {
+                (range.start_container, range.start_offset)
             }
         })
     }
