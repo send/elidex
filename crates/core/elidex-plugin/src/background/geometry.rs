@@ -27,7 +27,7 @@ pub fn resolve_pair(items: &[CssValue], ctx: &ResolveContext) -> BgPosition {
 }
 
 fn axis(value: &CssValue, ctx: &ResolveContext) -> BgPositionAxis {
-    use crate::css_resolve::{calc_length_percentage, resolve_length};
+    use crate::css_resolve::{calc_length_percentage, calc_result, resolve_length};
     match value {
         CssValue::Length(v, u) => BgPositionAxis::Length(resolve_length(*v, *u, ctx)),
         CssValue::Percentage(p) => BgPositionAxis::Percentage(*p),
@@ -38,10 +38,14 @@ fn axis(value: &CssValue, ctx: &ResolveContext) -> BgPositionAxis {
         },
         CssValue::Calc(_) | CssValue::ComputedLength(_) => {
             match crate::css_resolve::resolve_dimension(value, ctx) {
-                crate::Dimension::Calc(v) => BgPositionAxis::Deferred(v),
-                #[allow(clippy::cast_possible_truncation)]
-                // The computed percentage is bounded to the f32 range.
-                crate::Dimension::Percentage(p) => BgPositionAxis::Percentage(p as f32),
+                crate::Dimension::Calc(v) => match v.terms() {
+                    Some(terms) => BgPositionAxis::Mixed {
+                        percent: calc_result(terms.percentage().unwrap_or_default()),
+                        px: calc_result(terms.pixels().unwrap_or_default()),
+                    },
+                    None => BgPositionAxis::Deferred(v),
+                },
+                crate::Dimension::Percentage(p) => BgPositionAxis::Percentage(calc_result(p)),
                 d => BgPositionAxis::Length(d.used_value(None).unwrap_or_default()),
             }
         }

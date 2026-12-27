@@ -59,9 +59,7 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         }
         Pair::Transform => transform_lists::sample(from, to, t),
         Pair::ZeroMixed => lerp_css_value(from, to, t),
-        Pair::Layers(n) => {
-            layers::sample(property, from, to, n, t).unwrap_or_else(|| discrete(from, to, t))
-        }
+        Pair::Layers(n) => layers::sample(property, from, to, n, t)?,
         Pair::UnsupportedSample | Pair::Discrete => discrete(from, to, t),
     })
 }
