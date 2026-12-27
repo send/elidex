@@ -74,16 +74,14 @@ impl FontFiles {
         f: impl FnOnce(&[u8], u32) -> R,
     ) -> Option<R> {
         let (slot, index) = self.slot(db, id)?;
-        match slot.blob.get() {
-            Some(blob) => Some(f(blob.as_ref()?.data(), index)),
-            None => {
-                let read = db.with_face_data(id, f);
-                if read.is_none() {
-                    let _ = slot.blob.set(None);
-                }
-                read
-            }
+        if let Some(blob) = slot.blob.get() {
+            return Some(f(blob.as_ref()?.data(), index));
         }
+        let read = db.with_face_data(id, f);
+        if read.is_none() {
+            let _ = slot.blob.set(None);
+        }
+        read
     }
 
     pub(super) fn get(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<(&Blob<u8>, u32)> {
