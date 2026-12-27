@@ -18,6 +18,8 @@ at `ed2b33fba` (not landed). Nothing was built or run: each "after" below is a p
 ## §1. Scope
 
 In: the above; the tests of §5; the renewed dump headers; the comments that become false (§4 D-8).
+This is language semantics inside the VM: no entity state, no ScriptSession operation, nothing in `vm/host/` but two tests
+(umbrella §0, "Position").
 Out: every use of the determination by the compiler (PR-3), and any relaxed syntax (umbrella D-5). §6 has the slots.
 Depends on PR-1 (`compiler/bytecode_pins/` and the directive in the tests of strict behaviour).
 
@@ -56,9 +58,10 @@ mutable access, and computes the mark when it is made (D-1).
 | ECMA-262 §15.9.1 Static Semantics: Early Errors | — | the same for an async arrow (missing on main) | `function_strictness` (NEW) | ✓ | yes |
 | ECMA-262 §15.1.3 Static Semantics: IsSimpleParameterList | 1 | pattern, initializer, rest: false; else true | `has_non_simple_params`, over the parameters instead of a `Function` | ✓ | yes |
 | ECMA-262 §13.1.1 Static Semantics: Early Errors | — | `eval` / `arguments` as a binding in strict code | `ScopeState::add_binding` (R1), refused in all code | ✗ (non-strict code should accept: `#11-vm-legacy-identifier-forms`) | yes |
+| ECMA-262 §15.2.1 Static Semantics: Early Errors | — | duplicate parameters if the parameters are strict (UniqueFormalParameters); the same rule in §15.5.1, §15.6.1, §15.8.1 | `ScopeState::add_binding` (R2), refused in all code | ✗ (non-strict code should accept a simple list: `#11-vm-legacy-identifier-forms`) | yes |
 | WHATWG HTML §8.1.8.1 Event handlers | get the current value of the event handler, step 3.9 | OrdinaryFunctionCreate takes strictness from the parsed body (ECMA-262 §10.2.3 step 7) | `handler_script`, `compile_function_expression` (unchanged) | ✓ | yes |
 
-**Breadth**: K=2 specs, M=17 entries (verified 2026-12-27, preflight) → single PR.
+**Breadth**: K=2 specs, M=18 entries (verified 2026-12-27, preflight) → single PR.
 
 ### §3.1 User-input touch audit
 
@@ -100,7 +103,8 @@ Why that is exact:
 `CodeBody::new`. The three places that parse a function's block call the latter: `parse_function_inner`,
 `parse_method_function`, and the block arm of `parse_arrow_body`. Blocks, `try` parts and static blocks keep `parse_block_body`.
 
-**Reading it.** `CodeBody::contains_use_strict` (NEW), after FunctionBodyContainsUseStrict (§15.2.2), and the statements through
+**Reading it.** `CodeBody::contains_use_strict` (NEW), after FunctionBodyContainsUseStrict (§15.2.2), ConciseBodyContainsUseStrict (§15.3.2) and
+AsyncConciseBodyContainsUseStrict (§15.9.2), all three named in its doc, and the statements through
 `Deref` to `[NodeId<Stmt>]`, without `DerefMut`. Existing readers then stay as they are, except the `for` loops of
 `scope::analyze`, `visit_function` and the arrow arm, and the `as_slice` call in `compile_function_expression`. No code outside
 the crate names the AST (0 hits, verified 2026-12-27 via `git grep -nP 'elidex_js::(ast|scope|parse_|analyze|compiler|Program|Scope|bytecode)'`
@@ -169,9 +173,11 @@ condition that is always true changes no result. Row by row:
 | Every error of the lexer and the parser | no: neither has the fact (`ParseContext` has no such field) | no | same |
 
 *None is lost.* The parser reports duplicate parameters of every list itself (`check_duplicate_params`, called for formal and
-arrow parameters) and `eval` / `arguments` where it reads a binding name. It does not report the names of an arrow's
-parameters that it first read as an expression inside a pattern or after a comma: `([eval]) => 1` and `(a, ...eval) => 1` are
-refused by R1 alone (read in `expr_to_pattern`, which makes no such check). So R1 must stay for non-strict scripts and gets a pin.
+arrow parameters) and `eval` / `arguments` where it reads a binding name. Two readers make no such
+check, and R1 alone refuses what they read: the shorthand arm of `parse_object_pattern` (`let {eval} = o`,
+`function f({arguments}) {}`, `catch ({eval})`), and `expr_to_pattern` with the rest of an arrow's list (`([eval]) => 1`,
+`(a, ...eval) => 1`). So R1 must stay for non-strict scripts, and each form gets a pin.
+`var {eval} = o` is refused by neither, a defect for strict code that this PR leaves to `#11-vm-parser-early-error-completeness`.
 *None is doubled.* `compile_script_if` returns after a parse error, before the analysis, and no error gets a second reporter.
 
 Row 9 of umbrella D-4 stays: `function eval() { "use strict" }` is refused by the parser for its name in all code.
@@ -253,8 +259,14 @@ By symbol:
 | tests `matches_is_readonly` (`vm/tests/tests_match_media.rs`) and the call-mode check of the error constructors (`vm/tests/tests_promise.rs`) | "elidex is strict-only"; "Strict mode is the top-level default" | core runs all code with the strict instructions |
 | tests `primitive_this_stays_primitive_number` (`vm/tests/tests_m4_10_2.rs`), `call_with_primitive_this_stays_primitive` (`vm/tests/tests_function_prototype.rs`) | give strict mode as the reason; their functions have no directive | `this` is not coerced in any code, until `#11-vm-legacy-this-coercion` |
 
-Not in the umbrella's list: the module text, `add_binding`, the arrow test, `global_declaration_instantiation`, and the last four
-rows. Only comments change in these tests, no source and no expectation. The comments in the lexer, the parser, `token.rs` and
+| the module text of `parser/grammar_tests.rs` | "in strict code" | the script rows have no directive: "invalid" is what the VM refuses in all code |
+| `BindingKind::Implicit` (`scope/mod.rs`) | "strict-mode `eval`/`arguments` restriction" | the restriction holds in all code |
+| tests `typed_array_from_iterator_receives_source_as_this` (`vm/tests/tests_typed_array_static.rs`), `a_binding_named_arguments_is_refused` (`vm/tests/tests_arguments_in_parameters.rs`), `delete_prop_string_length_throws` (`vm/tests/tests_m4_11.rs`), `media_query_list_event_defaults_and_readonly` (`vm/tests/tests_match_media.rs`), `var_top_with_an_initializer_throws` (`vm/tests/tests_script_evaluation.rs`); and "strict-only Arguments" in `vm/natives_symbol.rs` | strict code is the reason for a source without a directive | the reason that the row of its kind above gives |
+
+The rule: a comment is corrected if it gives strict code as the reason for what a source without a directive does. The implementation
+reads the hits of the search again by this rule, because the list was made by reading.
+Not in the umbrella's list: the module text, `add_binding`, the arrow test, and the rows from `tests_upvalue_identity.rs` on. The comments name slots, so commit 2 waits until the ledger has them (umbrella §9; the PM registers).
+Only comments change in these tests, no source and no expectation. The comments in the lexer, the parser, `token.rs` and
 `StmtKind::With` that say "always strict" speak of the accepted syntax and stay. So do those that
 name the "strict-only baseline" of design §14.1. The crate text of `lib.rs` is PR-3's.
 The "strict-mode-only" comments of `tests_screen.rs` and `tests_visual_viewport.rs` are corrected by PR-1.
@@ -285,6 +297,10 @@ strictness of each function root in the order of the walk, the script first (`Sc
 | 14 | a handler body `'use strict'; x` through `handler_script`: wrapper, handler | T T | F T |
 | 15 | a handler body `x; 'use strict'`: wrapper, handler | T T | F F |
 
+One more test reads `Scope::is_strict` of scopes that are no function root (A1×A2), in a script without a directive: the class
+scope of `class C extends (x = B) {}` is T; a block in `function f() { 'use strict'; { let a } }` is T; the name scope of
+`(function g() { 'use strict' })` is F, as on the row of D-2, and its function T.
+
 Rows 14 and 15 stand beside `handler_script` in `vm/host/event_handler_attrs.rs`, because that function is private there.
 
 `parser/grammar_tests/`: the row `(...a) => { "use strict" }` leaves `KNOWN_DEFECTS`, or `grammar_table` fails. The table gets the
@@ -295,7 +311,8 @@ other forms of row 12 as refused and row 13 as accepted, so both changes also go
 | Pin | Why |
 |---|---|
 | `(function (a, a) {})`, `function f(a, a) {}`, `var eval`, `function eval() { "use strict" }`, `(function eval() { "use strict" })`: a parse error | umbrella list |
-| `([eval]) => 1`, `(a, ...arguments) => 1`: no parse error, one scope error | only R1 refuses them (D-4) |
+| `([eval]) => 1`, `(a, ...arguments) => 1`, `let {eval} = o`, `function f({arguments}) {}`, `try {} catch ({eval}) {}`: no parse error, one scope error | only R1 refuses them (D-4) |
+| T for a directive after a BOM, after `#!x` and a new line, after `/* é */`, and before CRLF or U+2028 | the comparison is by a span in bytes |
 | R2 alone: the analysis of `function f(a, a) {}` reports one duplicate | the parser hides it in `compile_script` |
 | `'use strict'` and `"use strict"` as a script: T, also with a new line and a name after it, and with a comment before the semicolon | text and ASI |
 | A module root: T, with and without a directive (`module_is_strict` has the second) | true on main already |
