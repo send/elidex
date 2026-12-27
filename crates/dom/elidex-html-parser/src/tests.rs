@@ -3,8 +3,9 @@
 //! convention).
 
 use super::*;
-use crate::test_helpers::{child_text, find_tag};
+use crate::test_helpers::{child_text, find_tag, parse_html_fragment};
 use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TagType, TextContent};
+use elidex_html_parser_strict::parse_fragment_strict;
 use std::collections::BTreeMap;
 
 /// Collect an element's attributes as an order-independent name→value map.

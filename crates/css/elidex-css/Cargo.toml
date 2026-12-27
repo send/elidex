@@ -18,6 +18,7 @@ fixtures = []
 elidex-plugin.workspace = true
 elidex-ecs.workspace = true
 cssparser.workspace = true
+url.workspace = true
 # `CustomElementState` + `CEState` for the `:defined` selector
 # matcher (Selectors Level 4 §5.4 / HTML §4.16.3).
 elidex-custom-elements.workspace = true

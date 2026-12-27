@@ -508,8 +508,8 @@ mod tests {
 
     /// Every construct that the compiler resolves names in, apart from those
     /// that are marked without being compiled: a tagged template, a dynamic
-    /// import, a destructuring assignment, a private instance field, and a
-    /// function declaration that a later one of the same name replaces.
+    /// import, a private instance field, and a function declaration that a
+    /// later one of the same name replaces.
     #[test]
     fn the_marked_bindings_are_the_captured_ones() {
         let sources = [
@@ -521,6 +521,7 @@ mod tests {
             "let y, z, f; (() => [`${y}`, z?.p, z?.[y], f?.(y), f(...z), new f(y)]);",
             "let y, k; (() => { const [a = y] = []; const { [k]: b } = {}; });",
             "let y, z; (a = y, [b = z] = []) => a;",
+            "let y, k, z; (() => { [y, z[k]] = []; ({[k]: y = z} = {}); });",
             "let y, t, u; (() => { for (let i = y; i < t; i = u) {} });",
             "let y, z; (() => { for (const k in y) {} for (const v of z) {} });",
             "let y; (async () => { for await (const v of y) {} });",

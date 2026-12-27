@@ -204,9 +204,9 @@ fn a_flexible_row_above_max_height() {
         = a scroll container with a percentage height
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{overflow:auto;height:100%{~height:200px}}{10}
         0 0 300 100 | 0 0 300 20 | 0 20 300 60 | 0 80 300 20
-        = min-height 0: G4
+        = min-height 0
         G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{min-height:0{~height:200px}}{10}
-        0 0 300 100 | 0 0 300 20 | 0 20 300 200 | 0 220 300 20
+        0 0 300 100 | 0 0 300 20 | 0 20 300 60 | 0 80 300 20
         ",
     );
 }
@@ -228,6 +228,23 @@ fn vertical_grids() {
         = D-min-width-h100
         display:grid;writing-mode:vertical-rl;grid-template-rows:auto 1fr auto;min-width:300px;height:100px{{~width:20px;height:40px}}{{~width:100px;height:40px}}{{~width:30px;height:40px}}
         0 0 300 100 | 280 0 20 100 | 30 0 250 100 | 0 0 30 100
+        ",
+    );
+}
+
+/// CSS Sizing 3 §5.2.1 rule 4. A cyclic percentage in the minimum
+/// resolves against zero, leaving 80px for the middle row. Once placed,
+/// the item resolves its minimum against that row and occupies 88px.
+#[test]
+fn a_cyclic_minimum_keeps_its_length() {
+    check(
+        "
+        = horizontal
+        G;max-height:100px;grid-template-rows:20px 1fr 20px{10}{min-height:calc(80px + 10%){~height:80px}}{10}
+        0 0 300 100 | 0 0 300 20 | 0 20 300 88 | 0 100 300 20
+        = vertical
+        display:grid;writing-mode:vertical-rl;height:300px;max-width:100px;grid-template-rows:20px 1fr 20px{{~width:10px}}{min-width:calc(80px + 10%){~width:80px}}{{~width:10px}}
+        0 0 100 300 | 80 0 20 300 | 0 0 88 300 | -20 0 20 300
         ",
     );
 }

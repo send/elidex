@@ -886,3 +886,23 @@ fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
         }
     }
 }
+
+#[test]
+fn a_text_input_reports_its_natural_height_beside_its_stated_height() {
+    let mut dom = EcsDom::new();
+    let attrs = Attributes::default();
+    let state = elidex_form::FormControlState::from_element("input", &attrs).unwrap();
+    let node = dom.create_element_ownerless_fixture("input", attrs);
+    let style = ComputedStyle {
+        display: Display::Block,
+        height: Dimension::Length(100.),
+        ..Default::default()
+    };
+    dom.world_mut().insert(node, (style, state)).unwrap();
+    let fonts = FontDatabase::new();
+    let mut input = base_input(&fonts);
+    input.is_probe = true;
+    let result = crate::layout_block_only(&mut dom, node, &input);
+    assert_eq!(result.layout_box.content.size.height, 100.);
+    assert_eq!(result.natural_block_size, Some(21.));
+}

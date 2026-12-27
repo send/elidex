@@ -178,6 +178,7 @@ pub(crate) struct FlexItem {
     pub(crate) align: AlignItems,
     pub(crate) align_safety: Option<AlignmentSafety>,
     pub(crate) self_start_is_far: bool,
+    pub(crate) writing_mode: WritingMode,
     /// Whether the item's own inline axis is the cross axis of the container.
     pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
@@ -200,9 +201,12 @@ pub(crate) struct FlexItem {
     pub(crate) collapsed: bool,
     /// First baseline offset from the item's margin-box cross-start edge.
     ///
-    /// Populated after `layout_items_cross` by reading the child's `LayoutBox`.
-    /// Used for baseline alignment (CSS Flexbox §9.4, §9.6).
+    /// What the item answered in `layout_items_cross`, if it is aligned by its baseline (CSS
+    /// Flexbox §9.4, §9.6).
     pub(crate) first_baseline: Option<f32>,
+    /// The main size with which an item of a stated cross size was asked for its baseline. That
+    /// request is the one that places the item, but for the place.
+    pub(crate) asked_main: Option<f32>,
     /// Cross-start margin (top for row, left for column).
     ///
     /// Needed to compute the baseline offset from the margin-box edge.
@@ -213,17 +217,6 @@ impl FlexItem {
     fn stretches(&self) -> bool {
         matches!(self.align, AlignItems::Normal | AlignItems::Stretch)
             && self.cross_size_auto
-            && !self.margin_cross_start_auto
-            && !self.margin_cross_end_auto
-    }
-
-    /// Whether the item is aligned by its baseline in its line (CSS Flexbox 1 §9.4, §9.6): not
-    /// in a column, whose cross axis is not the block axis here, and not with an `auto` cross
-    /// margin, which takes the free space first. Everything that reads or needs the baseline
-    /// of an item asks this.
-    pub(crate) fn aligns_by_baseline(&self, horizontal: bool) -> bool {
-        horizontal
-            && self.align == AlignItems::Baseline
             && !self.margin_cross_start_auto
             && !self.margin_cross_end_auto
     }
@@ -487,7 +480,8 @@ pub fn layout_flex(
 
     // Stretch items using effective line sizes (includes align-content stretch extra).
     algo::stretch_items(&mut items, &lines.line_ranges, &lines.line_cross_sizes);
-    algo::position_items(dom, &items, lines, &ctx, &env);
+    let placements = algo::item_placements(&items, lines, &ctx);
+    let outcomes = algo::place_items(dom, &items, &placements, &ctx, &env);
     if !collapsed.is_empty() {
         rounds::place_collapsed(dom, &mut collapsed, &round, &ctx, &env);
     }
@@ -520,26 +514,25 @@ pub fn layout_flex(
         lines.container_main
     };
 
-    // CSS Flexbox 1 §8.5: use the same physical line as item placement.
-    let first_baseline = if let Some(&Some(baseline)) = lines.line_baselines.first() {
-        Some(lines.line_offsets[0] + baseline)
-    } else if !items.is_empty() {
-        // Fallback: first item's own baseline.
-        let first_item = &items[0];
-        dom.output::<LayoutBox>(first_item.entity).and_then(|lb| {
-            lb.first_baseline
-                .map(|bl| lb.content.origin.y - ctx.content_origin.y + bl)
-        })
-    } else {
-        None
-    };
-
     // If fragmentation produced a break, clamp content height to consumed size.
     let content_height = if let Some(ref bt) = result_break_token {
         content_height.min(bt.consumed_block_size)
     } else {
         content_height
     };
+
+    let mut first_baseline =
+        baseline::container_baseline(&items, &placements, &outcomes, lines, &ctx);
+    if style.overflow_x.allows_programmatic_scroll()
+        || style.overflow_y.allows_programmatic_scroll()
+    {
+        // CSS Align 3 §9.1: that of a scroll container is not outside its border edges.
+        first_baseline = first_baseline.map(|baseline| {
+            baseline
+                .min(content_height + padding.bottom + border.bottom)
+                .max(-padding.top - border.top)
+        });
+    }
 
     let lb = LayoutBox {
         content: Rect::new(

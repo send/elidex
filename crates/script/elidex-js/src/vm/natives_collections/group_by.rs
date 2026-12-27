@@ -52,7 +52,9 @@ impl VmInner {
             let key = if PROPERTY {
                 let mut step = frame.push_stack_scope();
                 step.stack.push(raw);
-                property_key(&mut step, raw).map_err(|err| step.close_on_throw(iterator, err))?
+                step.to_property_key(raw)
+                    .map(JsValue::from)
+                    .map_err(|err| step.close_on_throw(iterator, err))?
             } else {
                 raw
             };
@@ -67,15 +69,6 @@ impl VmInner {
             groups[position].1.push(value);
             index += 1;
         }
-    }
-}
-
-// §7.1.21 ToPropertyKey also preserves a symbol returned by @@toPrimitive.
-fn property_key(vm: &mut VmInner, value: JsValue) -> Result<JsValue, VmError> {
-    let primitive = vm.to_primitive(value, "string")?;
-    match primitive {
-        JsValue::Symbol(_) => Ok(primitive),
-        _ => coerce::to_string(vm, primitive).map(JsValue::String),
     }
 }
 

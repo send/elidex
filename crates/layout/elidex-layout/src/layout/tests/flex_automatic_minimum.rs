@@ -18,7 +18,7 @@ const IB80: &str = "display:inline-block;width:80px;height:20px";
 fn add_item(page: &mut Page, container: Entity, css: &str) -> Entity {
     let mut parts = css.split('>');
     let own = parts.next().unwrap_or_default();
-    let item = page.add(container, &format!("min-width:auto;min-height:auto;{own}"));
+    let item = page.add(container, own);
     for child in parts {
         page.add(item, child);
     }
@@ -343,35 +343,55 @@ fn a_vertical_inline_axis_has_the_same_rule() {
     );
 }
 
-/// The width is the block axis of these items, and their content is 20 wide, so the specified
-/// value is 20 for both. A stated width counts as content: the second value is a defect
-/// (`#11-flex-automatic-minimum-measured-at-1px`).
+/// CSS Flexbox 1 §4.5: a vertical item's content width excludes its
+/// preferred width. The border box includes its padding exactly once.
 #[test]
 fn a_vertical_item_in_a_row_has_the_width_of_a_layout() {
-    const BOX: &str = "display:inline-block;width:20px;height:40px";
-    for (css, want) in [("", 20.), ("width:100px;", 100.)] {
-        let item = format!("{css}writing-mode:vertical-lr>{BOX}");
-        check(
-            true,
-            &[("width:30px;height:200px", &[FULL, &item], &[30., want])],
-        );
-    }
+    let row = "width:30px;height:200px";
+    let item = "writing-mode:vertical-lr;width:100px";
+    let child = "display:inline-block;width:20px;height:40px";
+    check(
+        true,
+        &[
+            (
+                row,
+                &[FULL, &format!("writing-mode:vertical-lr>{child}")],
+                &[30., 20.],
+            ),
+            (row, &[FULL, &format!("{item}>{child}")], &[30., 20.]),
+            (row, &[&format!("{item}>{child}")], &[30.]),
+            (
+                row,
+                &[
+                    FULL,
+                    &format!("{item};box-sizing:border-box;padding:0 5px>{child}"),
+                ],
+                &[30., 20.],
+            ),
+        ],
+    );
 }
 
-/// The initial value of `min-width` is 0 (`#11-min-size-initial-value-auto`).
+/// CSS Flexbox 1 §4.5. Only an explicit zero opts out of the content minimum here.
 #[test]
-fn an_item_without_a_stated_minimum_shrinks_below_its_content() {
+fn the_initial_minimum_is_automatic() {
     check(
         true,
         &[
             (
                 "width:50px",
                 &[&format!("min-width:initial>{IB80}")],
-                &[50.],
+                &[80.],
             ),
+            ("width:50px", &[&format!("min-width:0>{IB80}")], &[50.]),
             (
                 "width:30px",
                 &["min-width:initial;width:100px>width:40px;height:20px"],
+                &[40.],
+            ),
+            (
+                "width:30px",
+                &["min-width:0;width:100px>width:40px;height:20px"],
                 &[30.],
             ),
         ],

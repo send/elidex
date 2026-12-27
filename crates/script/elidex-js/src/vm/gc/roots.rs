@@ -34,7 +34,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 247],
+    pub(super) proto_roots: [Option<ObjectId>; 248],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by
@@ -422,7 +422,7 @@ pub(super) fn mark_roots(
         // ObjectIds) via the dispatch path, not via the queued
         // task itself.
         #[cfg(feature = "engine")]
-        Microtask::NotifyMutationObservers => {}
+        Microtask::NotifyMutationObservers | Microtask::InvokeBackupReactions => {}
     };
     for task in roots.microtask_queue {
         mark_microtask(task, obj_marks, work);

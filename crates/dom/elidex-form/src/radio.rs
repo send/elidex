@@ -155,21 +155,28 @@ pub fn is_radio_group_satisfied(group: &[&FormControlState]) -> bool {
 
 /// Navigate within a radio group (ArrowUp/ArrowDown).
 ///
-/// Per HTML §4.10.5.1.16: uses the radio button group.
-/// Returns the entity to focus next, if any.
+/// Use the group from HTML §4.10.5.1.16. Arrow navigation wraps in tree
+/// order, skipping disabled controls (HTML §4.10.19.5) without changing
+/// group membership for checkedness or validation.
 #[must_use]
 pub fn radio_arrow_navigate(dom: &EcsDom, current: Entity, forward: bool) -> Option<Entity> {
     let group = find_radio_group_scoped(dom, current);
-    if group.len() <= 1 {
-        return None;
-    }
     let idx = group.iter().position(|&e| e == current)?;
-    let next_idx = if forward {
-        (idx + 1) % group.len()
-    } else {
-        (idx + group.len() - 1) % group.len()
+    let (before, rest) = group.split_at(idx);
+    let mut others = rest[1..].iter().chain(before).copied();
+    let enabled = |&radio: &Entity| {
+        !dom.has_attribute(radio, "disabled")
+            && dom
+                .world()
+                .get::<&FormControlState>(radio)
+                .is_ok_and(|state| !state.disabled)
+            && !crate::is_fieldset_disabled(radio, dom)
     };
-    Some(group[next_idx])
+    if forward {
+        others.find(enabled)
+    } else {
+        others.rfind(enabled)
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +283,29 @@ mod tests {
 
         // Backward from first wraps to last.
         assert_eq!(radio_arrow_navigate(&dom, r1, false), Some(r3));
+    }
+
+    #[test]
+    fn radio_arrow_skips_disabled_members_in_both_directions() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let first = make_radio(&mut dom, "g", true);
+        let middle = make_radio(&mut dom, "g", false);
+        let last = make_radio(&mut dom, "g", false);
+        for radio in [first, middle, last] {
+            assert!(dom.append_child(doc, radio));
+        }
+        assert!(dom.set_attribute(middle, "disabled", "").did_set);
+        assert_eq!(radio_arrow_navigate(&dom, first, true), Some(last));
+        assert_eq!(radio_arrow_navigate(&dom, last, false), Some(first));
+
+        // The form state can also carry inherited disabledness.
+        dom.world_mut()
+            .get::<&mut FormControlState>(last)
+            .unwrap()
+            .disabled = true;
+        assert_eq!(radio_arrow_navigate(&dom, first, true), None);
+        assert_eq!(radio_arrow_navigate(&dom, first, false), None);
     }
 
     #[test]

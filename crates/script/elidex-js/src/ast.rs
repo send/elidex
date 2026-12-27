@@ -244,7 +244,9 @@ pub enum ExprKind {
     },
     /// Assignment: `a = b`, `a += b`.
     Assignment {
-        left: AssignTarget,
+        /// A name, a member, or for `=` alone an array or object literal that
+        /// is read as an assignment pattern (ECMA-262 §13.15.5).
+        left: NodeId<Expr>,
         op: AssignOp,
         right: NodeId<Expr>,
     },
@@ -440,14 +442,6 @@ pub enum OptionalChainPart {
 pub enum Argument {
     Expression(NodeId<Expr>),
     Spread(NodeId<Expr>),
-}
-
-#[derive(Debug, Clone)]
-pub enum AssignTarget {
-    /// Simple assignment target (identifier or member expression).
-    Simple(NodeId<Expr>),
-    /// Destructuring pattern.
-    Pattern(NodeId<Pattern>),
 }
 
 // ── Operators ────────────────────────────────────────────────────────
@@ -675,9 +669,6 @@ pub enum PatternKind {
         left: NodeId<Pattern>,
         right: NodeId<Expr>,
     },
-    /// An expression that will be validated as assignment target.
-    Expression(NodeId<Expr>),
-
     /// Error recovery placeholder.
     Error,
 }

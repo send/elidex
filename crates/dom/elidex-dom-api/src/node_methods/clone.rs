@@ -15,7 +15,9 @@
 //! clonable-shadow-root replication.
 
 use elidex_custom_elements::CustomElementState;
-use elidex_ecs::{CloneScope, EcsDom, Entity, NewNodeOwner, NodeKind, ShadowInit, ShadowRoot};
+use elidex_ecs::{
+    CloneScope, CreationCause, EcsDom, Entity, NewNodeOwner, NodeKind, ShadowInit, ShadowRoot,
+};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
@@ -33,7 +35,7 @@ use elidex_script_session::{
 /// single-entity init, `init.rs`), and `elidex-form-core` is chartered as pure
 /// derivations with no `&mut EcsDom` systems (its `lib.rs` module doc). So the
 /// cloner only records the src→dst *link* here; `FormControlReconciler`'s
-/// `MutationEvent::CloneCreated` arm (run at dispatch before the cloner entry
+/// `MutationEvent::SubtreeCreated` arm (run at dispatch before the cloner entry
 /// returns) resolves it synchronously, reads the source's
 /// `FormControlState`, materializes the copy on `dst`, and **removes this
 /// marker in the same pass**.
@@ -51,12 +53,12 @@ use elidex_script_session::{
 /// - **Why a persisted marker, not a `(src, dst)` pairs list in the event**:
 ///   the pairs worklist is not in the consumers' visit order (siblings are
 ///   appended as a group, so a pairs list would run the passes in a different
-///   order from the one walk both `CloneCreated` arms share), so the event
+///   order from the one walk both `Clone` arms share), so the event
 ///   names only the root and the scope and that walk defines the set and
 ///   order. The per-entity src link the walk cannot recover is this marker.
 /// - **A clone made with no dispatcher installed leaves the marker.** A clone
 ///   from this crate's own unit tests, or on an unbound `EcsDom`, never runs
-///   the `CloneCreated` arm (and `elidex-dom-api` can't even build an
+///   the `SubtreeCreated` arm (and `elidex-dom-api` can't even build an
 ///   FCS-bearing source — it doesn't depend on `elidex-form`, I1). A left-behind
 ///   marker is harmless: generation-safe (above), never re-copied (a shallow
 ///   re-clone does not propagate it), and auto-removed when its entity despawns.
@@ -187,7 +189,7 @@ impl DomApiHandler for CloneNode {
 ///    name) propagates, lifecycle state does not (`Custom` / `Failed`
 ///    never carry over; the reset-to-`Undefined` clone gets its DOM §4.4
 ///    clone-time upgrade reaction enqueued by the custom-element
-///    consumer's `MutationEvent::CloneCreated` arm (Codex PR331 R13/R14),
+///    consumer's `MutationEvent::SubtreeCreated` arm (Codex PR331 R13/R14),
 ///    so it does not linger `Undefined` until a later insertion or
 ///    `define()` walk).  No tag inspection, `is=` attribute parsing,
 ///    or namespace guard happens here — those are creation-path
@@ -202,7 +204,7 @@ impl DomApiHandler for CloneNode {
 ///    §4.10.11 `<textarea>`): tag-gated, so a large deep clone does not
 ///    spray a marker onto every node.  Each cloned form control receives
 ///    a transient `ClonedFrom` recording its source, which the
-///    `elidex-form` consumer (`FormControlReconciler`'s `CloneCreated`
+///    `elidex-form` consumer (`FormControlReconciler`'s `SubtreeCreated`
 ///    arm) resolves and removes within the *same* synchronous clone
 ///    operation.  This crate records the src→dst *link* rather than
 ///    copying the value itself (rationale: the `ClonedFrom` doc).
@@ -230,7 +232,7 @@ impl DomApiHandler for CloneNode {
 /// converge without recursion.
 ///
 /// After the whole copy exists (worklist drained), fires
-/// `MutationEvent::CloneCreated { root, scope }` once, from this entry only:
+/// `MutationEvent::SubtreeCreated` with the cause `Clone(scope)` once, from this entry only:
 /// the custom-element and form-control consumers run their clone-time passes
 /// at dispatch, before this returns.
 ///
@@ -265,7 +267,7 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         propagate_ce_identity(s, d, dom);
         // Form-control cloning steps (HTML §4.10.5 / §4.10.11): record the
         // src→dst link on `<input>` / `<textarea>` clones so the engine-indep
-        // `elidex-form` `CloneCreated` consumer can copy the live form
+        // `elidex-form` `SubtreeCreated` consumer can copy the live form
         // state at clone time (why the copy is not done here: the
         // [`ClonedFrom`] doc).
         mark_cloned_form_control(s, d, dom);
@@ -282,7 +284,7 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         // Pass 4 (DOM §4.4 "clone a node" step 6): a clonable shadow host's
         // shadow root is replicated onto the clone. Pushes the shadow children's
         // pairs onto this same worklist, so nested shadow trees converge here.
-        let Some((init, src_shadow_root)) = read_clonable_shadow_init(s, dom) else {
+        let Some((init, src_shadow_root, declarative)) = read_clonable_shadow_init(s, dom) else {
             continue;
         };
         // `attach_shadow_with_init` can refuse (e.g. clone is a tag
@@ -292,6 +294,10 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         let Ok(cloned_shadow) = dom.attach_shadow_with_init(d, init) else {
             continue;
         };
+        // DOM §4.4 clone a node step 6.5.
+        if declarative {
+            dom.mark_shadow_declarative(cloned_shadow);
+        }
         // The replicated shadow root takes its host's node document at
         // attach (*attach a shadow root* step 5), and the cloned host was
         // made with `pair_owner`, so the shadow tree shares the pair's
@@ -308,14 +314,12 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
             let _ = dom.append_child(cloned_shadow, child_clone);
         }
     }
-    dom.fire_clone_created(
-        cloned,
-        if deep {
-            CloneScope::Subtree
-        } else {
-            CloneScope::SelfOnly
-        },
-    );
+    let scope = if deep {
+        CloneScope::Subtree
+    } else {
+        CloneScope::SelfOnly
+    };
+    dom.fire_subtree_created(cloned, CreationCause::Clone(scope));
     Some(cloned)
 }
 
@@ -346,7 +350,7 @@ fn clone_recording(
 /// the lifecycle state to `Undefined`.
 ///
 /// This is the registry-INDEPENDENT half. The custom-element consumer's
-/// `MutationEvent::CloneCreated` arm runs the registry-dependent half over the
+/// `MutationEvent::SubtreeCreated` arm runs the registry-dependent half over the
 /// finished clone — `elidex_custom_elements`'s
 /// `apply_clone_creation_ce_semantics` — which
 /// applies DOM §4.9 step 5.2's async-autonomous null-is rule (a clone
@@ -455,7 +459,7 @@ fn replicate_template_contents(
 /// shadow host whose root opts into cloning. Returns the init and the
 /// source shadow root entity so the caller can also enumerate its
 /// children.
-fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit, Entity)> {
+fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit, Entity, bool)> {
     let shadow_root = dom.get_shadow_root(entity)?;
     let sr = dom.world().get::<&ShadowRoot>(shadow_root).ok()?;
     if !sr.clonable {
@@ -475,5 +479,6 @@ fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit
             null_registry: sr.null_registry,
         },
         shadow_root,
+        sr.declarative,
     ))
 }

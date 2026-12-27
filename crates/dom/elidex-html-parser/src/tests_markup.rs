@@ -1,7 +1,8 @@
 use super::*;
-use crate::test_helpers::find_tag;
+use crate::test_helpers::{find_tag, parse_html_fragment};
 use crate::tests::assert_subtree_eq;
 use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, Namespace, TextContent};
+use elidex_html_parser_strict::parse_fragment_strict;
 use elidex_plugin::DomString;
 
 // Use @ for an isolated high unit and ~ for a low unit.

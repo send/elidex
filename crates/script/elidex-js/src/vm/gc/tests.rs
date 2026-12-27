@@ -729,7 +729,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         event_target_prototype, node_prototype, element_prototype, character_data_prototype,
         text_prototype, cdata_section_prototype, document_type_prototype,
         html_element_prototype, svg_element_prototype, svg_animated_string_prototype, svg_graphics_prototype,
-        svg_a_prototype, svg_style_prototype, svg_script_prototype, mathml_element_prototype,
+        svg_svg_prototype, svg_a_prototype, svg_style_prototype, svg_script_prototype, mathml_element_prototype,
         html_collection_prototype, node_list_prototype,
         named_node_map_prototype, dom_token_list_prototype, dom_string_map_prototype,
         attr_prototype, shadow_root_prototype, document_fragment_prototype, document_prototype,

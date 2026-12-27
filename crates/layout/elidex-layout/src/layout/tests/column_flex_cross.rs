@@ -631,11 +631,12 @@ fn layouts_of(page: &mut Page, item: Entity) -> usize {
 fn nested_column_layout_counts() {
     let twice = [2, 4, 8, 16];
     for (container, item, leaf, want) in [
-        ("", "flex:1", "", [1; 4]),
+        ("", "flex:1", "", twice),
+        ("", "flex:1;min-height:0", "", [1; 4]),
         ("", "flex:auto", "", twice),
         ("", "flex:1;min-height:auto", "", twice),
-        ("align-items:flex-start", "flex:1", "", twice),
-        ("flex-wrap:wrap", "flex:1", "", twice),
+        ("align-items:flex-start", "flex:1", "", [3, 9, 27, 81]),
+        ("flex-wrap:wrap", "flex:1", "", [3, 9, 27, 81]),
         (
             "",
             "flex:1",

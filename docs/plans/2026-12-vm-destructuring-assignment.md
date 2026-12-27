@@ -53,14 +53,15 @@ code gate は D2b で 1 回だけ。D1 と D2a は PM が差分を読む。D1 �
 
 ### §1.2 木は 2 つ、lowering は 1 つ (D2a、D2b)
 
-宣言は `Pattern`、代入は式のまま。scope 解析は代入の target を式として辿り、捕捉の記録もそこで取る (branch vm-close-local-captured-only) ので、代入を `Pattern` に作り直さない。部品は全部 compiler/stmt_destructure.rs。
+宣言は `Pattern`、代入は式のまま。木を開く部品は compiler/pattern_node.rs、命令を出す部品は compiler/stmt_destructure.rs。scope 解析は代入の target を式として辿り、捕捉の記録もそこで取る (branch vm-close-local-captured-only) ので、代入を `Pattern` に作り直さない。
 
 | 子 | 部品 (全部 NEW) | 中身 |
 |---|---|---|
-| D2a | `compile_pattern` | `[value -- ]`。`Array` と `Object` の 2 つの枝だけ |
+| D2a | `compile_pattern` | `[value -- ]`。`Array` と `Object` の 2 つの枝だけ。D2b からは開いた木 (`Opened`) を受ける |
 | D2a | `compile_pattern_element` | §1.3 の段を書く唯一の所。配列の要素、配列の rest、property、object の rest の 4 つが呼び、値の出し方だけを渡す |
-| D2b | `PatternNode` | `Binding(NodeId<Pattern>, VarKind)` / `Assign(NodeId<Expr>)`。2 つの部品の入力がこれに替わる |
-| D2b | `PatternNode::open` | 1 段だけ開いて `Opened` と既定値を返す。`Opened` は `Name(Atom, Store)` / `Member(NodeId<Expr>)` / `Array(要素の列)` / `Object(property の列, rest)`。不正な木はここで compile エラー (§1.5) |
+| D2b | `PatternNode` | `Binding(NodeId<Pattern>, VarKind)` / `Assign(NodeId<Expr>)`。要素の入力がこれに替わる。`split_default` が既定値を外す |
+| D2b | `PatternNode::open` | 1 段だけ開いて `Opened` を返す。`Opened` は `Name { atom, span, store }` / `Member(NodeId<Expr>)` / `Array { elements, rest }` / `Object { properties, rest }`。不正な木はここで compile エラー (§1.5) |
+| D2b | `HeldTarget` | 段 1 で評価した target。`AssignRef` と、その operand を置いた隠れ local。宣言の global の名前と代入の全部の target が同じ形を使う |
 
 - D2a: `compile_destructure_pattern` は入口として残り、呼ぶ側 (宣言、引数、`for` の頭、catch) は変わらない。既定値の 2 つの写し (`ArrayPatternElement` の `default` と `PatternKind::Assign`) は 1 つになる。代入の木はまだ「未対応」のまま。
 - D2b: `AssignTarget` は 1 種類しか残らないので型ごと消し、`ExprKind::Assignment` の `left` は `NodeId<Expr>` にする。`PatternKind::Expression` も消す (cover の PR の後は誤りの時しか作られない)。
@@ -70,27 +71,35 @@ code gate は D2b で 1 回だけ。D1 と D2a は PM が差分を読む。D1 �
 
 §13.15.5.5 / §13.15.5.6 の AssignmentElement をそのまま 4 段にする。宣言の側 (§8.6.3、§14.3.3.1〜§14.3.3.3) は段 1 が何も出さないだけで、残りは同じ。
 
-段 1: target が member なら base と key を評価して積む (key はまだ変換しない。§13.3.3 step 3)。段 2: 値を得る (iterator の 1 歩、残り全部、property の読み、残りの写し)。
-段 3: 値が undefined なら既定値。段 4: 入れ子の pattern なら `compile_pattern`、ほかは `AssignRef::store` か宣言の初期化。最後に値を捨てる。
-`R` は積んだ base と key、`rec` は iterator record、`src` は分ける値。左の列は D2a、右の列は D2b。
+段 1: target が pattern でなければ評価する。member は base と key (key はまだ変換しない。§13.3.3 step 3)、global の名前は `Op::ResolveGlobal` の reference、ほかの名前は何も出さない。積んだ operand は 1 つずつ隠れ local に移すので、stack は段 1 の前に戻る。段 2: 値を得る (iterator の 1 歩、残り全部、property の読み、残りの写し)。
+段 3: 値が undefined なら既定値。段 4: 入れ子の pattern なら `compile_pattern`、ほかは operand を値の下に戻して `AssignRef::store`。最後に値を捨てる。
+`rec` は iterator record、`src` は分ける値。段 2 の命令は target の種類によらず同じ。
 
-| 所 | 識別子・入れ子 | member |
+| 所 | 段 2 |
+|---|---|
+| 配列の要素 | `[rec]` `IteratorNext; Pop` → `[rec v]` |
+| 配列の rest | `[rec]` `IteratorRest` → `[rec a]` |
+| hole | `[rec]` `IteratorSkip` → `[rec]` |
+| 固定の名前 | `[src]` `Dup;` 段 1 `GetProp` → `[src v]` |
+| 計算 key | `[src]` `Dup; key; ToPropertyKey;` 段 1 `GetElem` → `[src v]` |
+| object の rest | `[src]` `Dup; CreateObject; Swap; 除く key; SpreadObject` → `[src o]` |
+
+| operand の数 | 段 1 の後 | 段 4 で戻す |
 |---|---|---|
-| 配列の要素 | `[rec]` `IteratorNext; Pop` → `[rec v]` | `[rec]` ref `GetLocal r; IteratorNext; Pop; PopUnder 1` → `[rec R v]` |
-| 配列の rest | `[rec]` `IteratorRest` → `[rec a]` | `[rec]` ref `GetLocal r; IteratorRest; PopUnder 1` → `[rec R a]` |
-| hole | `[rec]` `IteratorSkip` → `[rec]` | — |
-| 固定の名前 | `[src]` `Dup; GetProp` → `[src v]` | `[src]` ref `GetLocal s; GetProp` → `[src R v]` |
-| 計算 key | `[src]` `Dup; key; ToPropertyKey; GetElem` → `[src v]` | `[src]` `key; ToPropertyKey; SetLocal p; Pop;` ref `GetLocal s; GetLocal p; GetElem` → `[src R v]` |
-| object の rest | `[src]` `Dup; CreateObject; Swap; 除く key; SpreadObject` | `[src]` ref `CreateObject; GetLocal s; 除く key; SpreadObject` → `[src R o]` |
+| 0 (global でない名前) | — | — |
+| 1 (global の名前、`o.x`) | `SetLocal t; Pop` | `GetLocal t; Swap` |
+| 2 (`o[k]`) | `SetLocal key; Pop; SetLocal base; Pop` | `SetLocal v; Pop; GetLocal base; GetLocal key; GetLocal v` |
 
 - **key の変換**: 分ける側の計算 key は、評価したその場で変換する (§13.2.5.5 `ComputedPropertyName` step 3)。target の側の key は書く時 (§6.2.5.6 step 3.c)。「固定の名前」は `compile_property_key` が定数を返す識別子と文字列の key。数値と BigInt の key (`{0: a}`) は「計算 key」の行を通る。
-- **隠れ local**: `r` と `s` は pattern 1 つに 1 つずつで、その pattern に member の target がある時だけ取る。入れ子の pattern と、target の key の中の pattern は自分の slot を持つ。`p` は計算 key 1 つに 1 つで、member の target か object の rest がある時に取り、rest の「除く key」も同じ slot を読む。
+- **隠れ local**: operand の slot は target 1 つごとに取り、ほかの要素とも、入れ子や key の中の pattern とも共有しない。変換した key の slot は計算 key 1 つに 1 つで、object の rest がある時だけ取り、rest の「除く key」がそれを読む。
+  slot は frame の一部なので generator の中断を越えて残り、関数が終わるか次に同じ所を通るまで最後の値を持つ。番号は u16 で、足りなければ `reserve_slot` が `ResourceLimit` の compile エラーにする。
+- **未対応の member** (`this.#p`、`super.x`): `compile_assign_ref` が throw を出しているので、段 2 が使うはずの写しと key を捨てる命令だけを出し、段 2 以降は出さない。
 - **式の値は右辺** (D2b): 右辺を compile して `Dup`、`compile_pattern` が写しを消費する。`for` の頭は `Dup` しない。
-- **深い operand を読む命令は足さない**。隠れ local は `for`-of の record、for-await の値、object の rest の key で既に使っている方法で、generator の中断でも frame ごと残る。
+- **深い operand を読む命令は足さない**。隠れ local は宣言の global の名前、`for`-of の record、for-await の値、object の rest の key で既に使っている方法で、generator の中断でも frame ごと残る。
 
 ### §1.4 閉じ方と VM の命令 (D2a)
 
-配列の枝: `GetIterator; (SetLocal r); PushExceptionHandler; 要素と rest; PopExceptionHandler; emit_iterator_cleanup; IteratorClose`。`[]` は handler を出さない。
+配列の枝: `GetIterator; PushExceptionHandler; 要素と rest; PopExceptionHandler; emit_iterator_cleanup; IteratorClose`。`[]` は handler を出さない。
 rest も handler の中に入れる。rest の target の評価が throw した時は `done` が false なので閉じ、読み始めた後は `done` なので閉じない。印は record だけが持ち、compiler は「閉じるか」を判断しない。
 
 | 命令 | stack | 変更 |
@@ -100,12 +109,13 @@ rest も handler の中に入れる。rest の target の評価が throw した�
 | `Op::RequireObjectCoercible` (NEW) | `[value -- value]` | null と undefined で TypeError |
 
 - `done` の検査と印付けは `op_iterator_next` と共有する: `step_record` (NEW、vm/dispatch_iter.rs) が「`value` を読むか」を引数に取り、2 つの命令はこれを呼ぶだけ。その中の 1 歩も 1 つで、`iter_next_with_method` (vm/ops.rs) の本体を同じ引数を取る `iter_step_with_method` (NEW) に移す。`iter_next_with_method` のほかの呼び出し元は変わらない。
-- `Op::RequireObjectCoercible` を出すのは、最初の property が「固定の名前で、target が member でない」**以外** の時だけ (空、rest だけ、計算 key。D2b で member の target)。その形では最初の `GetProp` が同じ TypeError を投げ、間に script が走らないので、`let {x} = o` の命令は変わらない。
+- `Op::RequireObjectCoercible` を省くのは、最初の property が固定の名前で、その target が段 1 で何も出さない時だけ (global でない名前か、入れ子の pattern)。宣言と代入で同じ規則なので、script の `var {x} = o` には付く (検査は §13.15.5.2 と §8.6.2 の step 1 で、target より先)。省く形では最初の `GetProp` が同じ TypeError を投げるので、`let {x} = o` の命令は変わらない。
 - 使う所の無い命令 `Op::DestructureProp`、`Op::DestructureElem`、`Op::ObjectRest`、`Op::DefaultIfUndefined` は消す。
 
 ### §1.5 不正な木が compiler に来た時 (D2b)
 
-parser は `=` の左の一番外しか見ないので、中の不正な target は compiler まで来る (実測)。`PatternNode::open` が `CompileErrorKind::Syntax` を返し、script 全体が走らない (早期エラーと同じ見え方)。今の実行時の TypeError からの変更。
+parser は `=` の左の一番外しか見ないので、中の不正な target は compiler まで来る (実測)。compile される code の中の物には `PatternNode::open` が `CompileErrorKind::Syntax` を返し、script 全体が走らない (早期エラーと同じ見え方)。今の実行時の TypeError からの変更。
+compile されない code の中の物は拒まれない: 後の同名の宣言に置き換わる関数 (`function f(){ [1] = [] } function f(){} 42`) と、未対応の target の既定値 (`class C { #p; m(){ [this.#p = ([1] = [])] = [] } } 42`) は、どちらも 42 になる (仕様に対する欠陥、受け手は `#11-vm-parser-early-error-completeness`)。
 
 | 誤り | 仕様 |
 |---|---|
@@ -124,16 +134,16 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | 組 | 交点 | 組 | 交点 |
 |---|---|---|---|
 | I1×I2 | target の評価は 1 歩より前でも handler の中。`[f().x] = it` の `f` が throw すれば閉じ、`next` が throw すれば閉じない | I2×I6 | `const` への書きと、入れ子の先の誤りも「要素の中の throw」で、特別扱いは無い |
-| I1×I3 | base と key が record の上に載る。throw なら handler が `[… rec]` まで切り、正常なら `emit_set` が消費する | I3×I4 | generator は operand、local、handler を一緒に保存し、handler の深さは frame 相対になる (vm/natives_generator.rs)。`[o[yield]] = it` の再開後も同じ形 |
-| I1×I4 | base は `next()` や getter の間 stack にある。隠れ local は frame の一部なので根になる | I3×I5 | 4 つの所が同じ `[… 1 段分 R v]` で終わるので、釣り合いは 1 か所で決まる |
+| I1×I3 | base と key は評価の間だけ record の上に載り、すぐ隠れ local に移る。throw なら handler が `[… rec]` まで切り、正常なら段 4 で値の下に戻して `emit_set` が消費する | I3×I4 | generator は operand、local、handler を一緒に保存し、handler の深さは frame 相対になる (vm/natives_generator.rs)。`[o[yield]] = it` の再開後も同じ形。`[f().x = yield] = it` の base は local として残る |
+| I1×I4 | base と key は `next()` や getter の間、隠れ local にある。frame の一部なので根になる | I3×I5 | 4 つの所が target によらず同じ `[… 1 段分 v]` で終わるので、釣り合いは 1 か所で決まる |
 | I1×I5 | 段を書くのは `compile_pattern_element` だけ。宣言は段 1 が空になるだけで順序が変わらない | I3×I6 | 隠れ local は名前を持たず、捕捉も `CloseLocal` もされない |
 | I1×I6 | `const` と TDZ の誤りは値を得た後の段 4 で出る。識別子の解決 (ResolveBinding) は、local・捕捉・lexical の束縛では観測されない。global の名前では観測される (下) | I4×I5 | `Op::SetElem` と `Op::SetProp` は、object の key の変換と setter の間、object・key・値を stack に置く (`set_element`、`call_dispatch`)。根の無いのは特別な値の変換だけで、普通の代入と同じ窓 (§3.1) |
 | I2×I3 | 正常な閉じは自分の handler を外した後。閉じの throw は外側の pattern か loop の handler へ行き、そこで外側を閉じる | I4×I6 | 捕捉した束縛への書きは upvalue 経由で、値は `Pop` まで stack にある |
 | I2×I4 | 閉じる間、record は `op_iterator_close` が stack に残し、元の throw は `IteratorCloseThrow` の下にある | I5×I6 | 識別子の書きは宣言も代入も `compile_store_via`。違いは `Store` と `StoreVia` だけ |
 | I2×I5 | 閉じる命令は配列の枝の終わりと `emit_iterator_cleanup` だけ。rest 用の別の道は無い |  |  |
 
-**global の名前 (仕様に対する欠陥、D2b は変えない)**: 右辺、`next()`、getter、既定値の中で現れた global の名前は、先に解決した時に無かったので ReferenceError になる (§13.15.5.5 AssignmentElement step 1.a、§6.2.5.6 step 2.a)。
-今は書く時に探すので書けてしまい、`x = (globalThis.x = 1, 2)` も同じ (実測)。直すのは代入の全部の形をまとめて持つ GDI の子 1b-R (`Op::ResolveGlobal` (NEW) / `Op::SetGlobalRef` (NEW)、GDI-3 の後) で、pattern で解決を出す所は `compile_pattern_element` の段 1 だけ。誤った値を期待する試験は書かない。(D1 の時点: `Op::ResolveGlobal` / `Op::SetGlobalRef` は main にあり、式の単純な target は左辺を先に解決する。pattern の名前の扱いは D2b の着手で確かめ直す。)
+**global の名前**: 段 1 が `Op::ResolveGlobal` で解決し、reference を隠れ local に置いて `Op::SetGlobalRef` で書く。`next()`、getter、既定値の中で現れた名前は、解決の時に無かったので ReferenceError になる (§13.15.5.5 AssignmentElement step 1.a、§6.2.5.6 step 2.a)。
+配列の pattern なら iterator を 1 回閉じる。解決は script を走らせないので、`Op::RequireObjectCoercible` との前後は観測できない。解決と書きの間に現れた `let` の扱いは `set_global_binding` が決め、pattern に別の道は無い。
 **try / finally と body の終わり**: pattern の中に文は無いので、`break` や `return` がこの handler を越えることは無く、`Region` は足さない。越えるのは throw と generator の `return()` だけで、後者は `emit_iterator_cleanup` の `EndFinally` が外の finally へ渡す。body の終わりに frame に local 以外が残らない、という debug assertion (#1224) はそのまま成り立つ。
 
 ## §3. Spec coverage map
@@ -195,15 +205,15 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | P7 | 割り当てごとに GC を走らせ、`[, {x: [y = f()]}, ...[z]]` を新しい object だけで分ける | — | 対照 |
 | B1 | `let [a, b] = c`、`let {x, y: {z = 1}} = o`、同じ形の引数の命令の列が base と同じ | — | 対照 |
 
-**D2b** (vm/tests/tests_destructuring_assignment.rs と vm/tests/tests_destructuring_order.rs、両方 NEW)
+**D2b** (NEW: V1、V2、V4、H は vm/tests/tests_destructuring_assignment.rs、V3、V3b、R、E は vm/tests/tests_destructuring_refusal.rs、O、C、G は vm/tests/tests_destructuring_order.rs)
 
 | # | 中身と期待 | 仕様 | 今 |
 |---|---|---|---|
 | V1 | 交換 `[a, b] = [b, a]`。`let`、`var`、global、捕捉した変数、`o.x`、`o[k]`、`(a)`、入れ子、hole、`[...o.x] = a`、`[...(a)] = b`、`({...(o.x)} = src)`、`[...[a, b]] = c`、`({a: {b: [c]}} = o)`、`({0: a, 'b c': b, __proto__: p} = o)`、`({__proto__: a, '__proto__': b} = o)` の値。既定値は undefined で使い、null と 0 では評価もしない | §13.15.5.5、§13.15.5.6 | 赤 |
 | V2 | 式の値は右辺と同じ object。`[a] = [b] = c`、`x = ({a} = o)`、arrow の本体 `() => [a] = b`、`[` の中と `=` の後の改行 | §13.15.2 step 6 | 赤 |
-| V3 | `const` への書きは TypeError、TDZ と未宣言は ReferenceError、どれも `ret` 1 回。rest の `[...c] = it` は `c` が `const` でも未宣言でも `ret` 0 回。`[this.#p] = a` は「未対応」 | §6.2.5.6 | 赤 |
+| V3 | `const` への書きは TypeError、TDZ と未宣言は ReferenceError、どれも `ret` 1 回。rest の `[...c] = it` は `c` が `const` でも未宣言でも `ret` 0 回。`next()`、getter、既定値、rest の写しが作った名前は未宣言のまま。`[this.#p] = a` は「未対応」で `ret` 1 回 | §6.2.5.6 | 赤 |
 | V3b | `#11-vm-const-assignment-runtime-throw` (#1072 で close) から受け取った組。代入 `[x] = [2]`、`({a: x} = {a: 2})`、`[...x] = [2]` を、`x` と同じ関数の中と、`x` を捕まえた closure の中 (1 段と 2 段) で書く。`const x = 1` なら TypeError で `x` は 1 のまま、`let x = 1` なら throw せず `x` は順に 2、2、`[2]`。今は `let` でも「未対応」の TypeError なので、`const` の行だけでは緑になってしまう。必ず `let` と組にする | §9.1.1.1.5 SetMutableBinding step 5 | `let` の行が赤 |
-| V4 | `({[j]: o.x, [k]: o.y, a: o.z, ...r} = src)`: `r` に 3 つとも無い。`[[o.x], o.y] = [[1], 2]`、`({a: {b: o.x}, c: o.y} = src)`、`[o[([q.x] = i2, 'k')], o.z] = i1` の値 | §13.15.5.3〜§13.15.5.6 | 赤 |
+| V4 | `({[j]: o.x, [k]: o.y, a: o.z, ...r} = src)`: `r` に 3 つとも無い。`[[o.x], o.y] = [[1], 2]`、`({a: {b: o.x}, c: o.y} = src)`、`[o[([q.x] = i2, 'k')], o.z] = i1` の値。400 個の member の target (入れ子を含む) を、普通の関数と、最後の値で中断する generator で書く | §13.15.5.3〜§13.15.5.6 | 赤 |
 | R1 | `({} = null)`、`({...r} = undefined)`、`({[f()]: a} = null)`、`({x: t('a').x} = null)`、`[t('a').x] = null`: TypeError、`f` も `t` も走らない。`({} = {})` と `({} = 1)` は通る (今の「未対応」の TypeError で緑にならないための組) | §13.15.5.2 step 1 | 赤 |
 | O1 | `[t('a').x, t('b')[k]] = it(1, 2)`: `iter,a,next,a=1,b,next,K,b=2,ret`。右辺はこの全部より先 | §13.15.5.5 AssignmentElement | 赤 |
 | O2 | `({[p]: t('a').x = d()} = src)`: `P,a,get,d,a=…` (`P` は key の変換) | §13.2.5.5、§13.15.5.6 | 赤 |
@@ -219,12 +229,12 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | H2 | `for (let i = 0; i < 3; [i] = [i + 1]) fs.push(() => i)` は 0,1,2 | §14.7.4.3、§14.7.4.4 | 赤 |
 | E1 | §1.5 の表の各形 (`[o?.x] = a`、`({a: o?.x} = b)`、`[...o?.x] = a`、頭の `for ([eval] of c)` を含む): compile エラーで、前の文も走らない。呼ばれない関数の中でも同じ | §13.15.5.1、§8.6.4、§13.15.5 | 赤 |
 | S1 | vm/tests/tests_operand_stack.rs の `EVERY_KIND` に配列、object、rest、member、入れ子、既定値、空の pattern の代入を足す | — | 赤 |
-| G1 | 割り当てごとに GC を走らせ、stack だけが持つ base、object の key、`next()` の新しい object を、member、rest、入れ子、既定値、`for` の頭で使う。setter と object の key の変換も入れる (§3.1 の 4 つだけ入れない) | — | 赤 |
+| G1 | 割り当てごとに GC を走らせ、stack だけが持つ base、object の key、`next()` の新しい object を、member、rest、入れ子、既定値、`for` の頭で使う。setter と object の key の変換も入れる (§3.1 の 4 つだけ入れない)。`[f().x = yield 1] = it` の中断の間にも GC を走らせる | — | 赤 |
 
 **変異 → 殺す行**
 - **D1**: `for` の頭で target を値より先に / loop の外で評価する → A3。括弧を 1 重だけ剥がす、`compile_assign_ref` が key を先に変換する → A1。頭の検査を `is_valid_assign_target` に戻す → A6。
 - **D2a**: `IteratorSkip` が `done` を見ない / 使い切りや throw で `done` にしない → P3。hole で `value` を読む → P2。`RequireObjectCoercible` を空の時だけ出す / 全く出さない → P1。`IteratorRest` が `done` にしない → P4、P5。終わりの `IteratorClose` を抜く / 常に `return` を呼ぶ → P4。cleanup の `return` 側を抜く → P5。`p` を pattern に 1 つにする → P6。
-- **D2b**: 段 1 と 2 を入れ替える (配列、property、2 つの rest) → O1、O2、O3。rest を handler の外に出す → C3 の rest の base。target の評価を handler の外に出す → C2。`PopUnder` を抜く、数を違える → S1、V1。右辺の `Dup` を抜く → S1、V2。member の枝で除く key を記録しない、`p` を使い回す、`r` / `s` を入れ子で使い回す → V4。member の target で `RequireObjectCoercible` を出さない → R1。§1.5 の検査を 1 つずつ抜く → E1。
+- **D2b**: 段 1 と 2 を入れ替える (配列、property、2 つの rest) → O1、O2、O3。rest を handler の外に出す → C3 の rest の base。target の評価を handler の外に出す → C2。2 つの slot を逆の順に戻す → V1。slot を要素の間や入れ子で共有する → V4。右辺の `Dup` を抜く → S1、V2。member の target で除く key を記録しない → V4。`RequireObjectCoercible` を key だけで省く → R1 (global の名前では観測できない、§2)。`const` へ書く → V3、V3b。§1.5 の検査を 1 つずつ抜く → E1。
 
 **今ある試験の変更** (書いていない場合は残す)
 
@@ -233,6 +243,7 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | vm/tests/tests_member_compound_assign.rs の `unlowerable_assignment_targets_throw_rather_than_silently_doing_nothing` | `(x) += 1`、`(x) = 2`、`(a[0]) += 1` は A1 へ。呼ばれない関数の `(x) += 1` は `super.x = 1` に替える | — | `[a,b] = [b,a]`、`({x:o.p} = {x:1})` は V1 へ。`super` の 2 つは残る |
 | 同 file の `forin_of_heads_share_the_assignment_admissibility_gate` | `o.p` (in / of) と `o[k]` の頭は A2 へ。呼ばれない関数の `o.p` の頭は `this.#x` に替える | — | `[a,b]` の頭は H1 へ。`this.#x` と `super.x` は残る |
 | vm/tests/tests_branch_width.rs の `measure` | — | `Op::DefaultIfUndefined` の枝を消す | — |
+| vm/tests/tests_global_lexical.rs の `a_constant_cannot_be_written` | — | — | `[c] = [2]` は iterator を閉じてから投げ直した誤りになり、文言の頭に `Uncaught` が付く。`try` で受けて `e.name` を見る形にし、元の並びには `({ c } = { c: 2 })` を入れる |
 | compiler/resolve.rs の `the_marked_bindings_are_the_captured_ones` (branch vm-close-local-captured-only) | — | — | doc comment の「compile しない形」から分割代入を外し、`let y, k, z; (() => { [y, z[k]] = []; ({[k]: y = z} = {}); })` を足す |
 | parser/grammar_tests/defects.rs の `KNOWN_DEFECTS` (branch vm-grammar-table、先に着いていれば) | `for (eval of a) ;` を消す | — | §1.5 の誤りの行 (`eval` / `arguments`、optional chain、頭の pattern を含む) を消す。parser が落とす形の行は残る |
 
@@ -246,7 +257,7 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 |---|---|
 | D1 | compiler/expr_assign.rs (596)、compiler/expr_member.rs (198、3m で増える)、compiler/stmt_loop.rs (409)、parser/control_flow.rs (512)、vm/tests/mod.rs (262)、vm/tests/tests_member_compound_assign.rs (605)、vm/tests/tests_assignment_targets.rs (NEW、約 280) |
 | D2a | compiler/stmt_destructure.rs (182 → 約 230)、bytecode/opcode.rs (808)、bytecode/disasm.rs (290)、vm/dispatch.rs (1187)、vm/dispatch_iter.rs (423)、vm/ops.rs (936)、vm/tests/mod.rs、vm/tests/tests_branch_width.rs (161)、vm/tests/tests_destructuring_declaration.rs (NEW、約 300) |
-| D2b | compiler/stmt_destructure.rs (→ 約 400)、compiler/expr_assign.rs、compiler/stmt_loop.rs、compiler/resolve.rs (試験だけ)、ast.rs (757)、parser の expr.rs (704)、object.rs (366)、pattern.rs (510)、arrow.rs (486)、function.rs (638)、scope/visitor.rs (792)、vm/tests/mod.rs、vm/tests/tests_member_compound_assign.rs、vm/tests/tests_operand_stack.rs、試験 2 つ (NEW、各 400 以下) |
+| D2b | compiler/stmt_destructure.rs (→ 約 400)、compiler/pattern_node.rs (NEW、約 220)、compiler/mod.rs、compiler/expr_assign.rs、compiler/stmt_loop.rs、compiler/resolve.rs (試験だけ)、ast.rs (757)、parser の expr.rs (704)、object.rs (366)、pattern.rs (510)、arrow.rs (486)、function.rs (638)、parser/grammar_tests/defects.rs、scope/visitor.rs (792)、vm/tests/mod.rs、vm/tests/tests_member_compound_assign.rs、vm/tests/tests_operand_stack.rs、vm/tests/tests_core_eval.rs、vm/tests/tests_global_reference.rs、試験 3 つ (NEW、各 400 以下) |
 
 1000 行を越えるのは vm/dispatch.rs だけ。PR #1339 (2026-12-25 の時点で open) が 5 つの枝を外へ移し、約 1,060 行になる。D2a は枝を 2 つ足して 4 つ消す。vm/ops.rs は約 10 行増で越えない。
 **分け方の理由**: 合否の決まり方が違う。D1 は「括弧の無い形の命令の列が同じ」、D2a は「宣言の形が仕様どおりで、よくある形の命令の列が同じ」、D2b は新しい振る舞いの順序。代入の木には今 lowering が無いので、D2a の後に古い手順で動く木は残らず、どの PR の後も main は正しい。
@@ -262,8 +273,8 @@ parser は `=` の左の一番外しか見ないので、中の不正な target 
 | operand の根への辺 | どの子も待たない。setter と object の key の変換は今も根がある。§3.1 の 4 つだけが `#11-vm-operand-rooting-by-construction` |
 | `catch ({x})` / `catch ([a])` (K4) | branch vm-catch-pattern-parameter の PR (D1 より先) |
 | 既定値の無名関数の名前。primitive からの object の rest (`({...r} = 'ab')`) | `2026-12-vm-function-length-name.md` の PR 2。`#11-vm-object-spread-source-coercion` |
-| 書く前に現れた global の名前 | GDI の子 1b-R (§2) |
+| 書く前に現れた global の名前 | D2b が 1b-R の命令 (`Op::ResolveGlobal` / `Op::SetGlobalRef`) を段 1 と段 4 で使う (§2) |
 | parser が落とす不正な形 | `#11-vm-parser-early-error-completeness` (§1.5) |
-| 捕捉した変数の TDZ、private の書き、`super` の書き、import した束縛 | `#11-vm-upvalue-tdz-check`、`#11-vm-class-private-fields`、3d、`#11-vm-assignment-target-completeness` に残す |
+| 捕捉した変数の TDZ、private の書き、`super` の書き、import した束縛、括弧付きの更新 (`(x)++`) | `#11-vm-upvalue-tdz-check`、`#11-vm-class-private-fields`、3d、残る 2 つは `#11-vm-assignment-target-completeness` (更新は行 0bb) |
 
 **一緒に直す文書**: 親表の行 0bc (子の一覧) と 0bb、`2026-07-vm-p4-slot-ledger.md` の `#11-vm-assignment-target-completeness`、`2026-12-vm-super-properties.md` の 3m-S (書きの半分が D1 へ) と 3d (`for` の頭と pattern は `emit_set` の枝だけで動く)、`2026-12-vm-function-length-name.md` の「D2」(D2b になる)、`unsupported_member_target` の doc comment。

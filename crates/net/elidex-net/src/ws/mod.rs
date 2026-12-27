@@ -96,19 +96,43 @@ pub enum WsCommand {
 /// Its receiver goes to the worker only after the broker admits the URL.
 #[derive(Debug)]
 pub struct WsCommandPort {
+    owner: std::sync::Arc<std::sync::OnceLock<u64>>,
     tx: mpsc::UnboundedSender<WsCommand>,
     rx: mpsc::UnboundedReceiver<WsCommand>,
 }
 
 /// Renderer capability for one socket's command FIFO.
 #[derive(Clone, Debug)]
-pub struct WsCommandSender(pub(crate) mpsc::UnboundedSender<WsCommand>);
+pub struct WsCommandSender {
+    owner: std::sync::Arc<std::sync::OnceLock<u64>>,
+    tx: mpsc::UnboundedSender<WsCommand>,
+}
+
+impl WsCommandPort {
+    /// Associate both ends with the connection submitting the open request.
+    pub(crate) fn bind(&self, client: u64) -> bool {
+        self.owner.set(client).is_ok()
+    }
+}
+
+impl WsCommandSender {
+    pub(crate) fn send(&self, client: u64, command: WsCommand) -> bool {
+        self.owner.get() == Some(&client) && self.tx.send(command).is_ok()
+    }
+}
 
 /// Create the command queue before the renderer issues any socket operation.
 #[must_use]
 pub fn ws_command_channel() -> (WsCommandSender, WsCommandPort) {
     let (tx, rx) = mpsc::unbounded_channel();
-    (WsCommandSender(tx.clone()), WsCommandPort { tx, rx })
+    let owner = std::sync::Arc::new(std::sync::OnceLock::new());
+    (
+        WsCommandSender {
+            owner: owner.clone(),
+            tx: tx.clone(),
+        },
+        WsCommandPort { owner, tx, rx },
+    )
 }
 
 /// Events from the WebSocket I/O thread to the content thread.
@@ -236,6 +260,7 @@ pub(crate) fn spawn_with_dial(
     let WsCommandPort {
         tx: cmd_tx,
         rx: cmd_rx,
+        ..
     } = port;
     // Event channel: unbounded per WHATWG §9.3.2 — messages must not be dropped.
     // Memory is bounded by the 4MiB max_message_size + TCP backpressure.

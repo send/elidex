@@ -339,9 +339,7 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
         }
 
         ExprKind::Assignment { left, right, .. } => {
-            if let AssignTarget::Simple(e) = left {
-                visit_expr(prog, state, *e);
-            }
+            visit_expr(prog, state, *left);
             visit_expr(prog, state, *right);
         }
 
@@ -733,7 +731,6 @@ fn visit_pattern_binding(
                 state.add_binding(prog, scope, *name, kind, pat.span, false);
             }
         }
-        PatternKind::Expression(e) => visit_expr(prog, state, *e),
         PatternKind::Assign { left, right } => {
             let left = *left;
             let right = *right;

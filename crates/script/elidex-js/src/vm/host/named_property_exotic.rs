@@ -17,18 +17,20 @@
 use super::super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
 use super::super::VmInner;
 
-/// Coerce a property key into a `StringId`, returning `None` for
-/// Symbol keys so the dispatch site falls through to the prototype-
-/// chain walk.  Per ECMA §7.1.19 ToPropertyKey, every non-Symbol value
-/// is stringified; the named-property exotic operates on string keys
-/// only.
-pub(super) fn coerce_key_or_none(
+/// Named traps only process strings. Indexed access can still carry a
+/// numeric key to avoid interning ordinary array indices.
+pub(in crate::vm) fn coerce_key_or_none(
     vm: &mut VmInner,
     key: JsValue,
 ) -> Option<Result<StringId, VmError>> {
     match key {
+        JsValue::String(sid) => Some(Ok(sid)),
         JsValue::Symbol(_) => None,
-        _ => Some(super::super::coerce::to_string(vm, key)),
+        _ => match vm.to_property_key(key) {
+            Ok(PropertyKey::String(sid)) => Some(Ok(sid)),
+            Ok(PropertyKey::Symbol(_)) => None,
+            Err(e) => Some(Err(e)),
+        },
     }
 }
 

@@ -602,7 +602,8 @@ fn native_form_reset(
     if cancelled {
         return Ok(JsValue::Undefined);
     }
-    elidex_form::reset_form(ctx.host().dom(), entity);
+    let records = elidex_form::reset_form(ctx.host().dom(), entity);
+    ctx.vm.commit_notify_records(records);
     Ok(JsValue::Undefined)
 }
 

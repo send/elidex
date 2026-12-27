@@ -19,6 +19,7 @@
 //! registered in `crate::registry`) live in the sibling `handlers.rs`
 //! and are re-exported here; this file holds the algorithms.
 
+use crate::live_collection::collect_table_rows;
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_script_session::{DomApiError, DomApiErrorKind};
 
@@ -282,33 +283,8 @@ fn set_section_impl(
 // Row collection (`<table>.rows` per HTML §4.9.1)
 // ---------------------------------------------------------------------------
 
-/// HTML §4.9.1 (`#dom-table-rows`): head rows, direct and body rows,
-/// then foot rows, in tree order within each group.
-pub(crate) fn populate_table_rows(table: Entity, dom: &EcsDom, rows: &mut Vec<Entity>) {
-    let children = dom.child_list_uncapped(table);
-    for section in ["thead", "tbody", "tfoot"] {
-        for &child in &children {
-            if is_html_tag(dom, child, section) {
-                rows.extend(
-                    dom.child_list_uncapped(child)
-                        .into_iter()
-                        .filter(|&row| is_html_tag(dom, row, "tr")),
-                );
-            } else if section == "tbody" && is_html_tag(dom, child, "tr") {
-                rows.push(child);
-            }
-        }
-    }
-}
-
 fn is_html_tag(dom: &EcsDom, element: Entity, tag: &str) -> bool {
     dom.is_html_namespace(element) && dom.has_tag(element, tag)
-}
-
-fn collect_table_rows(table: Entity, dom: &EcsDom) -> Vec<Entity> {
-    let mut rows = Vec::new();
-    populate_table_rows(table, dom, &mut rows);
-    rows
 }
 
 /// Direct-child `<tr>` of a `<thead>` / `<tbody>` / `<tfoot>`

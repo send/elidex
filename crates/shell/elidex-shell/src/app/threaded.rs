@@ -3,8 +3,9 @@
 //! Each tab runs on a dedicated content thread, communicating via message
 //! passing. This module handles all window events in that mode.
 
+use std::time::Instant;
+
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
 
 use elidex_render::DisplayList;
 
@@ -15,11 +16,7 @@ use crate::ipc::{BrowserToContent, ContentToBrowser};
 use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 impl App {
-    pub(super) fn handle_window_event_threaded(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        event: WindowEvent,
-    ) {
+    pub(super) fn handle_window_event_threaded(&mut self, event: WindowEvent) {
         // Track modifier state on browser side.
         if let WindowEvent::ModifiersChanged(new_modifiers) = &event {
             self.modifiers = *new_modifiers;
@@ -50,7 +47,7 @@ impl App {
 
         match event {
             WindowEvent::RedrawRequested => {
-                needs_redraw = self.handle_redraw_threaded(event_loop);
+                needs_redraw = self.handle_redraw_threaded();
             }
             _ if egui_consumed => {
                 needs_redraw = false;
@@ -93,7 +90,7 @@ impl App {
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => {
-                self.handle_keyboard_threaded(event_loop, &key_event, address_focused);
+                self.handle_keyboard_threaded(&key_event, address_focused);
             }
             WindowEvent::Occluded(occluded) => {
                 // Page Visibility §4.1: dispatch visibilitychange when window
@@ -133,7 +130,7 @@ impl App {
     /// Handle `RedrawRequested` in threaded mode.
     ///
     /// Returns `true` if a redraw is needed (due to chrome actions).
-    fn handle_redraw_threaded(&mut self, event_loop: &ActiveEventLoop) -> bool {
+    fn handle_redraw_threaded(&mut self) -> bool {
         self.pump_browser_messages();
 
         let content = self
@@ -202,7 +199,7 @@ impl App {
 
         let mut needs_redraw = false;
         for action in chrome_actions {
-            self.handle_chrome_action_threaded(event_loop, action);
+            self.handle_chrome_action_threaded(action);
             needs_redraw = true;
         }
         needs_redraw
@@ -388,7 +385,6 @@ impl App {
     /// Handle `KeyboardInput` in threaded mode.
     fn handle_keyboard_threaded(
         &mut self,
-        event_loop: &ActiveEventLoop,
         key_event: &winit::event::KeyEvent,
         address_focused: bool,
     ) {
@@ -400,7 +396,7 @@ impl App {
         if key_event.state == ElementState::Pressed {
             let action = browser_shortcut(&key, mods).and_then(|s| self.shortcut_action(s));
             if let Some(action) = action {
-                self.handle_chrome_action_threaded(event_loop, action);
+                self.handle_chrome_action_threaded(action);
                 handled = true;
             }
         }
@@ -454,11 +450,7 @@ impl App {
     }
 
     /// Handle chrome actions in threaded mode.
-    fn handle_chrome_action_threaded(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        action: ChromeAction,
-    ) {
+    pub(super) fn handle_chrome_action_threaded(&mut self, action: ChromeAction) {
         match action {
             ChromeAction::Navigate(url_str) => {
                 let parsed = url::Url::parse(&url_str)
@@ -482,31 +474,8 @@ impl App {
             ChromeAction::NewTab => {
                 self.open_new_tab();
             }
-            ChromeAction::CloseTab(id) => {
-                if let Some(mgr) = &mut self.tab_manager {
-                    let has_tabs = mgr.close_tab(id);
-                    if !has_tabs {
-                        event_loop.exit();
-                    }
-                }
-            }
-            ChromeAction::SwitchTab(id) => {
-                if let Some(mgr) = &mut self.tab_manager {
-                    // Notify the old active tab that it is now hidden.
-                    if let Some(old_tab) = mgr.active_tab() {
-                        let _ = old_tab
-                            .channel
-                            .send(BrowserToContent::VisibilityChanged { visible: false });
-                    }
-                    mgr.set_active(id);
-                    // Notify the new active tab that it is now visible.
-                    if let Some(new_tab) = mgr.active_tab() {
-                        let _ = new_tab
-                            .channel
-                            .send(BrowserToContent::VisibilityChanged { visible: true });
-                    }
-                }
-            }
+            ChromeAction::CloseTab(id) => self.request_close(id, Instant::now()),
+            ChromeAction::SwitchTab(id) => self.activate_tab(id),
         }
     }
 
@@ -578,6 +547,7 @@ impl App {
             return;
         };
         let nh = np.create_renderer_handle();
+        let family = nh.family();
         let jar = std::sync::Arc::clone(np.cookie_jar());
         let web_storage = std::sync::Arc::clone(&self.web_storage);
         let (browser_ch, content_ch) =
@@ -607,6 +577,7 @@ impl App {
             thread,
             crate::chrome::ChromeState::new(None),
             "New Tab".to_string(),
+            family,
         );
     }
 }

@@ -634,3 +634,25 @@ fn hard_shadow_teardown_preserves_manual_intent_on_reattachment() {
         assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
     }
 }
+
+#[test]
+fn cached_element_ends_are_empty_in_despawn_capture() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let a = elem(&mut dom, "a");
+    let mut children: Vec<_> = (0..16)
+        .map(|_| dom.create_text_ownerless_fixture(" "))
+        .collect();
+    children.push(a);
+    children.extend((0..16).map(|_| dom.create_text_ownerless_fixture(" ")));
+    assert!(dom.insert_children_before(parent, &children, None));
+    assert_eq!(dom.first_element_child(parent), Some(a));
+    assert_eq!(dom.last_element_child(parent), Some(a));
+    dom.set_before_despawn(|_, root| {
+        Some(Box::new(move |dom| {
+            assert_eq!(dom.first_element_child(root), None);
+            assert_eq!(dom.last_element_child(root), None);
+        }))
+    });
+    assert!(dom.destroy_entity(parent));
+}

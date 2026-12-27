@@ -32,8 +32,7 @@
 //! Read-only:
 //! - `type` returns the constant `"textarea"`.
 //! - `form` walks via `find_form_ancestor`.
-//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
-//!   same live NodeList of associated labels (`#11-form-labels-walker`).
+//! - `labels` returns the live NodeList of associated labels (HTML §4.10.4).
 //!
 //! Selection API mixin (HTML §4.10.20): `selectionStart`,
 //! `selectionEnd`, `selectionDirection`, `select()`,
@@ -641,10 +640,8 @@ fn native_textarea_get_labels(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let _ = require_textarea_receiver(ctx, this, "labels")?;
-    Ok(JsValue::Object(
-        super::dom_collection::empty_labels_collection(ctx.vm),
-    ))
+    let control = require_textarea_receiver(ctx, this, "labels")?;
+    Ok(super::dom_collection::control_labels(ctx, control))
 }
 
 fn native_textarea_get_default_value(

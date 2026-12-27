@@ -55,10 +55,10 @@ pub use dom::equality::{
 };
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
-    layout_output_types, AdoptedContents, AttributeWrite, CloneScope, DespawnCapture,
-    DispatcherTake, EcsDom, FragmentInsertion, FragmentView, LayoutOutput, MutationDispatcher,
-    MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SlotExpansion, SlotOrigin,
-    StructuralStop, SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding,
+    layout_output_types, AdoptedContents, AttributeWrite, CloneScope, CreationCause,
+    DespawnCapture, DispatcherTake, EcsDom, FragmentInsertion, FragmentView, LayoutOutput,
+    MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SlotExpansion,
+    SlotOrigin, StructuralStop, SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding,
     MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};

@@ -1,13 +1,13 @@
 //! Shadow-honor clone tests (DOM clone-a-node step 6) — split out from
-//! `clone.rs` (~1000-line file convention). Also the `CloneCreated` emitter
+//! `clone.rs` (~1000-line file convention). Also the `SubtreeCreated` emitter
 //! tests (one event per entry call) and the D14 pins (step 6.7 clones shadow
 //! children with subtree true, at every pair).
 
 use super::*;
 use crate::test_util::entity_of as cloned_entity;
-use crate::test_util::CloneCreatedProbe;
+use crate::test_util::SubtreeCreatedProbe;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{CloneScope, ShadowInit, ShadowRootMode};
+use elidex_ecs::{CloneScope, CreationCause, ShadowInit, ShadowRootMode};
 
 // -----------------------------------------------------------------------
 // Shadow honor — DOM §4.4 clone-a-node step 6, applied per node via
@@ -341,14 +341,18 @@ fn clone_created_fires_once_per_entry_call_with_scope() {
         dom.append_child(sr, tpl);
         wrap(host, &mut session);
 
-        let probe = CloneCreatedProbe::default();
+        let probe = SubtreeCreatedProbe::default();
         dom.set_mutation_dispatcher(Box::new(probe.clone()));
         let r = CloneNode
             .invoke(host, &[JsValue::Bool(deep)], &mut session, &mut dom)
             .unwrap();
         let cloned_host = cloned_entity(&r, &session);
         let events = probe.events.lock().unwrap().clone();
-        assert_eq!(events, vec![(cloned_host, want)], "deep={deep}");
+        assert_eq!(
+            events,
+            vec![(cloned_host, CreationCause::Clone(want))],
+            "deep={deep}"
+        );
     }
 }
 
@@ -425,7 +429,7 @@ fn clone_created_fires_after_the_whole_copy_exists() {
         dom.append_child(sr, shadow_child);
         wrap(host, &mut session);
 
-        let probe = CloneCreatedProbe::default();
+        let probe = SubtreeCreatedProbe::default();
         dom.set_mutation_dispatcher(Box::new(probe.clone()));
         let _ = CloneNode
             .invoke(host, &[JsValue::Bool(deep)], &mut session, &mut dom)

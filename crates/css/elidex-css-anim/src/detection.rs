@@ -203,6 +203,23 @@ mod tests {
     }
 
     #[test]
+    fn computed_edge_offsets_keep_background_position_transition_timing() {
+        use elidex_plugin::CalcExpr;
+        let property = "background-position";
+        let position = |x| CssValue::SpaceList(vec![x, CssValue::Percentage(50.)]);
+        let from = position(CssValue::Percentage(0.));
+        let to = position(CssValue::Calc(Box::new(CalcExpr::Sub(
+            Box::new(CalcExpr::Percentage(100.)),
+            Box::new(CalcExpr::Length(10., LengthUnit::Px)),
+        ))));
+        let changes = [(property.to_owned(), from, to)];
+        assert_eq!(
+            detect_transitions(&make_anim_style(property, 1.), &changes).len(),
+            1
+        );
+    }
+
+    #[test]
     fn repeated_background_layers_compare_only_aligned_axes() {
         use crate::interpolate::interpolate;
         let name = "background-size";

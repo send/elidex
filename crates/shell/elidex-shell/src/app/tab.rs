@@ -3,7 +3,9 @@
 //! Each tab owns a dedicated content thread, display list, and chrome state.
 
 use std::thread::JoinHandle;
+use std::time::Instant;
 
+use elidex_net::broker::NetworkFamily;
 use elidex_render::DisplayList;
 
 use crate::chrome::ChromeState;
@@ -32,7 +34,12 @@ pub(super) struct Tab {
     pub(super) id: TabId,
     pub(super) channel: LocalChannel<BrowserToContent, ContentToBrowser>,
     pub(super) thread: JoinHandle<()>,
+    /// False once every message of the thread was read and its end is gone.
     pub(super) connected: bool,
+    /// When the user asked to close the tab, if so.
+    pub(super) closing: Option<Instant>,
+    /// The network handles of the thread and of its workers.
+    pub(super) network_family: NetworkFamily,
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
     pub(super) chrome: ChromeState,
@@ -51,12 +58,15 @@ impl Tab {
         thread: JoinHandle<()>,
         chrome: ChromeState,
         window_title: String,
+        network_family: NetworkFamily,
     ) -> Self {
         Self {
             id,
             channel,
             thread,
             connected: true,
+            closing: None,
+            network_family,
             can_go_back: false,
             can_go_forward: false,
             chrome,
@@ -74,6 +84,11 @@ impl Tab {
     /// additional infrastructure (e.g. a shared `AtomicBool`).
     fn shutdown(self) {
         let _ = self.channel.send(BrowserToContent::Shutdown);
+        self.join();
+    }
+
+    /// Wait for the end of the thread.
+    pub(super) fn join(self) {
         if let Err(e) = self.thread.join() {
             eprintln!("Content thread panicked: {e:?}");
         }
@@ -98,39 +113,39 @@ impl TabManager {
     }
 
     /// Create a new tab and return its ID. The new tab becomes active.
+    /// `network_family` is that of the handle which `thread` got.
     pub(super) fn create_tab(
         &mut self,
         channel: LocalChannel<BrowserToContent, ContentToBrowser>,
         thread: JoinHandle<()>,
         chrome: ChromeState,
         title: String,
+        network_family: NetworkFamily,
     ) -> TabId {
         let id = self.id_gen.next();
-        self.tabs.push(Tab::new(id, channel, thread, chrome, title));
+        self.tabs
+            .push(Tab::new(id, channel, thread, chrome, title, network_family));
         self.active_id = Some(id);
         id
     }
 
-    /// Close a tab by ID. Sends Shutdown and joins the thread.
-    ///
-    /// If the closed tab was active, selects a neighbor (prefer right, then left).
-    /// Returns `true` if there are remaining tabs.
-    pub(super) fn close_tab(&mut self, id: TabId) -> bool {
-        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
-            return !self.tabs.is_empty();
-        };
+    /// Take the tab `id` out. If it was active, no tab is active now, and the
+    /// second value is the tab that the caller makes active (prefer right, then
+    /// left), if one is left.
+    pub(super) fn remove(&mut self, id: TabId) -> Option<(Tab, Option<TabId>)> {
+        let idx = self.tabs.iter().position(|t| t.id == id)?;
         let tab = self.tabs.remove(idx);
-        tab.shutdown();
-
-        if self.active_id == Some(id) {
-            self.active_id = if self.tabs.is_empty() {
-                None
-            } else {
-                let new_idx = idx.min(self.tabs.len() - 1);
-                Some(self.tabs[new_idx].id)
-            };
+        if self.active_id != Some(id) {
+            return Some((tab, None));
         }
-        !self.tabs.is_empty()
+        self.active_id = None;
+        let successor = self.tabs.get(idx).or(self.tabs.last()).map(|t| t.id);
+        Some((tab, successor))
+    }
+
+    /// Get the tab `id`.
+    pub(super) fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
     }
 
     /// Get the active tab (immutable).
@@ -230,6 +245,7 @@ mod tests {
             thread,
             ChromeState::new(None),
             "Test".to_string(),
+            elidex_net::broker::NetworkHandle::disconnected().family(),
         )
     }
 
@@ -255,36 +271,6 @@ mod tests {
         let id = create_test_tab(&mut mgr);
         assert_eq!(mgr.tab_count(), 1);
         assert_eq!(mgr.active_id(), Some(id));
-    }
-
-    #[test]
-    fn close_selects_neighbor() {
-        let mut mgr = TabManager::new();
-        let _id1 = create_test_tab(&mut mgr);
-        let id2 = create_test_tab(&mut mgr);
-        let _id3 = create_test_tab(&mut mgr);
-
-        // Active is id3 (last created). Close id2 (middle).
-        mgr.set_active(id2);
-        assert_eq!(mgr.active_id(), Some(id2));
-        let has_tabs = mgr.close_tab(id2);
-        assert!(has_tabs);
-        // Should select the tab that took id2's position (id3).
-        assert_ne!(mgr.active_id(), Some(id2));
-        assert!(mgr.active_tab().is_some());
-
-        // Close remaining.
-        mgr.shutdown_all();
-        assert_eq!(mgr.tab_count(), 0);
-    }
-
-    #[test]
-    fn close_last_tab() {
-        let mut mgr = TabManager::new();
-        let id = create_test_tab(&mut mgr);
-        let has_tabs = mgr.close_tab(id);
-        assert!(!has_tabs);
-        assert!(mgr.active_tab().is_none());
     }
 
     #[test]

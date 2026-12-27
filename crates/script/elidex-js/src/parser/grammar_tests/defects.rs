@@ -6,13 +6,6 @@ use super::{Defect, Goal::*, Outcome::*};
 pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // "use strict" with a rest parameter is accepted
     (Script, "(...a) => { \"use strict\" }", Accepted),
-    // `eval` and `arguments` are assigned through a pattern
-    (Script, "[eval] = a", Accepted),
-    (Script, "({a: arguments} = o)", Accepted),
-    (Script, "({eval} = a)", Accepted),
-    (Script, "({arguments} = a)", Accepted),
-    (Script, "({a: eval} = b)", Accepted),
-    (Script, "for ([arguments] of a) ;", Accepted),
     // `export default async` arrows are refused
     (Module, "export default async () => 1", ParseError),
     (Module, "export default async x => x", ParseError),
@@ -105,36 +98,11 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // an export of an undeclared name is accepted
     (Module, "export {b}", Accepted),
     (Module, "export {a as b}", Accepted),
-    // an invalid destructuring assignment target is accepted
-    (Script, "[a + 1] = b", Accepted),
-    (Script, "[1] = a", Accepted),
-    (Script, "[a()] = b", Accepted),
-    (Script, "[...a, b] = c", Accepted),
+    // an assignment pattern keeps no mark of a comma after its rest or of a reserved word
     (Script, "[...a,] = b", Accepted),
-    (Script, "[...a = 1] = b", Accepted),
-    (Script, "[...a()] = b", Accepted),
-    (Script, "({a: 1} = b)", Accepted),
-    (Script, "({a: b()} = c)", Accepted),
-    (Script, "({a(){}} = b)", Accepted),
-    (Script, "({get a(){}} = b)", Accepted),
-    (Script, "({*a(){}} = b)", Accepted),
-    (Script, "({...a, b} = c)", Accepted),
     (Script, "({...a,} = b)", Accepted),
-    (Script, "({...{a}} = b)", Accepted),
-    (Script, "({...[a]} = b)", Accepted),
-    (Script, "({...a = 1} = b)", Accepted),
-    (Script, "({...a()} = b)", Accepted),
-    (Script, "[(a = 1)] = b", Accepted),
-    (Script, "[([a])] = b", Accepted),
-    (Script, "[({a})] = b", Accepted),
-    (Script, "({a: ([b])} = c)", Accepted),
-    (Script, "({a: ({b})} = c)", Accepted),
-    (Script, "({a: (b = 1)} = c)", Accepted),
     (Script, "({this} = a)", Accepted),
     (Script, "({if} = a)", Accepted),
-    (Script, "for ([a + 1] of b) ;", Accepted),
-    (Script, "for ({a: 1} in b) ;", Accepted),
-    (Script, "for ([...a, b] of c) ;", Accepted),
     // import attributes (`with { }`) are refused
     (Module, "import a from \"a\" with {}", ParseError),
     (Module, "import a from \"a\" with {type: \"json\"}", ParseError),
@@ -150,8 +118,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     // optional chains, import() and `new` are combined as the grammar does not allow
     (Script, "new a?.b", Accepted),
     (Script, "new a?.()", Accepted),
-    (Script, "[a?.b] = c", Accepted),
-    (Script, "({x: a?.b} = c)", Accepted),
     (Script, "import(...a)", Accepted),
     (Script, "new import(\"a\")", Accepted),
     // parameters are read in the enclosing function's context

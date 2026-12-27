@@ -205,10 +205,7 @@ pub(super) fn init_from_iterable(
     // or `undefined` / `null` value for `@@iterator` falls through
     // to the array-like branch rather than throwing.
     let iter_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
-    let using_iter = match super::super::coerce::get_property(ctx.vm, src_id, iter_key) {
-        Some(pr) => ctx.vm.resolve_property(pr, source)?,
-        None => JsValue::Undefined,
-    };
+    let using_iter = ctx.vm.get_v(source, iter_key)?;
     if matches!(using_iter, JsValue::Null | JsValue::Undefined) {
         return init_from_array_like(ctx, src_id, ek);
     }

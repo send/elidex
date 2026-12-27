@@ -10,6 +10,22 @@ use crate::transport::HttpTransport;
 use crate::{CredentialsMode, RedirectMode, Request, RequestMode, Response};
 use bytes::Bytes;
 
+async fn send_hop(
+    transport: &HttpTransport,
+    request: &Request,
+    original: CredentialsMode,
+    tainted: bool,
+    allow_credentials: bool,
+    cancel: Option<&crate::CancelHandle>,
+) -> Result<Response, NetError> {
+    // Fetch §4.6 steps 8.3–4. Select the connection for this hop.
+    let include = allow_credentials
+        && crate::include_credentials(original, request.origin.as_ref(), &request.url, tainted);
+    transport
+        .send_with_credentials(request, cancel, include)
+        .await
+}
+
 /// Follow redirects for a request, returning the final response.
 ///
 /// - Fetch §4.5 step 12: rewrite POST on 301/302 and methods other than
@@ -43,6 +59,7 @@ pub async fn follow_redirects(
     max_redirects: u32,
     preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
+    allow_credentials: bool,
 ) -> Result<(Response, CredentialsMode), NetError> {
     let skip_ssrf = transport.config().allow_private_ips;
     let mut redirects = 0u32;
@@ -50,12 +67,21 @@ pub async fn follow_redirects(
     // Fetch §2.2.5 starts the request URL list with the original URL.
     // HTTP-redirect fetch (§4.5 step 18) appends each followed location.
     let mut url_list: Vec<url::Url> = vec![request.url.clone()];
-    // Fetch §4.10 uses the request's credentials mode throughout.
+    // Fetch §§4.6 and 4.10 use the original mode throughout.
+    // Narrowing credentials for cookies does not change the connection key.
     let check_credentials = request.credentials;
     let mut tainted = false;
 
     let mut response = loop {
-        let response = transport.send(&request, cancel).await?;
+        let response = send_hop(
+            transport,
+            &request,
+            check_credentials,
+            tainted,
+            allow_credentials,
+            cancel,
+        )
+        .await?;
 
         if !is_redirect(response.status) {
             break response;
@@ -131,24 +157,41 @@ pub async fn follow_redirects(
             credentials: wire_credentials,
             ..request
         };
-        if requires_preflight(&request) {
-            let cache = preflight_cache.ok_or_else(|| {
-                NetError::new(
-                    NetErrorKind::CorsBlocked,
-                    "redirect preflight requires a cache",
-                )
-            })?;
-            let probe = Request {
-                credentials: check_credentials,
-                ..request.clone()
-            };
-            run_preflight_with_wire_mode(transport, cache, &probe, wire_credentials, cancel)
-                .await?;
-        }
+        preflight_hop(
+            transport,
+            &request,
+            check_credentials,
+            preflight_cache,
+            cancel,
+        )
+        .await?;
     };
     response.url_list = url_list;
     response.is_redirect_tainted = tainted;
     Ok((response, request.credentials))
+}
+
+async fn preflight_hop(
+    transport: &HttpTransport,
+    request: &Request,
+    check_credentials: CredentialsMode,
+    preflight_cache: Option<&PreflightCache>,
+    cancel: Option<&crate::CancelHandle>,
+) -> Result<(), NetError> {
+    if requires_preflight(request) {
+        let cache = preflight_cache.ok_or_else(|| {
+            NetError::new(
+                NetErrorKind::CorsBlocked,
+                "redirect preflight requires a cache",
+            )
+        })?;
+        let probe = Request {
+            credentials: check_credentials,
+            ..request.clone()
+        };
+        run_preflight_with_wire_mode(transport, cache, &probe, request.credentials, cancel).await?;
+    }
+    Ok(())
 }
 
 /// Fetch §4.5 steps 9–10 and URL Standard #include-credentials.
@@ -349,7 +392,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -394,7 +437,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = follow_redirects(&transport, request, 20, None, None).await;
+        let result = follow_redirects(&transport, request, 20, None, None, true).await;
         assert!(result.is_err());
     }
 
@@ -461,7 +504,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 200);
@@ -560,7 +603,7 @@ mod tests {
             let reply = format!("HTTP/1.1 302 Found\r\n{fields}Content-Length: 0\r\n\r\n");
             let port = spawn_one_shot(reply.as_bytes()).await;
             let request = get_request(&format!("http://127.0.0.1:{port}/"));
-            let error = follow_redirects(&transport, request, 0, None, None)
+            let error = follow_redirects(&transport, request, 0, None, None, true)
                 .await
                 .unwrap_err();
             assert_eq!(error.kind, expected, "{fields}");
@@ -582,7 +625,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.redirect = mode;
             let url = request.url.clone();
-            let result = follow_redirects(&transport, request, 0, None, None).await;
+            let result = follow_redirects(&transport, request, 0, None, None, true).await;
             if mode == RedirectMode::Error {
                 assert_eq!(result.unwrap_err().kind, NetErrorKind::BadRedirect);
             } else {
@@ -609,7 +652,7 @@ mod tests {
             let mut request = get_request(&format!("http://127.0.0.1:{port}/"));
             request.mode = RequestMode::Cors;
             request.origin = Some(elidex_plugin::SecurityOrigin::from_url(&request.url));
-            let error = follow_redirects(&transport, request, 0, None, None).await.unwrap_err();
+            let error = follow_redirects(&transport, request, 0, None, None, true).await.unwrap_err();
             assert_eq!(error.kind, expected);
         }
     }
@@ -633,7 +676,7 @@ mod tests {
             redirect: RedirectMode::Error,
             ..Default::default()
         };
-        let err = follow_redirects(&transport, request, 20, None, None)
+        let err = follow_redirects(&transport, request, 20, None, None, true)
             .await
             .unwrap_err();
         assert_eq!(err.kind, NetErrorKind::BadRedirect);
@@ -658,7 +701,7 @@ mod tests {
             redirect: RedirectMode::Manual,
             ..Default::default()
         };
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
             .await
             .unwrap();
         assert_eq!(response.status, 302);
@@ -747,7 +790,7 @@ mod tests {
             ..Default::default()
         });
         let request = get_request(&format!("http://127.0.0.1:{port}{start_path}"));
-        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+        let (response, _) = follow_redirects(&transport, request, 20, None, None, true)
             .await
             .unwrap();
         let lines = recorded

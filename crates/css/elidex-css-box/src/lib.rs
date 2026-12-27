@@ -365,12 +365,10 @@ impl CssPropertyHandler for BoxHandler {
             "display" => CssValue::Keyword("inline".to_string()),
             "position" => CssValue::Keyword("static".to_string()),
 
-            "width" | "height" | "max-width" | "max-height" | "top" | "right" | "bottom"
-            | "left" | "z-index" => CssValue::Auto,
+            "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height"
+            | "top" | "right" | "bottom" | "left" | "z-index" => CssValue::Auto,
 
-            "min-width"
-            | "min-height"
-            | "margin-top"
+            "margin-top"
             | "margin-right"
             | "margin-bottom"
             | "margin-left"

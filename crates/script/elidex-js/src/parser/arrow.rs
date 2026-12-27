@@ -227,7 +227,7 @@ impl Parser<'_> {
                 Param::simple(pat, span)
             }
             ExprKind::Assignment {
-                left: AssignTarget::Simple(lhs),
+                left: lhs,
                 op: AssignOp::Assign,
                 right,
             } => {

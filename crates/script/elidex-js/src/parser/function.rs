@@ -269,7 +269,7 @@ impl Parser<'_> {
                 PatternKind::Assign { left, .. } => {
                     stack.push(*left);
                 }
-                PatternKind::Expression(_) | PatternKind::Error => {}
+                PatternKind::Error => {}
             }
         }
     }

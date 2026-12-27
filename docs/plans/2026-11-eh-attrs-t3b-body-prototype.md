@@ -482,14 +482,12 @@ and at `653d7c24` (H-A10).
 | T3 | T3 depends on T3-b (x16) | PM decision 153's R-D1 is closed before T3; T3's no-worse analysis is made on a base that has D-T11 | none in code (T3 does not edit the two sites) |
 
 **Result.** T3-b can be cut from main now and depends on no unlanded unit; it is unordered against T3-a, is, ig,
-T3-pre and the tree-model program. Two things bound its landing: it lands before T3's implementation branch is cut
-(x16), and **before io lands**, the condition T3-a and T3-b carry for T3-pre's no-op window (the T3-pre memo DoD
-item 7; PM decisions 756, 767 (1)). What happens when that condition is at risk is the T3-pre memo §8.3 item 3's
-ledger text, and is not restated here. (Until rev 1.1: "before, between or after any of … io", against DoD item 7.)
+T3-pre, the tree-model program and io. One thing bounds its landing: it lands before T3's implementation branch is cut
+(x16). It has landed (#642). (Until 2026-12-26 this paragraph also had it land before io, the condition T3-a and T3-b
+carried for T3-pre's no-op window; io is no longer before T3, PM 3661, and the window is the T3-pre memo DoD item 7's.)
 
-**The no-op window of T3-pre's `FragmentParse` arms.** T3-b is not in that window's sequence; the condition it and
-T3-a carry for the window is stated once, in the T3-pre memo DoD item 7 (PM decisions 756, 767), and its escalation
-once, in the T3-pre memo §8.3 item 3, and not here.
+**The no-op window of T3-pre's `FragmentParse` arms.** T3-b is not in that window's sequence and carries no condition
+for it; the window is stated once, in the T3-pre memo DoD item 7.
 
 **Edge (umbrella §1.3):** **x16** T3-b → T3, decision precondition (PM decisions 153, 741 (3), 767).
 
@@ -510,7 +508,9 @@ once, in the T3-pre memo §8.3 item 3, and not here.
    `html_style_proto.rs:90`). So an SVG or MathML element whose local name is an HTML tag (`a`, `script`, `style`,
    `title`, `div`, …) gets that HTML interface's prototype, and every other foreign element gets
    `HTMLElement.prototype`; no `SVGElement` / `MathMLElement` interface is exposed, nor `SVGSVGElement` with its
-   WindowEventHandlers attributes (HTML §3.2.2 Elements in the DOM states HTML interfaces for the HTML namespace
+   WindowEventHandlers attributes [stale since #1266 `d5288231b`: `SVGElement` and `MathMLElement` are exposed with the
+   GlobalEventHandlers accessors, and the prototype is chosen by namespace first; `SVGSVGElement` was still missing at
+   `e01e9536a` and is the DOM lane's PR, PM decision 3778] (HTML §3.2.2 Elements in the DOM states HTML interfaces for the HTML namespace
    only; WHATWG DOM §4.5 *element interface*; SVG2 §4.4.1, §5.13.2; MathML Core §2.2.3). Since T3-b (#<PR>,
    `<squash>`) the `body` arm and `HTMLBodyElement`'s receiver check also require the HTML namespace
    (`is_html_body_element`; T3-b memo D-T11), so a foreign `body` takes `HTMLElement.prototype`. The rest is in two
@@ -612,9 +612,8 @@ the foreign `body` cells are harness-built (P-A2).
 **For the PM / the driver:**
 - **Q-A2 (a further split) — answered (PM decision 767): two memos.** Preflight still reports SPLIT-RECOMMENDED for
   this memo (its K and M: §1.3); §1.3 states why no seam remains.
-- **Q-A3 (the no-op window) — answered (PM decisions 756, 767): not an escalation**; the condition (T3-a and T3-b
-  land before io lands) is the T3-pre memo DoD item 7's, and what is raised when it is at risk is the T3-pre memo
-  §8.3 item 3's (§8.1).
+- **Q-A3 (the no-op window) — answered (PM decisions 756, 767): not an escalation.** The condition it was about (T3-a
+  and T3-b land before io) is gone with PM 3661 (§8.1).
 - **Q-B1 — answered (PM 780; not blocking).** The absence of a global `HTMLBodyElement` is one case of a wider
   fact (H-B2, widened in rev 1.1): no per-tag HTML interface object exists except `HTMLElement`, and 13
   constructor-global atoms are defined and unused. The defect is recorded on the ledger row

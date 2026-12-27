@@ -29,7 +29,13 @@ async fn run(
     let client = Arc::new(client);
     let mut state = NetworkProcessState::new(1);
     let (tx, _rx) = crossbeam_channel::unbounded();
-    state.clients.insert(1, tx);
+    state.clients.insert(
+        1,
+        Client {
+            family: NetworkFamily(1),
+            response_tx: tx,
+        },
+    );
     state.handle_request(
         1,
         BrokerRequest::Message(RendererToNetwork::EventSourceOpen {

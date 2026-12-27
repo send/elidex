@@ -12,13 +12,14 @@ use super::natives::{
     native_iterator_self, native_object_assign, native_object_constructor, native_object_create,
     native_object_define_properties, native_object_define_property, native_object_entries,
     native_object_freeze, native_object_from_entries, native_object_get_own_property_descriptor,
-    native_object_get_own_property_names, native_object_get_own_property_symbols,
-    native_object_get_prototype_of, native_object_has_own_property, native_object_is,
-    native_object_is_extensible, native_object_is_frozen, native_object_is_prototype_of,
-    native_object_is_sealed, native_object_keys, native_object_prevent_extensions,
-    native_object_property_is_enumerable, native_object_prototype_to_locale_string,
-    native_object_prototype_to_string, native_object_seal, native_object_set_prototype_of,
-    native_object_value_of, native_object_values, native_string_iterator_next,
+    native_object_get_own_property_descriptors, native_object_get_own_property_names,
+    native_object_get_own_property_symbols, native_object_get_prototype_of, native_object_has_own,
+    native_object_has_own_property, native_object_is, native_object_is_extensible,
+    native_object_is_frozen, native_object_is_prototype_of, native_object_is_sealed,
+    native_object_keys, native_object_prevent_extensions, native_object_property_is_enumerable,
+    native_object_prototype_to_locale_string, native_object_prototype_to_string,
+    native_object_seal, native_object_set_prototype_of, native_object_value_of,
+    native_object_values, native_string_iterator_next,
 };
 use super::natives_array_hof::{native_array_from, native_array_of};
 use super::natives_function::{
@@ -363,15 +364,28 @@ impl VmInner {
                 ("fromEntries", native_object_from_entries),
             ],
         );
-        let method =
-            self.create_native_with_arity("defineProperties", native_object_define_properties, 2);
-        let key = PropertyKey::String(self.strings.intern("defineProperties"));
-        self.define_shaped_property(
-            ctor_id,
-            key,
-            PropertyValue::Data(JsValue::Object(method)),
-            PropertyAttrs::METHOD,
-        );
+        for (name, function, length) in [
+            (
+                "defineProperties",
+                native_object_define_properties as NativeFn,
+                2,
+            ),
+            (
+                "getOwnPropertyDescriptors",
+                native_object_get_own_property_descriptors,
+                1,
+            ),
+            ("hasOwn", native_object_has_own, 2),
+        ] {
+            let method = self.create_native_with_arity(name, function, length);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                ctor_id,
+                key,
+                PropertyValue::Data(JsValue::Object(method)),
+                PropertyAttrs::METHOD,
+            );
+        }
         self.install_group_by(ctor_id, super::natives_collections::object_group_by);
         // §20.1.2.21 `Object.prototype` (BUILTIN) + §20.1.3.1
         // `Object.prototype.constructor` (METHOD) + the `Object` global binding,

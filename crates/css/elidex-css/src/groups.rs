@@ -83,7 +83,7 @@ impl RuleTree {
         let text = list
             .0
             .iter()
-            .map(|query| crate::parser::eof::complete_body(&query.to_string()))
+            .map(|query| elidex_plugin::css_serialization::complete_body(&query.to_string()))
             .collect::<Vec<_>>()
             .join(", ");
         *current = crate::media::parse_media_query_list(&text);

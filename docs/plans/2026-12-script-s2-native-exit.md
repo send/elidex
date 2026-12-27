@@ -86,8 +86,8 @@ refused is reported like one that threw. Its reaction is already off the queue, 
 
 ### Operations without `[CEReactions]`
 
-HTML gives a queue only to operations with `[CEReactions]`. In elidex every native gets the exit. That makes a difference only for a native that queues a reaction itself and does not have the attribute. I found none: `click()`, `showPopover()` and
-`hidePopover()` would be such ones and don't exist here; `attachShadow`, `requestSubmit` and `focus` queue nothing; `parseFromString` parses with the dispatcher taken out. Methods such as `forEach` or `call` only run other natives, which have their own exit.
+HTML gives a queue only to operations with `[CEReactions]`. In elidex every native gets the exit. That makes a difference only for a native that queues a reaction itself and does not have the attribute. `requestSubmit` and `focus` queue nothing, and `parseFromString` parses with the dispatcher taken out.
+When `attachShadow` reuses a declarative root, it moves the disconnection reactions to the backup element queue before the native exits (HTML §4.13.7). Methods such as `forEach` or `call` only run other natives, which have their own exit.
 Whoever adds such an operation has to add the distinction, and the comment at the exit says so.
 
 ## §3. Spec coverage map

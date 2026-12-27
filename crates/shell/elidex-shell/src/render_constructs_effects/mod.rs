@@ -64,7 +64,7 @@ impl MutationDispatcher for EntryCounter {
             MutationEvent::SplitText { .. } => 4,
             MutationEvent::NormalizeMerge { .. } => 5,
             MutationEvent::AttributeChange { .. } => 6,
-            MutationEvent::CloneCreated { .. } => 7,
+            MutationEvent::SubtreeCreated { .. } => 7,
             MutationEvent::Adopt { .. } => 8,
         };
         self.counts.0[i].fetch_add(1, Ordering::Relaxed);

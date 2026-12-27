@@ -173,7 +173,7 @@ pub fn compile_expr(
         }
 
         ExprKind::Assignment { left, op, right } => {
-            compile_assignment(fc, prog, analysis, func_scopes, left, *op, *right)?;
+            compile_assignment(fc, prog, analysis, func_scopes, *left, *op, *right)?;
         }
 
         ExprKind::Conditional {

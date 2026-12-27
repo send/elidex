@@ -32,9 +32,9 @@ fn default_initial_values() {
     // --- Dimensions ---
     assert_eq!(s.width, Dimension::Auto);
     assert_eq!(s.height, Dimension::Auto);
-    assert_eq!(s.min_width, Dimension::ZERO);
+    assert_eq!(s.min_width, Dimension::Auto);
     assert_eq!(s.max_width, Dimension::Auto);
-    assert_eq!(s.min_height, Dimension::ZERO);
+    assert_eq!(s.min_height, Dimension::Auto);
     assert_eq!(s.max_height, Dimension::Auto);
 
     // --- Margins ---
