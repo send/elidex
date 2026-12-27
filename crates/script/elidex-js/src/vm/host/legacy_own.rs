@@ -177,6 +177,22 @@ pub(in crate::vm) fn supports_uninterned_name(
     id: ObjectId,
     name: &str,
 ) -> Result<bool, VmError> {
+    let mut current = Some(id);
+    for _ in 0..super::super::coerce::PROTO_CHAIN_LIMIT {
+        let Some(holder) = current else { break };
+        // A canonical numeric key stops at a typed array (§10.4.5.5).
+        if matches!(vm.get_object(holder).kind, ObjectKind::TypedArray { .. }) {
+            break;
+        }
+        if supports_own_name(vm, holder, name)? {
+            return Ok(true);
+        }
+        current = vm.get_object(holder).prototype;
+    }
+    Ok(false)
+}
+
+fn supports_own_name(vm: &mut VmInner, id: ObjectId, name: &str) -> Result<bool, VmError> {
     match vm.get_object(id).kind {
         ObjectKind::HtmlCollection => {
             let units: Vec<_> = name.encode_utf16().collect();

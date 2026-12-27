@@ -233,27 +233,26 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
         if name.eq_ignore_ascii_case("keyframes") || name.eq_ignore_ascii_case("-webkit-keyframes")
         {
             // CSS Animations Level 1 §3: <keyframes-name> = <custom-ident> | <string>
-            let keyframes_name = if let Ok(ident) =
-                input.try_parse(|i| i.expect_ident().map(|s| s.as_ref().to_string()))
-            {
-                ident
+            let keyframes_name = if let Ok(ident) = input.try_parse(Parser::expect_ident_cloned) {
+                if elidex_plugin::is_excluded_custom_ident(&ident)
+                    || ident.eq_ignore_ascii_case("none")
+                {
+                    return Err(input.new_custom_error(()));
+                }
+                ident.to_string()
             } else {
-                // Fallback: accept quoted string names (e.g. @keyframes "my-anim" {})
-                input
-                    .expect_string()
-                    .map_err(ParseError::from)?
-                    .as_ref()
-                    .to_string()
+                let string = input.expect_string()?.to_string();
+                // Keep the previous keyword guard until #11-animation-transition-name-grammar
+                // distinguishes a quoted name from the none keyword at playback.
+                if string.is_empty()
+                    || string.eq_ignore_ascii_case("none")
+                    || (elidex_plugin::is_css_wide_keyword(&string)
+                        && !string.eq_ignore_ascii_case("revert-rule"))
+                {
+                    return Err(input.new_custom_error(()));
+                }
+                string
             };
-            // CSS Animations Level 1 §3: CSS-wide keywords and `none` are
-            // invalid as @keyframes names.
-            let lower = keyframes_name.to_ascii_lowercase();
-            if matches!(
-                lower.as_str(),
-                "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "none"
-            ) {
-                return Err(input.new_custom_error(()));
-            }
             Ok(AtRuleKind::Keyframes(keyframes_name))
         } else if name.eq_ignore_ascii_case("page") {
             // CSS Paged Media L3 §4: @page <page-selector-list>? { ... }
@@ -717,6 +716,44 @@ mod tests {
         let ss = parse_stylesheet("div { color: red !important; }", Origin::Author);
         assert_eq!(ss.rules.len(), 1);
         assert!(ss.rules[0].declarations[0].important);
+    }
+
+    #[test]
+    fn name_keyword_rejects_excluded_identifiers_and_empty_strings() {
+        for name in [
+            "default",
+            "DeFaUlT",
+            "ReVeRt-RuLe",
+            r"def\61 ult",
+            r#""""#,
+            "NONE",
+            "InHerit",
+            "Revert-Layer",
+            "UNSET",
+            "initial",
+            "revert",
+        ] {
+            let css = format!("@keyframes {name} {{ from {{ opacity:0 }} }}");
+            assert!(
+                parse_stylesheet(&css, Origin::Author)
+                    .keyframes_raw
+                    .is_empty(),
+                "{name}"
+            );
+        }
+        for name in [
+            "DefaultName",
+            "revert-rules",
+            r#""default""#,
+            r#""revert-rule""#,
+        ] {
+            let css = format!("@keyframes {name} {{ from {{ opacity:0 }} }}");
+            assert_eq!(
+                parse_stylesheet(&css, Origin::Author).keyframes_raw.len(),
+                1,
+                "{name}"
+            );
+        }
     }
 
     #[test]

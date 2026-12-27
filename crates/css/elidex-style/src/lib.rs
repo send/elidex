@@ -83,9 +83,7 @@ pub fn get_computed(property: &str, style: &ComputedStyle) -> CssValue {
 enum Kind {
     /// A concrete component value (`5px`, `hidden`, `red`).
     Physical,
-    /// A CSS-wide keyword — css-cascade-4 §7.3 *Explicit Defaulting*
-    /// (`initial`/`inherit`/`unset`/`revert`; `revert-layer` is css-cascade-5
-    /// §7.3.5 *Rolling Back Cascade Layers*).
+    /// A CSS-wide keyword (CSS Cascade 5 §7.3).
     CssWide,
     /// An unsubstituted `var()` — css-variables-1 §3 *the var() notation* / §2.2
     /// *Guaranteed-Invalid Values*: a var-carrying value is not substituted
@@ -99,11 +97,10 @@ enum Kind {
 /// Recognizes decoded var functions in component values, then
 /// exact-matches the CSS-wide keyword set with `eq_ignore_ascii_case` without retaining the tokens.
 fn value_kind(v: &str) -> Kind {
-    const CSS_WIDE: [&str; 5] = ["initial", "inherit", "unset", "revert", "revert-layer"];
     if elidex_plugin::component_values::ComponentValues::inspect_variables(v) == Some(true) {
         Kind::Var
-    } else if CSS_WIDE.iter().any(|kw| v.eq_ignore_ascii_case(kw)) {
-        Kind::CssWide // css-cascade-4 §7.3 (revert-layer: css-cascade-5 §7.3.5)
+    } else if elidex_plugin::is_css_wide_keyword(v) {
+        Kind::CssWide
     } else {
         Kind::Physical
     }

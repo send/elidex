@@ -183,10 +183,9 @@ fn is_inflexible_breadth_value(v: &CssValue) -> bool {
 /// Grid line identifiers (CSS Grid 2 §§7.2.2, 8.3). Named cells inside
 /// template strings use ident code points instead (§7.3).
 pub fn is_forbidden_grid_ident(s: &str) -> bool {
-    matches!(
-        s.to_ascii_lowercase().as_str(),
-        "auto" | "span" | "inherit" | "initial" | "unset" | "default" | "revert" | "revert-layer"
-    )
+    s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("span")
+        // Keep the current whole-value fallback until #11-css-wide-revert-keyword.
+        || (crate::is_excluded_custom_ident(s) && !s.eq_ignore_ascii_case("revert-rule"))
 }
 
 /// Resolve a list once for the style cascade and the registered handler.
@@ -244,4 +243,24 @@ fn section(items: &[CssValue], ctx: &ResolveContext) -> TrackSection {
             .resize_with(result.tracks.len() + 1, Vec::new);
     }
     result
+}
+
+#[cfg(test)]
+mod keyword_tests {
+    #[test]
+    fn grid_exclusions_keep_the_current_revert_rule_fallback() {
+        for word in [
+            "AUTO",
+            "SpAn",
+            "default",
+            "inherit",
+            "initial",
+            "unset",
+            "ReVeRt",
+            "revert-layer",
+        ] {
+            assert!(super::is_forbidden_grid_ident(word));
+        }
+        assert!(!super::is_forbidden_grid_ident("Revert-Rule"));
+    }
 }

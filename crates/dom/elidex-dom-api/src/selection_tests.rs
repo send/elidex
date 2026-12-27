@@ -60,10 +60,7 @@ fn collapse_sets_caret_directionless() {
         sel.selection_type(&mut reg, &dom, doc),
         SelectionType::Caret
     );
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Directionless
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Directionless);
     assert_eq!(sel.anchor(&mut reg, &dom), Some((child, 0)));
     assert_eq!(sel.focus(&mut reg, &dom), Some((child, 0)));
 }
@@ -124,11 +121,7 @@ fn select_all_children_makes_range() {
         sel.selection_type(&mut reg, &dom, doc),
         SelectionType::Range
     );
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Directionless,
-        "engine clears direction; selectAllChildren step 7 sets forwards (#11-selection-select-all-children-steps)"
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Forward);
     assert_eq!(sel.anchor(&mut reg, &dom), Some((p, 0)));
     assert_eq!(sel.focus(&mut reg, &dom), Some((p, 2)));
 }
@@ -145,10 +138,7 @@ fn extend_forward_when_focus_after_anchor() {
     let mut sel = SelectionState::new();
     sel.collapse(&mut reg, &dom, doc, p, 0).unwrap();
     sel.extend(&mut reg, &dom, doc, p, 2).unwrap();
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Forward
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Forward);
     assert_eq!(sel.anchor(&mut reg, &dom), Some((p, 0)));
     assert_eq!(sel.focus(&mut reg, &dom), Some((p, 2)));
 }
@@ -165,10 +155,7 @@ fn extend_backward_when_focus_before_anchor() {
     let mut sel = SelectionState::new();
     sel.collapse(&mut reg, &dom, doc, p, 2).unwrap();
     sel.extend(&mut reg, &dom, doc, p, 0).unwrap();
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Backward
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Backward);
     assert_eq!(sel.anchor(&mut reg, &dom), Some((p, 2)));
     assert_eq!(sel.focus(&mut reg, &dom), Some((p, 0)));
 }
@@ -186,7 +173,7 @@ fn extend_rejects_without_initial_range() {
 }
 
 #[test]
-fn set_base_and_extent_collapsed_is_directionless() {
+fn set_base_and_extent_collapsed_is_forward() {
     let (mut dom, mut reg, doc) = fresh();
     let p = elem_in(&mut dom, "p", doc);
     let _ = dom.append_child(doc, p);
@@ -196,11 +183,7 @@ fn set_base_and_extent_collapsed_is_directionless() {
         Ok(true)
     );
     assert!(sel.is_collapsed(&mut reg, &dom));
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Directionless,
-        "engine stores Directionless; setBaseAndExtent step 7 sets forwards for equal endpoints (#11-selection-select-all-children-steps)"
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Forward);
 }
 
 #[test]
@@ -215,10 +198,7 @@ fn set_base_and_extent_backward_reverses_range() {
     let mut sel = SelectionState::new();
     sel.set_base_and_extent(&mut reg, &dom, doc, p, 2, p, 0)
         .unwrap();
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Backward
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Backward);
     assert_eq!(sel.anchor(&mut reg, &dom), Some((p, 2)));
     assert_eq!(sel.focus(&mut reg, &dom), Some((p, 0)));
 }
@@ -269,10 +249,7 @@ fn add_range_sets_when_empty() {
     let id = reg.register(r);
     assert!(sel.add_range(&mut reg, &dom, doc, id));
     assert_eq!(sel.current_range_id(), Some(id));
-    assert_eq!(
-        sel.current_direction(&mut reg, &dom),
-        SelectionDirection::Directionless
-    );
+    assert_eq!(sel.current_direction(), SelectionDirection::Directionless);
 }
 
 #[test]
@@ -292,7 +269,7 @@ fn remove_range_rejects_non_current() {
     let mut sel = SelectionState::new();
     assert_eq!(
         sel.remove_range(RangeId(999)),
-        Err(SelectionError::InvalidState)
+        Err(SelectionError::NotFound)
     );
 }
 
@@ -369,8 +346,6 @@ fn direction_str_round_trip() {
         SelectionDirection::Backward,
         SelectionDirection::Directionless,
     ] {
-        // Check that each spelling is nonempty. The directionless getter spelling
-        // is tracked by #11-selection-api-algorithm-conformance, facet c.
         assert!(!d.as_str().is_empty());
     }
 }
