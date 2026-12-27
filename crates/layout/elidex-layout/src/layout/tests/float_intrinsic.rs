@@ -260,8 +260,8 @@ fn floats_side_by_side_add_up() {
     check(&side_by_side());
 }
 
-/// Layout puts the floats that the size counts side by side at one block position, when the
-/// holder is as wide as that size.
+/// Layout puts the floats that the size counts side by side at one block position, each after
+/// the other and inside the holder, when the holder is as wide as that size.
 #[test]
 fn layout_puts_the_counted_floats_side_by_side() {
     let mut differences = Differences::default();
@@ -273,6 +273,21 @@ fn layout_puts_the_counted_floats_side_by_side() {
             for (index, [_, y]) in laid_out.positions().into_iter().enumerate() {
                 differences.check(&format!("{what}, {holder:?}, y of float {index}"), y, 0.);
             }
+            let mut spans: Vec<[f32; 2]> = (laid_out.floats.iter().zip(laid_out.positions()))
+                .map(|(&float, [x, _])| {
+                    let width = get_layout(&laid_out.page.dom, float)
+                        .margin_box()
+                        .size
+                        .width;
+                    [x, x + width]
+                })
+                .collect();
+            spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let apart = spans.windows(2).all(|pair| pair[0][1] <= pair[1][0] + 0.05);
+            assert!(
+                apart && spans[spans.len() - 1][1] <= max + 0.05,
+                "{what}, {holder:?}: {spans:?}"
+            );
         }
     }
     differences.done();
