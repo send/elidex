@@ -103,8 +103,6 @@ fn png(data: &mut [u8]) -> Option<Header> {
         height: be(&ihdr[12..16])?,
     }
     .check()?;
-    let (depth, color) = (ihdr[16], ihdr[17]);
-    let mut alpha = false;
     let (mut read, mut write) = (33, 33);
     // The PNG reader can finish the first image without IEND. Only
     // compact complete chunks and leave any incomplete suffix untouched.
@@ -119,7 +117,6 @@ fn png(data: &mut [u8]) -> Option<Header> {
             break;
         };
         let done = tag == b"IEND";
-        alpha |= tag == b"tRNS";
         if !matches!(tag, b"iCCP" | b"iTXt" | b"tEXt" | b"zTXt" | b"eXIf") {
             data.copy_within(read..end, write);
             write += end - read;
@@ -131,26 +128,14 @@ fn png(data: &mut [u8]) -> Option<Header> {
     }
     data.copy_within(read.., write);
     write += data.len() - read;
-    let channels = match color {
-        0 => 1 + u64::from(alpha),
-        2 | 3 => 3 + u64::from(alpha),
-        4 => 2,
-        6 => 4,
-        _ => return None,
-    };
-    let bytes = if depth == 16 {
-        2 * channels
-    } else if channels == 4 {
-        0
-    } else {
-        channels
-    };
+    // The decoder may ignore an invalid tRNS chunk. Charge its actual
+    // expanded color type in convert, before allocating the plane.
     Header::new(
         ImageFormat::Png,
         size,
         write,
         16 * size.row(),
-        bytes * size.pixels() + 128 * size.row(),
+        128 * size.row(),
     )
 }
 

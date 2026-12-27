@@ -90,23 +90,35 @@ pub(super) fn inspect(data: &[u8]) -> Option<Header> {
                 if (size.width, size.height) != (expected.width, expected.height) {
                     return None;
                 }
+                if canvas.is_none() {
+                    opaque = !has_alpha;
+                }
+                // The extended still decoder indexes ALPH even after VP8.
+                if canvas.is_some() && !animation && !lossless && !opaque && alpha.is_none() {
+                    while let Some((kind, bytes)) = chunk(&mut rest) {
+                        if kind == b"ALPH" {
+                            alpha = Some(*bytes.first()? & 3);
+                            break;
+                        }
+                    }
+                }
                 let row = screen.row();
                 let w = u64::from(size.width);
                 let h = u64::from(size.height);
                 let area = size.pixels();
                 let maps = 16 * w.div_ceil(4) * h.div_ceil(4) + 4 * row;
                 let mut work = 0;
-                if opaque && (canvas.is_some() || !has_alpha) {
+                if opaque {
                     work += 3 * screen.pixels();
                 }
                 if lossless {
                     work += maps;
-                    if !has_alpha || opaque {
+                    if opaque {
                         work += 4 * area;
                     }
                 } else {
                     work += 2 * w.next_multiple_of(16) * h.next_multiple_of(16) + 256 * row;
-                    work += match alpha {
+                    work += match alpha.filter(|_| !opaque || animation) {
                         None => 0,
                         Some(0) => area,
                         Some(1) => 5 * area + maps,

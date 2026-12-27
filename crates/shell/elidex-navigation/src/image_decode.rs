@@ -112,11 +112,18 @@ fn convert(
     info: &Header,
     budget: &Arc<Budget>,
 ) -> ImageResult<ImageData> {
-    if decoder.dimensions() != (info.width, info.height)
-        // A direct RGBA8 decode writes into the reserved output itself.
-        || (decoder.color_type() != image::ColorType::Rgba8
-            && decoder.total_bytes() > budget.limits.scratch)
-    {
+    let intermediate = if decoder.color_type() == image::ColorType::Rgba8 {
+        0
+    } else {
+        decoder.total_bytes()
+    };
+    let available = if info.format == ImageFormat::Png {
+        budget.limits.scratch.saturating_sub(info.scratch)
+    } else {
+        // Other probes already include the intermediate plane.
+        budget.limits.scratch
+    };
+    if decoder.dimensions() != (info.width, info.height) || intermediate > available {
         return Err(exhausted());
     }
     let mut limits = image::Limits::default();

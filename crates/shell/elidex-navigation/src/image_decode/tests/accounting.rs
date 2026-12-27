@@ -16,7 +16,12 @@ fn each_format_obeys_exact_limits_and_releases_on_last_blob() {
             image: info.output,
             process: info.output,
             header: info.preparation,
-            scratch: info.scratch,
+            scratch: info.scratch
+                + if format == ImageFormat::Png {
+                    17 * 19 * 3
+                } else {
+                    0
+                },
         };
         for limits in [
             Limits {
@@ -32,7 +37,7 @@ fn each_format_obeys_exact_limits_and_releases_on_last_blob() {
                 ..exact()
             },
             Limits {
-                scratch: info.scratch - 1,
+                scratch: exact().scratch - 1,
                 ..exact()
             },
         ] {
@@ -135,4 +140,40 @@ fn undelivered_pixels_are_refunded_on_discard() {
     assert_eq!(budget.bytes.load(Ordering::Relaxed), size);
     drop(undelivered);
     assert_eq!(budget.bytes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn ignored_transparency_still_charges_the_rgb_plane() {
+    let mut bytes = fixture(ImageFormat::Png);
+    bytes.splice(33..33, *b"\0\0\0\x06tRNS\0\0\0\0\0\0\0\0\0\0");
+    let info = header::inspect(&mut bytes).unwrap();
+    for missing in [0, 1] {
+        let budget = account(Limits {
+            scratch: info.scratch + 3 * 17 * 19 - missing,
+            ..Limits::default()
+        });
+        assert_eq!(decode(&mut bytes.clone(), &budget).is_ok(), missing == 0);
+    }
+}
+
+#[test]
+fn webp_accounts_for_simple_alpha_and_late_compressed_alpha() {
+    let mut payload = vec![0x2f];
+    payload.extend_from_slice(&(10999_u32 + (9999 << 14) + (1 << 28)).to_le_bytes());
+    let mut data = b"WEBP".to_vec();
+    data.extend(chunk(b"VP8L", &payload));
+    let info = header::inspect(&mut chunk(b"RIFF", &data)).unwrap();
+    assert_eq!(info.output, 440_000_000);
+    assert!(info.fits(&Limits::default()));
+
+    let mut data = b"WEBP".to_vec();
+    data.extend(chunk(b"VP8X", &[16, 0, 0, 0, 0xf7, 0x2a, 0, 0x0f, 0x27, 0]));
+    data.extend(chunk(
+        b"VP8 ",
+        &[0, 0, 0, 0x9d, 1, 0x2a, 0xf8, 0x2a, 0x10, 0x27],
+    ));
+    data.extend(chunk(b"ALPH", &[1]));
+    let info = header::inspect(&mut chunk(b"RIFF", &data)).unwrap();
+    assert!(info.scratch >= 550_000_000);
+    assert!(!info.fits(&Limits::default()));
 }
