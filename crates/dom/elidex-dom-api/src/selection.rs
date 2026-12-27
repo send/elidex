@@ -746,7 +746,8 @@ fn direction_between(
     dom: &EcsDom,
 ) -> SelectionDirection {
     if dom.find_tree_root(a_node) != dom.find_tree_root(b_node) {
-        return SelectionDirection::Directionless;
+        // DOM §5.2 leaves cross-root order undefined. Boundary placement belongs to tidx.
+        return SelectionDirection::Forward;
     }
     if compare_points(a_node, a_offset, b_node, b_offset, dom) > 0 {
         SelectionDirection::Backward

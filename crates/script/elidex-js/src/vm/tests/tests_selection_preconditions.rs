@@ -176,6 +176,7 @@ fn cross_root_extend_collapses_at_focus() {
             run(vm, script);
             assert_eq!(val(vm, "s.isCollapsed"), "true", "{script}");
             assert_eq!(val(vm, "s.toString()"), "", "{script}");
+            assert_eq!(val(vm, "s.direction"), "forward", "{script}");
             // The caret is at (st, 3), inside the shadow tree.
             assert_attributes_outside(vm, script);
         });
