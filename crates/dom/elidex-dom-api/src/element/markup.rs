@@ -463,6 +463,10 @@ fn schedule_contents(
         literal,
         pending,
     );
+    // Neither branch of step 4.2 can select a root with the default options.
+    if !opts.serializable_shadow_roots && opts.explicit_shadow_roots.is_empty() {
+        return;
+    }
     let Some(sr) = dom.get_shadow_root(entity) else {
         return;
     };
