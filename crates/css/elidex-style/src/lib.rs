@@ -256,7 +256,7 @@ pub fn serialize_shorthand_value(
 /// KNOWN GAP — list separators (slot `#11-cssvalue-list-separator-fidelity`):
 /// list-valued resolved values are delegated to `to_css_string`, whose
 /// `List` arm comma-joins regardless of property. That is wrong for
-/// space-separated list properties (`text-decoration-line`, grid track
+/// space-separated list properties (grid track
 /// lists, …) — the correct separator is property-specific. Two ways to
 /// close it:
 /// - **(D)** give `CssValue::List` separator semantics (type-level

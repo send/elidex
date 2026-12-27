@@ -284,8 +284,9 @@ fn text_decoration_line_display() {
         underline: true,
         overline: true,
         line_through: true,
+        blink: true,
     };
-    assert_eq!(all.to_string(), "underline overline line-through");
+    assert_eq!(all.to_string(), "underline overline line-through blink");
 }
 
 #[test]
