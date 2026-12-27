@@ -125,8 +125,8 @@ type MockResponses = std::collections::HashMap<String, Result<Response, String>>
 /// All network operations go through this handle. The content thread never
 /// directly accesses `NetClient`, `FetchHandle`, or I/O thread handles.
 ///
-/// Events received during a blocking fetch (WS/SSE messages) are buffered
-/// internally and returned by the next call to [`drain_events`](Self::drain_events).
+/// Events arriving during a blocking fetch stay on the renderer channel
+/// until the next drain, such as [`drain_events`](Self::drain_events).
 pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
@@ -138,7 +138,7 @@ pub struct NetworkHandle {
     pub(super) control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
     /// Dedicated response channel (Network Process → this renderer).
     pub(super) response_rx: crossbeam_channel::Receiver<NetworkToRenderer>,
-    /// Events buffered during blocking fetch (drained by `drain_events()`).
+    /// Events buffered while checking for retirement (drained by `drain_events()`).
     /// Uses `RefCell` for interior mutability (content thread is single-threaded).
     /// `VecDeque` for O(1) front-pop: the elidex-js VM's `tick_network`
     /// realtime drain pops `batch` events off the FRONT
@@ -172,7 +172,7 @@ pub struct NetworkHandle {
     /// observed in any particular order relative to this flag).
     pub(super) unregistered: Arc<AtomicBool>,
     /// Slot #10.6b: in-flight [`FetchId`]s that the renderer has
-    /// submitted via `fetch_async` / `fetch_blocking` and for
+    /// submitted via `fetch_async` and for
     /// which no terminal `FetchResponse` has yet been observed
     /// on the response channel. A request submitted during removal
     /// can outlive its receiver. When the renderer's
@@ -543,22 +543,9 @@ impl NetworkHandle {
 
     /// Send a blocking fetch request.
     ///
-    /// The content thread blocks until the fetch completes (or times out
-    /// at 30 seconds). Any WS/SSE events received while waiting are
-    /// buffered internally and returned by the next [`drain_events`](Self::drain_events)
-    /// call.
-    ///
-    /// Slot #10.6b: short-circuits with
-    /// `Err("renderer unregistered")` if the handle has already
-    /// observed the broker's
-    /// [`NetworkToRenderer::RendererUnregistered`] back-edge.
-    /// If the marker arrives mid-blocking-call (the broker tore
-    /// us down between `request_tx.send` and the recv loop), the
-    /// loop observes it inline, flips the flag, drains stragglers
-    /// (every other tracked fetch) into `buffered`, and returns
-    /// the unregistered Err for this call's `fetch_id`.  The
-    /// buffered stragglers settle on the next `drain_events`,
-    /// so no Promise is leaked across the teardown.
+    /// Wait up to 30 seconds on a private reply channel. Unrelated fetch
+    /// and realtime events stay in their original queue during the wait.
+    /// Retirement drops unread requests and aborts admitted ones.
     pub fn fetch_blocking(&self, request: Request) -> Result<Response, String> {
         // Test-hooks mock short-circuit: when populated, the map
         // answers directly and the broker is never contacted.  Keeps
@@ -600,63 +587,48 @@ impl NetworkHandle {
             return Err("blocking fetch from network worker".into());
         }
         let deadline = std::time::Instant::now() + timeout;
-        self.outstanding_fetches.borrow_mut().insert(fetch_id);
-        if self
-            .request_tx
-            .send(BrokerRequest::Scheduled(fetch_id, request, Some(deadline)))
-            .is_err()
-        {
-            // This ID settles via the return value. Drain only earlier IDs.
-            self.outstanding_fetches.borrow_mut().remove(&fetch_id);
-            return Err(if self.check_unregistered() {
-                "renderer unregistered".into()
-            } else {
-                "network process disconnected".into()
-            });
-        }
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.request_tx
+            .send(BrokerRequest::Scheduled(
+                fetch_id,
+                request,
+                Some(deadline),
+                Some(tx),
+            ))
+            .map_err(|()| self.blocking_disconnect())?;
+        self.wait_for_fetch(fetch_id, deadline, rx)
+    }
 
-        self.wait_for_fetch(fetch_id, deadline)
+    fn blocking_disconnect(&self) -> String {
+        if self.check_unregistered() {
+            "renderer unregistered".into()
+        } else {
+            "network process disconnected".into()
+        }
     }
 
     pub(super) fn wait_for_fetch(
         &self,
         fetch_id: FetchId,
         deadline: std::time::Instant,
+        rx: crossbeam_channel::Receiver<Result<Response, String>>,
     ) -> Result<Response, String> {
-        let mut buf = self.buffered.borrow_mut();
-        loop {
-            let response = if std::time::Instant::now() >= deadline {
-                Err(crossbeam_channel::RecvTimeoutError::Timeout)
-            } else {
-                self.response_rx.recv_deadline(deadline)
-            };
-            match response {
-                Ok(event) => {
-                    let mut reply = None;
-                    self.process_response(event, &mut |event| match event {
-                        NetworkToRenderer::FetchResponse(id, result) if id == fetch_id => {
-                            reply = Some(result);
-                        }
-                        other => buf.push_back(other),
-                    });
-                    if let Some(result) = reply {
-                        return result;
-                    }
-                }
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                    self.outstanding_fetches.borrow_mut().remove(&fetch_id);
-                    // Avoid draining events while holding the buffer borrow.
-                    let _ = self.request_tx.send(BrokerRequest::Message(
-                        RendererToNetwork::CancelFetch(fetch_id),
-                    ));
-                    return Err("fetch timeout (30s)".into());
-                }
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                    self.outstanding_fetches.borrow_mut().remove(&fetch_id);
-                    return Err("network process disconnected".into());
-                }
-            }
+        // A ready value can win recv_deadline even past the deadline.
+        // Check before consuming it, including after the blocking wait.
+        let result = rx.recv_deadline(deadline);
+        if std::time::Instant::now() >= deadline
+            || matches!(result, Err(crossbeam_channel::RecvTimeoutError::Timeout))
+        {
+            drop(rx);
+            drop(result);
+            let _ = self
+                .request_tx
+                .send(BrokerRequest::Message(RendererToNetwork::CancelFetch(
+                    fetch_id,
+                )));
+            return Err("fetch timeout (30s)".into());
         }
+        result.map_err(|_| self.blocking_disconnect())?
     }
 
     /// Send a message to the Network Process without waiting for a response.
@@ -718,7 +690,7 @@ impl NetworkHandle {
         // allow it — they're sequential — but the single
         // borrow is cheaper).
         let mut buf = self.buffered.borrow_mut();
-        while let Ok(evt) = self.response_rx.try_recv() {
+        for evt in self.response_rx.try_iter().take(self.response_rx.len()) {
             self.process_response(evt, &mut |e| buf.push_back(e));
         }
         drop(buf);
@@ -731,7 +703,7 @@ impl NetworkHandle {
         result: Result<Response, String>,
         emit: &mut impl FnMut(NetworkToRenderer),
     ) {
-        // A blocking timeout already settled its ID before sending cancel.
+        // Only asynchronous requests are tracked on this channel.
         if self.outstanding_fetches.borrow_mut().remove(&id) {
             emit(NetworkToRenderer::FetchResponse(id, result));
         }
@@ -870,25 +842,17 @@ mod tests {
 
     #[test]
     fn queued_completion_cannot_settle_a_timed_out_call_again() {
-        let mut handle = NetworkHandle::disconnected();
-        let mut requests = Requests::new();
-        handle.request_tx = requests.register(1);
-        let (responses, rx) = crossbeam_channel::unbounded();
-        handle.response_rx = rx;
-        let id = FetchId::next();
-        // Completion won at the broker, but the caller observes its
-        // deadline before reading the already queued response.
-        responses
-            .send(NetworkToRenderer::FetchResponse(
-                id,
-                Err("completed".into()),
-            ))
-            .unwrap();
+        let handle = NetworkHandle::disconnected();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        tx.try_send(Err("completed".into())).unwrap();
         assert!(handle
-            .submit_blocking(id, Request::default(), Duration::ZERO)
+            .wait_for_fetch(FetchId::next(), std::time::Instant::now(), rx)
             .unwrap_err()
             .contains("timeout"));
-        assert_eq!(handle.response_rx.len(), 1);
+        assert!(tx
+            .try_send(Err("late".into()))
+            .unwrap_err()
+            .is_disconnected());
         assert!(handle.drain_events().is_empty());
     }
 

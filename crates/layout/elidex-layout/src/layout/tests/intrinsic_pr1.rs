@@ -546,13 +546,13 @@ fn case25_inline_block_placed_round_a_limited_image() {
             s.max_height = pct(100.0);
         }),
     );
-    dom.world_mut().insert_one(
+    dom.set_image_fixture(
         img,
-        ImageData {
+        Some(ImageData {
             pixels: vec![0u8; 60 * 30 * 4].into(),
             width: 60,
             height: 30,
-        },
+        }),
     );
     layout_counting(&mut dom, None, 1024.0);
     let mut case = Case::new("case 25 (layout)");
@@ -585,13 +585,13 @@ fn block_measure_gets_the_percentage_reference() {
         "img",
         with(Display::InlineBlock, |s| s.height = pct(100.0)),
     );
-    dom.world_mut().insert_one(
+    dom.set_image_fixture(
         img,
-        ImageData {
+        Some(ImageData {
             pixels: vec![0u8; 60 * 30 * 4].into(),
             width: 60,
             height: 30,
-        },
+        }),
     );
     layout_counting(&mut dom, None, 1024.0);
     assert_eq!(content_size(&dom, img), (200.0, 100.0));

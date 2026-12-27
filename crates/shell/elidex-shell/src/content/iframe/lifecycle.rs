@@ -4,7 +4,6 @@ use elidex_ecs::Entity;
 use elidex_script_session::HostDriver;
 
 use super::load::{load_iframe, IframeSource};
-use super::render::set_iframe_display_list;
 use super::types::{
     BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext, OutOfProcessIframe,
 };
@@ -30,8 +29,8 @@ use super::IframeRegistry;
 ///   attributes"; both `src` and `srcdoc` trigger, `srcdoc` taking precedence in
 ///   `load_iframe`).
 ///
-/// Returns `true` iff a load/unload/re-nav happened (a parent display-list rebuild
-/// is needed). Only runs when the caller has already observed a document-tree
+/// Returns `true` iff a load/unload/re-nav happened (the caller then builds the page's
+/// list again). Only runs when the caller has already observed a document-tree
 /// change this turn, so a full walk is acceptable. `connected_iframes` walks
 /// from the document root, so it yields exactly the CONNECTED iframe entities —
 /// connectedness (the old `is_connected` gate) is structural here: a detached
@@ -112,17 +111,12 @@ fn retire_iframe_connection(state: &mut crate::content::ContentState, entity: En
     state.iframes.remove_lazy_pending(entity);
     if let Some(entry) = state.iframes.remove(entity) {
         destroy_iframe_handle(entry.handle);
-        clear_shown_frame(state, entity);
+        release_frame_focus(state, entity);
     }
 }
 
-/// The parent's record of what the frame at `entity` showed: its display list and focus.
-fn clear_shown_frame(state: &mut crate::content::ContentState, entity: Entity) {
-    let _ = state
-        .pipeline
-        .dom
-        .world_mut()
-        .remove_one::<elidex_render::IframeDisplayList>(entity);
+/// The document at `entity` is gone, so it has the focus no more.
+fn release_frame_focus(state: &mut crate::content::ContentState, entity: Entity) {
     if state.focused_iframe == Some(entity) {
         state.focused_iframe = None;
     }
@@ -330,7 +324,7 @@ fn try_load_iframe_entity(
     // Keep the navigable while this connection changes documents.
     if let Some(previous) = state.iframes.remove(entity) {
         unload_entries(vec![previous]);
-        clear_shown_frame(state, entity);
+        release_frame_focus(state, entity);
     }
     register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
 }
@@ -504,7 +498,7 @@ enum FrameLoadEvent {
 }
 
 /// Register a loaded iframe: insert into the registry, run the initial scripts of
-/// an in-process document, store its display list and see to its `load` event.
+/// an in-process document, record its display list and see to its `load` event.
 ///
 /// Stamps `loaded_src`/`loaded_srcdoc` from the exact `IframeData` used to load —
 /// the single registry chokepoint, so the §4.3.8 `rescan_iframes_by_diff` re-nav
@@ -530,16 +524,18 @@ fn register_iframe_entry(
         .iframes
         .get_mut(entity)
         .expect("newly registered iframe");
+    let mut first_list = None;
     let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.run_initial_scripts();
-        let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
-        ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
-        set_iframe_display_list(&mut state.pipeline.dom, entity, arc_dl);
+        first_list = Some(std::sync::Arc::clone(&ip.pipeline.display_list));
         // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).
         if matches!(load_event, FrameLoadEvent::AfterLoading) {
             finished = Some(ip.pipeline.generation);
         }
+    }
+    if let Some(list) = first_list {
+        state.iframes.show(entity, list);
     }
     if let Some(generation) = finished {
         state.iframes.finished_documents.push((entity, generation));

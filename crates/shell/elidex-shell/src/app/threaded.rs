@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 
-use elidex_render::DisplayList;
+use elidex_render::Picture;
 
 use super::render::{handle_redraw, handle_redraw_with_tabs};
 use super::{winit_button_to_dom, App, ContentAreaPlacement};
@@ -163,7 +163,7 @@ impl App {
             if let Some(tab) = mgr.active_tab_mut() {
                 handle_redraw_with_tabs(
                     state,
-                    &tab.display_list,
+                    &tab.picture,
                     content,
                     &mut tab.chrome,
                     tab.can_go_back,
@@ -172,7 +172,7 @@ impl App {
                     position,
                 )
             } else {
-                let empty = DisplayList::default();
+                let empty = Picture::default();
                 handle_redraw(state, &empty, None, false, false);
                 Vec::new()
             }
@@ -192,10 +192,10 @@ impl App {
         // 3. The browser thread receives it in `drain_content_messages()` and calls
         //    `a11y_adapter.update_if_active(|| tree_update)`
         //
-        // This mirrors the existing `DisplayListReady` pattern. The `TreeUpdate`
+        // This mirrors the existing `Picture` pattern. The `TreeUpdate`
         // type is `Send` (it contains only owned data), so it can cross threads.
-        // Implementation deferred until accessibility testing infrastructure is
-        // available.
+        // Deferred to `#11-a11y-tree-not-delivered-in-threaded-mode`, which also turns
+        // the Linux adapter on again (`accesskit_winit` in the workspace `Cargo.toml`).
 
         let mut needs_redraw = false;
         for action in chrome_actions {

@@ -114,38 +114,49 @@ pub use writing_mode::{Direction, TextOrientation, UnicodeBidi, WritingMode};
 #[cfg(test)]
 mod tests;
 
-/// Entry in the `counter-reset` property list (CSS Lists L3 §5.1).
-///
-/// The `reversed` flag indicates a descending counter created by
-/// `counter-reset: reversed(name)` or `<ol reversed>`.
-#[derive(Clone, Debug, PartialEq)]
+/// CSS Lists 3 §4.1. An omitted reversed start depends on the counter scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterResetKind {
+    /// A normal reset, defaulting to zero.
+    Normal(i32),
+    /// A reversed reset with an optional explicit integer.
+    Reversed(Option<i32>),
+}
+
+/// One named reset in source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CounterResetEntry {
-    /// Counter name.
+    /// Case-sensitive counter name.
     pub name: String,
-    /// Initial value (default 0, or derived from `start` attribute).
-    pub value: i32,
-    /// Whether this is a reversed (descending) counter.
-    pub reversed: bool,
+    /// Direction and specified start.
+    pub kind: CounterResetKind,
 }
 
 impl CounterResetEntry {
-    /// Create a normal (ascending) counter-reset entry.
+    /// Create a normal reset.
     #[must_use]
     pub fn new(name: impl Into<String>, value: i32) -> Self {
         Self {
             name: name.into(),
-            value,
-            reversed: false,
+            kind: CounterResetKind::Normal(value),
         }
     }
 
-    /// Create a reversed (descending) counter-reset entry.
+    /// Create a reversed reset with an explicit start.
     #[must_use]
     pub fn reversed(name: impl Into<String>, value: i32) -> Self {
         Self {
             name: name.into(),
-            value,
-            reversed: true,
+            kind: CounterResetKind::Reversed(Some(value)),
+        }
+    }
+
+    /// Create a reversed reset whose start is determined by its scope.
+    #[must_use]
+    pub fn reversed_without_start(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind: CounterResetKind::Reversed(None),
         }
     }
 }

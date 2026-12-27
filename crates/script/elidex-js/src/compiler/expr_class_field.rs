@@ -22,6 +22,7 @@ use super::expr_class::compile_class;
 use super::expr_function::{find_func_scope_for_span, initialize_var_slots, parameter_count};
 use super::expr_member::peel_paren;
 use super::function::FunctionCompiler;
+use super::legacy::Lowering;
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
 
@@ -105,8 +106,15 @@ pub(super) fn set_instance_elements(
         return Ok(());
     }
     let key_count = parameter_count(waiting_keys.len())?;
-    let child =
-        compile_field_initializer(prog, analysis, func_scopes, &fields, key_count, class.span)?;
+    let child = compile_field_initializer(
+        prog,
+        analysis,
+        func_scopes,
+        &fields,
+        key_count,
+        class.span,
+        fc.lowering,
+    )?;
     let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
     for slot in waiting_keys {
         fc.emit_u16(Op::GetLocal, slot);
@@ -154,6 +162,7 @@ pub(super) fn define_static_field(
         &[(field, value)],
         argc.into(),
         span,
+        fc.lowering,
     )?;
     let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
     fc.emit_u32(Op::Closure, const_idx); //                [ctor ctor init]
@@ -296,6 +305,7 @@ fn compile_field_initializer(
     fields: &[(Field<'_>, Option<NodeId<Expr>>)],
     param_count: u16,
     span: crate::span::Span,
+    lowering: Lowering,
 ) -> Result<CompiledFunction, CompileError> {
     let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::FieldInitializer, span)
         .ok_or_else(|| CompileError {
@@ -303,7 +313,7 @@ fn compile_field_initializer(
             message: format!("no function scope found for field initializer span {span:?}"),
         })?;
     let root_scope_idx = analysis.function_roots[child_func_idx];
-    let mut fc = FunctionCompiler::new(child_func_idx, root_scope_idx, true);
+    let mut fc = FunctionCompiler::new(child_func_idx, root_scope_idx, true, lowering);
     initialize_var_slots(&mut fc, func_scopes, usize::from(param_count));
     for (field, value) in fields {
         fc.emit(Op::PushThis);

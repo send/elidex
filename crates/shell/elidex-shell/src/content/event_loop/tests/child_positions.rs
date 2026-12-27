@@ -2,7 +2,7 @@
 
 use super::super::{pump_turn_within, ContentState};
 use super::PRE_VERSION_RENDER;
-use crate::content::test_support::{build_test_content_state, count_display_lists};
+use crate::content::test_support::{build_test_content_state, take_sends};
 use elidex_plugin::{ComputedStyle, CssColor};
 use elidex_script_session::HostDriver;
 use std::time::Duration;
@@ -92,8 +92,8 @@ fn exercise<'a>(
         "{tag} {{background-color:white;color:red}}
         {tag}{selector} {{background-color:green}} {tag}:first-child {{color:blue}}"
     );
-    let (mut state, browser) = build_test_content_state(html, &css);
-    count_display_lists(&browser);
+    let (mut state, _browser) = build_test_content_state(html, &css);
+    take_sends(&mut state);
     let doc = state.pipeline.document;
     let parents = ["p", "q"].map(|id| state.pipeline.dom.find_by_id(doc, id));
     eval(
@@ -157,12 +157,12 @@ fn exercise<'a>(
             PRE_VERSION_RENDER.with(|sample| sample.set(None));
             assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
             assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
-            assert_eq!(count_display_lists(&browser), 1);
+            assert_eq!(take_sends(&mut state), 1);
             assert_eq!(state.last_render_dom_version, after);
         }
         check_styles(&state, ids, hits, first, edit == "p.removeChild(a)");
         assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
-        assert_eq!(count_display_lists(&browser), 0);
+        assert_eq!(take_sends(&mut state), 0);
     }
 }
 
@@ -290,11 +290,11 @@ fn selector_where_live_edits_and_static_results() {
 
 fn live_edits(name: &str) {
     let selector = format!("span:{name}(.group > .hit,#chosen,:unknown)");
-    let (mut state, browser) = build_test_content_state(
+    let (mut state, _browser) = build_test_content_state(
         "<div id=p class=group><span id=a class=hit></span><span id=b></span><span id=c></span></div>",
         &format!("span {{background-color:white}} {selector} {{background-color:green}} span.hit {{background-color:red}}"),
     );
-    count_display_lists(&browser);
+    take_sends(&mut state);
     let doc = state.pipeline.document;
     let [a, b, c] = ["a", "b", "c"].map(|id| state.pipeline.dom.find_by_id(doc, id).unwrap());
     eval(
@@ -353,7 +353,7 @@ fn live_edits(name: &str) {
             PRE_VERSION_RENDER.with(|v| v.set(None));
             assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
             assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
-            assert_eq!(count_display_lists(&browser), 1);
+            assert_eq!(take_sends(&mut state), 1);
         }
         assert_eq!(state.last_render_dom_version, after);
         for (id, node) in [('a', a), ('b', b), ('c', c)] {
@@ -377,6 +377,6 @@ fn live_edits(name: &str) {
             );
         }
         assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
-        assert_eq!(count_display_lists(&browser), 0);
+        assert_eq!(take_sends(&mut state), 0);
     }
 }

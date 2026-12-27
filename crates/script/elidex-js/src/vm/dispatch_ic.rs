@@ -134,6 +134,34 @@ impl VmInner {
         Ok(reference)
     }
 
+    /// The write through a reference that needs no lookup: to a mutable,
+    /// initialized binding of the declarative record, or to the cached own
+    /// writable data property of the global object. Answers whether it wrote.
+    #[inline]
+    pub(super) fn write_cached_global(
+        &mut self,
+        func_id: FuncId,
+        ic_idx: usize,
+        reference: GlobalReference,
+        value: JsValue,
+    ) -> bool {
+        match reference {
+            GlobalReference::Declarative(position) => {
+                let binding = self.global_declarative.at_mut(position);
+                binding.set_mutable(value).is_ok()
+            }
+            GlobalReference::Object => {
+                if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
+                    *stored = value;
+                    true
+                } else {
+                    false
+                }
+            }
+            GlobalReference::Unresolvable => false,
+        }
+    }
+
     /// SetGlobalRef with IC. A reference to the declarative record names its
     /// binding and needs no cache. For a name that resolved in the object record
     /// the hit is a write of an own writable data property. The declarative
@@ -149,20 +177,8 @@ impl VmInner {
         reference: GlobalReference,
         value: JsValue,
     ) -> Result<(), VmError> {
-        match reference {
-            GlobalReference::Declarative(position) => {
-                let binding = self.global_declarative.at_mut(position);
-                if binding.set_mutable(value).is_ok() {
-                    return Ok(());
-                }
-            }
-            GlobalReference::Object => {
-                if let Some(stored) = self.ic_global_data(func_id, ic_idx) {
-                    *stored = value;
-                    return Ok(());
-                }
-            }
-            GlobalReference::Unresolvable => {}
+        if self.write_cached_global(func_id, ic_idx, reference, value) {
+            return Ok(());
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
         self.set_global_binding(name_id, reference, value, (func_id, ic_idx))

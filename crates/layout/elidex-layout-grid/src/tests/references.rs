@@ -254,16 +254,14 @@ fn centered_image_uses_the_same_fit_width_in_row_sizing_and_placement() {
             s.height = Dimension::Auto;
             s.width = Dimension::Percentage(100.);
         });
-        dom.world_mut()
-            .insert_one(
-                img,
-                elidex_ecs::ImageData {
-                    width: 40,
-                    height: 20,
-                    pixels: vec![0; 3200].into(),
-                },
-            )
-            .unwrap();
+        dom.set_image_fixture(
+            img,
+            Some(elidex_ecs::ImageData {
+                width: 40,
+                height: 20,
+                pixels: vec![0; 3200].into(),
+            }),
+        );
         let lb = run(&mut dom, root);
         assert_eq!(lb.content.size.height, if fixed { 50. } else { 20. });
         let image = get_layout(&dom, img).content;

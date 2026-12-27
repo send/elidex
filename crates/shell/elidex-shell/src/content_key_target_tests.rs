@@ -7,9 +7,8 @@ use elidex_ecs::Entity;
 use super::event_handlers::{handle_key, try_route_click_to_iframe};
 use super::focus::set_focus;
 use super::test_support::{
-    base, build_test_content_state, build_test_content_state_with_url, count_display_lists,
-    drain_browser, entity, eval, event_log, fire_frame_loads, iframe_entity, log_listener_js,
-    user_key, Browser,
+    base, build_test_content_state, build_test_content_state_with_url, drain_browser, entity, eval,
+    event_log, fire_frame_loads, iframe_entity, log_listener_js, take_sends, user_key, Browser,
 };
 use super::{iframe, ContentState};
 use crate::ipc::ModifierState;
@@ -68,13 +67,14 @@ fn frame_pipeline(state: &mut ContentState, frame: Entity) -> &mut crate::Pipeli
     &mut ip.pipeline
 }
 
-/// Render passes and frames shipped by `run`.
-fn cost(browser: &Browser, run: impl FnOnce()) -> (u32, usize) {
+/// Render passes and sends of `run`.
+fn cost(state: &mut ContentState, run: impl FnOnce(&mut ContentState)) -> (u32, usize) {
     crate::RENDER_PASSES.with(|n| n.set(0));
-    run();
+    take_sends(state);
+    run(state);
     (
         crate::RENDER_PASSES.with(std::cell::Cell::get),
-        count_display_lists(browser),
+        take_sends(state),
     )
 }
 
@@ -131,24 +131,24 @@ fn event_handlers_are_listeners() {
 
 #[test]
 fn a_key_that_nothing_hears_costs_nothing() {
-    let (mut state, browser) = setup("<input>");
-    assert_eq!(cost(&browser, || user_key(&mut state, "a")), (0, 0));
+    let (mut state, _browser) = setup("<input>");
+    assert_eq!(cost(&mut state, |state| user_key(state, "a")), (0, 0));
 
-    let (mut state, browser, _) = setup_frame("<input>");
-    assert_eq!(cost(&browser, || user_key(&mut state, "a")), (0, 0));
+    let (mut state, _browser, _) = setup_frame("<input>");
+    assert_eq!(cost(&mut state, |state| user_key(state, "a")), (0, 0));
 }
 
 #[test]
 fn a_listeners_change_is_shipped() {
     let change = "window.addEventListener('keydown', () => \
         document.body.setAttribute('class', 'x'), true)";
-    let (mut state, browser) = setup("");
+    let (mut state, _browser) = setup("");
     eval(&mut state.pipeline, change);
-    assert_eq!(cost(&browser, || user_key(&mut state, "a")).1, 1);
+    assert_eq!(cost(&mut state, |state| user_key(state, "a")).1, 1);
 
-    let (mut state, browser, frame) = setup_frame("");
+    let (mut state, _browser, frame) = setup_frame("");
     eval(frame_pipeline(&mut state, frame), change);
-    assert_eq!(cost(&browser, || user_key(&mut state, "a")).1, 1);
+    assert_eq!(cost(&mut state, |state| user_key(state, "a")).1, 1);
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn tab_from_the_document_takes_the_first_or_last_area() {
         (false, true, None),
         (true, true, None),
     ] {
-        let (mut state, browser) = setup("<input id=a><input id=b><input id=c>");
+        let (mut state, _browser) = setup("<input id=a><input id=b><input id=c>");
         if prevent {
             eval(
                 &mut state.pipeline,
@@ -170,8 +170,8 @@ fn tab_from_the_document_takes_the_first_or_last_area() {
             shift,
             ..ModifierState::default()
         };
-        let shipped = cost(&browser, || {
-            handle_key(&mut state, "keydown", "Tab", "", false, mods);
+        let shipped = cost(&mut state, |state| {
+            handle_key(state, "keydown", "Tab", "", false, mods);
         })
         .1;
         let focused = current_focus(&state.pipeline.dom, state.pipeline.document);

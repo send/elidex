@@ -25,6 +25,7 @@
 
 use crate::{NetClient, NetClientConfig, TransportConfig};
 
+mod blocking;
 mod cancel;
 mod family;
 mod fetch;

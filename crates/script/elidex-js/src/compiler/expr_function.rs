@@ -9,6 +9,7 @@ use crate::bytecode::compiled::{Constant, FunctionName, GlobalDeclarations};
 use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
+use super::legacy::Lowering;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::{CompileError, CompileErrorKind};
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
@@ -251,7 +252,7 @@ pub(super) enum FunctionCreation {
     /// MakeConstructor at step 17.
     ClassConstructor {
         /// The class has no ClassHeritage and has a public instance field, so
-        /// the constructor starts by defining the fields.
+        /// the constructor defines the fields before its parameter prologue.
         initializes_fields: bool,
     },
 }
@@ -286,7 +287,7 @@ fn expected_argument_count(params: &[Param]) -> Result<u16, CompileError> {
 /// `creation` names the spec creation path and sets
 /// `CompiledFunction::has_construct` (see [`FunctionCreation`]).
 pub(super) fn compile_nested_function(
-    _parent_fc: &mut FunctionCompiler,
+    parent_fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
@@ -303,24 +304,17 @@ pub(super) fn compile_nested_function(
     let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    let mut child_fc = FunctionCompiler::new(
+        child_func_idx,
+        root_scope_idx,
+        is_strict,
+        parent_fc.lowering,
+    );
     if let Some(name) = func.name {
         child_fc.name = FunctionName::Source(prog.interner.get(name).to_vec());
     }
     child_fc.is_async = func.is_async;
     child_fc.is_generator = func.is_generator;
-
-    if matches!(
-        creation,
-        FunctionCreation::ClassConstructor {
-            initializes_fields: true
-        }
-    ) {
-        // §10.2.2 [[Construct]] step 6.b, for a base constructor: before the
-        // parameters are evaluated (step 8).
-        child_fc.emit(Op::InitializeFields);
-        child_fc.emit(Op::Pop);
-    }
 
     initialize_var_slots(&mut child_fc, func_scopes, func.params.len());
 
@@ -344,6 +338,21 @@ pub(super) fn compile_nested_function(
         }
     }
 
+    if matches!(
+        creation,
+        FunctionCreation::ClassConstructor {
+            initializes_fields: true
+        }
+    ) {
+        // §10.2.2 [[Construct]] step 6.b, for a base constructor: before the
+        // parameters are evaluated (step 8).  The spec also defines the fields
+        // before it makes `arguments` (step 8, §10.2.11 step 22), but script
+        // cannot see the order of those two.  `arguments` comes first so that no
+        // frame owns the list of arguments while an initializer runs.
+        child_fc.emit(Op::InitializeFields);
+        child_fc.emit(Op::Pop);
+    }
+
     // Apply parameter defaults and unpack destructuring patterns.
     compile_param_prologue(&mut child_fc, prog, analysis, func_scopes, &func.params)?;
 
@@ -365,7 +374,7 @@ pub(super) fn compile_nested_function(
 
 /// Compile an arrow function expression into a `CompiledFunction`.
 pub(super) fn compile_arrow_function(
-    _parent_fc: &mut FunctionCompiler,
+    parent_fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
@@ -381,7 +390,12 @@ pub(super) fn compile_arrow_function(
     let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    let mut child_fc = FunctionCompiler::new(
+        child_func_idx,
+        root_scope_idx,
+        is_strict,
+        parent_fc.lowering,
+    );
     child_fc.is_arrow = true;
     child_fc.is_async = arrow.is_async;
 
@@ -417,6 +431,7 @@ pub(super) fn compile_static_block(
     func_scopes: &mut [FunctionScope],
     statements: &[NodeId<Stmt>],
     span: Span,
+    lowering: Lowering,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::StaticBlock, span)
         .ok_or_else(|| CompileError {
@@ -427,7 +442,7 @@ pub(super) fn compile_static_block(
     let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict, lowering);
     initialize_var_slots(&mut child_fc, func_scopes, 0);
     compile_body(&mut child_fc, prog, analysis, func_scopes, statements)?;
     child_fc.finish(&func_scopes[child_func_idx])

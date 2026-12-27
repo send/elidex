@@ -151,7 +151,7 @@ fn range_boundary_collapses_on_full_data_replace() {
     // `t.data = 'hey'` is `setData`, which DOM §4.10 defines as
     // "replace data with node, offset 0, count node's length, data new
     // value". The "replace data" live-range steps 8-9 then collapse any
-    // boundary inside the replaced span `[0, length]` to the offset (0):
+    // boundary in (0, length] to offset 0. A boundary at 0 stays there:
     // a range at (2, 5) over "hello" → (0, 0). (Before B1.3-i, `setData`
     // routed through `set_text_data`/`TextChange`, which merely *clamped*
     // boundaries to the new length [→ (2, 3)] — not spec-faithful. B1.3-i

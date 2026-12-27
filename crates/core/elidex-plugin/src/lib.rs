@@ -50,14 +50,14 @@ pub use computed_style::{
     is_multicol, validate_area_rectangles, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
     AutoRepeatMode, AutoRepeatTracks, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak,
     BoxSizing, BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan,
-    ComputedStyle, ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display,
-    EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
-    GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems, JustifySelf, LineHeight,
-    ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
-    PageGeometry, PageSelector, PointerEvents, Position, PreparedPage, PreparedPages, TableLayout,
-    TextAlign, TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform,
-    TrackBreadth, TrackRepeat, TrackSection, TrackSize, UnicodeBidi, VerticalAlign,
-    ViewportOverflow, Visibility, WhiteSpace, WritingMode,
+    ComputedStyle, ContentItem, ContentValue, CounterResetEntry, CounterResetKind, Dimension,
+    Direction, Display, EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle,
+    GridAutoFlow, GridLine, GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems,
+    JustifySelf, LineHeight, ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo,
+    NamedPageSize, Overflow, PageGeometry, PageSelector, PointerEvents, Position, PreparedPage,
+    PreparedPages, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    TextOrientation, TextTransform, TrackBreadth, TrackRepeat, TrackSection, TrackSize,
+    UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
 pub use css_keywords::{is_css_wide_keyword, is_excluded_custom_ident};
 pub use dom_string::DomString;

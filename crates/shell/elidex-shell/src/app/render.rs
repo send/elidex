@@ -6,7 +6,7 @@ use accesskit::ActionRequest;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowAttributes;
 
-use elidex_render::DisplayList;
+use elidex_render::Picture;
 use wgpu::{Instance, InstanceDescriptor};
 
 use super::RenderState;
@@ -212,14 +212,14 @@ fn render_egui_output(
     }
 }
 
-/// Render the Vello display list, blit to surface, run an egui callback, and present.
+/// Render the picture with Vello, blit to surface, run an egui callback, and present.
 ///
 /// Shared by both `handle_redraw` and `handle_redraw_with_tabs`. The `egui_fn`
 /// closure receives the egui context and should build any UI panels; its return
 /// value is forwarded to the caller.
 fn with_frame<T: Default>(
     state: &mut RenderState,
-    display_list: &DisplayList,
+    picture: &Picture,
     content: Option<elidex_render::ContentPlacement>,
     egui_fn: impl FnOnce(&mut egui::Ui) -> T,
 ) -> T {
@@ -231,14 +231,14 @@ fn with_frame<T: Default>(
         return T::default();
     }
 
-    // Render the display list to an intermediate texture. `content` places the
-    // display list at the content-area origin + scale (clipped); `None` paints
+    // Render the picture to an intermediate texture. `content` places the
+    // page's list at the content-area origin + scale (clipped); `None` paints
     // it full-surface at the identity transform (legacy/inline). The blit below
     // stays full-surface either way — the offset/scale live in the scene.
     let texture = match state.renderer.render(
         &state.gpu.device,
         &state.gpu.queue,
-        display_list,
+        picture,
         width,
         height,
         content,
@@ -322,7 +322,7 @@ fn with_frame<T: Default>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_redraw_with_tabs(
     state: &mut RenderState,
-    display_list: &DisplayList,
+    picture: &Picture,
     content: Option<elidex_render::ContentPlacement>,
     chrome: &mut crate::chrome::ChromeState,
     can_go_back: bool,
@@ -330,7 +330,7 @@ pub(super) fn handle_redraw_with_tabs(
     tab_infos: &[crate::chrome::TabBarInfo],
     tab_position: crate::chrome::TabBarPosition,
 ) -> Vec<crate::chrome::ChromeAction> {
-    with_frame(state, display_list, content, |ui| {
+    with_frame(state, picture, content, |ui| {
         let mut actions = Vec::new();
         // Tab bar (must be added before chrome bar for correct Top layout).
         if let Some(action) = crate::chrome::build_tab_bar(ui, tab_infos, tab_position) {
@@ -344,21 +344,21 @@ pub(super) fn handle_redraw_with_tabs(
     })
 }
 
-/// Render the display list to the window surface, optionally with an egui chrome overlay.
+/// Render the picture to the window surface, optionally with an egui chrome overlay.
 ///
 /// When `chrome` is provided, the chrome UI is built and rendered on top of
 /// the Vello content using `LoadOp::Load` to preserve the blit output.
 /// Returns any [`ChromeAction`](crate::chrome::ChromeAction) requested by the user.
 pub(super) fn handle_redraw(
     state: &mut RenderState,
-    display_list: &DisplayList,
+    picture: &Picture,
     chrome: Option<&mut crate::chrome::ChromeState>,
     can_go_back: bool,
     can_go_forward: bool,
 ) -> Option<crate::chrome::ChromeAction> {
     // Legacy/inline + empty-tab fallback paint full-surface at identity (no
     // chrome inset to reserve).
-    with_frame(state, display_list, None, |ui| {
+    with_frame(state, picture, None, |ui| {
         chrome.and_then(|chrome| chrome.build(ui, can_go_back, can_go_forward))
     })
 }

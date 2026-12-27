@@ -6,9 +6,10 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use elidex_ecs::{ImageData, LinkStylesheet};
+use elidex_render::Picture;
 
 use super::iframe::{find_iframe_by_name, navigate_iframe};
-use super::test_support::{base, build_test_content_state_with_url, eval, serve_page};
+use super::test_support::{base, build_test_content_state_with_url, eval, sent, serve_page};
 use super::ContentState;
 use crate::{build_pipeline_interactive, re_render, PipelineResult};
 
@@ -120,6 +121,48 @@ fn after_a_frame_load(state: &mut ContentState) {
     );
 }
 
+/// One text change in a page with `frames` frames, each of [`BLOCKS`] blocks: the render,
+/// the send and the taking over of what was sent.
+fn sends_with_frames(frames: usize) {
+    let frame = format!(
+        "<iframe srcdoc='<style>{STYLE}</style><body>{}'></iframe>",
+        blocks()
+    );
+    let (mut state, browser) = build_test_content_state_with_url(
+        &format!(
+            "<style>{STYLE}</style><body><p id=t>x</p>{}{}",
+            blocks(),
+            frame.repeat(frames)
+        ),
+        base(),
+    );
+    let mut picture = Picture::default();
+    state.send_picture();
+    for update in sent(&browser) {
+        picture.apply(update);
+    }
+    let dom = &state.pipeline.dom;
+    let shown = dom.query_by_tag("iframe").into_iter().filter(|&frame| {
+        dom.iframe_navigable(frame)
+            .is_some_and(|id| picture.frame(&id).is_some())
+    });
+    assert_eq!(shown.count(), frames);
+    let times = (0..RENDERS)
+        .map(|n| {
+            let change = format!("document.getElementById('t').textContent = '{n}'");
+            eval(&mut state.pipeline, &change);
+            let start = Instant::now();
+            state.re_render();
+            state.send_picture();
+            for update in sent(&browser) {
+                picture.apply(update);
+            }
+            start.elapsed()
+        })
+        .collect();
+    eprintln!("a text change, {frames} frames: {:.3} ms", median(times));
+}
+
 #[test]
 #[ignore = "a measurement"]
 fn frame_render_timing() {
@@ -172,7 +215,7 @@ fn frame_render_timing() {
             height,
             pixels,
         };
-        p.dom.world_mut().insert_one(image, image_data).unwrap();
+        p.dom.set_image_fixture(image, Some(image_data));
     }
     let links = p.dom.query_by_tag("link");
     for &link in &links {
@@ -199,4 +242,7 @@ fn frame_render_timing() {
                 .source = source.into();
         },
     );
+    for frames in [0, 1, 5] {
+        sends_with_frames(frames);
+    }
 }

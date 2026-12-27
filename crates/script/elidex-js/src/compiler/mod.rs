@@ -15,6 +15,7 @@ mod expr_member;
 mod expr_object;
 mod expr_ops;
 pub mod function;
+mod legacy;
 mod pattern_node;
 pub mod resolve;
 mod stmt;
@@ -26,9 +27,11 @@ use crate::ast::Program;
 use crate::ast::{ExprKind, StmtKind};
 use crate::bytecode::compiled::CompiledScript;
 use crate::scope::ScopeAnalysis;
+use crate::vm::CompileOptions;
 
 use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
+use legacy::Lowering;
 use resolve::build_function_scopes;
 
 /// Compilation error.
@@ -80,19 +83,21 @@ impl std::error::Error for CompileError {}
 /// * `program` — The parsed AST (from [`parse_script`](crate::parse_script) or [`parse_module`](crate::parse_module))
 /// * `analysis` — Scope analysis result (from [`analyze_scopes`](crate::analyze_scopes))
 /// * `source` — Original source text (kept for error messages)
+/// * `options` — What the realm that compiles the program has installed
 ///
 /// # Returns
 /// A `CompiledScript` containing the top-level bytecode and all nested functions.
-pub fn compile(
+pub(crate) fn compile(
     program: &Program,
     analysis: &ScopeAnalysis,
     source: &str,
+    options: CompileOptions,
 ) -> Result<CompiledScript, CompileError> {
     let mut func_scopes = build_function_scopes(analysis)?;
 
     let is_strict = analysis.scopes.first().is_some_and(|s| s.is_strict);
 
-    let mut fc = FunctionCompiler::new(0, 0, is_strict);
+    let mut fc = FunctionCompiler::new(0, 0, is_strict, Lowering::new(options));
 
     initialize_var_slots(&mut fc, &func_scopes, 0);
     compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;
@@ -107,8 +112,11 @@ pub fn compile(
 }
 
 /// Convenience: parse + analyze + compile in one step.
-pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
-    compile_script_if(source, |_| Ok(()))
+pub(crate) fn compile_script(
+    source: &str,
+    options: CompileOptions,
+) -> Result<CompiledScript, CompileError> {
+    compile_script_if(source, options, |_| Ok(()))
 }
 
 /// [`compile_script`] for a source built by putting a function body between
@@ -122,8 +130,11 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
 /// handler* step 3.9 creates the function with OrdinaryFunctionCreate, which
 /// binds no name of its own for the body to read.
 #[cfg(feature = "engine")]
-pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript, CompileError> {
-    compile_script_if(source, |program| {
+pub(crate) fn compile_function_expression(
+    source: &str,
+    options: CompileOptions,
+) -> Result<CompiledScript, CompileError> {
+    let function_only = |program: &mut Program| {
         let expr = match &*program.body {
             [only] => match program.stmts.get(*only).kind {
                 StmtKind::Expression(expr) => Some(expr),
@@ -142,11 +153,13 @@ pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript
             kind: CompileErrorKind::Syntax,
             message: "the source is not a function body".to_string(),
         })
-    })
+    };
+    compile_script_if(source, options, function_only)
 }
 
 fn compile_script_if(
     source: &str,
+    options: CompileOptions,
     accept: impl FnOnce(&mut Program) -> Result<(), CompileError>,
 ) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
@@ -166,7 +179,7 @@ fn compile_script_if(
             message: format!("scope errors: {:?}", analysis.errors),
         });
     }
-    compile(&output.program, &analysis, source)
+    compile(&output.program, &analysis, source, options)
 }
 
 #[cfg(test)]
@@ -175,7 +188,8 @@ mod tests {
     use crate::bytecode::disasm::disassemble_script;
 
     fn compile_and_disasm(source: &str) -> String {
-        let script = compile_script(source).expect("compilation failed");
+        let script =
+            compile_script(source, CompileOptions::not_installed()).expect("compilation failed");
         disassemble_script(&script)
     }
 

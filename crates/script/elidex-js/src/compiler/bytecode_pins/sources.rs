@@ -239,6 +239,14 @@ const OTHERS: &[(&str, &str)] = &[
     ("typeof/let", "let x; typeof x;"),
     ("typeof/parameter", "function f(x) { return typeof x; }"),
     ("typeof/property", "typeof o.x;"),
+    ("assign-paren", "(x) = 1;"),
+    ("assign-function", "x = function () {};"),
+    ("pattern-default-assign", "[y = (x = 1)] = [];"),
+    ("param-default-assign", "function f(a = (x = 1)) {}"),
+    (
+        "class-in-function",
+        "function f() { class A extends (x = B) { [x = 1]() {} [x = 2] = (x = 3); static { x = 4; } } x = 5; }",
+    ),
 ];
 
 /// Global stores in the code of a class, which is strict in any script
@@ -284,6 +292,14 @@ const NESTED: &[(&str, &str)] = &[
     (
         "nested/inner-only",
         "function o() { function i() { 'use strict'; x = 1; } x = 2; }",
+    ),
+    (
+        "nested/strict-arrow",
+        "() => { \"use strict\"; x = 1; }; x = 2;",
+    ),
+    (
+        "nested/param-default",
+        "function f() { \"use strict\"; function g(a = (x = 1)) {} } x = 2;",
     ),
 ];
 

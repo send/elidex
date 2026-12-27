@@ -211,6 +211,85 @@ fn a_right_float_is_at_the_end_edge_of_its_own_container() {
     );
 }
 
+/// A float wider than its container goes down only for a float that is in its way: rule 3 for
+/// one on the other side, rule 7 for one on its own side that keeps it from the edge of its
+/// container. Otherwise it is as high as possible (rule 8) and passes the far edge.
+#[test]
+fn a_float_wider_than_its_container_goes_down_for_the_floats_in_its_way() {
+    let narrow = |margin: u32, side: &str| {
+        wrap(
+            &format!("width:100px;margin-left:{margin}px"),
+            [float(side, 150)],
+        )
+    };
+    check(
+        WIDE,
+        &[
+            (
+                "clear of a right float, left",
+                vec![right(30), narrow(0, "left")],
+                &[[930., 0.], [0., 0.]],
+            ),
+            (
+                "clear of a left float, right",
+                vec![left(30), narrow(860, "right")],
+                &[[0., 0.], [810., 0.]],
+            ),
+            (
+                "over a right float past the edge, left",
+                vec![wrap("width:150px", [right(30)]), narrow(0, "left")],
+                &[[120., 0.], [0., 20.]],
+            ),
+            (
+                "over a left float past the edge, right",
+                vec![
+                    wrap("width:150px;margin-left:810px", [left(30)]),
+                    narrow(860, "right"),
+                ],
+                &[[810., 0.], [810., 20.]],
+            ),
+            (
+                "a left float past the near edge, left",
+                vec![left(60), narrow(50, "left")],
+                &[[0., 0.], [50., 20.]],
+            ),
+            (
+                "a right float past the near edge, right",
+                vec![right(60), narrow(810, "right")],
+                &[[900., 0.], [760., 20.]],
+            ),
+            (
+                "a left float short of the near edge, left",
+                vec![left(30), narrow(50, "left")],
+                &[[0., 0.], [50., 0.]],
+            ),
+            (
+                "a right float short of the near edge, right",
+                vec![right(30), narrow(810, "right")],
+                &[[930., 0.], [760., 0.]],
+            ),
+            (
+                "a left float up to the near edge, left",
+                vec![left(50), narrow(50, "left")],
+                &[[0., 0.], [50., 0.]],
+            ),
+            (
+                "a right float up to the near edge, right",
+                vec![right(50), narrow(810, "right")],
+                &[[910., 0.], [760., 0.]],
+            ),
+            (
+                "two levels",
+                vec![
+                    right(30),
+                    wrap("width:300px;padding-left:20px", [narrow(10, "left")]),
+                ],
+                &[[930., 0.], [30., 0.]],
+            ),
+        ],
+    );
+}
+
 /// `left` and `right` are line sides, so `direction` moves the boxes and not the sides.
 #[test]
 fn the_sides_stay_in_a_right_to_left_container() {

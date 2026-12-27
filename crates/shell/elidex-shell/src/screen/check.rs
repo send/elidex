@@ -45,6 +45,7 @@ pub(super) struct ObservedNode {
     /// The node itself, or the parent of a generated node: a new pass replaces
     /// generated entities.
     pub owner: Entity,
+    pub image_dimensions: Option<(u32, u32)>,
     pub generated_index: Option<usize>,
     pub style: ComputedStyle,
     pub fragments: Vec<elidex_ecs::FragmentView>,
@@ -87,6 +88,7 @@ pub(super) fn observe(
             } else {
                 e
             },
+            image_dimensions: dom.image_dimensions(e),
             generated_index: generated.then(|| dom.index_in_parent(e).expect("connected")),
             style: style.clone(),
             fragments: geometry.box_fragments(e).collect(),

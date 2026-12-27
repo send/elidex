@@ -241,8 +241,8 @@ pub(super) fn require_range_receiver(
 }
 
 /// Recover a [`RangeId`] from a function argument (e.g.
-/// `compareBoundaryPoints(how, sourceRange)`).  Errors with the
-/// canonical Chrome/Firefox "parameter is not of type 'Range'" message.
+/// `compareBoundaryPoints(how, sourceRange)`). Web IDL §3.6 interface
+/// conversion requires a TypeError. Its diagnostic wording is VM-defined.
 fn require_range_arg(
     ctx: &NativeContext<'_>,
     arg: JsValue,

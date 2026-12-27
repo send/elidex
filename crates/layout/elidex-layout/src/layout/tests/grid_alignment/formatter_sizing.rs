@@ -78,24 +78,25 @@ fn inline_image_reconciles_its_auto_axis_with_the_authored_opposite_axis() {
             let image = dom.create_element_ownerless_fixture("img", Attributes::default());
             assert!(dom.append_child(doc, image));
             dom.world_mut()
-                .insert(
+                .insert_one(
                     image,
-                    (
-                        ComputedStyle {
-                            display: Display::InlineBlock,
-                            writing_mode: mode,
-                            width,
-                            height,
-                            ..Default::default()
-                        },
-                        elidex_ecs::ImageData {
-                            width: 60,
-                            height: 30,
-                            pixels: vec![0; 60 * 30 * 4].into(),
-                        },
-                    ),
+                    ComputedStyle {
+                        display: Display::InlineBlock,
+                        writing_mode: mode,
+                        width,
+                        height,
+                        ..Default::default()
+                    },
                 )
                 .unwrap();
+            dom.set_image_fixture(
+                image,
+                Some(elidex_ecs::ImageData {
+                    width: 60,
+                    height: 30,
+                    pixels: vec![0; 60 * 30 * 4].into(),
+                }),
+            );
             layout(&mut dom, image, paged);
             assert_eq!(get_layout(&dom, image).content.size, Size::new(120., 60.));
         }
@@ -429,16 +430,14 @@ fn mixed_row_baselines_are_relative_to_the_grid_after_measurement() {
             style
         };
         let image = add(&mut dom, Some(root), padded(block(), 3.));
-        dom.world_mut()
-            .insert_one(
-                image,
-                elidex_ecs::ImageData {
-                    width: 40,
-                    height: 20,
-                    pixels: vec![0; 3200].into(),
-                },
-            )
-            .unwrap();
+        dom.set_image_fixture(
+            image,
+            Some(elidex_ecs::ImageData {
+                width: 40,
+                height: 20,
+                pixels: vec![0; 3200].into(),
+            }),
+        );
         let nested = add(&mut dom, Some(root), padded(grid(1), 6.));
         let inner = add(&mut dom, Some(nested), block());
         for parent in [text, inner] {

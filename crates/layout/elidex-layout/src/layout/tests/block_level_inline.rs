@@ -392,16 +392,14 @@ fn a_block_image_is_centred() {
         };
         centred(&mut style);
         let image = child(&mut dom, body, "img", style);
-        dom.world_mut()
-            .insert_one(
-                image,
-                elidex_ecs::ImageData {
-                    width: natural,
-                    height: 1,
-                    pixels: vec![0; natural as usize * 4].into(),
-                },
-            )
-            .unwrap();
+        dom.set_image_fixture(
+            image,
+            Some(elidex_ecs::ImageData {
+                width: natural,
+                height: 1,
+                pixels: vec![0; natural as usize * 4].into(),
+            }),
+        );
         run(&mut dom);
         let border = get_layout(&dom, image).border_box();
         assert_eq!(

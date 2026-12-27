@@ -350,9 +350,11 @@ pub(super) fn trace_work_list(
                 }
             }
             ObjectKind::PromiseCapability {
-                result, resolve, reject, combinator,
+                result,
+                resolve,
+                reject,
             } => {
-                for id in [*result, *resolve, *reject].into_iter().chain(*combinator) {
+                for id in [*result, *resolve, *reject] {
                     mark_object(id, obj_marks, work);
                 }
             }
@@ -843,9 +845,9 @@ pub(super) fn trace_work_list(
                 // filter ObjectId.)
                 if tree_walker_instances.get(walker_id) == Some(&ObjectId(obj_idx)) {
                     if let Some(state) = tree_walker_states.get(walker_id) {
-                        if let Some(bits) = state.filter_object_id {
+                        if let Some(filter) = &state.filter {
                             #[allow(clippy::cast_possible_truncation)]
-                            mark_object(ObjectId(bits as u32), obj_marks, work);
+                            mark_object(ObjectId(filter.callback_bits as u32), obj_marks, work);
                         }
                     }
                 }
@@ -855,9 +857,9 @@ pub(super) fn trace_work_list(
                 if node_iterator_instances.get(iterator_id) == Some(&ObjectId(obj_idx)) {
                     if let Ok(guard) = node_iterator_states_shared.lock() {
                         if let Some(state) = guard.get(iterator_id) {
-                            if let Some(bits) = state.filter_object_id {
+                            if let Some(filter) = &state.filter {
                                 #[allow(clippy::cast_possible_truncation)]
-                                mark_object(ObjectId(bits as u32), obj_marks, work);
+                                mark_object(ObjectId(filter.callback_bits as u32), obj_marks, work);
                             }
                         }
                     }

@@ -96,8 +96,8 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
     let mut frames = 0;
     while frames < 2 {
         match receive(&state) {
-            IframeToBrowser::DisplayListReady { .. } => frames += 1,
-            IframeToBrowser::DocumentLoaded(_) => {}
+            IframeToBrowser::Picture(_) => frames += 1,
+            IframeToBrowser::DocumentLoaded(_) | IframeToBrowser::WantsAnimationFrame(_) => {}
             IframeToBrowser::RequestFrame(_) => panic!("hidden child requested a frame"),
         }
     }
@@ -125,7 +125,9 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
                     .unwrap();
                 admitted += 1;
             }
-            IframeToBrowser::DisplayListReady { .. } | IframeToBrowser::DocumentLoaded(_) => {}
+            IframeToBrowser::Picture(_)
+            | IframeToBrowser::DocumentLoaded(_)
+            | IframeToBrowser::WantsAnimationFrame(_) => {}
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
@@ -149,7 +151,6 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
         generation: activation.generation,
         needs_animation_frame: false,
         channel: parent,
-        display_list: elidex_render::DisplayList::default(),
         thread: None,
     });
     state
@@ -203,7 +204,6 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         generation,
         needs_animation_frame: true,
         channel: parent,
-        display_list: elidex_render::DisplayList::default(),
         thread: None,
     });
     state
@@ -701,7 +701,7 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
             if probe_attr(&child.pipeline, "x", "reported").is_some() {
                 break;
             }
-            before = format!("{:?}", child.cached_display_list);
+            before = format!("{:?}", child.pipeline.display_list);
             assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
         }
         let child = in_process_entry(&state);
@@ -710,7 +710,7 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
             Some("2"),
             "visible: {visible}"
         );
-        let painted = format!("{:?}", child.cached_display_list) != before;
+        let painted = format!("{:?}", child.pipeline.display_list) != before;
         assert!(painted || child.needs_render, "visible: {visible}");
         assert!(painted || !visible, "visible: {visible}");
     }

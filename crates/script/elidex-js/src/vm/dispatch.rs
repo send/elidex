@@ -11,7 +11,6 @@ use super::coerce_ops::{
 };
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
-use super::global_env::GlobalReference;
 use super::value::{FrameCompletion, GeneratorStatus, JsValue, VmError};
 use super::VmInner;
 
@@ -203,21 +202,16 @@ impl VmInner {
                     }
                 }
                 Op::SetGlobalRef => {
-                    let name_idx = self.read_u32_op();
-                    let ic_idx = self.read_u32_op() as usize;
-                    // The value stays on the stack, a root, while a setter runs.
-                    let value = self.peek()?;
-                    let below = self.stack.len().checked_sub(2);
-                    let reference = below
-                        .and_then(|at| GlobalReference::from_stack_value(self.stack[at]))
-                        .ok_or_else(|| VmError::internal("no reference under the value"))?;
-                    match self.ic_set_global_ref(func_id, name_idx, ic_idx, reference, value) {
-                        Ok(()) => {
-                            self.pop()?;
-                            self.pop()?;
-                            self.stack.push(value);
-                        }
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    let store = self.read_global_store()?;
+                    if let Err(e) = self.set_global_ref(func_id, store) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                Op::LegacySetGlobalRef => {
+                    let store = self.read_global_store()?;
+                    if let Err(e) = self.legacy_set_global_ref(func_id, store) {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::InitializeGlobalBinding => {
@@ -843,12 +837,6 @@ impl VmInner {
                 | Op::AsyncIteratorReturn
                 | Op::CheckIteratorReturn) => {
                     if let Err(e) = self.async_iterator_op(op) {
-                        // VM-defined guard for synchronous calls only. Once
-                        // a reaction rejects with RangeError it is an ordinary
-                        // JS rejection subject to §7.4.15 step 5.
-                        if op == Op::AsyncIteratorReturn && e.is_resource_limit() {
-                            return Err(e);
-                        }
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
@@ -907,9 +895,14 @@ impl VmInner {
                     let key_count = usize::from(self.read_u16_op());
                     self.op_set_instance_elements(key_count)?;
                 }
-                // It only starts the call: an error here is a VM invariant
-                // violation, propagated and not made catchable.
-                Op::InitializeFields => self.op_initialize_fields()?,
+                // It pushes the frame of the initializer.  A refused push is
+                // thrown here, as for any call (ECMA-262 §10.2.2 [[Construct]]
+                // step 6.c, §13.3.7.1 SuperCall step 12).
+                Op::InitializeFields => {
+                    if let Err(e) = self.op_initialize_fields() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::SetPrototype | Op::SetLiteralPrototype => {
                     let parent = self.pop()?;
                     let child = self.peek()?;

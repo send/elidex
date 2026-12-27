@@ -9,19 +9,23 @@ use super::super::Vm;
 use super::tests_eval_result_root_gc::install_arm_gc;
 use super::tests_scope_entry::{check_bodies, check_scripts};
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 const DESCRIPTOR: &str =
     "const desc = (o, k) => JSON.stringify(Object.getOwnPropertyDescriptor(o, k)); ";
 
 fn assert_rejected(sources: &[&str]) {
     for source in sources {
-        assert!(compile_script(source).is_err(), "accepted: {source}");
+        assert!(
+            compile_script(source, CompileOptions::not_installed()).is_err(),
+            "accepted: {source}"
+        );
     }
 }
 
 fn assert_accepted(sources: &[&str]) {
     for source in sources {
-        if let Err(e) = compile_script(source) {
+        if let Err(e) = compile_script(source, CompileOptions::not_installed()) {
             panic!("{e}: {source}");
         }
     }
@@ -570,7 +574,9 @@ fn a_function_with_too_many_locals_is_rejected() {
         "(class extends Object {});",
     ] {
         let source = format!("{{ {full}{one_more} }}");
-        let error = compile_script(&source).map(|_| ()).expect_err(one_more);
+        let error = compile_script(&source, CompileOptions::not_installed())
+            .map(|_| ())
+            .expect_err(one_more);
         assert!(error.message.contains("local"), "{error}: {one_more}");
     }
 }

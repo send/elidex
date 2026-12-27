@@ -12,17 +12,6 @@ all-features = true
 unmaintained = "workspace"
 yanked = "warn"
 ignore = [
-    # RUSTSEC-2026-0194 / RUSTSEC-2026-0195 — quick-xml 0.39.4 DoS-class issues
-    # (quadratic duplicate-attribute check; unbounded NsReader namespace
-    # allocation).  Fix = quick-xml >=0.41.0, unreachable: quick-xml is
-    # transitive-only via wayland-scanner 0.31.10 (`^0.39`) and zbus_xml 5.1.1
-    # (`^0.39`) — no parent release accepts 0.41 yet.  Exposure: build-time
-    # proc-macro XML (trusted vendored wayland protocols) + Linux D-Bus
-    # introspection XML; no web-content-facing quick-xml path.  REMOVAL TRIGGER:
-    # zbus_xml >5.1.1 (upstream zbus main already on 0.41) + a wayland-scanner
-    # release past ^0.39/^0.40 — re-check on the next Dependabot cycle.
-    "RUSTSEC-2026-0194",
-    "RUSTSEC-2026-0195",
     # RUSTSEC-2026-0206 — rustybuzz 0.20.1 is unmaintained (advisory-only, no
     # known vulnerability).  rustybuzz is a DIRECT dependency of elidex-shaping
     # (workspace-pinned `rustybuzz = "0.20"`) for HarfBuzz-parity text shaping.
@@ -34,17 +23,6 @@ ignore = [
     # migration lands (tracked as its own slot) — at which point this ignore and
     # the workspace rustybuzz pin are both deleted together.
     "RUSTSEC-2026-0206",
-    # RUSTSEC-2026-0724 — zbus 5.16.0 stops reading a D-Bus connection at a
-    # message whose header has a field code it does not know (denial of service).
-    # Fix = zbus >=6.9.0, unreachable: zbus is transitive-only via accesskit_unix
-    # 0.21.1, atspi-common 0.13.0 and atspi-proxies 0.13.0, whose latest releases
-    # still ask for zbus 5, and no 5.x release has the fix.  Exposure: the
-    # accessibility D-Bus connection on Linux only — a peer on the same machine
-    # that can send to it could cut it off; web content cannot reach this: its
-    # text is only ever a value inside a message, and zbus writes the header
-    # fields itself, from a fixed set.  REMOVAL TRIGGER: accesskit_unix and atspi
-    # releases that accept zbus >=6.9 — re-check on the next Dependabot cycle.
-    "RUSTSEC-2026-0724",
 ]
 
 [licenses]
@@ -71,14 +49,6 @@ allow = [
 multiple-versions = "warn"
 wildcards = "allow"
 deny = [
-    # Tripwire for the RUSTSEC-2026-0194/0195 advisories.ignore above: cargo-deny
-    # ignores are per-advisory-ID (global), so pin quick-xml to its two reviewed
-    # transitive parents.  Any NEW direct dependent (e.g. a web-content XML path)
-    # fails this bans check and forces re-evaluating the ignore.
-    { name = "quick-xml", wrappers = ["wayland-scanner", "zbus_xml"] },
-    # The same tripwire for the RUSTSEC-2026-0724 ignore: any other direct
-    # dependent of zbus fails here and forces re-evaluating that ignore.
-    { name = "zbus", wrappers = ["accesskit_unix", "atspi-common", "atspi-proxies"] },
     # These run code on another stack than the thread's own, which invalidates
     # the bound that elidex-js caches per thread (`src/stack_guard.rs`).
     { name = "stacker" },
