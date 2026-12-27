@@ -310,6 +310,7 @@ impl VmInner {
                 None
             }
             ObjectKind::FileList
+            | ObjectKind::DOMStringList(_)
             | ObjectKind::TouchList
             | ObjectKind::DataTransferItemList { .. } => {
                 let index = match key {

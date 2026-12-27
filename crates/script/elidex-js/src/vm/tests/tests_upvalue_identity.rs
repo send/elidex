@@ -180,7 +180,8 @@ fn share_in_a_finally_body_on_every_way_into_it() {
     }
 }
 
-/// `arguments` has its own elements (this engine is strict only), and is itself one binding.
+/// `arguments` has its own elements (it is unmapped in all code, until
+/// `#11-vm-legacy-mapped-arguments`), and is itself one binding.
 #[test]
 fn arguments_is_one_binding_apart_from_the_parameters() {
     check(&[

@@ -30,7 +30,9 @@ pub struct FunctionObject {
 pub enum ThisMode {
     /// Arrow function: inherits `this` from enclosing scope.
     Lexical,
-    /// Strict function: `this` is exactly what was passed.
+    /// Every other function: `this` is exactly what was passed, as in strict
+    /// code.  A function that is not strict is the same here, until
+    /// `#11-vm-legacy-this-coercion`.
     Strict,
 }
 
@@ -135,7 +137,7 @@ pub struct JsCalleeInfo {
 ///   constructible: `Crypto`, `SubtleCrypto`, `Storage`, `Selection`,
 ///   `TreeWalker`, `NodeIterator`, `CustomElementRegistry`,
 ///   `ReadableStreamDefaultController`, `BeforeUnloadEvent`,
-///   `FileList`, `TouchList`, `DataTransferItem(List)`,
+///   `FileList`, `DOMStringList`, `TouchList`, `DataTransferItem(List)`,
 ///   `CanvasRenderingContext2D`, `OffscreenCanvasRenderingContext2D`,
 ///   `AbortSignal` (no `constructor()` in its WebIDL — instances come
 ///   from `new AbortController().signal` / the static `AbortSignal.abort`

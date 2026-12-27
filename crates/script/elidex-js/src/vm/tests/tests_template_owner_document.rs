@@ -17,7 +17,7 @@
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_script_session::SessionCore;
 
-use super::super::test_helpers::{bind_vm, eval_str, with_page};
+use super::super::test_helpers::{bind_vm, eval_str, parsed_page_cell, with_page};
 use super::super::Vm;
 
 /// The result array `r` and the reference template `tpl` (memo §6: `tpl` is
@@ -45,25 +45,6 @@ impl Drop for Bound {
     fn drop(&mut self) {
         self.0.unbind();
     }
-}
-
-/// A cell on a page whose initial HTML is parsed by one parser tier
-/// (`strict` = Tier-1, else the tolerant html5ever converter).
-fn parsed_page_cell(strict: bool, html: &str, script: &str) -> String {
-    let mut parsed = if strict {
-        elidex_html_parser::parse_strict(html).expect("conforming input parses strict")
-    } else {
-        elidex_html_parser::parse_html(html)
-    };
-    let mut session = SessionCore::new();
-    let mut bound = Bound(Vm::new());
-    #[allow(unsafe_code)]
-    // SAFETY: `parsed.dom` and `session` are declared before `bound`, so the
-    // guard unbinds (on return or unwind) before either is dropped.
-    unsafe {
-        bind_vm(&mut bound.0, &mut session, &mut parsed.dom, parsed.document);
-    }
-    run_in(&mut bound.0, script)
 }
 
 /// `<html><head></head><body></body></html>` built in `doc` (the shape of
@@ -166,6 +147,7 @@ fn t3(strict: bool) -> String {
     parsed_page_cell(
         strict,
         T3_HTML,
+        PRELUDE,
         &format!(
             "{T3} r.push(a.content.ownerDocument !== document, \
              a.content.firstChild.ownerDocument === a.content.ownerDocument);"
@@ -189,6 +171,7 @@ fn t3_control() {
         let got = parsed_page_cell(
             strict,
             T3_HTML,
+            PRELUDE,
             &format!(
                 "{T3} r.push(a.content.firstChild.ownerDocument === a.content.ownerDocument);"
             ),
@@ -203,7 +186,7 @@ const T4_HTML: &str = "<!DOCTYPE html><html><head></head><body>\
 const T4: &str = "var o = document.getElementById('o'); var i = o.content.firstChild;";
 
 fn t4(strict: bool, legs: &str) -> String {
-    parsed_page_cell(strict, T4_HTML, &format!("{T4} r.push({legs});"))
+    parsed_page_cell(strict, T4_HTML, PRELUDE, &format!("{T4} r.push({legs});"))
 }
 
 const T4_LEGS: &str = "i.ownerDocument === o.content.ownerDocument, \
@@ -364,6 +347,7 @@ fn t11_document_clone_contents_owner() {
     let got = parsed_page_cell(
         true,
         T11_HTML,
+        PRELUDE,
         &format!("{T11} r.push(x !== dc, x !== tpl.content.ownerDocument);"),
     );
     assert_eq!(got, "true,true");
@@ -374,6 +358,7 @@ fn t11_control() {
     let got = parsed_page_cell(
         true,
         T11_HTML,
+        PRELUDE,
         &format!("{T11} r.push(x !== tpl.content.ownerDocument);"),
     );
     assert_eq!(got, "true");
@@ -390,6 +375,7 @@ fn t12_declarative_shadow_in_contents_strict() {
     let got = parsed_page_cell(
         true,
         T12_HTML,
+        PRELUDE,
         &format!(
             "{T12} r.push(h.shadowRoot.ownerDocument === t.content.ownerDocument, \
              span.ownerDocument === t.content.ownerDocument, \
@@ -404,6 +390,7 @@ fn t12_control() {
     let got = parsed_page_cell(
         true,
         T12_HTML,
+        PRELUDE,
         &format!(
             "{T12} r.push(h.shadowRoot.ownerDocument === t.content.ownerDocument, \
              span.ownerDocument === t.content.ownerDocument);"
@@ -421,6 +408,7 @@ fn t12_variant(strict: bool) -> String {
     parsed_page_cell(
         strict,
         T12V_HTML,
+        PRELUDE,
         &format!("{T12V} r.push(sr.ownerDocument !== document);"),
     )
 }
@@ -441,6 +429,7 @@ fn t12_variant_control() {
         let got = parsed_page_cell(
             strict,
             T12V_HTML,
+            PRELUDE,
             &format!("{T12V} r.push(sr.ownerDocument === d.ownerDocument);"),
         );
         assert_eq!(got, "true", "strict = {strict}");
@@ -524,6 +513,7 @@ fn t19(strict: bool, inside: &str) -> String {
     parsed_page_cell(
         strict,
         T19_HTML,
+        PRELUDE,
         &format!(
             "{T19} r.push({inside}); document.body.append(s.content); \
              r.push(v.ownerDocument === document, w.ownerDocument === document);"
@@ -577,6 +567,8 @@ fn t20_control() {
 }
 
 // ---- T22: a raw handler in contents reads null ----
+// The raw value is set at the fragment parse, the element's creation; the compile
+// gate reads it as null while the node document is the inert one.
 const T22: &str = "tpl.innerHTML = '<b onclick=\"1\">'; var x = tpl.content.firstChild;";
 
 #[test]
@@ -604,7 +596,7 @@ const T23_CONTROL_LEGS: &str = "b.ownerDocument === tpl.content.ownerDocument";
 fn t23_parsed(strict: bool, legs: &str) -> String {
     parsed_page_cell(
         strict,
-        T23_I_HTML,
+        T23_I_HTML, PRELUDE,
         &format!("var tpl = document.getElementById('p'); var b = tpl.content.firstChild; r.push({legs});"),
     )
 }

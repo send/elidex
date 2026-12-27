@@ -26,6 +26,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::idl_coerce::require_arg;
 use elidex_indexeddb::cursor::CursorDirection;
 use elidex_indexeddb::cursor_checks::{
     advance_count_is_valid, check_continue_key, check_continue_primary_key,
@@ -400,7 +401,7 @@ pub(crate) fn native_cursor_advance(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "advance")?;
-    let count_arg = value::require_arg(args, 0, "IDBCursor", "advance", 1)?;
+    let count_arg = require_arg(args, 0, "IDBCursor", "advance", 1)?;
     let count = enforce_range_unsigned_long(ctx, count_arg)?;
     // Step 1, before the state of the transaction.
     if !advance_count_is_valid(count) {
@@ -420,8 +421,8 @@ pub(crate) fn native_cursor_continue_primary_key(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "continuePrimaryKey")?;
-    let key_arg = value::require_arg(args, 0, "IDBCursor", "continuePrimaryKey", 2)?;
-    let pk_arg = value::require_arg(args, 1, "IDBCursor", "continuePrimaryKey", 2)?;
+    let key_arg = require_arg(args, 0, "IDBCursor", "continuePrimaryKey", 2)?;
+    let pk_arg = require_arg(args, 1, "IDBCursor", "continuePrimaryKey", 2)?;
     // Steps 2 and 3.
     let txn = cursor_txn(ctx, cursor_id)?;
     object_store::require_active(ctx, txn, "continuePrimaryKey")?;
@@ -503,7 +504,7 @@ pub(crate) fn native_cursor_update(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "update")?;
-    let value_arg = value::require_arg(args, 0, "IDBCursor", "update", 1)?;
+    let value_arg = require_arg(args, 0, "IDBCursor", "update", 1)?;
     let txn = require_writable_cursor(ctx, cursor_id, "update")?;
     // §4.9 update step 8: clone the value (txn inactive during the clone,
     // §5.11), then re-check active (a getter could have aborted the txn).

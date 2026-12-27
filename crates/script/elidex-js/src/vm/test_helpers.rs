@@ -244,6 +244,39 @@ pub(crate) fn run(vm: &mut Vm, script: &str) -> String {
     eval_str(vm, "r.join()")
 }
 
+/// Bind a VM to a page whose initial HTML is parsed by one parser tier
+/// (`strict` = Tier-1, else the tolerant html5ever converter) before the bind,
+/// run `prelude` (which defines the result array `r`) then `script` (which
+/// pushes into `r`), return `r.join()`.
+#[cfg(test)]
+pub(crate) fn parsed_page_cell(strict: bool, html: &str, prelude: &str, script: &str) -> String {
+    let mut out = String::new();
+    with_bound_vm(
+        |vm, session, dom, _doc| {
+            let parsed = if strict {
+                elidex_html_parser::parse_strict(html).expect("conforming input parses strict")
+            } else {
+                elidex_html_parser::parse_html(html)
+            };
+            // The parser builds its own World, which takes the fresh one's place.
+            *dom = parsed.dom;
+            #[allow(unsafe_code)]
+            // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
+            // unbinds, and nothing touches them through a Rust reference after this
+            // call returns (the closure's `&mut` borrows end here).
+            unsafe {
+                bind_vm(vm, session, dom, parsed.document);
+            }
+        },
+        |vm| {
+            vm.eval(prelude).expect("prelude");
+            vm.eval(script).expect("cell script");
+            out = eval_str(vm, "r.join()");
+        },
+    );
+    out
+}
+
 /// Resolve the `Entity` behind a `HostObject` wrapper value.
 #[cfg(test)]
 pub(crate) fn entity_of(vm: &Vm, value: JsValue) -> Entity {

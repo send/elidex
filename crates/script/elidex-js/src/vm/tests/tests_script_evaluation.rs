@@ -504,7 +504,8 @@ mod scopes {
         });
     }
 
-    /// `top` has no setter: Set (ECMA-262 §7.3.4) throws in strict code.
+    /// `top` has no setter: Set (ECMA-262 §7.3.4) throws, as core runs all code
+    /// with the strict instructions.
     #[test]
     fn var_top_with_an_initializer_throws() {
         with_page(|vm| {

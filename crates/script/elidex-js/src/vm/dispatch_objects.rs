@@ -509,8 +509,8 @@ impl VmInner {
     /// The shared end of the two delete opcodes: `[[Delete]]`, then push `true`.
     fn finish_delete(&mut self, id: ObjectId, pk: PropertyKey) -> Result<(), VmError> {
         // §13.5.1.2 step 4.f: `delete` operator throws TypeError in strict
-        // mode when [[Delete]] returns false.  All code is strict, so we
-        // always throw.
+        // mode when [[Delete]] returns false.  Core runs all code with the
+        // strict instructions, so this always throws.
         if !self.try_delete_property(id, pk)? {
             return Err(VmError::type_error(NON_CONFIGURABLE_DELETE_MSG));
         }

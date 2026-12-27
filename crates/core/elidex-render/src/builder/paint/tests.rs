@@ -757,3 +757,33 @@ fn column_rule_width_paints_computed_pixels_once() {
         }
     }
 }
+
+#[test]
+fn sampled_background_geometry_uses_the_painted_image_size() {
+    use elidex_plugin::{
+        background::geometry, css_resolve::LengthRange, CssValue, Dimension, ResolveContext,
+    };
+    let ctx = ResolveContext::default();
+    let midpoint = |px| {
+        Dimension::Length(px)
+            .interpolate_with_comparisons(&Dimension::Percentage(100.), 0.5, LengthRange::All)
+            .unwrap()
+            .to_css_value()
+    };
+    let size = geometry::resolve_bg_size(
+        &CssValue::SpaceList(vec![midpoint(40.), CssValue::Auto]),
+        &ctx,
+    );
+    let position = geometry::resolve_bg_position(
+        &CssValue::SpaceList(vec![midpoint(-10.), midpoint(-4.)]),
+        &ctx,
+    );
+    let rect = area(200., 100.);
+    let image = resolve_bg_size(&size, &rect, 100, 100);
+    assert_eq!(image, Size::new(120., 120.));
+    // The vertical positioning basis is negative when the image is taller.
+    assert_eq!(
+        resolve_bg_position(&position, &rect, image),
+        Point::new(35., -12.)
+    );
+}

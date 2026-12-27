@@ -8,6 +8,14 @@ use std::sync::Arc;
 use rustls::ClientConfig;
 use rustls_pki_types::ServerName;
 
+fn provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+pub(crate) fn prepare_provider() -> bool {
+    provider().secure_random.fill(&mut [0_u8; 1]).is_ok()
+}
+
 /// Create a rustls `ClientConfig` configured for browser-like TLS.
 ///
 /// - TLS 1.2 and 1.3
@@ -17,13 +25,11 @@ pub fn build_tls_config() -> Arc<ClientConfig> {
     let root_store: rustls::RootCertStore =
         webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
 
-    let mut config = ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("aws-lc-rs supports TLS 1.2 and 1.3")
-    .with_root_certificates(root_store)
-    .with_no_client_auth();
+    let mut config = ClientConfig::builder_with_provider(Arc::new(provider()))
+        .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs supports TLS 1.2 and 1.3")
+        .with_root_certificates(root_store)
+        .with_no_client_auth();
 
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 

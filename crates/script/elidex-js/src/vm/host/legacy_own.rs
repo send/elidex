@@ -35,6 +35,7 @@ pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
     match kind {
         ObjectKind::HtmlCollection
         | ObjectKind::FileList
+        | ObjectKind::DOMStringList(_)
         | ObjectKind::TouchList
         | ObjectKind::DataTransferItemList { .. }
         | ObjectKind::NodeList
@@ -130,6 +131,7 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
                     .collect(),
             ));
         }
+        ObjectKind::DOMStringList(ref strings) => return Ok((strings.len(), Vec::new())),
         ObjectKind::FileList => super::file_list::native_file_list_get_length,
         ObjectKind::TouchList => touch::native_touch_list_get_length,
         ObjectKind::DataTransferItemList { .. } => item_list::native_dt_item_list_get_length,
@@ -154,6 +156,9 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
 pub(in crate::vm) fn list_item(vm: &mut VmInner, id: ObjectId, index: u32) -> Option<JsValue> {
     let i = index as usize;
     let item = match vm.get_object(id).kind {
+        ObjectKind::DOMStringList(ref strings) => {
+            return strings.get(i).map(|&string| JsValue::String(string))
+        }
         ObjectKind::FileList => *vm.file_list_data.get(&id)?.file_ids.get(i)?,
         ObjectKind::TouchList => *vm.touch_list_states.get(&id)?.items.get(i)?,
         ObjectKind::DataTransferItemList { parent_dt_id } => {

@@ -193,6 +193,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
         deadline: Some(now),
     });
     assert_eq!(state.waiting.delay(now), Duration::ZERO);
+    assert_eq!(state.parents, 0);
     state.expire_waiting(now);
     state.start_waiting_fetches(&Arc::new(NetClient::default()));
     state.handle_cancel_fetch(1, id);

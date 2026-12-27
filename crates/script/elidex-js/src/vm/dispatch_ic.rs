@@ -387,9 +387,10 @@ impl VmInner {
     /// lexical (arrow) callee reaches its closure's record (step 2 returns
     /// without binding: the arrow's own Function Environment Record is
     /// `lexical`, which GetThisEnvironment skips, so the VM allocates no
-    /// record for it — VM-defined representation); a strict
-    /// callee binds the caller-provided receiver verbatim (step 5: in strict
-    /// code `thisArg` is used as is, no ToObject).
+    /// record for it — VM-defined representation); every other
+    /// callee binds the caller-provided receiver verbatim, which is step 5 for
+    /// strict code (no ToObject).  Code that is not strict does the same, until
+    /// `#11-vm-legacy-this-coercion`.
     #[inline]
     pub(super) fn this_env_for_call(
         this_mode: super::value::ThisMode,

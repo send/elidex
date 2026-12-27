@@ -342,13 +342,6 @@ impl NetworkProcessState {
     }
 
     /// Cancel every in-flight fetch keyed by this `client_id`.
-    /// Without this, a tab/worker that drops while its fetches are
-    /// stalled would leave the worker threads holding their
-    /// `MAX_CONCURRENT_FETCHES` slots until network IO completes
-    /// (request_timeout ~30s for HTTP requests that connect but
-    /// never respond).  Other renderers' fetches would be starved
-    /// for that whole window (Copilot R4, file-split-a).
-    ///
     /// Renderer shutdown of realtime connections alone leaves fetches live.
     pub(super) fn cancel_inflight_fetches_for(&mut self, client_id: u64) {
         let mut tokens = self

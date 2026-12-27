@@ -153,7 +153,9 @@ fn c5_ii_idl_write_survives_insert_into_live_document() {
     });
 }
 
-// ---- C5 (iii) (red, K-3): a clone, IDL-written, inserted into the live document ----
+// ---- C5 (iii) (K-3): a clone, IDL-written, inserted into the live document ----
+// The clone is processed and marked at its creation, so its insertion writes
+// nothing over `fn`.
 #[test]
 fn c5_iii_clone_idl_write_survives_insert() {
     with_page(|vm| {
@@ -173,7 +175,8 @@ fn c5_iii_clone_idl_write_survives_insert() {
     });
 }
 
-// ---- C6 (guard): a DOMParser element's attribute is delivered at its insertion ----
+// ---- C6 (guard): a DOMParser element's handler, set at its creation, runs once the element is
+// in the live document ----
 #[test]
 fn c6_domparser_element_delivered_at_insert() {
     with_page(|vm| {
@@ -211,9 +214,9 @@ fn c7_set_attribute_replaces_delivered_handler() {
     });
 }
 
-// ---- C9 (guard, I1×I4): a clone is a new, unmarked origin ----
+// ---- C9 (I1×I4): a clone is a new origin, processed and marked at its creation ----
 #[test]
-fn c9_clone_is_unprocessed_origin() {
+fn c9_clone_is_processed_at_creation() {
     with_page(|vm| {
         vm.eval(PRELUDE).expect("prelude");
         vm.eval(
@@ -234,7 +237,7 @@ fn c9_clone_is_unprocessed_origin() {
             .world()
             .get::<&HandlerAttrsProcessed>(c)
             .is_ok();
-        assert!(!marked, "C9: c unmarked before its insertion");
+        assert!(marked, "C9: c marked before its insertion");
         vm.eval(
             "el.append(c); \
              r.push(typeof c.onclick === 'function', c.onclick !== fn); \
@@ -267,6 +270,8 @@ fn c11_idl_write_after_set_attribute_survives_first_insertion() {
 }
 
 // ---- C12 (guard): a removed attribute on a clone delivers nothing ----
+// The clone's handler is set at its creation; the removal deactivates it, and the
+// insertion sets none.
 #[test]
 fn c12_removed_attribute_on_clone_delivers_nothing() {
     with_page(|vm| {
@@ -284,7 +289,7 @@ fn c12_removed_attribute_on_clone_delivers_nothing() {
     });
 }
 
-// ---- C13 (guard): both parser tiers deliver at insertion ----
+// ---- C13 (guard): both parser tiers deliver ----
 #[test]
 fn c13_both_parser_tiers_deliver() {
     with_page(|vm| {
@@ -314,7 +319,8 @@ fn c13_both_parser_tiers_deliver() {
 // inert template document (HTML §4.12.3 *appropriate template contents owner
 // document*), whose browsing context is null, so N1's compile gate reads the
 // raw value as null (HTML §8.1.8.1 *getting the current value of the event
-// handler* step 3.2) and the dispatch runs nothing.
+// handler* step 3.2) and the dispatch runs nothing. The fragment parse sets the
+// raw value at the element's creation, before its placement in the contents.
 #[test]
 fn c14_template_contents_handler_runs() {
     with_page(|vm| {
@@ -336,7 +342,8 @@ fn c14_template_contents_handler_runs() {
     });
 }
 
-// ---- C15 (spec pin, W-K5 DOMParser): the raw value at the post-build insertion reads null ----
+// ---- C15 (spec pin, W-K5 DOMParser): the raw value set at creation reads null, before and
+// after an insertion into another DOMParser document ----
 #[test]
 fn c15_domparser_element_gets_raw_value_at_insertion() {
     with_page(|vm| {
@@ -360,7 +367,11 @@ fn c15_domparser_element_gets_raw_value_at_insertion() {
     });
 }
 
-// ---- C16 (guard, T-a3 restriction returns): two deliverable ordinary attributes ----
+// ---- C16 (guard): a write to one of two ordinary attributes in a DOMParser document ----
+// Both raw values are set at the element's creation, so the write finds it marked
+// and processes nothing; `onmouseover` reads null because its document has no
+// browsing context (HTML §8.1.8.1 *get the current value of the event handler*
+// step 3.2).
 #[test]
 fn c16_restriction_returns_on_two_ordinary_attributes() {
     with_page(|vm| {

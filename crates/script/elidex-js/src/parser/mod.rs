@@ -155,8 +155,6 @@ impl<'a> Parser<'a> {
 
         let mut body = Vec::new();
 
-        // R14: "use strict" detection is handled in scope analysis (ScopeAnalyzer::has_use_strict).
-
         while !matches!(self.current.kind, TokenKind::Eof) && !self.aborted {
             // S12: abort before arena panic on pathological input
             if self.stmts.is_full()
@@ -202,6 +200,7 @@ impl<'a> Parser<'a> {
         let mut all_errors = std::mem::take(&mut self.lexer.errors);
         all_errors.append(&mut self.errors);
 
+        let body = CodeBody::new(body, &self.stmts, &self.exprs, self.lexer.source());
         let program = Program {
             kind,
             body,

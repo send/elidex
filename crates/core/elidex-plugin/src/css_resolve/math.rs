@@ -346,6 +346,64 @@ impl CalcExpr {
     }
 }
 
+impl crate::Dimension {
+    /// CSS Values 4 §10.14. Retain comparison functions when a percentage
+    /// basis will only be known at paint time.
+    #[must_use]
+    pub fn interpolate_with_comparisons(
+        &self,
+        other: &Self,
+        t: f64,
+        range: super::LengthRange,
+    ) -> Option<Self> {
+        use super::{MixedLength, MixedValue};
+        if let Some(value) = self.interpolate(other, t, range) {
+            return Some(value);
+        }
+        let expression = |d: &Self| {
+            Some(match d {
+                Self::Auto => return None,
+                Self::Length(px) => CalcResolved::Length(Some(*px), None),
+                Self::Percentage(p) => CalcResolved::Length(None, Some(*p)),
+                Self::Calc(v) => match &*v.0 {
+                    MixedValue::Linear(terms) => {
+                        CalcResolved::Length(terms.pixels(), terms.percentage())
+                    }
+                    MixedValue::Deferred(expr, _) => expr.clone(),
+                },
+            })
+        };
+        let left = CalcResolved::binary(Op::Mul, expression(self)?, CalcResolved::Scalar(1. - t));
+        let right = CalcResolved::binary(Op::Mul, expression(other)?, CalcResolved::Scalar(t));
+        let sum = CalcResolved::binary(Op::Add, left, right);
+        // Retargeting can reuse a previous sample. Keep the same expression
+        // budget as parsed calc() rather than growing an unbounded tree.
+        let mut remaining = super::strict::MAX_CALC_NODES;
+        if !sum.within_budget(&mut remaining, super::strict::MAX_CALC_DEPTH) {
+            return None;
+        }
+        Some(Self::Calc(MixedLength(std::sync::Arc::new(
+            MixedValue::Deferred(sum, range),
+        ))))
+    }
+}
+
+impl CalcResolved {
+    fn within_budget(&self, remaining: &mut u32, depth: u32) -> bool {
+        if *remaining == 0 || depth == 0 {
+            return false;
+        }
+        *remaining -= 1;
+        match self {
+            Self::Pending(expr) => expr
+                .1
+                .iter()
+                .all(|arg| arg.within_budget(remaining, depth - 1)),
+            _ => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

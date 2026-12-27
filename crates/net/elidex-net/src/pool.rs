@@ -122,7 +122,7 @@ impl OriginPool {
 /// Connection pool managing HTTP/1.1 and HTTP/2 connections per origin.
 pub struct ConnectionPool {
     connectors: [Arc<Connector>; 2],
-    runtime: tokio::sync::OnceCell<DriverRuntime>,
+    cleanup: std::sync::OnceLock<AbortConnect>,
     max_per_origin: usize,
     pools: Arc<Mutex<HashMap<OriginKey, OriginPool>>>,
     global_semaphore: tokio::sync::Semaphore,
@@ -156,7 +156,7 @@ impl ConnectionPool {
         }
         Self {
             connectors: [Arc::new(connector.separate_sessions()), Arc::new(connector)],
-            runtime: tokio::sync::OnceCell::new(),
+            cleanup: std::sync::OnceLock::new(),
             #[cfg(test)]
             loopback_h2: false,
             #[cfg(test)]
@@ -168,8 +168,9 @@ impl ConnectionPool {
     }
 
     #[cfg(test)]
-    pub(crate) fn driver_runtime(&self) -> &tokio::runtime::Handle {
-        &self.runtime.get().unwrap().handle
+    pub(crate) fn table_released(&self) -> impl Fn() -> bool + use<> {
+        let table = Arc::downgrade(&self.pools);
+        move || table.upgrade().is_none()
     }
 
     #[cfg(test)]
@@ -373,47 +374,47 @@ impl ConnectionPool {
             SpeculativeSlotGuard::new(self, key.clone())
         };
 
-        let runtime = self
-            .runtime
-            .get_or_try_init(|| async {
-                let runtime = DriverRuntime::start().await?;
-                // A quiet origin might never be checked out again. Stop
-                // keep-alive traffic and release idle sockets even then.
-                let pools = Arc::clone(&self.pools);
-                runtime.handle.spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        pools
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .retain(|_, origin| {
-                                origin.evict_stale();
-                                !origin.unused()
-                            });
-                    }
-                });
-                Ok::<_, NetError>(runtime)
-            })
-            .await?;
+        let runtime = crate::runtime::acquire().await?;
+        self.cleanup.get_or_init(|| {
+            // A quiet origin might never be checked out again. Stop
+            // keep-alive traffic and release idle sockets even then.
+            let pools = Arc::clone(&self.pools);
+            let cleanup = runtime.spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    pools
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .retain(|_, origin| {
+                            origin.evict_stale();
+                            !origin.unused()
+                        });
+                }
+            });
+            AbortConnect(cleanup.abort_handle())
+        });
         let connector = Arc::clone(&self.connectors[usize::from(credentials)]);
         let origin = key.clone();
         #[cfg(test)]
         let loopback_h2 = self.loopback_h2;
         #[cfg(test)]
         let gate = self.connect_gate.clone();
-        let task = runtime.handle.spawn(async move {
-            let stream = connector
-                .connect(&origin.host, origin.port, origin.use_tls())
-                .await?;
-            #[cfg(test)]
-            if let Some(gate) = gate {
-                gate.acquire().await.unwrap().forget();
-            }
-            let is_h2 = stream.is_h2();
-            #[cfg(test)]
-            let is_h2 = is_h2 || loopback_h2;
-            Self::handshake(stream, is_h2).await
-        });
+        let task = runtime.spawn(crate::runtime::scoped(
+            crate::runtime::current_slot(),
+            async move {
+                let stream = connector
+                    .connect(&origin.host, origin.port, origin.use_tls())
+                    .await?;
+                #[cfg(test)]
+                if let Some(gate) = gate {
+                    gate.acquire().await.unwrap().forget();
+                }
+                let is_h2 = stream.is_h2();
+                #[cfg(test)]
+                let is_h2 = is_h2 || loopback_h2;
+                Self::handshake(stream, is_h2).await
+            },
+        ));
         let _abort = AbortConnect(task.abort_handle());
         let connection = task.await.map_err(|e| {
             NetError::with_source(NetErrorKind::Other, "HTTP connection task failed", e)
@@ -507,51 +508,6 @@ impl ConnectionPool {
                 _driver: Driver::new(&task, None),
             }))
         }
-    }
-}
-
-struct DriverRuntime {
-    handle: tokio::runtime::Handle,
-    // Dropping the last pool closes this channel without joining the thread.
-    _stop: tokio::sync::oneshot::Sender<()>,
-}
-
-impl DriverRuntime {
-    async fn start() -> Result<Self, NetError> {
-        let (ready, started) = tokio::sync::oneshot::channel();
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        std::thread::Builder::new()
-            .name("elidex-http".into())
-            .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_multi_thread()
-                    .thread_name("elidex-http-io")
-                    .worker_threads(
-                        std::thread::available_parallelism().map_or(1, |n| n.get().min(4)),
-                    )
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime,
-                    Err(e) => {
-                        let _ = ready.send(Err(e));
-                        return;
-                    }
-                };
-                if ready.send(Ok(runtime.handle().clone())).is_ok() {
-                    let _ = runtime.block_on(stopped);
-                }
-            })
-            .map_err(|e| {
-                NetError::with_source(NetErrorKind::Other, "HTTP driver thread failed", e)
-            })?;
-        let handle = started
-            .await
-            .map_err(|e| NetError::with_source(NetErrorKind::Other, "HTTP driver stopped", e))?
-            .map_err(|e| NetError::with_source(NetErrorKind::Other, "HTTP runtime failed", e))?;
-        Ok(Self {
-            handle,
-            _stop: stop,
-        })
     }
 }
 

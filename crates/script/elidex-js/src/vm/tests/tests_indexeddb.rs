@@ -764,7 +764,7 @@ fn database_metadata_accessors() {
                  const db = e.target.result;
                  globalThis.__log.push('name:' + db.name);
                  globalThis.__log.push('version:' + db.version);
-                 globalThis.__log.push('stores:' + db.objectStoreNames.join('|'));
+                 globalThis.__log.push('stores:' + [...db.objectStoreNames].join('|'));
                  const tx = db.transaction(['alpha'], 'readonly');
                  const store = tx.objectStore('alpha');
                  globalThis.__log.push('kp:' + store.keyPath);

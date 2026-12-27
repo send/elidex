@@ -34,6 +34,13 @@ pub(crate) fn stored_value(
     SerializedValue::decode(bytes).map_err(|e| not_readable(&format!("{e:?}")))
 }
 
+/// Sort names as "create a sorted name list" (§2) does, with the code unit less
+/// than algorithm. It is not the order of `str`, which puts a character from
+/// U+E000 to U+FFFF before one that UTF-16 writes as a surrogate pair.
+pub fn sort_names(names: &mut [String]) {
+    names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+}
+
 /// The value in the first row of `select`, whose one column is the value column;
 /// `None` without a row.
 pub(crate) fn first_value(

@@ -1,22 +1,10 @@
-//! `FetchHandle`: blocking HTTP fetch via tokio Runtime + `NetClient`.
-//!
-//! Wraps a tokio `Runtime` (current-thread) and a `NetClient` to provide
-//! synchronous `send_blocking()` for use in JS `fetch()` and navigation.
-//!
-//! # Phase 2 limitation
-//!
-//! All HTTP requests block the UI thread. A future phase will introduce true
-//! async I/O with a shared tokio runtime.
+//! Blocking facade over the process HTTP runtime.
 
 use crate::{NetClient, NetError, Request, Response};
 
 /// Handle for blocking HTTP requests from JavaScript and navigation.
-///
-/// Owns a lightweight tokio current-thread runtime and a `NetClient`.
-/// The runtime is used exclusively for blocking on async `NetClient::send()`.
 pub struct FetchHandle {
-    rt: tokio::runtime::Runtime,
-    client: NetClient,
+    client: std::sync::Arc<NetClient>,
 }
 
 impl FetchHandle {
@@ -26,19 +14,24 @@ impl FetchHandle {
     }
 
     /// Create a new `FetchHandle` with the given `NetClient`.
-    ///
-    /// Builds a current-thread tokio runtime with I/O and timer drivers enabled.
     pub fn new(client: NetClient) -> Self {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to create tokio runtime for fetch");
-        Self { rt, client }
+        Self {
+            client: std::sync::Arc::new(client),
+        }
     }
 
     /// Send an HTTP request synchronously, blocking the current thread.
     pub fn send_blocking(&self, request: Request) -> Result<Response, NetError> {
-        self.rt.block_on(self.client.send(request))
+        let runtime = crate::runtime::blocking(self.client.config.transport.request_timeout)
+            .map_err(crate::runtime::start_error)?;
+        let client = self.client.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        runtime.spawn(async move {
+            let _ = tx.send(client.send(request).await);
+        });
+        rx.recv().map_err(|e| {
+            NetError::with_source(crate::NetErrorKind::Other, "network task stopped", e)
+        })?
     }
 
     /// Get an `Arc` reference to the shared cookie jar.
@@ -103,7 +96,7 @@ mod tests {
             addr
         });
 
-        // Use a separate FetchHandle (which creates its own runtime) to send.
+        // Use a separate FetchHandle to send.
         // We need to run the server on a thread so it can accept while we block.
         let server_handle = std::thread::spawn(move || {
             server_rt.block_on(async {

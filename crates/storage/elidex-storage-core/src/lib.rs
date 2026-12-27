@@ -6,6 +6,7 @@ pub mod browser_db;
 pub mod error;
 pub mod migration;
 pub mod origin_manager;
+mod profile;
 pub mod quota;
 pub mod sqlite;
 pub mod util;
@@ -18,6 +19,7 @@ pub use backend::{
 pub use browser_db::BrowserDb;
 pub use error::{StorageError, StorageErrorKind};
 pub use origin_manager::{OriginKey, OriginStorageManager, StorageType};
+pub use profile::ProfileRoot;
 pub use quota::{QuotaEstimate, QuotaManager};
 pub use sqlite::{SqliteBackend, SqliteConnection};
 pub use util::sanitize_sql_name;

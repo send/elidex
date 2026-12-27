@@ -785,6 +785,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         wasm_compile_error_prototype, wasm_link_error_prototype, wasm_runtime_error_prototype,
         array_buffer_prototype, blob_prototype, typed_array_prototype, data_view_prototype,
         text_encoder_prototype, text_decoder_prototype, file_list_prototype,
+        dom_string_list_prototype,
         url_search_params_prototype, url_prototype, form_data_prototype,
         readable_stream_prototype, readable_stream_default_reader_prototype,
         readable_stream_default_controller_prototype, count_queuing_strategy_prototype,

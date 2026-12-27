@@ -9,8 +9,6 @@ pub mod bookmarks;
 pub mod cookies;
 pub mod history;
 
-use std::path::Path;
-
 use crate::backend::StorageConnection;
 use crate::error::StorageError;
 use crate::sqlite::SqliteConnection;
@@ -105,10 +103,12 @@ pub struct BrowserDb {
 
 impl BrowserDb {
     /// Open (or create) the browser database and run schema migrations.
-    pub fn open(profile_dir: &Path) -> Result<Self, StorageError> {
-        let db_path = profile_dir.join("browser.sqlite");
+    pub fn open(profile: &crate::ProfileRoot) -> Result<Self, StorageError> {
+        let db_path = profile.path().join("browser.sqlite");
         let backend = SqliteBackend::new();
-        let conn = backend.open(&db_path, OpenOptions::default())?;
+        let conn = backend
+            .open(&db_path, OpenOptions::default())?
+            .with_profile(profile);
 
         // Run schema migration.
         conn.raw_connection()
@@ -166,8 +166,8 @@ mod tests {
 
     #[test]
     fn open_creates_tables() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = BrowserDb::open(dir.path()).unwrap();
+        let dir = crate::ProfileRoot::temporary().unwrap();
+        let db = BrowserDb::open(&dir).unwrap();
         let conn = db.raw_connection();
 
         // Verify all 8 tables exist.
@@ -191,10 +191,10 @@ mod tests {
 
     #[test]
     fn open_idempotent() {
-        let dir = tempfile::tempdir().unwrap();
-        let db1 = BrowserDb::open(dir.path()).unwrap();
+        let dir = crate::ProfileRoot::temporary().unwrap();
+        let db1 = BrowserDb::open(&dir).unwrap();
         drop(db1);
         // Re-opening should not fail.
-        let _db2 = BrowserDb::open(dir.path()).unwrap();
+        let _db2 = BrowserDb::open(&dir).unwrap();
     }
 }

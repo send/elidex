@@ -1278,6 +1278,7 @@ define_well_known_strings! {
         // ArrayBuffer / Blob section above.
         file_global => "File",
         file_list_global => "FileList",
+        dom_string_list_global => "DOMStringList",
         file_reader_global => "FileReader",
         // `File` IDL members beyond what Blob provides.
         last_modified => "lastModified",

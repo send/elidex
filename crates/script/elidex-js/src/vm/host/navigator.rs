@@ -213,7 +213,7 @@ impl VmInner {
 /// `navigator`'s value-derived RO accessors (WebIDL `readonly attribute`s whose
 /// value is computed at access time, not fixed at install). Currently just
 /// `cookieEnabled`; named const for parity with the sibling host globals
-/// (`DOCUMENT_RO_ACCESSORS`, `WINDOW_RO_ACCESSORS`, …) so a future navigator
+/// (`DOCUMENT_RO_ACCESSORS`, `WINDOW_ACCESSORS`, …) so a future navigator
 /// accessor extends the table rather than an inline literal.
 const NAVIGATOR_RO_ACCESSORS: &[(&str, super::super::NativeFn)] =
     &[("cookieEnabled", native_navigator_get_cookie_enabled)];
