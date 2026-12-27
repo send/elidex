@@ -69,7 +69,7 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         if had_scroll_wrapper {
             Arc::make_mut(&mut state.pipeline.display_list).update_scroll_offset(new_offset);
         } else {
-            state.pipeline.rebuild_screen_list(crate::ListView::Current);
+            state.pipeline.rebuild_screen_list();
         }
         state.send_picture();
     }

@@ -381,7 +381,7 @@ impl PipelineResult {
         if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
             crate::screen::check::rerun_initial(self);
         }
-        self.rebuild_screen_list(crate::ListView::Initial);
+        self.rebuild_screen_list();
         // Initial layout establishes the first frame baseline.
         let _ = crate::animation::take_before_change(&mut self.dom, document);
         initialize_document_animations(self);

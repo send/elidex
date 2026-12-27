@@ -788,7 +788,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
 
     let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
         || style_and_layout(result) == LayoutRun::Kept;
-    result.rebuild_screen_list(ListView::Current);
+    result.rebuild_screen_list();
     #[cfg(not(test))]
     let _ = kept;
     #[cfg(test)]
@@ -797,29 +797,18 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     }
 }
 
-enum ListView {
-    Initial,
-    Current,
-}
-
 impl PipelineResult {
-    /// Publish a screen list after initial layout, a frame, callbacks or
-    /// the first scroll that needs a wrapper.
-    fn rebuild_screen_list(&mut self, view: ListView) {
-        self.display_list = self.paint_screen_list(view);
+    fn rebuild_screen_list(&mut self) {
+        self.display_list = self.paint_screen_list();
     }
 
     /// Paint without publishing. The reuse check can replay this part alone.
-    fn paint_screen_list(&self, view: ListView) -> Arc<DisplayList> {
-        let (caret, scroll) = match view {
-            ListView::Initial => (true, Vector::<f32>::ZERO),
-            ListView::Current => (self.caret_visible, self.scroll_offset),
-        };
+    fn paint_screen_list(&self) -> Arc<DisplayList> {
         Arc::new(build_display_list_with_scroll(
             &self.dom,
             &self.font_db,
-            caret,
-            scroll,
+            self.caret_visible,
+            self.scroll_offset,
         ))
     }
 }
