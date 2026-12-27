@@ -82,8 +82,8 @@ mutants. The split of these among the slices is §1.
 
 P0 does not own: the primitive `crate::stack_guard` (NEW: PR-1), the reserve, the per-thread bound, the walker probes,
 the compile-time probes, the caps, the regexp front door (PR-1); `MAX_WASM_STACK` and the CP-3 ask (PR-1b);
-the frame cap (PR-2). Those PRs put their probe **inside** P0a-1's check (P0a-1 §4.3) and produce the error
-P0 defines.
+the frame cap (PR-2). PR-1 and PR-1b put their probe **inside** P0a-1's check (P0a-1 §4.3); PR-2 asks at the frame
+pushes instead, since that check also guards natives. All produce the error P0 defines.
 
 ### §0.3 Order and why P0 is first
 

@@ -384,6 +384,10 @@ impl VmInner {
         let needs_arguments = compiled.needs_arguments;
         let is_generator = compiled.is_generator;
         let is_async = compiled.is_async;
+        // A coroutine's frame does not stay: the resume asks for it.
+        if !(is_async || is_generator) {
+            super::resource_limit::check_frame(self.frames.len(), self.stack.len())?;
+        }
         // Eval-kind callers (top-level script via `run_function`) must
         // not target an async or generator FuncId — the coroutine
         // branch below builds its frame as `FrameKind::Function` and a
@@ -513,7 +517,8 @@ impl VmInner {
     /// Does **not** call `run()` — the caller must `continue` the dispatch loop.
     ///
     /// Returns `Err` (without mutating the stack or frame state)
-    /// when invoked in [`CallMode::Call`](super::value::CallMode::Call) mode on a class
+    /// when [`check_frame`](super::resource_limit::check_frame) refuses the
+    /// frame, or when invoked in [`CallMode::Call`](super::value::CallMode::Call) mode on a class
     /// constructor — ECMA-262 §10.2.1 step 4 requires throwing a
     /// `TypeError` at the call boundary. Single chokepoint for this
     /// check so every Op::Call / Op::CallMethod / Vm::call entry
@@ -550,6 +555,10 @@ impl VmInner {
         let is_generator = compiled.is_generator;
         let is_async = compiled.is_async;
         let has_rest_param = compiled.has_rest_param;
+        // A coroutine's frame does not stay: the resume asks for it.
+        if !(is_async || is_generator) {
+            super::resource_limit::check_frame(self.frames.len(), self.stack.len())?;
+        }
         let new_instance = if compiled.is_derived_ctor {
             None
         } else {

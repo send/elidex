@@ -115,7 +115,7 @@ fn rl_handler_compile_failure_in_the_getter_throws() {
             let armed = inject(InjectAt::Compile(2));
             let caught = eval_bool(
                 vm,
-                "try { el.onclick; false } catch (e) { e instanceof RangeError }",
+                "try { el.onclick; false } catch (e) { e.name === 'RangeError' }",
             );
             assert!(armed.fired());
             caught

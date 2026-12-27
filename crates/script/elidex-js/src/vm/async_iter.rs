@@ -207,9 +207,6 @@ fn adapter(
     scope.stack.push(JsValue::Object(capability));
     let vm = &mut *scope;
     if let Err(error) = vm.adapter_call(this, args, method, capability) {
-        if error.is_resource_limit() {
-            return Err(error);
-        }
         let reason = vm.vm_error_to_thrown(&error);
         settle_promise(vm, capability, true, reason)?;
     }
