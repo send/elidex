@@ -12,11 +12,11 @@ enum Part {
     /// Text in an inline `<span>` with its own `white-space`.
     Span(WhiteSpace, &'static str),
     Br,
-    /// `ib(W)`.
+    /// An `inline-block` of this width and height, so of this inline size in any mode.
     Atomic(f32),
     /// An absolutely positioned box, which leaves a placeholder.
     OutOfFlow,
-    /// An inline box with padding on the block axis' start and no content.
+    /// An inline box with `padding-top` and no content.
     EmptyBox,
 }
 use Part::{Atomic, Br, EmptyBox, OutOfFlow, Span, Text};
@@ -37,7 +37,7 @@ fn fill(fx: &mut Fx, d: Entity, parts: &[Part]) -> Vec<Entity> {
             span
         }
         Br => fx.el(Some(d), "br", inline(inherited)),
-        Atomic(width) => fx.ib(d, width),
+        Atomic(size) => fx.ib_with(d, size, |s| s.height = px(size)),
         OutOfFlow => fx.ib_with(d, 70.0, |s| s.position = Position::Absolute),
         EmptyBox => {
             let mut style = inline(inherited);

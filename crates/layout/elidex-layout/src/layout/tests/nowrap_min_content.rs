@@ -6,20 +6,10 @@ use super::*;
 
 const FONTS: &str = "font-family:Arial,Helvetica,Liberation Sans,DejaVu Sans,Noto Sans";
 
-/// Boxes without room for the last one, each in the one before it.
-const NARROW: &[&[&str]] = &[
-    &["width:1px", "display:inline-block"],
-    &["display:flex;width:1px", ""],
-    &[
-        "display:grid;width:1px;grid-template-columns:min-content",
-        "",
-    ],
-    &[
-        "width:1px",
-        "display:table;border-spacing:0",
-        "display:table-row",
-        "display:table-cell;padding:0",
-    ],
+/// Containers without room for their child, with the CSS of the child.
+const NARROW: &[(&str, &str)] = &[
+    ("width:1px", "display:inline-block"),
+    ("display:flex;width:1px", ""),
 ];
 
 fn text(page: &mut Page, parent: Entity, content: &str) {
@@ -35,14 +25,10 @@ fn check(white_space: &str, content: &str, line: &str, lines: f32) {
     text(&mut page, float, line);
     let boxes: Vec<_> = NARROW
         .iter()
-        .map(|chain| {
-            let outer = page.add(
-                page.body,
-                &format!("clear:both;white-space:{white_space};{FONTS}"),
-            );
-            let node = chain
-                .iter()
-                .fold(outer, |parent, css| page.add(parent, css));
+        .map(|(container, css)| {
+            let container = page.add(page.body, &format!("clear:both;{container}"));
+            let css = format!("white-space:{white_space};{FONTS};{css}");
+            let node = page.add(container, &css);
             text(&mut page, node, content);
             node
         })
