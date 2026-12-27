@@ -930,7 +930,7 @@ fn a_refused_write_names_the_property() {
     ] {
         assert_eq!(
             eval_string(&format!(
-                "var m = ''; try {{ {write} }} catch (e) {{ m = e.message }} m"
+                "'use strict'; var m = ''; try {{ {write} }} catch (e) {{ m = e.message }} m"
             )),
             format!("Cannot assign to read only property '{name}'"),
             "{write}"
