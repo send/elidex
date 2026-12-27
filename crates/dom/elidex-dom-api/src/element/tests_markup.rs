@@ -345,3 +345,40 @@ fn attribute_key_serialization_uses_code_point_order() {
         );
     }
 }
+
+fn script_with_literal_text() -> (EcsDom, elidex_ecs::Entity) {
+    let mut dom = EcsDom::new();
+    let script = dom.create_element_ownerless_fixture("script", Attributes::default());
+    let child = dom.create_text_ownerless_fixture("<&>");
+    assert!(dom.append_child(script, child));
+    (dom, script)
+}
+
+#[test]
+fn xc1_script_text_literal_entry() {
+    let (dom, script) = script_with_literal_text();
+    assert_eq!(serialize_inner_html(script, &dom), "<&>");
+}
+
+#[test]
+fn xc1_script_text_literal_recursion() {
+    let (dom, script) = script_with_literal_text();
+    assert_eq!(serialize_outer_html(script, &dom), "<script><&></script>");
+}
+
+#[test]
+fn xml_serialization_uses_attribute_rules_for_synthetic_is() {
+    let mut dom = EcsDom::new();
+    let button = dom.create_element_ownerless_fixture("button", Attributes::default());
+    let state = elidex_custom_elements::CustomElementState::for_created_element(
+        "button",
+        Some(&"x-\t>\u{a0}".into()),
+        elidex_ecs::Namespace::Html,
+    )
+    .unwrap();
+    dom.world_mut().insert_one(button, state).unwrap();
+    assert_eq!(
+        serialize_node_to_string(button, &dom),
+        "<button is=\"x-&#9;>\u{a0}\"></button>"
+    );
+}

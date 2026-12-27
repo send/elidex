@@ -16,6 +16,7 @@ use super::super::value::JsValue;
 use super::super::Vm;
 
 mod attribute_units;
+mod tests_html_serialize_escape;
 
 /// Build a bound VM over a minimal page document (so the DOMParser /
 /// XMLSerializer natives have an `EcsDom` to spawn the throwaway
