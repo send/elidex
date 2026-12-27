@@ -815,8 +815,8 @@ pub enum ObjectKind {
     /// BATCH-BIND model — clearing would break `[SameObject]` and drop a
     /// `resize` listener across batch rebinds, Codex R4-B), so it is never
     /// listener-only-rooted (S5-2).  The `window.visualViewport` accessor is
-    /// a no-setter RO accessor returning this cached singleton — not a
-    /// writable property of the global object.
+    /// an accessor on `Window.prototype` whose getter returns this cached
+    /// singleton.
     ///
     /// GC contract: payload-free — nothing to trace or prune (the
     /// `MediaQueryList`-prototype / `TextEncoder` precedent; per-MQL
