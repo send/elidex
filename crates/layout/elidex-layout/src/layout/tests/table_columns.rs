@@ -497,11 +497,18 @@ fn cost_of_tables_in_blocks_of_a_definite_size() {
 }
 
 /// A block of a definite size in `holder` with a table that has an orthogonal cell and a cell with
-/// an orthogonal box. Returns the block, the table and a box in the orthogonal cell.
+/// an orthogonal box. In `table`, the declarations of the boxes around the table come first, each
+/// with a `>`. Returns the block, the table and a box in the orthogonal cell.
 fn definite_block(page: &mut Page, holder: Entity, table: &str) -> [Entity; 3] {
     let block = page.add(holder, "width:200px;height:200px");
+    let mut parent = block;
+    let mut table = table;
+    while let Some((around, rest)) = table.split_once('>') {
+        parent = page.add(parent, around);
+        table = rest;
+    }
     let table = page.add(
-        block,
+        parent,
         &format!("display:table;border-spacing:3px;table-layout:auto;{table}"),
     );
     let row = page.add(table, "display:table-row");
@@ -516,10 +523,11 @@ fn definite_block(page: &mut Page, holder: Entity, table: &str) -> [Entity; 3] {
 }
 
 /// The measure asks only the floats in a block of a definite size.
-const FLOATS: [&str; 3] = [
+const FLOATS: [&str; 4] = [
     "float:left",
     "float:left;min-width:150px",
     "float:left;padding:5px",
+    "float:left>display:inline-block>",
 ];
 
 /// The mark that a block of a definite size sets on its content is for the measure only. In an
