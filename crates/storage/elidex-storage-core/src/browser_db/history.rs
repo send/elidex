@@ -352,9 +352,9 @@ mod tests {
     use super::*;
     use crate::browser_db::BrowserDb;
 
-    fn test_db() -> (tempfile::TempDir, BrowserDb) {
-        let dir = tempfile::tempdir().unwrap();
-        let db = BrowserDb::open(dir.path()).unwrap();
+    fn test_db() -> (crate::ProfileRoot, BrowserDb) {
+        let dir = crate::ProfileRoot::temporary().unwrap();
+        let db = BrowserDb::open(&dir).unwrap();
         (dir, db)
     }
 

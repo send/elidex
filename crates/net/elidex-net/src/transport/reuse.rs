@@ -55,9 +55,11 @@ async fn disconnect(method: &str, after_read: bool, partial: bool) {
             let (mut next, _) = peer.accept().await.unwrap();
             assert!(head(&mut next).await.starts_with(b"GET "));
             next.write_all(OK).await.unwrap();
+            return Some(next);
         }
+        None
     };
-    let (result, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+    let (result, _peer) = tokio::time::timeout(Duration::from_secs(8), async {
         tokio::join!(client, server)
     })
     .await
@@ -104,6 +106,7 @@ async fn credentials_choose_distinct_connections() {
         second.write_all(OK).await.unwrap();
         head(&mut first).await;
         first.write_all(OK).await.unwrap();
+        (first, second)
     };
     tokio::join!(client, server);
 }
@@ -253,12 +256,16 @@ async fn retry_h2(method: &str, error: &[u8], retry: bool) {
         headers(&mut old, 3).await;
         old.write_all(error).await.unwrap();
         let keep_alive = (error.get(3) == Some(&3)).then_some(old);
-        if retry {
-            let _next = handshake(&peer).await;
-        }
-        keep_alive
+        // Let the client finish dispatching the response before closing
+        // the retry socket. Only the first peer simulates a disconnect.
+        let next = if retry {
+            Some(handshake(&peer).await)
+        } else {
+            None
+        };
+        (keep_alive, next)
     };
-    let (response, _reset_peer) = tokio::time::timeout(Duration::from_secs(7), async {
+    let (response, _peers) = tokio::time::timeout(Duration::from_secs(7), async {
         tokio::join!(client, server)
     })
     .await
@@ -339,6 +346,7 @@ async fn unfinished_post_retires_before_next_get() {
             drained += n;
         }
         assert!(drained <= PREFIX + CAPACITY);
+        fresh
     };
     tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(client, server)
@@ -463,13 +471,15 @@ async fn redirected_put_retries_only_the_current_hop_once() {
                         retry.write_all(OK).await.unwrap();
                         put(&mut retry, "/").await;
                         retry.write_all(OK).await.unwrap();
+                        return Some(retry);
                     }
-                    return;
+                    return None;
                 }
             }
             assert_eq!(retry.read(&mut [0]).await.unwrap(), 0);
+            None
         };
-        let (result, ()) = tokio::time::timeout(Duration::from_secs(9), async {
+        let (result, _peer) = tokio::time::timeout(Duration::from_secs(9), async {
             tokio::join!(client, server)
         })
         .await
@@ -618,6 +628,7 @@ async fn transport_owns_framing_across_reuse() {
         tcp.read_exact(&mut body).await.unwrap();
         assert_eq!(&body, b"abc");
         tcp.write_all(OK).await.unwrap();
+        tcp
     };
     tokio::time::timeout(Duration::from_secs(7), async {
         tokio::join!(client, server)
@@ -634,8 +645,9 @@ async fn overflowing_timeout_allows_a_response() {
         let (mut tcp, _) = peer.accept().await.unwrap();
         head(&mut tcp).await;
         tcp.write_all(OK).await.unwrap();
+        tcp
     };
-    let (response, ()) = tokio::join!(transport.send(&req, None), server);
+    let (response, _peer) = tokio::join!(transport.send(&req, None), server);
     assert_eq!(response.unwrap().status, 200);
 }
 

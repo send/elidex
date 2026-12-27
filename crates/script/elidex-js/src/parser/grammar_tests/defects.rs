@@ -4,8 +4,6 @@ use super::{Defect, Goal::*, Outcome::*};
 
 #[rustfmt::skip]
 pub(super) const KNOWN_DEFECTS: &[Defect] = &[
-    // "use strict" with a rest parameter is accepted
-    (Script, "(...a) => { \"use strict\" }", Accepted),
     // `export default async` arrows are refused
     (Module, "export default async () => 1", ParseError),
     (Module, "export default async x => x", ParseError),

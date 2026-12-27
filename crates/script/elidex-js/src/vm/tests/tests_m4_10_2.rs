@@ -178,7 +178,8 @@ fn boolean_prototype_value_of() {
 
 #[test]
 fn primitive_this_stays_primitive_number() {
-    // §10.2.1.2 step 3: strict mode does not box primitive receivers.
+    // `this` is not coerced (§10.2.1.2) in any code, until
+    // `#11-vm-legacy-this-coercion`.
     assert_eq!(
         eval_str("Number.prototype.peek = function() { return typeof this; }; (5).peek();"),
         "number",

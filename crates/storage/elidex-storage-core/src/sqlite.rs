@@ -77,7 +77,10 @@ impl StorageBackend for SqliteBackend {
         let conn = Connection::open_with_flags(path, flags)?;
         Self::apply_pragmas(&conn, &options)?;
 
-        Ok(SqliteConnection { conn })
+        Ok(SqliteConnection {
+            conn,
+            profile: None,
+        })
     }
 
     fn migrate(
@@ -136,9 +139,16 @@ impl StorageBackend for SqliteBackend {
 /// A connection to a SQLite database.
 pub struct SqliteConnection {
     conn: Connection,
+    // Fields drop in order. Close SQLite before releasing the directory.
+    profile: Option<crate::ProfileRoot>,
 }
 
 impl SqliteConnection {
+    pub(crate) fn with_profile(mut self, profile: &crate::ProfileRoot) -> Self {
+        self.profile = Some(profile.clone());
+        self
+    }
+
     /// Create an in-memory connection (for testing).
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let conn = Connection::open_in_memory()?;
@@ -149,7 +159,10 @@ impl SqliteConnection {
                 ..OpenOptions::default()
             },
         )?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            profile: None,
+        })
     }
 }
 

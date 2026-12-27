@@ -33,7 +33,9 @@ pub mod middleware;
 pub(crate) mod pool;
 pub mod preflight;
 pub(crate) mod redirect;
+mod resolve;
 pub mod resource_loader;
+mod runtime;
 pub mod sse;
 pub(crate) mod tls;
 pub mod transport;
@@ -280,6 +282,15 @@ pub struct NetClientConfig {
 /// Combines transport, cookie jar, middleware, and resource loading
 /// into a single entry point for the browser engine.
 pub struct NetClient {
+    #[cfg(test)]
+    probe: Option<crossbeam_channel::Sender<runtime::Probe>>,
+    #[cfg(test)]
+    assignment_gate: std::sync::Mutex<
+        Option<(
+            std::sync::mpsc::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     transport: Arc<HttpTransport>,
     cookie_jar: Arc<CookieJar>,
     middleware: MiddlewareChain,
@@ -337,6 +348,10 @@ impl NetClient {
         Self {
             transport,
             cookie_jar,
+            #[cfg(test)]
+            assignment_gate: std::sync::Mutex::default(),
+            #[cfg(test)]
+            probe: None,
             middleware: MiddlewareChain::new(),
             dispatcher,
             config,
@@ -368,6 +383,14 @@ impl NetClient {
         mut request: Request,
         cancel: Option<&CancelHandle>,
     ) -> Result<Response, NetError> {
+        #[cfg(test)]
+        if request.url.path() == "/gate" {
+            let gate = self.assignment_gate.lock().unwrap().take();
+            if let Some((entered, release)) = gate {
+                let _ = entered.send(());
+                let _ = release.await;
+            }
+        }
         // HTTPS upgrade
         if self.config.https_only {
             request.url = https_upgrade::upgrade_to_https(&request.url)?;

@@ -1,5 +1,6 @@
-//! A table over the grammar of ECMA-262 §12 to §16, in strict code: forms that must be
-//! accepted and, near them, forms its grammar or early errors reject.
+//! A table over the grammar of ECMA-262 §12 to §16: forms that must be accepted and,
+//! near them, forms its grammar or early errors reject. The script rows have no Use
+//! Strict Directive: "invalid" is what the VM refuses in all code.
 //!
 //! The test pins today's behaviour in full. A row that behaves wrongly is listed again in
 //! [`defects::KNOWN_DEFECTS`] with what happens today; fixing it makes the test fail until the

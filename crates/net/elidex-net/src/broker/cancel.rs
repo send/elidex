@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use super::FetchId;
 
-/// Per-fetch cancellation token map.  Worker threads drop their
+/// Per-fetch cancellation token map.  Worker tasks drop their
 /// entry on completion (regardless of outcome) so the map is
 /// bounded by `MAX_CONCURRENT_FETCHES` rather than the total
 /// fetch count.  Wrapped in `Arc<Mutex<...>>` because the broker
-/// thread inserts/cancels and worker threads remove on
+/// thread inserts/cancels and worker tasks remove on
 /// completion.
 ///
 /// **Key shape**: `(client_id, FetchId)` — keying on `FetchId`
@@ -33,6 +33,7 @@ pub(super) struct CancelMapEntryGuard {
     pub(super) token: crate::CancelHandle,
     pub(super) map: CancelMap,
     pub(super) key: (u64, FetchId),
+    pub(super) slot: Option<Arc<crate::runtime::Reservation>>,
     pub(super) done: crossbeam_channel::Sender<()>,
     pub(super) reply: Reply,
     pub(super) result: Option<Result<crate::Response, String>>,
@@ -68,6 +69,7 @@ impl Drop for CancelMapEntryGuard {
             }
         }
         drop(entries);
+        drop(self.slot.take());
         let _ = self.done.send(());
     }
 }
@@ -100,6 +102,7 @@ mod tests {
         let map_for_worker = Arc::clone(&map);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
+                slot: None,
                 done: crossbeam_channel::unbounded().0,
                 reply: Reply::Renderer(crossbeam_channel::unbounded().0),
                 result: None,
@@ -127,6 +130,7 @@ mod tests {
         map.lock().unwrap().insert(key, token.clone());
         {
             let _entry = CancelMapEntryGuard {
+                slot: None,
                 done: crossbeam_channel::unbounded().0,
                 reply: Reply::Renderer(crossbeam_channel::unbounded().0),
                 result: None,
@@ -147,6 +151,7 @@ mod tests {
         let replacement = crate::CancelHandle::new();
         map.lock().unwrap().insert(key, old.clone());
         let guard = CancelMapEntryGuard {
+            slot: None,
             done: crossbeam_channel::unbounded().0,
             reply: Reply::Renderer(crossbeam_channel::unbounded().0),
             result: None,

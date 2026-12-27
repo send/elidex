@@ -90,24 +90,25 @@ impl NetworkProcessHandle {
         family.end();
     }
 
-    /// Shutdown the Network Process and wait for the thread to finish.
+    /// Stop the broker. Network workers cannot synchronously join a
+    /// broker that may be waiting for their own completion.
     pub fn shutdown(mut self) {
-        let _ = self.control_tx.send(NetworkProcessControl::Shutdown);
+        self.stop();
+    }
+
+    fn stop(&mut self) {
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let _ = self.control_tx.send(NetworkProcessControl::Shutdown);
+            if !std::thread::panicking() && !crate::runtime::on_worker() {
+                let _ = thread.join();
+            }
         }
     }
 }
 
 impl Drop for NetworkProcessHandle {
     fn drop(&mut self) {
-        let _ = self.control_tx.send(NetworkProcessControl::Shutdown);
-        // Join the broker thread for deterministic cleanup (skip during panics).
-        if !std::thread::panicking() {
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
-            }
-        }
+        self.stop();
     }
 }
 
@@ -595,6 +596,9 @@ impl NetworkHandle {
         request: Request,
         timeout: Duration,
     ) -> Result<Response, String> {
+        if crate::runtime::on_worker() {
+            return Err("blocking fetch from network worker".into());
+        }
         let deadline = std::time::Instant::now() + timeout;
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
         if self
@@ -611,6 +615,14 @@ impl NetworkHandle {
             });
         }
 
+        self.wait_for_fetch(fetch_id, deadline)
+    }
+
+    pub(super) fn wait_for_fetch(
+        &self,
+        fetch_id: FetchId,
+        deadline: std::time::Instant,
+    ) -> Result<Response, String> {
         let mut buf = self.buffered.borrow_mut();
         loop {
             let response = if std::time::Instant::now() >= deadline {
@@ -835,12 +847,13 @@ pub(crate) fn spawn_network_process_with_limit(
 ) -> std::io::Result<NetworkProcessHandle> {
     let (control_tx, control_rx) = crossbeam_channel::unbounded();
 
+    let runtime = crate::runtime::broker()?;
     let cookie_jar = client.cookie_jar_arc();
     let client = Arc::new(client);
     let thread = std::thread::Builder::new()
         .name("elidex-network".into())
         .spawn(move || {
-            network_process_main(client, control_rx, max_concurrent_fetches);
+            network_process_main(client, control_rx, max_concurrent_fetches, runtime);
         })?;
 
     Ok(NetworkProcessHandle {
@@ -946,7 +959,7 @@ mod tests {
         // the document's own registration on this same broker.
         assert_eq!(rx.len(), 2);
         broker.thread = Some(std::thread::spawn(move || {
-            network_process_main(client, rx, 1);
+            network_process_main(client, rx, 1, crate::runtime::broker().unwrap());
         }));
         let document = frame.create_sibling_handle();
         assert_ne!(document.client_id(), 0);

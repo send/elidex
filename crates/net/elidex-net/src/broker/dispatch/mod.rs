@@ -45,9 +45,14 @@ pub(super) fn network_process_main(
     client: Arc<NetClient>,
     control_rx: crossbeam_channel::Receiver<NetworkProcessControl>,
     max_concurrent_fetches: usize,
+    runtime: &'static tokio::runtime::Handle,
 ) {
-    let mut state = NetworkProcessState::new(max_concurrent_fetches);
+    let mut state = NetworkProcessState::with_runtime(max_concurrent_fetches, runtime);
 
+    #[cfg(test)]
+    {
+        state.probe = client.probe.clone();
+    }
     loop {
         // Event-driven wait: block until ANY channel has data.
         // Uses crossbeam's dynamic `Select` to multiplex control, request,
@@ -56,6 +61,7 @@ pub(super) fn network_process_main(
         if !state.requests.has_backlog() {
             let mut sel = crossbeam_channel::Select::new();
             sel.recv(&state.worker_done_rx);
+            sel.recv(&state.released_rx);
             sel.recv(&control_rx);
             state.requests.listen(&mut sel);
             for handle in state.ws_handles.values() {
@@ -68,7 +74,20 @@ pub(super) fn network_process_main(
             // periodic cleanup of finished I/O threads.
             // `ready_timeout` returns the index of a ready channel without
             // consuming the operation (unlike `select_timeout`).
-            let _ = sel.ready_timeout(state.waiting.delay(Instant::now()));
+            let delay = state.waiting.delay(Instant::now());
+            #[cfg(test)]
+            let delay = if let Some(probe) = &state.probe {
+                if state.parents == 0 && state.active_workers != 0 && !state.waiting.is_empty() {
+                    // No cleanup tick can rescue a missing release notification.
+                    let _ = probe.send(crate::runtime::Probe::IdleWithChild);
+                    Duration::from_secs(60)
+                } else {
+                    delay
+                }
+            } else {
+                delay
+            };
+            let _ = sel.ready_timeout(delay);
         }
 
         // Drain all channels (non-blocking). We don't care which channel
@@ -77,6 +96,10 @@ pub(super) fn network_process_main(
         // 1. Control messages first (register/unregister/shutdown).
         while let Ok(ctrl) = control_rx.try_recv() {
             if !state.handle_control(ctrl) {
+                #[cfg(test)]
+                if let Some(probe) = &state.probe {
+                    let _ = probe.send(crate::runtime::Probe::Stopped);
+                }
                 return;
             }
         }
@@ -84,7 +107,8 @@ pub(super) fn network_process_main(
         // 2. Renderer requests (up to 64 per iteration).
         state.drain_requests(&client);
 
-        state.active_workers -= state.worker_done_rx.try_iter().count();
+        state.parents -= state.worker_done_rx.try_iter().count();
+        state.active_workers -= state.released_rx.try_iter().count();
         state.start_waiting_fetches(&client);
 
         // 3. Forward WS/SSE events from I/O threads to renderers.
@@ -100,7 +124,7 @@ pub(super) fn network_process_main(
 // Internal state
 // ---------------------------------------------------------------------------
 
-/// Maximum concurrent fetch threads across all renderers.
+/// Maximum concurrent fetch reservations across all renderers.
 pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
 /// A registered renderer.
@@ -119,7 +143,13 @@ struct NetworkProcessState {
     ws_handles: HashMap<(u64, u64), WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
     sse_handles: HashMap<(u64, u64), SseHandle>,
-    /// Upper bound on active worker threads.
+    runtime: &'static tokio::runtime::Handle,
+    parents: usize,
+    #[cfg(test)]
+    probe: Option<crossbeam_channel::Sender<crate::runtime::Probe>>,
+    released_tx: crossbeam_channel::Sender<()>,
+    released_rx: crossbeam_channel::Receiver<()>,
+    /// Upper bound on active reservations.
     max_concurrent_fetches: usize,
     active_workers: usize,
     worker_done_tx: crossbeam_channel::Sender<()>,
@@ -151,9 +181,24 @@ struct NetworkProcessState {
 }
 
 impl NetworkProcessState {
+    #[cfg(test)]
     fn new(max_concurrent_fetches: usize) -> Self {
+        Self::with_runtime(max_concurrent_fetches, crate::runtime::broker().unwrap())
+    }
+
+    fn with_runtime(
+        max_concurrent_fetches: usize,
+        runtime: &'static tokio::runtime::Handle,
+    ) -> Self {
         let (worker_done_tx, worker_done_rx) = crossbeam_channel::unbounded();
+        let (released_tx, released_rx) = crossbeam_channel::unbounded();
         Self {
+            runtime,
+            parents: 0,
+            #[cfg(test)]
+            probe: None,
+            released_tx,
+            released_rx,
             worker_done_tx,
             worker_done_rx,
             waiting: Waiting::default(),
@@ -195,7 +240,7 @@ impl NetworkProcessState {
     fn handle_request(&mut self, cid: u64, msg: BrokerRequest, client: &Arc<NetClient>) {
         // Drop messages from clients that have already been
         // unregistered.  A stale `NetworkHandle` clone (e.g. one
-        // captured by a worker thread before its renderer was
+        // captured by a fetch task before its renderer was
         // unregistered) could otherwise spawn fetch workers
         // that consume `MAX_CONCURRENT_FETCHES` slots with no
         // response sender to deliver the reply, or open WS/SSE
@@ -474,6 +519,7 @@ impl NetworkProcessState {
                 continue;
             }
             self.active_workers += 1;
+            self.parents += 1;
             if let Some(events) = self.subscribers.get(&item.client) {
                 let _ = events.send(FetchEvent::Started(item.id, at));
             }
@@ -508,23 +554,26 @@ impl NetworkProcessState {
             token: cancel,
             map: Arc::clone(&self.cancel_tokens),
             key: (cid, fetch_id),
+            slot: Some(Arc::new(crate::runtime::Reservation {
+                released: self.released_tx.clone(),
+                #[cfg(test)]
+                probe: self.probe.clone(),
+            })),
             done: self.worker_done_tx.clone(),
             reply,
             result: None,
         };
-        if let Err(error) = std::thread::Builder::new().spawn(move || {
+        self.runtime.spawn(async move {
             let mut worker = guard;
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("failed to create fetch runtime");
             worker.result = Some(
-                rt.block_on(client.send_cancellable(request, Some(&worker.token)))
-                    .map_err(|error| format!("{error:#}")),
+                crate::runtime::scoped(
+                    worker.slot.clone(),
+                    client.send_cancellable(request, Some(&worker.token)),
+                )
+                .await
+                .map_err(|error| format!("{error:#}")),
             );
-        }) {
-            tracing::warn!(%error, "could not spawn fetch worker");
-        }
+        });
     }
 
     fn handle_control(&mut self, ctrl: NetworkProcessControl) -> bool {
@@ -573,18 +622,23 @@ impl NetworkProcessState {
                 true
             }
             NetworkProcessControl::Shutdown => {
-                // Close every renderer's connections + cancel its
-                // in-flight fetches before exiting the loop.  Without
-                // this, fetch worker threads keep their tokio futures
-                // running past `NetworkProcessHandle::shutdown()` and
-                // can deliver replies into channel clones the workers
-                // captured at dispatch time, while WS/SSE I/O threads
-                // continue holding their handles (Copilot R7 finding,
-                // pre-existing — surfaced by the file-split review).
-                //
+                // Cancel each renderer before waiting for its tasks.
                 let client_ids: Vec<u64> = self.clients.keys().copied().collect();
                 for cid in client_ids {
                     self.unregister_client(cid);
+                }
+                // Only parent tasks own responses. An OS lookup may still
+                // hold a reservation after its parent finishes.
+                for _ in 0..self.parents {
+                    #[cfg(test)]
+                    if let Some(probe) = &self.probe {
+                        let _ = probe.send(crate::runtime::Probe::Joining);
+                    }
+                    let _ = self.worker_done_rx.recv();
+                    #[cfg(test)]
+                    if let Some(probe) = &self.probe {
+                        let _ = probe.send(crate::runtime::Probe::Joined);
+                    }
                 }
                 // `close_all_for_client` spawns a background
                 // teardown thread per renderer so the grace
@@ -696,6 +750,11 @@ mod tests {
             .worker_done_rx
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
+        state
+            .released_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        state.parents -= 1;
         state.active_workers -= 1;
         state.start_waiting_fetches(&client);
         assert_eq!(state.active_workers, 1);
