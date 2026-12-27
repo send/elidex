@@ -8,7 +8,6 @@
 mod block;
 mod floats;
 mod own;
-mod table;
 
 #[cfg(test)]
 pub(crate) use block::DIRECT_ATOMIC_CHECKS;
@@ -20,7 +19,6 @@ use elidex_plugin::{ComputedStyle, Display, Size, WritingModeContext};
 
 pub use block::{compute_block_intrinsic, compute_flex_intrinsic};
 pub use own::{own_sizing, OwnSizing, Stated};
-pub use table::compute_table_intrinsic;
 
 use floats::{Floats, Room};
 
@@ -181,7 +179,9 @@ fn contribution(
         // inline size. The rows of a table can make it larger than its length (CSS Tables 3
         // §3.10.1), so a table is probed too; without probes its length can be too little.
         let table = matches!(style.display, Display::Table | Display::InlineTable);
-        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe) {
+        if matches!(own.preferred, own::Stated::Length(_))
+            && (!table || env.no_probe == crate::NoProbe::On)
+        {
             return own.contribution(IntrinsicSizes::default);
         }
         let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
@@ -316,7 +316,7 @@ fn orthogonal_extent(
     // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
     // as main's measure counted the whole atomic (plan §7.2; lifted by the block-extent
     // question).
-    if env.no_probe {
+    if env.no_probe == crate::NoProbe::On {
         return 0.0;
     }
     let horizontal = parent_flow.is_horizontal();

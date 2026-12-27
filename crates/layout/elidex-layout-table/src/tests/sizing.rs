@@ -640,6 +640,15 @@ fn table_column_limit_overflow() {
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
 }
 
+/// The sizes of a cell with an `auto` width.
+fn auto_cell(min: f32, max: f32) -> algo::CellSizes {
+    algo::CellSizes {
+        min,
+        max,
+        has_length: false,
+    }
+}
+
 #[test]
 fn auto_column_widths_nan_infinity_sanitized() {
     // NaN, Infinity, and negative values in cell content widths should be sanitized.
@@ -659,11 +668,11 @@ fn auto_column_widths_nan_infinity_sanitized() {
             rowspan: 1,
         },
     ];
-    let content_widths = vec![
-        (f32::NAN, f32::INFINITY),  // col 0: both non-finite
-        (-10.0, f32::NEG_INFINITY), // col 1: negative + neg-infinity
+    let content_widths = [
+        auto_cell(f32::NAN, f32::INFINITY),  // col 0: both non-finite
+        auto_cell(-10.0, f32::NEG_INFINITY), // col 1: negative + neg-infinity
     ];
-    let widths = algo::auto_column_widths(2, &cells, &content_widths, 200.0);
+    let widths = algo::auto_column_widths(2, &cells, &content_widths, &[], 200.0);
     assert_eq!(widths.len(), 2);
     for w in &widths {
         assert!(w.is_finite(), "Width should be finite, got {w}");
@@ -703,7 +712,11 @@ fn auto_col_widths_branches() {
     ] {
         let num_cols = content_widths.len();
         let cells: Vec<_> = (0..num_cols).map(|c| make_cell(c, 0)).collect();
-        let widths = algo::auto_column_widths(num_cols, &cells, &content_widths, available);
+        let sizes: Vec<_> = content_widths
+            .iter()
+            .map(|&(min, max)| auto_cell(min, max))
+            .collect();
+        let widths = algo::auto_column_widths(num_cols, &cells, &sizes, &[], available);
         assert_eq!(
             widths.len(),
             expected.len(),
@@ -720,7 +733,8 @@ fn auto_col_widths_branches() {
 
 #[test]
 fn auto_col_widths_spanning_cell() {
-    // colspan=2 cell distributes evenly across 2 columns.
+    // A cell over 2 empty columns is shared evenly; what is left over goes to the column where
+    // it originates (CSS Tables 3 §3.9.3.2 rule 1).
     let cells = vec![CellInfo {
         entity: elidex_ecs::Entity::DANGLING,
         col: 0,
@@ -728,13 +742,20 @@ fn auto_col_widths_spanning_cell() {
         colspan: 2,
         rowspan: 1,
     }];
-    let content_widths = vec![(100.0, 200.0)];
-    let widths = algo::auto_column_widths(2, &cells, &content_widths, 300.0);
+    let sizes = [auto_cell(100.0, 200.0)];
+    let widths = algo::auto_column_widths(2, &cells, &sizes, &[], 300.0);
     // min per col = 50, max per col = 100. total_max=200 <= 300.
-    // Each gets 100 + (300-200)/2 = 150.
     assert_eq!(widths.len(), 2);
-    assert!(approx_eq(widths[0], 150.0));
-    assert!(approx_eq(widths[1], 150.0));
+    assert!(approx_eq(widths[0], 200.0));
+    assert!(approx_eq(widths[1], 100.0));
+}
+
+/// CSS Tables 3 §3.9.3.2 rule 6: no column has an originating cell. A grid always has one in
+/// its first column, so only a call without cells gets here.
+#[test]
+fn auto_col_widths_without_cells() {
+    let widths = algo::auto_column_widths(2, &[], &[], &[], 100.0);
+    assert_eq!(widths, [50.0, 50.0]);
 }
 
 // ---------------------------------------------------------------------------

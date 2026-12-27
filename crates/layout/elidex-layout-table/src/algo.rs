@@ -25,83 +25,217 @@ fn sanitize_f32(v: f32) -> f32 {
 // table-layout: auto (CSS 2.1 §17.5.2.2)
 // ---------------------------------------------------------------------------
 
-/// Distribute available width among columns using the auto table layout algorithm.
-///
-/// Returns a vector of column widths (one per column).
-///
-/// Algorithm:
-/// 1. Each column gets `min_width` = max(cell minimum content widths in column)
-/// 2. Each column gets `max_width` = max(cell maximum content widths in column)
-/// 3. If total min >= available, each column gets `min_width`
-/// 4. If total max <= available, each column gets `max_width`, remainder distributed equally
-/// 5. Otherwise, proportionally distribute between min and max
-#[must_use]
-#[allow(clippy::cast_precision_loss)] // column/span counts are small integers
-pub fn auto_column_widths(
-    num_cols: usize,
-    cells: &[CellInfo],
-    cell_content_widths: &[(f32, f32)],
-    available: f32,
-) -> Vec<f32> {
-    if num_cols == 0 {
-        return Vec::new();
+/// The width that a `<col>` or `<colgroup>` specifies for a column.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ColumnWidth {
+    #[default]
+    Auto,
+    Length(f32),
+    /// A percentage above zero, resolved.
+    Percentage(f32),
+}
+
+impl ColumnWidth {
+    fn px(self) -> f32 {
+        match self {
+            Self::Auto => 0.0,
+            Self::Length(px) | Self::Percentage(px) => px,
+        }
     }
 
-    let available = sanitize_f32(available);
-    let mut min_widths = vec![0.0_f32; num_cols];
-    let mut max_widths = vec![0.0_f32; num_cols];
+    /// The width as `table-layout: fixed` reads it: a width of zero is none.
+    pub(crate) fn specified(self) -> Option<f32> {
+        Some(self.px()).filter(|px| *px > 0.0)
+    }
 
-    for (cell, &(raw_min, raw_max)) in cells.iter().zip(cell_content_widths.iter()) {
-        let min_w = sanitize_f32(raw_min);
-        let max_w = sanitize_f32(raw_max).max(min_w);
-        if cell.colspan == 1 {
-            min_widths[cell.col] = min_widths[cell.col].max(min_w);
-            max_widths[cell.col] = max_widths[cell.col].max(max_w);
+    /// This width of a column, or that of its `group` if this is none or zero.
+    pub(crate) fn or(self, group: Self) -> Self {
+        if self.px() > 0.0 || group == Self::Auto {
+            self
         } else {
-            // Spanning cells: distribute proportionally across spanned columns
-            // based on existing column widths (CSS 2.1 §17.5.2.2).
-            let col_end = span_end_col(cell, num_cols);
-            let existing_sum: f32 = (cell.col..col_end)
-                .map(|c| max_widths[c].max(min_widths[c]).max(1.0))
-                .sum();
-            for c in cell.col..col_end {
-                let weight = max_widths[c].max(min_widths[c]).max(1.0) / existing_sum;
-                min_widths[c] = min_widths[c].max(min_w * weight);
-                max_widths[c] = max_widths[c].max(max_w * weight);
+            group
+        }
+    }
+}
+
+/// The content sizes of a cell on the inline axis of its table, padding and border included.
+#[derive(Clone, Copy, Debug)]
+pub struct CellSizes {
+    pub min: f32,
+    pub max: f32,
+    /// Whether its `width` is a length.
+    pub has_length: bool,
+}
+
+/// The measures of a column (CSS Tables 3 §3.8.3) and its sizing type (§3.9.3): auto,
+/// constrained (`Length`), or percent.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Column {
+    pub min: f32,
+    pub max: f32,
+    width: ColumnWidth,
+    /// Whether a cell starts in it.
+    originates: bool,
+}
+
+impl Column {
+    fn is_constrained(&self) -> bool {
+        matches!(self.width, ColumnWidth::Length(_))
+    }
+}
+
+/// The measures of each column: the largest of its cells, whose sizes are `sizes`, and of the
+/// width in `col_widths` (CSS Tables 3 §3.8.3).
+///
+/// A spanning cell is shared in proportion to the columns as they stand when it comes, not by
+/// the steps of §3.8.3 for "cells of span up to N".
+#[must_use]
+pub fn column_measures(
+    num_cols: usize,
+    cells: &[CellInfo],
+    sizes: &[CellSizes],
+    col_widths: &[ColumnWidth],
+) -> Vec<Column> {
+    let mut columns = vec![Column::default(); num_cols];
+    for (column, &width) in columns.iter_mut().zip(col_widths) {
+        column.width = width;
+    }
+    for (cell, sizes) in cells.iter().zip(sizes) {
+        let column = &mut columns[cell.col];
+        column.originates = true;
+        // §3.8.3: constrained by "any of the cells spanning only that column".
+        if cell.colspan == 1 && sizes.has_length && column.width == ColumnWidth::Auto {
+            column.width = ColumnWidth::Length(0.0);
+        }
+    }
+
+    for (cell, sizes) in cells.iter().zip(sizes) {
+        let min = sanitize_f32(sizes.min);
+        let max = sanitize_f32(sizes.max).max(min);
+        if cell.colspan == 1 {
+            let column = &mut columns[cell.col];
+            column.min = column.min.max(min);
+            // §3.8.2: in a constrained column the outer max-content width is
+            // "max(min-width, width, min-content width, min(max-width, width))".
+            let from_width = column.is_constrained() && !sizes.has_length;
+            column.max = column.max.max(if from_width { min } else { max });
+        } else {
+            let spanned = &mut columns[cell.col..span_end_col(cell, num_cols)];
+            let weight = |column: &Column| column.max.max(column.min).max(1.0);
+            let sum: f32 = spanned.iter().map(weight).sum();
+            for column in spanned {
+                let share = weight(column) / sum;
+                column.min = column.min.max(min * share);
+                column.max = column.max.max(max * share);
             }
         }
     }
 
-    // Ensure max >= min for each column.
-    for (max_w, min_w) in max_widths.iter_mut().zip(min_widths.iter()) {
-        *max_w = (*max_w).max(*min_w);
+    for column in &mut columns {
+        column.min = column.min.max(column.width.px());
+        // §3.9.3: every sizing-guess above the first gives a percent-column the larger of its
+        // percentage and its min-content width.
+        column.max = match column.width {
+            ColumnWidth::Percentage(_) => column.min,
+            _ => column.max.max(column.min),
+        };
     }
+    columns
+}
 
-    let total_min: f32 = min_widths.iter().sum();
-    let total_max: f32 = max_widths.iter().sum();
-
-    if total_min >= available {
-        // Case: not enough space — use minimum widths.
-        min_widths
-    } else if total_max <= available {
-        // Case: plenty of space — use max widths, distribute remainder.
-        let remainder = available - total_max;
-        let extra = remainder / num_cols as f32;
-        max_widths.iter().map(|w| w + extra).collect()
-    } else {
-        // Case: between min and max — proportional distribution.
-        let range = total_max - total_min;
-        if range < f32::EPSILON {
-            min_widths
+/// The used widths of the columns in `available` (CSS Tables 3 §3.9.3), from their
+/// [`column_measures`]: "the linear combination ... of the two consecutive sizing-guesses whose
+/// width sums bound the available width", or more than the last guess ([`distribute_excess`]).
+/// Below the first guess the columns overflow.
+///
+/// A percentage counts in the first guess already, so "min-content-percentage" is no guess of
+/// its own.
+#[must_use]
+pub fn auto_column_widths(
+    num_cols: usize,
+    cells: &[CellInfo],
+    sizes: &[CellSizes],
+    col_widths: &[ColumnWidth],
+    available: f32,
+) -> Vec<f32> {
+    let available = sanitize_f32(available);
+    let columns = column_measures(num_cols, cells, sizes, col_widths);
+    let min_content = |column: &Column| column.min;
+    let min_content_specified = |column: &Column| {
+        if column.is_constrained() {
+            column.max
         } else {
-            let fraction = (available - total_min) / range;
-            min_widths
-                .iter()
-                .zip(max_widths.iter())
-                .map(|(mn, mx)| mn + (mx - mn) * fraction)
-                .collect()
+            column.min
         }
+    };
+    let max_content = |column: &Column| column.max;
+    let guesses: [&dyn Fn(&Column) -> f32; 3] =
+        [&min_content, &min_content_specified, &max_content];
+
+    let mut below: Option<(Vec<f32>, f32)> = None;
+    for guess in guesses {
+        let widths: Vec<f32> = columns.iter().map(guess).collect();
+        let sum: f32 = widths.iter().sum();
+        // A fitted table has the sum of a guess up to rounding; a column gets its content then.
+        if (sum - available).abs() < ROUNDING {
+            return widths;
+        }
+        if sum > available {
+            let Some((from, from_sum)) = below else {
+                return widths;
+            };
+            let part = (available - from_sum) / (sum - from_sum);
+            let mixed = from.iter().zip(&widths);
+            return mixed.map(|(from, to)| from + (to - from) * part).collect();
+        }
+        below = Some((widths, sum));
     }
+    distribute_excess(&columns, available)
+}
+
+/// The largest difference that sums of the same widths can have, in px.
+const ROUNDING: f32 = 0.01;
+
+/// The columns at their maxima, and the rest of `available` by the first of the rules in CSS
+/// Tables 3 §3.9.3.2 that has columns "allowed to grow".
+fn distribute_excess(columns: &[Column], available: f32) -> Vec<f32> {
+    type Rule = (fn(&Column) -> bool, fn(&Column) -> f32);
+    let rules: [Rule; 6] = [
+        // 1. "non-constrained columns that have originating cells with intrinsic percentage
+        // width of 0% and with nonzero max-content width", "in proportion to max-content width"
+        (
+            |c| c.width == ColumnWidth::Auto && c.originates && c.max > 0.0,
+            |c| c.max,
+        ),
+        // 2. those without the last condition, "by equal amounts"
+        (|c| c.width == ColumnWidth::Auto && c.originates, |_| 1.0),
+        // 3. "constrained columns with intrinsic percentage width of 0% and with nonzero
+        // max-content width", "in proportion to max-content width"
+        (|c| c.is_constrained() && c.max > 0.0, |c| c.max),
+        // 4. "columns with intrinsic percentage width greater than 0%", "in proportion to
+        // intrinsic percentage width"
+        (
+            |c| matches!(c.width, ColumnWidth::Percentage(_)),
+            |c| c.width.px(),
+        ),
+        // 5. "all columns that have originating cells", "by equal amounts"
+        (|c| c.originates, |_| 1.0),
+        // 6. "all columns", "by equal amounts"
+        (|_| true, |_| 1.0),
+    ];
+    let Some((grows, share)) = rules
+        .into_iter()
+        .find(|(grows, _)| columns.iter().any(grows))
+    else {
+        return Vec::new();
+    };
+    let shares = |column: &Column| if grows(column) { share(column) } else { 0.0 };
+    let total: f32 = columns.iter().map(shares).sum();
+    let excess = available - columns.iter().map(|column| column.max).sum::<f32>();
+    columns
+        .iter()
+        .map(|column| column.max + excess * (shares(column) / total))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

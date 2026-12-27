@@ -201,7 +201,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 ),
                 layout_generation: 0,
                 is_probe: false,
-                no_probe: false,
+                no_probe: elidex_layout_block::NoProbe::Off,
                 measures_cell: false,
             };
             let basis = elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(300.));

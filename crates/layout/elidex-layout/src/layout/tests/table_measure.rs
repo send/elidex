@@ -48,7 +48,7 @@ pub(super) fn table(
         match *part {
             Col(css, span) => {
                 let col = page.add(table, &format!("display:table-column;{css}"));
-                let _ = page.dom.set_attribute(col, "span", &span.to_string());
+                let _ = page.dom.set_attribute(col, "span", span.to_string());
             }
             Group(css, columns) => {
                 let group = page.add(table, &format!("display:table-column-group;{css}"));
@@ -72,7 +72,7 @@ pub(super) fn table(
 fn add_cell(page: &mut Page, row: Entity, &(content, colspan, rowspan, css): &Cell) -> Entity {
     let cell = page.add(row, &format!("display:table-cell;padding:0;{css}"));
     for (name, span) in [("colspan", colspan), ("rowspan", rowspan)] {
-        let _ = page.dom.set_attribute(cell, name, &span.to_string());
+        let _ = page.dom.set_attribute(cell, name, span.to_string());
     }
     match content {
         Block(width, height) => {

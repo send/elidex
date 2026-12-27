@@ -20,7 +20,7 @@ fn vertical_mode_uses_font_size_line_advance() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let block_dim =
@@ -50,7 +50,7 @@ fn vertical_lr_same_as_vertical_rl_for_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let block_dim =
@@ -79,7 +79,7 @@ fn horizontal_tb_uses_line_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env).height;

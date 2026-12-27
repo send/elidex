@@ -3,11 +3,12 @@
 use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::EcsDom;
 use elidex_layout_block::intrinsic::{
-    compute_block_intrinsic, compute_flex_intrinsic, compute_table_intrinsic, ContentQuestion,
+    compute_block_intrinsic, compute_flex_intrinsic, ContentQuestion,
 };
 use elidex_layout_block::{IntrinsicSizes, LayoutEnv};
 use elidex_layout_grid::compute_grid_intrinsic;
 use elidex_layout_multicol::compute_multicol_intrinsic;
+use elidex_layout_table::compute_table_intrinsic;
 
 #[cfg(test)]
 thread_local! {
@@ -62,7 +63,7 @@ mod tests {
             viewport: None,
             layout_generation: 0,
             is_probe: false,
-            no_probe: false,
+            no_probe: elidex_layout_block::NoProbe::Off,
             measures_cell: false,
         }
     }

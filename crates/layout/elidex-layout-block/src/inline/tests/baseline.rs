@@ -18,7 +18,7 @@ fn inline_baseline_from_text() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let result = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env);
@@ -65,7 +65,7 @@ fn inline_baseline_with_atomic_box() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let result = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env);
@@ -92,7 +92,7 @@ fn empty_inline_no_baseline() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let result = layout_inline_context(&mut dom, &[], 800.0, parent_entity, Point::ZERO, &env);
@@ -120,7 +120,7 @@ fn vertical_writing_mode_no_baseline() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
         measures_cell: false,
     };
     let result = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env);
