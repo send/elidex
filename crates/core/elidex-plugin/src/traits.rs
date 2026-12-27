@@ -19,6 +19,8 @@ use crate::{
 pub struct ResolveContext {
     /// Viewport dimensions in px.
     pub viewport: Size,
+    /// Device pixels per CSS pixel for computed line widths.
+    pub resolution_dppx: f64,
     /// Base value for `em` unit resolution. For font-size this is the
     /// parent's font-size; for all other properties it is the element's
     /// own computed font-size.
@@ -49,6 +51,7 @@ impl Default for ResolveContext {
     fn default() -> Self {
         Self {
             viewport: Size::new(1280.0, 720.0),
+            resolution_dppx: 1.,
             em_base: 16.0,
             root_font_size: 16.0,
         }

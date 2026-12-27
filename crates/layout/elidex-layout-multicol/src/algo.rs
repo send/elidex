@@ -31,34 +31,20 @@ pub fn compute_column_geometry(
 ) -> ColumnGeometry {
     let gap = column_gap.max(0.0);
 
-    let resolved_width = column_width
+    // CSS Multi-column Layout 1 §§3.1, 3.4: apply the 1px minimum only
+    // when calculating the count. A specified zero still participates.
+    let limit = column_count.map(|n| n.max(1));
+    let n = match column_width
         .used_value(None)
-        .filter(|px| px.is_finite() && *px > 0.);
-
-    let n = match (resolved_width, column_count) {
-        // column-width only: N = max(1, floor((available + gap) / (width + gap)))
-        (Some(w), None) => {
-            let denom = w + gap;
-            if denom > 0.0 {
-                ((available_inline_size + gap) / denom).floor().max(1.0) as u32
-            } else {
-                1
-            }
+        .filter(|w| w.is_finite() && *w >= 0.)
+    {
+        Some(width) => {
+            let fit = ((available_inline_size + gap) / (width.max(1.) + gap))
+                .floor()
+                .max(1.) as u32;
+            limit.map_or(fit, |count| count.min(fit))
         }
-        // column-count only
-        (None, Some(count)) => count.max(1),
-        // Both specified: N = min(count, floor-based)
-        (Some(w), Some(count)) => {
-            let denom = w + gap;
-            let floor_n = if denom > 0.0 {
-                ((available_inline_size + gap) / denom).floor().max(1.0) as u32
-            } else {
-                1
-            };
-            count.max(1).min(floor_n)
-        }
-        // Neither specified (shouldn't happen for multicol, but safe fallback)
-        (None, None) => 1,
+        None => limit.unwrap_or(1),
     };
 
     // W = max(0, (available - (N-1) * gap) / N)

@@ -491,58 +491,96 @@ fn storage_event_constructor_bare_call_throws() {
     );
 }
 
-// --- C6 — lifecycle / origin / unbind clearing ---------------------
+// --- C6 — document lifetime and origin isolation -------------------
 
 #[test]
-fn storage_session_cleared_on_unbind() {
+fn storage_values_survive_turns_until_document_release() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
-
+    vm.inner.navigation.current_url = url::Url::parse("https://a.test/").unwrap();
+    // SAFETY: session and dom outlive both bind brackets.
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("sessionStorage.setItem('k', 'v');").unwrap();
-    let mid = vm.eval("sessionStorage.getItem('k');").unwrap();
-    let JsValue::String(sid) = mid else { panic!() };
-    assert_eq!(vm.inner.strings.get_utf8(sid), "v");
+    vm.eval("sessionStorage.setItem('k', 'v'); localStorage.setItem('k', 'fallback');")
+        .unwrap();
     vm.unbind();
 
-    // Asserts a known defect, `#11-session-storage-cleared-per-turn`: in one
-    // document the value must survive. That slot's PR flips this expectation
-    // to `v`.
+    // SAFETY: the same document and session are still live and unbound.
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    let after = vm.eval("String(sessionStorage.getItem('k'));").unwrap();
-    let JsValue::String(asid) = after else {
-        panic!()
-    };
-    assert_eq!(vm.inner.strings.get_utf8(asid), "null");
+    assert!(matches!(
+        vm.eval("sessionStorage.getItem('k') === 'v' && localStorage.getItem('k') === 'fallback'")
+            .unwrap(),
+        JsValue::Boolean(true)
+    ));
+    vm.release_document_state();
+    let host = vm.host_data().unwrap();
+    assert!(host.session_storage.is_empty());
+    assert!(host.fallback_local_storage.is_empty());
     vm.unbind();
 }
 
 #[test]
-fn storage_local_instance_cache_cleared_on_unbind() {
+fn storage_holders_are_gc_roots_between_turns() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
-
+    // SAFETY: session and dom outlive both bind brackets.
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("var first = localStorage;").unwrap();
-    assert!(vm.inner.storage_local_instance.is_some());
+    // No script references to either wrapper. Rust IDs alone cannot root them.
+    vm.eval("localStorage; sessionStorage; void 0;").unwrap();
+    let local = vm.inner.storage_local_instance.unwrap();
+    let session_id = vm.inner.storage_session_instance.unwrap();
     vm.unbind();
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.storage_local_instance, Some(local));
+    assert_eq!(vm.inner.storage_session_instance, Some(session_id));
+    // SAFETY: the same document and session are still live and unbound.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
     assert!(
-        vm.inner.storage_local_instance.is_none(),
-        "See VmInner::storage_local_instance for the wrapper cache lifetime"
+        matches!(vm.eval("localStorage.length + sessionStorage.length").unwrap(), JsValue::Number(n) if n == 0.0)
     );
+    vm.unbind();
+    vm.release_document_state();
+    assert!(vm.inner.storage_local_instance.is_none());
+    assert!(vm.inner.storage_session_instance.is_none());
+}
+
+#[test]
+fn storage_navigation_to_another_origin_uses_a_fresh_vm() {
+    let mut session = SessionCore::new();
+    for url in ["https://a.test/", "https://b.test/"] {
+        let mut dom = EcsDom::new();
+        let doc = build_doc(&mut dom);
+        let mut vm = Vm::new();
+        vm.inner.navigation.current_url = url::Url::parse(url).unwrap();
+        // SAFETY: the new document and session live until teardown.
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        assert!(matches!(
+            vm.eval("sessionStorage.getItem('k') === null && localStorage.getItem('k') === null")
+                .unwrap(),
+            JsValue::Boolean(true)
+        ));
+        vm.eval("sessionStorage.setItem('k', 'v'); localStorage.setItem('k', 'fallback');")
+            .unwrap();
+        vm.teardown_document();
+    }
 }
 
 #[test]
@@ -564,18 +602,16 @@ fn a_retained_storage_reads_and_writes_in_the_next_bracket() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("globalThis.savedLs = localStorage; savedLs.setItem('k', 'v');")
+    vm.eval("globalThis.savedLs = localStorage; globalThis.savedSs = sessionStorage; savedLs.setItem('k', 'v');")
         .unwrap();
     vm.unbind();
 
-    // The retained reference keeps working in the next bracket, although the
-    // cached instance behind `localStorage` was dropped at `unbind`.
+    // SAFETY: the original session and document still live.
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("savedLs.getItem('k');")
-        .expect("retained reference must not throw post-unbind");
+    assert!(matches!(vm.eval("savedLs === localStorage && savedSs === sessionStorage && savedLs.getItem('k') === 'v'").unwrap(), JsValue::Boolean(true)));
     let out = vm
         .eval("savedLs.setItem('n', 'w'); savedLs.getItem('n');")
         .expect("retained reference must not throw post-unbind");

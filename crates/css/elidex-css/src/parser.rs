@@ -3,14 +3,12 @@
 //! Uses the `cssparser` crate for tokenization and rule-level parsing,
 //! delegating property value parsing to [`crate::declaration`].
 
-pub(crate) mod eof;
-
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
 };
 
-use elidex_plugin::CssPropertyRegistry;
+use elidex_plugin::{css_serialization::complete_body, CssPropertyRegistry};
 
 use crate::declaration::{parse_property_value, Declaration, Origin};
 use crate::groups::{AtRule, Child, Condition, GroupId, RuleTree};
@@ -205,7 +203,7 @@ impl RuleListParser<'_> {
     fn at_rule_source(&self, input: &Parser<'_, '_>, start: cssparser::SourcePosition) -> String {
         let source = input.slice_from(start);
         if input.position().byte_index() == self.source_len {
-            eof::complete_body(source)
+            complete_body(source)
         } else {
             format!("{source}}}")
         }
@@ -388,7 +386,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 
         let body = input.slice_from(body_start);
         let body_text = if input.position().byte_index() == self.source_len {
-            eof::complete_body(body.trim_start_matches(crate::css_whitespace))
+            complete_body(body.trim_start_matches(crate::css_whitespace))
         } else {
             crate::trim_css(body).to_owned()
         };

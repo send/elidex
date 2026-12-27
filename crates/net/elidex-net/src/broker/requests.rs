@@ -42,7 +42,8 @@ impl RequestSender {
 
     pub(super) fn send(&self, request: BrokerRequest) -> Result<(), ()> {
         // Serialize the two unbounded sends across connections. Each
-        // notification reserves exactly one turn in global admission order.
+        // notification reserves one FIFO ingress turn. Worker assignment
+        // rotates between clients after ingress.
         let queue = self
             .queue
             .lock()

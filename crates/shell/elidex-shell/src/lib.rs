@@ -385,6 +385,7 @@ impl ScreenRead {
             screen.document,
             &screen.registry,
             screen.viewport,
+            screen.media.resolution_dppx,
             &self.animations,
         );
         pass.finish(dom);

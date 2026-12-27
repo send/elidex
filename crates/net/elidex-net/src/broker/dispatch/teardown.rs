@@ -1,7 +1,7 @@
 //! Renderer-teardown methods for [`super::NetworkProcessState`] —
 //! the WS/SSE close-with-grace fan-out (`close_all_for_client`),
 //! the synthesised `Err("aborted")` reply path
-//! (`synthesise_aborted_replies_for_client`), the post-teardown
+//! (`cancel_inflight_fetches_for`), the post-teardown
 //! `RendererUnregistered` ack (`emit_renderer_unregistered`), and
 //! the in-flight fetch cancel sweep (`cancel_inflight_fetches_for`).
 //!
@@ -95,12 +95,12 @@ impl NetworkProcessState {
     pub(super) fn unregister_client(&mut self, client_id: u64) {
         // The replies come first: a cancelled worker sends none, and a handle
         // that is still in use must see an end of each of its fetches.
-        self.synthesise_aborted_replies_for_client(client_id);
-        self.close_all_for_client(client_id);
         self.cancel_inflight_fetches_for(client_id);
+        self.close_all_for_client(client_id);
         // A failed submission must already be able to observe the marker.
         self.emit_renderer_unregistered(client_id);
         self.requests.remove(client_id);
+        self.subscribers.remove(&client_id);
         self.clients.remove(&client_id);
     }
 
@@ -311,43 +311,6 @@ impl NetworkProcessState {
         }
     }
 
-    /// Push a synthetic `FetchResponse(id, Err("aborted"))` to
-    /// `client_id` for every fetch currently in `cancel_tokens`
-    /// keyed by this client.  Mirrors `handle_cancel_fetch`'s
-    /// synthetic-reply step, but for every owned fetch in one
-    /// pass.
-    ///
-    /// **Order contract**: callers must invoke this BEFORE
-    /// triggering the cancel tokens (and before removing the
-    /// client from `clients`).  Cancelled workers suppress
-    /// their own `FetchResponse` on `NetErrorKind::Cancelled`,
-    /// so the synthetic reply is the *only* terminal event the
-    /// renderer-side Promise will ever see.  Doing this after
-    /// cancel — or after `clients.remove` — leaves the Promise
-    /// pending forever (Copilot R9 HEld for broker `Shutdown`,
-    /// R11 HJTc for `UnregisterRenderer`).
-    ///
-    /// No-op if `client_id` is not in `self.clients` (the
-    /// reply has nowhere to go).
-    pub(super) fn synthesise_aborted_replies_for_client(&self, client_id: u64) {
-        let Some(client) = self.clients.get(&client_id) else {
-            return;
-        };
-        let inflight: Vec<FetchId> = self
-            .cancel_tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .keys()
-            .filter(|(c, _)| *c == client_id)
-            .map(|(_, fid)| *fid)
-            .collect();
-        for fid in inflight {
-            let _ = client
-                .response_tx
-                .send(NetworkToRenderer::FetchResponse(fid, Err("aborted".into())));
-        }
-    }
-
     /// Send the [`NetworkToRenderer::RendererUnregistered`]
     /// back-edge so the renderer-side `NetworkHandle` flips its
     /// `unregistered` flag and synthesises terminal `Err` replies
@@ -355,8 +318,8 @@ impl NetworkProcessState {
     /// (slot #10.6b).
     ///
     /// **Order contract**: callers must invoke this AFTER
-    /// `synthesise_aborted_replies_for_client` /
-    /// `close_all_for_client` / `cancel_inflight_fetches_for`
+    /// `cancel_inflight_fetches_for` /
+    /// `close_all_for_client`
     /// and BEFORE `clients.remove(&client_id)`.  Putting it last
     /// in the broker-thread sequence ensures the renderer's
     /// drain processes the synthesised aborted replies (which
@@ -369,7 +332,7 @@ impl NetworkProcessState {
     ///
     /// No-op if `client_id` is not in `self.clients` (the marker
     /// has nowhere to go) — matches the same defensive check
-    /// in `synthesise_aborted_replies_for_client`.
+    /// in `cancel_inflight_fetches_for`.
     pub(super) fn emit_renderer_unregistered(&self, client_id: u64) {
         if let Some(client) = self.clients.get(&client_id) {
             let _ = client
@@ -386,35 +349,33 @@ impl NetworkProcessState {
     /// never respond).  Other renderers' fetches would be starved
     /// for that whole window (Copilot R4, file-split-a).
     ///
-    /// Mirrors `handle_cancel_fetch`'s poison-tolerant remove +
-    /// `cancel()` step but iterates every key matching this
-    /// `client_id`.  No synthetic aborted reply is emitted — every
-    /// caller pairs this with a sender-side teardown
-    /// (`UnregisterRenderer` removes the `clients` entry; broker
-    /// `Shutdown` clears the whole map), so any reply would be
-    /// dropped on send anyway, and the worker observes
-    /// `NetErrorKind::Cancelled` and silently exits via its
-    /// `FetchInflightGuard` + `CancelMapEntryGuard`.
-    ///
-    /// **Not** called from `RendererToNetwork::Shutdown` because
-    /// that path (used by `HostBridge::shutdown_all_realtime`)
-    /// only intends to tear down WS/SSE — the renderer is still
-    /// alive and its in-flight fetches must continue (Copilot R8).
+    /// Renderer shutdown of realtime connections alone leaves fetches live.
     pub(super) fn cancel_inflight_fetches_for(&mut self, client_id: u64) {
-        self.waiting.retain(|(owner, _, _, _)| *owner != client_id);
-        let mut cancel_map = self
+        let mut tokens = self
             .cancel_tokens
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cancelled_keys: Vec<(u64, FetchId)> = cancel_map
+        let running: Vec<FetchId> = tokens
             .keys()
             .filter(|(cid, _)| *cid == client_id)
-            .copied()
+            .map(|(_, id)| *id)
             .collect();
-        for key in cancelled_keys {
-            if let Some(token) = cancel_map.remove(&key) {
+        for &id in &running {
+            if let Some(token) = tokens.remove(&(client_id, id)) {
                 token.cancel();
             }
         }
+        drop(tokens);
+        // Subscription disconnect settles all remaining IDs on that stream.
+        if !self.subscribers.contains_key(&client_id) {
+            if let Some(client) = self.clients.get(&client_id) {
+                for id in running.into_iter().chain(self.waiting.ids(client_id)) {
+                    let _ = client
+                        .response_tx
+                        .send(NetworkToRenderer::FetchResponse(id, Err("aborted".into())));
+                }
+            }
+        }
+        self.waiting.discard(client_id);
     }
 }

@@ -246,7 +246,7 @@ pub(crate) fn preliminary_root(
     media: &MediaEnvironment,
     hints: &dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
 ) -> ComputedStyle {
-    let parent = ComputedStyle::default();
+    let parent = ctx.initial_style();
     let Some(root) = dom.document_root().and_then(|r| dom.first_element_child(r)) else {
         return parent;
     };

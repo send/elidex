@@ -386,9 +386,6 @@ impl Vm {
                         | super::natives_promise::Microtask::InvokeBackupReactions
                 )
             });
-            // See `VmInner::storage_local_instance` for the wrapper cache lifetime.
-            #[cfg(feature = "compat-webapi")]
-            self.inner.clear_storage_instance_cache();
             // Cached `crypto` / `crypto.subtle` singletons.  Wrappers
             // are stateless (every method reuses the global OS CSPRNG /
             // hashes the input directly) and carry no per-DOM or
@@ -420,11 +417,11 @@ impl Vm {
             //     property keeps the wrapper rooted; no divergence observable) —
             //     `sw_container` / `navigator` / prototypes are simply never
             //     cleared.
-            //  2. DOCUMENT-LIFETIME dynamic wrapper — minted per-op, NOT
-            //     globalThis-reachable (SW per-scope
-            //     `ServiceWorkerRegistration` / `ServiceWorker`, live
-            //     collections, `TreeWalker`s, 2D contexts): the data behind it survives a
-            //     per-turn unbind, and is dropped at `teardown_document`.
+            //  2. DOCUMENT-LIFETIME — kept across turns until
+            //     `release_document_state`. This includes dynamic wrappers
+            //     (per-scope ServiceWorkerRegistration / ServiceWorker, live
+            //     collections, TreeWalkers, 2D contexts) and the two Storage
+            //     holders rooted for the Document (HTML §§12.2.2–12.2.3).
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
             //     (Node getter wrappers, validity/touch caches, IDB handles, the CE
             //     element queues).
@@ -440,17 +437,6 @@ impl Vm {
             // mint a second wrapper on its next call. The ID comparison in
             // `convert_custom_element_registry_member` would then classify the
             // original wrapper as `Foreign`.
-            // See `HostData::session_storage` for the backing-store lifetime defect.
-            // `fallback_local_storage` is also cleared (it's the
-            // in-memory stand-in for localStorage when no backend
-            // is installed; treating it as session-storage-shaped
-            // matches its tests-only purpose).
-            // A2: `compat-webapi`-gated — the fields are absent in `App` builds.
-            #[cfg(feature = "compat-webapi")]
-            if let Some(hd) = self.inner.host_data.as_deref_mut() {
-                hd.session_storage.clear();
-                hd.fallback_local_storage.clear();
-            }
             // D-16 `#11-wasm-vm` — clear all 6 WebAssembly side-store
             // maps + the `wasm_backed_buffers` reverse-lookup so a
             // post-rebind VM cannot inherit per-VM identity-handle
@@ -557,15 +543,15 @@ impl Vm {
         // HTML §10.2.4 "terminate a worker" runs from document teardown) and
         // uncache their `Worker` wrappers while still bound.
         self.inner.teardown_workers();
-        if let Some(hd) = self.inner.host_data.as_deref_mut() {
-            hd.wrapper_store.retain(|key, _| !key.kind.is_primary());
-        }
+        #[cfg(feature = "compat-webapi")]
+        self.inner.release_document_storage();
 
         // The rows behind held collections and `TreeWalker`s: `unbind` keeps
         // them, so they end here, also on the unbound path of the engine's
         // `Drop`.
         self.inner.live_collection_states.clear();
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
+            hd.wrapper_store.retain(|key, _| !key.kind.is_primary());
             hd.tree_walker_states.clear();
             hd.tree_walker_instances.clear();
         }

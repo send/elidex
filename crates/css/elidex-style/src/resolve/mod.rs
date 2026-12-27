@@ -44,6 +44,13 @@ pub fn get_computed_initial(
     registry: &elidex_plugin::CssPropertyRegistry,
     ctx: &elidex_plugin::ResolveContext,
 ) -> CssValue {
+    if property == "column-rule-width" {
+        use elidex_plugin::css_resolve::line_width;
+        return CssValue::Length(
+            line_width::compute(&line_width::MEDIUM, ctx),
+            LengthUnit::Px,
+        );
+    }
     if let Some(width) = box_model::initial_border_width(property, target, ctx) {
         return CssValue::Length(width, LengthUnit::Px);
     }
@@ -587,6 +594,7 @@ mod tests {
             viewport: elidex_plugin::Size::new(1920.0, 1080.0),
             em_base: 16.0,
             root_font_size: 16.0,
+            resolution_dppx: 1.,
         };
 
         // Simulate: float:left + position:absolute → float becomes none, display blockified
@@ -651,6 +659,7 @@ mod tests {
             viewport: elidex_plugin::Size::new(800.0, 600.0),
             em_base: 16.0,
             root_font_size: 16.0,
+            resolution_dppx: 1.,
         };
         let style = build_computed_style(&winners, &parent, &ctx);
         assert!(style.has_transform);
@@ -672,6 +681,7 @@ mod tests {
             viewport: elidex_plugin::Size::new(800.0, 600.0),
             em_base: 16.0,
             root_font_size: 16.0,
+            resolution_dppx: 1.,
         };
         let style = build_computed_style(&winners, &parent, &ctx);
         assert!(style.has_perspective);
@@ -689,6 +699,7 @@ mod tests {
             viewport: elidex_plugin::Size::new(800.0, 600.0),
             em_base: 16.0,
             root_font_size: 16.0,
+            resolution_dppx: 1.,
         };
         let style = build_computed_style(&winners, &parent, &ctx);
         assert!(style.will_change_stacking);

@@ -260,6 +260,7 @@ fn resolve_bg_color() {
         em_base: 16.0,
         root_font_size: 16.0,
         viewport: elidex_plugin::Size::new(800.0, 600.0),
+        resolution_dppx: 1.,
     };
     BackgroundHandler.resolve(
         "background-color",
@@ -369,6 +370,7 @@ fn resolve_bg_size_cover() {
             em_base: 16.,
             root_font_size: 16.,
             viewport: Size::new(800., 600.),
+            resolution_dppx: 1.,
         },
     );
     assert_eq!(s, BgSize::Cover);
@@ -382,6 +384,7 @@ fn resolve_bg_size_auto() {
             em_base: 16.,
             root_font_size: 16.,
             viewport: Size::new(800., 600.),
+            resolution_dppx: 1.,
         },
     );
     assert_eq!(s, BgSize::default());

@@ -16,6 +16,7 @@ mod color;
 pub mod component_values;
 mod computed_style;
 pub mod css_resolve;
+pub mod css_serialization;
 mod dom_string;
 mod error;
 mod event_types;

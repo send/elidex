@@ -122,6 +122,7 @@ mod tests {
             viewport: elidex_plugin::Size::new(1920.0, 1080.0),
             em_base: 16.0,
             root_font_size: 16.0,
+            resolution_dppx: 1.,
         }
     }
 
