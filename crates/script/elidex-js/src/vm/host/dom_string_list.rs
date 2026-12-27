@@ -5,7 +5,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::coerce::{f64_to_uint32, to_number, to_string};
+use super::super::coerce::{to_string, to_uint32};
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     native_illegal_constructor_unreachable, CallShape, JsValue, NativeContext, Object, ObjectId,
@@ -13,6 +13,8 @@ use super::super::value::{
 };
 use super::super::{NativeFn, VmInner};
 use super::events::install_ctor;
+use super::idl_coerce::require_arg;
+use super::legacy_own::list_item;
 
 impl VmInner {
     /// A new `DOMStringList` whose associated list is `strings`.
@@ -59,29 +61,20 @@ impl VmInner {
     }
 }
 
-/// The associated list of `this`.
+/// The object `this` and its associated list.
 fn strings_of<'a>(
     ctx: &'a NativeContext<'_>,
     this: JsValue,
     member: &str,
-) -> Result<&'a [StringId], VmError> {
+) -> Result<(ObjectId, &'a [StringId]), VmError> {
     if let JsValue::Object(id) = this {
         if let ObjectKind::DOMStringList(strings) = &ctx.vm.get_object(id).kind {
-            return Ok(strings);
+            return Ok((id, strings));
         }
     }
     Err(VmError::type_error(format!(
         "DOMStringList.prototype.{member} called on non-DOMStringList"
     )))
-}
-
-/// The one argument of `method`, which Web IDL requires.
-fn required(args: &[JsValue], method: &str) -> Result<JsValue, VmError> {
-    args.first().copied().ok_or_else(|| {
-        VmError::type_error(format!(
-            "Failed to execute '{method}' on 'DOMStringList': 1 argument required, but only 0 present."
-        ))
-    })
 }
 
 fn native_length(
@@ -90,7 +83,7 @@ fn native_length(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     #[allow(clippy::cast_precision_loss)]
-    let length = strings_of(ctx, this, "length")?.len() as f64;
+    let length = strings_of(ctx, this, "length")?.1.len() as f64;
     Ok(JsValue::Number(length))
 }
 
@@ -99,10 +92,10 @@ fn native_item(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    strings_of(ctx, this, "item")?;
-    let index = f64_to_uint32(to_number(ctx.vm, required(args, "item")?)?);
-    let string = strings_of(ctx, this, "item")?.get(index as usize);
-    Ok(string.map_or(JsValue::Null, |&string| JsValue::String(string)))
+    let (id, _) = strings_of(ctx, this, "item")?;
+    let index = require_arg(args, 0, "DOMStringList", "item", 1)?;
+    let index = to_uint32(ctx.vm, index)?;
+    Ok(list_item(ctx.vm, id, index).unwrap_or(JsValue::Null))
 }
 
 fn native_contains(
@@ -111,7 +104,10 @@ fn native_contains(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     strings_of(ctx, this, "contains")?;
-    let string = to_string(ctx.vm, required(args, "contains")?)?;
-    let found = strings_of(ctx, this, "contains")?.contains(&string);
+    let string = to_string(
+        ctx.vm,
+        require_arg(args, 0, "DOMStringList", "contains", 1)?,
+    )?;
+    let found = strings_of(ctx, this, "contains")?.1.contains(&string);
     Ok(JsValue::Boolean(found))
 }

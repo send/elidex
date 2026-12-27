@@ -9,6 +9,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::{object_store, txn, value, IdbDatabaseState, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
 
@@ -144,7 +145,7 @@ pub(crate) fn native_db_create_object_store(
     let db_id = require_db_this(ctx, this, "createObjectStore")?;
     let txn = upgrade_txn_for(ctx, db_id, "createObjectStore")?;
     let db_name = db_name_of(ctx, db_id);
-    let name_arg = value::require_arg(args, 0, "IDBDatabase", "createObjectStore", 1)?;
+    let name_arg = require_arg(args, 0, "IDBDatabase", "createObjectStore", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     let (key_path, auto_increment) = parse_create_store_options(ctx, args.get(1).copied())?;
@@ -166,7 +167,7 @@ pub(crate) fn native_db_delete_object_store(
     let db_id = require_db_this(ctx, this, "deleteObjectStore")?;
     let _txn = upgrade_txn_for(ctx, db_id, "deleteObjectStore")?;
     let db_name = db_name_of(ctx, db_id);
-    let name_arg = value::require_arg(args, 0, "IDBDatabase", "deleteObjectStore", 1)?;
+    let name_arg = require_arg(args, 0, "IDBDatabase", "deleteObjectStore", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     let backend = ctx.vm.require_idb_backend()?;
@@ -180,7 +181,8 @@ pub(crate) fn native_db_delete_object_store(
 /// scope list.
 fn parse_store_names(ctx: &mut NativeContext<'_>, v: JsValue) -> Result<Vec<String>, VmError> {
     let mut names = crate::vm::webidl_sequence::dom_string_or_sequence(ctx, v)?;
-    // IndexedDB §4.4 exposes a sorted set of unique store names.
+    // IndexedDB §4.4 `transaction` step 3: the scope is a set. The sort only
+    // brings equal names together.
     names.sort();
     names.dedup();
     Ok(names)
@@ -216,7 +218,7 @@ pub(crate) fn native_db_transaction(
 ) -> Result<JsValue, VmError> {
     let db_id = require_db_this(ctx, this, "transaction")?;
     // Argument conversion can close the connection. Read its state afterwards.
-    let store_names_arg = value::require_arg(args, 0, "IDBDatabase", "transaction", 1)?;
+    let store_names_arg = require_arg(args, 0, "IDBDatabase", "transaction", 1)?;
     let names = parse_store_names(ctx, store_names_arg)?;
     let mode = parse_mode(ctx, args.get(1).copied())?;
     let (db_name, closed, upgrading) = {

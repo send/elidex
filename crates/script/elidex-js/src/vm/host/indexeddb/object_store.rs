@@ -17,6 +17,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::super::serialized_value::serialize_for_storage;
 use super::value;
 use super::{cursor, index, request, txn, IdbTxnState};
@@ -296,7 +297,7 @@ fn add_or_put(
     require_writable(ctx, txn, method)?;
     // WebIDL: the value argument is required (the key, arg 1, is optional) —
     // a missing value is a TypeError, not an `undefined` value to clone.
-    value::require_arg(args, 0, "IDBObjectStore", method, 1)?;
+    require_arg(args, 0, "IDBObjectStore", method, 1)?;
     let key_arg = args.get(1).copied().filter(|k| *k != JsValue::Undefined);
     // §4.5 add or put steps 6-7: the `DataError`s that need neither the key's
     // value nor the clone come first, so a refused add()/put() runs no getter.
@@ -381,7 +382,7 @@ pub(crate) fn native_os_get(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_live(ctx, store_id, "get")?;
     require_active(ctx, txn, "get")?;
-    let arg = value::require_arg(args, 0, "IDBObjectStore", "get", 1)?;
+    let arg = require_arg(args, 0, "IDBObjectStore", "get", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Get {
         source: RecordSource::ObjectStore {
@@ -403,7 +404,7 @@ pub(crate) fn native_os_get_key(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_live(ctx, store_id, "getKey")?;
     require_active(ctx, txn, "getKey")?;
-    let arg = value::require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
+    let arg = require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::GetKey {
         source: RecordSource::ObjectStore {
@@ -426,7 +427,7 @@ pub(crate) fn native_os_delete(
     require_live(ctx, store_id, "delete")?;
     require_active(ctx, txn, "delete")?;
     require_writable(ctx, txn, "delete")?;
-    let arg = value::require_arg(args, 0, "IDBObjectStore", "delete", 1)?;
+    let arg = require_arg(args, 0, "IDBObjectStore", "delete", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Delete {
         db_name: db,
@@ -590,7 +591,7 @@ pub(crate) fn native_os_index(
         ));
     }
     require_live(ctx, store_id, "index")?;
-    let name_arg = value::require_arg(args, 0, "IDBObjectStore", "index", 1)?;
+    let name_arg = require_arg(args, 0, "IDBObjectStore", "index", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     // Step 5: a missing index is a `NotFoundError`.
@@ -648,8 +649,8 @@ pub(crate) fn native_os_create_index(
     let store_id = require_store_this(ctx, this, "createIndex")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     // WebIDL argument conversion (binding time, before the algorithm steps).
-    let name_arg = value::require_arg(args, 0, "IDBObjectStore", "createIndex", 2)?;
-    let key_path_arg = value::require_arg(args, 1, "IDBObjectStore", "createIndex", 2)?;
+    let name_arg = require_arg(args, 0, "IDBObjectStore", "createIndex", 2)?;
+    let key_path_arg = require_arg(args, 1, "IDBObjectStore", "createIndex", 2)?;
     let name = {
         let sid = ctx.to_string_val(name_arg)?;
         ctx.get_utf8(sid)
@@ -759,7 +760,7 @@ pub(crate) fn native_os_delete_index(
     }
     require_live(ctx, store_id, "deleteIndex")?;
     require_active(ctx, txn, "deleteIndex")?;
-    let name_arg = value::require_arg(args, 0, "IDBObjectStore", "deleteIndex", 1)?;
+    let name_arg = require_arg(args, 0, "IDBObjectStore", "deleteIndex", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     let backend = ctx.vm.require_idb_backend()?;

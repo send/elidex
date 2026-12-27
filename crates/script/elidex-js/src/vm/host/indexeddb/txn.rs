@@ -13,6 +13,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::super::pending_tasks::PendingTask;
 use super::{
     fire_idb_event, object_store, request, value, DeferredOutcome, IdbReadyState,
@@ -396,7 +397,7 @@ pub(crate) fn native_txn_object_store(
             "IDBTransaction.objectStore: the transaction has finished",
         ));
     }
-    let name_arg = value::require_arg(args, 0, "IDBTransaction", "objectStore", 1)?;
+    let name_arg = require_arg(args, 0, "IDBTransaction", "objectStore", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     // A versionchange transaction spans every store, so its (empty) scope

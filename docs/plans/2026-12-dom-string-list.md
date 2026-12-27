@@ -20,16 +20,16 @@ are `DOMStringList`s in the specification. One pull request adds the interface a
   after creation.
 - **The order is in `elidex-indexeddb`**, because the algorithm does not depend on the script engine. The names were in
   the order of `str`, which differs from code units where U+E000 to U+FFFF meets a surrogate pair.
-- **Indexed properties use `legacy_own.rs`**, as `FileList` and `TouchList` do.
-
-## Tests
-
-`vm/tests/tests_indexeddb_name_lists.rs`: the six lists of an upgrade and of a normal transaction (type, order, members,
-read-only indexed properties, clone, missing arguments, wrong receiver) and that a list does not change.
-`tests_global_object_record.rs` holds that every kind of global has the interface.
+- **The interface is in core**: three getters of IndexedDB, which is a core API, have this type. Nothing else gets it
+  (HTML §2.6.5 asks new APIs for `sequence<DOMString>`).
 
 ## Not in this pull request
 
 `#11-idb-connection-object-store-set`: a connection has its object store set (§2.1.1) and a store handle its index set,
 which do not follow an upgrade by a later connection. The getters read the database each time, before and after this
 change.
+
+`@@toStringTag` on the prototype comes with the one for every interface (`2026-12-vm-interface-object-installer.md`).
+
+`#11-idb-compound-index-keypath`: a `keyPath` is read as a sequence only when it is an Array, so a `DOMStringList` there
+is converted to a string, as every other iterable object is.
