@@ -1,6 +1,6 @@
 # WebCrypto in parallel PR-0b — `CryptoKey`・wasm・IDB・Cache の表を bracket の寿命から文書の寿命へ
 
-Status: **draft 4** (2026-12-28、main `79c1c18a9` に合わせて書き直した)。umbrella = `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md` の PR-0 の per-PR plan。PR-0 は guard (PR-0a) と寿命の移動 (PR-0b) に分かれ (PM 1718)、PR-0a と前提 (GC の prune の分割、IDB の connection queue、structured clone の分割、`WorldBinding`) は着地済み。この文書は **PR-0b** と、その前に出る小さい前提 PR (§5) を述べる。受ける slot: `#11-wasm-objects-lose-storage-across-bind-brackets` (PM 1710)、`#11-idb-transaction-turn-spanning` (PM 1743)、umbrella F2 (`CryptoKey`)、IDB と Cache の handle の同じ欠陥 (PM 1714)。次の gate: PM が読む → `/elidex-plan-review` を 1 回 → 前提 PR → PR-0b。
+Status: **draft 5** (2026-12-28、main `79c1c18a9` に合わせて書き直し、plan review 1 回の指摘を入れた — PM 4189)。umbrella = `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md` の PR-0 の per-PR plan。PR-0 は guard (PR-0a) と寿命の移動 (PR-0b) に分かれ (PM 1718)、PR-0a と前提 (GC の prune の分割、IDB の connection queue、structured clone の分割、`WorldBinding`) は着地済み。この文書は **PR-0b** と、その前に出る小さい前提 PR (§5) を述べる。受ける slot: `#11-wasm-objects-lose-storage-across-bind-brackets` (PM 1710)、`#11-idb-transaction-turn-spanning` (PM 1743)、umbrella F2 (`CryptoKey`)、IDB と Cache の handle の同じ欠陥 (PM 1714)。次の gate: PM が読む → `/elidex-plan-review` を 1 回 → 前提 PR → PR-0b。
 
 根拠の段は決定の行末に **[仕様]** / **[設計原則: <名>]** / **[測定]** (読んだ code と grep を含む) / **[VM-defined]** で書く。既存ブラウザの振る舞い・構造はどの決定の根拠にもしていない。path の `vm/` は `crates/script/elidex-js/src/vm/`、`shell/` は `crates/shell/elidex-shell/src/` の略。code の参照は file と symbol で書く (行番号は書かない)。
 
@@ -65,7 +65,8 @@ Status: **draft 4** (2026-12-28、main `79c1c18a9` に合わせて書き直し�
 - **J4×J5 (wasm)**: 解放は wasm-backed の ArrayBuffer を `array_buffer_detach` で detach してから 7 つを落とす。
 - **J4×J5 (IDB)**: 解放は `idb_roll_back_and_delete` → 6 つの clear の順。要るのは backend だけで、unbound でも同じ結果になる。
 - **J4×J1 (通知)**: 待っている削除を bracket の終わりに強制しなくなるので、強制が起きるのは文書の終わりだけになる。そこで積まれる `versionchange` の要求が送られるよう、文書の終わりの順を決める (D8)。
-- **J1×J3 (待ち)**: 前の script の connection は、閉じるか collect されるまで開いている。後の open が待つのは仕様どおり (D9)。
+- **J1×J3 (待ち)**: 前の script の connection は、閉じるか collect されるまで開いている。後の open が待つのは仕様どおり。collect が待ちを終わらせる時は、それを見る task を GC が積む (D9)。
+- **J3×J5 (wasm)**: export した Table / Global の wrapper は、作った Instance を辿る。Instance は exports を通して関数の wrapper を残すので、中の funcref の同一性が GC で失われない (D5)。関数から Instance への向きは今ある。
 - **J6×J4**: 解放は量を見ない (表ごと落とす)。量の検査は C2 が `Vm::unbind` に置いた bracket の終わりの 1 つだけ。
 
 ---
@@ -146,7 +147,7 @@ PR-0b は `HostData` を別の `Vm` へ移す code を足さない (PM 3658)。
 
 | # | 経路 | 入口 | 16 を落とすもの |
 |---|---|---|---|
-| P1 | app mode の navigation | `shell/app/navigation.rs` の `unload_with_frames` | `unload` → `destroy` |
+| P1 | app mode の navigation と閉じる時 | `shell/app/navigation.rs` の `unload_with_frames` (navigation と `close_documents`) | `unload` → `destroy` |
 | P2 | content thread の navigation | `shell/content/navigation.rs` の `unload_with_frames` → `send_queued_for_others` | 同上 |
 | P3 | content thread の Shutdown | `shell/content/message_dispatch.rs` の `unload_with_frames` → `send_queued_for_others` | 同上 |
 | P4 | content thread の channel が閉じた | `shell/content/event_loop.rs` の `run_event_loop` の終わり (`destroy_all` → `destroy`) | `destroy` |
@@ -165,7 +166,7 @@ P1〜P8 はすべて `Vm::release_document_state` の 1 つの本体に届く。
 
 - **2 つの問いに分ける。** (1) brand: `ObjectKind` だけを見る。合わなければ今と同じ TypeError。(2) 行: brand が通った後、その member が行を読むなら行を引く。**行が無い = 解放された = InvalidStateError**。行を使わない member (EventTarget の member、event handler の属性、`IDBDatabase.close()`、`IDBFactory` の member) は拒まない。 **[設計原則: One issue, one way (1 つの状態に 1 つの答え)。型と文言: VM-defined]**
 - **helper は 1 つ**: `released_row_error` (NEW、`vm/host/dom_exception.rs`、既存の `invalid_state_error` の上に作る) が InvalidStateError の `VmError` を返す。16 の表の「行が無い」の枝はすべてこれを呼ぶ:
-  - wasm: `require_module`・`require_module_argument`・`native_wasm_instance_exports_get`・`require_memory_this`・`require_table_this`・`require_global_this` の 6 か所が brand の後に行を見る。これで `.expect("…brand-check guarantees storage entry exists")` の 13 か所 (`git grep -c 'brand-check guarantees storage entry exists' -- vm/host/wasm` = exported_func 1 / global 2 / instance 1 / memory 2 / module 3 / table 4) は解放の後も届かない不変条件のままになる。export 関数の呼び出しと、funcref の引数が行を引く 3 か所 (`exported_func.rs`・`global.rs`・`table.rs` の `wasm_exported_func_storage.get`) の TypeError も同じ helper に替える。
+  - wasm: `require_module`・`require_module_argument`・`native_wasm_instance_exports_get`・`require_memory_this`・`require_table_this`・`require_global_this` の 6 か所が brand の後に行を見る。`WebAssembly.instantiate(module)` は `require_module` を通らないので、共通の `instantiate_module` の中の `.expect` は helper の error を返す形に替える (constructor は throw、非同期は reject)。これで `.expect("…brand-check guarantees storage entry exists")` の 13 か所のうち残る 12 か所 (13 か所は `git grep -c 'brand-check guarantees storage entry exists' -- vm/host/wasm` = exported_func 1 / global 2 / instance 1 / memory 2 / module 3 / table 4 の和) は解放の後も届かない不変条件のままになる。export 関数の呼び出しと、funcref の引数が行を引く 3 か所 (`exported_func.rs`・`global.rs`・`table.rs` の `wasm_exported_func_storage.get`) も同じ helper に替える。引数の 3 か所は、行を引く前に kind (`ObjectKind::WasmExportedFunction`) を見る: 別種の object は今と同じ TypeError、kind が合って行が無い時だけ InvalidStateError。
   - IDB: `require_request_this`・`require_txn_this`・`require_db_this`・`require_store_this`・`require_index_this`・`require_cursor_this` は slot だけを見るまま。行を読む member は行の accessor を通し、今の 2 種類の枝を helper に寄せる: 「… state missing」の TypeError (`git grep -n 'state missing' -- vm/host/indexeddb` の 8 行のうち `value.rs` の key range を除く 7 行) と、黙った既定値 (`db_name_of` の `unwrap_or_default`、`native_db_get_version` の `map_or(0, …)`、取引の getter の `and_then` ほか)。
   - Cache: `require_cache_name` の「Cache handle has no internal state」を helper に。
   - `CryptoKey`: `require_crypto_key_this`・`require_crypto_key_arg`・`marshal/params.rs` の同じ形の 3 か所は今 brand と行を 1 つの条件で見て TypeError を返す。brand と行に分け、行が無ければ helper。`serialized_value/interfaces.rs` の行の読みも同じ。
@@ -177,6 +178,8 @@ P1〜P8 はすべて `Vm::release_document_state` の 1 つの本体に届く。
 ### D5. wasm の host 状態が bracket をまたぐ形
 
 残すのは 7 つの表の全部。bind ごとに張り直すものは無い (N3) — 張り直しを足すと、呼び出しごとの bind と 2 つ目の経路になる。JS の関数の import が入る時 (`#11-wasm-user-import-host-fn-builder`)、import した関数は store の寿命の間 GC の root になり、binding に依る値を store に入れない — PR-0b は `vm/lifecycle.rs` の wasm の comment にこの条件を 1 行書く。 **[設計原則: 設計優先、One issue, one way]**
+
+**export した Table / Global は作った Instance を残す。** funcref を JS に返す時は、既にある関数の wrapper を引く (`funcref_reverse_lookup`)。script が表だけを持っていると、GC が Instance と exports と関数の wrapper を落とし、同じ要素が `null` に変わる。`WasmTablePayload` と `WasmGlobalPayload` に `instance_id: Option<ObjectId>` (NEW。constructor が作ったものは `None`) を足し、`vm/gc/trace.rs` の 2 つの kind の arm がそれを mark する (関数の `instance_id` と同じ形)。Memory は wrapper を引かないので要らない。 **[仕様: WASM JS API 2 §4.2 (同じ function address には agent の cache の同じ関数が返る)]**
 
 ### D6. 解放の本体
 
@@ -192,7 +195,7 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 - **決定**: `PipelineResult::unload` = `fire_unload` → `take_queued_for_others` → `destroy` → `take_pending_idb_versionchange_requests` をもう一度呼んで `queued.idb_versionchange_requests` に足す。各 queue を、その最後の作り手の後に取る: storage の変更と service worker の要求は `unload` の event が最後の作り手、IDB の要求は解放が最後の作り手。 **[設計原則: Concurrency by ownership and phases。仕様: Indexed Database API 3.0 §5.3 step 6 (削除は開いた connection に `versionchange` を送る)]**
 - **経路ごとに起きること**:
   - P2・P3: 要求は `send_queued_for_others` で送られる。
-  - P1 と frame (P5・P6 の `unload`): 戻り値は今も捨てている (読む相手が無い)。変えない。frame の queue の受け手は `#11-storage-broadcast-per-document-recipient` (Owner L3、§8)。
+  - P1 (navigation と、`App` の `close_documents`) と frame (P5・P6 の `unload`): 戻り値は今も捨てている。変えない。app mode は 1 文書だけで読む相手が無い。frame は親の thread の channel が生きているが、積んだ物を親へ渡す経路が無い。frame の queue の受け手は `#11-storage-broadcast-per-document-recipient` (Owner L3、§8)。
   - `destroy` だけの経路 (P4・P7、P5・P6 の `destroy`): 巻き戻しと削除は走る。要求は `HostData` の FIFO に積まれ、読まれずに VM と落ちる (channel の相手が居ないか、process の終わり)。
   - turn ごとの take (`shell/content/event_loop.rs` の `pump_turn`): 行が残るので、待っている削除は後の turn の task として普通に進み、その turn の take が通知を運ぶ。bracket の終わりの強制が無くなるだけで、code は変えない。
   - engine の `Drop` (P8、unbound): 巻き戻しと削除は backend だけで走る。要求は積まれるが読まれない。
@@ -201,8 +204,8 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 ### D9. connection を閉じる手順 — 行うこと・行わないこと
 
 文書の終わり (execution context の破棄) に **行う**:
-- 開いた `backend_txn` をすべて巻き戻す。その取引は結果を配れる相手が居ないので commit の条件 (「their returned results handled」) を満たせず、終われるのは abort だけで、abort は巻き戻しを要る。 **[仕様: Indexed Database API 3.0 §2.7.1 lifetime 4–5]**
-- 待っている削除を実行する (求められた削除は起きる — §5.3 step 11)。待っている open は何も書いていないので落とすだけ。**[仕様: §5.3。文書の終わりに強制すること: VM-defined]**
+- 終わっていない取引を中止し、開いた `backend_txn` を巻き戻す。仕様は connection が閉じるとだけ書き、forced とは言わず、未完了の取引をどうするかも書かない。明示の `commit()` を呼んだ取引は、結果の受け取りを待たずに commit してよい (§2.7.1 lifetime 5、§5.4 step 2.1)。PR-0b はどちらも区別せず中止する。backend が VM ごとの今は、失われた書き込みを見る相手が居ない。origin の backend を入れる PR が、`commit()` 済みの取引を文書の終わりに書き終えるようにする (§8)。中止した書き込みを戻すことは §2.7.1 の「must undo (roll back) any changes」。 **[中止すること: VM-defined。巻き戻すこと: 仕様]**
+- 待っている削除を実行する。§5.3 の先行する request の待ち (step 3)、通知の完了 (step 7)、connection が閉じる待ち (step 9) は行わず、削除の後に通知を積む。HTML §7.5.9 / §7.5.10 は task を捨てるだけで、削除を強制する根拠ではない。今の main が bracket の終わりに行う処理をそのまま文書の終わりに移したもの。 **[VM-defined]**
 - 6 つの表を落とす = connection が閉じる (`idb_close_pending` は行の無い connection に true を返す)。 **[仕様: §2.1.1]**
 
 **行わない**:
@@ -211,6 +214,8 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 - 別の context で待っている upgrade / 削除を進めること。今の VM は自分の connection だけを待つ (`#11-idb-cross-tab-versionchange-vm`)。
 
 **同じ文書の前の script の connection による待ちは正しい。** §5.1 step 10.1 の openConnections は db の connection の全部で、script や task の終わりは connection を閉じない。閉じるのは `close()`、execution context の破棄、GC (§4.4。`abort` / `error` / `versionchange` の listener を持つ開いた connection は collect されない — `KeepaliveClass::IdbDatabase`) だけ。したがって前の script が開いて閉じていない connection は `versionchange` を受け取り、閉じなければ request に `blocked` が出て、閉じるまで upgrade は待つ。参照も listener も無い connection が閉じる時点は GC で、VM-defined (§10 U9)。 **[仕様: Indexed Database API 3.0 §5.1 step 10、§4.4]**
+
+**GC が connection を閉じた時は、待っている request を進める。** 待ちを見直すのは microtask checkpoint だけで、`Vm::unbind` の GC は最後の checkpoint の後に走る。何も起きない tab では次の入力まで進まない。`collect_garbage` は、`prune_side_stores` が `idb_database_states` の行を落とし、かつ connection queue に request が居る時だけ、`PendingTask::IdbRecheckQueues` (NEW) を 1 つ積む (既に積んであれば積まない)。task の中身は空で、その後の checkpoint の `idb_schedule` が見直す。積むのは sweep と prune の後で、heap の割り当ても script も無い。積んだ task は `has_queued_tasks` に見えるので shell の loop は待たずに次の turn に入る。 **[仕様: §4.4 と §5.1 step 10.5 (全部が閉じたら進む)。設計原則: 設計優先 (task と checkpoint の既存の経路に載せる)]**
 
 ### D10. worker / service worker の終わり — 受け手の slot に条件として渡す
 
@@ -226,9 +231,9 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
   | 表 | 足す量 | 足す所 |
   |---|---|---|
   | wasm の store (`wasm_instance_storage`・`wasm_memory_storage`・`wasm_table_storage`・`wasm_exported_func_storage` が持つ) | その store の linear memory と table が、前に数えた時から増えた byte 数 (下の「store の増加」) | `Instance` の構築と `instantiate`、`Memory` / `Table` の constructor、2 つの `grow`、export 関数の呼び出しの後 |
-  | `wasm_module_storage` | `WasmModule::retained_bytes` (NEW) (`crates/script/elidex-wasm-runtime/src/module.rs`): 持っている byte 列の長さ + compile した image の長さ (`wasmtime::Module::image_range`) | `Module` の構築と `compile` |
+  | `wasm_module_storage` | `WasmModule::retained_bytes` (NEW) (`crates/script/elidex-wasm-runtime/src/module.rs`): 持っている byte 列の長さ + compile した image の長さ (`wasmtime::Module::image_range`) | `Module` の構築、`compile`、`instantiate(bytes)` |
   | `crypto_key_states` | `CryptoKeyData::retained_bytes` (NEW) (`crates/api/elidex-api-crypto/src/key.rs`): 素材の byte 数 | `alloc_crypto_key` |
-  | 残り (Global、export 関数、逆引き、cached の 2 つ、IDB の 6 つ、Cache) | 足さない | 行は固定の大きさと名前・key だけ。IDB の結果の値は heap の object で、既に数えられている |
+  | 残り (Global、export 関数、逆引き、cached の 2 つ、IDB の 6 つ、Cache) | 足さない | Global・export 関数・Cache の行は固定の大きさと名前だけ。IDB の結果の値は heap の object で、既に数えられている。IDB の request は実行を待つ `put` の record を持つ (`pending_op`) が、その取引は終わるまで GC の root で、GC を早めても減らない (実行した時に消える) |
 
 - **store の増加は store が数える。** wasmtime は store に付けた `ResourceLimiter` に、linear memory と table の作成 (`current` = 0) と増加を大きさつきで知らせる。export していないもの、start 関数や wasm の中の `memory.grow` による増加も通る (通らないのは shared memory だけ)。`HostState` に数えるだけの limiter (NEW。常に許す。table は要素数 × pointer の大きさ) を 1 つ持たせ、`WasmRuntime` の `Store::new` の 4 か所 (`git grep -n 'Store::new(' -- crates/script/elidex-wasm-runtime/src` の 5 行のうち `engine_conv.rs` の試験を除く) を、limiter を付ける 1 つの関数にまとめる。`take_grown_bytes` (NEW) が前に取った後の増加を返して 0 に戻し、host は上の所でそれを `gc_bytes_since_last` に足す。export 関数の呼び出しと `grow` では、成功でも trap や例外でも足す (trap の前に増えた memory は残る)。構築が失敗した時は store ごと落ちるので足す物が無い。同じ store を複数の wrapper が持っても 2 重に数えない。許した後に確保が失敗した増加も数えるが、collect が早まるだけ。上限は置かない (`#11-vm-memory-limit` が受ける)。 **[設計原則: One issue, one way (memory を作る / 増やす経路ごとに大きさを足さない)。測定: wasmtime 51.0.2 の `runtime/limits.rs` の doc と、`runtime/vm/memory.rs`・`table.rs` の `limit_new` / 増加の呼び出し]**
 - **検査の場所は足さない**: C2 が `Vm::unbind` に置いた `collect_if_over_threshold(0)` がそのまま働く。16 の clear が無くなるので、その検査の後に `unbind` が手放す物の一覧から IDB の行が外れる (C2 の計画の文を直す — §6.4)。
@@ -237,15 +242,21 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 
 ### D12. 速さ — checkpoint ごとの全表の走査
 
-- **事実**: microtask checkpoint ごとに `idb_cleanup_transactions` が `idb_transaction_states` の全行を見て、続く `idb_schedule` の `reserve_backend` がもう一度全行を見る。終わった取引の行は、script が wrapper を持っている間と次の GC まで残るようになる。
-- **測り方**: 既存の `crates/script/elidex-js/benches/idb_put_get.rs` に group を 1 つ足す。前の bracket で作って配列に持った終わった取引を K 個 (K = 0 / 1,000 / 10,000) 置き、(a) 1 つの bracket で microtask checkpoint を 1,000 回、(b) 1 つの bracket で取引 1 つと `put` 1 つ、を 1 sample にする。main は bracket の終わりに行を落とすので、main の値は K に依らない。既存の group も測る。
-- **線**: main に対する時間の比 ≤ 1.05。走るたびの散らばりが線までの距離より大きい時は命令数で決め、比 ≤ 1.02 (`docs/plans/2026-12-serialized-value-and-idb-storage.md` §4.7 と同じ規則)。toolchain の版は同じ command の中で出す。
+- **事実**: microtask checkpoint ごとに `idb_cleanup_transactions` と `reserve_backend` が `idb_transaction_states` の全行を見る。待っている open があると `conn_queue_requests` が全部の request も見る。終わった取引と request の行は、script が wrapper を持つ間と次の GC まで残るようになるので、表の大きさは仕事の量を表さなくなる。
+- **決定**: 走査は表でなく、終わっていないものの一覧を見る。`IdbUnfinished` (NEW、`vm/host/indexeddb/schedule.rs`) は `ObjectId` の `Vec` を 2 つ持つ: 終わっていない取引と、connection queue に居る request。`VmInner` では今の `idb_conn_queue_bound` と置き換える (field の数は変わらない)。
+  - 入れる所は 1 か所ずつ: 取引は `create_transaction` / `create_upgrade_transaction` の行の挿入、request は `idb_conn_queue_bound` を増やしている所。
+  - 抜く所は走査そのもの: 見た時に終わっている・行が無いものを `retain` で落とす。終わりの 2 か所 (`txn.rs`) に外す処理は足さない。
+  - GC の prune は、mark の無い id を 2 つの一覧からも落とす (`ObjectId` は再利用される)。終わっていない取引と queue の request は root なので、落ちるのは終わったものだけ。`vm/gc/roots.rs` のその 2 つの走査も一覧を見る。
+  - 同じ一覧に替える所: `idb_cleanup_transactions`・`reserve_backend`・`conn_queue_requests` (upgrade の request を先に探す枝は要らなくなり、消す)・`connections_to`・`has_running_upgrade`。`idb_roll_back_and_delete` は表のまま。
+  - 行は getter のために残す。
+  **[設計原則: One issue, one way (「まだ動いているもの」の答えを 1 つに)。PM 4189]**
+- **測り方**: `crates/script/elidex-js/benches/idb_put_get.rs` に group を 1 つ足す。前の turn までに `keep.push(db.transaction("s"))` で作って終わった取引を K 個 (K = 0 / 1,000 / 10,000) 持たせ、(a) microtask checkpoint だけの bracket、(b) `put` の発行から `complete` まで (複数の bracket)、(c) `unbind` と GC を含む 1 turn、(d) 待っている open が 1 つある時の (a) を測る。main の `db` は bracket の終わりに失効するので、測る connection は両側とも測る turn の中で開き直し、`success` と `complete` が届いたことを毎回確かめる。既存の group も測る。
+- **線**: main に対する時間の比 ≤ 1.05。走るたびの散らばりが線までの距離より大きい時は命令数で決め、比 ≤ 1.02 (`docs/plans/2026-12-serialized-value-and-idb-storage.md` §4.7 と同じ規則)。(c) は残る行を GC が見る分だけ増え得るので、K に対する増え方を別に書く。超えたら止めて PM に上げる。toolchain の版は同じ command の中で出す。**[測定で決める]**
 - **wasm の limiter は測らない**: repo に wasm の bench は無い (`git grep -l -i 'wasm\|WebAssembly' -- '*/benches/*'` = 0 行、対照: `crates/script/elidex-js/benches/` に 3 file)。limiter が呼ばれるのは memory と table の作成と増加の時だけで、足し算 1 回。この理由を PR の説明に 1 行書く (PM 12-28)。
-- **超えた時の直し方** (順に。直した後に同じ group で測り直す): (1) `idb_cleanup_transactions` の flag の走査を、`create_transaction` が積む一覧に替える (§2.7.1 の「transactions with cleanup event loop matching the current event loop」そのもの)。(2) 終わっていない取引の数の上限を持ち、0 の時は `reserve_backend` を走査せずに戻る (既存の `idb_conn_queue_bound` と同じ形)。(3) それでも超えるなら止めて PM に上げる (C2 の先例、PM 3596)。(1)(2) は `VmInner` に field を足すので、その時は `#11-vm-inner-substruct-decomposition` の判定を PR の説明に書く。 **[測定で決める。設計原則: 設計優先 (既存の形を使う)]**
 
 ### D13. backend の差し替え (`Vm::install_idb_backend`)
 
-処理は今のままでよい: 同じ backend なら何もしない (`Rc::ptr_eq`)。違う backend なら古い backend で `idb_roll_back_and_delete`、待っている request を `AbortError` で終わらせ (`abort_pending_idb_requests`)、取引・database・store・index・cursor の 5 つを落とす。変わるのは意味だけ:行が bracket をまたいで残るので、同じ backend を bracket ごとに渡す呼び手では `ptr_eq` の早い return が行を守る唯一の物になり、「普通は空の状態に入るので no-op」という comment は誤りになる (直す)。差し替えで行を失った 5 種類の wrapper は D4 の答え (InvalidStateError) になる — 「行が無い」の原因が文書の解放でも backend の交代でも、表現が無いという同じ状態。 **[設計原則: One issue, one way。差し替えは仕様に無い: VM-defined]**
+形は今のままにする: 同じ backend なら何もしない (`Rc::ptr_eq`)。違う backend なら古い backend で `idb_roll_back_and_delete`、待っている request を `AbortError` で終わらせ (`abort_pending_idb_requests`)、取引・database・store・index・cursor の 5 つを落とす。**直すのは未配送の 2 つ**: (1) `abort_pending_idb_requests` は connection queue の所属を先に消すので、upgrade が走っていて結果をまだ受け取っていない open request を見落とす。所属を消す前に集め、同じ `AbortError` にする。(2) 差し替えの前に積んだ取引の `complete` / `abort` の task は、取引の行が無ければ何もしない。一覧 (D12) も空にする。shell に差し替えの呼び手は無い (N5)。行が bracket をまたいで残るので、同じ backend を bracket ごとに渡す呼び手では `ptr_eq` の早い return が行を守る唯一の物になり、「普通は空の状態に入るので no-op」という comment は誤りになる (直す)。差し替えで行を失った 5 種類の wrapper は D4 の答え (InvalidStateError) になる — 「行が無い」の原因が文書の解放でも backend の交代でも、表現が無いという同じ状態。 **[設計原則: One issue, one way。差し替えは仕様に無い: VM-defined]**
 
 ---
 
@@ -265,12 +276,13 @@ PR-0b の前に、独立の小さい PR を 1 つ出す (gate は無く、差分
 
 ## §6. 実装の step と file
 
-### 6.1 step (commit 3 つ。各 commit の前に `cargo fmt --all`)
+### 6.1 step (commit 4 つ。各 commit の前に `cargo fmt --all`)
 
 0. **前提**: §5 の前提 PR が main に着地している。
-1. **寿命の移動と解放の後の答え**: 試験を先に書く (§7 の K・T・R・S)。`Vm::unbind` から 16 の clear と巻き戻しを消し、`release_object_stores` を足す (D6)。`released_row_error` と member の直し (D4)。taxonomy (D2)。`unload` の順 (D8)。
-2. **量の勘定**: store の limiter、2 つの accessor、足す所 (D11)、L2、bench の group (D12)。測った値を PR の説明に書く。
-3. **comment と文書**: §6.3 の一覧、`docs/architecture/script.md`、§6.4 の他の計画書の行、B1 の計画の 1 行 (D2)。
+1. **走査の一覧と wasm の trace** (寿命を変える前に入れられ、それだけで緑になる): D12 の `IdbUnfinished`、D5 の Table / Global → Instance。
+2. **寿命の移動と解放の後の答え**: 試験を先に書く (§7 の K・T・R・S)。`Vm::unbind` から 16 の clear と巻き戻しを消し、`release_object_stores` を足す (D6)。`released_row_error` と member の直し (D4)。taxonomy (D2)。`unload` の順 (D8)。待ちの見直しの task (D9)。差し替え (D13)。
+3. **量の勘定**: store の limiter、2 つの accessor、足す所 (D11)、L2、bench の group (D12)。測った値を PR の説明に書く。
+4. **comment と文書**: §6.3 の一覧、`docs/architecture/script.md`、§6.4 の他の計画書の行、B1 の計画の 1 行 (D2)。
 
 ### 6.2 file
 
@@ -280,11 +292,12 @@ PR-0b の前に、独立の小さい PR を 1 つ出す (gate は無く、差分
 | `vm/host/dom_exception.rs` | `released_row_error` (NEW) |
 | `vm/host/wasm/` の `instance.rs`・`module.rs`・`memory.rs`・`table.rs`・`global.rs`・`exported_func.rs` | brand の後の行の検査 (D4)、量を足す所 (D11) |
 | `vm/host/indexeddb/` の `database.rs`・`txn.rs`・`request.rs`・`object_store.rs`・`index.rs`・`cursor.rs` | 行の accessor と helper (D4) |
-| `vm/host/indexeddb/` の `mod.rs`・`schedule.rs`・`conn_queue.rs`・`factory.rs`・`dispatch.rs` | doc だけ (§6.3) |
+| `vm/host/indexeddb/` の `mod.rs`・`schedule.rs`・`conn_queue.rs`・`factory.rs`・`dispatch.rs` | `IdbUnfinished` (D12)、差し替えの未配送 (D13)、doc (§6.3) |
+| `vm/gc/collect.rs`・`prune.rs`・`roots.rs`・`trace.rs`、`vm/wasm_payload.rs`、`vm/host/pending_tasks.rs` | 待ちの見直しの task (D9)、一覧の prune と root (D12)、Table / Global → Instance (D5) |
 | `vm/host/cache/natives.rs`、`vm/host/crypto_key.rs`、`vm/host/subtle_crypto/marshal/key.rs`・`params.rs`、`vm/host/serialized_value/interfaces.rs` | D4、`alloc_crypto_key` の量 (D11) |
 | `crates/script/elidex-wasm-runtime/src/` の `host/state.rs`・`runtime.rs`・`handle.rs`・`instance.rs`・`module.rs`、`crates/api/elidex-api-crypto/src/key.rs` | store の増加を数える limiter と `take_grown_bytes`、大きさの accessor (D11) |
 | `vm/vm_api.rs` | `install_idb_backend` の comment (D13) |
-| `vm/mod.rs`、`vm/object_kind.rs`、`vm/gc/prune.rs`、`vm/wasm_payload.rs`、`vm/host/wasm/mod.rs`、`vm/host/cache/backend.rs`、`vm/host_data/mod.rs`、`vm/worker_thread.rs`、`vm/sw_thread.rs` | doc だけ (§6.3、D10) |
+| `vm/mod.rs`、`vm/object_kind.rs`、`vm/host/wasm/mod.rs`、`vm/host/cache/backend.rs`、`vm/host_data/mod.rs`、`vm/worker_thread.rs`、`vm/sw_thread.rs` | doc だけ (§6.3、D10) |
 | `shell/pipeline/document_end.rs` | `unload` の順 (D8) |
 | `crates/script/elidex-js/benches/idb_put_get.rs` | group を 1 つ (D12) |
 | `crates/script/elidex-js/src/vm/tests/tests_document_lifetime_stores.rs` (NEW) と `vm/tests/mod.rs` の 1 行 | §7 の K・T・R・L |
@@ -292,9 +305,9 @@ PR-0b の前に、独立の小さい PR を 1 つ出す (gate は無く、差分
 | `crates/shell/elidex-shell/src/content_origin_notice_tests.rs` (NEW: 前提 PR が作る) | 期待値を変える (§7 S-notice) |
 | `docs/architecture/script.md` | 「Unbind retires batch-scoped registrations」の段に、bracket をまたぐ 16 の表の寿命を 2〜3 行 |
 
-見積もり: code と comment が約 500〜600 行、試験と bench が約 700〜800 行。PR は 1 つ (PM 1718)。
+見積もり: code と comment が約 600〜750 行、試験と bench が約 850〜1000 行。PR は 1 つ (PM 1718)。
 
-**1000 行の規則** (CLAUDE.md「1000-line debt = touch-time split」): 触る file で 1000 行を超えるのは 2 つ。`vm/mod.rs` (2807 行) は field の doc だけを触る — comment だけの touch は seam の判断を要らない (C1 の先例、`docs/plans/2026-12-vm-unbind-held-object-state.md` §5b)。field を足すのは D12 の直しが要る時だけで、その時は `#11-vm-inner-substruct-decomposition` (Owner VM P4) の判定を書く。`vm/object_kind.rs` (1725 行) は variant の平らな表で対象外 (同じ §5b)、触るのは `CryptoKey` の variant の doc の 1 文。新しい試験は新しい file に置く (`vm/tests/tests_wasm.rs` 997 行、`vm/tests/tests_indexeddb.rs` 958 行、`vm/tests/tests_indexeddb_scheduling.rs` 941 行には足さない)。分割の前提 PR は要らない。
+**1000 行の規則** (CLAUDE.md「1000-line debt = touch-time split」): 触る file で 1000 行を超えるのは 2 つ。`vm/mod.rs` (2807 行) は field の doc だけを触る — comment だけの touch は seam の判断を要らない (C1 の先例、`docs/plans/2026-12-vm-unbind-held-object-state.md` §5b)。D12 は field を 1 つ置き換えるだけで、数は増えない (`IdbUnfinished` は `ObjectId` を持つので `vm/gc/tests_root_coverage.rs` の一覧に理由つきで載せる)。`vm/object_kind.rs` (1725 行) は variant の平らな表で対象外 (同じ §5b)、触るのは `CryptoKey` の variant の doc の 1 文。新しい試験は新しい file に置く (`vm/tests/tests_wasm.rs` 997 行、`vm/tests/tests_indexeddb.rs` 958 行、`vm/tests/tests_indexeddb_scheduling.rs` 941 行には足さない)。分割の前提 PR は要らない。
 
 ### 6.3 今の main で古くなる comment (PR-0b が直す)
 
@@ -340,7 +353,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 | K2 | 同上、`setTimeout` の callback で `k.type` を読む | timer の bracket で発火して値が読める (入口が違っても同じ) |
 | K3 | `Instance` を作る (exports に触れない)。別に `f = i.exports.main`、`e = i.exports` | `i.exports.main() === 42`、`f() === 42`、`i.exports === e` |
 | K4 | `Memory`、`b = m.buffer` に 1 byte 書く | `m.buffer.byteLength`、`b` の長さと中身、`m.buffer === b` |
-| K5 | `Table`、`Global` (mutable)、`Module` | `t.length`、`g.value` の読み書き、`Module.exports(mod)`、`new Instance(mod)` |
+| K5 | `Table`、`Global` (mutable)、`Module` | `t.length`、`g.value` の読み書き、`Module.exports(mod)`、`new Instance(mod)`。`t.set(0, {})` と、funcref の Global・引数に別種の object を渡すと TypeError |
 | K6 | memory を export する module。`v = new Uint8Array(i.exports.mem.buffer)` | `i.exports.write(9)` の後 `v[0] === 9` (後の bracket の binding で同じ store に書く) |
 | K7 | `open('d', 1)` で store と index を作り、`db`・request・取引・store・index・cursor を global に置く | `db.name`・`db.version`、新しい取引で `put` → その次の bracket で `get`、各 wrapper の属性 (`req.result`・`tx.mode`・`store.name`・`index.name`・`cursor.key`) |
 | K8 | `caches.open('v1')` の結果を global に置く | `c.keys()` が resolve する |
@@ -351,20 +364,23 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 - **T2**: microtask だけの bracket (animation の checkpoint の形) で始まった取引が、後の bracket で task が流れて commit し、その次の bracket の `get` が書いた値を返す。
 - **T3**: T2 の取引が終わる前に後の bracket で作った 2 つ目の取引は例外にならず、1 つ目の `complete` の後に始まって、その書き込みを見る。
 - **T4**: 1 つ目の bracket で `blocked` になった open が、後の bracket の `close()` の後に `upgradeneeded` → `success` へ進む。
-- **T5 (受け入れ条件)**: 前の bracket が開いて閉じていない connection は、後の bracket の `open(name, 2)` で `versionchange` (1 → 2) を受け取り、request に `blocked` が出る。handler が `close()` すると `upgradeneeded` に進む。
+- **T5 (受け入れ条件)**: 前の bracket が開いて閉じていない connection は、後の bracket の `open(name, 2)` で `versionchange` (1 → 2) を受け取る。(a) handler がその場で `close()` すると `blocked` は出ず `upgradeneeded` に進む (§5.1 step 10.4 は閉じていない時だけ)。(b) handler が閉じなければ `blocked` が出て、後の bracket の `close()` で進む。
+- **T7 (D9)**: 参照も listener も無い connection が version を保っていて open が `blocked` の時、`Vm::unbind` の GC がその connection を落とすと、入力も timer も無しで `upgradeneeded` → `success` に進む。対照: 待ちが無い時は GC が task を積まない。GC の前、connection が参照されている間は進まない。
+- **T8 (D12)**: 終わった取引を持たせたまま、2 つの一覧が空に戻る。GC で刈られた id を新しい取引が再利用しても一覧に 2 度入らない。
 - **T6**: 待っている `deleteDatabase` は bracket の終わりでは実行されず、後の bracket の task で event つきで終わる。文書の終わりまで待っていた削除は解放で実行され、通知していなければ `versionchange` の要求が 1 つ積まれる。
 
 ### R. 解放 (VM)
 
 - **R1**: 16 の表すべてに行を作り (逆引きと cached の 2 つも埋める)、bracket を 1 回はさんで空でないことを確かめ、`HostDriver::teardown_document` の後に 16 を **1 つずつ** 空と assert する。
-- **R2**: R1 の後に同じ engine を bind し直し (harness だけの経路)、行を読む member が kind ごとに **InvalidStateError** (`e.name`) になる: `k.type`・`sign(k)`・`structuredClone(k)`・`i.exports`・`m.buffer`・`t.length`・`g.value`・`f()`・`Module.exports(mod)`・`db.name`・`db.transaction('s')`・`req.result`・`tx.mode`・`store.name`・`index.name`・`cursor.key`・`c.keys()`。対照: 別の種類の object を receiver にした同じ member は TypeError。行を使わない member (`db.close()`、`db.addEventListener`) は例外にならない。保持した `b` は detach 済み。
+- **R2**: R1 の後に同じ engine を bind し直し (harness だけの経路)、行を読む member が kind ごとに **InvalidStateError** (`e.name`) になる: `k.type`・`sign(k)`・`structuredClone(k)`・`i.exports`・`m.buffer`・`t.length`・`g.value`・`f()`・`Module.exports(mod)`・`new Instance(mod)`・`WebAssembly.instantiate(mod)` (reject)・`t.set(0, f)`・`db.name`・`db.transaction('s')`・`req.result`・`tx.mode`・`store.name`・`index.name`・`cursor.key`・`c.keys()`。対照: 別の種類の object を receiver にした同じ member と、`t.set(0, {})` は TypeError。行を使わない member (`db.close()`、`db.addEventListener`) は例外にならない。保持した `b` は detach 済み。
 - **R3**: unbound の engine で `engine.vm().teardown_document()` (engine の `Drop` と同じ呼び出し) → 16 が空、開いた取引は巻き戻される。
-- **R4**: backend の差し替えの後、保持した `db`・取引・store・index・cursor の行を読む member は InvalidStateError、待っていた request は `AbortError` (既存の `backend_swap_aborts_pending_requests_in_place` は緑のまま)。
+- **R4**: backend の差し替えの後、保持した `db`・取引・store・index・cursor の行を読む member は InvalidStateError、待っていた request と、`upgradeneeded` の後で結果がまだ届いていない open request は `AbortError`、差し替えの前に積まれた `complete` / `abort` は発火しない (既存の `backend_swap_aborts_pending_requests_in_place` は緑のまま)。
 
 ### L. GC (VM)
 
 - **L1**: 鍵・instance・database・Cache を作って global に置き、後の bracket で global を消し、GC の後に行が無い。続けて作った新しい鍵の `type` は新しい鍵のもの (`ObjectId` の再利用で古い行に当たらない)。
-- **L2 (D11)**: timer の turn ごとに `new WebAssembly.Memory({initial: 16})` を作って捨てる。turn を重ねても `wasm_memory_storage` の行数は `gc_threshold` を 1 つの Memory の大きさで割った数を超えない。同じ形を、export していない memory を持つ `Instance` と、wasm の中の `memory.grow` で増やす `Instance` と、`memory.grow` の後に trap する export 関数 (例外を受けた後も量に足されている) と、長い raw の HMAC の鍵の import で 1 本ずつ。加えて `elidex-wasm-runtime` の unit: 作成・table・start 関数の中の増加・`grow` が `take_grown_bytes` に 1 回ずつ現れ、2 度目は 0。
+- **L3 (D5)**: 同じ instance が `f` と、`f` を入れた Table と Global を export する。Table だけ (Global だけ) を global に残して GC → `t.get(0)()` (`g.value()`) が動き、`t.get(0)` は GC の前と同じ object。
+- **L2 (D11)**: timer の turn ごとに `new WebAssembly.Memory({initial: 16})` を作って捨てる。turn を重ねても `wasm_memory_storage` の行数は `gc_threshold` を 1 つの Memory の大きさで割った数を超えない。同じ形を、export していない memory を持つ `Instance` と、wasm の中の `memory.grow` で増やす `Instance` と、`memory.grow` の後に trap する export 関数 (例外を受けた後も量に足されている) と、長い raw の HMAC の鍵の import で 1 本ずつ。足す所ごとに 1 本置く: constructor (Memory・Table・Module・Instance)、`compile`、`instantiate(bytes)`、2 つの `grow`、export 関数。同じ memory を 2 つの名前で export しても 1 回だけ数えることを対照にする。加えて `elidex-wasm-runtime` の unit: 作成・table・start 関数の中の増加・`grow` が `take_grown_bytes` に 1 回ずつ現れ、2 度目は 0。
 
 ### S. shell (文書を替える試験)
 
@@ -375,10 +391,11 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 - **S-doc-end-notice (D8)**: 文書の終わりまで待っていた削除の `versionchange` の要求が、navigation の後に `ContentToBrowser::IdbVersionChangeRequest` として送られる。
 - **S-worker** (4 本、D10 の事実の pin): connection を持つ worker が、取引が終わっている時も request を待たせている時も、`terminate()` と page の navigation のどちらでも終わる。
 - **S-notice (§5)**: `content_origin_notice_tests.rs` の versionchange の期待値を `None` から `Some("1:2")` に変える (同じ origin の文書と、同じ origin の次の page。別の origin の page は `None` のまま)。
+- **S-frame-queue (U7)**: frame の `unload` の handler が頼んだ削除は実行され、`versionchange` の要求は親の `ContentToBrowser` に現れない (今の範囲の pin)。
 - **S-pin (D3-2)**: content の navigation の後、前の文書が `globalThis` に置いた印と鍵の global が新しい文書から見えない。pipeline を 2 つ作り、一方の印が他方から見えない。app の navigation と frame の経路の pin は §10 U2。
 - **S-e2e**: `build_pipeline_interactive` の pipeline で `eval_script` を 2 回 (鍵・wasm・database を 1 本ずつ) と、timer をまたぐ 1 本。
 
-**mutation** (最終の head で 1 回、並列 2 本まで): `Vm::unbind` に 16 の clear のどれか 1 つを戻す → K か R1 が落ちる。`unbind` に巻き戻しを戻す → T1〜T3。`release_object_stores` から 1 つ消す → R1。巻き戻しを消す → T1・R3・S-rollback。行の検査を 1 つ消す → R2。`unload` の 2 度目の take を消す → S-doc-end-notice。量を足す所を 1 つ消す → L2。
+**mutation** (最終の head で 1 回、並列 2 本まで): `Vm::unbind` に 16 の clear のどれか 1 つを戻す → K か R1 が落ちる。`unbind` に巻き戻しを戻す → T1〜T3。`release_object_stores` から 1 つ消す → R1。巻き戻しを消す → T1・R3・S-rollback。行の検査を 1 つ消す → R2。`unload` の 2 度目の take を消す → S-doc-end-notice。量を足す所を 1 つ消す → L2。待ちの見直しの task を消す → T7。Table の trace を消す → L3。
 
 **守り方** (Supported-surface testing): VM の unit / integration と shell の integration。WPT の subset は足さない (`elidex-wpt` が IndexedDB と Cache の subset を宣言しているかは §10 U6)。
 
@@ -390,12 +407,20 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 - `#11-wasm-objects-lose-storage-across-bind-brackets` → **閉じる**: 「wasm・`CryptoKey`・IDB・Cache の 16 の表を `Vm::unbind` から `Vm::release_document_state` へ移した。bracket をまたいで使え、解放の後に行を読む member は InvalidStateError。<PR> (<sha>)」
 - `#11-idb-transaction-turn-spanning` → **閉じる**: 「bracket の終わりの巻き戻しを消し、取引は後の bracket で commit する (§7 T1〜T6)。<PR>」
 - umbrella F2 (`CryptoKey` の状態が bracket をまたいで失われる) → **済**: 「<PR> (<sha>)」。IDB と Cache の同じ欠陥 (PM 1714) は上の行に含む。
-- `#11-idb-origin-backend-not-installed` → **条件を足す**: D10 の「」の文と、「文書の終わりの巻き戻しと待っている削除は `release_document_state` が必ず行う (<PR>)。共有の backend を入れる PR は、文書の終わりを S-rollback・S-next-open の形で確かめる。」
+- `#11-idb-origin-backend-not-installed` → **条件を足す**: D10 の「」の文と、「文書の終わりの巻き戻しと待っている削除は `release_document_state` が必ず行う (<PR>)。共有の backend を入れる PR は、文書の終わりを S-rollback・S-next-open の形で確かめ、`commit()` を呼んだ取引を文書の終わりに書き終える (IndexedDB §2.7.1 lifetime 5、§5.4 step 2.1)。」
+- `#11-listener-capturing-its-target-is-kept` → **Owner を CI/tools に、期限を 2027-01-31 に** (PM 4189): 「PR-0b の直後の独立の PR。IDB の閉じた connection と終わった取引の行も、自分を捕まえた listener が残す。」
 - `#11-wasm-user-import-host-fn-builder` → **1 行足す**: 「import した JS の関数は store の寿命 (文書) の間 GC の root。binding に依る値を store に入れない — binding は呼び出しごとに張る (PR-0b の D5)。」
 - `#11-idb-connection-queue` → **注を 1 行**: 「bracket をまたぐ IDB の状態の生存は PR-0b が受けた (<PR>)。」
 - `#11-storage-broadcast-per-document-recipient` (Owner L3) → **1 行足す** (PM 4188): 「frame の文書が他者宛てに積んだ IDB の `versionchange` の要求と service worker の client の要求も、読む相手が無い。同じ受け手が決める。」
 - brand check の計画 (L3) → **伝える**: 「16 の表の kind は PR-0b から解放の後 InvalidStateError で、helper は `released_row_error`。interim の一覧にこれらの行は要らない。」
+- `#11-cache-handle-identity-after-delete` (VM P4) → 変えない (下の Known limit)。
 - `#11-cross-batch-wrapper-identity`、`#11-session-storage-cleared-per-turn`、`#11-idb-cross-tab-versionchange-vm` → 変えない。
+
+**Known limit** (PR-0b が直さず、受け手が居るもの):
+
+- listener が自分の target を捕まえると、閉じた connection・終わった取引とその行は GC で落ちない → `#11-listener-capturing-its-target-is-kept`。
+- `Cache` の handle は名前で cache を引くので、`delete` の後に同じ名前で開き直すと新しい方の中身を読む → `#11-cache-handle-identity-after-delete`。
+- wasm の中の `memory.grow` は、公開した `buffer` を detach しない → `#11-wasm-memory-grow-instruction-refresh`。
 
 ---
 
@@ -434,6 +459,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 
 **まだ確かめていないもの** (実装の前に scout に回す問い、または試験が答えるもの):
 
+- **U7. frame の文書が他者宛てに積んだ物が親の側に届かないこと。** 受け手は `#11-storage-broadcast-per-document-recipient` (PM 4188)。PR-0b は、frame の `unload` の削除が親の `ContentToBrowser` に現れないことを S に 1 本 pin する。
 - **U1. `structuredClone` が engine の試験の VM で使えるか** (K1・R2)。使えなければ worker への `postMessage` の clone に置き換える。
 - **U2. app の navigation と frame の経路を network なしで通す既存の harness** (S-pin)。書けない経路があれば、その pin が欠けることを PM に返す。
 - **U3. wasm の呼び出しが DOM の host 関数に届く module を試験で作れるか** (N3 を DOM の読み書きで直接見る追加)。作れなければ K6 で守る。
