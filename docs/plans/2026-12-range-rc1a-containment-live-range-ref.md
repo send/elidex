@@ -29,29 +29,11 @@ landing of **tq** (#670 `398df797`); and the architect ruling `2026-12-02-range-
 the null-parent step (Q-3, RC-1b's). The two umbrella errata the ruling asks for are commits of the same plan PR
 (branch `range-rc1-plan`); this memo cites them and restates no row of either umbrella.
 
-**Rev 3** (2026-12-03) — the split, applied (ruling r3 Q-2 / Q-3, PM 1374; PM 1384). The file
-`docs/plans/2026-12-range-rc1-containment-live-range-ref.md` (Rev 1, Rev 2) is renamed to this one and keeps Part A;
-Part B's sections seed the RC-1b memo. Moved there, under the same numbers where they had one: premises P13-P15 and
-P17 (§0.2), §0.3 items 4, 6, 7, 8, decisions D-7 and D-8, axes E / O and the pairs E × O, E × U, O × Selection (§2),
-three rows of §3, §4.5, the last two rows of §5, §6's Part B cells, mutant M9, the Part B closures / edges / H-2 of
-§8, and §9 items 11-15. Changed here: the header; D-1 (the prerequisite has a name, `tidx`); §1 (the split is a
-decision, not a proposal); §3's breadth (M = 12) and preflight line; §4.6; §8 (*Adopted decisions* replaces *Pending
-PM adoption*; the edges); *Questions*. One count is corrected: §4.6 said "two plain structs" and Rev 2 had made them
-four. A later commit of the same day records that rows R-a (6), (7), (10) of
-`#11-range-comment-claims-vs-behaviour` are all RC-1a's (§8). Nothing of Part A's design changed. No build was run for this revision.
-
-**Rev 2** (2026-12-03; history, with Rev 2's own section names) — applies the ruling's Q-1 (= B: PM 747 Q-2
-stands). Changed: D-1 (RC-1a **depends** on
-D13 (a); the order edge), D-2 and D-3 (their `tc` clauses), D-5, D-11 (NEW: the enumeration's input contract, one index
-space, refusal before the first write), §1, §2 (axis **I**), §3 (three rows), §4.1 (the definition for ordered input
-separated from the definition for input outside the contract), §4.3 / §4.4 (refusal results), §5, §6 (A8 (iii),
-A14-A18), §7 (M10-M14), §8 (the prerequisite edge, plan-review items, the `sibling_order` finding, *Pending PM
-adoption*), §9 (items 0, 5, 5a, 5b), *Questions*. Part A / Part B were kept as one file. No build was run for that
-revision; code facts added in Rev 2 were read at `1855906e` in this worktree.
-
-**Rev 1** (2026-12-02; history) — first draft, re-grounded at `1855906e`. It put two questions to the PM: Q-1, RC-1's
-order against the tree-model program's `tc`; Q-2, a proposed split of RC-1 into RC-1a and RC-1b. Both are decided
-(*Questions*).
+**Revision history.** Revs 1–5 at `c44ba7a9f` introduced the split and the input contract
+(PM 747 Q-2, 758 Q-16, 1372, 1374 and 1384). Rev 6 refreshed the base and C4 contract.
+**Rev 7 (PM 4090)** addresses the four important and three minor findings of the independent review.
+See §4.1 for terminal children, §4.2 for immutable reads, §4.3 for mutation order, and §6 for
+the observable checks and the prerequisite validity commit.
 
 ## §0. Frame, premises, decisions
 
@@ -284,8 +266,9 @@ in one pair, X × E, which is the only pair that joins an axis of this memo to a
 - **B (one partition)**: the common ancestor's tree children are split by index into *before*, *first partially
   contained*, *contained*, *last partially contained*, *after*; every "nodes in the range" set derives from that
   partition and its recursion (§4.1). No consumer walks on its own.
-- **M**: unchanged from the umbrella. Removal is `apply_remove_child`, a move is one `apply_append_child`, text
-  splices are `apply_replace_data`; records come out in spec step order and are committed once.
+- **M**: extract moves a contained root with `apply_append_child`. Range insertion explicitly removes
+  a parented node at step 9 and inserts at step 12. Commit both sets of records once in that order.
+  Ordinary moves keep their existing session behavior. Text splices use `apply_replace_data`.
 - **L**: the originals are read once (the spec's "let original… be" step); the range is written at deleteContents
   step 8, *extract* step 15 and *insert* step 13; between those only the bridge moves it. The mutex is never held
   across a mutation.
@@ -324,7 +307,7 @@ Pairs (one line each; pairs not listed do not interact):
 | L × V | on an *insert* error the registered range is unchanged (step 13 is not reached; no split fired a hook) |
 | L × R | the range write is a map write under the ranges mutex: it fires no event and enqueues nothing |
 | L × U | the handle is obtained after the unbound gate; a registry entry cannot disappear inside a native, so a `None` read inside an algorithm is unreachable (a `debug_assert!`, then a no-op return) |
-| H × L | boundaries inside a shadow tree are still not tracked across mutations (the engine fires no event for ShadowRoot-parented mutations; `#11-shadow-tree-live-range-tracking`); RC-1a mutates no shadow tree from a light-tree range, and a range wholly inside a shadow tree is enumerated inside it |
+| H × L | Mutations whose parent is a shadow root do dispatch. A range rooted there can select and remove its own children and adjust another range. A light-tree range never enters through the host. |
 | X × E | the engine returns the error; the host calls `dom_api_error_to_vm_error` and nothing else. RC-1a needs this for two errors whose arms exist (insertNode's HierarchyRequestError; extract's refusal, D-11); RC-1b for the rest |
 | X × L | the host reads the handle from HostData's `live_range_registry` field and passes it with `host.dom()`; it never writes a boundary |
 
@@ -401,20 +384,17 @@ pub(crate) struct ChildPartition {
     pub last_partial: Option<Entity>,    // extract step 9
 }
 
-/// One level of a spine: a parent, its tree children, and the position of the spine child in them.
-pub(crate) struct SpineLevel { pub parent: Entity, pub list: Vec<Entity>, pub index: usize }
-
-/// A `Bounds` that passed `resolve`, with everything the enumeration reads. Built only by `resolve`.
+/// Only the fully contained roots survive resolution, in tree order.
 pub(crate) struct Resolved {
-    pub bounds: Bounds,
+    pub bounds: Bounds, // CharacterData endpoints are UTF-16 positions, separate from child indices
     pub common_ancestor: Entity,
-    pub partition: ChildPartition,       // of the common ancestor's children
-    pub start_spine: Vec<SpineLevel>,    // top level: parent = common ancestor, child = first partial; then down
-    pub end_spine: Vec<SpineLevel>,      // likewise for the last partial; empty when that node is the common ancestor
+    pub partition: ChildPartition,
+    pub roots: Vec<Entity>,
+    pub collapse: (Entity, usize),
 }
 ```
 
-`SpineLevel` (NEW), `Resolved` (NEW) and `resolve` (NEW) are Rev 2's (D-11). The section is in two parts: what the
+`Resolved` (NEW) and `resolve` (NEW) enforce D-11. The section is in two parts: what the
 enumeration **is** for input that satisfies the contract, and what happens for input that does not. The first part
 is the spec's definition; the second is elidex's, because the spec has no live range in those states.
 
@@ -430,34 +410,38 @@ as defined below, before any clamping.
   climbs share no node. Today's body (`common_ancestor_container`, `range/mod.rs:117`) moves here. The
   `Range` method stays as the public, total entry (it keeps today's fallback, the end node's root, for a pair with no
   common ancestor), so its two callers (`range_proto.rs:446`, and tests) are unchanged.
+- For a common CharacterData container check offset order before clamping against its data length.
+  Store the two code-unit offsets in bounds. The collapse point is the clamped start. The partition and roots are empty, with no child slice.
+  For a common child container, slice once. Do not add the same terminal interval twice.
 - The partition of the common ancestor's children — with `list = child_list_uncapped(common_ancestor)`:
   `first_partial` is the element of `list` that is an inclusive ancestor of the start node, when the start node is not
   the common ancestor; `last_partial` likewise for the end node. `lo` is the start offset when the start node is the
   common ancestor, else `index(first_partial) + 1`; `hi` is the end offset when the end node is the common ancestor,
-  else `index(last_partial)`. `contained = list[lo..hi]`. This is the spec's own statement of which children are
+  else `index(last_partial)`. Reject inverted bounds first, then clamp both to the list length before slicing. This is the spec's own statement of which children are
   contained (`webref body dom contained`, the last two bullets), and it is *extract* / *clone the contents* steps 7,
   9, 10 as written. It is computed by `partition_children` (NEW), a private step of `resolve`.
 - The lower levels (a spine's top level is the common ancestor's, whose slice is the partition above) — down the
   start spine each further level contributes `list[index + 1 .. list.len()]`, and the start node
-  itself, when it is not a CharacterData node, contributes `list[start offset .. list.len()]`; down the end spine each
+  itself, when it is not a CharacterData node, contributes `list[min(start offset, list.len()) .. list.len()]`; down the end spine each
   further level contributes `list[0 .. index]`, and the end node itself, when it is not a CharacterData node,
-  `list[0 .. end offset]`. These are the sub-ranges of *extract* steps 16 / 17.3 and 19 / 20.3
+  `list[0 .. min(end offset, list.len())]`. These are the sub-ranges of *extract* steps 16 / 17.3 and 19 / 20.3
   (`(start, (first_partial, length))` and `((last_partial, 0), end)`), with the length read as `list.len()` (D-11
   (i)). Each lower slice has one end fixed at `0` or at `list.len()`, so it cannot invert.
-- `contained_roots(&Resolved) -> Vec<Entity>` — deleteContents step 4's *nodesToRemove* ("all the nodes that are
-  contained in this, in tree order, omitting any node whose parent is also contained"): the start spine's slices from
-  the deepest level up, then the partition's `contained`, then the end spine's slices from the top down. A partial
-  child that is a CharacterData node is the boundary node itself and has no level. A partial child that **is** the
-  Element boundary node contributes its own slice like any other level: that case is D4 (§6 A4). It is two loops
-  over the two spines, not call recursion.
+- During `resolve` validate the paths and materialize the roots of deleteContents step 4.
+  From the start terminal upward, append the terminal suffix first and then the following siblings
+  at each level below the common ancestor. Append the common partition’s contained children.
+  On the end path append preceding siblings top down, then the terminal prefix. A CharacterData
+  terminal contributes no children. An endpoint at the common ancestor is covered by the common
+  partition alone. Compute the collapse point while the common list is available. Drop each temporary
+  sibling list as soon as its interval and position have been consumed. A failed check drops the
+  entire local result. `contained_roots(&Resolved) -> &[Entity]` just borrows `roots`.
 - `contained_text_nodes(&Resolved, &EcsDom) -> Vec<Entity>` — stringifier step 4: for each root of
   `contained_roots`, its inclusive descendants in tree order through tree children, kept when `is_text_node` (D-10).
   "The descendants of a contained node are contained" (`body dom contained`) is why no further test is needed.
 - `boundary_after_removal(&Resolved) -> (Entity, usize)` — deleteContents steps 5-7 = *extract* steps 12-14: the
   start itself when the start node is an inclusive ancestor of the end node; otherwise `(parent, index + 1)` of the
   top level of the start spine (the level whose parent is the common ancestor: the first ancestor of the start node
-  whose parent is an inclusive ancestor of the end node). The index is the spine level's, so it is a position in the
-  uncapped list, never `child_index`.
+  whose parent is an inclusive ancestor of the end node). Return the cached `collapse` point computed from that uncapped list.
 - `is_text_node(Entity, &EcsDom) -> bool` (D-10).
 
 **Part 2 — for input outside the contract (`resolve`).**
@@ -502,13 +486,15 @@ pub struct LiveRangeRef { ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
 ```
 
 - `LiveRangeRegistry::range_ref(&self, id) -> Option<LiveRangeRef>`: `None` when `id` is not registered.
-- `LiveRangeRef::read(&self, &EcsDom) -> Option<Range>`: lock, apply the dangling-collapse rule to this entry, copy
-  it out, unlock. The rule is `finalize_pending`'s per-range body, moved into one private function both call.
+- `LiveRangeRef::read(&self, &EcsDom) -> Option<Range>` copies the entry via `get` under
+  the lock, unlocks and applies the dangling-boundary rule only to that copy. Share the per-value
+  repair helper with `finalize_pending`. Only that existing pass repairs the registered row.
+  No preflight read calls `edit`, `with_range` or `with_range_mut`. The existing Selection gate
+  may finalize all entries before it calls the engine. Measure refusal from the gate's output state.
 - `LiveRangeRef::set_start_and_end(&self, node, offset)` (deleteContents step 8, *extract* step 15) and
   `LiveRangeRef::set_end(&self, node, offset)` (*insert* step 13). Each locks for the write only.
 
-Use the `edit` method on `RegisteredRange` for each write and for any actual dangling-boundary repair. Copy the value
-through the existing entry accessor. Never hold the guard across a DOM operation. The handle is local to
+Use the registered entry’s `edit` method for algorithm writes and for repairs by `finalize_pending` only. Never hold the guard across a DOM operation. The handle is local to
 one synchronous invocation. Keep the bridge and the existing GC traversal on the same storage.
 
 #### §4.2.1 C4 への影響 (VM P4)
@@ -534,8 +520,9 @@ the refusal of D-11 (ii).
   `apply_remove_child` per root; step 11.
 - **`LiveRangeRef::extract_contents(&self, &mut EcsDom) -> Result<(Entity, Vec<MutationRecord>), DomApiError>`**
   (interim, RC-2b replaces the body and keeps the refusal): `read`, then `resolve` **before** the fragment is created
-  (`None` → `Err` of kind `InvalidStateError`, elidex-defined, D-11; no fragment, no clone, no record); then today's
-  three-part shape with (i) the moved set = `contained_roots` (D4's extract half), (ii) step 15's
+  (`None` → `Err` of kind `InvalidStateError`, elidex-defined, D-11; no fragment, no clone, no record); for same-Text step 4 clone the selected substring,
+  append the clone to the fragment, then replace the original data. Return immediately without
+  step 15. For the cross-container case use the three-part shape with (i) the moved set = `contained_roots` (D4's extract half), (ii) step 15's
   `set_start_and_end(boundary_after_removal)` written before the first mutation (D5's extract half), (iii) the
   same-container Element branch = the partition's `contained`. The `NodeKind::Text` guards, the flat fragment (D6) and
   the creation calls (P6) are unchanged. A same-container Comment range therefore still moves nothing and collapses to
@@ -545,10 +532,13 @@ the refusal of D-11 (ii).
   HierarchyRequestError; steps 2-5 (referenceNode from `child_list_uncapped(start).get(offset).copied()`, or the Text itself);
   step 6 `ensure_pre_insertion_validity(parent, node, reference, dom)?`; the ShadowRoot refusal (kept: the session's
   `apply_*` refuses a shadow root, and the refusal must precede the split, `mutation.rs:497–505`); step 7; step 8;
-  steps 9 and 12 as one `apply_insert_before` / `apply_append_child` (M3); steps 10-11 as today (`mutation.rs:562–585`);
-  step 13: `read` again and, if collapsed, `set_end(parent, new_offset)`. The hand-written cycle checks
-  (`:489–496`) go: step 6 is the one validity check. *insert* reads the start only and enumerates nothing, so it has
-  no `resolve`; its indices (steps 4, 10-11) are positions in `child_list_uncapped`, as today.
+  if the reference equals node, advance it to node’s next sibling before removal.
+  Step 9 calls `apply_remove_child` on the current parent if any, even for a same-parent move.
+  Steps 10–11 read the reference index or parent length from the now current uncapped list,
+  then add the insertion width (fragment child count before insertion or one).
+  Step 12 calls `apply_insert_before` or `apply_append_child` on the detached input.
+  Step 13 reads the live boundaries again and calls `set_end` only if now collapsed.
+  Keep the session's ordinary move path unchanged. Step 6 replaces the local cycle checks.
 - **`SelectionState::delete_from_document`** (`selection.rs:642`): after its gate, `registry.range_ref(id)` and
   `delete_contents` (a refusal is that call's empty result: nothing happens); remove the snapshot and write-back at 655–667. Preserve selection direction (§8).
 
@@ -578,8 +568,8 @@ RC-1a adds no `DomApiErrorKind` variant and no mapper arm.
 | "nodes contained in the range" as a filtered traversal | a partition of one node's tree children by index, plus recursion: a pure function of (`Bounds`, tree) |
 | exceptions thrown by interface methods | a value (`DomApiError`) returned by the engine function and mapped once at the Script↔ECS boundary |
 
-No component, no system, no event variant, no side-store, no HostData accessor. One type (`LiveRangeRef`) and four
-plain structs (`Bounds`, `ChildPartition`, `SpineLevel`, `Resolved`) are added. RC-1a deletes the host's transient
+No component, no system, no event variant, no side-store, no HostData accessor. One type (`LiveRangeRef`) and three
+plain structs (`Bounds`, `ChildPartition`, `Resolved`) are added. RC-1a deletes the host's transient
 `Range` carrier. Range objects are not entities, so the side-store rule does not apply to the registry (umbrella
 X2). `vm/host/` loses three algorithm fragments (the snapshot protocol, the collapsed test, the step-13 write) and
 one exception decision (insertNode's HierarchyRequestError); it gains none (Layering mandate). The remaining Range /
@@ -597,6 +587,34 @@ StaticRange / Selection exception decisions leave `vm/host/` in RC-1b.
 | capped child reads in `range/` | `git grep -n 'children_iter(' -- crates/dom/elidex-dom-api/src/range ':!*tests*'` | 1 in the old preorder walk | zero after RC-1a |
 
 ## §6. Test and coverage plan
+
+**First commit, shared validity check (PM 4090).** In `child_node/mod.rs` (416 lines at base),
+replace all three bounded Document child scans at 107, 181 and 196 with the uncapped exposed
+sequence. Preserve the reference and replacement exclusions. Test DOM §4.2.3 pre-insertion
+validity on Document children preceded by 10,000 Comments. Reject a second Element after html,
+a second doctype after a doctype, and a doctype after html with no reference child. Require
+HierarchyRequestError, no tree change and no records. Include legal controls with only Comments.
+Run against the shared check first and through Range step 6 after wiring the native. Keep this
+commit separate from the remaining RC-1a changes.
+
+**Additional observations required by PM 4090.**
+
+- A4 and its mirror must include the terminal child prefix and suffix, respectively. On the same
+  Text “ab”, [1,2) returns “b” with zero contained children. Test all three consumers.
+- A12 on P=[a,x,b] selects x and reinserts x. The removal and addition each name P, x, previousSibling a
+  and nextSibling b. Assert both complete records, in order, final [1,2), and unchanged ordinary move tests.
+- A16 checks `common_ancestor` returns None directly. Also use a destroyed standalone Text at offset 1
+  with live owner D and a separate live standalone Text at offset 1. The repaired copy starts at (D,0).
+  Inspect the stored row and version without finalizing before and after each refused operation. Both
+  must be identical. A direct handle test isolates this invariant from Selection's earlier gate.
+- Use a test dispatcher that observes the registration before forwarding each event to the bridge.
+  A5 and A5x must show the computed collapse point already at the first mutation (steps 8 and 15).
+  For same-Text “ab” [0,1) the fragment append precedes the source replacement. At the append the
+  source is still “ab” and the range still spans [0,1). Assert the fragment contains “a” and source ends
+  as “b”. The source record alone cannot distinguish the order.
+- Insert a parented Text t into itself at (t,1). Step 1 must throw HierarchyRequestError with no split,
+  no records and no change to the parent or boundaries.
+
 
 No WPT subset is claimed (umbrella §5). Engine-independent cells go to `range/tests_contents.rs` (NEW; `range/tests.rs`
 is 678 lines and the new cells would take it past 1000), VM cells to `tests_range.rs` (572) and
@@ -651,7 +669,9 @@ the mutex across a mutation would deadlock in every one of them.
 **Retargeted cells (tq's; the population must not shrink).** `range/tests.rs:544-573`,
 `next_in_preorder_global_does_not_enter_shadow_root_{a,b,c,d}`, call the deleted function. Each becomes a cell on
 `contained_roots` / `contained_text_nodes` over the same four `LightShape`s: four cells before, four after, same
-shapes, asserting that no shadow root and no shadow-tree node is in the result. tq's other cells (`delete_contents_over_host_*`,
+shapes. Exclude the shadow tree for light-tree ranges. Preserve the positive case c:
+for sr=[span("in")] select (sr,0) to (sr,1), assert roots [span] and string “in”, then delete and
+verify a second range at (in,1) moves to (sr,0). tq's other cells (`delete_contents_over_host_*`,
 `extract_contents_over_host_*`, `to_string_over_host_*`, the VM `range_to_string_skips_shadow_tree_text_p3{a,b,c}` and
 its Selection and MutationObserver cells) keep their expectations and move onto the handle.
 
@@ -688,15 +708,16 @@ cell) are §6 of the RC-1b memo.
 | M8 | `to_string`: step 4 over `Text` only | A3 |
 | M10 | `resolve`: the order test (case 3) removed | A14 (a)-(d) (a panic or a non-empty result) |
 | M11 | `resolve`: the spine membership test (case 2) removed | A15 |
-| M12 | `resolve`: the different-trees test replaced by today's fallback (the end node's root) | A16 |
+| M12 | `common_ancestor`: replace None with the public method’s fallback (the end node's root) | A16 direct common ancestor assertion |
 | M13 | `resolve`: on inversion, swap the two ends and continue | A14 (c) (nodes removed), A14 (d) (data spliced) |
 | M14 | a start-spine level's upper end = `dom.children_iter(parent).count()` in place of `list.len()` | A17 |
 
-Declared survivors: in *insert* step 1, the Comment arm and the "start is `node`" arm each give the same exception
-name as step 6 would (a Comment is not a valid parent; `node` is an inclusive ancestor of itself), so deleting either
-arm changes only the message. They are written because the spec's step order is the specification of the message's
-origin, and no cell claims to prove them. The parentless-Text arm is not redundant (step 5 has no parent to validate)
-and is pinned.
+Additional mutants: collapse after the first mutation (A5/A5x), splice before the clone append
+(same-Text dispatch trace), combine removal and insertion (A12 sibling fields), skip step 1’s
+start-is-node check (parented Text), repair the stored row during read (A16 version),
+omit a terminal interval (A4 and mirror), suppress all shadow descent (case c), and reintroduce
+each bounded validity scan (three wide Document cases). The Comment step 1 arm can give the
+same exception as step 6, so exception name alone does not distinguish it.
 
 ## §8. Slots, edges, hand-offs
 
@@ -731,7 +752,7 @@ the lifetime of an association nor the removal snapshot in the bridge. Do not cl
   `ta` re-types and `tr` flips with the rest of `range/`. (The null-parent step's contact with `tr` is RC-1b's.)
 - **PR #838** has landed; RC-1a's code PR re-measures every cited line at its base.
 - **PM 1372** (D-9) was settled by #844.
-- **RC-2b** consumes `resolve` / `Resolved` (its partition and spines), `Bounds`, `boundary_after_removal` and
+- **RC-2b** consumes `resolve` / `Resolved` (its partition and ordered roots), `Bounds`, `boundary_after_removal` and
   `LiveRangeRef` unchanged, keeps extract's refusal (D-11), and keeps A4x / A5x / A14-A16 green on its rewritten
   body.
 - **RC-1b** lands on RC-1a: it finds `dom_api_error_to_vm_error` visible to the Range natives and
@@ -800,6 +821,11 @@ same uncapped list at each level, including A17. (ii) For A14, A15 and A16 refus
 before writing a boundary or a character, creating a node or emitting a record. No swapping or
 continuing into a partial subtree. (iii) Run each case and its M10–M14 control, A8 (iii) on both
 base and head, and the C4 and version checks of §6. Record the intentionally ignored C4 test separately.
+
+**Removal checks.** Search production and tests under `crates` for `children_between_offsets`.
+The base has five hits (definition, import and three calls). The implementation head must have no hits. Check that
+the three shared Document validity scans no longer use the bounded iterator. Run the additional
+§6 observations and §7 mutants and record each result.
 
 **Definition of done.** Greps use `-w` or `-P` where a word boundary matters (`git grep -E` drops `\b` silently);
 every grep that must return nothing has a positive control that returns a known hit with the same expression.
