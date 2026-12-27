@@ -118,7 +118,7 @@ fn more_than_sixty_five_requests_rotate_before_backlog_drains() {
     };
     let next = consume(&other, one);
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(id,Ok(_))) if id==ordinary)
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(id,Ok(_))) if id==ordinary)
     );
     assert!(matches!(
         sub.try_recv(),
@@ -183,12 +183,12 @@ fn panic_after_assignment_finishes_once_and_releases_the_only_slot() {
     assert!(sub.cancel(id));
     let ordinary = root.fetch_async(request);
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason=="fetch worker stopped")
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason=="fetch worker stopped")
     );
     assert!(root.cancel_fetch(ordinary));
     let barrier = root.fetch_async(Request::default());
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,_)) if actual==barrier)
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,_)) if actual==barrier)
     );
     broker.shutdown();
     assert!(matches!(
@@ -309,8 +309,8 @@ fn running_timeout_has_no_second_terminal_event() {
     let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
     let event = root.response_rx.recv_timeout(WAIT).unwrap();
-    let mut replies = Vec::new();
-    root.process_response(event, &mut |e| replies.push(e));
+    root.process_response(event);
+    let replies = root.drain_events();
     assert!(
         matches!(replies.as_slice(), [NetworkToRenderer::FetchResponse(actual,_)] if *actual==barrier)
     );

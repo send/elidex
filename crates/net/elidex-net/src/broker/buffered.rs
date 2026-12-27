@@ -1,311 +1,52 @@
-//! Buffered-event drain helpers — the partial-drain machinery
-//! that lets the elidex-js VM's `tick_network` settle fetch
-//! replies without disturbing WS / SSE arrival order for a
-//! sibling consumer's later [`NetworkHandle::drain_events`].
-//!
-//! Two API shapes coexist:
-//! - [`NetworkHandle::drain_events`] — drain everything; primary
-//!   path for embedders that handle every event in one place.
-//! - [`NetworkHandle::drain_fetch_responses_only`] — partition
-//!   in place: returns fetch replies, leaves WS/SSE in the
-//!   internal buffer for a sibling consumer's later drain.  Used
-//!   by the elidex-js VM's `tick_network`.
-//!
-//! [`NetworkHandle::rebuffer_events`] is a legacy helper from the
-//! pre-`drain_fetch_responses_only` pattern; retained for direct
-//! embedders who push events back themselves.
-
-use std::collections::VecDeque;
-
-use super::{FetchId, NetworkHandle, NetworkToRenderer, Response};
+//! Bounded renderer drains. Fetch values stay in their rows during GC
+//! probes, partitioning and callbacks for earlier events.
+use super::{renderer::Notice, FetchId, NetworkHandle, NetworkToRenderer, Response};
 
 impl NetworkHandle {
-    /// Non-blocking drain of all pending events (WS/SSE/fetch responses).
-    ///
-    /// Includes events buffered while checking for renderer retirement.
-    ///
-    /// Slot #10.6b: each channel event is routed through the private
-    /// `process_response` helper so
-    /// [`NetworkToRenderer::FetchResponse`] arrivals are
-    /// removed from the handle's `outstanding_fetches` set
-    /// AND the internal
-    /// [`NetworkToRenderer::RendererUnregistered`] back-edge
-    /// is consumed (it never appears in the returned `Vec`).
-    /// On marker observation, every still-tracked id is
-    /// folded into the returned `Vec` as a synthetic
-    /// `FetchResponse(id, Err("renderer unregistered"))` —
-    /// those are race-window fetches the broker silently
-    /// dropped via its stale-cid gate
-    /// (`dispatch::handle_request`).  Without this synthesis
-    /// the renderer-side `pending_fetches[id]` Promises
-    /// would stay pending forever.
-    ///
-    /// Order: broker-originated events appear in arrival
-    /// order across `(prior buffer, channel try_recv drain)`.
-    /// Synthetic straggler `FetchResponse`s appear after the
-    /// arrival-order tail in ascending `FetchId` (which is
-    /// also submission order — `FETCH_ID_COUNTER` is
-    /// monotonic).
+    /// Consume the current snapshot in arrival order.
     pub fn drain_events(&self) -> Vec<NetworkToRenderer> {
-        // Buffered events have already passed through process_response.
-        let mut events: Vec<_> = self.buffered.borrow_mut().drain(..).collect();
-        while let Ok(evt) = self.response_rx.try_recv() {
-            self.process_response(evt, &mut |e| events.push(e));
-        }
-        events
+        self.collect_arrivals();
+        self.buffered
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|notice| self.consume(notice))
+            .collect()
     }
 
-    /// Partial drain: return only fetch replies, leaving every
-    /// other event (WS / SSE) in the internal buffer for a sibling
-    /// consumer's later [`Self::drain_events`].
-    ///
-    /// Replaces the `drain_events` + [`Self::rebuffer_events`]
-    /// pattern that the elidex-js VM's `tick_network` previously
-    /// used — that pattern stopped at the first non-fetch event
-    /// and re-buffered the tail (including any later fetch
-    /// replies) to preserve arrival order across a sibling
-    /// consumer's drain.  This API instead walks every pending
-    /// event in one pass and partitions them: fetch replies are
-    /// returned, non-fetch events are kept in the same relative
-    /// order in `self.buffered`.  The non-fetch ordering observed
-    /// by the next [`Self::drain_events`] is therefore identical
-    /// to what an unfiltered drain would have produced — fetch
-    /// replies are the only thing the sibling no longer sees.
-    ///
-    /// Order guarantee:
-    /// - **Broker-originated fetch replies** appear in the
-    ///   returned `Vec` in arrival order across
-    ///   `(prior buffer, channel try_recv drain)`.
-    /// - **Synthetic stragglers** (slot #10.6b — see below)
-    ///   appear after every broker-originated reply observed
-    ///   on the same tick, in ascending `FetchId` order
-    ///   (which matches submission order because `FetchId` is
-    ///   a monotonic counter — `FETCH_ID_COUNTER` in `mod.rs`).
-    /// - **Non-fetch events** stay in `self.buffered` in the
-    ///   same arrival order.
-    ///
-    /// Slot #10.6b: each channel event is routed through the private
-    /// `process_response` helper before partition.  The
-    /// internal [`NetworkToRenderer::RendererUnregistered`]
-    /// back-edge is consumed (never appears in `kept`); on
-    /// marker observation, every still-tracked id in
-    /// `outstanding_fetches` is converted to a synthetic
-    /// `FetchResponse(id, Err("renderer unregistered"))` and
-    /// flows into the returned fetch partition (sorted, per
-    /// the ordering rule above).  Race-window fetches that the
-    /// broker dropped via its stale-cid gate
-    /// (`dispatch::handle_request`) therefore reach the
-    /// elidex-js VM's `tick_network` on the same tick the
-    /// marker arrives, settling their Promises without a leak.
+    /// Consume the current fetch snapshot, leaving realtime events in order.
     pub fn drain_fetch_responses_only(&self) -> Vec<(FetchId, Result<Response, String>)> {
-        // Pre-size both partitions to `prior.len()`: the steady-
-        // state per-tick caller (the elidex-js VM's `tick_network`)
-        // typically sees a single-digit buffer + a single-digit
-        // arrival batch, and we don't know the split a priori, so
-        // sizing each bucket to the prior length avoids the early
-        // `Vec::push` reallocations on the buffered branch.  The
-        // channel branch may push past the reserve when arrivals
-        // exceed `prior.len()`; that's still amortised O(1) per
-        // push and is bounded by the broker's per-tick fan-in.
-        //
-        // We can't hold `self.buffered.borrow_mut()` across the
-        // routing step because `process_response`'s straggler-
-        // synthesis path runs `outstanding_fetches.borrow_mut()`
-        // (separate RefCell — would be fine) but the helper's
-        // contract assumes the caller may freely take fresh
-        // borrows on either; routing through a temporary `prior`
-        // Vec keeps the contract clean and removes any chance
-        // of a future re-entrance from getting tangled with
-        // this drain's own buffer borrow.
-        let prior: Vec<NetworkToRenderer> = self.buffered.borrow_mut().drain(..).collect();
-        let mut fetches: Vec<(FetchId, Result<Response, String>)> = Vec::with_capacity(prior.len());
-        // `kept` is a `VecDeque` so it can be assigned back to the
-        // `buffered` field directly (R5-F2 — front-pop is O(1)).
-        let mut kept: VecDeque<NetworkToRenderer> = VecDeque::with_capacity(prior.len());
-        // Scope the partition closure so its mutable borrows on
-        // `fetches` / `kept` are released before we re-acquire
-        // `self.buffered` below — without the scope, those
-        // borrows would still be live at the assignment.
-        {
-            let mut emit = |evt: NetworkToRenderer| match evt {
-                NetworkToRenderer::FetchResponse(id, result) => fetches.push((id, result)),
-                other => kept.push_back(other),
-            };
-            for evt in prior {
-                emit(evt);
-            }
-            while let Ok(evt) = self.response_rx.try_recv() {
-                self.process_response(evt, &mut emit);
-            }
-        }
-        *self.buffered.borrow_mut() = kept;
-        fetches
+        let mut replies = Vec::new();
+        self.visit_fetches(|id, value| {
+            replies.push((id, value));
+            true
+        });
+        replies
     }
 
-    /// Drain the response channel into `buffered`, routing each event
-    /// through `process_response` (marker consume / straggler
-    /// synthesis).  Buffered events already precede channel arrivals,
-    /// so appending settled channel events keeps them exactly where an
-    /// unfiltered drain would place them — arrival order is preserved.
-    ///
-    /// Shared prologue of [`Self::has_pending_event_for_conn`] (the
-    /// count-bounded batch pop [`Self::pop_buffered_front`] is
-    /// buffered-only and does NOT settle): the peek must see the FULL
-    /// inbound pipeline (channel + buffer), not just already-buffered
-    /// events — else a GC / peek between an arrival and the first drain
-    /// misses a channel-pending event (Codex R2a).  The drain methods
-    /// ([`Self::drain_events`] / [`Self::drain_fetch_responses_only`])
-    /// keep their own inline settle: they interleave the channel drain
-    /// with a partition/collect step and have a different shape.
-    fn settle_channel_into_buffer(&self) {
-        let mut newly: Vec<NetworkToRenderer> = Vec::new();
-        while let Ok(evt) = self.response_rx.try_recv() {
-            self.process_response(evt, &mut |e| newly.push(e));
-        }
-        if !newly.is_empty() {
-            self.buffered.borrow_mut().extend(newly);
-        }
-    }
-
-    /// Whether an event waits for a drain, in the internal buffer or in the
-    /// channel.  A peek: it takes nothing and moves nothing.
+    /// Whether the next drain has any work.
     #[must_use]
     pub fn has_events(&self) -> bool {
         !self.buffered.borrow().is_empty() || !self.response_rx.is_empty()
     }
 
-    /// Number of events currently in the internal buffer — the finite
-    /// realtime batch size for the elidex-js VM's `tick_network`
-    /// count-bounded drain.  Snapshotted AFTER
-    /// [`Self::drain_fetch_responses_only`] (which drains `response_rx`
-    /// into `buffered`, fetch replies partitioned out) so it counts
-    /// exactly the WS/SSE events settled for THIS tick; the VM then pops
-    /// that many via [`Self::pop_buffered_front`], leaving any mid-loop
-    /// arrival (channel or a GC-time `has_pending_event_for_conn` settle,
-    /// both of which land at the BACK) for the next tick.
+    /// Number of queued notices already collected from the channel.
     #[must_use]
     pub fn buffered_len(&self) -> usize {
         self.buffered.borrow().len()
     }
 
-    /// Pop the FRONT buffered event WITHOUT settling the channel — the
-    /// buffered-only counterpart to the drain methods'
-    /// settle-then-partition (this does NOT re-drain `response_rx`).
-    ///
-    /// The elidex-js VM's `tick_network` drives the realtime dispatch
-    /// loop as a COUNT-BOUNDED batch: it takes `batch =`
-    /// [`buffered_len`](Self::buffered_len) once (after
-    /// [`Self::drain_fetch_responses_only`] settled the channel) and calls
-    /// this exactly `batch` times.  Because this does NOT re-drain
-    /// `response_rx`, an event arriving mid-loop — whether pushed to the
-    /// channel by the network thread or moved into `buffered` by a
-    /// GC-time [`Self::has_pending_event_for_conn`] settle (which
-    /// `.extend`s the BACK) — lands past the batch boundary and is NOT
-    /// dispatched this tick; the next tick's `drain_fetch_responses_only`
-    /// handles it.  That hard-bounds the realtime tick under a busy stream
-    /// (Codex R4 F1: the old whole-buffer `pop` re-settled the channel
-    /// every iteration and livelocked).  **Fetch-reply safety is
-    /// orthogonal**: `dispatch_realtime_event` SETTLES any `FetchResponse`
-    /// that reaches the realtime arm rather than dropping it (Codex R5-F1
-    /// Fix B), so a mid-loop fetch reply is never leaked regardless of
-    /// which GC window (past-batch or in-batch) settled it into `buffered`.
-    /// The count bound's role here is purely the F1 realtime tick-bound —
-    /// it no longer carries the fetch-reply-safety guarantee the R4 fix
-    /// once rested on it (the realtime arm dropped fetch replies then →
-    /// Promise leak; settle-not-drop closed that).
-    ///
-    /// The un-popped tail stays in `buffered`, so a sibling
-    /// [`Self::has_pending_event_for_conn`] scan during the dispatch of an
-    /// earlier batch event still sees the not-yet-popped events for every
-    /// conn (Codex R3 finding 3 sibling-conn keepalive).
-    ///
-    /// The buffer contains only settled events.
-    /// Returns `None` when `buffered` is empty (regardless of any
-    /// channel-pending events — this is buffered-only by design).
-    ///
-    /// Front-pop is O(1): `buffered` is a `VecDeque` (Codex R5-F2), so a
-    /// full `batch`-length realtime drain is O(n) not the O(n²) a `Vec`
-    /// `remove(0)` per pop would cost on a busy WS/SSE stream.
-    /// Single-threaded content-thread borrows only.
+    /// Consume one collected event without polling for later arrivals.
     #[must_use]
     pub fn pop_buffered_front(&self) -> Option<NetworkToRenderer> {
-        self.buffered.borrow_mut().pop_front()
+        let notice = self.buffered.borrow_mut().pop_front()?;
+        self.consume(notice)
     }
 
-    /// Peek: is there an [`NetworkToRenderer::EventSourceEvent`] pending for
-    /// `conn_id` anywhere in the inbound pipeline (channel + buffer), awaiting a
-    /// later [`Self::drain_events`]?
-    ///
-    /// The elidex-js VM's GC keepalive seam calls this to derive the HTML §9.2.9
-    /// "task queued on the remote event task source" clause: an inbound SSE event
-    /// buffers here **between** [`Self::drain_fetch_responses_only`] and
-    /// [`Self::drain_events`], and an allocation-triggered GC in that window must
-    /// keep the target `EventSource` wrapper alive so the buffered event can still
-    /// be routed (else it is silently dropped via a reverse-map miss, Codex F3).
-    ///
-    /// This **settles the channel into the buffer** (same `process_response`
-    /// routing a drain uses) then scans `buffered` — it is NOT non-draining. An
-    /// inbound `EventSourceEvent` can still sit in `response_rx` (not yet moved to
-    /// `buffered`) at GC time — e.g. a GC firing between arrival and the very
-    /// first drain — so a scan of `buffered` alone would miss it and the peek
-    /// would report "no queued task" for a conn that in fact has one (Codex R2a,
-    /// F3 silent-drop one layer up). Draining the channel into `buffered` here is
-    /// safe for arrival order and fetch settlement because the drain methods
-    /// ([`Self::drain_events`] / [`Self::drain_fetch_responses_only`]) process the
-    /// buffer *before* the channel: moving channel-pending events to the buffer
-    /// early keeps them ahead of any later channel arrivals, exactly where an
-    /// unfiltered drain would have placed them. Markers / stragglers are handled
-    /// identically to a drain because the same `process_response` routing runs.
-    /// Single-threaded content-thread borrows only.
+    /// Inspect pending SSE events for GC without consuming fetch values.
     #[must_use]
     pub fn has_pending_event_for_conn(&self, conn_id: u64) -> bool {
-        // Settle any channel-pending events into `buffered` (via `process_response`,
-        // identical to the drain methods' channel handling) so the scan sees the FULL
-        // inbound pipeline (channel + buffer), not just already-buffered events — else a
-        // GC between arrival and the first drain misses a channel-pending event (Codex
-        // R2a). A later `drain_events` / `drain_fetch_responses_only` processes `prior`
-        // (buffered) first, so this early move preserves arrival order and fetch settlement.
-        self.settle_channel_into_buffer();
-        self.buffered
-            .borrow()
-            .iter()
-            .any(|evt| matches!(evt, NetworkToRenderer::EventSourceEvent(id, _) if *id == conn_id))
-    }
-
-    /// Push events back onto the internal buffer so the next
-    /// [`Self::drain_events`] returns them.  Held over from the
-    /// pre-[`Self::drain_fetch_responses_only`] partial-drain
-    /// pattern: the elidex-js VM's `tick_network` once drained
-    /// every event, settled fetch replies, and re-buffered WS/SSE
-    /// for a sibling consumer.  That site now uses the partition-
-    /// in-place API and no longer calls this method.  Retained
-    /// for any direct embedder that still drives `drain_events`
-    /// itself and needs to push events back; once no caller
-    /// remains, this method can be removed in a follow-up PR.
-    /// Events appear in front of any newly-arrived events on the
-    /// channel; relative order within the re-buffered slice is
-    /// preserved.
-    pub fn rebuffer_events(&self, events: Vec<NetworkToRenderer>) {
-        if events.is_empty() {
-            return;
-        }
-        let mut buf = self.buffered.borrow_mut();
-        // Re-buffered events come before anything arriving on the
-        // channel since `drain_events` reads `buffered` first.
-        // `VecDeque` has no `splice`; append-then-rotate front-inserts
-        // `events` preserving their relative order (`extend` pushes to
-        // the BACK, `rotate_right(n)` moves the tail-n to the FRONT).
-        // Test-only helper (no production caller), so the rotate cost
-        // is irrelevant (Codex R5-F2).
-        // A caller may supply a raw response alongside previously drained ones.
-        for event in &events {
-            if let NetworkToRenderer::FetchResponse(id, _) = event {
-                self.outstanding_fetches.borrow_mut().remove(id);
-            }
-        }
-        let n = events.len();
-        buf.extend(events);
-        buf.rotate_right(n);
+        self.collect_arrivals();
+        self.buffered.borrow().iter().any(|evt| matches!(evt, Notice::Event(NetworkToRenderer::EventSourceEvent(id, _)) if *id == conn_id))
     }
 }
 
@@ -322,28 +63,11 @@ mod tests {
     /// `try_recv` returns `Disconnected` and skips the channel
     /// branch entirely — fine for buffered-only tests, useless for
     /// channel-arrival tests.
-    fn handle_with_injectable_channel(
-    ) -> (NetworkHandle, crossbeam_channel::Sender<NetworkToRenderer>) {
-        let request_tx = crate::broker::requests::RequestSender::disconnected();
-        let (control_tx, _control_rx) = crossbeam_channel::unbounded();
-        let (response_tx, response_rx) = crossbeam_channel::unbounded();
-        let handle = NetworkHandle {
-            client_id: 0,
-            family: crate::broker::NetworkFamily::disconnected(),
-            request_tx,
-            control_tx,
-            response_rx,
-            buffered: std::cell::RefCell::new(VecDeque::new()),
-            unregistered: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            outstanding_fetches: std::cell::RefCell::new(std::collections::HashSet::new()),
-            #[cfg(feature = "test-hooks")]
-            mock_responses: None,
-            #[cfg(feature = "test-hooks")]
-            recorded_requests: None,
-            #[cfg(feature = "test-hooks")]
-            recorded_outgoing: None,
-        };
-        (handle, response_tx)
+    fn handle_with_injectable_channel() -> (NetworkHandle, super::super::renderer::Output) {
+        let mut handle = NetworkHandle::disconnected();
+        let (tx, rx) = handle.pending.channel();
+        handle.response_rx = rx;
+        (handle, tx)
     }
 
     fn ok_response() -> Response {
@@ -425,10 +149,8 @@ mod tests {
         let (renderer, response_tx) = handle_with_injectable_channel();
         let fetch_a = FetchId::next();
         let fetch_b = FetchId::next();
-        renderer
-            .outstanding_fetches
-            .borrow_mut()
-            .extend([fetch_a, fetch_b]);
+        renderer.pending.reserve(fetch_a);
+        renderer.pending.reserve(fetch_b);
         response_tx
             .send(NetworkToRenderer::WebSocketEvent(
                 3,
@@ -469,7 +191,7 @@ mod tests {
         let (renderer, response_tx) = handle_with_injectable_channel();
         let buffered_id = FetchId::next();
         let arrival_id = FetchId::next();
-        renderer.outstanding_fetches.borrow_mut().insert(arrival_id);
+        renderer.pending.reserve(arrival_id);
         renderer.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
             buffered_id,
             Ok(ok_response()),
@@ -567,7 +289,7 @@ mod tests {
             crate::ws::WsEvent::TextMessage("buffered".into()),
         )]);
         let fid = FetchId::next();
-        renderer.outstanding_fetches.borrow_mut().insert(fid);
+        renderer.pending.reserve(fid);
         response_tx
             .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
             .unwrap();
@@ -679,7 +401,7 @@ mod tests {
     fn rebuffer_settles_a_raw_fetch_response_before_pop() {
         let renderer = NetworkHandle::disconnected();
         let fid = FetchId::next();
-        renderer.outstanding_fetches.borrow_mut().insert(fid);
+        renderer.pending.reserve(fid);
         renderer.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
             fid,
             Ok(ok_response()),
@@ -693,8 +415,8 @@ mod tests {
             other => panic!("expected FetchResponse, got {other:?}"),
         }
         assert!(
-            !renderer.outstanding_fetches.borrow().contains(&fid),
-            "rebuffering a raw FetchResponse must remove its outstanding_fetches id",
+            renderer.pending.is_empty(),
+            "rebuffering a raw FetchResponse must remove its pending id",
         );
     }
 
@@ -759,7 +481,7 @@ mod tests {
         // level: a `FetchResponse` arriving mid-callback (on the channel, after
         // the fetch drain ran this tick) must NOT be pulled into the realtime
         // batch — the old per-iteration settle pulled it into `buffered`, cleared
-        // its `outstanding_fetches` id, and the realtime arm then dropped it →
+        // its `pending` id, and the realtime arm then dropped it →
         // Promise leak.  Count-bounded buffered-only pops leave it in
         // `response_rx` for the next tick's `drain_fetch_responses_only`.  (The
         // arm-level safety net is now settle-not-drop — Codex R5-F1 Fix B — so a
@@ -773,7 +495,7 @@ mod tests {
 
         // Simulate a mid-callback fetch reply on the channel.
         let fid = FetchId::next();
-        renderer.outstanding_fetches.borrow_mut().insert(fid);
+        renderer.pending.reserve(fid);
         response_tx
             .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
             .unwrap();
@@ -807,7 +529,7 @@ mod tests {
         // Codex R4 F2 GC-settle residual — the path the count bound closes but the
         // pure-channel F2 test (`count_bounded_batch_does_not_drop_mid_loop_fetch_reply`)
         // does NOT exercise. During batch dispatch a GC fires and
-        // `has_pending_event_for_conn` runs `settle_channel_into_buffer`, appending a
+        // `has_pending_event_for_conn` runs `collect_arrivals`, appending a
         // mid-callback FetchResponse to the BACK of `buffered` (past the batch
         // boundary snapshotted before the loop). The count bound must NOT pop it this
         // tick; the next tick's `drain_fetch_responses_only` recovers + settles it.
@@ -827,7 +549,7 @@ mod tests {
                 // FetchResponse arrives on the channel and a keepalive peek
                 // (`has_pending_event_for_conn`) settles it into `buffered`'s BACK.
                 let fid = FetchId::next();
-                renderer.outstanding_fetches.borrow_mut().insert(fid);
+                renderer.pending.reserve(fid);
                 response_tx
                     .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
                     .unwrap();
@@ -848,5 +570,60 @@ mod tests {
         let ids: Vec<FetchId> = fetches.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids.len(), 1);
         assert!(fetches[0].1.is_ok());
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    #[test]
+    fn a_reaction_can_inspect_the_queue_and_abandon_the_remaining_rows() {
+        let mut handle = NetworkHandle::disconnected();
+        let (tx, rx) = handle.pending.channel();
+        handle.response_rx = rx;
+        let [first, second, later] = std::array::from_fn(|_| FetchId::next());
+        for id in [first, second, later] {
+            handle.pending.reserve(id);
+        }
+        let reply = |id| {
+            tx.send(NetworkToRenderer::FetchResponse(id, Err("reply".into())))
+                .unwrap()
+        };
+        reply(first);
+        reply(second);
+        let mut seen = Vec::new();
+        let count = handle.visit_fetches(|id, _| {
+            seen.push(id);
+            reply(later);
+            assert!(!handle.has_pending_event_for_conn(5));
+            false
+        });
+        assert_eq!(count, 0);
+        assert_eq!(seen, [first]);
+        assert!(matches!(handle.drain_fetch_responses_only().as_slice(),[(id,_)] if *id==later));
+        assert!(handle.pending.is_empty());
+    }
+
+    #[test]
+    fn retirement_only_fills_missing_rows_after_gc_collects_a_notice() {
+        let mut handle = NetworkHandle::disconnected();
+        let (tx, rx) = handle.pending.channel();
+        handle.response_rx = rx;
+        let done = FetchId::next();
+        let unread = FetchId::next();
+        handle.pending.reserve(done);
+        handle.pending.reserve(unread);
+        tx.send(NetworkToRenderer::FetchResponse(done, Err("done".into())))
+            .unwrap();
+        assert!(!handle.has_pending_event_for_conn(42));
+        tx.send(NetworkToRenderer::RendererUnregistered).unwrap();
+        assert!(
+            matches!(handle.drain_fetch_responses_only().as_slice(),[(a,Err(x)),(b,Err(y))] if *a==done && *b==unread && x=="done" && y=="renderer unregistered")
+        );
+        assert!(tx
+            .send(NetworkToRenderer::FetchResponse(unread, Err("late".into())))
+            .is_err());
+        assert!(handle.pending.is_empty());
+        assert!(!handle.has_events());
     }
 }

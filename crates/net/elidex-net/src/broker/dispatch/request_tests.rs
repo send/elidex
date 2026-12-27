@@ -29,7 +29,7 @@ fn register_family(
             client_id,
             family,
             ended,
-            response_tx,
+            response_tx: response_tx.into(),
             ack_tx
         })
     );
@@ -148,7 +148,7 @@ fn ended_family_declines_registration_without_a_receiver() {
         client_id: 2,
         family,
         ended,
-        response_tx,
+        response_tx: response_tx.into(),
         ack_tx,
     });
     assert!(matches!(ack.try_recv(), Err(TryRecvError::Disconnected)));
@@ -163,7 +163,7 @@ fn unregister_publishes_marker_before_retiring_inbox() {
     // Wait for the real unregister path to offer the marker. A zero-capacity
     // channel keeps send blocked until recv, and ready does not consume it.
     let (tx, rx) = crossbeam_channel::bounded(0);
-    state.clients.get_mut(&1).unwrap().response_tx = tx;
+    state.clients.get_mut(&1).unwrap().response_tx = tx.into();
     let broker = std::thread::spawn(move || state.unregister_client(1));
     let mut select = crossbeam_channel::Select::new();
     select.recv(&rx);

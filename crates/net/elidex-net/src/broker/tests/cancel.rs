@@ -272,12 +272,12 @@ fn cancel_fetch_unknown_id_is_idempotent() {
     let done = renderer.fetch_async(Request::default());
     let wait = Duration::from_secs(5);
     assert!(
-        matches!(renderer.response_rx.recv_timeout(wait), Ok(NetworkToRenderer::FetchResponse(id,_)) if id == done)
+        matches!(renderer.recv_test(wait), Ok(NetworkToRenderer::FetchResponse(id,_)) if id == done)
     );
     assert!(renderer.cancel_fetch(done));
     let barrier = renderer.fetch_async(Request::default());
     assert!(
-        matches!(renderer.response_rx.recv_timeout(wait), Ok(NetworkToRenderer::FetchResponse(id,_)) if id == barrier)
+        matches!(renderer.recv_test(wait), Ok(NetworkToRenderer::FetchResponse(id,_)) if id == barrier)
     );
     np.shutdown();
 }
@@ -467,8 +467,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     assert!(renderer.cancel_fetch(marker));
     let next_reply = || {
         renderer
-            .response_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_test(Duration::from_secs(5))
             .expect("broker reply timed out")
     };
     match next_reply() {

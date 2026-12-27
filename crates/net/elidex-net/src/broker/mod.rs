@@ -55,6 +55,7 @@ mod dispatch;
 mod handle;
 mod issuer;
 mod register;
+mod renderer;
 mod requests;
 
 pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed};
@@ -203,7 +204,7 @@ enum NetworkProcessControl {
         family: FamilyId,
         ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
         /// Channel to send responses/events to this renderer.
-        response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
+        response_tx: renderer::Output,
         /// One-shot registration reply. Its sender can submit requests
         /// as soon as the renderer receives it.
         ack_tx: crossbeam_channel::Sender<requests::RequestSender>,

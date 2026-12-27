@@ -5,7 +5,7 @@
 //!
 //! - [`VmInner::tick_network`] — public-facing per-tick drain entry.
 //!   Pulls fetch replies via
-//!   [`elidex_net::broker::NetworkHandle::drain_fetch_responses_only`]
+//!   [`elidex_net::broker::NetworkHandle::visit_fetches`]
 //!   (which settles `response_rx` into the handle's internal buffer,
 //!   fetch replies partitioned out), then consumes the realtime WS/SSE
 //!   batch itself as a COUNT-BOUNDED drain — snapshot
@@ -53,7 +53,7 @@ impl VmInner {
     /// contract.
     ///
     /// Uses
-    /// [`elidex_net::broker::NetworkHandle::drain_fetch_responses_only`]
+    /// [`elidex_net::broker::NetworkHandle::visit_fetches`]
     /// to settle fetch replies (it drains `response_rx` into the
     /// handle's internal buffer and partitions the fetch replies out),
     /// then consumes the residual WS/SSE events itself as a
@@ -84,50 +84,16 @@ impl VmInner {
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
         if let Some(handle) = self.network_handle.clone() {
-            for (fetch_id, result) in handle.drain_fetch_responses_only() {
+            // Snapshot both counts before running script. GC may collect
+            // more notices during a reaction, but they belong to a later tick.
+            let batch = handle.visit_fetches(|fetch_id, result| {
                 if self.worker_close_requested {
-                    break;
+                    return false;
                 }
                 self.settle_fetch(fetch_id, result);
                 self.drain_microtasks();
-            }
-            // D-12 `#11-net-ws-sse` (IMP-6): single Vm-API surface
-            // for realtime — partition the broker handle's
-            // non-fetch event drain into WebSocket vs
-            // EventSource buckets and dispatch each to the
-            // matching wrapper via the
-            // `HostData::ws_conn_to_object` /
-            // `sse_conn_to_object` reverse maps.  Fetch
-            // settlements run BEFORE realtime per `buffered.rs`
-            // ordering invariant, each with its own microtask
-            // checkpoint, so a `fetch().then(...)` that happens to
-            // share a renderer tick with a stream of WS frames runs
-            // its reactions ahead of the WS frame dispatch.
-            //
-            // Per-event variant dispatch lives in
-            // `dispatch_realtime_event` below; this loop only
-            // owns the drain + partition-by-reverse-map glue.
-            //
-            // Count-bounded realtime batch (Codex R4 F1).
-            // `drain_fetch_responses_only` above already drained
-            // `response_rx` into `buffered` (fetch replies partitioned
-            // OUT), so `buffered_len()` is the finite WS/SSE snapshot
-            // for THIS tick.  Pop exactly that many from the front
-            // (buffered-only, NO per-iteration channel re-settle): the
-            // tick is HARD-bounded even under a busy stream — the old
-            // whole-buffer pop re-drained the channel every iteration
-            // and livelocked (busy-stream livelock, F1).  That is now
-            // the count bound's ONLY job: fetch-reply safety (F2 / Codex
-            // R5-F1) is handled ORTHOGONALLY by settle-instead-of-drop
-            // in `dispatch_realtime_event` — a `FetchResponse` that
-            // reaches the realtime arm (via a GC-time
-            // `has_pending_event_for_conn` keepalive settle) is now
-            // SETTLED there, not dropped, so correctness no longer rests
-            // on the count bound keeping fetch replies out of the batch.
-            // The un-popped tail stays in `buffered`, visible to a
-            // sibling `has_pending_event_for_conn` scan (Codex R3
-            // finding 3 sibling-conn keepalive).
-            let batch = handle.buffered_len();
+                !self.worker_close_requested
+            });
             for _ in 0..batch {
                 if self.worker_close_requested {
                     break;
@@ -537,7 +503,7 @@ mod tests {
     /// This exercises Fix B (settle-instead-of-drop) directly at the
     /// arm.  The in-batch step-1 window that lets a fetch reply reach
     /// this arm is not reachable through a full `tick_network` today
-    /// (`drain_fetch_responses_only` partitions every fetch reply out
+    /// (`visit_fetches` partitions every fetch reply out
     /// before the batch snapshot, and the step-3 GC-settle lands past
     /// the batch boundary — both proven by the count-bounded broker
     /// tests in `elidex-net`), so the cleanest feasible level is a

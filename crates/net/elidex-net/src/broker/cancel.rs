@@ -34,7 +34,7 @@ pub(super) struct Running {
 
 pub(super) enum Reply {
     Subscriber(std::sync::Weak<super::delivery::Publisher>),
-    Renderer(crossbeam_channel::Sender<super::NetworkToRenderer>),
+    Renderer(super::renderer::Output),
 }
 
 /// Construct before spawning so even a failed spawn releases the slot.
@@ -126,7 +126,7 @@ mod tests {
                 body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
-                reply: Reply::Renderer(crossbeam_channel::unbounded().0),
+                reply: Reply::Renderer(crossbeam_channel::unbounded().0.into()),
                 result: None,
                 token,
                 map: map_for_worker,
@@ -161,7 +161,7 @@ mod tests {
                 body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
-                reply: Reply::Renderer(crossbeam_channel::unbounded().0),
+                reply: Reply::Renderer(crossbeam_channel::unbounded().0.into()),
                 result: None,
                 token,
                 map: Arc::clone(&map),
@@ -189,7 +189,7 @@ mod tests {
             body: None,
             slot: None,
             done: crossbeam_channel::unbounded().0,
-            reply: Reply::Renderer(crossbeam_channel::unbounded().0),
+            reply: Reply::Renderer(crossbeam_channel::unbounded().0.into()),
             result: None,
             token: old,
             key,

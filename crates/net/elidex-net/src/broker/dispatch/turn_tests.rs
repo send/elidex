@@ -136,7 +136,7 @@ fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
     let (tx, control) = crossbeam_channel::unbounded();
     let (sub, replies) = crate::broker::delivery::channel();
     let (gate, events) = crossbeam_channel::bounded(0);
-    state.clients.get_mut(&busy).unwrap().response_tx = gate;
+    state.clients.get_mut(&busy).unwrap().response_tx = gate.into();
     sockets(&mut state, busy, 0, 200);
     let ws = state.ws_handles[&(busy, 0)].event_rx.clone();
     let sse = state.sse_handles[&(busy, 0)].event_rx.clone();

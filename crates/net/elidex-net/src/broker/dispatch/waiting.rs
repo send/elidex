@@ -112,32 +112,24 @@ impl Waiting {
         }
     }
 
-    pub fn discard(&mut self, cid: u64) {
+    pub fn discard(&mut self, cid: u64) -> Vec<FetchId> {
+        let mut ids = Vec::new();
         if let Some(q) = self.clients.remove(&cid) {
             if let Some(turn) = q.turn {
                 self.turns.remove(&turn);
             }
             for (seq, item) in q.order {
+                if let Some(tx) = item.blocking {
+                    let _ = tx.try_send(Err("aborted".into()));
+                } else {
+                    ids.push(item.id);
+                }
                 if let Some(at) = item.deadline {
                     self.deadlines.remove(&(at, seq));
                 }
             }
         }
-    }
-
-    pub fn abort_waiters(&self, cid: u64) -> impl Iterator<Item = FetchId> + '_ {
-        self.clients
-            .get(&cid)
-            .into_iter()
-            .flat_map(|q| q.order.values())
-            .filter_map(|item| {
-                if let Some(tx) = &item.blocking {
-                    let _ = tx.try_send(Err("aborted".into()));
-                    None
-                } else {
-                    Some(item.id)
-                }
-            })
+        ids
     }
 
     #[cfg(test)]
