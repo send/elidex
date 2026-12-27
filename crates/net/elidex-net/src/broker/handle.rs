@@ -125,8 +125,8 @@ type MockResponses = std::collections::HashMap<String, Result<Response, String>>
 /// All network operations go through this handle. The content thread never
 /// directly accesses `NetClient`, `FetchHandle`, or I/O thread handles.
 ///
-/// Events received during a blocking fetch (WS/SSE messages) are buffered
-/// internally and returned by the next call to [`drain_events`](Self::drain_events).
+/// Events arriving during a blocking fetch stay on the renderer channel
+/// until the next drain, such as [`drain_events`](Self::drain_events).
 pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
@@ -703,7 +703,7 @@ impl NetworkHandle {
         result: Result<Response, String>,
         emit: &mut impl FnMut(NetworkToRenderer),
     ) {
-        // A blocking timeout already settled its ID before sending cancel.
+        // Only asynchronous requests are tracked on this channel.
         if self.outstanding_fetches.borrow_mut().remove(&id) {
             emit(NetworkToRenderer::FetchResponse(id, result));
         }
@@ -844,7 +844,7 @@ mod tests {
     fn queued_completion_cannot_settle_a_timed_out_call_again() {
         let handle = NetworkHandle::disconnected();
         let (tx, rx) = crossbeam_channel::bounded(1);
-        tx.send(Err("completed".into())).unwrap();
+        tx.try_send(Err("completed".into())).unwrap();
         assert!(handle
             .wait_for_fetch(FetchId::next(), std::time::Instant::now(), rx)
             .unwrap_err()

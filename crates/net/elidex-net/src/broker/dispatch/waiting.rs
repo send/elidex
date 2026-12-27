@@ -132,7 +132,7 @@ impl Waiting {
             .flat_map(|q| q.order.values())
             .filter_map(|item| {
                 if let Some(tx) = &item.blocking {
-                    let _ = tx.send(Err("aborted".into()));
+                    let _ = tx.try_send(Err("aborted".into()));
                     None
                 } else {
                     Some(item.id)

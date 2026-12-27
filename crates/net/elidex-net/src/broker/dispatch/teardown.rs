@@ -359,7 +359,7 @@ impl NetworkProcessState {
             if let Some(entry) = tokens.remove(&(client_id, id)) {
                 entry.token.cancel();
                 if let Some(tx) = entry.blocking {
-                    let _ = tx.send(Err("aborted".into()));
+                    let _ = tx.try_send(Err("aborted".into()));
                 } else {
                     ordinary.push(id);
                 }

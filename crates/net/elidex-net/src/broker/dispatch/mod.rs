@@ -284,7 +284,8 @@ impl NetworkProcessState {
         // circuits `fetch_async` / `fetch_blocking` /
         // `cancel_fetch` / `send` after the marker is observed,
         // and `outstanding_fetches` synthesises terminal `Err`
-        // replies for race-window fetches dropped HERE.  This
+        // replies for dropped asynchronous fetches. Dropping a blocking
+        // request disconnects its private reply channel. This
         // broker-side gate stays as the **defensive floor** for
         // (a) stale `NetworkHandle` state captured in background
         // threads before its renderer flag has flipped, (b) any
@@ -456,7 +457,7 @@ impl NetworkProcessState {
 
     fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str, blocking: Option<&Blocking>) {
         if let Some(tx) = blocking {
-            let _ = tx.send(Err(reason.into()));
+            let _ = tx.try_send(Err(reason.into()));
             return;
         }
         if let Some(events) = self.subscribers.get(&cid) {
@@ -540,7 +541,7 @@ impl NetworkProcessState {
 
     fn not_started(&self, item: &Pending) {
         if let Some(tx) = &item.blocking {
-            let _ = tx.send(Err("fetch timeout (30s)".into()));
+            let _ = tx.try_send(Err("fetch timeout (30s)".into()));
             return;
         }
         if let Some(events) = self.subscribers.get(&item.client) {

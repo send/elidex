@@ -312,8 +312,11 @@ fn running_timeout_has_no_second_terminal_event() {
         .contains("timeout"));
     let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
+    let event = root.response_rx.recv_timeout(WAIT).unwrap();
+    let mut replies = Vec::new();
+    root.process_response(event, &mut |e| replies.push(e));
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,_)) if actual==barrier)
+        matches!(replies.as_slice(), [NetworkToRenderer::FetchResponse(actual,_)] if *actual==barrier)
     );
     broker.shutdown();
     assert!(root.drain_events().is_empty());

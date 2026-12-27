@@ -68,7 +68,7 @@ impl Drop for CancelMapEntryGuard {
                 .take()
                 .unwrap_or_else(|| Err("fetch worker stopped".into()));
             if let Some(tx) = running.blocking {
-                let _ = tx.send(result);
+                let _ = tx.try_send(result);
             } else {
                 match &self.reply {
                     Reply::Subscriber(weak) => {

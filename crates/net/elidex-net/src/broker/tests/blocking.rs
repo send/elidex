@@ -18,7 +18,7 @@ fn blocking_wait_leaves_other_events_in_place() {
         .send(NetworkToRenderer::WebSocketEvent(1, WsEvent::BytesSent(2)))
         .unwrap();
     let (tx, rx) = crossbeam_channel::bounded(1);
-    tx.send(Err("target".into())).unwrap();
+    tx.try_send(Err("target".into())).unwrap();
     assert_eq!(
         handle
             .wait_for_fetch(

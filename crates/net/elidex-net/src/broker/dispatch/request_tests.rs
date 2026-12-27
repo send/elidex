@@ -300,9 +300,10 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
     for cancel_first in [false, true] {
         let mut state = NetworkProcessState::new(1);
         let (_sender, replies) = register(&mut state, 1);
+        let (tx, rx) = crossbeam_channel::bounded(1);
         state.active_workers = 1;
         state.waiting.push(Pending {
-            blocking: None,
+            blocking: Some(tx),
             charge: None,
             client: 1,
             id,
@@ -320,11 +321,13 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
         state.handle_cancel_fetch(1, id);
         assert_eq!(state.active_workers, 0);
         assert!(state.waiting.is_empty());
-        if cancel_first {
-            assert!(
-                matches!(replies.try_recv(), Ok(NetworkToRenderer::FetchResponse(actual, Err(e))) if actual == id && e == "aborted")
-            );
-        }
+        let expected = if cancel_first {
+            "aborted"
+        } else {
+            "fetch timeout (30s)"
+        };
+        assert_eq!(rx.try_recv().unwrap().unwrap_err(), expected);
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
         assert!(replies.is_empty());
     }
 }
