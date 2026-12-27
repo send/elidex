@@ -343,7 +343,7 @@ after this PR. That is a deviation from the spec, recorded here and in `#11-vm-p
 release their frame, they stop counting without a change to the limit. Text for the slot:
 
 > Since guard PR-2 a recursion in tail position ends in a `RangeError` at `MAX_JS_FRAMES` (2^16) frames, where ECMA-262 §15.10.3 requires
-> constant resources. Before it, the recursion ran until memory ended. **Re-eval-date**: 2027-03-31.
+> constant resources. **Re-eval-date**: 2027-03-31.
 
 **Microtasks: re-evaluated, not bounded by this PR.** A job that queues the next job returns before that one runs, so its frame is gone;
 `frames` and `stack` are as low at the millionth job as at the first, and neither limit sees anything. `drain_queue_pass` runs until the queue is
