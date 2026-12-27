@@ -328,8 +328,11 @@ fn create_arguments_precedes_the_parameter_prologue() {
 /// first and no frame owns the list while script runs.
 #[test]
 fn a_base_constructor_makes_arguments_before_its_fields() {
-    let script =
-        compile_script("class C { x = 1; constructor(a = 2) { var v; arguments } }").unwrap();
+    let script = compile_script(
+        "class C { x = 1; constructor(a = 2) { var v; arguments } }",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let text = disassemble_script(&script);
     let listing = text
         .split("---\n")
