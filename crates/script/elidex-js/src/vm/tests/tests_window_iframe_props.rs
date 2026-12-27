@@ -89,7 +89,8 @@ fn iframe_accessors_live_on_window_prototype() {
     assert!(eval_bool(
         "var p = Object.getPrototypeOf(window);
          var d = Object.getOwnPropertyDescriptor(p, 'parent');
-         d !== undefined && typeof d.get === 'function' && d.set === undefined"
+         d !== undefined && typeof d.get === 'function' && typeof d.set === 'function'
+             && Object.getOwnPropertyDescriptor(window, 'parent') === undefined"
     ));
 }
 

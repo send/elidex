@@ -721,6 +721,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 file_list_prototype: None,
                 #[cfg(feature = "engine")]
+                dom_string_list_prototype: None,
+                #[cfg(feature = "engine")]
                 file_data: HashMap::new(),
                 #[cfg(feature = "engine")]
                 file_list_data: HashMap::new(),

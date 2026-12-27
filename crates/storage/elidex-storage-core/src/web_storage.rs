@@ -14,7 +14,7 @@
 //! SHA-256 to a hex stem. Atomic writes (temp file + rename) survive
 //! crashes mid-flush. The set of files lives in
 //! `{profile_dir}/localStorage/{sha256(origin)}.json`; embedders pick
-//! `profile_dir` (defaults to the platform `data_dir`).
+//! `profile_dir`.
 //!
 //! `sessionStorage` is per-VM in-memory only — its lifetime matches the
 //! `Vm` it lives on, never written to disk. Each VM gets its own
@@ -202,7 +202,7 @@ static MANAGER_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// `sessionStorage` is *not* managed here — it is per-VM and carried
 /// directly on the VM as a [`SessionStorageState`].
 pub struct WebStorageManager {
-    profile_dir: PathBuf,
+    profile: crate::ProfileRoot,
     /// Stable identifier (monotonically allocated at construction)
     /// used as the key for the thread-local fast-path cache.
     /// Independent of memory address so a drop/realloc of the
@@ -216,23 +216,11 @@ pub struct WebStorageManager {
 }
 
 impl WebStorageManager {
-    /// New manager rooted at the platform `data_dir/elidex` (or `.`
-    /// when no `data_dir` is available).
+    /// Use the browser's profile for the origin-scoped JSON files.
     #[must_use]
-    pub fn with_default_profile() -> Self {
-        let profile_dir = dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("elidex");
-        Self::new(profile_dir)
-    }
-
-    /// New manager rooted at `profile_dir`. Used for tests + embedder
-    /// configuration. The localStorage tree lives in
-    /// `{profile_dir}/localStorage/`.
-    #[must_use]
-    pub fn new(profile_dir: PathBuf) -> Self {
+    pub fn new(profile: impl Into<crate::ProfileRoot>) -> Self {
         Self {
-            profile_dir,
+            profile: profile.into(),
             manager_id: MANAGER_ID_COUNTER.fetch_add(1, Ordering::Relaxed),
             registry: Mutex::new(HashMap::new()),
             dirty_origins: Mutex::new(HashSet::new()),
@@ -240,7 +228,7 @@ impl WebStorageManager {
     }
 
     fn local_storage_dir(&self) -> PathBuf {
-        self.profile_dir.join("localStorage")
+        self.profile.path().join("localStorage")
     }
 
     fn store_for(&self, origin: &str) -> Arc<Mutex<LocalStore>> {
@@ -496,12 +484,6 @@ impl WebStorageManager {
                 set.insert(origin);
             }
         }
-    }
-}
-
-impl Default for WebStorageManager {
-    fn default() -> Self {
-        Self::with_default_profile()
     }
 }
 

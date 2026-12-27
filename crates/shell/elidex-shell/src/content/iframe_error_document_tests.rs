@@ -194,7 +194,7 @@ pub(super) fn assert_failed_navigation(
         &child,
         &capture_routes().0,
         &SecurityOrigin::from_url(&base()),
-        |url, viewport, grant, inputs| {
+        |url, viewport, grant, inputs, storage| {
             crate::document_activation::build_url_with_handle(
                 url,
                 viewport,
@@ -202,6 +202,7 @@ pub(super) fn assert_failed_navigation(
                 inputs,
                 Rc::clone(network),
                 std::sync::Arc::default(),
+                storage,
             )
         },
     );

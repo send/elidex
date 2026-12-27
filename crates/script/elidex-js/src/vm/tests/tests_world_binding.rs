@@ -168,7 +168,12 @@ fn a_refused_bind_leaves_the_vm_unbound_and_the_world_untouched() {
     let message = refusal.downcast_ref::<&str>().copied().unwrap_or_default();
     assert!(message.contains("belongs to another World"), "{message}");
     assert!(!vm.host_data().unwrap().is_bound());
-    assert!(second.window_entity().is_none());
+    let has_window = second
+        .world()
+        .query::<&elidex_ecs::NodeKind>()
+        .iter()
+        .any(|kind| *kind == elidex_ecs::NodeKind::Window);
+    assert!(!has_window);
     // Installing one returns the one that was there.
     assert!(second.set_mutation_dispatcher(Box::new(Discard)).is_none());
     second.clear_mutation_dispatcher();

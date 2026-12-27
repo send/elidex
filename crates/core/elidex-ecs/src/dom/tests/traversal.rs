@@ -656,3 +656,45 @@ fn element_ends_skip_whitespace_during_repeated_fragment_removal() {
     }
     assert_eq!(dom.first_element_child(parent), None);
 }
+
+// ---------------------------------------------------------------------------
+// child_list_uncapped
+// ---------------------------------------------------------------------------
+
+/// Each child once, in order, whatever child the last one's sibling link goes back to.
+#[test]
+fn child_list_uncapped_lists_each_child_once() {
+    for len in 0..=20 {
+        for back in 0..=len {
+            let mut dom = EcsDom::new();
+            let parent = elem(&mut dom, "ul");
+            let children: Vec<_> = (0..len).map(|_| elem(&mut dom, "li")).collect();
+            for &child in &children {
+                assert!(dom.append_child(parent, child));
+            }
+            // `back == len`: a well-formed list.
+            if let Some(&to) = children.get(back) {
+                let last = children[len - 1];
+                dom.edit_slot_topology_fixture(last, |w| {
+                    w.get::<&mut TreeRelation>(last).unwrap().next_sibling = Some(to);
+                });
+            }
+            assert_eq!(
+                dom.child_list_uncapped(parent),
+                children,
+                "{len} back to {back}"
+            );
+        }
+    }
+}
+
+#[test]
+fn child_list_uncapped_lists_a_long_list() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "ul");
+    let children: Vec<_> = (0..20_000).map(|_| elem(&mut dom, "li")).collect();
+    for &child in &children {
+        assert!(dom.append_child(parent, child));
+    }
+    assert_eq!(dom.child_list_uncapped(parent), children);
+}

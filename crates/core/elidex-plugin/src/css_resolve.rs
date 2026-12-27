@@ -227,7 +227,7 @@ pub fn resolve_calc_expr(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveCon
 /// CSS Values 4 §§10.7.2, 10.12: keep IEEE arithmetic inside the
 /// expression and censor NaN and infinities only at the outer boundary.
 #[allow(clippy::cast_possible_truncation)]
-fn calc_result(value: f64) -> f32 {
+pub(crate) fn calc_result(value: f64) -> f32 {
     if value.is_nan() {
         0.
     } else {

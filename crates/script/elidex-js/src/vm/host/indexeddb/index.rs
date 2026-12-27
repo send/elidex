@@ -20,6 +20,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::value;
 use super::{cursor, object_store, request, IdbIndexState};
 use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation, SourceId};
@@ -259,7 +260,7 @@ pub(crate) fn native_index_get(
 ) -> Result<JsValue, VmError> {
     let index_id = require_index_this(ctx, this, "get")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "get")?;
-    let arg = value::require_arg(args, 0, "IDBIndex", "get", 1)?;
+    let arg = require_arg(args, 0, "IDBIndex", "get", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Get {
         source: RecordSource::Index {
@@ -280,7 +281,7 @@ pub(crate) fn native_index_get_key(
 ) -> Result<JsValue, VmError> {
     let index_id = require_index_this(ctx, this, "getKey")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getKey")?;
-    let arg = value::require_arg(args, 0, "IDBIndex", "getKey", 1)?;
+    let arg = require_arg(args, 0, "IDBIndex", "getKey", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::GetKey {
         source: RecordSource::Index {

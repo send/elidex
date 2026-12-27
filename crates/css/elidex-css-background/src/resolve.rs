@@ -2,12 +2,10 @@
 //!
 //! Used by `resolve_background_lists()` in elidex-style.
 
-use elidex_plugin::css_resolve::position::position_offset;
+use elidex_plugin::background::geometry::resolve_pair;
+pub use elidex_plugin::background::geometry::{resolve_bg_position, resolve_bg_size};
 use elidex_plugin::{
-    background::{
-        BackgroundImage, BgAttachment, BgPosition, BgPositionAxis, BgRepeat, BgRepeatAxis, BgSize,
-        BoxArea,
-    },
+    background::{BackgroundImage, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BoxArea},
     CssColor, CssValue, ResolveContext, Size,
 };
 
@@ -255,75 +253,6 @@ pub fn resolve_bg_repeat(value: &CssValue) -> BgRepeat {
             BgRepeat { x, y }
         }
         _ => BgRepeat::default(),
-    }
-}
-
-/// Convert a `CssValue` to a `BgPosition`.
-#[must_use]
-pub fn resolve_bg_position(value: &CssValue, ctx: &ResolveContext) -> BgPosition {
-    if let CssValue::SpaceList(items) = value {
-        return resolve_pair(items, ctx);
-    }
-    BgPosition {
-        x: axis(&position_offset(value), ctx),
-        y: BgPositionAxis::Percentage(50.),
-    }
-}
-
-fn resolve_pair(items: &[CssValue], ctx: &ResolveContext) -> BgPosition {
-    let [x, y] = items else {
-        return BgPosition::CENTER;
-    };
-    BgPosition {
-        x: axis(&position_offset(x), ctx),
-        y: axis(&position_offset(y), ctx),
-    }
-}
-
-fn axis(value: &CssValue, ctx: &ResolveContext) -> BgPositionAxis {
-    use elidex_plugin::css_resolve::{calc_length_percentage, resolve_length};
-    match value {
-        CssValue::Length(v, u) => BgPositionAxis::Length(resolve_length(*v, *u, ctx)),
-        CssValue::Percentage(p) => BgPositionAxis::Percentage(*p),
-        CssValue::Calc(expr) if expr.has_comparison() => {
-            match elidex_plugin::css_resolve::resolve_dimension(value, ctx) {
-                elidex_plugin::Dimension::Calc(v) => BgPositionAxis::Deferred(v),
-                #[allow(clippy::cast_possible_truncation)]
-                // The computed percentage is bounded to the f32 range.
-                elidex_plugin::Dimension::Percentage(p) => BgPositionAxis::Percentage(p as f32),
-                d => BgPositionAxis::Length(d.used_value(None).unwrap_or_default()),
-            }
-        }
-        CssValue::Calc(expr) => match calc_length_percentage(expr, ctx) {
-            (px, None) => BgPositionAxis::Length(px.unwrap_or_default()),
-            (None, Some(p)) => BgPositionAxis::Percentage(p),
-            (Some(px), Some(percent)) => BgPositionAxis::Mixed { percent, px },
-        },
-        _ => BgPositionAxis::Percentage(0.),
-    }
-}
-
-/// Resolve a size without choosing the positioning area's percentage basis.
-#[must_use]
-pub fn resolve_bg_size(value: &CssValue, ctx: &ResolveContext) -> BgSize {
-    let dim = |v: &CssValue| match v {
-        CssValue::Auto => None,
-        _ => Some(match axis(v, ctx) {
-            BgPositionAxis::Length(px) => BgPositionAxis::Length(px.max(0.)),
-            BgPositionAxis::Percentage(p) => BgPositionAxis::Percentage(p.max(0.)),
-            mixed @ (BgPositionAxis::Mixed { .. } | BgPositionAxis::Deferred(_)) => mixed,
-        }),
-    };
-    match value {
-        CssValue::Keyword(k) if k == "cover" => BgSize::Cover,
-        CssValue::Keyword(k) if k == "contain" => BgSize::Contain,
-        CssValue::SpaceList(items) if items.len() == 2 => {
-            BgSize::Explicit(dim(&items[0]), dim(&items[1]))
-        }
-        CssValue::Length(..) | CssValue::Percentage(_) | CssValue::Calc(_) => {
-            BgSize::Explicit(dim(value), None)
-        }
-        _ => BgSize::default(),
     }
 }
 

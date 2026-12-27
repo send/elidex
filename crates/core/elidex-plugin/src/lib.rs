@@ -77,9 +77,9 @@ pub use logical::{LogicalEdges, LogicalRect, LogicalSize, WritingModeContext};
 pub use navigable::NavigableId;
 pub use numeric_interpolation::weighted_sum;
 pub use origin::{
-    can_have_url_rewritten, check_x_frame_options, hex_encode_for_path, is_framing_allowed,
-    parse_frame_ancestors, parse_iframe_allow_attribute, AllowList, FrameAncestorSource,
-    FrameAncestorsPolicy, PermissionsPolicy, SecurityOrigin, MAX_IFRAME_DEPTH,
+    can_have_url_rewritten, check_x_frame_options, is_framing_allowed, parse_frame_ancestors,
+    parse_iframe_allow_attribute, AllowList, FrameAncestorSource, FrameAncestorsPolicy,
+    PermissionsPolicy, SecurityOrigin, MAX_IFRAME_DEPTH,
 };
 pub use process_sandbox::{PlatformSandbox, SandboxError, SandboxPolicy};
 pub use registry::PluginRegistry;

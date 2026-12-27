@@ -4,9 +4,9 @@
 //! Screen reports **monitor** dimensions (a dedicated `ViewportState` device
 //! fact pushed by `set_screen_dimensions`), DISTINCT from the layout viewport
 //! (`window.innerWidth`). `screen` is a dedicated `ObjectKind::Screen` brand
-//! (T4: `structuredClone(screen)` throws DataCloneError) installed as a
-//! no-setter RO accessor returning a cached `[SameObject]` singleton (T3:
-//! `screen = null` leaves the singleton intact).
+//! (T4: `structuredClone(screen)` throws DataCloneError). The `window.screen`
+//! accessor returns a cached `[SameObject]` singleton (T3: assigning
+//! `screen = null` replaces the property and leaves the singleton intact).
 
 #![cfg(feature = "engine")]
 
@@ -134,18 +134,15 @@ fn screen_width_is_integer_long() {
 }
 
 #[test]
-fn screen_assignment_leaves_singleton_intact() {
-    // T3: `window.screen` is a no-setter RO accessor (the `[Replaceable]`
-    // Window-attr family form). The directive makes the script strict, so
-    // `screen = null` hits the inherited-no-setter branch and throws a TypeError
-    // — and crucially must NOT replace
-    // the cached singleton: a subsequent read still returns the same `Screen`.
+fn screen_assignment_replaces_until_deleted_with_the_same_singleton() {
+    // `screen` is `[Replaceable]`: the assigned value is an own property of the
+    // global object, and deleting it shows the same `[SameObject]` `Screen`.
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
-        "'use strict'; var before = window.screen; var threw = false; \
-         try { screen = null; } catch (e) { threw = e instanceof TypeError; } \
-         threw && window.screen === before && (window.screen instanceof Screen)"
+        "'use strict'; var before = window.screen; screen = null; \
+         var replaced = screen === null; delete globalThis.screen; \
+         replaced && window.screen === before && (window.screen instanceof Screen)"
     ));
 }
 

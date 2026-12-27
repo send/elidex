@@ -346,9 +346,12 @@ impl Vm {
             // authoritative 7-field list (live_range → node_iter →
             // base_url → form_control → event_handler_attrs → canvas
             // → custom_elements).
+            // The consumer targets a `body`'s Window handlers by the pair just
+            // bound (`None` on a worker VM, which has no Window).
             let (removals, handlers) =
                 elidex_script_session::EventHandlerAttributeConsumer::new_pair(
                     self.inner.spec_level_policy,
+                    hd.active_document(),
                 );
             hd.handler_removals = removals;
             let mut dispatcher = crate::vm::consumer_dispatcher::ConsumerDispatcher::new(
