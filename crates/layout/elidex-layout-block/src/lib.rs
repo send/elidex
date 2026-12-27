@@ -11,6 +11,7 @@ mod dispatch;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
+mod no_probe;
 pub mod paint_order;
 pub mod positioned;
 pub mod source_progress;
@@ -37,6 +38,7 @@ pub use helpers::{
     sanitize, sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
     save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
+pub use no_probe::NoProbe;
 
 // ---------------------------------------------------------------------------
 // Fragmentation types (CSS Fragmentation Level 3)
@@ -677,20 +679,6 @@ impl<'a> LayoutInput<'a> {
     }
 }
 
-/// The "no probe" mark of the intrinsic measure ([`LayoutEnv::no_probe`]). Under it the
-/// orthogonal branch of the measure, its one way into layout, gives zero instead of a probe
-/// layout.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NoProbe {
-    /// Not set. The block measure sets it on the atomic inlines of a run.
-    #[default]
-    Off,
-    /// Not set, and no run below sets it: a table column must hold what its cells hold. A block
-    /// of a definite size does: it does not need the size of what it holds.
-    Never,
-    On,
-}
-
 /// Shared layout environment: immutable resources passed through layout call chains.
 ///
 /// Groups `font_db`, `dispatch`, `depth`, and `viewport` to reduce
@@ -713,8 +701,7 @@ pub struct LayoutEnv<'a> {
     /// laid by `layout_atomic_items` during an ancestor's intrinsic-sizing /
     /// balanced-fill probe) suppresses its fragment-tree store write.
     pub is_probe: bool,
-    /// The "no probe" mark of the intrinsic measure, carried by [`Self::deeper`]. Layout
-    /// entries start with it off ([`Self::from_input`]).
+    /// Whether the intrinsic measure may lay out a box.
     pub no_probe: NoProbe,
     /// Whether the boxes laid out in this environment are children of a cell being measured
     /// ([`LayoutInput::measures_cell`]).
@@ -742,36 +729,6 @@ impl<'a> LayoutEnv<'a> {
     #[must_use]
     pub fn placement(&self) -> Placement {
         Placement::from_probe(self.is_probe)
-    }
-
-    /// Return a copy with `depth` incremented by 1 and the "no probe" mark set, in a table cell
-    /// too ([`Self::no_probe`]).
-    #[must_use]
-    pub fn deeper_without_probes(&self) -> Self {
-        Self {
-            no_probe: NoProbe::On,
-            ..self.deeper()
-        }
-    }
-
-    /// Return a copy with `depth` incremented by 1 for an atomic inline of a run: with the "no
-    /// probe" mark, but not in a table cell ([`NoProbe::Never`]).
-    #[must_use]
-    pub fn deeper_for_atomics(&self) -> Self {
-        match self.no_probe {
-            NoProbe::Never => self.deeper(),
-            NoProbe::Off | NoProbe::On => self.deeper_without_probes(),
-        }
-    }
-
-    /// Return a copy with `depth` incremented by 1 for the question of a table cell: no atomic
-    /// in it gets the "no probe" mark ([`NoProbe::Never`]).
-    #[must_use]
-    pub fn deeper_for_cells(&self) -> Self {
-        Self {
-            no_probe: NoProbe::Never,
-            ..self.deeper()
-        }
     }
 
     /// Return a copy with `depth` incremented by 1.

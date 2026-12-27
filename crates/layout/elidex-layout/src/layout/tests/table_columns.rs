@@ -419,6 +419,9 @@ enum Nest {
     /// As `Wide`, and the box that is counted is orthogonal, in an inline-block in the
     /// innermost cell.
     Orthogonal,
+    /// Each table is in a float in a block of a stated size, and each cell holds an orthogonal
+    /// box with the next block.
+    InDefiniteBlocks,
 }
 
 /// How often the counted box is laid out and asked for its content sizes.
@@ -430,13 +433,22 @@ fn cost(nest: Nest, levels: usize) -> [usize; 2] {
         if fitted {
             parent = page.add(parent, "display:inline-block");
         }
+        if matches!(nest, Nest::InDefiniteBlocks) {
+            let holder = page.add(parent, "display:inline-block");
+            let block = page.add(holder, "width:100px;height:100px");
+            parent = page.add(block, "float:left");
+        }
         let width = match nest {
             Nest::Wide | Nest::Orthogonal => "width:100%",
-            Nest::Auto | Nest::Fitted | Nest::AllFitted => "",
+            Nest::Auto | Nest::Fitted | Nest::AllFitted | Nest::InDefiniteBlocks => "",
         };
         let table = page.add(parent, &format!("display:table;{width}"));
         let row = page.add(table, "display:table-row");
         parent = page.add(row, "display:table-cell");
+        if matches!(nest, Nest::InDefiniteBlocks) {
+            let vertical = page.add(parent, "writing-mode:vertical-rl");
+            parent = page.add(vertical, "writing-mode:horizontal-tb");
+        }
     }
     if matches!(nest, Nest::Orthogonal) {
         let atomic = page.add(parent, "display:inline-block");
@@ -473,6 +485,15 @@ fn cost_of_nested_tables() {
     }
     assert_eq!(cost(Nest::Wide, 4), [16, 15]);
     assert_eq!(cost(Nest::Orthogonal, 4), [47, 31]);
+}
+
+/// The size of a block of a definite size does not need a probe of what it holds, so the
+/// questions above it lay nothing out: the layouts are those of tables whose cells were laid out
+/// and not asked, `4^levels`, with one question for each four.
+#[test]
+fn cost_of_tables_in_blocks_of_a_definite_size() {
+    let now = [1, 2, 3, 4].map(|levels| cost(Nest::InDefiniteBlocks, levels));
+    assert_eq!(now, [[4, 1], [16, 4], [64, 16], [256, 64]]);
 }
 
 /// The boxes and column fragments that a layout leaves.

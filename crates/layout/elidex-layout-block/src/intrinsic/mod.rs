@@ -179,9 +179,7 @@ fn contribution(
         // inline size. The rows of a table can make it larger than its length (CSS Tables 3
         // §3.10.1), so a table is probed too; without probes its length can be too little.
         let table = matches!(style.display, Display::Table | Display::InlineTable);
-        if matches!(own.preferred, own::Stated::Length(_))
-            && (!table || env.no_probe == crate::NoProbe::On)
-        {
+        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe.is_set()) {
             return own.contribution(IntrinsicSizes::default);
         }
         let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
@@ -316,7 +314,7 @@ fn orthogonal_extent(
     // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
     // as main's measure counted the whole atomic (plan §7.2; lifted by the block-extent
     // question).
-    if env.no_probe == crate::NoProbe::On {
+    if env.no_probe.is_set() {
         return 0.0;
     }
     let horizontal = parent_flow.is_horizontal();
