@@ -29,7 +29,7 @@ use crate::app::App;
 /// drain needs, the way the self-contained per-thread `ContentState` actor does.
 /// That receiver is `App`:
 /// - [`ship_frame`](Self::ship_frame) must perform the shell's OUTPUT *inside the
-///   seam* (the mirror of `ContentState::ship_frame` → `send_display_list`), and
+///   seam* (the mirror of `ContentState::ship_frame` → `send_picture`), and
 ///   app-mode's output path is the winit window — which lives on
 ///   [`App::render_state`](super::App::render_state), not on `InteractiveState`.
 /// - `App` also owns `origin_storage`, which the rebuild body reads to re-install the
@@ -252,7 +252,7 @@ impl DrainHost for App {
     }
 
     /// Ship the frame — app-mode's OUTPUT seam, the mirror of
-    /// `ContentState::ship_frame`'s `send_display_list`. The App-owned winit window
+    /// `ContentState::ship_frame`'s `send_picture`. The App-owned winit window
     /// is the output path, so the seam requests the repaint.
     ///
     /// The coordinator calls this at most ONCE per drain, and only when an
@@ -297,7 +297,7 @@ impl DrainHost for App {
     /// `RedrawRequested`, so the seam and the dispatch layer never produce two
     /// frames, and every non-drain caller redraws through that same dispatch layer —
     /// but it is a **division of labour with the caller**, not the self-sufficiency
-    /// `ContentState::ship_frame` has via `send_display_list`. Closing the gap needs
+    /// `ContentState::ship_frame` has via `send_picture`. Closing the gap needs
     /// the applied/shipped decouple first: while
     /// [`handle_navigation`](Self::handle_navigation) reports `shipped = true`
     /// unconditionally, `shipped` cannot be trusted to mean a frame went out

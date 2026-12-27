@@ -301,7 +301,7 @@ impl Page {
                 | DisplayItem::ConicGradient { .. }
                 | DisplayItem::RoundedBorderRing { .. }
                 | DisplayItem::StyledBorderSegment { .. }
-                | DisplayItem::SubDisplayList { .. } => panic!("{item:?}"),
+                | DisplayItem::Frame { .. } => panic!("{item:?}"),
             }
         }
         assert_eq!((matrices.len(), clips.len()), (1, 0), "all is closed");
