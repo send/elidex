@@ -37,15 +37,15 @@ impl VmInner {
     /// then exposes it as the `WebAssembly` global.
     ///
     /// Runs during [`Self::register_globals`] after both:
-    /// - `register_error_constructors` (for `error_prototype` — wasm
-    ///   error subclasses chain to it)
+    /// - `register_error_constructors` (the wasm error classes are under
+    ///   `Error`)
     /// - `register_array_buffer_global` (for `extract_buffer_source_bytes`
     ///   detached-check reachable at Module ctor)
     ///
     /// # Panics
     ///
-    /// Panics if `object_prototype` / `error_prototype` is `None`
-    /// (mis-ordered registration pass).
+    /// Panics if `object_prototype` or `Error` is missing (mis-ordered
+    /// registration pass).
     #[allow(clippy::too_many_lines)] // one-shot registration: every prototype slot landed in this single pass
     pub(in crate::vm) fn register_wasm_namespace(&mut self) {
         let object_proto = self
@@ -345,7 +345,7 @@ impl VmInner {
         );
 
         // §5.10 — install `CompileError` / `LinkError` / `RuntimeError`
-        // on the namespace + populate `wasm_*_error_prototype` slots.
+        // on the namespace.
         self.install_wasm_error_classes(namespace_id);
 
         // A namespace object is { W, ¬E, C } on the global object (Web IDL

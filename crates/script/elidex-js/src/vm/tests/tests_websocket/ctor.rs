@@ -208,15 +208,13 @@ fn ctor_protocol_collect_precedes_validation() {
 }
 
 /// The error is an ECMAScript `SyntaxError`, not a `DOMException` (the kind
-/// `#11-host-syntaxerror-domexception`'s PR must flip). `e instanceof SyntaxError`
-/// cannot pin this today: every NativeError shares one `.prototype`, so it is
-/// true for any thrown error (`#11-vm-native-error-prototypes`).
+/// `#11-host-syntaxerror-domexception`'s PR must flip).
 #[test]
 fn ctor_protocol_error_is_ecmascript_syntaxerror() {
     assert_ctor_protocols_throw(
         "''",
-        "(e instanceof DOMException) + '|' + e.name",
-        "false|SyntaxError",
+        "(e instanceof DOMException) + '|' + (e instanceof SyntaxError) + '|' + e.name",
+        "false|true|SyntaxError",
     );
 }
 

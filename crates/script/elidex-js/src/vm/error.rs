@@ -150,14 +150,15 @@ impl VmErrorKind {
     /// The error class a kind materialises as in `vm_error_to_thrown`
     /// (ECMA-262 §20.5.5 Native Error Types Used in This Standard), or
     /// `None` for a kind with no such class of its own (`ThrowValue`,
-    /// `InternalError`, `CompileError`, `DomException`).  The one mapping
+    /// `InternalError`, `DomException`).  The one mapping
     /// shared by `Display` and `vm_error_to_thrown`.
     pub(crate) fn error_class(&self) -> Option<ErrorClass> {
         match self {
             Self::TypeError => Some(ErrorClass::TypeError),
             Self::ReferenceError => Some(ErrorClass::ReferenceError),
             Self::RangeError | Self::ResourceLimit => Some(ErrorClass::RangeError),
-            Self::SyntaxError => Some(ErrorClass::SyntaxError),
+            // A source that does not parse is a SyntaxError (ECMA-262 §16.1.5).
+            Self::SyntaxError | Self::CompileError => Some(ErrorClass::SyntaxError),
             Self::UriError => Some(ErrorClass::UriError),
             _ => None,
         }

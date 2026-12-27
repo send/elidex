@@ -717,7 +717,7 @@ impl VmInner {
 
         // `DOMException` constructor + prototype (WebIDL §3.14).
         // Must run after `register_error_constructors`
-        // (`dom_exception_prototype.[[Prototype]] = error_prototype`).
+        // (`dom_exception_prototype.[[Prototype]]` is %Error.prototype%).
         // Engine-gated because every caller (insertAdjacent*,
         // ChildNode / ParentNode mixins, removeChild, AbortSignal,
         // location) is itself engine-only.
@@ -735,7 +735,7 @@ impl VmInner {
         // §3.2 Interface AbortSignal).  Must run after
         // `register_event_target_prototype` (the prototype chains
         // there) and after `register_error_constructors` (the default
-        // abort reason allocates against `error_prototype`).
+        // abort reason allocates against %Error.prototype%).
         #[cfg(feature = "engine")]
         self.register_abort_signal_global();
 
@@ -941,7 +941,7 @@ impl VmInner {
         // bolt on `instantiate` + `Instance` ctor; Stage 4 adds
         // `Memory` / `Table` / `Global` ctors.  Must run AFTER:
         // - `register_error_constructors` (the 3 wasm error subclass
-        //   prototypes chain to `error_prototype`)
+        //   prototypes chain to %Error.prototype%)
         // - `register_array_buffer_global` (`extract_buffer_source_bytes`
         //   reads from `body_data` reachable through the
         //   ArrayBuffer / TypedArray / DataView wrappers)

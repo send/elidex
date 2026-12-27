@@ -438,29 +438,16 @@ pub(super) fn native_error_to_string(
     Ok(JsValue::String(result_id))
 }
 
-/// Initialize `.name` / `.message` on `receiver`, which each constructor gets
-/// from [`error_receiver`], and return it.
+/// Define `message` on `receiver`, which each constructor gets from
+/// [`error_receiver`], and return it.
 fn error_ctor_impl(
     ctx: &mut NativeContext<'_>,
     receiver: ObjectId,
     args: &[JsValue],
-    error_name: &str,
 ) -> Result<JsValue, VmError> {
-    // §20.5.1.1 step 3 defines `message` as `{W, ¬E, C}`
-    // (CreateNonEnumerableDataPropertyOrThrow), which is
-    // `PropertyAttrs::METHOD`.  The own `name` is the VM's: the spec defines
-    // `name` on the prototypes only (`#11-vm-native-error-prototypes`).
-    let name_key = PropertyKey::String(ctx.vm.well_known.name);
-    let name_val = JsValue::String(ctx.intern(error_name));
-    ctx.vm.define_shaped_property(
-        receiver,
-        name_key,
-        super::value::PropertyValue::Data(name_val),
-        super::shape::PropertyAttrs::METHOD,
-    );
-    // §20.5.1.1 step 3: only set `message` when the argument is not
-    // undefined.  Otherwise, `.message` falls through to
-    // Error.prototype.message (which is the empty string).
+    // §20.5.1.1 step 3: when the argument is not undefined, `message` is an
+    // own property, `{W, ¬E, C}` (CreateNonEnumerableDataPropertyOrThrow),
+    // which is `PropertyAttrs::METHOD`.  Otherwise the prototype's is read.
     if let Some(&msg) = args.first() {
         if !matches!(msg, JsValue::Undefined) {
             let msg_id = ctx.to_string_val(msg)?;
@@ -492,26 +479,17 @@ fn error_receiver(
     id
 }
 
-/// Entry wrapper shared by all plain Error-family ctors.  In call mode they all
-/// allocate on `Error.prototype`, which the plain subclasses share in elidex;
-/// AggregateError has its own prototype and uses a different entry.
-fn error_entry(
+/// The steps of `Error` (§20.5.1.1), of each NativeError (§20.5.6.1.1) and of
+/// each WebAssembly error class. `CLASS` is an [`ErrorClass`], whose prototype is
+/// intrinsicDefaultProto. AggregateError takes other arguments and has its own.
+pub(super) fn native_error_constructor<const CLASS: usize>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
-    error_name: &str,
 ) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.error_prototype_of(ErrorClass::Error);
+    let prototype = ctx.vm.error_prototypes[CLASS];
     let receiver = error_receiver(ctx, this, prototype);
-    error_ctor_impl(ctx, receiver, args, error_name)
-}
-
-pub(super) fn native_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    error_entry(ctx, this, args, "Error")
+    error_ctor_impl(ctx, receiver, args)
 }
 
 /// `Error.isError ( arg )` (ECMA-262 §20.5.2.1).
@@ -527,97 +505,11 @@ pub(super) fn native_error_is_error(
     Ok(JsValue::Boolean(is_error))
 }
 
-pub(super) fn native_type_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    error_entry(ctx, this, args, "TypeError")
-}
-
-pub(super) fn native_reference_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    error_entry(ctx, this, args, "ReferenceError")
-}
-
-pub(super) fn native_range_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    error_entry(ctx, this, args, "RangeError")
-}
-
-pub(super) fn native_syntax_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    error_entry(ctx, this, args, "SyntaxError")
-}
-
-pub(super) fn native_uri_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    error_entry(ctx, this, args, "URIError")
-}
-
-/// `WebAssembly.CompileError(message)` ctor — slot `#11-wasm-vm` / D-16,
-/// WASM JS API §5.10.  Error subclass; allocates a fresh instance with
-/// [`super::VmInner::wasm_compile_error_prototype`] (chained to
-/// `Error.prototype`) and runs the shared `error_ctor_impl` to set
-/// `.name = "CompileError"` + optional `.message`.
-#[cfg(feature = "engine")]
-pub(super) fn native_wasm_compile_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.error_prototype_of(ErrorClass::WasmCompileError);
-    let receiver = error_receiver(ctx, this, prototype);
-    error_ctor_impl(ctx, receiver, args, "CompileError")
-}
-
-/// `WebAssembly.LinkError(message)` ctor — slot `#11-wasm-vm` / D-16,
-/// WASM JS API §5.10.  Mirror of [`native_wasm_compile_error_constructor`]
-/// over [`super::VmInner::wasm_link_error_prototype`].
-#[cfg(feature = "engine")]
-pub(super) fn native_wasm_link_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.error_prototype_of(ErrorClass::WasmLinkError);
-    let receiver = error_receiver(ctx, this, prototype);
-    error_ctor_impl(ctx, receiver, args, "LinkError")
-}
-
-/// `WebAssembly.RuntimeError(message)` ctor — slot `#11-wasm-vm` / D-16,
-/// WASM JS API §5.10.  Mirror over
-/// [`super::VmInner::wasm_runtime_error_prototype`].
-#[cfg(feature = "engine")]
-pub(super) fn native_wasm_runtime_error_constructor(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.error_prototype_of(ErrorClass::WasmRuntimeError);
-    let receiver = error_receiver(ctx, this, prototype);
-    error_ctor_impl(ctx, receiver, args, "RuntimeError")
-}
-
 /// `AggregateError(errors, message)` — ECMA-262 §20.5.7.1.1.
 ///
 /// Differs from the other error constructors by taking `errors` (an
 /// iterable) as its *first* argument and `message` as its second; sets
-/// `.errors` to a new Array built from the iterable.  The prototype
-/// chain (AggregateError.prototype → Error.prototype → Object.prototype)
-/// is wired in `globals::register_error_constructors`.
+/// `.errors` to a new Array built from the iterable.
 pub(super) fn native_aggregate_error_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -660,13 +552,8 @@ pub(super) fn native_aggregate_error_constructor(
     ctx.vm.stack.push(JsValue::Object(receiver));
 
     // ECMA-262 §20.5.7.1.1 step 3: optional .message, via the shared Error
-    // constructor path, which also sets the VM's own .name.
-    let init_result = error_ctor_impl(
-        ctx,
-        receiver,
-        &[message_arg.unwrap_or(JsValue::Undefined)],
-        "AggregateError",
-    );
+    // constructor path.
+    let init_result = error_ctor_impl(ctx, receiver, &[message_arg.unwrap_or(JsValue::Undefined)]);
     if let Err(e) = init_result {
         ctx.vm.stack.truncate(stack_root);
         return Err(e);

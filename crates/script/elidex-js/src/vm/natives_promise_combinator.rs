@@ -163,16 +163,7 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     // Rust local.
     vm.stack.push(JsValue::Object(obj));
     // Both zero-count branches of PerformPromiseAny (§27.5.4.3.1) create an
-    // AggregateError and define its own `errors`. Its `name` is inherited.
-    // The VM adds an own `name` here; NativeError E2 owns the correction
-    // (`#11-vm-native-error-prototypes`).
-    let name_val = JsValue::String(vm.well_known.aggregate_error);
-    vm.define_shaped_property(
-        obj,
-        PropertyKey::String(vm.well_known.name),
-        PropertyValue::Data(name_val),
-        PropertyAttrs::METHOD,
-    );
+    // AggregateError and define its own `errors`.
     // The diagnostic text is VM-defined.
     let message_val = JsValue::String(vm.strings.intern("All promises were rejected"));
     vm.define_shaped_property(

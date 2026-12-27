@@ -1231,7 +1231,7 @@ pub(crate) struct VmInner {
     ///
     /// `None` until `register_dom_exception_global()` runs during
     /// `register_globals()` (after `register_error_constructors` so
-    /// `error_prototype` is populated).  Engine-gated: every
+    /// %Error.prototype% exists).  Engine-gated: every
     /// consumer (insertAdjacent*, ChildNode / ParentNode mixins,
     /// removeChild, AbortSignal, location) lives behind the
     /// `engine` feature, so the prototype itself is gated too.

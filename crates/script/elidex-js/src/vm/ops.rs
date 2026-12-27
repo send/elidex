@@ -161,18 +161,10 @@ impl VmInner {
             VmErrorKind::DomException { name } => self.build_dom_exception(*name, &error.message),
             kind => {
                 let class = kind.error_class().unwrap_or(ErrorClass::Error);
-                let name_id = self.strings.intern(class.name());
                 let msg_id = self.strings.intern(&error.message);
                 let error_obj = self.create_error_object(self.error_prototype_of(class));
-                // §20.5.1.1 step 3 defines `message` only, as `{W, ¬E, C}`
-                // (METHOD); the own `name` is the VM's
-                // (`#11-vm-native-error-prototypes`).
-                self.define_shaped_property(
-                    error_obj,
-                    PropertyKey::String(self.well_known.name),
-                    PropertyValue::Data(JsValue::String(name_id)),
-                    super::shape::PropertyAttrs::METHOD,
-                );
+                // §20.5.1.1 step 3 defines `message` as `{W, ¬E, C}`
+                // (METHOD); `name` is the prototype's.
                 self.define_shaped_property(
                     error_obj,
                     PropertyKey::String(self.well_known.message),

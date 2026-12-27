@@ -249,11 +249,11 @@ impl VmInner {
     /// accessors (`name` / `message` / `code`).
     ///
     /// Ordering: must run **after**
-    /// `register_error_constructors` so `error_prototype` is populated.
+    /// `register_error_constructors`, which makes %Error.prototype%.
     ///
     /// # Panics
     ///
-    /// Panics if `error_prototype` is `None` (would mean
+    /// Panics if %Error.prototype% is missing (would mean
     /// `register_error_constructors` was skipped or run after this).
     pub(in crate::vm) fn register_dom_exception_global(&mut self) {
         let error_proto = self

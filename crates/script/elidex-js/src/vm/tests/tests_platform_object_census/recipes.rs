@@ -61,6 +61,7 @@ pub(super) const ECMASCRIPT: &[(&str, Recipe)] = &[
     ("WeakSet", Any("new WeakSet()")),
     ("Error", Any("new Error()")),
     ("AggregateError", Any("new AggregateError([])")),
+    ("EvalError", Any("new EvalError()")),
     ("RangeError", Any("new RangeError()")),
     ("ReferenceError", Any("new ReferenceError()")),
     ("SyntaxError", Any("new SyntaxError()")),
