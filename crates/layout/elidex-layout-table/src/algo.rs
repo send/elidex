@@ -3,6 +3,7 @@
 //! Implements CSS 2.1 §17.5 (table-layout: auto and fixed) and
 //! §17.6 (border-collapse: collapse).
 
+use elidex_layout_block::IntrinsicSizes;
 use elidex_plugin::{BorderStyle, ComputedStyle};
 
 use crate::{span_end_col, span_end_row, CellInfo, ColGroupBorderInfo, RowGroupInfo};
@@ -43,6 +44,14 @@ impl ColumnWidth {
         }
     }
 
+    /// The width if it is a length, or zero.
+    pub(crate) fn length(self) -> f32 {
+        match self {
+            Self::Length(px) => px,
+            Self::Auto | Self::Percentage(_) => 0.0,
+        }
+    }
+
     /// The width as `table-layout: fixed` reads it: a width of zero is none.
     pub(crate) fn specified(self) -> Option<f32> {
         Some(self.px()).filter(|px| *px > 0.0)
@@ -58,12 +67,16 @@ impl ColumnWidth {
     }
 }
 
-/// The content sizes of a cell on the inline axis of its table, padding and border included.
+/// The terms of a cell's outer sizes on the inline axis of its table (CSS Tables 3 §3.8.2). A
+/// length is one of the content box, whatever `box-sizing` is; `edges` are padding and border.
 #[derive(Clone, Copy, Debug)]
 pub struct CellSizes {
-    pub min: f32,
-    pub max: f32,
+    pub content: IntrinsicSizes,
+    pub min_width: f32,
     pub width: ColumnWidth,
+    /// Infinite where it is no length.
+    pub max_width: f32,
+    pub edges: f32,
 }
 
 /// The measures of a column (CSS Tables 3 §3.8.3), from which it has its sizing type (§3.9.3).
@@ -136,16 +149,19 @@ pub fn column_measures(
     }
 
     for (cell, sizes) in cells.iter().zip(sizes) {
-        let min = sanitize_f32(sizes.min);
-        let max = sanitize_f32(sizes.max).max(min);
+        // §3.8.2: "max(min-width, min-content width)", and "max(min-width, width, min-content
+        // width, min(max-width, max-content width))". A constrained column has "width" for the
+        // "max-content width": its last term is never the largest.
+        let constrained = cell.colspan == 1 && columns[cell.col].constrained;
+        let limit = if constrained { 0.0 } else { sizes.max_width };
+        let min = sizes.min_width.max(sanitize_f32(sizes.content.min_content));
+        let content = limit.min(sanitize_f32(sizes.content.max_content));
+        let max = min.max(sizes.width.length()).max(content) + sizes.edges;
+        let min = min + sizes.edges;
         if cell.colspan == 1 {
             let column = &mut columns[cell.col];
             column.min = column.min.max(min);
-            // §3.8.2: in a constrained column the outer max-content width is
-            // "max(min-width, width, min-content width, min(max-width, width))".
-            let has_length = matches!(sizes.width, ColumnWidth::Length(_));
-            let from_width = column.constrained && !has_length;
-            column.max = column.max.max(if from_width { min } else { max });
+            column.max = column.max.max(max);
         } else {
             let spanned = &mut columns[cell.col..span_end_col(cell, num_cols)];
             let weight = |column: &Column| column.max.max(column.min).max(1.0);

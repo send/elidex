@@ -297,7 +297,8 @@ mod tests {
 
     // --- G6: Colspan intrinsic sizing tests ---
 
-    /// Helper: create a table with one row and cells with optional colspan.
+    /// Helper: create a table with one row and cells with optional colspan. The cells are empty,
+    /// so their width is in the maximum only (CSS Tables 3 §3.8.2).
     fn make_table_with_colspan(cells: &[(usize, f32)]) -> (EcsDom, Entity) {
         let mut dom = EcsDom::new();
         let table = dom.create_element_ownerless_fixture("table", Attributes::default());
@@ -342,8 +343,7 @@ mod tests {
         let (mut dom, table) = make_table_with_colspan(&[(2, 200.0)]);
         let font_db = FontDatabase::new();
         let sizes = compute_intrinsic_sizes(&mut dom, table, &test_env(&font_db));
-        assert!(sizes.min_content > 0.0);
-        assert!(sizes.max_content >= sizes.min_content);
+        assert_eq!([sizes.min_content, sizes.max_content], [0.0, 200.0]);
     }
 
     #[test]
@@ -351,8 +351,7 @@ mod tests {
         let (mut dom, table) = make_table_with_colspan(&[(2, 200.0), (1, 50.0)]);
         let font_db = FontDatabase::new();
         let sizes = compute_intrinsic_sizes(&mut dom, table, &test_env(&font_db));
-        assert!(sizes.min_content > 0.0);
-        assert!(sizes.max_content >= sizes.min_content);
+        assert_eq!([sizes.min_content, sizes.max_content], [0.0, 250.0]);
     }
 
     #[test]
@@ -360,8 +359,7 @@ mod tests {
         let (mut dom, table) = make_table_with_colspan(&[(3, 300.0)]);
         let font_db = FontDatabase::new();
         let sizes = compute_intrinsic_sizes(&mut dom, table, &test_env(&font_db));
-        assert!(sizes.min_content > 0.0);
-        assert!(sizes.max_content >= sizes.min_content);
+        assert_eq!([sizes.min_content, sizes.max_content], [0.0, 300.0]);
     }
 
     // --- G7: Writing-mode-aware intrinsic sizing tests ---

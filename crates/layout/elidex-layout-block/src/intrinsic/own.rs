@@ -124,7 +124,9 @@ impl OwnSizing {
             .or_else(|| self.maximum().map(|max| max.max(self.min)))
     }
 
-    fn maximum(&self) -> Option<f32> {
+    /// The maximum size, if it is a length.
+    #[must_use]
+    pub fn maximum(&self) -> Option<f32> {
         match self.max {
             Stated::Length(max) => Some(max),
             Stated::Auto | Stated::Cyclic(_) => None,

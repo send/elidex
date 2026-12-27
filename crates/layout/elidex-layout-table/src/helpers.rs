@@ -4,7 +4,7 @@
 //! and the `TableColumnInput` parameter struct.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_layout_block::intrinsic::intrinsic_on_parent_axis;
+use elidex_layout_block::intrinsic::{cell_content_sizes, Stated};
 use elidex_layout_block::{
     FormattingDispatch, ItemContext, LayoutEnv, LayoutInput, PercentageBasis, UsedAssignment,
 };
@@ -215,7 +215,7 @@ pub(crate) fn column_spacing(style: &ComputedStyle) -> f32 {
     }
 }
 
-/// The content sizes of each cell on the inline axis of the table, whose flow is `flow`, as
+/// The sizes of each cell on the inline axis of the table, whose flow is `flow`, as
 /// the columns read them (CSS Tables 3 §3.8.2). `available` is as in [`collect_col_info`], and
 /// `env` that of the table.
 pub(crate) fn cell_sizes(
@@ -228,7 +228,7 @@ pub(crate) fn cell_sizes(
     let env = env.deeper_for_cells();
     let mut sizes = Vec::with_capacity(cells.len());
     for cell in cells {
-        let pair = intrinsic_on_parent_axis(dom, cell.entity, flow, &env);
+        let (content, own) = cell_content_sizes(dom, cell.entity, flow, &env);
         let style = elidex_layout_block::get_style(dom, cell.entity);
         let width = if flow.is_horizontal() {
             &style.width
@@ -236,9 +236,14 @@ pub(crate) fn cell_sizes(
             &style.height
         };
         sizes.push(CellSizes {
-            min: pair.min_content,
-            max: pair.max_content,
-            width: resolve_width(width, available),
+            content,
+            min_width: own.min,
+            width: match own.preferred {
+                Stated::Length(px) => ColumnWidth::Length(px),
+                Stated::Auto | Stated::Cyclic(_) => resolve_width(width, available),
+            },
+            max_width: own.maximum().unwrap_or(f32::INFINITY),
+            edges: own.edges,
         });
     }
     sizes

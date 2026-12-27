@@ -643,9 +643,14 @@ fn table_column_limit_overflow() {
 /// The sizes of a cell with an `auto` width.
 fn auto_cell(min: f32, max: f32) -> algo::CellSizes {
     algo::CellSizes {
-        min,
-        max,
+        content: elidex_layout_block::IntrinsicSizes {
+            min_content: min,
+            max_content: max,
+        },
+        min_width: 0.0,
         width: algo::ColumnWidth::Auto,
+        max_width: f32::INFINITY,
+        edges: 0.0,
     }
 }
 
