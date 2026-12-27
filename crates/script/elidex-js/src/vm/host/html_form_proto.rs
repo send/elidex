@@ -637,7 +637,7 @@ fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Resul
         if !elidex_form::is_constraint_validation_candidate(&state, control, dom) {
             continue;
         }
-        let valid = elidex_form::validate_control(&state).is_valid();
+        let valid = elidex_form::validate_control(&state, control, dom).is_valid();
         drop(state);
         if !valid {
             all_valid = false;
