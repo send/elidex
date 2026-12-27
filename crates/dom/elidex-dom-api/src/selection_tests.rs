@@ -5,7 +5,6 @@ use elidex_ecs::Attributes;
 /// the engine-indep `EcsDom::owner_document(node) == Some(doc)`
 /// holds (matches the VM-side `document.createElement` path which
 /// always sets the association via `create_element_with_owner`).
-/// Tests without a Document anchor use the raw [`Self::elem`].
 fn elem_in(dom: &mut EcsDom, tag: &str, doc: Entity) -> Entity {
     dom.create_element_with_owner(
         tag,
@@ -14,15 +13,11 @@ fn elem_in(dom: &mut EcsDom, tag: &str, doc: Entity) -> Entity {
     )
 }
 
-#[allow(dead_code)] // kept for future cross-doc / no-association tests
-fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
-    dom.create_element_ownerless_fixture(tag, Attributes::default())
-}
-
 fn fresh() -> (EcsDom, LiveRangeRegistry, Entity) {
     let dom = EcsDom::new();
-    let (reg, _bridge) = LiveRangeRegistry::new_pair();
+    let (reg, bridge) = LiveRangeRegistry::new_pair();
     let mut dom = dom;
+    dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
     // Build a Document anchor entity that nodes can `owner_document` to.
     let doc = dom.create_document_root();
     (dom, reg, doc)
@@ -665,10 +660,22 @@ fn delete_from_document_outside_document_tree_does_nothing() {
         sel.set_base_and_extent(&mut t.reg, &t.dom, t.doc, t.pre, 0, t.pre, 2),
         Ok(true)
     );
+    let selected = sel.current_range_id().unwrap();
+    let version = t.reg.boundary_version(selected).unwrap();
     let records = sel
         .delete_from_document(&mut t.reg, &mut t.dom, t.doc)
         .expect("runs deleteContents()");
     assert_eq!(text_data(&t, t.pre), "e");
+    assert_eq!(t.reg.boundary_version(selected), Some(version + 1));
+    assert_eq!(
+        t.reg.with_range(selected, &t.dom, |r, _| (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        )),
+        Some((t.pre, 0, t.pre, 0))
+    );
     let cd = records
         .iter()
         .filter(|r| r.kind == elidex_script_session::MutationKind::CharacterData)
@@ -885,6 +892,80 @@ fn tidx_x3_light_children_outside_shadow_selection() {
             .unwrap();
         for n in [a, b] {
             assert!(!sel.contains_node(&mut reg, &dom, doc, n, false));
+        }
+    }
+}
+
+#[test]
+fn selection_observes_changed_live_boundaries_only() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let (mut reg, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
+    let root = elem_in(&mut dom, "div", doc);
+    assert!(dom.append_child(doc, root));
+    let child = elem_in(&mut dom, "p", doc);
+    assert!(dom.append_child(root, child));
+    let id = reg.register(Range::new(root));
+    let mut sel = SelectionState::new();
+    assert!(sel.add_range(&mut reg, &dom, doc, id));
+    let live = reg.range_ref(id).unwrap();
+    let frag = dom.create_document_fragment_with_owner(dom.node_document_for_new_nodes(root));
+    assert_eq!(reg.boundary_version(id), Some(0));
+    live.insert_node(&mut dom, frag).unwrap();
+    assert_eq!(reg.boundary_version(id), Some(0));
+    assert!(!sel.boundaries_changed(&reg));
+    let node = elem_in(&mut dom, "b", doc);
+    live.insert_node(&mut dom, node).unwrap();
+    assert_eq!(reg.boundary_version(id), Some(1));
+    assert!(sel.boundaries_changed(&reg));
+    sel.observe_boundaries(&reg);
+    assert!(!sel.boundaries_changed(&reg));
+}
+
+#[test]
+fn selection_delete_uses_the_registered_cross_container_boundary() {
+    for inverted in [false, true] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let (mut reg, bridge) = LiveRangeRegistry::new_pair();
+        dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
+        let div = elem_in(&mut dom, "div", doc);
+        assert!(dom.append_child(doc, div));
+        let p = elem_in(&mut dom, "p", doc);
+        let q = elem_in(&mut dom, "q", doc);
+        let ab = dom.create_text_with_owner("ab", dom.node_document_for_new_nodes(doc));
+        let cd = dom.create_text_with_owner("cd", dom.node_document_for_new_nodes(doc));
+        for (parent, child) in [(div, p), (div, q), (p, ab), (q, cd)] {
+            assert!(dom.append_child(parent, child));
+        }
+        let (start, end) = if inverted { (cd, ab) } else { (ab, cd) };
+        let mut r = Range::new_with_owner(start, doc);
+        r.set_start(start, 1);
+        r.set_end(end, 1);
+        let id = reg.register(r);
+        let mut sel = SelectionState::new();
+        assert!(sel.add_range(&mut reg, &dom, doc, id));
+        let records = sel.delete_from_document(&mut reg, &mut dom, doc).unwrap();
+        assert_eq!(sel.current_range_id(), Some(id));
+        let points = reg
+            .with_range(id, &dom, |r, _| {
+                (
+                    r.start_container,
+                    r.start_offset,
+                    r.end_container,
+                    r.end_offset,
+                )
+            })
+            .unwrap();
+        if inverted {
+            assert!(records.is_empty());
+            assert_eq!(points, (cd, 1, ab, 1));
+            assert_eq!(crate::char_data::get_char_data(ab, &dom).unwrap(), "ab");
+            assert_eq!(crate::char_data::get_char_data(cd, &dom).unwrap(), "cd");
+        } else {
+            assert_eq!(records.len(), 2);
+            assert_eq!(points, (div, 1, div, 1));
         }
     }
 }
