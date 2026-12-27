@@ -508,7 +508,7 @@ is not extractable. `publicExponent` is `Bytes`, being part of [[algorithm]], wh
 | Interface | Field | Type | Refused at deserialization, besides a missing, extra or reordered field |
 |---|---|---|---|
 | DOMRect, DOMRectReadOnly | `x`, `y`, `width`, `height` | Number | nothing: the attributes are `unrestricted double` |
-| ImageData | `data` | Node | a node whose id is not less than its own; not a `Uint8ClampedArray`; a length that is not 4 × `width` × `height` |
+| ImageData | `data` | Node | a node whose id is not less than its own; not a `Uint8ClampedArray`; a length that is not 4 × `width` × `height`, the product checked (an overflow is refused) |
 | | `width`, `height` | Number | not a positive integer of `u32` (the rule of `image_data_dim_value`) |
 | DOMException | `name`, `message` | String | nothing: any string is a name |
 
@@ -563,9 +563,9 @@ new object implementing the interface", step 5). **Written at creation, not aske
 [[ErrorData]] in `Object.prototype.toString` and `Error.isError`, and a slot written once is what the specification
 has. A function the core calls into the host would be a second edge between the two crates, for a fact that never
 changes. Rank: specification. One private function of `vm/host/platform_object.rs` makes the slots from a
-`GenericInterface`, and in it `error_data` is `interface == DOMException`; no caller passes it. The variant,
-`HostBrand` and `PlatformSlots` exist with the feature `engine` only, as the other host kinds do: without it nothing
-makes such an object.
+`GenericInterface`, and in it `error_data` is `interface == DOMException`; no caller passes it. The variant and
+`PlatformSlots` exist with the feature `engine` only, as nothing makes such an object without it. `HostBrand` is not
+gated, because `HostObject`, which will hold one, is not.
 
 *What the VM answers per interface.* One `match` without a wildcard, `const fn platform_body(PlatformInterface) ->
 PlatformBody` (NEW, `vm/host/platform_object.rs`):
@@ -574,13 +574,14 @@ PlatformBody` (NEW, `vm/host/platform_object.rs`):
 |---|---|---|
 | `Generic(None)` | instances are of kind `PlatformObject`; not serializable | the sixteen |
 | `Generic(Some(steps))` | the same, with the steps of the interface | the four |
-| `OwnKind` | instances are of another `ObjectKind`, and `classify` answers by that kind | `EventTarget`; later `Blob`, `Node` and any other with a state shape |
+| `OwnKind(Option<steps>)` | instances are of another `ObjectKind`, and `classify` answers by that kind; the steps are for the deserializer | `EventTarget` (`None`); later `Blob` (`Some`), `Node` and any other with a state shape |
 
 So a variant that another plan adds does not compile until this `match` has its line. The deserializer reads the same
-answer: it finds the interface of a record's identifier by `name()` in `ALL` and takes the steps from `platform_body`.
-So the steps lose their own name string, and an interface cannot serialize without deserializing. Blob and CryptoKey
-have no variant yet and stay in the list `INTERFACES`, which is asked second; each leaves it in the PR that gives it a
-variant.
+answer: it finds the interface of a record's identifier by `name()` in `ALL` and takes the steps from `platform_body`,
+of either answer. So the steps lose their own name string, and an interface cannot serialize without deserializing.
+Blob and CryptoKey have no variant yet and stay in the list `INTERFACES`, which is asked whenever `platform_body` gave
+no steps. The PR that gives one of them a variant moves its steps to `OwnKind(Some)` and takes it off the list, so a
+stored record stays readable.
 
 *`PlatformObject` of an interface with its own kind cannot be made.* `GenericInterface(PlatformInterface)` (NEW) has a
 private field, and its one constructor, a `const fn`, panics for `OwnKind`. The macro `generic_interface!(DOMRect)`
@@ -624,17 +625,19 @@ with an object `prototype` is an interface object or an ECMAScript constructor. 
 that yields an instance, or an entry `NoInstance(reason)`; a name with neither fails the test and is printed. The walk
 also takes the values: every object that a global property holds or its getter returns (`location`, `navigator`,
 `performance`), and one level further, what that object's own properties hold and what the accessors on its prototype
-chain return (`navigator.plugins`). A function met on this walk is left to the walk of constructors, so its
-`prototype` is not taken as a value. A value of kind `Ordinary` fails unless it is in the test's list of namespace
-objects (`Math`, `JSON`, `Reflect`, ...). For each instance: its kind is not `Ordinary` unless the constructor is
-`Object` itself or a script-defined class, and `structuredClone(instance)` either throws `DataCloneError` or returns
-an object of the same kind. `PlatformInterface::ALL` is walked the same way with an exhaustive recipe function, so a
-variant with no recipe does not build, and here the expectation is `platform_body`'s: `Generic(Some)` must return an
-object of the same interface, `Generic(None)` must throw, and an `OwnKind` instance has a kind that is not
-`PlatformObject`. `Error.isError(instance)` is true for DOMException and for no other variant. A recipe may be
-`NoInstance(reason)`: `EventTarget` has no instance of its own in the VM. The names of ECMA-262 that the walk skips
-are one list, which the installer's test of interface objects reads too (its plan, §5.7). Nothing is skipped silently:
-the test prints the count of recipes and of `NoInstance` entries, and S2a-2's acceptance records both.
+chain return (`navigator.plugins`). A function with an object `prototype` met on this walk (those of the `WebAssembly`
+namespace are) joins the constructors and needs a recipe or an entry like them; its `prototype` is not taken as a
+value. A value of kind `Ordinary` fails unless it is in the test's list of namespace objects (`Math`, `JSON`,
+`Reflect`, ...). For each instance: its kind is not `Ordinary` unless the constructor is `Object` itself or a
+script-defined class, and `structuredClone(instance)` either throws `DataCloneError` or returns an object of the same
+kind. `PlatformInterface::ALL` is walked the same way with an exhaustive recipe function, so a variant with no recipe
+does not build, and here the expectation is `platform_body`'s: `Generic(Some)` must return an object of the same
+interface, `Generic(None)` must throw, and an `OwnKind` instance has a kind that is not `PlatformObject` and is cloned
+exactly if there are steps. `Error.isError(instance)` is true for DOMException and for no other variant. A recipe may
+be `NoInstance(reason)` for an `OwnKind` only (`EventTarget` has no instance of its own in the VM); for a `Generic`
+variant the test fails. The names of ECMA-262 that the walk skips are one list, which the installer's test of
+interface objects reads too (its plan, §5.7). Nothing is skipped silently: the test prints the count of recipes and of
+`NoInstance` entries, and S2a-2's acceptance records both.
 
 *Coverage, class by class.* Seven of the twenty have an interface object; for the other thirteen none was found
 (search for the interface's name as a string and for `install_interface` calls, verified 2026-12-25; the census
@@ -1473,23 +1476,23 @@ Landed as #1330. The section is the plan it was built from.
 - **Lines.** 440 added (the enum 70, brand and slots 45, `platform_object.rs` 100, allocation functions and promotion
   60, predicates 25, the steps 140); 60 deleted.
 - **Acceptance.** (1) `platform_object_census` passes, with its recipe and `NoInstance` counts in the PR; before the
-  kind change the same test fails naming the members of classes a, b and c (the red is recorded). (2) The read of
-  the `Ordinary` literals under `vm/host/` (§4.2) is in the PR with what it found, and a table of the twenty with
-  where each keeps its state (§6). (3) The kind audit of §4.2: every site has its answer recorded. (4)
-  `structuredClone` and `put` / `get` of DOMException, DOMRect, DOMRectReadOnly and ImageData give an instance of
-  the same interface with equal attributes, in a store without and with an index; an ImageData's `data` shares
-  identity with a second reference to the same array in the graph. The table test of S2a-1 gains these rows and
-  the sixteen, each listed in the PR body as changed. (5) Each of the twenty gives the same `JSON.stringify` text,
-  the same `Object.keys` and the same `for-in` order as before. (6) The property-access measurement of §4.7. (7)
-  `Error.isError` and Object.prototype.toString without `@@toStringTag` answer for a DOMException as on main, and
-  `dom_exception_states` has no reader outside `vm/host/dom_exception.rs`, the thrown text of `vm/error.rs` and the
-  collector; `DOMException.prototype` itself stays `Ordinary`. (8) A `compile_fail` doctest, or where the macro is not
-  reachable from one a line in the PR with the compiler's message, shows that `generic_interface!(EventTarget)` does not
-  build. (9) Each refusal in the table of §4.2 is a `DataCloneError`, width and height 0 with empty data and a
-  fractional width included; `deserialize_node` of `test_seam.rs` takes several nodes for it. (10) The changed results
-  above: an in-line `put` and an index with key path `width` over an ImageData, and a generated key into each of the
-  four. (11) T-PROMO-UPGRADE of `tests_error_data.rs` gains rows for DOMException and DOMRect: the element's kind is
-  unchanged, `Error.isError` is false, and getter and setter both throw.
+  kind change the same test fails naming the members of classes a, b and c (the red is recorded). (2) The read of the
+  `Ordinary` literals under `vm/host/` (§4.2) is in the PR with what it found, and a table of the twenty with where
+  each keeps its state (§6). (3) The kind audit of §4.2: every site has its answer recorded. (4) `structuredClone` and
+  `put` / `get` of DOMException, DOMRect, DOMRectReadOnly and ImageData give an instance of the same interface with
+  equal attributes, in a store without and with an index; an ImageData's `data` shares identity with a second
+  reference to the same array in the graph. The table test of S2a-1 gains these rows and the sixteen, each listed in
+  the PR body as changed. (5) Each of the twenty gives the same `JSON.stringify` text, the same `Object.keys` and the
+  same `for-in` order as before. (6) The property-access measurement of §4.7. (7) `Error.isError` and
+  Object.prototype.toString without `@@toStringTag` answer for a DOMException as on main, and `dom_exception_states`
+  has no reader outside `vm/host/dom_exception.rs`, the thrown text of `vm/error.rs` and the collector;
+  `DOMException.prototype` itself stays `Ordinary`. (8) A `compile_fail` doctest, or where the macro is not reachable
+  from one a line in the PR with the compiler's message, shows that `generic_interface!(EventTarget)` does not build.
+  (9) Each refusal in the table of §4.2 is a `DataCloneError`, width and height 0 with empty data, 2^31 × 2^31 with
+  empty data and 1.5 × 2 with 8 bytes included; `deserialize_node` of `test_seam.rs` takes several nodes for it. (10)
+  The changed results above: an in-line `put` and an index with key path `width` over an ImageData, and a generated
+  key into each of the four. (11) T-PROMO-UPGRADE of `tests_error_data.rs` gains rows for DOMException and DOMRect:
+  the element's kind is unchanged, `Error.isError` is false, and getter and setter both throw.
 - **Red today**: `structuredClone(new DOMException())`, `structuredClone(new DOMRect())`, `put` of either give a
   plain object (measured); `structuredClone(navigator)` and the other fifteen give a plain object (read, not run).
 
