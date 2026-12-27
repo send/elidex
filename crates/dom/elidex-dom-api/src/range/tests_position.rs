@@ -38,16 +38,18 @@ fn tidx_f1_w7b_string() {
 
 #[test]
 fn tidx_f1_w7b_delete() {
-    let (mut dom, mut range, z) = shifted_tail();
-    let records = range.delete_contents(&mut dom);
+    let (mut dom, range, z) = shifted_tail();
+    let records = crate::range::registered(&mut dom, range).delete_contents(&mut dom);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].removed_nodes, vec![z]);
 }
 
 #[test]
 fn tidx_f1_w7b_extract() {
-    let (mut dom, mut range, z) = shifted_tail();
-    let (fragment, _) = range.extract_contents(&mut dom);
+    let (mut dom, range, z) = shifted_tail();
+    let (fragment, _) = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom)
+        .unwrap();
     assert_eq!(dom.child_list_uncapped(fragment), vec![z]);
 }
 
@@ -190,7 +192,7 @@ shapes!(
     }
 );
 shapes!(h7a, Host{mut dom,h,body,a,b,sr,..}, {
-    let records = span(h,1,body,2).delete_contents(&mut dom);
+    let records = crate::range::registered(&mut dom,span(h,1,body,2)).delete_contents(&mut dom);
     assert_eq!(dom.child_list_uncapped(h),[a]);
     assert_eq!(dom.get_shadow_root(h),Some(sr));
     assert_eq!(records.len(),1);
@@ -198,12 +200,12 @@ shapes!(h7a, Host{mut dom,h,body,a,b,sr,..}, {
     assert_eq!(records[0].removed_nodes,[b]);
 });
 shapes!(h7b, Host{mut dom,h,body,a,b,..}, {
-    let records = span(h,2,body,2).delete_contents(&mut dom);
+    let records = crate::range::registered(&mut dom,span(h,2,body,2)).delete_contents(&mut dom);
     assert_eq!(dom.child_list_uncapped(h),[a,b]);
     assert!(records.is_empty());
 });
 shapes!(h8, Host{mut dom,h,body,a,b,..}, {
-    let (fragment,_) = span(h,1,body,2).extract_contents(&mut dom);
+    let (fragment,_) = crate::range::registered(&mut dom,span(h,1,body,2)).extract_contents(&mut dom).unwrap();
     // Allow the partially contained host's clone to wrap b.
     assert_eq!(dom.find_tree_root(b),fragment);
     assert_ne!(dom.get_parent(b),Some(h));
@@ -211,10 +213,10 @@ shapes!(h8, Host{mut dom,h,body,a,b,..}, {
     assert_ne!(dom.find_tree_root(a),fragment);
 });
 shapes!(d13, Host{mut dom,h,a,b,..}, {
-    let mut r = span(h,1,h,2);
+    let r = span(h,1,h,2);
     assert_eq!(r.compare_point(h,1,&dom),Ok(0));
     assert_eq!(r.is_point_in_range(h,1,&dom),Ok(true));
-    let records = r.delete_contents(&mut dom);
+    let records = crate::range::registered(&mut dom,r).delete_contents(&mut dom);
     assert_eq!(records.len(),1);
     assert_eq!(records[0].removed_nodes,[b]);
     assert_eq!(dom.child_list_uncapped(h),[a]);
@@ -238,7 +240,7 @@ fn ps_shadow_deletion_stays_in_tree() {
     } = host(0);
     let [t1, t2] = ["1", "2"].map(|s| dom.create_text_ownerless_fixture(s));
     assert!(dom.insert_children_before(sr, &[t1, t2], None));
-    let _ = span(t1, 0, sr, 2).delete_contents(&mut dom);
+    let _ = crate::range::registered(&mut dom, span(t1, 0, sr, 2)).delete_contents(&mut dom);
     assert_eq!(dom.get_parent(t2), None);
     assert_eq!(dom.child_list_uncapped(h), [a, b]);
 }
@@ -341,7 +343,8 @@ fn w7a_string() {
 #[test]
 fn w7a_delete() {
     let (mut dom, p, z) = wide_tree(N, false);
-    let records = span(p, N - 1, p, N).delete_contents(&mut dom);
+    let records =
+        crate::range::registered(&mut dom, span(p, N - 1, p, N)).delete_contents(&mut dom);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].removed_nodes, [z]);
 }
@@ -349,7 +352,9 @@ fn w7a_delete() {
 #[test]
 fn w7a_extract() {
     let (mut dom, p, z) = wide_tree(N, false);
-    let (f, _) = span(p, N - 1, p, N).extract_contents(&mut dom);
+    let (f, _) = crate::range::registered(&mut dom, span(p, N - 1, p, N))
+        .extract_contents(&mut dom)
+        .unwrap();
     assert_eq!(dom.child_list_uncapped(f), [z]);
 }
 
@@ -359,9 +364,20 @@ fn empty_span(start: usize, end: usize) {
     let children = dom.child_list_uncapped(p);
     let range = || span(p, start, p, end);
     assert_eq!(range().to_string(&dom), "");
-    assert!(range().delete_contents(&mut dom).is_empty());
-    let (f, _) = range().extract_contents(&mut dom);
-    assert!(dom.child_list_uncapped(f).is_empty());
+    assert!(crate::range::registered(&mut dom, range())
+        .delete_contents(&mut dom)
+        .is_empty());
+    let count = dom.world().len();
+    let result = super::registered(&mut dom, range()).extract_contents(&mut dom);
+    if start > end {
+        assert_eq!(
+            result.unwrap_err().kind,
+            elidex_script_session::DomApiErrorKind::InvalidStateError
+        );
+        assert_eq!(dom.world().len(), count);
+    } else {
+        assert!(dom.child_list_uncapped(result.unwrap().0).is_empty());
+    }
     assert_eq!(dom.child_list_uncapped(p), children);
 }
 
@@ -384,7 +400,9 @@ fn check_insert(offset: usize) {
     }
     r.set_start(p, offset);
     r.collapse(true);
-    r.insert_node(&mut dom, x).unwrap();
+    super::registered(&mut dom, r)
+        .insert_node(&mut dom, x)
+        .unwrap();
     let children = dom.child_list_uncapped(p);
     assert_eq!(
         (children[offset], children[offset + 1], children[N]),

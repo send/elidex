@@ -565,14 +565,6 @@ impl LiveRangeRegistry {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-#[path = "live_tests.rs"]
-mod tests;
-
 // The preflight copy and the registry's finalization pass use the same
 // dangling-container rule. Only the latter repairs stored boundaries.
 fn repair_boundaries(range: &mut Range, dom: &EcsDom) {
@@ -629,3 +621,11 @@ impl LiveRangeRef {
         self.edit(|r| r.set_end(node, offset));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;

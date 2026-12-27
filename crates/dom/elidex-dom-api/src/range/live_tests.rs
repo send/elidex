@@ -569,3 +569,53 @@ fn wide_parent_remove_and_insert_shift_live_range_offsets() {
     assert_eq!(offsets(&mut reg, &dom, after), (at + 2, at + 3));
     assert_eq!(offsets(&mut reg, &dom, at_index), (at, at));
 }
+
+#[test]
+fn preflight_repairs_the_copy_only() {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let start = dom.create_text_ownerless_fixture("x");
+    let end = dom.create_text_ownerless_fixture("y");
+    let mut range = Range::new_with_owner(start, document);
+    range.set_start(start, 1);
+    range.set_end(end, 1);
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(super::super::make_range_only_test_dispatcher(bridge));
+    let id = registry.register(range);
+    let live = registry.range_ref(id).unwrap();
+    assert!(dom.destroy_entity(start));
+    let stored = || {
+        let map = registry.ranges.lock().unwrap();
+        let row = &map[&id];
+        let r = row.get();
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset,
+            row.version(),
+        )
+    };
+    let before = stored();
+    assert_eq!(before, (start, 1, end, 1, 0));
+    let copy = live.read(&dom).unwrap();
+    assert_eq!((copy.start_container, copy.start_offset), (document, 0));
+    assert_eq!(stored(), before);
+    let count = dom.world().len();
+    assert!(live.delete_contents(&mut dom).is_empty());
+    assert_eq!(stored(), before);
+    assert_eq!(
+        live.extract_contents(&mut dom).unwrap_err().kind,
+        elidex_script_session::DomApiErrorKind::InvalidStateError
+    );
+    assert_eq!(stored(), before);
+    assert_eq!(dom.world().len(), count);
+    registry.unregister(id).unwrap();
+    assert!(registry.range_ref(id).is_none());
+    assert!(live.read(&dom).is_none());
+    assert_eq!(
+        live.insert_node(&mut dom, end).unwrap_err().kind,
+        elidex_script_session::DomApiErrorKind::InvalidStateError
+    );
+    assert_eq!(dom.world().len(), count);
+}

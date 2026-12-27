@@ -570,3 +570,22 @@ fn split_text_parented_range_end_migrates_to_new_node() {
     assert_eq!(eval_str(&mut vm, SPLIT_BOUNDS), "t,2,n,3");
     vm.unbind();
 }
+
+#[test]
+fn selection_delete_collapses_the_same_range_between_paragraphs() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(
+        "globalThis.div=document.createElement('div');
+        document.appendChild(div);
+        const p=document.createElement('p'),q=document.createElement('q');
+        const a=document.createTextNode('ab'),b=document.createTextNode('cd');
+        div.appendChild(p); div.appendChild(q); p.appendChild(a); q.appendChild(b);
+        globalThis.s=document.getSelection(); s.setBaseAndExtent(a,1,b,1);
+        globalThis.held=s.getRangeAt(0); s.deleteFromDocument();",
+    )
+    .unwrap();
+    assert_eq!(eval_str(&mut vm,"s.getRangeAt(0) === held && held.collapsed && held.startContainer === div ? div.textContent : 'lost'"),"ad");
+    assert_eq!(eval_num(&mut vm, "held.startOffset"), 1.0);
+    vm.unbind();
+}

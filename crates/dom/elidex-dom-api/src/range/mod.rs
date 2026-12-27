@@ -438,45 +438,12 @@ fn child_index_in_ancestor(descendant: Entity, ancestor: Entity, dom: &EcsDom) -
     }
 }
 
-/// WHATWG DOM §5.6, same non-CharacterData container: `deleteContents()`
-/// step 4, extract step 10 and stringification step 4 select children at
-/// indices in [start, end). Own the `child_list_uncapped` snapshot before
-/// any mutation. For invalid raw offsets elidex clamps the end to the
-/// length, then the start to that end, so a reversed span is empty.
-fn children_between_offsets(
-    container: Entity,
-    start: usize,
-    end: usize,
-    dom: &EcsDom,
-) -> Vec<Entity> {
-    let mut list = dom.child_list_uncapped(container);
-    list.truncate(end);
-    list.drain(..start.min(list.len()));
-    list
-}
-
-/// Global pre-order next (not confined to a root).
-///
-/// The downward and sideways steps take the node tree's children
-/// (`children_iter` / `next_exposed_sibling`, which skip a host's shadow root),
-/// so the walk never enters a shadow tree from its host: WHATWG DOM §5.6
-/// *contained* ([`#contained`]) requires "node's root is range's root", and a
-/// shadow tree's nodes have the shadow root as their root. The upward step is
-/// unchanged: it climbs by the stored parent, so a walk that starts inside a
-/// shadow tree still leaves it (tracked by `#11-shadow-root-is-a-tree-root`).
-///
-/// [`#contained`]: https://dom.spec.whatwg.org/#contained
-fn next_in_preorder_global(current: Entity, dom: &EcsDom) -> Option<Entity> {
-    if let Some(child) = dom.children_iter(current).next() {
-        return Some(child);
-    }
-    let mut node = current;
-    loop {
-        if let Some(sib) = dom.next_exposed_sibling(node) {
-            return Some(sib);
-        }
-        node = dom.get_parent(node)?;
-    }
+#[cfg(test)]
+pub(crate) fn registered(dom: &mut EcsDom, range: Range) -> LiveRangeRef {
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let id = registry.register(range);
+    registry.range_ref(id).unwrap()
 }
 
 #[cfg(test)]
