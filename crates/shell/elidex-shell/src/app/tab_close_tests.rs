@@ -215,7 +215,7 @@ fn a_forced_removal_ends_the_fetch_that_the_thread_waits_for() {
 
     let mut app = threaded_app();
     let process = spawn_network_process(client(true));
-    let (owner, handle) = process.create_tab_network();
+    let (owner, handle) = process.create_root();
     app.network_process = Some(process);
     let (done, result) = unbounded();
     let (id, _wakes) = add_tab(&mut app, owner, move |_endpoint| {
@@ -386,7 +386,7 @@ fn an_application_without_tabs_is_finished_only_after_its_first_tab() {
 fn normal_removal_retires_the_retained_network() {
     let mut app = threaded_app();
     let process = spawn_network_process(client(true));
-    let (owner, handle) = process.create_tab_network();
+    let (owner, handle) = process.create_root();
     app.network_process = Some(process);
     let (id, wakes) = add_tab(&mut app, owner, |_| {});
     wakes.recv_timeout(LIMIT).unwrap();

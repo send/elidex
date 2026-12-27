@@ -19,7 +19,7 @@ fn blocked() -> (
     client.add_middleware(Box::new(PanicMiddleware));
     *client.assignment_gate.get_mut().unwrap() = Some((entered_tx, release_rx));
     let broker = spawn_network_process_with_limit(client, 1).unwrap();
-    let (owner, root) = broker.create_tab_network();
+    let (owner, root) = broker.create_root();
     let sub = root.subscribe_fetches(WAIT).unwrap();
     let gate = sub
         .submit(

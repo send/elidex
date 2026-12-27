@@ -154,7 +154,7 @@ fn a_frame_whose_broker_cannot_be_started_has_no_network() {
 #[test]
 fn the_tab_retires_existing_and_late_credentialless_frames() {
     let process = elidex_net::broker::spawn_network_process(crate::net_test_support::client(true));
-    let (owner, handle) = process.create_tab_network();
+    let (owner, handle) = process.create_root();
     let root = Rc::new(handle);
     let attributes = "credentialless srcdoc='<p>x</p>'";
     let mut existing = page_with_frame(&root, attributes, false);

@@ -142,7 +142,7 @@ async fn credentialless_client_releases_socket_and_table() {
         tcp
     };
     let broker = crate::broker::spawn_network_process(crate::NetClient::default());
-    let (owner, root) = broker.create_tab_network();
+    let (owner, root) = broker.create_root();
     let transport = Arc::downgrade(&client.transport);
     let (frame, _held_broker) = root
         .create_frame_network(|| crate::broker::try_spawn_network_process(client))

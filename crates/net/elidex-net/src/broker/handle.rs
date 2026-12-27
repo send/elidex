@@ -46,46 +46,15 @@ pub struct NetworkProcessHandle {
 }
 
 impl NetworkProcessHandle {
-    /// Create a new renderer handle and register it with the Network Process.
-    ///
-    /// The returned [`NetworkHandle`] should be passed to the content thread.
-    ///
-    /// **Blocks** until the broker acknowledges the registration
-    /// with the dedicated sender for this connection. The wait is
-    /// bounded by an internal 500 ms `REGISTER_ACK_TIMEOUT`;
-    /// on timeout or channel disconnect the call falls through
-    /// to a **pre-unregistered** [`NetworkHandle`].  The
-    /// pre-unregistered fallback uses slot #10.6b's same
-    /// short-circuit machinery, which differs by method:
-    /// `fetch_async` and `fetch_blocking` emit the synthetic
-    /// terminal `Err("renderer unregistered")` reply (buffered
-    /// for `fetch_async`, returned directly for
-    /// `fetch_blocking`) so the renderer-side
-    /// `pending_fetches[id]` Promise settles; `cancel_fetch`
-    /// and `send` short-circuit by returning `false` (no
-    /// synthetic event — the caller's bool return is the
-    /// signal).  Healthy registration latency is sub-
-    /// millisecond; the 500 ms ceiling is tight by design
-    /// because this method is called from browser-thread paths
-    /// (`App::open_new_tab`, `sw_coordinator::register`) that
-    /// do not tolerate multi-second event-loop freezes —
-    /// Copilot R1.  On timeout the helper also emits a follow-
-    /// up `UnregisterRenderer` so a stalled-but-alive broker
-    /// that resumes draining later cleans up the orphan entry
-    /// itself (no reliance on the caller's eventual handle
-    /// `Drop`).
+    /// Create a renderer whose branch lasts until its last handle is dropped.
+    /// The standalone window moves to [`Self::create_root`] in preparation for
+    /// stage 4 and the service worker in stage 7. Remove this entry then.
     #[must_use]
     pub fn create_renderer_handle(&self) -> NetworkHandle {
         self.lifetime
             .scope()
             .child()
-            .issue(
-                &self.control_tx,
-                None,
-                "create_renderer_handle",
-                super::register::REGISTER_ACK_TIMEOUT,
-            )
-            .0
+            .first_renderer(&self.control_tx)
     }
 
     /// Get a reference to the shared cookie jar (for `document.cookie`).
@@ -94,10 +63,12 @@ impl NetworkProcessHandle {
         &self.cookie_jar
     }
 
-    /// Create the tab's retirement authority separately from the renderer.
+    /// Create a retirement authority and its first renderer. Keep the root
+    /// on the browser side. Dropping it also retires the renderer and its
+    /// descendants. Registration waits at most 500 ms for a broker reply.
     #[must_use]
-    pub fn create_tab_network(&self) -> (NetworkRoot, NetworkHandle) {
-        self.lifetime.scope().tab(&self.control_tx)
+    pub fn create_root(&self) -> (NetworkRoot, NetworkHandle) {
+        self.lifetime.scope().create_root(&self.control_tx)
     }
 
     #[cfg(test)]
@@ -318,7 +289,7 @@ impl NetworkHandle {
     /// will register the sibling normally if the broker itself
     /// is alive.
     ///
-    /// Ending the tab via [`NetworkRoot::end`] ends the
+    /// Ending the tree via [`NetworkRoot::end`] ends the
     /// sibling too, and a sibling made after it is pre-unregistered.
     #[must_use]
     pub fn create_sibling_handle(&self) -> Self {
@@ -354,8 +325,8 @@ impl NetworkHandle {
             .issue(&self.control_tx, parent, "create_sibling_handle", timeout)
     }
 
-    /// Start a dedicated broker in this tab, preserving isolation of its data.
-    /// A retired tab cannot create a broker or use a racing registration.
+    /// Start a dedicated broker in this tree, preserving isolation of its data.
+    /// A retired tree cannot create a broker or use a racing registration.
     pub fn create_frame_network(
         &self,
         spawn: impl FnOnce() -> std::io::Result<NetworkProcessHandle>,

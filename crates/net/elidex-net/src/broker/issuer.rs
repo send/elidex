@@ -68,18 +68,19 @@ impl Drop for BrokerExit {
     }
 }
 
-/// Sole browser-side authority for retiring a tab's network clients.
+/// Sole browser-side authority for retiring a network client tree.
+#[must_use = "dropping the root retires all its clients"]
 #[derive(Debug)]
 pub struct NetworkRoot(Scope);
 
 impl NetworkRoot {
-    /// A tab with no broker.
+    /// An inert root for use without a broker.
     #[must_use]
     pub fn disconnected() -> Self {
         Self(Scope::disconnected())
     }
 
-    /// Stop all network activity for this tab before joining its thread.
+    /// Retire this tree. Repeated calls and dropping the root are harmless.
     pub fn end(&self) {
         self.0.end();
     }
@@ -149,16 +150,19 @@ impl Scope {
         }))
     }
 
-    pub(super) fn tab(&self, control: &Arc<Control>) -> (NetworkRoot, NetworkHandle) {
+    pub(super) fn first_renderer(&self, control: &Arc<Control>) -> NetworkHandle {
+        self.issue(
+            control,
+            None,
+            "create_renderer_handle",
+            REGISTER_ACK_TIMEOUT,
+        )
+        .0
+    }
+
+    pub(super) fn create_root(&self, control: &Arc<Control>) -> (NetworkRoot, NetworkHandle) {
         let scope = self.child();
-        let handle = scope
-            .issue(
-                control,
-                None,
-                "create_renderer_handle",
-                REGISTER_ACK_TIMEOUT,
-            )
-            .0;
+        let handle = scope.first_renderer(control);
         (NetworkRoot(scope), handle)
     }
 
