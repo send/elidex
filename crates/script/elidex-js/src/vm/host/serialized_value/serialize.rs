@@ -15,11 +15,14 @@
 #[cfg(test)]
 use std::cell::Cell;
 
+use elidex_indexeddb::key_path::BLOB_INTERFACE;
 use elidex_serialized_value::{
     BuildError, Builder, Elem, ErrorName, Node, NodeId, Num, OpenRun, Prop, Reserved, Value,
     ViewKind,
 };
 use hashbrown::HashMap;
+
+use crate::stack_guard::ensure_stack;
 
 use super::super::super::array_index::{own_property, OwnKey, OwnSnapshot};
 use super::super::super::coerce;
@@ -33,8 +36,8 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::super::array_buffer::{array_buffer_bytes, is_detached_buffer};
 use super::classify::{classify, data_clone_error, CloneKind};
-use super::interfaces::{Interface, BLOB, CRYPTO_KEY};
-use super::{build_error, Record};
+use super::interfaces::{Steps, BLOB, CRYPTO_KEY, CRYPTO_KEY_INTERFACE};
+use super::{build_error, serializer_defect, Record};
 
 type Val = Value<StringId>;
 
@@ -85,9 +88,9 @@ pub(super) fn serialize_with_transferred(
     Ok(())
 }
 
-struct Serializer<'a> {
+pub(super) struct Serializer<'a> {
     /// The stack scope of the operation.
-    vm: VmStackScope<'a>,
+    pub(super) vm: VmStackScope<'a>,
     builder: Builder<StringId>,
     /// The source of node 0. It is not in `memo`, so that a graph of one object
     /// allocates no map.
@@ -179,8 +182,9 @@ impl<'a> Serializer<'a> {
             CloneKind::RegExp => self.regexp(id),
             CloneKind::ArrayBuffer => return Ok((Value::Node(self.buffer(id)?), None)),
             CloneKind::TypedArray | CloneKind::DataView => self.view(id)?,
-            CloneKind::Blob => self.platform(id, &BLOB)?,
-            CloneKind::CryptoKey => self.platform(id, &CRYPTO_KEY)?,
+            CloneKind::Blob => self.platform(id, BLOB_INTERFACE, &BLOB)?,
+            CloneKind::CryptoKey => self.platform(id, CRYPTO_KEY_INTERFACE, &CRYPTO_KEY)?,
+            CloneKind::Platform(interface, steps) => self.platform(id, interface, steps)?,
             CloneKind::Unclonable(label) => return Err(data_clone_error(&self.vm, label)),
         };
         let slot = self.reserve(id)?;
@@ -403,13 +407,30 @@ impl<'a> Serializer<'a> {
     }
 
     /// Steps 20 and 28.3. The steps run no script, so their place before the memory
-    /// entry cannot be seen.
-    fn platform(&mut self, id: ObjectId, interface: &Interface) -> Result<Node<StringId>, VmError> {
-        let fields = (interface.serialize)(&mut self.vm, id)?;
+    /// entry cannot be seen. An object that they serialize gets its node before the
+    /// platform object, as a buffer does before its view.
+    fn platform(
+        &mut self,
+        id: ObjectId,
+        interface: &str,
+        steps: &Steps,
+    ) -> Result<Node<StringId>, VmError> {
+        let fields = (steps.serialize)(self, id)?;
         Ok(Node::Platform {
-            interface: self.vm.strings.intern(interface.name),
+            interface: self.vm.strings.intern(interface),
             fields,
         })
+    }
+
+    /// The sub-serialization of step 28.3, for the steps of an interface, of an
+    /// object with nothing inside it but a view's buffer. The native recursion ends
+    /// here: such an object is complete with its node.
+    pub(super) fn leaf(&mut self, id: ObjectId) -> Result<Val, VmError> {
+        ensure_stack().map_err(|_| VmError::resource_limit())?;
+        match self.value(JsValue::Object(id))? {
+            (value, None) => Ok(value),
+            (_, Some(_)) => Err(serializer_defect(&mut self.vm)),
+        }
     }
 }
 

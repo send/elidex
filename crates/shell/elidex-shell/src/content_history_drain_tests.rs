@@ -17,7 +17,7 @@
 //! enqueuing in-range traversals) and [`DrainCoordinator::run_deferred_traversals`]
 //! (Phase 2, §7.4.6.1 *apply the history step*). The oracle is the shell-owned
 //! `NavigationController` (entry commit + cursor), the traversal queue
-//! (`has_pending_traversal`), and the browser channel's `DisplayListReady` count.
+//! (`has_pending_traversal`), and the browser channel's picture count.
 //!
 //! **Harness reachability:** cross-document loads fail over the disconnected test
 //! network, so a *successful* cross-document rebuild is **not** reachable here.
@@ -36,7 +36,7 @@ use elidex_script_session::HistoryAction;
 use super::drain_host::apply_traversal_delta;
 use super::navigation::{handle_history_action, handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, count_display_lists, drain_browser,
+    base, build_test_content_state_with_url, count_pictures, drain_browser, take_sends,
 };
 use super::ContentState;
 use crate::ipc::ContentToBrowser;
@@ -61,13 +61,13 @@ fn entry_urls(state: &ContentState) -> Vec<&str> {
 /// `/b` fails, so `/b` is the entry of an error document, after `/a`.
 #[test]
 fn history_drains_before_navigation() {
-    let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
     let _ = state
         .pipeline
         .runtime
         .vm()
         .eval("history.pushState(null, '', '/a'); location.assign('/b');");
-    drain_browser(&browser);
+    take_sends(&mut state);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
 
@@ -84,7 +84,7 @@ fn history_drains_before_navigation() {
     // No redundant double-send: the pushState (which renders nothing) adds no
     // display list; the navigation ships its pre-send and that of the new document.
     assert_eq!(
-        count_display_lists(&browser),
+        take_sends(&mut state),
         2,
         "history + navigation ships exactly the navigation's display lists (no redundant history send)"
     );
@@ -167,7 +167,7 @@ fn pure_navigation_turn_ships_both_documents() {
     );
     assert_eq!(entry_urls(&state), ["https://example.com/next"]);
     assert_eq!(
-        count_display_lists(&browser),
+        count_pictures(&browser),
         2,
         "the pre-send of the old document, and the error document"
     );
@@ -177,13 +177,13 @@ fn pure_navigation_turn_ships_both_documents() {
 /// entry, ships exactly one display list, and reports the own-context action.
 #[test]
 fn pure_pushstate_turn_unchanged() {
-    let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
     let _ = state
         .pipeline
         .runtime
         .vm()
         .eval("history.pushState(null, '', '/a');");
-    drain_browser(&browser);
+    take_sends(&mut state);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
 
@@ -197,7 +197,7 @@ fn pure_pushstate_turn_unchanged() {
         Some("https://example.com/a"),
     );
     assert_eq!(
-        count_display_lists(&browser),
+        take_sends(&mut state),
         1,
         "a pure-history turn ships exactly one display list (unchanged single-action behavior)"
     );
@@ -407,7 +407,7 @@ fn same_turn_traversal_supersedes_and_discards_navigation() {
     // The /b nav was DISCARDED, not drained-and-applied: it shipped no display
     // list (the old model shipped its pre-send DL = 1; this flips to 0).
     assert_eq!(
-        count_display_lists(&browser),
+        count_pictures(&browser),
         0,
         "the discarded /b nav ships no display list (FLIP: was 1 under the fall-through model)"
     );

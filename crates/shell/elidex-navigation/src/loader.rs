@@ -6,19 +6,17 @@
 //! and fetches its style sheets, scripts and images. HTML §7.4.5 has the same order:
 //! a response that refuses framing never reaches *loading a document*.
 
-use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
 
-use elidex_ecs::{BackgroundImages, EcsDom, Entity, ImageData, LinkStylesheet};
+use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
-use elidex_plugin::background::BackgroundImage;
-use elidex_plugin::{ComputedStyle, DomString, SandboxingFlagSet};
+use elidex_plugin::{DomString, SandboxingFlagSet};
 use elidex_script_element::{ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
-use crate::resource::{extract_image_sources, extract_style_sources, StyleSource};
+use crate::image_requests::load_images;
+use crate::resource::{extract_style_sources, StyleSource};
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
 pub struct LoadedDocument {
@@ -174,7 +172,7 @@ fn extract_charset(content_type: &str) -> Option<String> {
 }
 
 /// Create a GET request with no headers or body for the given URL.
-fn make_get_request(url: url::Url) -> elidex_net::Request {
+pub(super) fn make_get_request(url: url::Url) -> elidex_net::Request {
     elidex_net::Request {
         method: "GET".to_string(),
         url,
@@ -433,13 +431,12 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
 }
 
 /// Fetch §2.2.3, ok status.
-fn is_ok_status(status: u16) -> bool {
+pub(super) fn is_ok_status(status: u16) -> bool {
     (200..=299).contains(&status)
 }
 
 /// Resolve a potentially relative URL against a base and fetch the response.
 ///
-/// Shared by [`resolve_and_fetch_binary`] and [`resolve_and_fetch_text`].
 /// Supports `http:`, `https:`, and `data:` schemes.
 fn resolve_and_fetch(
     base: &url::Url,
@@ -466,75 +463,14 @@ fn resolve_and_fetch(
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e).into())
 }
 
-/// Fetch and decode the images of the parsed document and attach each one to its
-/// element. An image that fails is logged and left out.
-fn load_images(
-    dom: &mut EcsDom,
-    document: Entity,
-    base: &url::Url,
-    network_handle: &NetworkHandle,
-) {
-    let image_sources = extract_image_sources(dom, document);
-    for source in &image_sources {
-        match resolve_and_fetch_binary(base, &source.src, network_handle) {
-            Ok(data) => match decode_image(&data) {
-                Ok(image_data) => {
-                    let _ = dom.world_mut().insert_one(source.entity, image_data);
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to decode image {}: {e}",
-                        display_reference(base, &source.src)
-                    );
-                }
-            },
-            Err(e) => {
-                tracing::warn!(
-                    "Failed to fetch image {}: {e}",
-                    display_reference(base, &source.src)
-                );
-            }
-        }
-    }
-}
-
 /// The URL that `reference` names, in the form for a log (`elidex_net::display_url`).
 /// A reference that does not parse is not repeated: a username and password in it
 /// could not be removed.
-fn display_reference(base: &url::Url, reference: &str) -> String {
+pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
     base.join(reference).map_or_else(
         |_| "an invalid URL".to_owned(),
         |url| elidex_net::display_url(&url).to_string(),
     )
-}
-
-/// Resolve a potentially relative URL against a base and fetch its raw bytes.
-fn resolve_and_fetch_binary(
-    base: &url::Url,
-    href: &str,
-    network_handle: &NetworkHandle,
-) -> Result<Vec<u8>, LoadError> {
-    let response = resolve_and_fetch(base, href, network_handle)?;
-    if !is_ok_status(response.status) {
-        tracing::warn!(
-            "HTTP {}: {}",
-            response.status,
-            elidex_net::display_url(&response.url)
-        );
-    }
-    Ok(response.body.to_vec())
-}
-
-/// Decode image bytes into RGBA8 pixel data.
-fn decode_image(bytes: &[u8]) -> Result<ImageData, image::ImageError> {
-    let img = image::load_from_memory(bytes)?;
-    let rgba = img.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    Ok(ImageData {
-        pixels: rgba.into_raw().into(),
-        width,
-        height,
-    })
 }
 
 /// Resolve a potentially relative URL against a base and fetch its text
@@ -568,90 +504,6 @@ fn resolve_and_fetch_text(
     }
     let body = String::from_utf8_lossy(&response.body).into_owned();
     Ok((body, response.url))
-}
-
-/// Fetch a single image URL, using a cache to avoid duplicate requests.
-///
-/// Returns `Some(ImageData)` on success, `None` on failure (logged).
-fn fetch_and_cache<S: std::hash::BuildHasher>(
-    url_str: &str,
-    base: &url::Url,
-    network_handle: &NetworkHandle,
-    cache: &mut HashMap<String, Arc<ImageData>, S>,
-) -> Option<Arc<ImageData>> {
-    if let Some(cached) = cache.get(url_str) {
-        return Some(Arc::clone(cached));
-    }
-    match resolve_and_fetch_binary(base, url_str, network_handle) {
-        Ok(data) => match decode_image(&data) {
-            Ok(image_data) => {
-                let arc = Arc::new(image_data);
-                cache.insert(url_str.to_string(), Arc::clone(&arc));
-                Some(arc)
-            }
-            Err(e) => {
-                tracing::warn!(
-                    "Failed to decode background image {}: {e}",
-                    display_reference(base, url_str)
-                );
-                None
-            }
-        },
-        Err(e) => {
-            tracing::warn!(
-                "Failed to fetch background image {}: {e}",
-                display_reference(base, url_str)
-            );
-            None
-        }
-    }
-}
-
-/// Fetch and attach background images for all elements with `background_lists`.
-///
-/// Walks all entities with a `ComputedStyle`, checks for URL-based background
-/// layers, fetches/decodes images, and inserts `BackgroundImages` components.
-/// Uses a URL cache to avoid duplicate fetches (shared with `<img>` images).
-pub fn fetch_background_images<S: std::hash::BuildHasher>(
-    dom: &mut EcsDom,
-    base_url: &url::Url,
-    network_handle: &NetworkHandle,
-    url_cache: &mut std::collections::HashMap<String, Arc<ImageData>, S>,
-) {
-    // Collect entities that need background images.
-    let mut entities_with_bg = Vec::new();
-    {
-        let world = dom.world();
-        for (entity, style) in &mut world.query::<(Entity, &ComputedStyle)>() {
-            if let Some(lists) = &style.background_lists {
-                if lists
-                    .images
-                    .values()
-                    .iter()
-                    .any(|img| matches!(img, BackgroundImage::Url(_)))
-                {
-                    entities_with_bg.push((entity, lists.images.clone()));
-                }
-            }
-        }
-    }
-
-    for (entity, images) in entities_with_bg {
-        let layers: Vec<Option<Arc<ImageData>>> = images
-            .values()
-            .iter()
-            .map(|img| match img {
-                BackgroundImage::Url(url_str) => {
-                    fetch_and_cache(url_str, base_url, network_handle, url_cache)
-                }
-                _ => None,
-            })
-            .collect();
-
-        let _ = dom
-            .world_mut()
-            .insert_one(entity, BackgroundImages { layers });
-    }
 }
 
 #[cfg(test)]
@@ -920,56 +772,5 @@ mod tests {
         let net_err = NetError::new(elidex_net::NetErrorKind::Timeout, "timed out");
         let err: LoadError = net_err.into();
         assert!(matches!(err, LoadError::Network(_)));
-    }
-
-    // --- Image decode tests ---
-
-    #[test]
-    fn decode_minimal_png() {
-        // Valid 1×1 white RGB PNG (69 bytes, generated with correct CRCs).
-        let png_bytes: &[u8] = &[
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
-            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, // IHDR chunk
-            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1×1
-            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE, // 8-bit RGB + CRC
-            0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, // IDAT chunk (12 bytes)
-            0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0x3F, 0x00, // zlib compressed
-            0x05, 0xFE, 0x02, 0xFE, 0x0D, 0xEF, 0x46, 0xB8, // + CRC
-            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, // IEND chunk
-            0xAE, 0x42, 0x60, 0x82,
-        ];
-        let result = decode_image(png_bytes);
-        assert!(result.is_ok(), "decode failed: {:?}", result.err());
-        let img = result.unwrap();
-        assert_eq!(img.width, 1);
-        assert_eq!(img.height, 1);
-        assert_eq!(img.pixels.len(), 4); // 1×1×4 (RGBA8)
-    }
-
-    #[test]
-    fn decode_minimal_jpeg() {
-        // Create a valid 1×1 JPEG using the image crate's encoder.
-        let pixel = image::RgbImage::from_pixel(1, 1, image::Rgb([255, 255, 255]));
-        let mut buf = std::io::Cursor::new(Vec::new());
-        pixel.write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
-
-        let result = decode_image(buf.get_ref());
-        assert!(result.is_ok(), "decode failed: {:?}", result.err());
-        let img = result.unwrap();
-        assert_eq!(img.width, 1);
-        assert_eq!(img.height, 1);
-        assert_eq!(img.pixels.len(), 4); // 1×1×4 (RGBA8)
-    }
-
-    #[test]
-    fn decode_invalid_bytes_fails() {
-        let result = decode_image(b"not an image");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn decode_empty_bytes_fails() {
-        let result = decode_image(b"");
-        assert!(result.is_err());
     }
 }

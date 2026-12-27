@@ -2,6 +2,7 @@
 //! (see the parent module for the shared helpers).
 
 use super::*;
+use crate::vm::CompileOptions;
 
 // ── Identity ────────────────────────────────────────────────────────────────
 
@@ -34,7 +35,9 @@ fn rl_identity_predicates() {
         assert_eq!(error.to_string(), text);
     }
     // Every existing construction is `Syntax`.
-    let parse_err = crate::compiler::compile_script("let let = 1;").unwrap_err();
+    let parse_err =
+        crate::compiler::compile_script("let let = 1;", CompileOptions::not_installed())
+            .unwrap_err();
     assert_eq!(parse_err.kind, CompileErrorKind::Syntax);
 
     // The materialised form: a `RangeError` with the constant message.

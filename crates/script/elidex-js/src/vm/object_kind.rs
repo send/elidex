@@ -26,7 +26,7 @@
 //! - **Async machinery**: `Promise`, `PromiseResolver`,
 //!   `PromiseCombinatorState`, `PromiseCombinatorStep`,
 //!   `PromiseFinallyStep`, `Generator`, `AsyncDriverStep`.
-//! - **DOM / Web-related types**: `Event`, `HostObject`,
+//! - **DOM / Web-related types**: `PlatformObject`, `Event`, `HostObject`,
 //!   `AbortController` / `AbortSignal`, the Fetch family
 //!   (`Headers` / `Request` / `Response` / `Blob`), the typed-array
 //!   family (`ArrayBuffer` / `TypedArray` / `DataView`), live DOM
@@ -36,6 +36,8 @@
 //!   Some of these variants are additionally gated on
 //!   `feature = "engine"`; see the individual enum variants for the
 //!   exact `cfg` boundaries.
+
+use std::num::NonZeroU16;
 
 use super::coroutine_types::{
     GeneratorState, PromiseCombinatorState, PromiseCombinatorStep, PromiseState,
@@ -121,10 +123,61 @@ impl ObserverKind {
     }
 }
 
+/// The interface of an object, as a number that means nothing to the language.
+/// Only the host can make one from an interface or read it back, and the number
+/// holds within one build: it is not stored and does not leave the process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostBrand(NonZeroU16);
+
+impl HostBrand {
+    #[must_use]
+    pub const fn new(number: NonZeroU16) -> Self {
+        Self(number)
+    }
+
+    #[must_use]
+    pub const fn number(self) -> NonZeroU16 {
+        self.0
+    }
+}
+
+/// The internal slots of an [`ObjectKind::PlatformObject`]. They are written when
+/// the object gets its kind and do not change.
+#[cfg(feature = "engine")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlatformSlots {
+    brand: HostBrand,
+    error_data: bool,
+}
+
+#[cfg(feature = "engine")]
+impl PlatformSlots {
+    /// For `vm/host/platform_object.rs`, which knows what the brand means.
+    pub(in crate::vm) const fn new(brand: HostBrand, error_data: bool) -> Self {
+        Self { brand, error_data }
+    }
+
+    pub(in crate::vm) const fn brand(self) -> HostBrand {
+        self.brand
+    }
+
+    /// Whether the object has an `[[ErrorData]]` slot. "Internally create a new
+    /// object implementing the interface" appends it when the interface is
+    /// `DOMException` (Web IDL §3.8).
+    pub(in crate::vm) const fn error_data(self) -> bool {
+        self.error_data
+    }
+}
+
 /// The internal kind of an object.
 pub enum ObjectKind {
     /// Plain `{}` object.
     Ordinary,
+    /// A platform object (Web IDL §2.12) whose interface has no kind of its own.
+    /// Its properties are an ordinary object's. The state of the interface is in
+    /// its own properties or in a side table of the VM.
+    #[cfg(feature = "engine")]
+    PlatformObject(PlatformSlots),
     /// ECMA-262 §§24.1.4, 24.2.5. Ordered entries separate from expandos.
     Collection(Box<super::collections::Collection>),
     /// ECMA-262 §§24.3–4. Only ordinary properties are unconditionally strong.
@@ -1154,7 +1207,7 @@ pub enum ObjectKind {
     ///
     /// GC contract (Copilot R8): filter callback `ObjectId`s are
     /// reached via per-wrapper trace fan-out in `vm/gc/trace.rs`
-    /// (looking up `filter_object_id` from
+    /// (looking up `filter.callback_bits` from
     /// `HostData::tree_walker_states[walker_id]` when the wrapper
     /// itself is being marked).  `HostData::gc_root_object_ids`
     /// explicitly does NOT root these filters — earlier rounds

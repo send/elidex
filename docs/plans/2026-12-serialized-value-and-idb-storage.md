@@ -1,6 +1,7 @@
 # The serialized value: one record type, one serializer, and IndexedDB storage on it
 
-**Rev 7** (2026-12-25). Code facts were read at `bebc18dd8` (main), and those of S2a-1's section again at `2911e0bc2`;
+**Rev 8** (2026-12-27: S2a-2's parts of §4.2, §4.8 and §5.5, read again at `5fb8f3bbd`, where S2b is merged). Other
+code facts were read at `bebc18dd8` (main), and those of S2a-1's section again at `2911e0bc2`;
 #1315, #1317, #1330 (KEY) and #1331 (C0) landed between the two, and S1a is open as #1334 (§1). Program
 plan with per-PR sections; each PR gets its own `/elidex-plan-review` pass on its section before it starts. Slots:
 `#11-vm-structured-clone-layering-seam` (umbrella, Owner VM P4; its children C0, S1a, S1b, S2a-1 and S2a-2 are written by
@@ -47,7 +48,7 @@ extra; "moved" is code that changes file and not content. State: KEY landed as #
 | C0 | `classify` to its own file, unchanged | 285 moved | 285 moved | — | — |
 | S2a-1 | the VM's serializer and deserializer; every caller of `clone_value` moved to them; `clone_value` deleted | 1,105; 205 moved | 590; 205 moved | S1a, S1b, C0 | `#11-structured-clone-error-record-fidelity` |
 | S2b | IndexedDB stores the bytes; key path, index keys and injection on the record; JSON path deleted | 690 | 610 | S2a-1, KEY | `#11-idb-structured-clone-storage` |
-| S2a-2 | the platform-object kind, the census, and the steps of DOMException, DOMRect, DOMRectReadOnly, ImageData | 320 | 30 | S2b | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` |
+| S2a-2 | the platform-object kind, the census, and the steps of DOMException, DOMRect, DOMRectReadOnly, ImageData | 440 | 60 | S2b | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` |
 | P0 | mechanical: every ordinary object under `vm/` is made by a constructor that states what it is | 280 | 1,000 | S2a-2 | `#11-vm-ordinary-object-construction-states-its-kind` |
 
 **Order: S1a → S1b, KEY and C0 → S2a-1 → S2b → S2a-2 → P0.** "S1" in this memo is the two together. S2a-1's branch is
@@ -502,6 +503,18 @@ key. All of [[handle]] is `Secret`, public parts included: storage seals what is
 (§4.4), so [[handle]] has one rule, and in the VM no method gives script the public half held in a private key that
 is not extractable. `publicExponent` is `Bytes`, being part of [[algorithm]], which script reads.
 
+*The fields S2a-2 writes*, in this order; the form is permanent, as above:
+
+| Interface | Field | Type | Refused at deserialization, besides a missing, extra or reordered field |
+|---|---|---|---|
+| DOMRect, DOMRectReadOnly | `x`, `y`, `width`, `height` | Number | nothing: the attributes are `unrestricted double` |
+| ImageData | `data` | Node | a node whose id is not less than its own; not a `Uint8ClampedArray`; a length that is not 4 × `width` × `height`, the product checked (an overflow is refused) |
+| | `width`, `height` | Number | not a positive integer of `u32` (the rule of `image_data_dim_value`) |
+| DOMException | `name`, `message` | String | nothing: any string is a name |
+
+A field added later (ImageData's `colorSpace` and `pixelFormat`, DOMException's `stack`) comes after these, and a record
+without it stays readable.
+
 *What the CryptoKey steps refuse.* The operations of `elidex-api-crypto` rely on a material that fits its algorithm
 (`as_bytes` of `KeyMaterial`, the AES ciphers), so the deserialization steps accept only this, and anything else, an
 unknown word, a missing or extra field or `usages` in another order included, is a `DataCloneError`, never a panic:
@@ -520,42 +533,111 @@ What the bytes of a point, a scalar or a DER structure say is checked by the ope
 already has one answer, `ObjectKind`, read by a `classify` that is an exhaustive `match` with no wildcard. The hole
 is that twenty interfaces answer `Ordinary`. Two designs were compared:
 
-| | New kind: `ObjectKind::PlatformObject(PlatformInterface)` (NEW) | Mark: a field on `Object`, or a side table of marked ids |
+| | New kind: `ObjectKind::PlatformObject(PlatformSlots)` (NEW) | Mark: a field on `Object`, or a side table of marked ids |
 |---|---|---|
 | answers to "what is this" | one (`kind`) | two: the mark, and the hundred dedicated kinds that are platform objects with no mark |
 | impossible states | none | `kind: Array` with a mark; a marked `Ordinary` that fast paths still treat as plain |
-| a new interface with no decision | does not compile: `classify` and `PlatformInterface::serialization` (NEW) are exhaustive | compiles; the default is "plain" |
+| a new interface with no decision | does not compile: `platform_body` (NEW), which `classify` reads, is exhaustive | compiles; the default is "plain" |
 | cost | the sites that look at the kind are audited (below) | every object grows, or one more table to clear at unbind |
 
-**Chosen: the new kind.** `PlatformInterface` is a `Copy` enum with one variant per interface that has no state
-shape of its own; state stays where it is (the per-VM side tables). It is one variant for the class, which is the
-direction of the rule against a kind per interface: a later interface without its own state shape takes a
-`PlatformInterface` value and no `ObjectKind` variant. `classify` gets one arm:
-`PlatformObject(i)` → the steps of `i` if `i.serialization()` is `Some`, else `Unclonable(i.name())`.
+**Chosen: the new kind.** It is one variant for the class, which is the direction of the rule against a kind per
+interface: a later interface without a state shape of its own takes a value and no `ObjectKind` variant. State stays
+where it is (the per-VM side tables, or own properties).
+
+*Which interface.* The identity is `elidex_plugin::PlatformInterface` (NEW), one fieldless enum that this plan, the
+interface-object installer (`2026-12-vm-interface-object-installer.md` §5.1, §5.7) and the receiver brand check
+share. One macro makes the enum, `name()`, `parent()` and `ALL` from one list, so a variant cannot be missing from one
+of them. It holds nothing else. Nothing of it is on main, so S2a-2 brings it, with the twenty and the one parent that
+is not among them, `EventTarget` (of `Performance`); the later plans extend it.
+
+*What the object holds.* `elidex-plugin` is an optional dependency of the VM and the language core does not name it,
+so an object holds the interface as an opaque number, `HostBrand(NonZeroU16)` (NEW, `vm/object_kind.rs`): the position
+in `PlatformInterface::ALL` plus one. The brand check gives `ObjectKind::HostObject` the same type, so there is one form
+of "the interface of this object". `vm/host/host_brand.rs` (NEW) has the two conversions, `brand_of` and
+`interface_of`, both made from `ALL` with no table. The number holds within one build only: it is never stored and
+never leaves the process. A record names an interface by its identifier, a string.
+
+*The two slots.* `PlatformSlots { brand: HostBrand, error_data: bool }` (NEW) has private fields and one constructor.
+`error_data` is [[ErrorData]], which Web IDL appends to a DOMException when the object is made ("internally create a
+new object implementing the interface", step 5). **Written at creation, not asked of the host**: the language asks for
+[[ErrorData]] in `Object.prototype.toString` and `Error.isError`, and a slot written once is what the specification
+has. A function the core calls into the host would be a second edge between the two crates, for a fact that never
+changes. Rank: specification. One private function of `vm/host/platform_object.rs` makes the slots from a
+`GenericInterface`, and in it `error_data` is `interface == DOMException`; no caller passes it. The variant and
+`PlatformSlots` exist with the feature `engine` only, as nothing makes such an object without it. `HostBrand` is not
+gated, because `HostObject`, which will hold one, is not.
+
+*What the VM answers per interface.* One `match` without a wildcard, `const fn platform_body(PlatformInterface) ->
+PlatformBody` (NEW, `vm/host/platform_object.rs`):
+
+| Answer | Meaning | Of S2a-2's variants |
+|---|---|---|
+| `Generic(None)` | instances are of kind `PlatformObject`; not serializable | the sixteen |
+| `Generic(Some(steps))` | the same, with the steps of the interface | the four |
+| `OwnKind(Option<steps>)` | instances are of another `ObjectKind`, and `classify` answers by that kind; the steps are for the deserializer | `EventTarget` (`None`); later `Blob` (`Some`), `Node` and any other with a state shape |
+
+So a variant that another plan adds does not compile until this `match` has its line. The deserializer reads the same
+answer: it finds the interface of a record's identifier by `name()` in `ALL` and takes the steps from `platform_body`,
+of either answer. So the steps lose their own name string, and an interface cannot serialize without deserializing.
+Blob and CryptoKey have no variant yet and stay in the list `INTERFACES`, which is asked whenever `platform_body` gave
+no steps. The PR that gives one of them a variant moves its steps to `OwnKind(Some)` and takes it off the list, so a
+stored record stays readable.
+
+*`PlatformObject` of an interface with its own kind cannot be made.* `GenericInterface(PlatformInterface)` (NEW) has a
+private field, and its one constructor, a `const fn`, panics for `OwnKind`. The macro `generic_interface!(DOMRect)`
+(NEW) calls it in a `const` block, so the wrong interface is a compile error at the site, and the two functions that
+make the kind (`alloc_platform_object` and `promote_to_platform`, NEW, both in that file) take a `GenericInterface`.
+`classify` gets one arm: `Generic(Some(steps))` → the steps, anything else → `Unclonable(name)`, so an answer that
+should not occur throws and copies nothing. **Rejected:** a second enum of the interfaces with this kind (two lists and a conversion
+that must be tested); leaving the case to `classify` alone (the wrong kind would be found when a page clones it).
+`PlatformSlots`' constructor is visible in `vm/`, since the core cannot name a host file; that these two functions
+are its only callers is read in the review.
+
+*An interface whose state holds an object.* The steps table (`interfaces.rs`) has fields only today, and its functions
+take the VM. ImageData's [[Data]] is a sub-serialization (HTML §8.11.1 serialization step 1). So `serialize` takes the
+serializer and may ask it for the value of a leaf object, and `deserialize` takes the objects made so far. The
+serializer writes that object **before** it reserves the node of the platform object, as it does for a view and its
+buffer, so an object is complete when it is created and the second pass gets no arm. The order cannot be seen: the steps run no
+script, and a typed array reaches nothing but its buffer. `deserialize` accepts a node only if its id is less than the
+platform object's own, and otherwise fails as for any field it did not write, so a stored record in another order is a
+`DataCloneError` and no index out of range. An interface whose state can reach itself needs the second pass; it adds
+that arm then (none of HTML, Web IDL and Geometry's in the VM does).
 
 **How forgetting fails: the census from S2a-2, the construction from P0.** The rule is that a forgotten mark fails to
 compile or fails a test. S2a-2 writes the kind in one allocation function per interface (TextMetrics has two creation
-sites today and gets one function): `kind: ObjectKind::PlatformObject(..)` in the allocation, or
-`promote_to_platform(id, interface)` (NEW), beside `promote_to_error`, where the receiver was made by `do_new`.
+sites today and gets one function): `alloc_platform_object(interface, proto)` in the allocation, or
+`promote_to_platform(id, interface)`, the same rule as `promote_to_error`, where the receiver was made by `do_new`.
 `promote_to_platform` promotes only a receiver whose kind is `Ordinary`, which is the answer
-`#11-vm-native-ctor-receiver-promotion-admission` asks of a PR that touches a promote site. It is handed to R-NAT of
-the native-construct program in one line: that PR deletes every `promote_to_*` function and creates the receiver with
-its kind (its item list, and wire #5 of `.claude/tools/native-ctor-guard-trip-wire.sh`), and this function and its
-calls join that list, as does the deserializer's call of `promote_to_array` (S2a-1, §4.5): R-NAT gives it a way to
-hand a fresh Array its element vector.
+`#11-vm-native-ctor-receiver-promotion-admission` asks of a PR that touches a promote site. It returns whether it did,
+and a constructor writes the state of the interface only if it did. The one receiver known to be refused is an element
+under upgrade whose class has such an interface as superclass (`construct_synchronous` in
+`vm/host/custom_elements/upgrade.rs` hands the element over). The element then stays an element and nothing else:
+`Error.isError` of it is false and DOMRect's getters and setters throw alike, where main gives it the state of a
+second interface. [VM-defined] until R-NAT: by the specification the constructor makes a new object. It is handed to
+R-NAT of the native-construct program in one line: that PR deletes every `promote_to_*` function and creates the
+receiver with its kind (its item list, and wire #5 of `.claude/tools/native-ctor-guard-trip-wire.sh`), and this
+function and its calls join that list, as does the deserializer's call of `promote_to_array` (S2a-1, §4.5): R-NAT
+gives it a way to hand a fresh Array its element vector.
 
-*The census* (test `platform_object_census` (NEW), S2a-2). Walk the own properties of the global object in one
-realm per variant of `GlobalScopeKind`, chosen by an exhaustive `match` (the service worker scope included); every function with an object `prototype` is an interface object or an ECMAScript
-constructor. For each name the test needs a recipe that yields an instance, or an entry `NoInstance(reason)`; a name
-with neither fails the test and is printed. The walk also takes the values: every object that a global property
-holds or its getter returns (`location`, `navigator`, `performance`), and one level further, what that object's own
-properties hold and what the accessors on its prototype chain return (`navigator.plugins`). A value of kind `Ordinary` fails unless it is in the test's
-list of namespace objects (`Math`, `JSON`, `Reflect`, ...). For each instance: its kind is not `Ordinary` unless the
-constructor is `Object` itself or a script-defined class, and `structuredClone(instance)` either throws
-`DataCloneError` or returns an object of the same kind. `PlatformInterface::ALL` (NEW), checked against an exhaustive
-`match`, is walked the same way with an exhaustive recipe function, so a variant with no recipe does not build.
-Nothing is skipped silently: the test prints the count of recipes and of `NoInstance` entries, and S2a-2's
-acceptance records both.
+*The census* (test `platform_object_census` (NEW), S2a-2). Walk the own properties of the global object in one realm
+per variant of `GlobalScopeKind`, chosen by an exhaustive `match` (the service worker scope included); every function
+with an object `prototype` is an interface object or an ECMAScript constructor. For each name the test needs a recipe
+that yields an instance, or an entry `NoInstance(reason)`; a name with neither fails the test and is printed. The walk
+also takes the values: every object that a global property holds or its getter returns (`location`, `navigator`,
+`performance`), and one level further, what that object's own properties hold and what the accessors on its prototype
+chain return (`navigator.plugins`). A function with an object `prototype` met on this walk (those of the `WebAssembly`
+namespace are) joins the constructors and needs a recipe or an entry like them; its `prototype` is not taken as a
+value. A value of kind `Ordinary` fails unless it is in the test's list of namespace objects (`Math`, `JSON`,
+`Reflect`, ...). For each instance: its kind is not `Ordinary` unless the constructor is `Object` itself or a
+script-defined class, and `structuredClone(instance)` either throws `DataCloneError` or returns an object of the same
+kind. `PlatformInterface::ALL` is walked the same way with an exhaustive recipe function, so a variant with no recipe
+does not build, and here the expectation is `platform_body`'s: `Generic(Some)` must return an object of the same
+interface, `Generic(None)` must throw, and an `OwnKind` instance has a kind that is not `PlatformObject` and is cloned
+exactly if there are steps. `Error.isError(instance)` is true for DOMException and for no other variant. A recipe may
+be `NoInstance(reason)` for an `OwnKind` only (`EventTarget` has no instance of its own in the VM); for a `Generic`
+variant the test fails. The names of ECMA-262 that the walk skips are one list, which the installer's test of
+interface objects reads too (its plan, §5.7). Nothing is skipped silently: the test prints the count of recipes and of
+`NoInstance` entries, and S2a-2's acceptance records both.
 
 *Coverage, class by class.* Seven of the twenty have an interface object; for the other thirteen none was found
 (search for the interface's name as a string and for `install_interface` calls, verified 2026-12-25; the census
@@ -576,19 +658,19 @@ looking for an interface that is not among the twenty, and lists what it found i
 `ObjectKind::Ordinary(OrdinaryToken)` (NEW), where `OrdinaryToken` is a zero-sized struct with a private field,
 defined in `vm/ordinary.rs` (NEW). Rust then lets any module match `Ordinary(_)` and lets only that module build
 one, so no `Object { kind: ObjectKind::Ordinary, .. }` literal can be written anywhere else: enforcement is by
-visibility, with no trip-wire and no list. The module offers the constructors, each named for what the object is:
+visibility, with no trip-wire and no list. The module offers the constructors, each named for what the object is (an
+instance of an interface is made by `alloc_platform_object`, which S2a-2 brought):
 
 | Constructor (all NEW, on `VmInner`) | For |
 |---|---|
 | `alloc_ordinary_object(proto)` | an ECMAScript ordinary object: object literals, the receiver `do_new` makes, `Object.create`, JSON.parse results |
-| `alloc_prototype_object(parent)` | an intrinsic or interface prototype object |
+| `alloc_prototype_object(parent)` | an intrinsic or interface prototype object; `parent` is optional, as the prototype of a worker's scope is made before its parent (installer plan, §5.2) |
 | `alloc_namespace_object()` | a namespace (`Math`, `JSON`, `WebAssembly`); `create_object_with_methods` calls it |
 | `alloc_dictionary_object()` | the result WebIDL defines as a dictionary, a record or `object` (a `toJSON` result, an iterator result) |
-| `alloc_platform_object(interface, proto)` | an instance of an interface; the allocation functions S2a-2 wrote call it |
 
-Measured at the base: 166 literals in 118 files under `vm/` outside tests, 144 of them in 101 files under
+Measured at 5fb8f3bbd: 164 literals in 116 files under `vm/` outside tests, 143 of them in 100 files under
 `vm/host/`, 7 more in 4 test files, and about 30 calls of `create_object_with_methods` (`git grep -n 'kind:
-ObjectKind::Ordinary' origin/main -- crates/script/elidex-js/src/vm`, verified 2026-12-25). After P0 a class-d
+ObjectKind::Ordinary' origin/main -- crates/script/elidex-js/src/vm`, verified 2026-12-27). After P0 a class-d
 interface that says nothing does not compile. What is left then is not a forgotten mark but a wrong word: a site
 that calls an interface instance a dictionary or an ordinary object. It is written at the site, in one of two
 function names; P0's review reads every call of `alloc_dictionary_object` and of `alloc_ordinary_object` under
@@ -607,6 +689,7 @@ construction fails at compile and needs no list. Rank: design principle (Securit
 | `has_virtual_names` and `legacy_own::supports` (positive lists) | false | false, no edit |
 | inline caches (`vm/dispatch_ic.rs`) | keyed on shape; the kind is tested only for `Array` and `has_virtual_names` | unchanged: a read of `location.href`, `navigator.userAgent` or `performance.now` stays on the cache |
 | `vm/gc/trace.rs` (exhaustive `match`) | no edges | same arm; the compiler asks. Side-table state is traced as today |
+| `has_error_data` (`vm/error.rs`): `Error`, or an entry of `dom_exception_states`; read by step 8 of Object.prototype.toString and by Error.isError | false | the `error_data` slot; the look into the table goes, as an object has the slot from its creation (above) |
 | `promote_to_error` (`vm/inner.rs`) | promotes only an `Ordinary` receiver | not promoted, which is right: the kind is the object's identity. `promote_to_platform` follows the same rule |
 | `plain_array_chain` (`vm/ops_element.rs`) | tests `Object.prototype` itself | not involved |
 | `vm/natives_json/stringify.rs` | tests Array, Date and the four wrappers; every other kind takes the object path | same path; a test pins that each of the twenty stringifies as today |
@@ -627,13 +710,13 @@ ResizeObserverSize, IntersectionObserverEntry, MutationRecord, TextMetrics, Coun
 ByteLengthQueuingStrategy — throw `DataCloneError` from S2a-2. Four serializable — DOMException, DOMRect,
 DOMRectReadOnly, ImageData — get the kind and their steps in S2a-2 together, so each goes from a plain-object clone
 to a clone of its own interface with no exception in between. DOMRect and DOMRectReadOnly share one state shape;
-its `mutable` flag is deleted and derived from the kind, so there is one answer to "which of the two". The list is evidence, not the mechanism: finding a
-twenty-first is what the census is for.
+its `mutable` flag is deleted and derived from the kind, so there is one answer to "which of the two". The list is
+evidence, not the mechanism: finding a twenty-first is what the census is for.
 
-**Same mechanism as `#11-vm-host-receiver-brand-check-unification`?** Yes for these objects, no shared code now: a
-receiver check asks the same question and `kind == PlatformObject(i)` answers it, but that program's subject is
-entity-bodied receivers (`HostObject`), whose interface comes from the entity, and it owns the form of the check;
-S2a-2 changes no receiver check and adds no second form.
+**Same mechanism as `#11-vm-host-receiver-brand-check-unification`?** The same slot: `HostBrand` and
+`vm/host/host_brand.rs`, brought by whichever of the two lands first. That program adds the slot to `HostObject` and
+owns the receiver checks; S2a-2 changes no receiver check, with one exception inside its own state: DOMRect's setters
+ask the kind instead of the `mutable` flag that goes.
 
 ### §4.3 Keys on the record
 
@@ -1011,12 +1094,10 @@ clone and finds it (§5.3, changed results). E2 (`#11-vm-native-error-prototypes
 each native error its prototype, deletes this line with the constructors' own, and the code comment says so. An E2 edit that was aimed at `clone_error` goes to whichever of the two
 branches holds the step. The twelve acceptance cells that program handed to whoever moves the clone are taken over
 by S2a-1 and S2b (§5.3, §5.4).
-**DOMException's kind** is `PlatformObject(DOMException)`, agreed with VM P4, who owns `#11-vm-error-iserror`. A
-DOMException has [[ErrorData]] (Web IDL, internally create a new object implementing the interface, step 5) and is a
-platform object, so step 18 of HTML §2.7.4 leaves it to the platform-object steps, while the operations that ask
-only for [[ErrorData]] must still see it. S2a-2 therefore adds `ObjectKind::has_error_data()` (NEW) = `Error |
-PlatformObject(DOMException)`, an exhaustive `match`, used by step 8 of Object.prototype.toString
-(`vm/natives_symbol.rs`) and later by Error.isError; `classify` does not use it.
+**DOMException's kind** is `PlatformObject` with the `error_data` slot (§4.2), agreed with VM P4. A DOMException has
+[[ErrorData]] and is a platform object, so step 18 of HTML §2.7.4 leaves it to the platform-object steps, while the
+operations that ask only for [[ErrorData]] must still see it. `VmInner::has_error_data` (on main, #1351) is the one
+answer; S2a-2 changes where it reads (§4.2) and no caller. `classify` does not use it.
 **Native-construct program.** Two more promote sites for R-NAT: `promote_to_platform` (S2a-2) and the deserializer's
 call of `promote_to_array` (S2a-1), on the one hand-over line of §4.2.
 **#1329** (open) turns a StorageEvent into an `Event` kind. It deletes the `StorageEvent` arm of `classify`, which C0
@@ -1370,38 +1451,57 @@ Landed as #1330. The section is the plan it was built from.
 
 ### §5.5 S2a-2 — the kind, the census, the four serializable interfaces
 
-- **Entry conditions.** S2b merged.
-- **Scope.** `vm/object_kind.rs`: `ObjectKind::PlatformObject`, `PlatformInterface` with the twenty (`name`,
-  `serialization`, `ALL`), `has_error_data` and its use in `vm/natives_symbol.rs` (§4.8). One allocation function
-  per interface; `promote_to_platform` in `vm/inner.rs` and its calls in the constructors of class b.
-  `vm/ops_property.rs`: `has_plain_own_properties`. `classify.rs`: one arm. `interfaces.rs`: four entries — Geometry
-  §7 (X, Y, Width, Height) for DOMRect and DOMRectReadOnly, whose `mutable` flag goes (§4.2); HTML §8.11.1 for
-  ImageData: Data by sub-serialization, Width and Height, which is the state the VM has. ColorSpace and
-  PixelFormat join the record in the PR that gives ImageData that state, and the deserialization steps accept
-  their absence. Web IDL §4.4 (Name, Message) for DOMException.
-- **Lines.** 320 added (the enum and kind 90, allocation functions and promotion 85, predicates 25, the four
-  entries 120); 30 deleted.
+- **Entry conditions.** S2b merged (#1468).
+- **Scope.** `elidex-plugin`: `PlatformInterface` with the twenty and `EventTarget`. `vm/object_kind.rs`: `HostBrand`,
+  `PlatformSlots`, `ObjectKind::PlatformObject`. `vm/host/host_brand.rs`: the two conversions.
+  `vm/host/platform_object.rs`: `platform_body`, `GenericInterface`, `alloc_platform_object`, `promote_to_platform`; one
+  allocation function per interface calls the first, the constructors of class b the second.
+  `vm/error.rs`: `has_error_data` reads the slot. `vm/ops_property.rs`: `has_plain_own_properties`. `classify.rs`: one
+  arm. `interfaces.rs`, `serialize.rs`, `deserialize.rs`: the steps of an interface with an object in its state (§4.2),
+  and four entries: Geometry §7 (X, Y, Width, Height) for DOMRect and DOMRectReadOnly, whose `mutable` flag goes
+  (§4.2); HTML §8.11.1 for ImageData: Data by sub-serialization, Width and Height, which is the state the VM has.
+  ColorSpace and PixelFormat join the record in the PR that gives ImageData that state, and the deserialization steps
+  accept their absence. Web IDL §4.4 (Name, Message) for DOMException. The fields and what is refused are the table of
+  §4.2. `read_image_data_object` (`putImageData`, `createImageData`) keeps its test of the prototype chain: the
+  receiver and argument checks are the brand check's. Comments that the change makes false go with it: the header of
+  `serialized_value/mod.rs` (its row of `#11-imagedata-serializable`), those on `ObjectKind::Ordinary` and `mutable` in
+  `dom_exception.rs`, `dom_rect.rs` and `vm/mod.rs`, and the contract of `own_property` in `key_path.rs` of
+  `elidex-indexeddb`.
+- **Changed results: key paths over the four.** S2b stores them as ordinary objects, so a key path or an index on
+  `width` finds an ImageData's own property. From here it finds nothing: an in-line `put` is a `DataError` and an
+  index gets no entry. A generated key put into one of the four is not in the value read back. Both follow IndexedDB
+  §7.1 and §7.2, which ask for own properties of the clone, and the attributes of the four are accessors of a
+  prototype (Web IDL). The VM's ImageData still has them as own properties (`set_image_data_props`), a difference of
+  the live object from Web IDL (§8) and not a reason to answer wrongly in storage. Rank: specification.
+- **Lines.** 440 added (the enum 70, brand and slots 45, `platform_object.rs` 100, allocation functions and promotion
+  60, predicates 25, the steps 140); 60 deleted.
 - **Acceptance.** (1) `platform_object_census` passes, with its recipe and `NoInstance` counts in the PR; before the
-  kind change the same test fails naming the members of classes a, b and c (the red is recorded). (2) The read of
-  the `Ordinary` literals under `vm/host/` (§4.2) is in the PR with what it found, and a table of the twenty with
-  where each keeps its state (§6). (3) The kind audit of §4.2: every site has its answer recorded. (4)
-  `structuredClone` and `put` / `get` of DOMException, DOMRect, DOMRectReadOnly and ImageData give an instance of
-  the same interface with equal attributes, in a store without and with an index; an ImageData's `data` shares
-  identity with a second reference to the same array in the graph. The table test of S2a-1 gains these rows and
-  the sixteen, each listed in the PR body as changed. (5) Each of the twenty gives the same `JSON.stringify` text,
-  the same `Object.keys` and the same `for-in` order as before. (6) The property-access measurement of §4.7. (7)
-  After `delete DOMException.prototype[Symbol.toStringTag]`, `Object.prototype.toString.call(new DOMException())`
-  is `[object Error]` (today `[object Object]`, read, not run); `DOMException.prototype` itself stays `Ordinary`.
+  kind change the same test fails naming the members of classes a, b and c (the red is recorded). (2) The read of the
+  `Ordinary` literals under `vm/host/` (§4.2) is in the PR with what it found, and a table of the twenty with where
+  each keeps its state (§6). (3) The kind audit of §4.2: every site has its answer recorded. (4) `structuredClone` and
+  `put` / `get` of DOMException, DOMRect, DOMRectReadOnly and ImageData give an instance of the same interface with
+  equal attributes, in a store without and with an index; an ImageData's `data` shares identity with a second
+  reference to the same array in the graph. The table test of S2a-1 gains these rows and the sixteen, each listed in
+  the PR body as changed. (5) Each of the twenty gives the same `JSON.stringify` text, the same `Object.keys` and the
+  same `for-in` order as before. (6) The property-access measurement of §4.7. (7) `Error.isError` and
+  Object.prototype.toString without `@@toStringTag` answer for a DOMException as on main, and `dom_exception_states`
+  has no reader outside `vm/host/dom_exception.rs`, the thrown text of `vm/error.rs` and the collector;
+  `DOMException.prototype` itself stays `Ordinary`. (8) A `compile_fail` doctest, or where the macro is not reachable
+  from one a line in the PR with the compiler's message, shows that `generic_interface!(EventTarget)` does not build.
+  (9) Each refusal in the table of §4.2 is a `DataCloneError`, width and height 0 with empty data, 2^31 × 2^31 with
+  empty data and 1.5 × 2 with 8 bytes included; `deserialize_node` of `test_seam.rs` takes several nodes for it. (10)
+  The changed results above: an in-line `put` and an index with key path `width` over an ImageData, and a generated
+  key into each of the four. (11) T-PROMO-UPGRADE of `tests_error_data.rs` gains rows for DOMException and DOMRect:
+  the element's kind is unchanged, `Error.isError` is false, and getter and setter both throw.
 - **Red today**: `structuredClone(new DOMException())`, `structuredClone(new DOMRect())`, `put` of either give a
   plain object (measured); `structuredClone(navigator)` and the other fifteen give a plain object (read, not run).
 
 ### §5.6 P0 — constructors for ordinary objects
 
 - **Entry conditions.** S2a-2 merged; the form agreed with VM P4; a slot agreed with the other lanes (§4.8).
-- **Scope.** `vm/ordinary.rs` (NEW): `OrdinaryToken` and the five constructors of §4.2. `vm/object_kind.rs`:
+- **Scope.** `vm/ordinary.rs` (NEW): `OrdinaryToken` and the four constructors of §4.2. `vm/object_kind.rs`:
   `Ordinary(OrdinaryToken)`. Every literal under `vm/` (the counts are in §4.2) becomes a constructor call; the
-  sites that name the variant without building it match `Ordinary(_)`; the allocation functions S2a-2 wrote for
-  the twenty call `alloc_platform_object`. No behaviour changes.
+  sites that name the variant without building it match `Ordinary(_)`. No behaviour changes.
 - **Lines.** 280 added (the module 110, one call per site), 1,000 deleted (each literal is five to six lines).
 - **How.** A rewrite by a script kept in the PR's notes, which holds the choice per site as data; when main moves,
   the script is run again on the new main instead of repairing by hand. The PR opens and closes within a day; which
@@ -1494,6 +1594,8 @@ window arrives as a string. Each child sends or keeps the string-table form; the
   wrapper objects have no row: nothing in them grows with size, and they take the small object's path.
   The table is closed; it grows only when something measured is past its line.
 - **A tuning value:** the half in the rule for holes (§4.5).
+- **ImageData's attributes** are own data properties in the VM and accessors of the prototype in Web IDL. S2a-2 leaves the
+  live object as it is; the difference has no slot yet and is reported at S2a-2's landing.
 - **Not verified, each owed by the child named.** The size of `serialized.rs` (S2a-1); whether a
   cell of `tests_error_data.rs` other than T-CLONE-MSG asserts the attributes of `message` (S2a-1); which of the
   twenty have an interface object, and where each keeps its state (S2a-2's census); the kind-`match` sites not

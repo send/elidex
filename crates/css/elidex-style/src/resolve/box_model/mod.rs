@@ -451,14 +451,21 @@ pub(super) fn resolve_content(
     };
 
     // Resolve counter-reset/increment/set (non-inherited).
-    resolve_counter_reset(winners, parent_style, &mut style.counter_reset);
-    resolve_counter_property(
-        "counter-increment",
-        winners,
-        parent_style,
-        &mut style.counter_increment,
-    );
-    resolve_counter_property("counter-set", winners, parent_style, &mut style.counter_set);
+    if let Some(CssValue::CounterReset(entries)) =
+        get_resolved_winner("counter-reset", winners, parent_style)
+    {
+        style.counter_reset = entries;
+    }
+    if let Some(CssValue::CounterIncrement(entries)) =
+        get_resolved_winner("counter-increment", winners, parent_style)
+    {
+        style.counter_increment = entries;
+    }
+    if let Some(CssValue::CounterSet(entries)) =
+        get_resolved_winner("counter-set", winners, parent_style)
+    {
+        style.counter_set = entries;
+    }
 }
 
 /// Parse a `counter:name:style` keyword into a `ContentItem::Counter`.
@@ -488,80 +495,6 @@ fn parse_counters_keyword(k: &str) -> Option<elidex_plugin::ContentItem> {
         separator,
         style,
     })
-}
-
-/// Resolve `counter-reset` from cascade winners.
-///
-/// Supports `reversed(name)` syntax (CSS Lists 3 §4.1) encoded as
-/// `Keyword("reversed:name")` by the CSS parser.
-fn resolve_counter_reset(
-    winners: &PropertyMap<'_>,
-    parent_style: &ComputedStyle,
-    target: &mut Vec<elidex_plugin::CounterResetEntry>,
-) {
-    let Some(value) = get_resolved_winner("counter-reset", winners, parent_style) else {
-        return;
-    };
-    match &value {
-        CssValue::Keyword(k) if k == "none" => {}
-        CssValue::List(items) => {
-            let mut iter = items.iter();
-            while let Some(item) = iter.next() {
-                if let CssValue::Keyword(name) = item {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let val = iter
-                        .next()
-                        .and_then(|v| match v {
-                            CssValue::Number(n) => Some(*n as i32),
-                            _ => None,
-                        })
-                        .unwrap_or(0);
-                    if let Some(inner) = name.strip_prefix("reversed:") {
-                        target.push(elidex_plugin::CounterResetEntry::reversed(inner, val));
-                    } else {
-                        target.push(elidex_plugin::CounterResetEntry::new(name.clone(), val));
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Resolve a counter property (`counter-increment`/`counter-set`)
-/// from the cascade winners into a `Vec<(String, i32)>`.
-fn resolve_counter_property(
-    property: &str,
-    winners: &PropertyMap<'_>,
-    parent_style: &ComputedStyle,
-    target: &mut Vec<(String, i32)>,
-) {
-    let Some(value) = get_resolved_winner(property, winners, parent_style) else {
-        return; // not declared → default (empty)
-    };
-    match &value {
-        CssValue::Keyword(k) if k == "none" => {
-            // Explicit `none` → empty list.
-        }
-        CssValue::List(items) => {
-            // Alternating Keyword(name), Number(value) pairs.
-            let mut iter = items.iter();
-            while let Some(item) = iter.next() {
-                if let CssValue::Keyword(name) = item {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let val = iter
-                        .next()
-                        .and_then(|v| match v {
-                            CssValue::Number(n) => Some(*n as i32),
-                            _ => None,
-                        })
-                        .unwrap_or(0);
-                    target.push((name.clone(), val));
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 // --- Table property resolution ---

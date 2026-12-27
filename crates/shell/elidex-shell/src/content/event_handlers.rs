@@ -47,7 +47,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     // Events do not bubble out of iframe boundaries (WHATWG HTML).
     if try_route_click_to_iframe(state, hit_entity, click) {
         state.re_render();
-        state.send_display_list();
+        state.send_picture();
         return;
     }
 
@@ -188,7 +188,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         // the drain already shipped (an applied nav / pushState render) don't
         // double-ship. THEN suppress the default action only.
         if !drained.shipped {
-            state.send_display_list();
+            state.send_picture();
         }
         return;
     }
@@ -213,7 +213,7 @@ pub(super) fn handle_mouse_release(state: &mut ContentState) {
     }
     clear_active_chain(state);
     state.re_render();
-    state.send_display_list();
+    state.send_picture();
 }
 
 pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
@@ -239,7 +239,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     state.hover_chain = new_chain;
 
     state.re_render();
-    state.send_display_list();
+    state.send_picture();
 }
 
 pub(super) fn handle_cursor_left(state: &mut ContentState) {
@@ -258,7 +258,7 @@ pub(super) fn handle_cursor_left(state: &mut ContentState) {
 
     if had_hover || had_active {
         state.re_render();
-        state.send_display_list();
+        state.send_picture();
     }
 }
 
@@ -274,7 +274,7 @@ pub(super) fn handle_key(
     if let Some(changed) = try_route_key_to_iframe(state, event_type, key, code, repeat, mods) {
         if changed {
             state.re_render();
-            state.send_display_list();
+            state.send_picture();
         }
         return;
     }
@@ -323,7 +323,7 @@ pub(super) fn handle_key(
             set_focus(&mut state.pipeline, next);
         }
         state.re_render();
-        state.send_display_list();
+        state.send_picture();
         return;
     }
 
@@ -365,7 +365,7 @@ pub(super) fn handle_key(
     // shipped (`shipped == true`), so this does not double-ship.
     let drained = DrainCoordinator::drain_synchronous_phase(state);
     if !drained.shipped {
-        state.send_display_list();
+        state.send_picture();
     }
 }
 

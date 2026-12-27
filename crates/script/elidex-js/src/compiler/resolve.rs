@@ -361,6 +361,7 @@ fn create_upvalue_chain(
 mod tests {
     use super::super::function::FunctionCompiler;
     use super::*;
+    use crate::vm::CompileOptions;
     use crate::{analyze_scopes, parse_script};
     use std::collections::HashSet;
 
@@ -453,7 +454,13 @@ mod tests {
                 binding.captured = false;
             }
         }
-        let error = super::super::compile(&output.program, &analysis, source).unwrap_err();
+        let error = super::super::compile(
+            &output.program,
+            &analysis,
+            source,
+            CompileOptions::not_installed(),
+        )
+        .unwrap_err();
         assert_eq!(error.kind, super::super::CompileErrorKind::Syntax);
     }
 
@@ -471,7 +478,7 @@ mod tests {
             let func_scopes = build_function_scopes(&analysis).unwrap();
             (output.program, analysis, func_scopes)
         };
-        let mut fc = FunctionCompiler::new(0, 0, true);
+        let mut fc = FunctionCompiler::new(0, 0, true, super::super::legacy::Lowering::declines());
         super::super::initialize_var_slots(&mut fc, &func_scopes, 0);
         super::super::compile_body(
             &mut fc,

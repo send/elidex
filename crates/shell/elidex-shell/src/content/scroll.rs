@@ -4,6 +4,8 @@
 //! hit-tested entity up to the viewport. Step 3 implements viewport-level
 //! scrolling only; element-level scroll containers will be added in Step 5.
 
+use std::sync::Arc;
+
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_layout::{screen_content_extent, HitTestQuery};
 use elidex_plugin::{LayoutBox, Point, Vector};
@@ -54,27 +56,22 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         // would stay stale after user wheel scrolling until an unrelated render.
         state.echo_viewport_scroll();
         let new_offset = state.viewport_scroll.scroll_offset;
+        state.pipeline.scroll_offset = new_offset;
         // `build_display_list_with_scroll` only emits the
         // `PushScrollOffset`/`PopScrollOffset` wrapper for a NON-zero offset, so
         // the first scroll away from 0 (the display list was last built at offset
         // 0) has no wrapper to patch — an in-place `update_scroll_offset` would be
-        // a no-op and nothing would move. Rebuild on that 0 → non-zero transition
-        // (mirrors the iframes_changed rebuild in `re_render`). Once a wrapper
-        // exists (the previous offset `so` was already non-zero) the in-place fast
-        // path patches it — invariant for scroll-only changes (fixed-element
-        // exclusion included).
+        // a no-op and nothing would move. Rebuild on that 0 → non-zero transition.
+        // Once a wrapper exists (the previous offset `so` was already non-zero) the
+        // in-place fast path patches it — invariant for scroll-only changes
+        // (fixed-element exclusion included).
         let had_scroll_wrapper = so.x.abs() > f32::EPSILON || so.y.abs() > f32::EPSILON;
         if had_scroll_wrapper {
-            state.pipeline.display_list.update_scroll_offset(new_offset);
+            Arc::make_mut(&mut state.pipeline.display_list).update_scroll_offset(new_offset);
         } else {
-            state.pipeline.display_list = elidex_render::build_display_list_with_scroll(
-                &state.pipeline.dom,
-                &state.pipeline.font_db,
-                state.pipeline.caret_visible,
-                new_offset,
-            );
+            state.pipeline.display_list = crate::display_list(&state.pipeline);
         }
-        state.send_display_list();
+        state.send_picture();
     }
 }
 

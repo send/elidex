@@ -8,6 +8,7 @@
 use super::{eval_bool, eval_string};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 /// `f` reports the `tag` of its `this` (`u` when undefined) and its
 /// arguments. `n` counts the evaluations made through `c`.
@@ -198,7 +199,7 @@ fn delete_of_a_chain_reports_failure_and_evaluates_calls() {
 #[test]
 fn parenthesized_patterns_are_syntax_errors() {
     for source in ["var a, x = {}; ({a}) = x;", "var a, x = []; ([a]) = x;"] {
-        let error = compile_script(source).expect_err(source);
+        let error = compile_script(source, CompileOptions::not_installed()).expect_err(source);
         assert!(error.message.contains("parse errors"), "{error:?}");
     }
 }
@@ -361,7 +362,8 @@ fn every_form_leaves_one_value() {
 fn bytecode_of_unwrapped_member_forms() {
     let mut wrong = Vec::new();
     for (source, expected) in BYTECODE {
-        let actual = disassemble_script(&compile_script(source).unwrap());
+        let actual =
+            disassemble_script(&compile_script(source, CompileOptions::not_installed()).unwrap());
         if actual != *expected {
             wrong.push(format!("{source}\n<<<\n{actual}>>>"));
         }

@@ -17,6 +17,7 @@ pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
 mod collections;
+mod compile_options;
 mod construct_admission;
 #[cfg(feature = "engine")]
 pub mod consumer_dispatcher;
@@ -49,6 +50,8 @@ mod inner;
 mod instance_elements;
 pub mod interpreter;
 mod interpreter_call;
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+mod legacy;
 mod lifecycle;
 mod native_context;
 mod natives;
@@ -107,6 +110,7 @@ pub(crate) mod worker_thread;
 #[cfg(feature = "engine")]
 pub(crate) mod wrapper_intern;
 
+pub(crate) use compile_options::CompileOptions;
 #[cfg(feature = "engine")]
 pub(crate) use temp_root::VmTempRoot;
 
@@ -1308,12 +1312,10 @@ pub(crate) struct VmInner {
     pub(crate) dom_rect_prototype: Option<ObjectId>,
     /// Per-`DOMRectReadOnly` / `DOMRect` out-of-band state, keyed by the
     /// instance's own `ObjectId` (same value-type pattern as
-    /// [`Self::dom_exception_states`]).  `mutable` distinguishes the
-    /// DOMRect brand (read-write) from DOMRectReadOnly (read-only): the
-    /// `x`/`y`/`width`/`height` setters require `mutable == true`, so a
-    /// cross-called setter on a DOMRectReadOnly receiver throws.
+    /// [`Self::dom_exception_states`]).  Which of the two interfaces the
+    /// instance implements is in its kind.
     ///
-    /// GC contract: the payload is `Copy` (4×`f64` + `bool`) with no
+    /// GC contract: the payload is `Copy` (4×`f64`) with no
     /// `ObjectId` fan-out, so no trace pass is needed; the sweep tail
     /// (`collect_garbage`) prunes entries whose key was collected,
     /// matching `dom_exception_states` / `abort_signal_states`.
@@ -2776,6 +2778,9 @@ pub(crate) struct VmInner {
     pub(crate) pending_tasks: VecDeque<host::pending_tasks::PendingTask>,
     #[cfg(feature = "engine")]
     pub(crate) task_turn: host::pending_tasks::TaskTurn,
+    /// Number of selectionchange events dispatched in this VM turn.
+    #[cfg(feature = "engine")]
+    pub(crate) selectionchange_count: u8,
     #[cfg(feature = "engine")]
     pub(crate) deferred_tasks: VecDeque<host::pending_tasks::PendingTask>,
 }

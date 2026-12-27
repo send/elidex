@@ -89,9 +89,8 @@ pub(super) fn native_document_create_tree_walker(
             crate::vm::host_data::TreeWalkerState {
                 root,
                 what_to_show,
-                filter_object_id: filter_id,
+                filter: filter_id.map(elidex_dom_api::traversal::TraversalFilter::new),
                 current: root,
-                active: false,
             },
         );
         id
@@ -138,10 +137,9 @@ pub(super) fn native_document_create_node_iterator(
         let state = NodeIteratorState {
             root,
             what_to_show,
-            filter_object_id: filter_id,
+            filter: filter_id.map(elidex_dom_api::traversal::TraversalFilter::new),
             reference: root,
             pointer_before: true,
-            active: false,
         };
         host.node_iterator_states_shared
             .lock()

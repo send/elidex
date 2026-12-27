@@ -27,6 +27,7 @@
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, PropertyKey, PropertyValue, VmError};
 use super::super::VmInner;
+use super::platform_object::generic_interface;
 
 /// `performance.now()` — returns the monotonic elapsed milliseconds
 /// since `Vm::new`, with sub-millisecond precision.
@@ -43,10 +44,12 @@ impl VmInner {
     /// Install `globalThis.performance = { now: <native> }`.
     ///
     /// Called from `register_globals()` after the prototype chain is
-    /// finalised so the `performance` plain object inherits
+    /// finalised so the `performance` object inherits
     /// `Object.prototype` correctly.
     pub(in crate::vm) fn register_performance_global(&mut self) {
-        let obj_id = self.create_object_with_methods(&[("now", native_performance_now)]);
+        let obj_id =
+            self.alloc_platform_object(generic_interface!(Performance), self.object_prototype);
+        self.install_methods(obj_id, &[("now", native_performance_now)]);
 
         // See the module documentation for the timeOrigin placeholder.
         let key = PropertyKey::String(self.strings.intern("timeOrigin"));

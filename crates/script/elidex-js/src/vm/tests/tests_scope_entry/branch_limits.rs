@@ -5,12 +5,14 @@
 use std::panic::{catch_unwind, set_hook, take_hook};
 
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 /// The message of the panic that compiling `source` ends in, if it does.
 fn branch_panic(source: &str) -> Option<String> {
     let hook = take_hook();
     set_hook(Box::new(|_| {}));
-    let result = catch_unwind(|| compile_script(source).map(|_| ()));
+    let result =
+        catch_unwind(|| compile_script(source, CompileOptions::not_installed()).map(|_| ()));
     set_hook(hook);
     match result {
         Ok(Ok(())) => None,

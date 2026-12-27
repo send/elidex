@@ -2,12 +2,14 @@
 //!
 //! All processing runs on the main thread (used by `build_pipeline` test API).
 
+use std::sync::Arc;
+
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_plugin::{Point, Vector};
-use elidex_render::DisplayList;
+use elidex_render::Picture;
 
 use super::hover;
 use super::render::handle_redraw;
@@ -173,13 +175,14 @@ impl App {
                 let can_fwd = interactive.nav_controller.can_go_forward();
                 handle_redraw(
                     state,
-                    &interactive.pipeline.display_list,
+                    // Frames are not loaded in this mode.
+                    &Picture::new(Arc::clone(&interactive.pipeline.display_list)),
                     Some(&mut interactive.chrome),
                     can_back,
                     can_fwd,
                 )
             } else {
-                handle_redraw(state, &DisplayList::default(), None, false, false)
+                handle_redraw(state, &Picture::default(), None, false, false)
             }
         };
         // Inline redraw may reuse a display list built before the last DOM mutation.

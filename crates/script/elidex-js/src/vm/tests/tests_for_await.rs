@@ -1,6 +1,7 @@
 //! ECMA-262 §§7.4.4, 14.7.5.7, 7.4.15 and 27.1.5.4.
 //! Compare the trace only after the async function has settled.
 use super::eval_global_string;
+use crate::vm::CompileOptions;
 
 fn check(body: &str, expected: &str) {
     let source = format!(
@@ -204,7 +205,13 @@ fn unsupported_module_await_fails_before_evaluation() {
         let parsed = crate::parse_module(&source);
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
         let analysis = crate::scope::analyze(&parsed.program);
-        let script = crate::compiler::compile(&parsed.program, &analysis, &source).unwrap();
+        let script = crate::compiler::compile(
+            &parsed.program,
+            &analysis,
+            &source,
+            CompileOptions::not_installed(),
+        )
+        .unwrap();
         let mut vm = super::Vm::new();
         vm.run_script(script).unwrap();
         assert!(matches!(

@@ -106,12 +106,13 @@ pub enum Op {
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[ -- reference]`  Evaluate the left side of an assignment to a global
     /// name (ECMA-262 §9.4.2 ResolveBinding), before the value. It does not
-    /// throw for a name that nothing binds. The reference is for
-    /// `SetGlobalRef` only; no script can read it.
+    /// throw for a name that nothing binds. The reference is for the
+    /// instruction that writes through it; no script can read it.
     ResolveGlobal,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (§6.2.5.6) through what
-    /// `ResolveGlobal` answered.
+    /// `ResolveGlobal` answered, with `[[Strict]]` true. The forms that
+    /// LegacySemantics does not lower use it in code of either strictness.
     SetGlobalRef,
     /// Operand: u32 (constant index for name). `[value -- value]`  ECMA-262
     /// §9.1.1.4.4 InitializeBinding for a top-level `let`, `const` or `class`.
@@ -443,6 +444,12 @@ pub enum Op {
     Wide,
     /// `[value -- numeric]` ToNumeric.
     ToNumeric,
+    /// Operands: u32 (constant index for name), u32 (inline cache slot).
+    /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
+    /// `ResolveGlobal` answered, for a reference that is not strict. An
+    /// instruction of LegacySemantics, after every core one.
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    LegacySetGlobalRef,
 }
 
 /// How an op relates to the this-environment record
@@ -458,13 +465,26 @@ pub enum ThisEnvRead {
     ByChildConstant,
 }
 
+// The first instruction of LegacySemantics follows the last core one, so a core
+// instruction added without moving [`Op::LAST_CORE`] does not compile.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
+
 impl Op {
+    /// The core instruction with the largest number, named here for every build.
+    const LAST_CORE: Self = Self::ToNumeric;
+    /// The instruction with the largest number.
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    const LAST: Self = Self::LegacySetGlobalRef;
+    #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+    const LAST: Self = Self::LAST_CORE;
+
     /// Decode a byte into an opcode, if valid.
     #[must_use]
     #[allow(unsafe_code)]
     pub fn from_byte(byte: u8) -> Option<Self> {
-        if byte <= Self::ToNumeric as u8 {
-            // SAFETY: All values 0..=ToNumeric are valid repr(u8) discriminants
+        if byte <= Self::LAST as u8 {
+            // SAFETY: All values 0..=LAST are valid repr(u8) discriminants
             // with no gaps (enum variants are sequential from 0).
             Some(unsafe { std::mem::transmute::<u8, Self>(byte) })
         } else {
@@ -651,6 +671,8 @@ impl Op {
             | Self::FreshLocal
             | Self::Wide
             | Self::ToNumeric => ThisEnvRead::No,
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
     }
 
@@ -813,6 +835,8 @@ impl Op {
             | Self::GetProp
             | Self::SetProp
             | Self::PushExceptionHandler => 8,
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            Self::LegacySetGlobalRef => 8,
             Self::IncGlobal | Self::DecGlobal => 9,
         }
     }
@@ -824,7 +848,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for byte in 0..=Op::ToNumeric as u8 {
+        for byte in 0..=Op::LAST as u8 {
             let op = Op::from_byte(byte).unwrap();
             assert_eq!(op.to_byte(), byte);
         }

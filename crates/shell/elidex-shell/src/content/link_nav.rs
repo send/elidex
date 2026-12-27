@@ -57,7 +57,7 @@ pub(super) fn perform_link_default_navigation(
                         // block popup navigation from sandboxed iframes without
                         // the allow-popups flag.
                         if !state.pipeline.runtime.popups_allowed() {
-                            state.send_display_list();
+                            state.send_picture();
                             return;
                         }
                         // Open in a new tab (§7.3.1.7 step 8.1 consumes).
@@ -67,7 +67,7 @@ pub(super) fn perform_link_default_navigation(
                                 target_url,
                             ));
                         }
-                        state.send_display_list();
+                        state.send_picture();
                         return;
                     }
                     Some("_top" | "_parent")
@@ -80,7 +80,7 @@ pub(super) fn perform_link_default_navigation(
                         // *allowed by sandboxing to navigate* steps 3.1/3.2):
                         // block navigation to parent/top from a sandboxed iframe
                         // lacking a top-navigation grant.
-                        state.send_display_list();
+                        state.send_picture();
                         return;
                     }
                     Some("_top" | "_parent") => {
@@ -98,7 +98,7 @@ pub(super) fn perform_link_default_navigation(
                         {
                             super::iframe::navigate_iframe(state, iframe_entity, &target_url);
                             state.re_render();
-                            state.send_display_list();
+                            state.send_picture();
                             return;
                         }
                         // No matching iframe → fall through to normal navigation.
@@ -107,12 +107,12 @@ pub(super) fn perform_link_default_navigation(
                         // _self or no target → navigate current document.
                     }
                 }
-                state.send_display_list();
+                state.send_picture();
                 handle_navigate(state, &target_url, HistoryCursorOp::Push, None);
                 return;
             }
         }
     }
 
-    state.send_display_list();
+    state.send_picture();
 }

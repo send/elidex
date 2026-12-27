@@ -1,51 +1,26 @@
-//! Iframe rendering: display list management for parent compositing.
+//! Rendering updates and animation frames of the frames of a page.
+
+use std::sync::Arc;
 
 use elidex_script_session::HostDriver;
 
 use super::types::IframeHandle;
 
-/// Set the `IframeDisplayList` component on an entity in the parent DOM.
-///
-/// Handles the hecs quirk where `insert_one` fails if the component already
-/// exists — removes first, then inserts.
-pub(in crate::content) fn set_iframe_display_list(
-    dom: &mut elidex_ecs::EcsDom,
-    entity: elidex_ecs::Entity,
-    display_list: std::sync::Arc<elidex_render::DisplayList>,
-) {
-    let _ = dom
-        .world_mut()
-        .remove_one::<elidex_render::IframeDisplayList>(entity);
-    let _ = dom
-        .world_mut()
-        .insert_one(entity, elidex_render::IframeDisplayList(display_list));
-}
-
-/// Re-render all in-process iframes that need it.
-///
-/// Iterates registered iframes and calls `crate::re_render()` on each
-/// in-process iframe whose `needs_render` flag is set. Updates the
-/// `IframeDisplayList` component on the parent DOM for compositing.
+/// Run the rendering update of each in-process frame whose `needs_render` is set, and
+/// record its new display list.
 pub(in crate::content) fn re_render_all_iframes(state: &mut crate::content::ContentState) {
-    let mut updated: Vec<(
-        elidex_ecs::Entity,
-        std::sync::Arc<elidex_render::DisplayList>,
-    )> = Vec::new();
-
+    let mut updated = Vec::new();
     for (&entity, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
             if ip.needs_render {
                 ip.pipeline.render_after_tasks();
                 ip.needs_render = false;
-                let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
-                ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
-                updated.push((entity, arc_dl));
+                updated.push((entity, Arc::clone(&ip.pipeline.display_list)));
             }
         }
     }
-
-    for (entity, dl) in updated {
-        set_iframe_display_list(&mut state.pipeline.dom, entity, dl);
+    for (entity, list) in updated {
+        state.iframes.show(entity, list);
     }
 }
 

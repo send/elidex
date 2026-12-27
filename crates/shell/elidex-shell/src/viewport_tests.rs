@@ -3,7 +3,9 @@
 //! the geometry. `device_facts_tests` covers the device facts, and the delivery of both
 //! in one message.
 
-use super::test_support::{spawn_test_content, spawn_test_content_sized, test_network};
+use super::test_support::{
+    next_page_list, spawn_test_content, spawn_test_content_sized, test_network,
+};
 use crate::ipc::{self, BrowserToContent, ContentToBrowser};
 use std::time::Duration;
 
@@ -36,11 +38,7 @@ fn content_thread_setviewport_flips_width_media_query() {
     };
 
     // Initial frame at the 1024px default viewport → @media does not match → blue.
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(
         !has_red(&initial),
         "default 1024px viewport must NOT match @media (max-width: 900px)"
@@ -60,11 +58,7 @@ fn content_thread_setviewport_flips_width_media_query() {
             facts_seq: 0,
         })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(resized) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected post-resize DisplayListReady");
-    };
+    let resized = next_page_list(&browser);
     assert!(
         has_red(&resized),
         "800px viewport must match @media (max-width: 900px) → red div"
@@ -78,7 +72,7 @@ fn content_thread_setviewport_flips_width_media_query() {
 /// frame at that size, *before* any `SetViewport` arrives (the construction-input
 /// "born at the real size" invariant: spawn → `content_thread_main` builds the
 /// cascade/layout at the passed viewport). At 640px wide the
-/// `@media (max-width: 900px)` already matches, so the initial `DisplayListReady`
+/// `@media (max-width: 900px)` already matches, so the initial picture
 /// is red without any resize — pre-C1 (build at the 1024px default) it would be
 /// blue.
 #[test]
@@ -108,11 +102,7 @@ fn content_thread_first_frame_at_spawn_viewport() {
         })
     };
 
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(
         has_red(&initial),
         "C1: first frame must lay out at the spawn viewport (640px), matching \
@@ -180,11 +170,7 @@ fn content_thread_resize_listener_sees_fresh_matchmedia() {
 
     // Initial frame: `min-width: 900px` is false at the 800 px spawn viewport and
     // the listener has not run → box is its blue default (neither red nor lime).
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(
         !has_color(&initial, red) && !has_color(&initial, lime),
         "box must start blue (listener not yet run)"
@@ -205,11 +191,7 @@ fn content_thread_resize_listener_sees_fresh_matchmedia() {
             facts_seq: 0,
         })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(resized) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected post-resize DisplayListReady");
-    };
+    let resized = next_page_list(&browser);
     assert!(
         has_color(&resized, red),
         "resize listener read stale mql.matches (cache not refreshed before resize dispatch): \
@@ -265,11 +247,7 @@ fn content_thread_same_size_setviewport_is_idempotent() {
     let red = elidex_plugin::CssColor::rgb(255, 0, 0);
 
     // Initial frame: the listener has not run → box is its blue default.
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(
         !has_color(&initial, red),
         "box must start blue (listener not yet run)"
@@ -296,11 +274,7 @@ fn content_thread_same_size_setviewport_is_idempotent() {
     browser
         .send(BrowserToContent::VisibilityChanged { visible: true })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(fenced) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected fenced DisplayListReady");
-    };
+    let fenced = next_page_list(&browser);
     assert!(
         !has_color(&fenced, red),
         "same-size SetViewport fired a spurious resize (box went red before any size change)"
@@ -318,11 +292,7 @@ fn content_thread_same_size_setviewport_is_idempotent() {
             facts_seq: 0,
         })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(resized) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected post-resize DisplayListReady");
-    };
+    let resized = next_page_list(&browser);
     assert!(
         has_color(&resized, red),
         "changed-size SetViewport must fire resize (box stayed blue — resize not dispatched)"
@@ -382,11 +352,7 @@ fn content_thread_builds_at_latest_published_cell_size() {
         })
     };
 
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(
         has_red(&initial),
         "first paint must use the published 640px, dark, 1.2dppx snapshot"
@@ -450,11 +416,7 @@ fn content_thread_drops_stale_seq_viewport() {
     };
 
     // Initial frame: listener not yet run → blue.
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(
         !has_red(&initial),
         "box must start blue (listener not yet run)"
@@ -478,11 +440,7 @@ fn content_thread_drops_stale_seq_viewport() {
     browser
         .send(BrowserToContent::VisibilityChanged { visible: true })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(fenced) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected fenced DisplayListReady");
-    };
+    let fenced = next_page_list(&browser);
     assert!(
         !has_red(&fenced),
         "stale-seq SetViewport (seq ≤ build mark) fired a spurious resize / backward flash"
@@ -499,11 +457,7 @@ fn content_thread_drops_stale_seq_viewport() {
             facts_seq: 0,
         })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(resized) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected post-resize DisplayListReady");
-    };
+    let resized = next_page_list(&browser);
     assert!(
         has_red(&resized),
         "fresh seq (> build mark) must apply the resize (box stayed blue)"
@@ -558,11 +512,7 @@ fn content_thread_drops_input_mapped_against_stale_placement() {
     };
 
     // Initial frame: blue (no click yet).
-    let ContentToBrowser::DisplayListReady(initial) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected initial DisplayListReady");
-    };
+    let initial = next_page_list(&browser);
     assert!(!has_red(&initial), "box must start blue");
 
     // Advance the high-water mark to seq 1 (a genuine resize).
@@ -586,11 +536,7 @@ fn content_thread_drops_input_mapped_against_stale_placement() {
     browser
         .send(BrowserToContent::VisibilityChanged { visible: true })
         .unwrap();
-    let ContentToBrowser::DisplayListReady(fenced) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected fenced DisplayListReady");
-    };
+    let fenced = next_page_list(&browser);
     assert!(
         !has_red(&fenced),
         "stale-placement click fired the handler (should be dropped: placement_seq < applied)"
@@ -598,11 +544,7 @@ fn content_thread_drops_input_mapped_against_stale_placement() {
 
     // Fresh click (placement_seq 1 == applied 1, not stale) is processed → box red.
     browser.send(click_at(1)).unwrap();
-    let ContentToBrowser::DisplayListReady(clicked) =
-        browser.recv_timeout(Duration::from_secs(5)).unwrap()
-    else {
-        panic!("expected post-click DisplayListReady");
-    };
+    let clicked = next_page_list(&browser);
     assert!(
         has_red(&clicked),
         "fresh-placement click must be processed (placement_seq == applied) → red"

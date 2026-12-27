@@ -106,7 +106,8 @@ fn pump_turn_within(
         // === Step 0: entry invariant (DOCUMENTED, not a live guard) ===
         // Teardown safety is enforced at the SEAM BOUNDARY, not by the post-drain checks
         // below: every pipeline-mutating `DrainHost` seam fails closed on
-        // a destroyed top document at entry (see the `impl DrainHost for ContentState` doc
+        // a destroyed top document at entry, and `ContentState::send_picture` sends
+        // nothing for one (see the `impl DrainHost for ContentState` doc
         // comment for the enumerated seams + the `handle_navigation` cause-not-victim
         // exception). Because `DrainCoordinator` touches the pipeline ONLY through those
         // seams, a `Shutdown` handled mid-drain (`drain_host::dispatch_or_buffer_reentrant`,
@@ -363,7 +364,7 @@ fn pump_turn_within(
         if needs_render {
             *last_frame = now;
             state.re_render();
-            state.send_display_list();
+            state.send_picture();
         }
 
         // === Step 6: R9 bottom drain (FULL Phase 1, incl. 1c cross-document nav) ===
@@ -537,13 +538,13 @@ mod tests {
 
     #[test]
     fn hidden_attribute_cascade_and_script_removal() {
-        use super::super::test_support::{build_test_content_state, count_display_lists};
+        use super::super::test_support::{build_test_content_state, take_sends};
         use elidex_plugin::{ComputedStyle, Dimension, Display};
-        let (mut state, browser) = build_test_content_state(
+        let (mut state, _browser) = build_test_content_state(
             "<div id=a hidden></div><div id=b hidden=false></div><div id=c hidden=UNTIL-Found></div><embed hidden><noscript>fallback</noscript>",
             "div{height:23px}#b{display:block}noscript{display:block!important}",
         );
-        count_display_lists(&browser);
+        take_sends(&mut state);
         let dom = &state.pipeline.dom;
         let divs = ["a", "b", "c"].map(|id| dom.find_by_id(state.pipeline.document, id).unwrap());
         let geometry = dom.screen_geometry().unwrap();
@@ -571,7 +572,7 @@ mod tests {
             .eval_script("document.getElementById('a').removeAttribute('hidden')");
         assert!(result.error.is_none(), "{:?}", result.error);
         assert!(super::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue());
-        assert_eq!(count_display_lists(&browser), 1);
+        assert_eq!(take_sends(&mut state), 1);
         let geometry = state.pipeline.dom.screen_geometry().unwrap();
         let fragment = geometry.principal_fragment(divs[0]).unwrap();
         assert_eq!(fragment.content.size.height, 23.);
@@ -579,10 +580,10 @@ mod tests {
 
     #[test]
     fn script_only_slot_assignment_redraws_the_current_frame() {
-        use super::super::test_support::{build_test_content_state, count_display_lists};
+        use super::super::test_support::{build_test_content_state, take_sends};
         use elidex_plugin::CssColor;
         use elidex_render::DisplayItem;
-        let (mut state, browser) = build_test_content_state(
+        let (mut state, _browser) = build_test_content_state(
             "<section id='a'><b id='x' style='display:block;background:red;width:12px;height:12px'></b></section><section id='b'></section>",
             "",
         );
@@ -601,7 +602,7 @@ mod tests {
         ");
         assert!(setup.error.is_none(), "{:?}", setup.error);
         state.re_render();
-        count_display_lists(&browser);
+        take_sends(&mut state);
         let hosts = ["a", "b"].map(|id| {
             state
                 .pipeline
@@ -660,7 +661,7 @@ mod tests {
             PRE_VERSION_RENDER.with(|sample| sample.set(None));
             assert!(super::pump_turn(&mut state, &mut frame).is_continue());
             assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
-            assert_eq!(count_display_lists(&browser), usize::from(changed[2]));
+            assert_eq!(take_sends(&mut state), usize::from(changed[2]));
             assert_eq!(red_top(&state), expected_y);
             assert_eq!(state.last_render_dom_version, after[2]);
         }
@@ -668,9 +669,9 @@ mod tests {
 
     #[test]
     fn retiring_physically_detached_root_schedules_idle_redraw() {
-        use super::super::test_support::{build_test_content_state, count_display_lists};
+        use super::super::test_support::{build_test_content_state, take_sends};
         for bulk in [false, true] {
-            let (mut state, browser) =
+            let (mut state, _browser) =
                 build_test_content_state("<section id='host'><b></b></section>", "");
             let document = state.pipeline.document;
             let dom = &mut state.pipeline.dom;
@@ -680,7 +681,7 @@ mod tests {
                 .unwrap();
             assert!(dom.remove_child(host, root));
             state.re_render();
-            count_display_lists(&browser);
+            take_sends(&mut state);
             let dom = &mut state.pipeline.dom;
             let before = dom.inclusive_descendants_version(document);
             assert_eq!(state.last_render_dom_version, before);
@@ -695,7 +696,7 @@ mod tests {
             PRE_VERSION_RENDER.with(|sample| sample.set(None));
             assert!(super::pump_turn(&mut state, &mut frame).is_continue());
             assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
-            assert_eq!(count_display_lists(&browser), 1);
+            assert_eq!(take_sends(&mut state), 1);
             assert_eq!(state.last_render_dom_version, after);
         }
     }
