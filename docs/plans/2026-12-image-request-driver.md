@@ -50,10 +50,9 @@ traffic on their existing handles.
 The synchronous publication call owns the document incarnation, a borrow
 of its main handle and at most one live FetchSubscription. The subscription
 itself identifies the sibling. Never use a client id as a document id.
-During publication an ordinary child borrows the parent's handle and
-creates only the image subscription from it. A credentialless child uses
-its dedicated broker. Neither path reads the lender's inbox or needs an
-extra document registration. Finish the subscription before publication.
+During publication a child document creates only the image subscription
+from the handle it is given. It does not read the lender's inbox or need
+an extra document registration. Finish the subscription before publication.
 
 Call NetworkHandle::subscribe_fetches only when the first transport row
 enters the six-position window. Skip registration for local-only loads.
