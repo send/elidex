@@ -1,4 +1,6 @@
-//! Track sizing grammar shared by Grid longhands and shorthands.
+//! Track sizing and placement shared by Grid longhands and shorthands.
+mod line;
+pub use line::{parse_grid_line_value, resolve_grid_line};
 mod list;
 pub use list::{
     is_forbidden_grid_ident, parse_line_names, parse_template_tracks, push_names,

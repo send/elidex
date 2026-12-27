@@ -176,11 +176,16 @@ impl VmInner {
             });
         }
         let source = self.pop()?;
-        let obj_val = self.peek()?;
-        if let (JsValue::Object(src_id), JsValue::Object(dst_id)) = (source, obj_val) {
-            // ECMA-262 §7.3.25 CopyDataProperties. Source was popped above.
+        // ECMA-262 §7.3.25 steps 1–3. Keep the primitive rooted during
+        // boxing and the wrapper rooted while enumerating its own keys.
+        if source.is_nullish() {
+            return Ok(());
+        }
+        if let JsValue::Object(dst_id) = self.peek()? {
             let mut scope = self.push_stack_scope();
             scope.stack.push(source);
+            let src_id = super::coerce::to_object(&mut scope, source)?;
+            scope.stack.push(JsValue::Object(src_id));
             let mut keys = super::array_index::OwnSnapshot::capture(&mut scope, src_id)?;
             let excluded = (!excluded.is_empty()).then_some(&excluded);
             while let Some((key, value)) = keys.next_value_excluding(&mut scope, false, excluded)? {

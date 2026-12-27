@@ -293,3 +293,64 @@ fn multicol_samples_preserve_computed_rule_widths() {
         );
     }
 }
+
+#[test]
+fn positive_integer_declarations_survive_style_and_inheritance() {
+    let registry = default_css_property_registry();
+    for property in ["column-count", "orphans", "widows", "columns"] {
+        let longhand = if property == "columns" {
+            "column-count"
+        } else {
+            property
+        };
+        for n in [16_777_217, i32::MAX] {
+            let css = format!("{property}:{n}");
+            let declarations =
+                elidex_css::parse_declaration_block_with_registry(&css, Some(registry));
+            let specified = declarations
+                .iter()
+                .find(|d| d.property == longhand)
+                .unwrap();
+            assert_eq!(specified.value, CssValue::Integer(n), "{css}");
+            let (mut dom, _, html, body) = build_simple_dom();
+            let sheet = elidex_css::parse_stylesheet_with_registry(
+                &format!("html {{{css}}} body {{{longhand}:inherit}}"),
+                Origin::Author,
+                registry,
+            );
+            resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+            for entity in [html, body] {
+                let style = get_style(&dom, entity);
+                assert_eq!(
+                    serialize_resolved_value(longhand, &style),
+                    n.to_string(),
+                    "{css}"
+                );
+            }
+        }
+        // In columns, a lone zero can fill the width slot.
+        let prefix = if property == "columns" { "1px " } else { "" };
+        for invalid in ["0", "-1", "1.5"] {
+            assert!(
+                elidex_css::parse_declaration_block_with_registry(
+                    &format!("{property}:{prefix}{invalid}"),
+                    Some(registry)
+                )
+                .is_empty(),
+                "{property}:{invalid}"
+            );
+        }
+    }
+}
+
+#[test]
+fn positive_integer_column_count_samples_keep_odd_midpoint() {
+    use elidex_css_anim::{apply::apply_animated_value, interpolate::interpolate};
+    let name = "column-count";
+    let start = crate::get_computed(name, &columns("column-count:16777216"));
+    let end = crate::get_computed(name, &columns("columns:16777218"));
+    let sample = interpolate(&start, &end, 0.5, name).unwrap();
+    let mut style = ComputedStyle::default();
+    apply_animated_value(&mut style, name, &sample);
+    assert_eq!(style.column_count, Some(16_777_217));
+}
