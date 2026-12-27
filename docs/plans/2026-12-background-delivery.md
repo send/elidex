@@ -266,6 +266,7 @@ boxes without URLs the additional cost must stay within 1% of list
 construction time. Report the same measurement with one URL alongside it.
 In ④a assess whether one walk can both select and paint. If the two
 walks must stay separate, document why in one line.
+Only a proven absence permits an empty batch. Unknown requires a walk.
 Even an empty batch releases the previous uses.
 
 ### §4.2 Wait and turn

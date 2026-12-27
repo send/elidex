@@ -42,18 +42,18 @@ fn register(dom: &mut EcsDom, inputs: &mut [ImageSource]) -> Entity {
 fn publish(main: &NetworkHandle, inputs: &mut [ImageSource]) -> (EcsDom, Vec<Row>) {
     let mut dom = EcsDom::new();
     let document = register(&mut dom, inputs);
-    let rows = Driver::new(&mut dom, document).drive(&page(), main, inputs);
+    let rows = Driver::new().drive(&mut dom, main, Parsed::new(document, &page(), inputs));
     (dom, rows)
 }
 
-fn test_driver<'a>(dom: &'a mut EcsDom, names: &[&str]) -> Driver<'a> {
+fn test_driver(dom: &mut EcsDom, names: &[&str]) -> Driver {
     let mut inputs = sources(names);
     let document = register(dom, &mut inputs);
-    let mut driver = Driver::new(dom, document);
+    let mut driver = Driver::new();
+    driver.manual = true;
     let batch = ParsedImageBatch::new(document, &page());
     for (representative, input) in inputs.iter().enumerate() {
-        let (attempt, _) = driver
-            .dom
+        let (attempt, _) = dom
             .bind_parsed_image(&batch, input.entity, &input.src)
             .unwrap()
             .unwrap();
@@ -65,6 +65,20 @@ fn test_driver<'a>(dom: &'a mut EcsDom, names: &[&str]) -> Driver<'a> {
         });
     }
     driver
+}
+
+fn drain(driver: &mut Driver, dom: &mut EcsDom) -> Instant {
+    loop {
+        if let Some((row, reason)) = driver.failures.pop() {
+            driver.fail_fetch(dom, row, reason);
+            continue;
+        }
+        let before = Instant::now();
+        let Some(event) = driver.receive(false) else {
+            return before;
+        };
+        driver.apply(dom, event);
+    }
 }
 
 #[test]
@@ -271,8 +285,8 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     drop(tx);
     let reply = driver.receive(true).unwrap();
     assert!(matches!(reply, Notice::Fetch(FetchEvent::Response(received, _)) if received == id));
-    driver.apply(reply);
-    driver.drain();
+    driver.apply(&mut world, reply);
+    drain(&mut driver, &mut world);
     assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);
     assert!(driver.tasks.contains_key(&0));
@@ -308,7 +322,7 @@ fn a_worker_start_releases_a_position_before_completion() {
     });
     let started = driver.rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(started, Event::Started(0)));
-    driver.apply(Notice::Cpu(started));
+    driver.apply(&mut world, Notice::Cpu(started));
     assert_eq!(driver.positions, WINDOW - 1);
     assert_eq!(driver.active, 1);
     driver.positions += 1;
@@ -334,18 +348,18 @@ fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
     let Some(Notice::Fetch(FetchEvent::Started(id, at))) = driver.receive(false) else {
         panic!("missing assignment")
     };
-    driver.apply(Notice::Fetch(FetchEvent::Started(id, at)));
+    driver.apply(&mut world, Notice::Fetch(FetchEvent::Started(id, at)));
     let deadline = driver.transport.deadline().unwrap();
-    driver.apply(Notice::Fetch(FetchEvent::Started(id, deadline)));
+    driver.apply(&mut world, Notice::Fetch(FetchEvent::Started(id, deadline)));
     assert_eq!(driver.transport.deadline(), Some(deadline));
     while let Some(event) = driver.receive(false) {
-        driver.apply(event);
+        driver.apply(&mut world, event);
     }
     assert!(driver
         .transport
         .expire(deadline + Duration::from_secs(1))
         .is_empty());
-    driver.apply(Notice::Fetch(FetchEvent::NotStarted(id)));
+    driver.apply(&mut world, Notice::Fetch(FetchEvent::NotStarted(id)));
     assert_eq!(driver.tasks.len(), 1);
     assert_eq!(driver.positions, 1);
 }
@@ -406,13 +420,13 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
         if started {
             tx.send(FetchEvent::Started(id, Instant::now())).unwrap();
         }
-        let snapshot = driver.drain();
+        let snapshot = drain(&mut driver, &mut world);
         let deadline = driver.transport.deadline().unwrap();
         assert!(snapshot < deadline);
         tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
             .unwrap();
         assert!(driver.transport.expire(snapshot).is_empty());
-        driver.drain();
+        drain(&mut driver, &mut world);
         assert!(driver
             .transport
             .expire(deadline + Duration::from_millis(100))
@@ -452,4 +466,122 @@ fn local_image_at_the_raw_payload_limit_and_one_byte_over() {
     assert!(main.drain_recorded_requests().is_empty());
     assert_eq!(dom.image_dimensions(inputs[0].entity), Some((2, 3)));
     assert!(dom.image_for_paint(inputs[1].entity).is_none());
+}
+
+#[test]
+fn budget_cut_after_start_preserves_the_queued_response() {
+    let mut dom = EcsDom::new();
+    let mut driver = test_driver(&mut dom, &["a", "b"]);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let base = page();
+    let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    for row in 0..2 {
+        assert!(driver.transport.submit(&main, row, page()));
+        driver.positions += 1;
+        let id = driver.transport.id_for(row);
+        tx.send(FetchEvent::Started(
+            id,
+            Instant::now() - Duration::from_secs(31),
+        ))
+        .unwrap();
+    }
+    let id = driver.transport.id_for(1);
+    tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
+        .unwrap();
+    for budget in [2, 1] {
+        assert!(matches!(
+            driver.step(&mut dom, &main, &mut parsed, budget),
+            Progress::Runnable
+        ));
+    }
+    assert!(driver.tasks.contains_key(&1));
+    assert_eq!(driver.positions, 2);
+    let late = driver.transport.id_for(0);
+    driver.step(&mut dom, &main, &mut parsed, 1);
+    assert_eq!(driver.failures.len(), 1);
+    tx.send(FetchEvent::Response(late, response(page(), 200, png()).1))
+        .unwrap();
+    assert!(matches!(
+        driver.step(&mut dom, &main, &mut parsed, BUDGET),
+        Progress::Waiting
+    ));
+    assert_eq!(driver.positions, 1);
+    assert_eq!(
+        driver.rows[0].fetch_error.as_deref(),
+        Some("request timed out")
+    );
+    assert!(!driver.tasks.contains_key(&0));
+}
+
+#[test]
+fn disconnected_submissions_yield_even_between_rejection_and_publication() {
+    let mut dom = EcsDom::new();
+    let mut inputs: Vec<_> = (0..2048)
+        .map(|i| ImageSource {
+            entity: Entity::DANGLING,
+            src: i.to_string(),
+        })
+        .collect();
+    let document = register(&mut dom, &mut inputs);
+    let base = page();
+    let mut parsed = Parsed::new(document, &base, &inputs);
+    let main = NetworkHandle::disconnected();
+    let mut driver = Driver::new();
+    driver.step(&mut dom, &main, &mut parsed, 2);
+    assert_eq!(driver.positions, 1);
+    assert_eq!(driver.failures.len(), 1);
+    assert!(driver.rows[0].fetch_error.is_none());
+    let mut turns = 0;
+    while matches!(
+        driver.step(&mut dom, &main, &mut parsed, BUDGET),
+        Progress::Runnable
+    ) {
+        turns += 1;
+        assert!(turns <= 96);
+        assert!(driver.positions <= 1);
+        if turns == 1 {
+            let (_, other) = publish(&main, &mut sources(&["data:,short"]));
+            assert_eq!(other.len(), 1);
+        }
+    }
+    assert_eq!(turns, 95);
+    assert_eq!(driver.positions, 0);
+    assert_eq!(driver.rows.len(), inputs.len());
+    assert!(driver.rows.iter().all(|r| r.fetch_error.is_some()));
+}
+
+#[test]
+fn late_events_drain_before_a_deferred_retry() {
+    let mut dom = EcsDom::new();
+    let mut driver = test_driver(&mut dom, &["a", "b"]);
+    let base = page();
+    let inputs = sources(&["a", "b"]);
+    let mut parsed = Parsed::new(Entity::DANGLING, &base, &inputs);
+    parsed.next = inputs.len();
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    for row in 0..2 {
+        assert!(driver.transport.submit(&main, row, page()));
+        driver.positions += 1;
+    }
+    let refused = driver.transport.id_for(1);
+    tx.send(FetchEvent::Response(refused, Err(String::new())))
+        .unwrap();
+    tx.send(FetchEvent::NotStarted(driver.transport.id_for(0)))
+        .unwrap();
+    for _ in 0..BUDGET {
+        tx.send(FetchEvent::NotStarted(refused)).unwrap();
+    }
+    driver.step(&mut dom, &main, &mut parsed, BUDGET);
+    assert_eq!(driver.positions, 1);
+    assert!(!driver.transport.can_fill());
+    assert!(matches!(
+        driver.step(&mut dom, &main, &mut parsed, BUDGET),
+        Progress::Waiting
+    ));
+    assert_ne!(driver.transport.id_for(1), refused);
+    assert_eq!(driver.positions, 1);
 }

@@ -5,7 +5,7 @@ mod cpu;
 mod tests;
 mod transport;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,12 +28,41 @@ struct Row {
     http_error: Option<u16>,
 }
 
-struct Driver<'a> {
-    dom: &'a mut EcsDom,
-    document: Entity,
+const BUDGET: usize = 64;
+
+enum Progress {
+    Runnable,
+    Waiting,
+    Done,
+}
+
+struct Parsed<'a> {
+    base: &'a Url,
+    sources: &'a [ImageSource],
+    batch: ParsedImageBatch,
+    next: usize,
+    invalid: HashSet<&'a str>,
+}
+
+impl<'a> Parsed<'a> {
+    fn new(document: Entity, base: &'a Url, sources: &'a [ImageSource]) -> Self {
+        Self {
+            base,
+            sources,
+            batch: ParsedImageBatch::new(document, base),
+            next: 0,
+            invalid: HashSet::new(),
+        }
+    }
+}
+
+struct Driver {
     rows: Vec<Row>,
     transport: Transport,
-    parallel: bool,
+    pending: Option<(usize, Url)>,
+    failures: Vec<(usize, String)>,
+    #[cfg(test)]
+    manual: bool,
     positions: usize,
     active: usize,
     tasks: HashMap<usize, Arc<Task>>,
@@ -51,15 +80,16 @@ enum Notice {
     Timer,
 }
 
-impl<'a> Driver<'a> {
-    fn new(dom: &'a mut EcsDom, document: Entity) -> Self {
+impl Driver {
+    fn new() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
-            dom,
-            document,
             rows: Vec::new(),
             transport: Transport::default(),
-            parallel: false,
+            pending: None,
+            failures: Vec::new(),
+            #[cfg(test)]
+            manual: false,
             positions: 0,
             active: 0,
             tasks: HashMap::new(),
@@ -72,10 +102,12 @@ impl<'a> Driver<'a> {
 
     fn enqueue(&mut self, row: usize, input: Input) {
         let task = Task::new(input, row, self.tx.clone());
-        if self.parallel {
-            task.schedule();
+        self.tasks.insert(row, task.clone());
+        #[cfg(test)]
+        if self.manual {
+            return;
         }
-        self.tasks.insert(row, task);
+        task.schedule();
     }
 
     // Keep the subscription receiver entirely here. Poll it to Empty
@@ -136,31 +168,28 @@ impl<'a> Driver<'a> {
         }
     }
 
-    fn fail_fetch(&mut self, row: usize, reason: String) {
+    fn fail_fetch(&mut self, dom: &mut EcsDom, row: usize, reason: String) {
         self.positions -= 1;
         self.rows[row].fetch_error = Some(reason);
-        self.dom.complete_image(&self.rows[row].attempt, None);
+        dom.complete_image(&self.rows[row].attempt, None);
     }
 
-    fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
-        if !self.transport.submit(main, row, url) {
-            self.fail_fetch(row, self.transport.submission_error().into());
-        }
-    }
-
-    fn apply(&mut self, notice: Notice) {
+    fn apply(&mut self, dom: &mut EcsDom, notice: Notice) {
         match notice {
             Notice::Timer => {}
             Notice::Disconnected => {
                 for row in self.transport.disconnect() {
-                    self.fail_fetch(row, "broker disconnected".into());
+                    self.failures.push((row, "broker disconnected".into()));
                 }
             }
             Notice::Fetch(event) => {
                 if let Some((row, body)) = self.transport.apply(event) {
                     let response = match body {
                         Ok(response) => response,
-                        Err(reason) => return self.fail_fetch(row, reason),
+                        Err(reason) => {
+                            self.failures.push((row, reason));
+                            return;
+                        }
                     };
                     if !is_ok_status(response.status) {
                         self.rows[row].http_error = Some(response.status);
@@ -175,91 +204,116 @@ impl<'a> Driver<'a> {
             }
             Notice::Cpu(Event::Finished(row, image)) => {
                 self.active -= 1;
-                self.dom.complete_image(&self.rows[row].attempt, image);
+                dom.complete_image(&self.rows[row].attempt, image);
             }
-            Notice::Inline(permit) => {
-                if let Some(row) = self.tasks.keys().next().copied() {
-                    let task = self.tasks.remove(&row).expect("selected task");
-                    task.run(permit);
-                }
-            }
+            Notice::Inline(permit) => cpu::run_next(permit),
         }
     }
 
-    fn drain(&mut self) -> Instant {
-        loop {
-            // The owner may be descheduled immediately after the empty poll.
+    fn inspect(&mut self, dom: &mut EcsDom, parsed: &mut Parsed<'_>) {
+        let i = parsed.next;
+        parsed.next += 1;
+        let source = &parsed.sources[i];
+        let Ok(work) = dom.bind_parsed_image(&parsed.batch, source.entity, &source.src) else {
+            if parsed.invalid.insert(&source.src) {
+                tracing::warn!(
+                    "Failed to fetch image {}: invalid reference",
+                    display_reference(parsed.base, &source.src)
+                );
+            }
+            return;
+        };
+        if let Some((attempt, url)) = work {
+            // Rows are append-only. A reused body position never aliases an attempt.
+            let row = self.rows.len();
+            self.rows.push(Row {
+                representative: i,
+                attempt,
+                fetch_error: None,
+                http_error: None,
+            });
+            self.positions += 1;
+            self.pending = Some((row, url));
+        }
+    }
+
+    // Each iteration consumes one notice, settles one failure, inspects
+    // one source, prepares one retry or submits one job. Only the blocking
+    // adapter below can wait for a permit or run a conversion inline.
+    fn step(
+        &mut self,
+        dom: &mut EcsDom,
+        main: &NetworkHandle,
+        parsed: &mut Parsed<'_>,
+        budget: usize,
+    ) -> Progress {
+        for _ in 0..budget {
+            if let Some((row, reason)) = self.failures.pop() {
+                self.fail_fetch(dom, row, reason);
+                continue;
+            }
             let before_poll = Instant::now();
-            let Some(event) = self.receive(false) else {
-                return before_poll;
-            };
-            self.apply(event);
-        }
-    }
-
-    fn drive(mut self, base: &Url, main: &NetworkHandle, sources: &[ImageSource]) -> Vec<Row> {
-        self.parallel = sources.len() > 1;
-        let batch = ParsedImageBatch::new(self.document, base);
-        let mut next = 0;
-        let mut invalid = std::collections::HashSet::new();
-        loop {
-            let now = self.drain();
-            let expired = self.transport.expire(now);
+            if let Some(event) = self.receive(false) {
+                self.apply(dom, event);
+                continue;
+            }
+            // Freeze at most WINDOW mappings at the empty poll. Late
+            // notices cannot change this set, even across a budget cut.
+            let expired = self.transport.expire(before_poll);
             if !expired.is_empty() {
-                for row in expired {
-                    self.fail_fetch(row, "request timed out".into());
+                self.failures.extend(
+                    expired
+                        .into_iter()
+                        .map(|row| (row, "request timed out".into())),
+                );
+                continue;
+            }
+            if let Some((row, url)) = self.pending.take() {
+                if url.scheme() == "data" {
+                    self.enqueue(row, Input::Local(url));
+                } else if !self.transport.submit(main, row, url) {
+                    self.failures
+                        .push((row, self.transport.submission_error().into()));
                 }
                 continue;
             }
             if let Some(row) = self.transport.retry() {
-                let url = base
-                    .join(&sources[self.rows[row].representative].src)
+                let url = parsed
+                    .base
+                    .join(&parsed.sources[self.rows[row].representative].src)
                     .expect("previously resolved");
-                self.submit(main, row, url);
+                self.pending = Some((row, url));
                 continue;
             }
-            if next < sources.len() && self.positions < WINDOW && self.transport.can_fill() {
-                let i = next;
-                next += 1;
-                let Ok(work) =
-                    self.dom
-                        .bind_parsed_image(&batch, sources[i].entity, &sources[i].src)
-                else {
-                    if invalid.insert(&sources[i].src) {
-                        tracing::warn!(
-                            "Failed to fetch image {}: invalid reference",
-                            display_reference(base, &sources[i].src)
-                        );
-                    }
-                    continue;
-                };
-                let Some((attempt, url)) = work else {
-                    continue;
-                };
-                let row = self.rows.len();
-                self.rows.push(Row {
-                    representative: i,
-                    attempt,
-                    fetch_error: None,
-                    http_error: None,
-                });
-                self.positions += 1;
-                if url.scheme() == "data" {
-                    self.enqueue(row, Input::Local(url));
-                } else {
-                    self.submit(main, row, url);
-                }
+            if parsed.next < parsed.sources.len()
+                && self.positions < WINDOW
+                && self.transport.can_fill()
+            {
+                self.inspect(dom, parsed);
                 continue;
             }
-            if self.positions == 0 && self.active == 0 {
-                break;
-            }
-            let event = self
-                .receive(true)
-                .expect("blocking wait always returns an event");
-            self.apply(event);
+            return if self.positions == 0 && self.active == 0 {
+                Progress::Done
+            } else {
+                Progress::Waiting
+            };
         }
-        self.rows
+        Progress::Runnable
+    }
+
+    fn drive(mut self, dom: &mut EcsDom, main: &NetworkHandle, mut parsed: Parsed<'_>) -> Vec<Row> {
+        loop {
+            match self.step(dom, main, &mut parsed, BUDGET) {
+                Progress::Runnable => {}
+                Progress::Done => return self.rows,
+                Progress::Waiting => {
+                    let notice = self
+                        .receive(true)
+                        .expect("blocking wait always returns a notice");
+                    self.apply(dom, notice);
+                }
+            }
+        }
     }
 }
 
@@ -268,7 +322,7 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
     if sources.is_empty() {
         return;
     }
-    for row in Driver::new(dom, document).drive(base, main, &sources) {
+    for row in Driver::new().drive(dom, main, Parsed::new(document, base, &sources)) {
         let failed = dom
             .image_dimensions(sources[row.representative].entity)
             .is_none();

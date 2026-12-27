@@ -1,6 +1,8 @@
 //! A job can be taken by a Rayon worker or the publishing owner. Queued
 //! closures hold neither a permit nor a strong reference to the body.
+use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Weak;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -66,6 +68,7 @@ pub(super) struct Permit;
 impl Drop for Permit {
     fn drop(&mut self) {
         let _ = PERMITS.0.try_send(());
+        dispatch();
     }
 }
 
@@ -81,13 +84,66 @@ pub(super) fn available() -> &'static Receiver<()> {
     &PERMITS.1
 }
 
-// A blocked global pool must not accumulate one stale closure per image.
-// At most two queued callbacks exist. Owners can always claim directly.
+// Both inline owners and pool callbacks take the oldest live job.
+// Never drop a strong task reference or spawn while holding this lock.
+struct Queue {
+    jobs: VecDeque<Weak<Task>>,
+    callbacks: usize,
+}
+
+static QUEUE: Mutex<Queue> = Mutex::new(Queue {
+    jobs: VecDeque::new(),
+    callbacks: 0,
+});
+
+fn queue() -> std::sync::MutexGuard<'static, Queue> {
+    QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(super) fn run_next(permit: Permit) {
+    let task = {
+        let mut q = queue();
+        std::iter::from_fn(|| q.jobs.pop_front()).find_map(|job| job.upgrade())
+    };
+    if let Some(task) = task {
+        task.run(permit);
+    }
+}
+
+// Limit queued and running callbacks together, including when a blocking
+// publisher occupies the only worker of a pool. Reserve no permit here.
+fn dispatch() {
+    {
+        let mut q = queue();
+        if q.jobs.is_empty() || q.callbacks == 2 || available().is_empty() {
+            return;
+        }
+        q.callbacks += 1;
+    }
+    let callback = Callback;
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        rayon::spawn(move || {
+            let _guard = callback;
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if available().try_recv().is_ok() {
+                    run_next(Permit);
+                }
+            }));
+        });
+    }));
+}
+
 struct Callback;
-static QUEUED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Drop for Callback {
     fn drop(&mut self) {
-        QUEUED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        queue().callbacks -= 1;
+        // Do not retry recursively if spawning itself unwound.
+        if !std::thread::panicking() {
+            dispatch();
+        }
     }
 }
 
@@ -104,28 +160,8 @@ impl Task {
     }
 
     pub(super) fn schedule(self: &Arc<Self>) {
-        use std::sync::atomic::Ordering::Relaxed;
-        if QUEUED
-            .try_update(Relaxed, Relaxed, |n| (n < 2).then_some(n + 1))
-            .is_err()
-        {
-            return;
-        }
-        let callback = Callback;
-        let task = Arc::downgrade(self);
-        // If enqueue fails the owner can still claim the job inline.
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            rayon::spawn(move || {
-                drop(callback);
-                let _ = catch_unwind(AssertUnwindSafe(|| {
-                    if let Some(task) = task.upgrade() {
-                        if available().try_recv().is_ok() {
-                            task.run(Permit);
-                        }
-                    }
-                }));
-            });
-        }));
+        queue().jobs.push_back(Arc::downgrade(self));
+        dispatch();
     }
 
     pub(super) fn run(&self, _permit: Permit) {
@@ -143,5 +179,62 @@ impl Task {
                 job.settled = true;
             }
         }));
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        // Claimed tasks were already popped. A cancelled job must not
+        // leave a weak entry behind a blocked pool indefinitely.
+        if self
+            .0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+        {
+            queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn both_permits_busy_then_inline_and_callbacks_share_the_queue() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let take = || {
+            available().recv_timeout(Duration::from_secs(10)).unwrap();
+            Permit
+        };
+        let first = take();
+        let second = take();
+        let jobs: Vec<_> = (0..4)
+            .map(|i| Task::new(Input::Body(bytes::Bytes::new()), i, tx.clone()))
+            .collect();
+        for job in &jobs {
+            job.schedule();
+        }
+        let cancelled = Task::new(Input::Panic, 4, tx);
+        cancelled.schedule();
+        drop(cancelled);
+        assert!(matches!(rx.try_recv(), Ok(Event::Started(4))));
+        assert!(matches!(rx.try_recv(), Ok(Event::Finished(4, None))));
+        assert!(rx.is_empty());
+        run_next(first);
+        drop(second);
+        let mut started = [false; 4];
+        for _ in 0..8 {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                Event::Started(i) => assert!(!std::mem::replace(&mut started[i], true)),
+                Event::Finished(i, None) => assert!(started[i]),
+                Event::Finished(_, Some(_)) => panic!("empty input"),
+            }
+        }
+        drop(jobs);
+        assert_eq!(started, [true; 4]);
+        assert!(rx.is_empty());
     }
 }
