@@ -151,8 +151,17 @@ pub(crate) fn convert_value_to_multi_entry_key<'r>(
     };
     let mut seen = HashSet::from([id]);
     let mut keys = Vec::new();
-    for index in source.present_indices(value) {
-        let Ok(entry) = source.get_index(value, index);
+    let record = source.0;
+    // The entries that the Array has, so that a sparse one costs its entries and
+    // not its length.  §7.4 gets a hole of a multiEntry Array too, and that
+    // finds nothing: the user agent defines the realm of the clone (§4.5), here
+    // one whose `Array.prototype` has no elements.
+    let leading = record.elements(id).into_iter().flatten();
+    let rest = match record.node(id) {
+        Some(Node::Array { rest, .. }) => rest.as_slice(),
+        _ => &[],
+    };
+    for entry in leading.chain(rest.iter().map(|(_, value)| value)) {
         let Ok(converted) = convert_entry(source, entry, &mut seen, 1);
         if let Converted::Key(key) = converted {
             keys.push(key);
@@ -182,23 +191,6 @@ impl<'r> RecordKeys<'r> {
             let at = rest.binary_search_by_key(&index, |(at, _)| *at).ok()?;
             rest.get(at).map(|(_, value)| value)
         })
-    }
-
-    /// The indices that an Array has, so that a sparse one costs its entries and
-    /// not its length.  §7.4 gets a hole of a multiEntry Array too, and that
-    /// finds nothing: the user agent defines the realm of the clone (§4.5), here
-    /// one whose `Array.prototype` has no elements.
-    fn present_indices(&self, array: &'r Value<StrId>) -> Vec<u32> {
-        let Value::Node(id) = array else {
-            return Vec::new();
-        };
-        let Some(Node::Array { rest, .. }) = self.0.node(*id) else {
-            return Vec::new();
-        };
-        let leading = self.0.elements(*id).map_or(0, <[_]>::len);
-        (0..u32::try_from(leading).unwrap_or(u32::MAX))
-            .chain(rest.iter().map(|(index, _)| *index))
-            .collect()
     }
 
     /// The bytes that a view of an `ArrayBuffer` node covers.

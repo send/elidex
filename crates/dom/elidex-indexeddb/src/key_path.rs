@@ -41,7 +41,7 @@ pub enum KeyPathEval {
 
 /// What a key path yields from a record.
 #[derive(Debug, Clone)]
-pub enum Evaluated<'r> {
+enum Evaluated<'r> {
     Value(&'r Value<StrId>),
     /// A derived `length`, `size` or `lastIndex`, or a generated key.
     Number(f64),
@@ -52,13 +52,6 @@ pub enum Evaluated<'r> {
     Partial(usize),
     /// The results of a list key path.
     List(Vec<Evaluated<'r>>),
-}
-
-/// An own property of a node.
-pub(crate) enum Own<'r> {
-    Value(&'r Value<StrId>),
-    Number(f64),
-    String(&'r [u16]),
 }
 
 /// Whether the units are those of `name`.
@@ -76,37 +69,42 @@ fn find<'r>(
     record: &SerializedValue,
     name: &str,
     mut list: impl Iterator<Item = (StrId, &'r Value<StrId>)>,
-) -> Option<Own<'r>> {
+) -> Option<Evaluated<'r>> {
     list.find(|&(id, _)| text_is(record, id, name))
-        .map(|(_, value)| Own::Value(value))
+        .map(|(_, value)| Evaluated::Value(value))
 }
 
 /// The own property `name` of a node, as deserializing the record gives it.
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
-pub(crate) fn own_property<'r>(
+fn own_property<'r>(
     record: &'r SerializedValue,
     node: NodeId,
     name: &str,
-) -> Option<Own<'r>> {
+) -> Option<Evaluated<'r>> {
     match record.node(node)? {
         Node::Object { .. } => find(
             record,
             name,
             record.properties(node)?.iter().map(|(id, v)| (*id, v)),
         ),
-        Node::Array { length, .. } if name == "length" => Some(Own::Number(f64::from(*length))),
+        Node::Array { length, .. } if name == "length" => {
+            Some(Evaluated::Number(f64::from(*length)))
+        }
         Node::Array { named, .. } => find(record, name, named.iter().map(|(id, v)| (*id, v))),
-        Node::String(s) if name == "length" => Some(Own::Number(record.text(*s)?.len() as f64)),
-        Node::RegExp { .. } if name == "lastIndex" => Some(Own::Number(0.0)),
+        Node::String(s) if name == "length" => {
+            Some(Evaluated::Number(record.text(*s)?.len() as f64))
+        }
+        Node::RegExp { .. } if name == "lastIndex" => Some(Evaluated::Number(0.0)),
         Node::Error { message, .. } if name == "message" => {
-            record.text((*message)?).map(Own::String)
+            record.text((*message)?).map(Evaluated::String)
         }
         Node::Error { extra, .. } => find(record, name, extra.iter().map(|(id, _, v)| (*id, v))),
         _ => None,
     }
 }
 
-/// §7.1 step 4 for the derived properties of an Array and a Blob.
+/// §7.1 step 4 for the derived properties of a Blob, which are no own
+/// properties.
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
 fn special_property<'r>(
     record: &'r SerializedValue,
@@ -114,9 +112,6 @@ fn special_property<'r>(
     identifier: &str,
 ) -> Option<Evaluated<'r>> {
     match record.node(node)? {
-        Node::Array { length, .. } if identifier == "length" => {
-            Some(Evaluated::Number(f64::from(*length)))
-        }
         Node::Platform { interface, fields } if text_is(record, *interface, BLOB_INTERFACE) => {
             let field = |name| {
                 fields
@@ -141,29 +136,17 @@ fn special_property<'r>(
 }
 
 /// §7.1 "evaluate a key path on a value"; `None` is failure.
-#[must_use]
-pub fn evaluate<'r>(
+fn evaluate<'r>(
     record: &'r SerializedValue,
-    value: &'r Value<StrId>,
-    key_path: &KeyPath,
-) -> Option<Evaluated<'r>> {
-    evaluate_injected(record, value, key_path, None)
-}
-
-/// [`evaluate`], where the record dropped the generated key `injected`: the
-/// path reads it as if the record held it.
-fn evaluate_injected<'r>(
-    record: &'r SerializedValue,
-    value: &'r Value<StrId>,
     key_path: &KeyPath,
     injected: Option<&InjectedKey>,
 ) -> Option<Evaluated<'r>> {
     match key_path {
-        KeyPath::String(path) => evaluate_string(record, value, path, injected),
+        KeyPath::String(path) => evaluate_string(record, path, injected),
         // Step 1.
         KeyPath::List(paths) => paths
             .iter()
-            .map(|path| evaluate_string(record, value, path, injected))
+            .map(|path| evaluate_string(record, path, injected))
             .collect::<Option<_>>()
             .map(Evaluated::List),
     }
@@ -172,11 +155,10 @@ fn evaluate_injected<'r>(
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
 fn evaluate_string<'r>(
     record: &'r SerializedValue,
-    value: &'r Value<StrId>,
     path: &str,
     injected: Option<&InjectedKey>,
 ) -> Option<Evaluated<'r>> {
-    let mut current = Evaluated::Value(value);
+    let mut current = Evaluated::Value(record.root());
     // Step 2.
     if path.is_empty() {
         return Some(current);
@@ -221,10 +203,8 @@ fn step<'r>(
         }
     }
     match own_property(record, node, identifier)? {
-        Own::Value(Value::Undefined) => None,
-        Own::Value(value) => Some(Evaluated::Value(value)),
-        Own::Number(n) => Some(Evaluated::Number(n)),
-        Own::String(units) => Some(Evaluated::String(units)),
+        Evaluated::Value(Value::Undefined) => None,
+        found => Some(found),
     }
 }
 
@@ -239,8 +219,7 @@ fn enter<'r>(injected: &InjectedKey, names: usize) -> Evaluated<'r> {
 
 /// What a key path yielded, as a key (§7.4), or as a multiEntry key with
 /// `multi_entry`.  Never yields [`KeyPathEval::Failure`].
-#[must_use]
-pub fn convert_to_key<'r>(
+fn convert_to_key<'r>(
     record: &'r SerializedValue,
     input: &Evaluated<'r>,
     multi_entry: bool,
@@ -287,24 +266,18 @@ fn convert_evaluated<'r>(
 
 /// §7.1 "extract a key from a value using a key path".
 #[must_use]
-pub fn extract_key(
-    record: &SerializedValue,
-    value: &Value<StrId>,
-    key_path: &KeyPath,
-    multi_entry: bool,
-) -> KeyPathEval {
-    extract_key_injected(record, value, key_path, multi_entry, None)
+pub fn extract_key(record: &SerializedValue, key_path: &KeyPath, multi_entry: bool) -> KeyPathEval {
+    extract_key_injected(record, key_path, multi_entry, None)
 }
 
 /// [`extract_key`], with a generated key that the record dropped.
 pub(crate) fn extract_key_injected(
     record: &SerializedValue,
-    value: &Value<StrId>,
     key_path: &KeyPath,
     multi_entry: bool,
     injected: Option<&InjectedKey>,
 ) -> KeyPathEval {
-    match evaluate_injected(record, value, key_path, injected) {
+    match evaluate(record, key_path, injected) {
         Some(result) => convert_to_key(record, &result, multi_entry),
         None => KeyPathEval::Failure,
     }
@@ -312,24 +285,30 @@ pub(crate) fn extract_key_injected(
 
 /// §7.2 "check that a key could be injected into a value".
 #[must_use]
-pub fn could_inject(record: &SerializedValue, value: &Value<StrId>, key_path: &str) -> bool {
-    let mut current = value;
-    // Every identifier but the last one.
-    let Some((parents, _)) = key_path.rsplit_once('.') else {
-        return matches!(current, Value::Node(_));
+pub fn could_inject(record: &SerializedValue, key_path: &str) -> bool {
+    injection_point(record, key_path).is_some()
+}
+
+/// The walk of §7.2 along every identifier of `key_path` but the last: the last
+/// node that the record has on it and how many identifiers lead there. `None`
+/// where a key could not be injected.
+pub(crate) fn injection_point(record: &SerializedValue, key_path: &str) -> Option<(NodeId, usize)> {
+    let &Value::Node(mut node) = record.root() else {
+        return None;
     };
-    for identifier in parents.split('.') {
-        let Value::Node(node) = current else {
-            return false;
-        };
-        match own_property(record, *node, identifier) {
-            Some(Own::Value(property)) => current = property,
-            // A derived property is no Object.
-            Some(Own::Number(_) | Own::String(_)) => return false,
-            None => return true,
+    let mut hops = 0;
+    if let Some((parents, _)) = key_path.rsplit_once('.') {
+        for identifier in parents.split('.') {
+            match own_property(record, node, identifier) {
+                Some(Evaluated::Value(Value::Node(next))) => node = *next,
+                // Neither a derived property nor any other value is an Object.
+                Some(_) => return None,
+                None => break,
+            }
+            hops += 1;
         }
     }
-    matches!(current, Value::Node(_))
+    Some((node, hops))
 }
 
 #[cfg(test)]
@@ -343,7 +322,7 @@ mod tests {
 
     fn extract(value: &str, p: &KeyPath, multi_entry: bool) -> KeyPathEval {
         let record = record(value);
-        extract_key(&record, record.root(), p, multi_entry)
+        extract_key(&record, p, multi_entry)
     }
 
     fn n(n: i32) -> IdbKey {
@@ -462,7 +441,7 @@ mod tests {
         ];
         for (value, p, expected) in cases {
             let record = record(value);
-            let got = could_inject(&record, record.root(), p);
+            let got = could_inject(&record, p);
             assert_eq!(got, expected, "{value} / {p}");
         }
     }

@@ -7,41 +7,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm, STORED};
-
-/// Runs `body` in an upgrade with an out-of-line store `store`, [`STORED`] in
-/// scope, and returns the log once everything has settled.
-fn stored_log(body: &str) -> String {
-    with_vm(|vm| {
-        vm.eval(&format!(
-            "globalThis.__log = [];
-             {STORED}
-             const open = indexedDB.open('stored', 1);
-             open.onupgradeneeded = () => {{
-                 const store = open.result.createObjectStore('s');
-                 {body}
-             }};"
-        ))
-        .unwrap();
-        eval_string(vm, "globalThis.__log.join(', ')")
-    })
-}
-
-#[test]
-fn a_cyclic_value_is_stored() {
-    assert_eq!(
-        stored_log("const cyclic = {}; cyclic.self = cyclic; stored(store, 'cyclic', cyclic, 1);"),
-        "cyclic:same"
-    );
-}
-
-#[test]
-fn a_date_value_is_stored() {
-    assert_eq!(
-        stored_log("stored(store, 'date', { d: new Date(0) }, 1);"),
-        "date:same"
-    );
-}
+use super::tests_indexeddb_common::{eval_bool, eval_string, in_store, with_vm};
 
 #[test]
 fn add_with_explicit_key_on_inline_store_throws_sync_data_error() {
@@ -268,7 +234,9 @@ fn clone_reentry_transaction_state() {
 #[test]
 fn an_array_keeps_its_named_properties() {
     assert_eq!(
-        stored_log(
+        in_store(
+            "",
+            "[]",
             "stored(store, 'k', Object.assign([1], { k: 5 }), 1);
              stored(store, 'deep', { a: [{ b: Object.assign([], { deep: 1 }) }] }, 2);
              stored(store, 'match', 'abc'.match(/b/), 3);
@@ -279,7 +247,7 @@ fn an_array_keeps_its_named_properties() {
              const g = store.get(4);
              g.onsuccess = () => __log.push(String([g.result.h, Object.getOwnPropertySymbols(g.result).length]));",
         ),
-        "k:same, deep:same, match:same, hidden:same, ,0"
+        "k:same; deep:same; match:same; hidden:same; ,0"
     );
 }
 
@@ -423,56 +391,6 @@ fn a_key_that_holds_u0000_is_listed() {
         want.sort();
         let log = eval_string(vm, "globalThis.__log.sort().join('\\n')");
         assert_eq!(log.lines().collect::<Vec<_>>(), want);
-    });
-}
-
-/// An object of every kind that has a clone, at the top and nested, is stored
-/// and read back equal.
-#[test]
-fn an_object_of_every_kind_is_stored() {
-    with_vm(|vm| {
-        vm.eval(&format!(
-            "globalThis.__log = [];
-             {STORED}
-             const kinds = [
-                 ['Map', new Map([[1, 2]])],
-                 ['Set', new Set([1])],
-                 ['Date', new Date(0)],
-                 ['RegExp', /a/g],
-                 ['Error', new Error('m')],
-                 ['ArrayBuffer', new ArrayBuffer(1)],
-                 ['typed array', new Uint8Array(1)],
-                 ['DataView', new DataView(new ArrayBuffer(1))],
-                 ['Blob', new Blob(['x'])],
-                 ['BigInt object', Object(1n)],
-                 ['NaN object', new Number(NaN)],
-                 ['object', {{ x: 1 }}],
-                 ['array', [1]],
-                 ['holes', [1, , 3]],
-                 ['Number', new Number(1)],
-                 ['String', new String('s')],
-                 ['Boolean', new Boolean(false)],
-             ];
-             const run = (key) => {{
-                 kinds.push(['CryptoKey', key]);
-                 const open = indexedDB.open('db_kinds', 1);
-                 open.onupgradeneeded = () => {{
-                     const store = open.result.createObjectStore('s');
-                     let next = 0;
-                     for (const [name, value] of kinds) {{
-                         for (const v of [value, {{ a: value }}, [[value]]]) {{
-                             stored(store, name, v, next++);
-                         }}
-                     }}
-                 }};
-             }};
-             crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-CTR', false, ['encrypt'])
-                 .then(run).catch((e) => __log.push('setup ' + e.name + ' ' + e.message));"
-        ))
-        .unwrap();
-        let log = eval_string(vm, "globalThis.__log.join('\\n')");
-        assert_eq!(log.lines().count(), 18 * 3, "{log}");
-        assert!(log.lines().all(|line| line.ends_with(":same")), "{log}");
     });
 }
 

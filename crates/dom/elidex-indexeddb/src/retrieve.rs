@@ -137,7 +137,11 @@ pub(crate) fn select_records(
         .collect();
     let mut rows = stmt.query(param_refs.as_slice())?;
     let mut records = Vec::new();
-    while let Some(row) = rows.next()? {
+    // Only a step that reads the value column can fail to read a value.
+    while let Some(row) = match rows.next() {
+        step if with_value => crate::util::value_step(step)?,
+        step => step?,
+    } {
         records.push(Record {
             key: key_column(row, 0)?,
             primary_key: key_column(row, 1)?,

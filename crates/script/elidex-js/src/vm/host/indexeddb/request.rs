@@ -19,7 +19,6 @@ use super::{
     fire_idb_event, fire_version_change_event, record, txn, value, DeferredOutcome, FireResult,
     IdbReadyState, IdbRequestState, IdbTxnState,
 };
-use std::convert::Infallible;
 
 use elidex_indexeddb::{BackendError, IdbBackend, RequestOperation, RequestResult};
 
@@ -165,7 +164,9 @@ fn run_recorded(
 
 /// Marshal an operation's owned [`RequestResult`] into the request's staged
 /// outcome.  A stored value that cannot be deserialized fails the whole request
-/// with `NotReadableError`: no row is skipped and none reads as `undefined`.
+/// with `NotReadableError` (VM-defined; §6.2 step 3 is a failure to read the
+/// value, and step 4 cannot fail): no row is skipped and none reads as
+/// `undefined`.
 pub(crate) fn outcome_of(
     vm: &mut VmInner,
     result: RequestResult,
@@ -183,12 +184,6 @@ fn converted_outcome(
     result: RequestResult,
     cursor: Option<ObjectId>,
 ) -> Result<DeferredOutcome, VmError> {
-    let keys_of = |vm: &mut VmInner, keys: &[elidex_indexeddb::IdbKey]| {
-        let Ok(array) = value::converted_array(vm, keys, |vm, key| {
-            Ok::<_, Infallible>(value::idb_key_to_js(vm, key))
-        });
-        array
-    };
     Ok(match result {
         RequestResult::StoredKey(k) | RequestResult::Key(Some(k)) => {
             DeferredOutcome::Success(value::idb_key_to_js(vm, &k))
@@ -202,7 +197,7 @@ fn converted_outcome(
         RequestResult::Values(rows) => {
             DeferredOutcome::Success(value::converted_array(vm, rows, deserialize_from_storage)?)
         }
-        RequestResult::Keys(keys) => DeferredOutcome::Success(keys_of(vm, &keys)),
+        RequestResult::Keys(keys) => DeferredOutcome::Success(value::idb_keys_to_js(vm, &keys)),
         RequestResult::Records(records) => {
             DeferredOutcome::Success(value::converted_array(vm, records, record::create_record)?)
         }
@@ -213,7 +208,7 @@ fn converted_outcome(
         RequestResult::Updated => DeferredOutcome::Success(
             cursor
                 .and_then(|c| vm.idb_cursor_states.get(&c))
-                .map_or(JsValue::Undefined, |c| c.primary_key),
+                .map_or(JsValue::Undefined, |c| c.values.primary_key),
         ),
         // `expect` (release-abort entry, axes.md Axis 3): reachable only if a
         // `CursorMoved` result arrives with no cursor.  `CursorMoved` is
@@ -336,8 +331,8 @@ pub(crate) fn dispatch_idb_deliver(vm: &mut VmInner, request_id: ObjectId) {
             fire_version_change_event(&mut ctx, request_id, success, old_version, None);
             return;
         }
-        // §6.7 "iterate a cursor": read the cursor's backend position and
-        // commit the §4.9 attribute snapshots + got-value flag + result
+        // §6.7 "iterate a cursor": commit the §4.9 attribute snapshots that
+        // were staged when the operation ran, the got-value flag and the result
         // (cursor or null).  Always a success-typed delivery (a failed open /
         // continue staged an `Error` outcome instead).
         DeferredOutcome::CursorIteration { cursor_id, record } => {

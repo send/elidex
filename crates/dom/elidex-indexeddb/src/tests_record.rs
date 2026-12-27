@@ -7,7 +7,7 @@ use elidex_serialized_value::{
 
 use crate::cursor::{self, CursorDirection, IdbCursorState};
 use crate::index::{self, index_count, index_get, index_get_key};
-use crate::key_path::{extract_key, KeyPath, KeyPathEval};
+use crate::key_path::{could_inject, extract_key, KeyPath, KeyPathEval};
 use crate::ops::{self, test_support};
 use crate::test_record::{bytes, canonical, node_id, number, record, Pool, Text};
 use crate::{
@@ -330,12 +330,51 @@ fn a_key_path_reads_each_kind_of_node() {
         ("sparse.length", Key(k(5))),
         ("sparse.n", Key(k(3))),
     ] {
-        let got = extract_key(&record, record.root(), &path(p), false);
+        let got = extract_key(&record, &path(p), false);
         assert_eq!(got, expected, "{p}");
     }
     // multiEntry: the hole, the entry that is no key and the repeat are left out.
-    let got = extract_key(&record, record.root(), &path("sparse"), true);
+    let got = extract_key(&record, &path("sparse"), true);
     assert_eq!(got, Key(IdbKey::Array(vec![k(1), k(2)])));
+}
+
+#[test]
+fn a_multi_entry_array_costs_its_entries_and_not_its_length() {
+    let mut p = Pool::new();
+    let root = p.array(
+        u32::MAX,
+        vec![number(1.0)],
+        vec![(u32::MAX - 1, number(2.0))],
+        vec![],
+    );
+    let record = p.finish(root);
+    let got = extract_key(&record, &path(""), true);
+    assert_eq!(got, KeyPathEval::Key(IdbKey::Array(vec![k(1), k(2)])));
+}
+
+#[test]
+fn a_key_path_reads_own_properties_only() {
+    for (value, p, expected) in [
+        (r#"{"length":9}"#, "length", KeyPathEval::Key(k(9))),
+        (r"{}", "toString", KeyPathEval::Failure),
+    ] {
+        let record = record(value);
+        let got = extract_key(&record, &path(p), false);
+        assert_eq!(got, expected, "{value} / {p}");
+    }
+}
+
+#[test]
+fn no_key_is_injected_under_undefined_or_under_a_derived_property() {
+    let under_undefined = built(|p| p.object(vec![("a", Value::Undefined)]));
+    let under_length = built(|p| {
+        let text = p.text("x");
+        let wrapper = p.node(Node::String(text));
+        p.object(vec![("a", wrapper)])
+    });
+    for (record, p) in [(under_undefined, "a.b"), (under_length, "a.length.b")] {
+        assert!(!could_inject(&record, p), "{p}");
+    }
 }
 
 #[test]
@@ -465,6 +504,97 @@ fn reads_of_keys_do_not_read_the_value() {
             cursor::continue_cursor(&b, &mut cur, None).unwrap();
             assert_eq!(cur.current().unwrap().primary_key, k(2));
         }
+    }
+}
+
+/// An index entry whose record is gone, which only a damaged file has.
+#[test]
+fn a_cursor_at_an_entry_without_a_record_is_not_readable() {
+    let b = generator("id", &["t"]);
+    test_support::put(&b, "db", "s", None, r#"{"t":1}"#).unwrap();
+    let table = b.data_table("db", "s");
+    let sql = format!("DELETE FROM [{table}]");
+    assert_eq!(b.conn().execute(&sql, []).unwrap(), 1);
+    let mut cur = IdbCursorState::new(by_t(), None, CursorDirection::Next, false);
+    let got = cursor::continue_primary_key(&b, &mut cur, &k(1), &k(1));
+    assert!(is_not_readable(got));
+}
+
+/// Records 1 and 2 with the index `t`, whose data table is a view: a step that
+/// reads a value fails.
+fn failing_step() -> IdbBackend {
+    let b = generator("id", &["t"]);
+    for _ in 0..2 {
+        test_support::put(&b, "db", "s", None, r#"{"t":1}"#).unwrap();
+    }
+    let table = b.data_table("db", "s");
+    b.conn()
+        .execute_batch(&format!(
+            "ALTER TABLE [{table}] RENAME TO moved; \
+             CREATE VIEW [{table}] AS \
+             SELECT key_data, abs(-9223372036854775808) AS value FROM moved"
+        ))
+        .unwrap();
+    b
+}
+
+#[test]
+fn a_step_that_fails_to_read_a_value_is_not_readable() {
+    let b = failing_step();
+    let mut wrong = Vec::new();
+    let mut check = |row: &str, held: bool| {
+        if !held {
+            wrong.push(row.to_owned());
+        }
+    };
+    check("get", is_not_readable(ops::get(&b, "db", "s", &k(2))));
+    check(
+        "index get",
+        is_not_readable(index_get(&b, "db", "s", "t", &k(1))),
+    );
+    for source in [store(), by_t()] {
+        for kind in [RetrievalKind::Value, RetrievalKind::Record] {
+            let all = RequestOperation::GetAll {
+                source: source.clone(),
+                kind,
+                range: None,
+                direction: CursorDirection::Next,
+                count: None,
+            };
+            check(
+                &format!("{kind:?} of {source:?}"),
+                is_not_readable(all.execute(&b, None)),
+            );
+        }
+        let mut cur = IdbCursorState::new(source.clone(), None, CursorDirection::Next, false);
+        check(
+            &format!("cursor of {source:?}"),
+            is_not_readable(cur.position_first(&b)),
+        );
+    }
+    let made = index::create_index(&b, "db", "s", "u", "t", false, false);
+    check("createIndex", is_not_readable(made));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // Reads of keys do not read the value.
+    assert_eq!(ops::get_key(&b, "db", "s", &k(2)).unwrap(), Some(k(2)));
+    assert_eq!(ops::count(&b, "db", "s", None).unwrap(), 2);
+    for source in [store(), by_t()] {
+        let all = RequestOperation::GetAll {
+            source: source.clone(),
+            kind: RetrievalKind::Key,
+            range: None,
+            direction: CursorDirection::Next,
+            count: None,
+        };
+        let Ok(RequestResult::Keys(keys)) = all.execute(&b, None) else {
+            panic!("{source:?}");
+        };
+        assert_eq!(keys, [k(1), k(2)]);
+        let mut cur = IdbCursorState::new(source, None, CursorDirection::Next, true);
+        cur.position_first(&b).unwrap();
+        cursor::continue_cursor(&b, &mut cur, None).unwrap();
+        assert_eq!(cur.current().unwrap().primary_key, k(2));
     }
 }
 

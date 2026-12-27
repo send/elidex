@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::build::end_of;
+use crate::build::{end_of, saturate};
 use crate::check::{is, is_array_index};
 use crate::value::{ErrorName, Node, NodeId, Num, Run, SerializedValue, StrId, Value};
 
@@ -67,8 +67,11 @@ impl SerializedValue<StrId> {
         n: f64,
     ) -> Result<Injected, InjectError> {
         let (&first, hops) = tail.split_first().ok_or(InjectError::Occupied)?;
-        match self.holder(holder, first)? {
+        let found = self.holder(holder, first)?;
+        // The slots of `props` that the holder's own run takes.
+        let slots = match found {
             Holder::Message => {
+                // HTML §2.7.4 step 18.4: `message` is converted to a String.
                 let text = if hops.is_empty() {
                     // The decimal form of such an integer is its `Number::toString`.
                     n.to_string()
@@ -82,43 +85,38 @@ impl SerializedValue<StrId> {
                 if let Some(Node::Error { message, .. }) = self.nodes.get_mut(holder.index()) {
                     *message = Some(text);
                 }
-                Ok(Injected::Dropped)
+                return Ok(Injected::Dropped);
             }
             Holder::Name => {
+                // HTML §2.7.4 steps 18.1-18.2: a `name` that is none of the
+                // seven is "Error".
                 if let Some(Node::Error { name, .. }) = self.nodes.get_mut(holder.index()) {
                     *name = ErrorName::Error;
                 }
-                Ok(Injected::Dropped)
+                return Ok(Injected::Dropped);
             }
-            Holder::None => Ok(Injected::Dropped),
-            Holder::Object(place) => {
-                // A run that grows can move, as the hops are put after it.
-                let slots = match (place, self.nodes.get(holder.index())) {
-                    (Place::New, Some(Node::Object { run })) => run.len as usize + 1,
-                    _ => 0,
-                };
-                self.check_room(tail, slots)?;
-                let name = self.intern(first);
-                let value = self.make_hops(hops, n);
-                self.put_property(holder, place, name, value);
-                Ok(Injected::Kept)
-            }
+            Holder::None => return Ok(Injected::Dropped),
+            // A run that grows can move, as the hops are put after it.
+            Holder::Object(Place::New) => match self.nodes.get(holder.index()) {
+                Some(Node::Object { run }) => run.len as usize + 1,
+                _ => 0,
+            },
+            Holder::Object(Place::At(_)) | Holder::Array(_) | Holder::Extra(_) => 0,
+        };
+        self.check_room(tail, slots)?;
+        let name = self.intern(first);
+        let value = self.make_hops(hops, n);
+        match found {
+            Holder::Object(place) => self.put_property(holder, place, name, value),
             Holder::Array(place) => {
-                self.check_room(tail, 0)?;
-                let name = self.intern(first);
-                let value = self.make_hops(hops, n);
                 if let Some(Node::Array { named, .. }) = self.nodes.get_mut(holder.index()) {
                     match place {
                         Place::At(at) => named[at].1 = value,
                         Place::New => named.push((name, value)),
                     }
                 }
-                Ok(Injected::Kept)
             }
             Holder::Extra(place) => {
-                self.check_room(tail, 0)?;
-                let name = self.intern(first);
-                let value = self.make_hops(hops, n);
                 let after_cause = self.position_after_cause(holder);
                 if let Some(Node::Error { extra, .. }) = self.nodes.get_mut(holder.index()) {
                     let new = (name, DATA_ATTRIBUTES, value);
@@ -130,9 +128,10 @@ impl SerializedValue<StrId> {
                         Place::New => extra.push(new),
                     }
                 }
-                Ok(Injected::Kept)
             }
+            Holder::Message | Holder::Name | Holder::None => {}
         }
+        Ok(Injected::Kept)
     }
 
     /// What `holder` is for the property `first`.
@@ -206,7 +205,7 @@ impl SerializedValue<StrId> {
     /// is room for it.
     fn intern(&mut self, text: &[u16]) -> StrId {
         self.find(text).unwrap_or_else(|| {
-            let id = StrId(to_u32(self.strings.len()));
+            let id = StrId(saturate(self.strings.len()));
             self.strings.push(text.iter().copied());
             id
         })
@@ -218,7 +217,7 @@ impl SerializedValue<StrId> {
         let base = self.nodes.len();
         let value_at = |at: usize| {
             if at < hops.len() {
-                Value::Node(NodeId(to_u32(base + at)))
+                Value::Node(NodeId(saturate(base + at)))
             } else {
                 Value::Number(Num::new(n))
             }
@@ -226,7 +225,7 @@ impl SerializedValue<StrId> {
         for (at, hop) in hops.iter().enumerate() {
             let name = self.intern(hop);
             let run = Run {
-                start: to_u32(self.props.len()),
+                start: saturate(self.props.len()),
                 len: 1,
                 of: PhantomData,
             };
@@ -248,7 +247,7 @@ impl SerializedValue<StrId> {
             Place::At(at) => self.props[start + at].1 = value,
             Place::New => {
                 if old.end != self.props.len() {
-                    run.start = to_u32(self.props.len());
+                    run.start = saturate(self.props.len());
                     for at in old {
                         let moved = std::mem::replace(&mut self.props[at].1, Value::Undefined);
                         self.props.push((self.props[at].0, moved));
@@ -294,9 +293,4 @@ fn room(from: usize, more: usize) -> Result<(), InjectError> {
     end_of(from, more)
         .map(|_| ())
         .map_err(|_| InjectError::TooLarge)
-}
-
-// Room was checked before the first change.
-fn to_u32(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
 }

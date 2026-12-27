@@ -125,6 +125,33 @@ pub(crate) const ATTEMPT: &str = "globalThis.attempt = (label, fn) => {
     } catch (e) { __log.push(label + ':' + (e.name || e)); }
 };";
 
+/// Runs `script`, then the tasks it queues, and returns `__log`.
+pub(crate) fn script_log(script: &str) -> String {
+    with_vm(|vm| {
+        vm.eval(&format!(
+            "globalThis.__log = [];
+             {STORED}
+             {ATTEMPT}
+             {script}"
+        ))
+        .unwrap();
+        eval_string(vm, "globalThis.__log.join('; ')")
+    })
+}
+
+/// Runs `body` on `store`, a new store made with `options` that has an index on
+/// each path of `indexes` (named by its path), in its upgrade.
+pub(crate) fn in_store(options: &str, indexes: &str, body: &str) -> String {
+    script_log(&format!(
+        "const open = indexedDB.open('storage', 1);
+         open.onupgradeneeded = () => {{
+             const store = open.result.createObjectStore('s', {options});
+             for (const i of {indexes}) store.createIndex(i, i);
+             {body}
+         }};"
+    ))
+}
+
 /// Defines `log(s)`, which appends to the string `L`, and `watch(tag, target)`,
 /// which logs the events of a request or transaction as `tag:type` and returns
 /// it.  An `error` carries the error's name, `upgradeneeded` the old version.

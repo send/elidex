@@ -189,13 +189,17 @@ pub(crate) fn idb_key_to_js(vm: &mut VmInner, key: &IdbKey) -> JsValue {
         IdbKey::Date(ms) => JsValue::Object(vm.create_date(*ms)),
         IdbKey::String(units) => JsValue::String(vm.strings.intern_utf16(units)),
         IdbKey::Binary(bytes) => JsValue::Object(create_array_buffer_from_bytes(vm, bytes.clone())),
-        IdbKey::Array(items) => {
-            let Ok(array) = converted_array(vm, items, |vm, item| {
-                Ok::<_, Infallible>(idb_key_to_js(vm, item))
-            });
-            array
-        }
+        IdbKey::Array(items) => idb_keys_to_js(vm, items),
     }
+}
+
+/// An array of the values of `keys`, in no root as [`idb_key_to_js`]'s result
+/// is.
+pub(super) fn idb_keys_to_js(vm: &mut VmInner, keys: &[IdbKey]) -> JsValue {
+    let Ok(array) = converted_array(vm, keys, |vm, key| {
+        Ok::<_, Infallible>(idb_key_to_js(vm, key))
+    });
+    array
 }
 
 /// An array of `items`, each converted by `convert`; the first error of

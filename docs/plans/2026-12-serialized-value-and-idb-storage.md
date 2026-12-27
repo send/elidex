@@ -191,7 +191,7 @@ Today's result per value and per key is in Appendix A.
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 23, 25.4 | interface not exposed throws (exposure: §4.9); deserialization steps | steps table lookup by identifier | ✓ | no |
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 25.1–25.3 | Map / Set / properties | deserializer pass 2 | ✓ | no |
 | INDEXEDDB 3 §2.4 Keys | compare two keys, 3 and 6 | type order; number / date / string / binary / array | `IdbKey` `Ord` and `serialize` | ✓ five types | yes |
-| INDEXEDDB 3 §5.11 Clone a value | 2–5 | inactive around the clone | `clone_value_guarded` | ✓ | yes |
+| INDEXEDDB 3 §5.11 Clone a value | 2–5 | inactive around the clone | `serialize_value_guarded` | ✓ | yes |
 | INDEXEDDB 3 §6.1 Object store storage operation | 1.1.3, 4, 5 | inject; store; index keys | `resolve_key`, `store_record`, `update_indexes_for_put` | ✓ | yes |
 | INDEXEDDB 3 §6.2 Object store retrieval operations | 3, 4 | read error → `NotReadableError`; a deserialize failure is VM-defined (§4.3) | `BackendError::NotReadable` (NEW), `outcome_of` | ✓ | no |
 | INDEXEDDB 3 §7.1 Extract a key from a value | evaluate 1, 2, 4 | list path; empty path; String length / Array length / Blob size, type / File name, lastModified / own property | `evaluate`, `evaluate_string` on the record | ✓ seven branches | yes |
@@ -677,9 +677,8 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   runs at the same point; a getter that shortens the Array makes a later index a hole, "invalid value".
 - *Exceptions.* Both source calls return `Result` and the function passes an `Err` through unchanged, so a
   getter's exception leaves `put` as the value it threw. The multiEntry form ignores an abrupt Get (its step
-  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. A second
-  trait that only the clone sources implement, `present_indices(array)` (NEW), gives it the indices, so a sparse
-  Array costs its entries and not its length.
+  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. The
+  record's form iterates the entries that the Array has, so a sparse Array costs its entries and not its length.
 - *Lists.* A list key path converts its results as one Array does its entries: one `seen` for all, and one level of
   depth, so one Array found at two paths is "invalid value". Index keys follow only with S2b: JSON holds two nodes
   for one Array found twice (§5.4).
@@ -693,8 +692,8 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   `size`, `type`, `name`, `lastModified` are made keys by `extract_key` itself, as today.
 
 **The write path serializes once and deserializes nothing.** `native_os_put`: steps 6–8 as today; step 10 =
-`serialize_for_storage` (the serializer, then `into_table`) under `clone_value_guarded`'s inactive bracket; the active
-re-check; step 11 on the record (`check_put_key_post`'s closure reads the record); then the record moves into
+`serialize_for_storage` (the serializer, then `into_table`) under `serialize_value_guarded`'s inactive bracket; the active
+re-check; step 11 on the record (`check_put_key_post` reads the record); then the record moves into
 `PutRecord`. `native_cursor_update` the same with IndexedDB §4.9 step 9. The clone as a `JsValue` is never built:
 IndexedDB §5.11's clone is only read by §7.1 and §7.2, which touch own properties of a StructuredDeserialize result,
 and the record defines those:
@@ -771,7 +770,8 @@ missing mandatory field, a RegExp source that does not compile.
 
 "Decode fails" is every failure to read the value column (§6.2 step 3: "an error occurs while reading the value from
 the underlying storage"): an error SQLite reports for that column, a column that is not a BLOB, and bytes `decode`
-refuses. A failure of the statement before a row is reached stays `UnknownError`. After a stop that failed, the cursor
+refuses. SQLite reads the column while it steps, so an error of a step of a statement that selects the value column is
+a failure to read the value; a failure to prepare the statement stays `UnknownError`. After a stop that failed, the cursor
 has no value, so `continue` throws `InvalidStateError` (§4.9 `continue`, its [[got value flag]] check), as today.
 
 | Read | Decode fails | Deserialize fails |
@@ -818,8 +818,8 @@ has no value, so `continue` throws `InvalidStateError` (§4.9 `continue`, its [[
   equal key replaces the earlier value as `Map.prototype.set` would; the serializer never writes one.
 - **Untrusted input.** Every count is checked against the bytes that remain, by the least size of one item, before
   anything is allocated, so memory is bounded by the input: at most 3 × M + 4 × `size_of::<&[u16]>()` bytes per input
-  byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `Str`
-  (1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
+  byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `usize`
+  (where a string of the table ends, 1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
   (2), `(StrId, u8, Value)` (3), `(StrId, Field)` (2); 3 covers a shared `Vec` that grows with old and new alive; the
   second term is the validation's sets of names and strings. The test (§5.1) computes it from `size_of` (*not run*).
   The `length` of an Array allocates nothing. The decoder has no recursion, no indexing without a bound check, no
@@ -917,7 +917,7 @@ has no value, so `continue` throws `InvalidStateError` (§4.9 `continue`, its [[
   an element. The store limits the bytes of its vector and its table together, so near that limit a long vector can
   leave no room for the table. Where the store refuses an element, the Array is built again from an empty one, element
   after element, as script builds one: a source that the old clone could copy has a clone.
-- **The transaction.** `clone_value_guarded` keeps its shape: inactive before the serializer, restored after only if
+- **The transaction.** `serialize_value_guarded` keeps its shape: inactive before the serializer, restored after only if
   still inactive, also when the clone throws (§4.9), then the caller's `require_active`. §5.11 brackets
   deserialization too; it runs no script, so the bracket's end is not observable.
 - **Error timing.** `put`: steps 6–7 `DataError` before any getter; step 8 key conversion; step 10 the getter's own

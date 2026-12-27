@@ -444,7 +444,7 @@ fn a_key_path_reads_the_fields_of_a_serialized_blob() {
             ("", Invalid),
         ] {
             let key_path = KeyPath::String(path.to_owned());
-            let got = extract_key(&record, record.root(), &key_path, false);
+            let got = extract_key(&record, &key_path, false);
             assert_eq!(got, expected, "{path}");
         }
     });

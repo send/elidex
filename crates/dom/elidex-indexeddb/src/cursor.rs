@@ -256,7 +256,10 @@ fn read_current_value(
         return Ok(());
     };
     let (db_name, store_name) = state.source.db_and_store();
-    entry.value = ops::get(backend, db_name, store_name, &entry.primary_key)?;
+    // An index entry whose record is gone: the value cannot be read.
+    let value = ops::get(backend, db_name, store_name, &entry.primary_key)?
+        .ok_or_else(|| BackendError::NotReadable("a stored value cannot be read".into()))?;
+    entry.value = Some(value);
     Ok(())
 }
 

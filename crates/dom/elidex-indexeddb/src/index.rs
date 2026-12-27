@@ -86,6 +86,7 @@ pub fn create_index(
             store_name,
             index_name,
             key_path,
+            unique,
             multi_entry,
         )
     })
@@ -147,17 +148,13 @@ pub fn index_get(
     let data_table = backend.data_table(db_name, store_name);
     let index_key_bytes = key.serialize();
 
-    backend
-        .conn()
-        .query_row(
-            &format!(
-                "SELECT d.value FROM [{idx_table}] i JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE i.index_key = ?1 ORDER BY i.primary_key ASC LIMIT 1"
-            ),
-            params![index_key_bytes],
-            |row| Ok(util::stored_value(row, 0)),
-        )
-        .optional()?
-        .transpose()
+    let mut select = backend.conn().prepare(&format!(
+        "SELECT d.value FROM [{idx_table}] i JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE i.index_key = ?1 ORDER BY i.primary_key ASC LIMIT 1"
+    ))?;
+    let row = select.query_row(params![index_key_bytes], |row| {
+        Ok(util::stored_value(row, 0))
+    });
+    util::value_step(row.optional())?.transpose()
 }
 
 /// Get the primary key for an index key lookup.
@@ -233,28 +230,45 @@ pub(crate) fn update_indexes_for_put(
             params![pk_bytes],
         )?;
 
-        // Extract index key(s) from value
-        let index_keys = extract_index_keys(value, &idx.key_path, idx.multi_entry, injected);
-        for ik in &index_keys {
-            let ik_bytes = ik.serialize();
-            backend
-                .conn()
-                .execute(
-                    &format!("INSERT INTO [{idx_table}] (index_key, primary_key) VALUES (?1, ?2)"),
-                    params![ik_bytes, pk_bytes],
-                )
-                .map_err(|e| match e {
-                    rusqlite::Error::SqliteFailure(err, _)
-                        if err.code == rusqlite::ErrorCode::ConstraintViolation && idx.unique =>
-                    {
-                        BackendError::ConstraintError(format!(
-                            "Unique index '{}' constraint violation",
-                            idx.name
-                        ))
-                    }
-                    other => BackendError::from(other),
-                })?;
-        }
+        let key_path = KeyPath::String(idx.key_path.clone());
+        let index_keys = extract_index_keys(value, &key_path, idx.multi_entry, injected);
+        insert_entries(
+            backend,
+            &idx_table,
+            &idx.name,
+            idx.unique,
+            &index_keys,
+            &pk_bytes,
+        )?;
+    }
+    Ok(())
+}
+
+/// Write the index entries of one record into the table of an index.
+fn insert_entries(
+    backend: &IdbBackend,
+    idx_table: &str,
+    index_name: &str,
+    unique: bool,
+    index_keys: &[IdbKey],
+    pk_bytes: &[u8],
+) -> Result<(), BackendError> {
+    let mut insert = backend.conn().prepare_cached(&format!(
+        "INSERT INTO [{idx_table}] (index_key, primary_key) VALUES (?1, ?2)"
+    ))?;
+    for ik in index_keys {
+        insert
+            .execute(params![ik.serialize(), pk_bytes])
+            .map_err(|e| match e {
+                rusqlite::Error::SqliteFailure(err, _)
+                    if err.code == rusqlite::ErrorCode::ConstraintViolation && unique =>
+                {
+                    BackendError::ConstraintError(format!(
+                        "Unique index '{index_name}' constraint violation"
+                    ))
+                }
+                other => BackendError::from(other),
+            })?;
     }
     Ok(())
 }
@@ -394,12 +408,11 @@ pub fn get_index_meta(
 /// `injected` is the generated key that the record does not hold.
 fn extract_index_keys(
     value: &SerializedValue,
-    key_path: &str,
+    key_path: &KeyPath,
     multi_entry: bool,
     injected: Option<&InjectedKey>,
 ) -> Vec<IdbKey> {
-    let key_path = KeyPath::String(key_path.to_owned());
-    match extract_key_injected(value, value.root(), &key_path, multi_entry, injected) {
+    match extract_key_injected(value, key_path, multi_entry, injected) {
         KeyPathEval::Key(IdbKey::Array(subkeys)) if multi_entry => subkeys,
         KeyPathEval::Key(key) => vec![key],
         KeyPathEval::Failure | KeyPathEval::Invalid => Vec::new(),
@@ -413,42 +426,30 @@ fn populate_index(
     store_name: &str,
     index_name: &str,
     key_path: &str,
+    unique: bool,
     multi_entry: bool,
 ) -> Result<(), BackendError> {
     let data_table = backend.data_table(db_name, store_name);
     let idx_table = util::index_table_name(db_name, store_name, index_name);
 
-    // Look up whether this index is unique (needed for error mapping).
-    let is_unique =
-        get_index_meta(backend, db_name, store_name, index_name).is_ok_and(|m| m.unique);
+    let key_path = KeyPath::String(key_path.to_owned());
 
     let mut stmt = backend
         .conn()
         .prepare(&format!("SELECT key_data, value FROM [{data_table}]"))?;
     let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
+    while let Some(row) = util::value_step(rows.next())? {
         let pk_bytes: Vec<u8> = row.get(0)?;
         let value = util::stored_value(row, 1)?;
-        let index_keys = extract_index_keys(&value, key_path, multi_entry, None);
-        for ik in &index_keys {
-            let ik_bytes = ik.serialize();
-            backend
-                .conn()
-                .execute(
-                    &format!("INSERT INTO [{idx_table}] (index_key, primary_key) VALUES (?1, ?2)"),
-                    params![ik_bytes, pk_bytes],
-                )
-                .map_err(|e| match e {
-                    rusqlite::Error::SqliteFailure(err, _)
-                        if err.code == rusqlite::ErrorCode::ConstraintViolation && is_unique =>
-                    {
-                        BackendError::ConstraintError(format!(
-                            "Unique index '{index_name}' constraint violation during population"
-                        ))
-                    }
-                    other => BackendError::from(other),
-                })?;
-        }
+        let index_keys = extract_index_keys(&value, &key_path, multi_entry, None);
+        insert_entries(
+            backend,
+            &idx_table,
+            index_name,
+            unique,
+            &index_keys,
+            &pk_bytes,
+        )?;
     }
     Ok(())
 }

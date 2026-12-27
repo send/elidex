@@ -2,11 +2,11 @@
 //! put"): the `DataError` checks at the call site, and the resolution against
 //! the key generator when the operation runs.
 
-use elidex_serialized_value::{Injected, NodeId, SerializedValue, Value};
+use elidex_serialized_value::{Injected, NodeId, SerializedValue};
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
-use crate::key_path::{could_inject, extract_key, own_property, KeyPath, KeyPathEval, Own};
+use crate::key_path::{could_inject, extract_key, injection_point, KeyPath, KeyPathEval};
 
 /// A generated key and where §7.2 puts it: the names of `tail` under the node
 /// `holder`, the last node on the key path that the record has.
@@ -24,22 +24,11 @@ fn inject_key(
     key_path: &str,
     key: f64,
 ) -> Result<InjectedKey, BackendError> {
-    let failed = || BackendError::Internal("Failed to inject auto key into value".into());
-    let &Value::Node(mut holder) = record.root() else {
-        return Err(failed());
-    };
-    let mut names: Vec<&str> = key_path.split('.').collect();
-    let mut hops = 0;
-    while hops + 1 < names.len() {
-        match own_property(record, holder, names[hops]) {
-            Some(Own::Value(Value::Node(next))) => holder = *next,
-            None => break,
-            Some(_) => return Err(failed()),
-        }
-        hops += 1;
-    }
-    let tail = names
-        .drain(hops..)
+    let (holder, hops) = injection_point(record, key_path)
+        .ok_or_else(|| BackendError::Internal("Failed to inject auto key into value".into()))?;
+    let tail = key_path
+        .split('.')
+        .skip(hops)
         .map(|name| name.encode_utf16().collect())
         .collect();
     Ok(InjectedKey { holder, tail, key })
@@ -140,36 +129,10 @@ pub fn check_put_key_post(
     key: Option<IdbKey>,
     value: &SerializedValue,
 ) -> Result<CheckedPutKey, BackendError> {
-    check_reading(key_path, auto_increment, key, |path| KeyPathReading {
-        key: extract_key(
-            value,
-            value.root(),
-            &KeyPath::String(path.to_owned()),
-            false,
-        ),
-        could_inject: could_inject(value, value.root(), path),
-    })
-}
-
-/// What the clone yields for the store's key path.
-struct KeyPathReading {
-    /// §4.5 "add or put" step 11.1.
-    key: KeyPathEval,
-    /// Step 11.4.2 (§7.2).
-    could_inject: bool,
-}
-
-/// [`check_put_key_post`], given what the key path reads.
-fn check_reading(
-    key_path: Option<&str>,
-    auto_increment: bool,
-    key: Option<IdbKey>,
-    evaluate: impl FnOnce(&str) -> KeyPathReading,
-) -> Result<CheckedPutKey, BackendError> {
     check_put_key_pre(key_path, auto_increment, key.is_some())?;
     let key = match (key, key_path) {
         (Some(k), _) => PutKey::Explicit(k),
-        (None, Some(path)) => inline_key(evaluate(path), auto_increment)?,
+        (None, Some(path)) => inline_key(value, path, auto_increment)?,
         (None, None) => PutKey::Generate,
     };
     Ok(CheckedPutKey {
@@ -181,15 +144,19 @@ fn check_reading(
 
 /// §4.5 "add or put" step 11: the key of a value written to an in-line-key
 /// store.
-fn inline_key(reading: KeyPathReading, auto_increment: bool) -> Result<PutKey, BackendError> {
+fn inline_key(
+    value: &SerializedValue,
+    path: &str,
+    auto_increment: bool,
+) -> Result<PutKey, BackendError> {
     let error = |message: &str| Err(BackendError::DataError(message.into()));
-    match reading.key {
+    match extract_key(value, &KeyPath::String(path.to_owned()), false) {
         KeyPathEval::Key(k) => Ok(PutKey::Inline(k)),
         KeyPathEval::Invalid => error("the key path yields an invalid key"),
         KeyPathEval::Failure if !auto_increment => {
             error("no key provided and store has no keyPath or autoIncrement")
         }
-        KeyPathEval::Failure if !reading.could_inject => {
+        KeyPathEval::Failure if !could_inject(value, path) => {
             error("a generated key cannot be injected into the value")
         }
         KeyPathEval::Failure => Ok(PutKey::Generate),
@@ -271,7 +238,10 @@ fn write_key(
 
 #[cfg(test)]
 mod tests {
+    use elidex_serialized_value::{Node, Num};
+
     use super::*;
+    use crate::test_record::{record, Pool, Text};
 
     #[test]
     fn check_put_key_pre_table() {
@@ -295,9 +265,16 @@ mod tests {
         }
     }
 
+    /// The value `{ id: <node> }`.
+    fn id_is(node: Node<Text>) -> SerializedValue {
+        let mut p = Pool::new();
+        let id = p.node(node);
+        let root = p.object(vec![("id", id)]);
+        p.finish(root)
+    }
+
     #[test]
     fn check_put_key_post_table() {
-        use KeyPathEval::{Failure, Invalid, Key};
         #[derive(Debug, PartialEq)]
         enum Outcome {
             Explicit,
@@ -308,34 +285,36 @@ mod tests {
         use Outcome::{Explicit, Generate, Inline, Refused};
         let k = || IdbKey::Number(1.0);
         let id = Some("id");
-        // (key path, auto increment, explicit key, evaluation, could inject)
+        // What the key path "id" reads from each, and whether a generated key
+        // could be injected into it.
+        let found = || record(r#"{"id":1}"#); // a key
+        let missing = || record("{}"); // failure, could inject
+        let text = || record(r#""v""#); // failure, could not inject
+        let invalid = || record(r#"{"id":null}"#); // invalid
+        let date = || id_is(Node::Date(Num::new(0.0)));
+        let binary = || id_is(Node::ArrayBuffer { bytes: vec![1] });
+        // (key path, auto increment, explicit key, value)
         let cases = [
-            (id, false, None, Key(k()), true, Inline),
-            (id, true, None, Key(k()), true, Inline),
-            (id, false, None, Failure, true, Refused), // 11.4.1
-            (id, true, None, Failure, true, Generate),
-            (id, true, None, Failure, false, Refused), // 11.4.2
-            (id, false, None, Invalid, true, Refused), // 11.2
-            (id, true, None, Invalid, true, Refused),  // 11.2, generator or not
-            (id, false, None, Key(IdbKey::Date(0.0)), true, Inline),
-            (id, true, None, Key(IdbKey::Binary(vec![1])), true, Inline),
+            (id, false, None, found(), Inline),
+            (id, true, None, found(), Inline),
+            (id, false, None, missing(), Refused), // 11.4.1
+            (id, true, None, missing(), Generate),
+            (id, true, None, text(), Refused),     // 11.4.2
+            (id, false, None, invalid(), Refused), // 11.2
+            (id, true, None, invalid(), Refused),  // 11.2, generator or not
+            (id, false, None, date(), Inline),
+            (id, true, None, binary(), Inline),
             // Out-of-line stores evaluate nothing.
-            (None, false, Some(k()), Failure, false, Explicit),
-            (None, true, None, Failure, false, Generate),
+            (None, false, Some(k()), text(), Explicit),
+            (None, true, None, text(), Generate),
             // pre runs inside post: steps 6 / 7
-            (None, false, None, Key(k()), true, Refused),
-            (id, false, Some(k()), Key(k()), true, Refused),
-            (id, true, Some(k()), Failure, true, Refused),
+            (None, false, None, found(), Refused),
+            (id, false, Some(k()), found(), Refused),
+            (id, true, Some(k()), missing(), Refused),
         ];
-        for (kp, auto, key, eval, could_inject, expected) in cases {
-            let label = format!("post({kp:?}, {auto}, {key:?}, {eval:?}, {could_inject})");
-            let got = match check_reading(kp, auto, key, |path| {
-                assert_eq!(Some(path), kp);
-                KeyPathReading {
-                    key: eval,
-                    could_inject,
-                }
-            }) {
+        for (row, (kp, auto, key, value, expected)) in cases.into_iter().enumerate() {
+            let label = format!("row {row}: post({kp:?}, {auto}, {key:?})");
+            let got = match check_put_key_post(kp, auto, key, &value) {
                 Ok(checked) => match checked.key {
                     PutKey::Explicit(_) => Explicit,
                     PutKey::Inline(_) => Inline,

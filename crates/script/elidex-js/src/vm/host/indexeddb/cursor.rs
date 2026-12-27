@@ -39,9 +39,8 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::super::serialized_value::deserialize_from_storage;
 use super::value;
-use super::{object_store, request, CursorRecord, IdbCursorState, IdbReadyState};
+use super::{object_store, record, request, IdbCursorState, IdbReadyState, IdbRecordValues};
 use elidex_indexeddb::RequestOperation;
 
 /// `CursorDirection` → its JS string form (§4.9 `direction`).
@@ -112,9 +111,7 @@ pub(super) fn create_cursor(
             source,
             request: req,
             got_value: false,
-            key: JsValue::Undefined,
-            primary_key: JsValue::Undefined,
-            value: JsValue::Undefined,
+            values: IdbRecordValues::UNDEFINED,
         },
     );
     request::async_execute(ctx, req, txn, RequestOperation::CursorOpen, Some(cursor_id))?;
@@ -131,7 +128,7 @@ pub(super) fn create_cursor(
 pub(super) fn iteration_record(
     vm: &mut VmInner,
     cursor_id: ObjectId,
-) -> Result<Option<CursorRecord>, VmError> {
+) -> Result<Option<IdbRecordValues>, VmError> {
     let Some(state) = vm.idb_cursor_states.get_mut(&cursor_id) else {
         return Ok(None);
     };
@@ -141,24 +138,11 @@ pub(super) fn iteration_record(
     let (key, primary_key) = (entry.key.clone(), entry.primary_key.clone());
     // §4.9: a key-only cursor has no `value` attribute, and no value here.
     let stored = state.backend.take_value();
-    // Nothing else keeps a cursor that is being opened, or each converted value
-    // while the later ones are allocated.
+    // Nothing else keeps a cursor that is being opened while its values are
+    // allocated.
     let mut roots = vm.push_stack_scope();
     roots.stack.push(JsValue::Object(cursor_id));
-    let vm = &mut *roots;
-    let key = value::idb_key_to_js(vm, &key);
-    vm.stack.push(key);
-    let primary_key = value::idb_key_to_js(vm, &primary_key);
-    vm.stack.push(primary_key);
-    let value = match stored {
-        Some(record) => deserialize_from_storage(vm, record)?,
-        None => JsValue::Undefined,
-    };
-    Ok(Some(CursorRecord {
-        key,
-        primary_key,
-        value,
-    }))
+    record::record_values(&mut roots, &key, &primary_key, stored).map(Some)
 }
 
 /// W3C IDB §6.7 "iterate a cursor" — the delivery step (called from
@@ -171,15 +155,13 @@ pub(super) fn commit_iteration(
     vm: &mut VmInner,
     request_id: ObjectId,
     cursor_id: ObjectId,
-    record: Option<CursorRecord>,
+    record: Option<IdbRecordValues>,
 ) {
     let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) else {
         return;
     };
     c.got_value = record.is_some();
-    c.key = record.map_or(JsValue::Undefined, |r| r.key);
-    c.primary_key = record.map_or(JsValue::Undefined, |r| r.primary_key);
-    c.value = record.map_or(JsValue::Undefined, |r| r.value);
+    c.values = record.unwrap_or(IdbRecordValues::UNDEFINED);
     if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
         st.ready_state = IdbReadyState::Done;
         st.result = if record.is_some() {
@@ -261,7 +243,7 @@ pub(crate) fn native_cursor_get_key(
         .vm
         .idb_cursor_states
         .get(&id)
-        .map_or(JsValue::Undefined, |c| c.key))
+        .map_or(JsValue::Undefined, |c| c.values.key))
 }
 
 /// `cursor.primaryKey` — the per-iteration primary-key snapshot (§4.9).
@@ -275,7 +257,7 @@ pub(crate) fn native_cursor_get_primary_key(
         .vm
         .idb_cursor_states
         .get(&id)
-        .map_or(JsValue::Undefined, |c| c.primary_key))
+        .map_or(JsValue::Undefined, |c| c.values.primary_key))
 }
 
 /// `cursor.source` → the `IDBObjectStore` / `IDBIndex` (§4.9).
@@ -318,7 +300,7 @@ pub(crate) fn native_cursor_get_value(
         .vm
         .idb_cursor_states
         .get(&id)
-        .map_or(JsValue::Undefined, |c| c.value))
+        .map_or(JsValue::Undefined, |c| c.values.value))
 }
 
 // ---------------------------------------------------------------------------
@@ -529,7 +511,7 @@ pub(crate) fn native_cursor_update(
     object_store::require_active(ctx, txn, "update")?;
     // Step 9, on the clone.
     if let Some((key_path, effective_key)) = in_line_key(ctx, cursor_id)? {
-        let key = extract_key(&record, record.root(), &key_path, false);
+        let key = extract_key(&record, &key_path, false);
         check_cursor_update_key(&key, &effective_key)
             .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     }

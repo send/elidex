@@ -60,8 +60,8 @@ pub(in crate::vm) fn structured_clone(
     deserialize::deserialize(vm, record)
 }
 
-/// HTML §2.7.5 StructuredSerialize, for a value that is stored (IndexedDB §5.11
-/// steps 3-4). It calls getters.
+/// HTML §2.7.6 StructuredSerializeForStorage, for a value that is stored
+/// (IndexedDB §5.11 step 3). It calls getters.
 ///
 /// # Errors
 /// What a getter throws; `DataCloneError` for a value that has no clone; a

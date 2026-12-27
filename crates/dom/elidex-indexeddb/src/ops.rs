@@ -80,6 +80,8 @@ fn store_record(
             value,
             injected,
         } = resolve()?;
+        // Sealing the `Secret` fields before values reach a disk is received by
+        // `#11-idb-origin-backend-not-installed` (plan §4.4).
         backend
             .conn()
             .prepare_cached(&format!(
@@ -140,15 +142,13 @@ pub fn get(
     let key_bytes = key.serialize();
     let table = backend.data_table(db_name, store_name);
 
-    backend
+    let mut select = backend
         .conn()
-        .query_row(
-            &format!("SELECT value FROM [{table}] WHERE key_data = ?1"),
-            params![key_bytes],
-            |row| Ok(crate::util::stored_value(row, 0)),
-        )
-        .optional()?
-        .transpose()
+        .prepare(&format!("SELECT value FROM [{table}] WHERE key_data = ?1"))?;
+    let row = select.query_row(params![key_bytes], |row| {
+        Ok(crate::util::stored_value(row, 0))
+    });
+    crate::util::value_step(row.optional())?.transpose()
 }
 
 /// Check if a key exists (returns the key itself if found).

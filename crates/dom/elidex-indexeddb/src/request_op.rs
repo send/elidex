@@ -138,7 +138,7 @@ pub enum RequestResult {
     /// cursor's primary key, which the host holds).
     Updated,
     /// A cursor open / iteration moved the cursor; the new position is read
-    /// from the cursor state at delivery.
+    /// from the cursor state when the operation has run.
     CursorMoved,
 }
 

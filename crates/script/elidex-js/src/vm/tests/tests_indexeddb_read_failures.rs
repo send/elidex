@@ -105,7 +105,8 @@ const READS: [(&str, &str); 12] = [
     ("i.openCursor()", "c.continuePrimaryKey('b', 2)"),
 ];
 
-/// §4.3's table: the request of the read fails and gives no row.  A cursor keeps
+/// The plan's §4.3 table
+/// (`docs/plans/2026-12-serialized-value-and-idb-storage.md`): the request of the read fails and gives no row.  A cursor keeps
 /// the attributes of its last stop and cannot go on.  A canceled error leaves
 /// the transaction and the store working; another aborts the transaction.
 #[test]
@@ -160,7 +161,8 @@ fn a_value_that_cannot_be_read_fails_the_request() {
     }
 }
 
-/// §4.3's table: these read no value of record 2.
+/// The plan's §4.3 table
+/// (`docs/plans/2026-12-serialized-value-and-idb-storage.md`): these read no value of record 2.
 #[test]
 fn keys_and_passed_over_records_are_read_without_their_values() {
     let walk = "const keys = [];
@@ -237,7 +239,8 @@ fn a_cursor_that_cannot_read_while_committing_aborts() {
     }
 }
 
-/// §4.3's table: `createIndex` decodes each record and deserializes none.
+/// The plan's §4.3 table
+/// (`docs/plans/2026-12-serialized-value-and-idb-storage.md`): `createIndex` decodes each record and deserializes none.
 #[test]
 fn create_index_over_a_record_that_does_not_decode_aborts_the_upgrade() {
     for (broken, expected) in [

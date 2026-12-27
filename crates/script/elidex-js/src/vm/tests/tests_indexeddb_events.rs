@@ -8,7 +8,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm, STORED};
+use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
 
 #[test]
 fn error_event_bubbles_to_transaction_and_preventdefault_cancels_abort() {
@@ -491,8 +491,8 @@ fn idb_prototype_survives_gc_after_global_constructor_deleted() {
 fn add_value_with_nested_function_throws_data_clone_error() {
     with_vm(|vm| {
         // R15 #3 / §5.11: a function (or symbol) nested in an otherwise
-        // serializable value is a `DataCloneError` (HTML §2.7.4 step 21), not a
-        // property that is left out.
+        // serializable value is a `DataCloneError` (HTML §2.7.4 step 22 for a
+        // function, step 6 for a Symbol), not a property that is left out.
         vm.eval(
             "globalThis.__err = 'none';
              const open = indexedDB.open('db_nested_fn', 1);
@@ -556,71 +556,6 @@ fn get_all_with_null_query_returns_all_records() {
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
             "null:1,omitted:1"
-        );
-    });
-}
-
-#[test]
-fn a_platform_or_binary_value_is_stored() {
-    with_vm(|vm| {
-        // §5.11: what has a structured clone is stored and read back equal.
-        vm.eval(&format!(
-            "globalThis.__log = [];
-             {STORED}
-             const open = indexedDB.open('db_binary', 1);
-             open.onupgradeneeded = (e) => {{ e.target.result.createObjectStore('s'); }};
-             open.onsuccess = (e) => {{
-                 const cases = {{
-                     buffer: new ArrayBuffer(4),
-                     typed: new Uint8Array([1, 2, 3]),
-                     view: new DataView(new ArrayBuffer(4)),
-                     err: new Error('x'),
-                     blob: new Blob(['x']),
-                     regexp: /abc/g,
-                 }};
-                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
-                 for (const [name, v] of Object.entries(cases)) {{
-                     stored(store, name, {{ wrapped: v }}, name);
-                 }}
-             }};"
-        ))
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "globalThis.__log.join(',')"),
-            "buffer:same,typed:same,view:same,err:same,blob:same,regexp:same"
-        );
-    });
-}
-
-#[test]
-fn a_value_holding_any_primitive_is_stored() {
-    with_vm(|vm| {
-        vm.eval(&format!(
-            "globalThis.__log = [];
-             {STORED}
-             const open = indexedDB.open('db_prim', 1);
-             open.onupgradeneeded = (e) => {{ e.target.result.createObjectStore('s'); }};
-             open.onsuccess = (e) => {{
-                 const cases = [
-                     ['undef', {{ x: undefined }}],
-                     ['nan', {{ x: NaN }}],
-                     ['nan_wrapper', {{ x: new Number(NaN) }}],
-                     ['inf_wrapper', new Number(-Infinity)],
-                     ['inf', {{ x: Infinity }}],
-                     ['neginf', {{ x: -Infinity }}],
-                     ['bigint', {{ x: 10n }}],
-                     ['arr_undef', [undefined]],
-                     ['negzero', {{ x: -0 }}],
-                 ];
-                 const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
-                 for (const [name, v] of cases) stored(store, name, v, name);
-             }};"
-        ))
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "globalThis.__log.join(',')"),
-            "undef:same,nan:same,nan_wrapper:same,inf_wrapper:same,inf:same,\
-             neginf:same,bigint:same,arr_undef:same,negzero:same"
         );
     });
 }

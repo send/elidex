@@ -3,90 +3,92 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_string, with_vm, ATTEMPT, STORED};
+use super::tests_indexeddb_common::{eval_string, in_store, script_log, with_vm};
 
-/// Runs `script`, then the tasks it queues, and returns `__log`.
-fn logged(script: &str) -> String {
-    with_vm(|vm| {
-        vm.eval(&format!(
-            "globalThis.__log = [];
-             {STORED}
-             {ATTEMPT}
-             {script}"
-        ))
-        .unwrap();
-        eval_string(vm, "globalThis.__log.join('; ')")
-    })
-}
-
-/// Runs `body` on `store`, a new store made with `options` that has an index on
-/// each path of `indexes` (named by its path), in its upgrade.
-fn in_store(options: &str, indexes: &str, body: &str) -> String {
-    logged(&format!(
-        "const open = indexedDB.open('storage', 1);
-         open.onupgradeneeded = () => {{
-             const store = open.result.createObjectStore('s', {options});
-             for (const i of {indexes}) store.createIndex(i, i);
-             {body}
-         }};"
-    ))
-}
-
-/// The values of Appendix A, each at the top and under a property, in a store
-/// with an index.
+/// The values of Appendix A of
+/// `docs/plans/2026-12-serialized-value-and-idb-storage.md` and a CryptoKey,
+/// each at the top, under a property and in an Array, in a store without an
+/// index and in one with an index.
 #[test]
-fn each_value_is_read_back_from_a_store_with_an_index() {
-    let got = in_store(
-        "",
-        "['i']",
-        r"const nan = new Float64Array(new Uint8Array([1, 0, 0, 0, 0, 0, 248, 127]).buffer)[0];
-         const cycle = {}; cycle.self = cycle;
-         const shared = { n: 1 };
-         const values = [
-             new Date(0), undefined, { a: undefined }, NaN, Infinity, 1e400, 5n, Object(1n),
-             new ArrayBuffer(2), new Uint8Array([1, 2]), new DataView(new ArrayBuffer(2)),
-             new Blob(['abc'], { type: 'text/plain' }), /a/gi, new RangeError('m'), cycle,
-             Object.assign([1], { k: 5 }), new Map([[1, 2]]), new Set([1]), { m: new Map([[1, 2]]) },
-             -0, [-0], [1, , 3], [1, ,], { a: shared, b: shared },
-             new String('s'), new Number(2), new Boolean(false),
-             '\ud800', { ['\udc00']: 1 }, new ImageData(1, 1), nan, 0n, Object(0n),
-         ];
-         values.forEach((v, n) => {
-             stored(store, n + ' top', v, 2 * n);
-             stored(store, n + ' under', { i: n, v }, 2 * n + 1);
-         });
-         const r = store.get(2 * 23);
-         r.onsuccess = () => __log.push('shared ' + (r.result.a === r.result.b));
-         const all = store.count(), indexed = store.index('i').count();
-         all.onsuccess = () => __log.push('records ' + (all.result === 2 * values.length));
-         indexed.onsuccess = () => __log.push('indexed ' + (indexed.result === values.length));",
-    );
-    let lines: Vec<_> = got.split("; ").collect();
-    assert_eq!(lines.len(), 33 * 2 + 3, "{got}");
-    let (rows, checks) = lines.split_at(33 * 2);
-    assert!(rows.iter().all(|line| line.ends_with(":same")), "{got}");
-    assert_eq!(checks, ["shared true", "records true", "indexed true"]);
+fn each_value_is_read_back_with_and_without_an_index() {
+    for indexes in ["[]", "['i']"] {
+        let got = script_log(&format!(
+            r"const nan = new Float64Array(new Uint8Array([1, 0, 0, 0, 0, 0, 248, 127]).buffer)[0];
+             const cycle = {{}}; cycle.self = cycle;
+             const shared = {{ n: 1 }};
+             const values = [
+                 new Date(0), undefined, {{ a: undefined }}, NaN, Infinity, 1e400, 5n, Object(1n),
+                 new ArrayBuffer(2), new Uint8Array([1, 2]), new DataView(new ArrayBuffer(2)),
+                 new Blob(['abc'], {{ type: 'text/plain' }}), /a/gi, new RangeError('m'), cycle,
+                 Object.assign([1], {{ k: 5 }}), new Map([[1, 2]]), new Set([1]),
+                 {{ m: new Map([[1, 2]]) }}, -0, [-0], [1, , 3], [1, ,], {{ a: shared, b: shared }},
+                 new String('s'), new Number(2), new Boolean(false),
+                 '\ud800', {{ ['\udc00']: 1 }}, new ImageData(1, 1), nan, 0n, Object(0n),
+                 new Number(NaN), new Number(-Infinity), -Infinity, [undefined], new Error('m'),
+                 {{ x: 1 }}, [1],
+             ];
+             const run = (key) => {{
+                 values.push(key);
+                 const open = indexedDB.open('storage', 1);
+                 open.onupgradeneeded = () => {{
+                     const store = open.result.createObjectStore('s');
+                     for (const i of {indexes}) store.createIndex(i, i);
+                     values.forEach((v, n) => {{
+                         stored(store, n + ' top', v, 3 * n);
+                         stored(store, n + ' under', {{ i: n, v }}, 3 * n + 1);
+                         stored(store, n + ' in', [[v]], 3 * n + 2);
+                     }});
+                     const r = store.get(3 * 23);
+                     r.onsuccess = () => __log.push('shared ' + (r.result.a === r.result.b));
+                     const all = store.count();
+                     all.onsuccess = () =>
+                         __log.push('records ' + (all.result === 3 * values.length));
+                     for (const i of {indexes}) {{
+                         const indexed = store.index(i).count();
+                         indexed.onsuccess = () =>
+                             __log.push('indexed ' + (indexed.result === values.length));
+                     }}
+                 }};
+             }};
+             crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-CTR', false, ['encrypt'])
+                 .then(run).catch((e) => __log.push('setup ' + e.name + ' ' + e.message));",
+        ));
+        let mut want = vec!["shared true", "records true"];
+        if indexes != "[]" {
+            want.push("indexed true");
+        }
+        let lines: Vec<_> = got.split("; ").collect();
+        assert_eq!(lines.len(), 41 * 3 + want.len(), "{indexes}: {got}");
+        let (rows, checks) = lines.split_at(41 * 3);
+        assert!(
+            rows.iter().all(|line| line.ends_with(":same")),
+            "{indexes}: {got}"
+        );
+        assert_eq!(checks, want, "{indexes}");
+    }
 }
 
 /// 200 and 2,000 levels: HTML §2.7 has no limit of depth.
 #[test]
 fn a_deeply_nested_value_is_put_and_read_back() {
-    for levels in [200, 2000] {
-        let got = in_store(
-            "",
-            "['i']",
-            &format!(
-                "let v = 7; for (let i = 0; i < {levels}; i++) v = [v];
-                 store.put({{ i: 1, v }}, 1);
-                 const r = store.index('i').get(1);
-                 r.onsuccess = () => {{
-                     let w = r.result.v, depth = 0;
-                     for (; Array.isArray(w); w = w[0]) depth++;
-                     __log.push(depth + ' ' + w);
-                 }};"
-            ),
-        );
-        assert_eq!(got, format!("{levels} 7"));
+    for (indexes, source) in [("[]", "store"), ("['i']", "store.index('i')")] {
+        for levels in [200, 2000] {
+            let got = in_store(
+                "",
+                indexes,
+                &format!(
+                    "let v = 7; for (let i = 0; i < {levels}; i++) v = [v];
+                     store.put({{ i: 1, v }}, 1);
+                     const r = {source}.get(1);
+                     r.onsuccess = () => {{
+                         let w = r.result.v, depth = 0;
+                         for (; Array.isArray(w); w = w[0]) depth++;
+                         __log.push(depth + ' ' + w);
+                     }};"
+                ),
+            );
+            assert_eq!(got, format!("{levels} 7"), "{indexes}");
+        }
     }
 }
 
@@ -163,7 +165,7 @@ fn key_paths_yield_keys_from_the_record() {
 /// of their own, and the value keeps its hole.
 #[test]
 fn a_multi_entry_index_over_an_array_with_a_hole() {
-    let got = logged(
+    let got = script_log(
         "const open = indexedDB.open('multi', 1);
          open.onupgradeneeded = () => {
              const store = open.result.createObjectStore('s');
@@ -308,7 +310,7 @@ fn a_generated_key_is_in_the_value_and_in_the_indexes() {
 /// key that it would have taken.
 #[test]
 fn a_violated_unique_index_keeps_the_generated_key() {
-    let got = logged(
+    let got = script_log(
         "const open = indexedDB.open('unique', 1);
          open.onupgradeneeded = () => {
              const store = open.result.createObjectStore('s',

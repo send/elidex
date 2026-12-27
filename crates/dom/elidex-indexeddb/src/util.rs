@@ -6,23 +6,32 @@ use rusqlite::types::ValueRef;
 use crate::backend::BackendError;
 use crate::key::IdbKey;
 
+/// `NotReadableError` for a stored value: §6.2 step 3 of "retrieve a value from
+/// an object store", and VM-defined for the other reads and for a record that
+/// does not decode.
+fn not_readable(detail: &str) -> BackendError {
+    tracing::debug!("a stored value cannot be read: {detail}");
+    BackendError::NotReadable("a stored value cannot be read".into())
+}
+
+/// The result of a step of a statement that selects the value column.  `SQLite`
+/// reads the column while it steps, so an error of the step is a failure to read
+/// the value.  A failure to prepare the statement is not one.
+pub(crate) fn value_step<T>(step: rusqlite::Result<T>) -> Result<T, BackendError> {
+    step.map_err(|e| not_readable(&e.to_string()))
+}
+
 /// The record in the column `index` of `row`.  Every failure to read the column
-/// is `NotReadableError` (§6.2 step 3); a failure of the statement is not one.
+/// is [`not_readable`].
 pub(crate) fn stored_value(
     row: &rusqlite::Row<'_>,
     index: usize,
 ) -> Result<SerializedValue, BackendError> {
-    let not_readable = |detail: String| {
-        tracing::debug!("a stored value cannot be read: {detail}");
-        BackendError::NotReadable("a stored value cannot be read".into())
-    };
-    let column = row
-        .get_ref(index)
-        .map_err(|e| not_readable(e.to_string()))?;
+    let column = value_step(row.get_ref(index))?;
     let ValueRef::Blob(bytes) = column else {
-        return Err(not_readable("the column is no BLOB".into()));
+        return Err(not_readable("the column is no BLOB"));
     };
-    SerializedValue::decode(bytes).map_err(|e| not_readable(format!("{e:?}")))
+    SerializedValue::decode(bytes).map_err(|e| not_readable(&format!("{e:?}")))
 }
 
 /// A stored key.  One that cannot be read is an error here, never a record that

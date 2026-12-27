@@ -44,6 +44,16 @@ pub(super) fn abort_signal(
 }
 
 // --- IndexedDB (D-20 `#11-indexed-db-vm`) ---
+fn mark_record_values(
+    values: crate::vm::host::indexeddb::IdbRecordValues,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    mark_value(values.key, obj_marks, work);
+    mark_value(values.primary_key, obj_marks, work);
+    mark_value(values.value, obj_marks, work);
+}
+
 pub(super) fn idb_request(
     obj_idx: u32,
     idb_request_states: &HashMap<ObjectId, crate::vm::host::indexeddb::IdbRequestState>,
@@ -79,9 +89,7 @@ pub(super) fn idb_request(
             }) => {
                 mark_object(*cursor_id, obj_marks, work);
                 if let Some(record) = record {
-                    mark_value(record.key, obj_marks, work);
-                    mark_value(record.primary_key, obj_marks, work);
-                    mark_value(record.value, obj_marks, work);
+                    mark_record_values(*record, obj_marks, work);
                 }
             }
             Some(crate::vm::host::indexeddb::DeferredOutcome::Deleted { .. }) | None => {}
@@ -153,14 +161,12 @@ pub(super) fn idb_index(
 
 pub(super) fn idb_record(
     obj_idx: u32,
-    idb_record_states: &HashMap<ObjectId, crate::vm::host::indexeddb::IdbRecordState>,
+    idb_record_states: &HashMap<ObjectId, crate::vm::host::indexeddb::IdbRecordValues>,
     obj_marks: &mut [u64],
     work: &mut Vec<u32>,
 ) {
-    if let Some(state) = idb_record_states.get(&ObjectId(obj_idx)) {
-        mark_value(state.key, obj_marks, work);
-        mark_value(state.primary_key, obj_marks, work);
-        mark_value(state.value, obj_marks, work);
+    if let Some(values) = idb_record_states.get(&ObjectId(obj_idx)) {
+        mark_record_values(*values, obj_marks, work);
     }
 }
 
@@ -173,9 +179,7 @@ pub(super) fn idb_cursor(
     if let Some(state) = idb_cursor_states.get(&ObjectId(obj_idx)) {
         mark_object(state.source, obj_marks, work);
         mark_object(state.request, obj_marks, work);
-        mark_value(state.key, obj_marks, work);
-        mark_value(state.primary_key, obj_marks, work);
-        mark_value(state.value, obj_marks, work);
+        mark_record_values(state.values, obj_marks, work);
     }
 }
 
