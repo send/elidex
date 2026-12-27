@@ -175,7 +175,7 @@ fn extract_charset(content_type: &str) -> Option<String> {
 }
 
 /// Create a GET request with no headers or body for the given URL.
-fn make_get_request(url: url::Url) -> elidex_net::Request {
+pub(super) fn make_get_request(url: url::Url) -> elidex_net::Request {
     elidex_net::Request {
         method: "GET".to_string(),
         url,

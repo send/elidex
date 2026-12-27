@@ -14,6 +14,7 @@
 
 pub mod document_scheme;
 mod image_decode;
+mod image_requests;
 pub mod loader;
 pub mod navigation;
 pub mod resource;
