@@ -78,15 +78,13 @@ record format.
 `ResourceLimit` to `RangeError`, as today. `Display` for `VmError` uses the same function through `name()`, and its
 text does not change. `InternalError` has no class in any spec and stays an `Error` (VM-defined).
 
-**For the driver: `VmErrorKind::CompileError`.** One path gives it to script. `importScripts` compiles the imported
+**`VmErrorKind::CompileError` gives `SyntaxError`** (decided by the driver). One path gives it to script. `importScripts` compiles the imported
 source (`vm/host/worker_scope.rs`), and a parse error arrives as a plain `Error`. The spec asks for a SyntaxError:
 ParseScript (ECMA-262 §16.1.5) returns SyntaxError objects, *create a classic script* step 11.1 stores the first as the
 error to rethrow, and *run a classic script* steps 6 and 8.1 (HTML §8.1.4.4) rethrow it.
 
-Either (a) E2 maps `CompileError` to `SyntaxError` in `error_class()`, one arm and one cell (`Display` keeps its own
-arm), or (b) E2 leaves it and the driver asks the PM for a receiver. Recommended: (a), because it is the choice of a
-class at a construction site, which is axis B. The brief does not name it, so the driver decides. The tables below mark
-what depends on it with "(a)".
+So `error_class()` has one arm more, from `CompileError` to `SyntaxError`. It is the choice of a class at a construction
+site, which is axis B. `Display` keeps its own arm for `CompileError`, so the text on the Rust side does not change.
 
 ### §1.3 One installer for the ten classes under Error
 
@@ -150,7 +148,7 @@ Nothing in `vm/host/wasm/` reads it. No reader asks for an own property, so none
 | `this.name = 'M'` in a constructor makes an **enumerable** own property, so `Object.keys` and `JSON.stringify` show it. Today it writes to the hidden one | the same, and §10.1.9.1 OrdinarySet |
 | A clone has no own `name` | HTML §2.7.7 step 22 |
 | `throw Object.create(TypeError.prototype)` prints `Uncaught TypeError` | VM-defined text |
-| (a) A parse error in `importScripts` is a SyntaxError | §1.2 |
+| A parse error in `importScripts` is a SyntaxError | §1.2 |
 
 ### §1.7 DOMException
 
@@ -206,7 +204,7 @@ one line of the installer that P writes; alone it would edit the same function t
 | ECMA-262 §5.2.4.2 Throw | — | one class for each `VmErrorKind` | `vm_error_to_thrown` | ✓ | yes |
 | ECMA-262 §10.1.14 GetPrototypeFromConstructor ( ctor, intrinsicDefaultProto ) | 3, 6 | not met (§1.8) | none | ✓ (no touch) | no |
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 22.1-22.7 | seven names | `error_intrinsic_prototype` | ✓ | yes |
-| WHATWG HTML §8.1.4.4 Calling scripts | run a classic script, 6 and 8.1 | (a) parse error, rethrow | `error_class` | ✓ | yes |
+| WHATWG HTML §8.1.4.4 Calling scripts | run a classic script, 6 and 8.1 | parse error, rethrow | `error_class` | ✓ | yes |
 | WebAssembly JavaScript Interface §5.10 Error Objects | 2.1 | three classes | `install_error_class`, `wasm_error_to_js_value` | ✓, but for the attributes of `constructor` | yes |
 
 Attributes that a clause does not name are { W, ¬E, C } (ECMA-262 §18).
@@ -230,14 +228,14 @@ and 943 lines. "Red" is the expected result at the base; the implementation runs
 | T-WASM-SHAPE | The three Wasm classes, in the same three realms: the parent of constructor and prototype, `name`, `message`. It does not assert the attributes of `constructor`, which are installer PR 4's | red (constructor's parent) |
 | T-MAKE | For each of the eleven classes, with and without `new`: the prototype is the class's; own names are `message` when given (plus `errors` for AggregateError), and no `message` for no argument and for `undefined` | red |
 | T-THROW | One script for each class: `null.x`, an undeclared name, `new Array(-1)`, `JSON.parse('{')`, `decodeURIComponent('%')`. The caught error's prototype is the class's and its only own name is `message` | red |
-| T-THROW-KIND | Unit: `vm_error_to_thrown` for each `VmErrorKind`, through an exhaustive `match` so that a new kind does not compile without a row. `ResourceLimit` gives RangeError, `InternalError` gives Error, (a) `CompileError` gives SyntaxError | red |
+| T-THROW-KIND | Unit: `vm_error_to_thrown` for each `VmErrorKind`, through an exhaustive `match` so that a new kind does not compile without a row. `ResourceLimit` gives RangeError, `InternalError` gives Error, `CompileError` gives SyntaxError | red |
 | T-ANY | `Promise.any([])` and `Promise.any([Promise.reject(1)])`: %AggregateError.prototype%, own names `message` and `errors` | red |
 | T-WASM-BRIDGE | A compile error, a link error and a trap: the prototype of each class, own name `message` | green, stays |
 | T-SUBCLASS | `class X extends RangeError`: instance, prototype and static chains; `new X().name` is `'RangeError'`; with a `name` on `X.prototype`, that one, also in `String(e)`; `this.name = 'X'` is own and enumerable | red |
 | T-CLONE | For `Error` and the six: the clone has the class's prototype and no own `name`. A TypeError whose `name` is set to `'RangeError'` clones on %RangeError.prototype%. AggregateError and the Wasm classes clone on %Error.prototype%. One row in a worker realm | red |
 | T-DOMEX | `new DOMException('m', 'SyntaxError')`: `instanceof Error`, and of none of the six; `Object.getPrototypeOf(DOMException) === Function.prototype` | red (the six) |
 | T-PROTO-FIXED | Assigning or redefining `prototype` on `TypeError` and on a class that extends it throws a TypeError, and `new` still gives the old prototype | green, stays |
-| T-IMPORT (a) | `importScripts` of a source that does not parse throws an error with %SyntaxError.prototype% | red |
+| T-IMPORT | `importScripts` of a source that does not parse throws an error with %SyntaxError.prototype% | red |
 | T-GC | `gc/tests.rs`: after all globals are deleted and a collection, every element of `error_prototypes` is alive, in the three realms of that test | new |
 
 ### §4.2 Existing tests that change
@@ -294,7 +292,7 @@ it. T-THROW-KIND checks every kind, so no class depends on such a test.
 |---|---|
 | M1 The throw path uses `Error.prototype` for every kind (the PM's) | T-THROW, T-THROW-KIND, and the tests of §4.3 |
 | M2 One wrong class in the throw path: `RangeError` gives `TypeError` | T-THROW, T-THROW-KIND |
-| M3a-f Each arm of `error_class()` gives `Error`: Type, Reference, Range, ResourceLimit, Syntax, Uri; (a) CompileError | T-THROW-KIND, one row each |
+| M3a-g Each arm of `error_class()` gives `Error`: Type, Reference, Range, ResourceLimit, Syntax, Uri, CompileError | T-THROW-KIND, one row each |
 | M4a-f Each arm of `error_intrinsic_prototype` but `Error` gives `Error` | T-CLONE, one row each |
 | M5 The `Error` arm of the same table gives `TypeError` | T-CLONE |
 | M6 The constructors' [[Prototype]] stays %Function.prototype%: for the ECMAScript rows, and for the Wasm rows | T-SHAPE; T-WASM-SHAPE |
@@ -341,9 +339,8 @@ Statements in other plans that are true until E2 lands, and that commit 3 correc
 for ECMA-262 §20.5.6.2, its sentence on %Error% and its row of this slot; the native-construct contract's rows that
 list `EvalError` as absent and the prototypes as open.
 
-## §6. Open points
+## §6. Open point
 
-1. For the driver: §1.2, `CompileError` as SyntaxError. Recommended: in E2.
-2. For the driver: the umbrella §5 owes a pointer row **NE** in the VM P4 slice plan, which was never written
-   (`grep -c '\*\*NE\*\*' docs/plans/2026-07-vm-p4-slice-plan.md` gives 0). E2 closes the slot, so the row would point to
-   closed work. Recommended: withdraw the obligation in commit 3, with the PM's agreement.
+For the PM: the umbrella §5 owes a pointer row **NE** in the VM P4 slice plan, which was never written
+(`grep -c '\*\*NE\*\*' docs/plans/2026-07-vm-p4-slice-plan.md` gives 0). E2 closes the slot, so the row would point to
+closed work. Recommended: withdraw the obligation in commit 3.
