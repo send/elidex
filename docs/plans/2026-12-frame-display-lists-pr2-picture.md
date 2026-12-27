@@ -1,7 +1,7 @@
 # A frame's display list by reference (PR 2 of the frame display lists)
 
 - **Program**: `docs/plans/2026-12-frame-display-lists.md` (umbrella), row 2 of its §8. Its decisions hold: the item (§4), the message and the table (§5.1), the lifetime (§5.3), the drawing side (§5.4). This plan says where each piece goes in the code of today, what the umbrella left open, and how each promise is tested.
-- **Base**: `origin/main` at `905d17e7e`. Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`. Everything was read, nothing was run.
+- **Base**: `origin/main` at `4200f02c2`. Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`. Everything was read, nothing was run.
 - **Before it**: PRs 0, 1 and O, the opacity groups and one turn for every document are on main. **After it**: PR 3.
 - **Not here**: which document updates and when (PR 3), painting a frame that has its own thread (PR 4). A page still renders when a frame in its thread does.
 
