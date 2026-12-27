@@ -181,7 +181,7 @@ const EVERY_SCOPE: &str =
     PromiseRejectionEvent Blob File FileList FileReader ByteLengthQueuingStrategy \
     CountQueuingStrategy ReadableStream ReadableStreamDefaultController \
     ReadableStreamDefaultReader CSS Cache CacheStorage Crypto CryptoKey SubtleCrypto \
-    DOMException DOMRect DOMRectReadOnly FormData ProgressEvent Headers Request Response \
+    DOMException DOMRect DOMRectReadOnly DOMStringList FormData ProgressEvent Headers Request Response \
     IDBCursor IDBCursorWithValue IDBDatabase IDBFactory IDBIndex IDBKeyRange IDBObjectStore \
     IDBOpenDBRequest IDBRecord IDBRequest IDBTransaction IDBVersionChangeEvent TextDecoder TextEncoder \
     URL URLSearchParams WebSocket console WebAssembly";

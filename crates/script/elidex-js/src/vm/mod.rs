@@ -2051,6 +2051,9 @@ pub(crate) struct VmInner {
     /// `Object.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) file_list_prototype: Option<ObjectId>,
+    /// `DOMStringList.prototype` (HTML §2.6.5).
+    #[cfg(feature = "engine")]
+    pub(crate) dom_string_list_prototype: Option<ObjectId>,
     /// Per-`File` out-of-band state, keyed by the File instance's
     /// `ObjectId`.  Holds the link to the backing Blob wrapper
     /// (`blob_id`), the file `name`, and `lastModified` epoch ms.
@@ -2340,7 +2343,7 @@ pub(crate) struct VmInner {
     /// on [`Vm::unbind`]: the values are copies that refer to no entity or
     /// connection.
     #[cfg(feature = "engine")]
-    pub(crate) idb_record_states: HashMap<ObjectId, host::indexeddb::IdbRecordState>,
+    pub(crate) idb_record_states: HashMap<ObjectId, host::indexeddb::IdbRecordValues>,
     /// IDB interface prototypes (installed once at global registration).
     #[cfg(feature = "engine")]
     pub(crate) idb_factory_prototype: Option<ObjectId>,

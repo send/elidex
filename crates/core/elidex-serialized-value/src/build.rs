@@ -58,7 +58,7 @@ pub(crate) fn saturate(n: usize) -> u32 {
 }
 
 /// The end of `more` items added at `from`, where it fits `u32`.
-fn end_of(from: usize, more: usize) -> Result<usize, BuildError> {
+pub(crate) fn end_of(from: usize, more: usize) -> Result<usize, BuildError> {
     from.checked_add(more)
         .filter(|&end| u32::try_from(end).is_ok())
         .ok_or(BuildError::TooLarge)

@@ -9,6 +9,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::value;
 
 /// Allocate an `IDBKeyRange` wrapper holding the backend range value.
@@ -44,7 +45,7 @@ pub(crate) fn native_key_range_only(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let arg = value::require_arg(args, 0, "IDBKeyRange", "only", 1)?;
+    let arg = require_arg(args, 0, "IDBKeyRange", "only", 1)?;
     let key = value::js_to_idb_key(ctx, arg)?;
     Ok(JsValue::Object(create_key_range(
         ctx.vm,
@@ -58,7 +59,7 @@ pub(crate) fn native_key_range_lower_bound(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let arg = value::require_arg(args, 0, "IDBKeyRange", "lowerBound", 1)?;
+    let arg = require_arg(args, 0, "IDBKeyRange", "lowerBound", 1)?;
     let key = value::js_to_idb_key(ctx, arg)?;
     let open = ctx.to_boolean(args.get(1).copied().unwrap_or(JsValue::Undefined));
     Ok(JsValue::Object(create_key_range(
@@ -73,7 +74,7 @@ pub(crate) fn native_key_range_upper_bound(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let arg = value::require_arg(args, 0, "IDBKeyRange", "upperBound", 1)?;
+    let arg = require_arg(args, 0, "IDBKeyRange", "upperBound", 1)?;
     let key = value::js_to_idb_key(ctx, arg)?;
     let open = ctx.to_boolean(args.get(1).copied().unwrap_or(JsValue::Undefined));
     Ok(JsValue::Object(create_key_range(
@@ -89,8 +90,8 @@ pub(crate) fn native_key_range_bound(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let lower_arg = value::require_arg(args, 0, "IDBKeyRange", "bound", 2)?;
-    let upper_arg = value::require_arg(args, 1, "IDBKeyRange", "bound", 2)?;
+    let lower_arg = require_arg(args, 0, "IDBKeyRange", "bound", 2)?;
+    let upper_arg = require_arg(args, 1, "IDBKeyRange", "bound", 2)?;
     let lower = value::js_to_idb_key(ctx, lower_arg)?;
     let upper = value::js_to_idb_key(ctx, upper_arg)?;
     let lower_open = ctx.to_boolean(args.get(2).copied().unwrap_or(JsValue::Undefined));
@@ -112,7 +113,7 @@ pub(crate) fn native_key_range_includes(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_key_range_this(ctx, this, "includes")?;
-    let arg = value::require_arg(args, 0, "IDBKeyRange", "includes", 1)?;
+    let arg = require_arg(args, 0, "IDBKeyRange", "includes", 1)?;
     let key = value::js_to_idb_key(ctx, arg)?;
     let included = ctx
         .vm

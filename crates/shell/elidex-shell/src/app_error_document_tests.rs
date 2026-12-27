@@ -265,7 +265,7 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
         crate::ipc::ViewportCell::new(elidex_plugin::Size::new(800.0, 600.0)),
         Box::new(|| {}),
     );
-    let profile = std::env::temp_dir().join(format!("elidex-visits-{}", uuid::Uuid::new_v4()));
+    let profile = elidex_storage_core::ProfileRoot::temporary().unwrap();
     let mut app = app_at("<p>idle</p>", base());
     app.browser_db = Some(elidex_storage_core::BrowserDb::open(&profile).unwrap());
     let mut tabs = TabManager::new();
@@ -310,5 +310,4 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
 
     app.tab_manager.take().unwrap().shutdown_all();
     drop(app);
-    let _ = std::fs::remove_dir_all(profile);
 }

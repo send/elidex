@@ -17,12 +17,13 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, JsCloneValue};
+use super::super::idl_coerce::require_arg;
+use super::super::serialized_value::serialize_for_storage;
+use super::value;
 use super::{cursor, index, request, txn, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
-use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
-use elidex_indexeddb::ops::KeyPathReading;
 use elidex_indexeddb::{BackendError, IdbBackend, KeyQuery, RecordSource, RequestOperation};
+use elidex_serialized_value::SerializedValue;
 
 /// The object store handle of `txn` for the store of that name now (§2.2.1: one
 /// for each store and transaction), made if there is none yet; `NotFoundError`
@@ -156,20 +157,19 @@ pub(super) fn require_writable(
     }
 }
 
-/// §5.11 clone with the transaction-inactive guard: the transaction is set
-/// inactive for the duration of the structured clone so script that the clone
-/// step can run (a getter) cannot issue a request against it.  The caller holds
-/// a stack scope for the clone ([`value::clone_for_storage`]).
-pub(super) fn clone_value_guarded(
+/// §5.11 "clone a value", which the VM does as the serialization half: the
+/// record that is stored.  The transaction is inactive meanwhile, so script that
+/// the serialization runs (a getter) cannot issue a request against it.
+pub(super) fn serialize_value_guarded(
     ctx: &mut NativeContext<'_>,
     txn: ObjectId,
     value: JsValue,
-) -> Result<JsValue, VmError> {
+) -> Result<SerializedValue, VmError> {
     let prev = ctx.vm.idb_transaction_states.get(&txn).map(|s| s.state);
     if let Some(s) = ctx.vm.idb_transaction_states.get_mut(&txn) {
         s.state = IdbTxnState::Inactive;
     }
-    let result = value::clone_for_storage(ctx.vm, value);
+    let result = serialize_for_storage(ctx.vm, value);
     // Restore the pre-clone state ONLY if the clone left the txn inactive
     // (i.e. untouched). A getter that called
     // `txn.abort()` while inactive already moved the txn to Finished and rolled
@@ -249,7 +249,7 @@ pub(crate) fn native_os_get_auto_increment(
     Ok(JsValue::Boolean(auto_increment))
 }
 
-/// `store.indexNames` (§4.5).  Sorted `Array<string>` (no `DOMStringList`).
+/// `store.indexNames` (§4.5).
 pub(crate) fn native_os_get_index_names(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -259,15 +259,10 @@ pub(crate) fn native_os_get_index_names(
     let (db, store, _) = store_ctx(ctx, id)?;
     let backend = ctx.vm.require_idb_backend()?;
     // The indexes of a deleted store are gone with it.
-    let mut names = check_source(ctx.vm, &backend, id)
+    let names = check_source(ctx.vm, &backend, id)
         .and_then(|()| backend.list_index_names(&db, &store))
         .unwrap_or_default();
-    names.sort();
-    let elems: Vec<JsValue> = names
-        .iter()
-        .map(|n| JsValue::String(ctx.vm.strings.intern(n)))
-        .collect();
-    Ok(JsValue::Object(ctx.vm.create_array_object(elems)))
+    Ok(value::sorted_name_list(ctx.vm, names))
 }
 
 /// `store.transaction` → the owning `IDBTransaction` (§4.5).
@@ -302,7 +297,7 @@ fn add_or_put(
     require_writable(ctx, txn, method)?;
     // WebIDL: the value argument is required (the key, arg 1, is optional) —
     // a missing value is a TypeError, not an `undefined` value to clone.
-    value::require_arg(args, 0, "IDBObjectStore", method, 1)?;
+    require_arg(args, 0, "IDBObjectStore", method, 1)?;
     let key_arg = args.get(1).copied().filter(|k| *k != JsValue::Undefined);
     // §4.5 add or put steps 6-7: the `DataError`s that need neither the key's
     // value nor the clone come first, so a refused add()/put() runs no getter.
@@ -320,12 +315,9 @@ fn add_or_put(
     let key = key_arg.map(|k| value::js_to_idb_key(ctx, k)).transpose()?;
     // An indexed key getter can abort the transaction before cloning.
     require_active(ctx, txn, method)?;
-    // Step 10: clone the value (txn inactive during the clone, §5.11).  The
-    // scope keeps the clone alive until it is stored.
-    let mut roots = ctx.vm.push_stack_scope();
-    let ctx = &mut NativeContext::new_call(&mut roots);
+    // Step 10: clone the value (txn inactive during the clone, §5.11).
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    let clone = clone_value_guarded(ctx, txn, value)?;
+    let record = serialize_value_guarded(ctx, txn, value)?;
     // The clone may have run user JS that aborted / finished the txn; the
     // transaction must still be active to take the write.
     require_active(ctx, txn, method)?;
@@ -343,21 +335,10 @@ fn add_or_put(
         key_path.as_deref(),
         auto_increment,
         key,
-        |path| {
-            let reader = &mut JsCloneValue(ctx.vm);
-            KeyPathReading {
-                key: extract_key(reader, clone, &KeyPath::String(path.to_owned()), false),
-                could_inject: could_inject(reader, clone, path),
-                storage_can_inject: storage_can_inject(reader, clone, path),
-            }
-        },
+        &record,
     )
     .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    // The storage form's own limits (VM-defined) come after the spec's steps.
-    let json = value::clone_to_json(ctx, clone)?;
-    let record = checked.into_record(json).ok_or_else(|| {
-        value::reject_unstorable(ctx, "a generated key in an Array or primitive wrapper")
-    })?;
+    let record = checked.into_record(record);
     let op = if is_add {
         RequestOperation::Add {
             db_name: db,
@@ -401,7 +382,7 @@ pub(crate) fn native_os_get(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_live(ctx, store_id, "get")?;
     require_active(ctx, txn, "get")?;
-    let arg = value::require_arg(args, 0, "IDBObjectStore", "get", 1)?;
+    let arg = require_arg(args, 0, "IDBObjectStore", "get", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Get {
         source: RecordSource::ObjectStore {
@@ -423,7 +404,7 @@ pub(crate) fn native_os_get_key(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_live(ctx, store_id, "getKey")?;
     require_active(ctx, txn, "getKey")?;
-    let arg = value::require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
+    let arg = require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::GetKey {
         source: RecordSource::ObjectStore {
@@ -446,7 +427,7 @@ pub(crate) fn native_os_delete(
     require_live(ctx, store_id, "delete")?;
     require_active(ctx, txn, "delete")?;
     require_writable(ctx, txn, "delete")?;
-    let arg = value::require_arg(args, 0, "IDBObjectStore", "delete", 1)?;
+    let arg = require_arg(args, 0, "IDBObjectStore", "delete", 1)?;
     let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Delete {
         db_name: db,
@@ -610,7 +591,7 @@ pub(crate) fn native_os_index(
         ));
     }
     require_live(ctx, store_id, "index")?;
-    let name_arg = value::require_arg(args, 0, "IDBObjectStore", "index", 1)?;
+    let name_arg = require_arg(args, 0, "IDBObjectStore", "index", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     // Step 5: a missing index is a `NotFoundError`.
@@ -668,8 +649,8 @@ pub(crate) fn native_os_create_index(
     let store_id = require_store_this(ctx, this, "createIndex")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     // WebIDL argument conversion (binding time, before the algorithm steps).
-    let name_arg = value::require_arg(args, 0, "IDBObjectStore", "createIndex", 2)?;
-    let key_path_arg = value::require_arg(args, 1, "IDBObjectStore", "createIndex", 2)?;
+    let name_arg = require_arg(args, 0, "IDBObjectStore", "createIndex", 2)?;
+    let key_path_arg = require_arg(args, 1, "IDBObjectStore", "createIndex", 2)?;
     let name = {
         let sid = ctx.to_string_val(name_arg)?;
         ctx.get_utf8(sid)
@@ -779,7 +760,7 @@ pub(crate) fn native_os_delete_index(
     }
     require_live(ctx, store_id, "deleteIndex")?;
     require_active(ctx, txn, "deleteIndex")?;
-    let name_arg = value::require_arg(args, 0, "IDBObjectStore", "deleteIndex", 1)?;
+    let name_arg = require_arg(args, 0, "IDBObjectStore", "deleteIndex", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
     let backend = ctx.vm.require_idb_backend()?;

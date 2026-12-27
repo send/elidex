@@ -490,14 +490,14 @@ bfcache entries are prime candidates for eviction under memory pressure (Section
 
 ### 22.9.1 Storage Quota Model
 
-Each origin has a storage budget for its web-content data:
+Each storage key has a fixed 2 GiB shelf quota (Storage §6). Available disk space does not affect the quota. The global limit guides eviction only.
 
 ```rust
+const SHELF_QUOTA: u64 = 2 * 1024 * 1024 * 1024;
+
 pub struct QuotaManager {
-    /// Global storage limit (default: 80% of available disk, max 100GB)
+    /// Global eviction threshold (default 10 GiB)
     global_limit: u64,
-    /// Per-origin limit (default: min(20% of global, 10GB))
-    per_origin_limit: u64,
     /// Origins with persistent storage grant (exempt from eviction)
     persistent_origins: HashSet<OriginKey>,
 }
@@ -509,7 +509,7 @@ pub struct QuotaManager {
 | IndexedDB | Yes | |
 | Cache API | Yes | |
 | OPFS | Yes | |
-| localStorage (compat) | Yes (5MB hard limit retained) | Web compat — localStorage has always been 5MB |
+| localStorage (compat) | Yes (usage only) | The 5 MiB endpoint limit alone governs writes, independently of IndexedDB and Cache usage (Storage §4.1) |
 | Cookies | No | Managed separately (4KB per cookie, browser-owned) |
 | HTTP cache | No | Managed by its own disk budget (Section 22.6) |
 

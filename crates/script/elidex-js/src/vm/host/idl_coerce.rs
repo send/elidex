@@ -27,6 +27,30 @@ use elidex_dom_api::element::numeric_reflect::js_number_to_i32_saturating;
 use super::super::coerce::to_number;
 use super::super::value::{JsValue, NativeContext, VmError};
 
+/// WebIDL required-argument arity check — overload resolution rejects a call
+/// with too few arguments with a `TypeError` *before* any coercion runs
+/// (`open()`, `store.add()`, `IDBKeyRange.only()`, … all have a required
+/// first argument).  Returns the argument at `index`; an explicit `undefined`
+/// at that position IS a supplied argument and is returned for normal
+/// coercion.  `required` is the operation's total required-argument count
+/// (for the diagnostic message).
+pub(in crate::vm::host) fn require_arg(
+    args: &[JsValue],
+    index: usize,
+    interface: &str,
+    method: &str,
+    required: usize,
+) -> Result<JsValue, VmError> {
+    args.get(index).copied().ok_or_else(|| {
+        VmError::type_error(format!(
+            "Failed to execute '{method}' on '{interface}': \
+             {required} argument{} required, but only {} present.",
+            if required == 1 { "" } else { "s" },
+            args.len()
+        ))
+    })
+}
+
 /// Convert the first argument of an IDL `long` reflect setter to its
 /// content-attribute serialisation (base-10 decimal `i32`).
 ///

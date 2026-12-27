@@ -490,14 +490,14 @@ bfcacheエントリはメモリ圧迫時（22.7.1節）のエビクション第�
 
 ### 22.9.1 ストレージクォータモデル
 
-各オリジンはWebコンテンツデータに対するストレージ予算を持つ：
+各ストレージキーの棚の上限は 2 GiB に固定する（Storage §6）。ディスクの空き容量に依存しない。全体上限は追い出しの判断にだけ使う。
 
 ```rust
+const SHELF_QUOTA: u64 = 2 * 1024 * 1024 * 1024;
+
 pub struct QuotaManager {
-    /// グローバルストレージ上限（デフォルト: 利用可能ディスクの80%、最大100GB）
+    /// 全体の追い出し基準（既定 10 GiB）
     global_limit: u64,
-    /// オリジン単位の上限（デフォルト: min(グローバルの20%, 10GB)）
-    per_origin_limit: u64,
     /// 永続ストレージ許可されたオリジン（エビクション免除）
     persistent_origins: HashSet<OriginKey>,
 }
@@ -509,7 +509,7 @@ pub struct QuotaManager {
 | IndexedDB | はい | |
 | Cache API | はい | |
 | OPFS | はい | |
-| localStorage（compat） | はい（5MBハードリミット維持） | Web互換 — localStorageは常に5MB |
+| localStorage（compat） | はい（使用量のみ） | 書き込みの可否は 5 MiB の端の上限だけで決まり、IndexedDB と Cache の使用量には依存しない（Storage §4.1） |
 | Cookie | いいえ | 別管理（Cookieあたり4KB、ブラウザ所有） |
 | HTTPキャッシュ | いいえ | 独自のディスク予算で管理（22.6節） |
 

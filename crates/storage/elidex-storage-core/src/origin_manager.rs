@@ -114,42 +114,25 @@ type ConnectionMap = HashMap<(OriginKey, StorageType), Arc<Mutex<SqliteConnectio
 /// so SQLite operations on unrelated origins do not serialize against each other.
 /// The global `connections` mutex is held only briefly for map lookups/inserts.
 pub struct OriginStorageManager {
-    profile_dir: PathBuf,
     backend: SqliteBackend,
     connections: Mutex<ConnectionMap>,
     pub quota_manager: QuotaManager,
     #[cfg(feature = "web-storage")]
     web_storage: Arc<crate::WebStorageManager>,
+    profile: crate::ProfileRoot,
 }
 
 impl OriginStorageManager {
-    pub fn new(profile_dir: PathBuf) -> Self {
-        Self::build(
-            #[cfg(feature = "web-storage")]
-            crate::WebStorageManager::new(profile_dir.clone()),
-            profile_dir,
-        )
-    }
-
-    fn build(
-        #[cfg(feature = "web-storage")] web_storage: crate::WebStorageManager,
-        profile_dir: PathBuf,
-    ) -> Self {
+    pub fn new(profile: impl Into<crate::ProfileRoot>) -> Self {
+        let profile = profile.into();
         Self {
             #[cfg(feature = "web-storage")]
-            web_storage: Arc::new(web_storage),
-            profile_dir,
+            web_storage: Arc::new(crate::WebStorageManager::new(profile.clone())),
+            profile,
             backend: SqliteBackend::new(),
             connections: Mutex::new(HashMap::new()),
             quota_manager: QuotaManager::new(),
         }
-    }
-
-    /// Use an existing Web Storage profile when its root differs from SQLite's.
-    #[cfg(feature = "web-storage")]
-    #[must_use]
-    pub fn with_web_storage(profile_dir: PathBuf, web_storage: crate::WebStorageManager) -> Self {
-        Self::build(web_storage, profile_dir)
     }
 
     /// The shared localStorage registry (HTML §12.2.3) for this profile.
@@ -180,7 +163,10 @@ impl OriginStorageManager {
 
         // Slow path: open outside the lock (filesystem I/O).
         let path = self.db_path(origin, storage_type);
-        let new_conn = self.backend.open(&path, OpenOptions::default())?;
+        let new_conn = self
+            .backend
+            .open(&path, OpenOptions::default())?
+            .with_profile(&self.profile);
 
         // Re-acquire and double-check (another thread may have inserted).
         let mut conns = self.connections.lock().unwrap();
@@ -252,15 +238,12 @@ impl OriginStorageManager {
 
     /// Compute the path for a database file.
     fn db_path(&self, origin: &OriginKey, storage_type: StorageType) -> PathBuf {
-        self.profile_dir
-            .join("origins")
-            .join(origin.dir_name())
-            .join(storage_type.filename())
+        self.origin_dir(origin).join(storage_type.filename())
     }
 
     /// Get the origin directory path (for quota estimation).
     pub fn origin_dir(&self, origin: &OriginKey) -> PathBuf {
-        self.profile_dir.join("origins").join(origin.dir_name())
+        self.profile.path().join("origins").join(origin.dir_name())
     }
 
     /// Close all connections for an origin (e.g., on eviction).
@@ -280,7 +263,7 @@ impl std::fmt::Debug for OriginStorageManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let count = self.connections.lock().unwrap().len();
         f.debug_struct("OriginStorageManager")
-            .field("profile_dir", &self.profile_dir)
+            .field("profile_dir", &self.profile.path())
             .field("open_connections", &count)
             .finish_non_exhaustive()
     }
@@ -294,14 +277,14 @@ mod tests {
     #[test]
     fn web_storage_shares_the_existing_json_profile() {
         const ORIGIN: &str = "https://example.com";
-        let sqlite = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
         let json = tempfile::tempdir().unwrap();
         let open = || crate::WebStorageManager::new(json.path().to_owned());
         let previous = open();
         previous.local_set(ORIGIN, "key", "old").unwrap();
         previous.flush_dirty();
 
-        let owner = OriginStorageManager::with_web_storage(sqlite.path().to_owned(), open());
+        let owner = OriginStorageManager::new(json.path().to_owned());
         let first = Arc::clone(owner.web_storage());
         let second = owner.web_storage();
         assert!(Arc::ptr_eq(&first, second));
@@ -311,10 +294,76 @@ mod tests {
         assert_eq!(second.local_get("https://other.test", "key"), None);
         second.flush_dirty();
         assert_eq!(open().local_get(ORIGIN, "key").as_deref(), Some("new"));
-        assert!(!sqlite.path().join("localStorage").exists());
+        assert!(json.path().join("localStorage").is_dir());
 
-        let independent = OriginStorageManager::new(sqlite.path().to_owned());
+        let independent = OriginStorageManager::new(other.path().to_owned());
         assert_eq!(independent.web_storage().local_get(ORIGIN, "key"), None);
+    }
+
+    #[test]
+    fn cache_connection_keeps_temporary_profile_after_manager_drop() {
+        use crate::backend::StorageConnection;
+        let root = crate::ProfileRoot::temporary().unwrap();
+        let path = root.path().to_owned();
+        let owner = OriginStorageManager::new(root);
+        let key = OriginKey::from_parts("https", "example.com", 443);
+        let cache = owner.cache_connection(&key).unwrap();
+        drop(owner);
+        assert!(path.is_dir());
+        cache
+            .lock()
+            .unwrap()
+            .raw_connection()
+            .execute_batch("CREATE TABLE probe (v INTEGER); INSERT INTO probe VALUES (1);")
+            .unwrap();
+        drop(cache);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn browser_db_keeps_temporary_profile_until_close() {
+        let root = crate::ProfileRoot::temporary().unwrap();
+        let path = root.path().to_owned();
+        let db = crate::BrowserDb::open(&root).unwrap();
+        drop(root);
+        assert!(path.is_dir());
+        db.raw_connection()
+            .execute_batch("CREATE TABLE probe (v INTEGER)")
+            .unwrap();
+        drop(db);
+        assert!(!path.exists());
+    }
+
+    #[cfg(feature = "web-storage")]
+    #[test]
+    fn shared_temporary_profile_lasts_until_the_last_backend_is_dropped() {
+        let root = crate::ProfileRoot::temporary().unwrap();
+        let path = root.path().to_owned();
+        let db = crate::BrowserDb::open(&root).unwrap();
+        let owner = OriginStorageManager::new(root);
+        let key = OriginKey::from_parts("https", "example.com", 443);
+        owner.connection(&key, StorageType::CacheApi).unwrap();
+        let local = Arc::clone(owner.web_storage());
+        local
+            .local_set("https://example.com", "key", "value")
+            .unwrap();
+        assert!(path.join("browser.sqlite").is_file());
+        assert!(path
+            .join("origins")
+            .join(key.dir_name())
+            .join("cache.sqlite")
+            .is_file());
+        drop(db);
+        drop(owner);
+        local.flush_dirty();
+        assert!(path
+            .join("localStorage")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_some());
+        drop(local);
+        assert!(!path.exists());
     }
 
     #[test]

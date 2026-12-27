@@ -360,19 +360,9 @@ fn cancel_fetch_from_non_owner_is_isolated() {
     server_thread.join().unwrap();
 }
 
-/// Test-only [`elidex_plugin::NetworkMiddleware`] that parks the fetch
-/// worker thread inside `on_request` for URLs containing `/gate`, until
-/// the paired `release_tx` is sent to or dropped.  `on_request` runs on
-/// the worker before the first await of `send_cancellable`, i.e. in a
-/// region the [`crate::CancelHandle`] cannot interrupt — so the worker
-/// (and its `CancelMapEntryGuard`) is held alive *after* the broker has
-/// processed a `CancelFetch`, which is exactly the ordering under test.
-struct GateMiddleware {
-    entered_tx: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
-    release_rx: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-}
+struct PanicMiddleware;
 
-impl elidex_plugin::NetworkMiddleware for GateMiddleware {
+impl elidex_plugin::NetworkMiddleware for PanicMiddleware {
     fn name(&self) -> &'static str {
         "gate"
     }
@@ -382,11 +372,6 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
         request: &mut elidex_plugin::HttpRequest,
     ) -> Result<(), elidex_plugin::NetworkError> {
         assert!(!request.url.contains("/panic"), "worker panic probe");
-        if request.url.contains("/gate") {
-            let _ = self.entered_tx.lock().unwrap().send(());
-            // Parked until released; `Err` (sender dropped) also releases.
-            let _ = self.release_rx.lock().unwrap().recv();
-        }
         Ok(())
     }
 
@@ -405,7 +390,7 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
 ///
 /// Progress is conditional on the synchronous
 /// `NetworkMiddleware::on_request` returning: worker A stays inside
-/// `on_request` until the gate opens, and B can only run once A's
+/// an async wait until the gate opens, and B can only run once A's
 /// worker is released. The test opens the gate independently of B, as required
 /// by the [`elidex_plugin::NetworkMiddleware`] callback contract.
 #[test]
@@ -427,12 +412,10 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     });
 
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
     let mut client = test_client();
-    client.add_middleware(Box::new(GateMiddleware {
-        entered_tx: std::sync::Mutex::new(entered_tx),
-        release_rx: std::sync::Mutex::new(release_rx),
-    }));
+    client.add_middleware(Box::new(PanicMiddleware));
+    *client.assignment_gate.get_mut().unwrap() = Some((entered_tx, release_rx));
 
     // Capacity 1: fetch A's worker holds the only slot.
     let np = spawn_network_process_with_limit(client, 1).unwrap();
@@ -448,7 +431,7 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
         ..Default::default()
     };
 
-    // A: worker is parked inside the middleware, slot held.
+    // A: worker is parked at the async gate, slot held.
     let a_id = renderer.fetch_async(request("/gate", probe_port));
     entered_rx
         .recv_timeout(Duration::from_secs(5))

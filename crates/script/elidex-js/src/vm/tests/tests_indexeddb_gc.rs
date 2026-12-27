@@ -4,15 +4,26 @@
 #![cfg(feature = "engine")]
 
 use elidex_indexeddb::{IdbKey, Record, RequestResult};
+use elidex_serialized_value::SerializedValue;
 
 use super::super::host::indexeddb::{request, value, DeferredOutcome};
+use super::super::host::serialized_value::{deserialize_from_storage, serialize_for_storage};
 use super::super::value::{JsValue, NativeContext};
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
 use super::tests_indexeddb_common::{eval_string, with_vm};
 
+/// The record that `put` stores for the value of `source`.
+fn record_of(vm: &mut Vm, source: &str) -> SerializedValue {
+    let value = vm.eval(source).unwrap();
+    let gc = std::mem::replace(&mut vm.inner.gc_enabled, false);
+    let record = serialize_for_storage(&mut vm.inner, value).unwrap();
+    vm.inner.gc_enabled = gc;
+    record
+}
+
 /// Allocate into any slot a collection freed, then render `expr`.
-fn render(vm: &mut Vm, expr: &str) -> String {
+pub(super) fn render(vm: &mut Vm, expr: &str) -> String {
     eval_string(
         vm,
         &format!("for (let i = 0; i < 300; i++) [{{ i }}, [i]]; JSON.stringify({expr})"),
@@ -21,7 +32,7 @@ fn render(vm: &mut Vm, expr: &str) -> String {
 
 /// Open a database holding one record, define `go` as `body`, call it so that
 /// its tasks stay queued, then drain them with a collection at allocation `k`.
-fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
+pub(super) fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
     vm.eval(&format!(
         "globalThis.log = [];
          const open = indexedDB.open('gc', 1);
@@ -122,17 +133,18 @@ fn success(outcome: DeferredOutcome) -> JsValue {
 #[test]
 fn records_keep_their_attribute_values() {
     let key = |n| IdbKey::Array(vec![IdbKey::Number(n)]);
-    let record = |n| Record {
-        key: key(n),
-        primary_key: key(n + 10.0),
-        value: Some(r#"{"a":[{}]}"#.to_owned()),
-    };
     for k in 1..=5 {
         with_vm(|vm| {
+            let mut record = |n| Record {
+                key: key(n),
+                primary_key: key(n + 10.0),
+                value: Some(record_of(vm, "({ a: [{}] })")),
+            };
+            let records = vec![record(1.0), record(2.0)];
             arm_gc_at_alloc(vm, k);
             let v = success(request::outcome_of(
                 &mut vm.inner,
-                RequestResult::Records(vec![record(1.0), record(2.0)]),
+                RequestResult::Records(records),
                 None,
             ));
             assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
@@ -219,14 +231,15 @@ fn date_and_binary_keys_are_kept_while_later_ones_are_made() {
 fn a_record_keeps_its_date_and_binary_keys() {
     for k in 1..=5 {
         with_vm(|vm| {
+            let record = Record {
+                key: IdbKey::Date(1.0),
+                primary_key: IdbKey::Binary(vec![2]),
+                value: Some(record_of(vm, "({})")),
+            };
             arm_gc_at_alloc(vm, k);
             let v = success(request::outcome_of(
                 &mut vm.inner,
-                RequestResult::Records(vec![Record {
-                    key: IdbKey::Date(1.0),
-                    primary_key: IdbKey::Binary(vec![2]),
-                    value: Some("{}".to_owned()),
-                }]),
+                RequestResult::Records(vec![record]),
                 None,
             ));
             assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
@@ -245,18 +258,20 @@ fn a_record_keeps_its_date_and_binary_keys() {
 }
 
 #[test]
-fn json_conversion_is_not_interrupted_by_a_collection() {
-    let json = r#"{"a":[{"b":[]},{}],"c":{"d":{}}}"#;
+fn converted_values_survive_a_collection_during_the_conversion() {
+    let source = "({ a: [{ b: [] }, {}], c: { d: {} } })";
     for k in 1..=7 {
         with_vm(|vm| {
+            let record = record_of(vm, source);
             arm_gc_at_alloc(vm, k);
-            let v = value::json_to_js(&mut vm.inner, json);
-            assert!(!armed_gc_fired(vm, k), "collected while parsing, k = {k}");
-            assert_eq!(value::json_to_js(&mut vm.inner, "[{},"), JsValue::Undefined);
-            assert!(vm.inner.gc_enabled, "restored after a value and an error");
+            let v = deserialize_from_storage(&mut vm.inner, record).unwrap();
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
             vm.set_global("converted", v);
-            assert_eq!(render(vm, "converted"), json, "k = {k}");
-            assert!(armed_gc_fired(vm, k), "control: collected later");
+            assert_eq!(
+                render(vm, "converted"),
+                r#"{"a":[{"b":[]},{}],"c":{"d":{}}}"#,
+                "k = {k}"
+            );
         });
     }
 }
@@ -271,23 +286,5 @@ fn get_all_keys_results_keep_their_elements() {
             RequestResult::Keys(keys()),
             None,
         ))
-    });
-}
-
-/// The clone stays on the VM stack until its JSON form is finished.
-#[test]
-fn a_clone_is_kept_while_it_is_copied_to_json() {
-    with_vm(|vm| {
-        let source = vm
-            .eval("({ a: [{ b: {} }, [1]], s: new String('x') })")
-            .unwrap();
-        vm.inner.gc_enabled = false; // as in every native call
-        let mut roots = vm.inner.push_stack_scope();
-        let clone = value::clone_for_storage(&mut roots, source).unwrap();
-        roots.gc_enabled = true;
-        roots.force_gc_before_next_alloc = true;
-        let json = value::clone_to_json(&mut NativeContext::new_call(&mut roots), clone);
-        assert!(!roots.force_gc_before_next_alloc, "no collection");
-        assert_eq!(json.unwrap(), r#"{"a":[{"b":{}},[1]],"s":"x"}"#);
     });
 }

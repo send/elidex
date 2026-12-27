@@ -122,6 +122,8 @@ pub(super) mod dom_parser;
 #[cfg(feature = "engine")]
 pub(crate) mod dom_rect;
 #[cfg(feature = "engine")]
+mod dom_string_list;
+#[cfg(feature = "engine")]
 pub(super) mod element_attrs;
 pub(super) mod element_insert_adjacent;
 pub(super) mod element_proto;

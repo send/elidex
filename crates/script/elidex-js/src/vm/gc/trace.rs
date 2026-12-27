@@ -192,7 +192,7 @@ pub(super) fn trace_work_list(
     >,
     #[cfg(feature = "engine")] idb_record_states: &std::collections::HashMap<
         ObjectId,
-        super::super::host::indexeddb::IdbRecordState,
+        super::super::host::indexeddb::IdbRecordValues,
     >,
     // `#11-crypto-subtle-full` — CryptoKey cached `algorithm` / `usages`
     // wrappers (`[[algorithm_cached]]` / `[[usages_cached]]`, §13.4).  The
@@ -876,7 +876,7 @@ pub(super) fn trace_work_list(
             // (they live in `vm_event_listeners` now, not a FileReader
             // side-store).
             #[cfg(feature = "engine")]
-            ObjectKind::File => {}
+            ObjectKind::File | ObjectKind::DOMStringList(_) => {}
             #[cfg(feature = "engine")]
             ObjectKind::FileList => {
                 host::file_list(obj_idx, file_list_data, obj_marks, work);

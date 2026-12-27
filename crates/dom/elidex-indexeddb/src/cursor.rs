@@ -3,6 +3,8 @@
 //! Cursors iterate over object store or index records in key order.
 //! State is tracked externally (in the JS bridge) via `IdbCursorState`.
 
+use elidex_serialized_value::SerializedValue;
+
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
@@ -122,6 +124,11 @@ impl IdbCursorState {
         }
     }
 
+    /// The value of the current record.  The entry gives it up once.
+    pub fn take_value(&mut self) -> Option<SerializedValue> {
+        self.current.as_mut()?.value.take()
+    }
+
     /// Position the cursor on its first record in range and direction order
     /// (or leave it exhausted when there is none) — the operation of
     /// `openCursor()` / `openKeyCursor()` step 7, §6.7 "iterate a cursor" run
@@ -129,7 +136,8 @@ impl IdbCursorState {
     /// `advance_one` from "no current record".
     pub fn position_first(&mut self, backend: &IdbBackend) -> Result<(), BackendError> {
         self.current = None;
-        advance_one(backend, self, None)
+        let with_value = !self.key_only;
+        advance_one(backend, self, None, with_value)
     }
 }
 
@@ -142,8 +150,10 @@ pub fn advance(
     state: &mut IdbCursorState,
     count: u32,
 ) -> Result<(), BackendError> {
-    for _ in 0..count {
-        advance_one(backend, state, None)?;
+    for step in 1..=count {
+        // Only the record at which the cursor stops has its value read.
+        let with_value = step == count && !state.key_only;
+        advance_one(backend, state, None, with_value)?;
         if state.current.is_none() {
             break;
         }
@@ -160,7 +170,8 @@ pub fn continue_cursor(
     state: &mut IdbCursorState,
     target_key: Option<&IdbKey>,
 ) -> Result<(), BackendError> {
-    advance_one(backend, state, target_key)
+    let with_value = !state.key_only;
+    advance_one(backend, state, target_key, with_value)
 }
 
 /// Continue the cursor to a specific (index key, primary key) position.
@@ -180,7 +191,7 @@ pub fn continue_primary_key(
     // skipping entries when multiple rows share the same index key.
     let forward = state.direction.is_forward();
     loop {
-        advance_one(backend, state, None)?;
+        advance_one(backend, state, None, false)?;
         let Some(entry) = &state.current else { break };
         let at_or_past = if forward {
             entry.key > *key || (entry.key == *key && entry.primary_key >= *primary_key)
@@ -192,7 +203,7 @@ pub fn continue_primary_key(
         }
     }
 
-    Ok(())
+    read_current_value(backend, state)
 }
 
 /// `IDBCursor.update()` (§4.9) step 10: store `new_value` at the cursor's
@@ -205,7 +216,7 @@ pub fn continue_primary_key(
 pub fn update_current(
     backend: &IdbBackend,
     state: &IdbCursorState,
-    new_value: &str,
+    new_value: SerializedValue,
 ) -> Result<(), BackendError> {
     let key = effective_key(state)?;
     let (db_name, store_name) = state.source.db_and_store();
@@ -232,10 +243,31 @@ fn effective_key(state: &IdbCursorState) -> Result<&IdbKey, BackendError> {
         .ok_or_else(|| BackendError::InvalidStateError("cursor has no current value".into()))
 }
 
+/// Read the value of the record at which a cursor with a value stopped, where
+/// the steps that reached it did not.
+fn read_current_value(
+    backend: &IdbBackend,
+    state: &mut IdbCursorState,
+) -> Result<(), BackendError> {
+    if state.key_only {
+        return Ok(());
+    }
+    let Some(entry) = &mut state.current else {
+        return Ok(());
+    };
+    let (db_name, store_name) = state.source.db_and_store();
+    // An index entry whose record is gone: the value cannot be read.
+    let value = ops::get(backend, db_name, store_name, &entry.primary_key)?
+        .ok_or_else(|| BackendError::NotReadable("a stored value cannot be read".into()))?;
+    entry.value = Some(value);
+    Ok(())
+}
+
 fn advance_one(
     backend: &IdbBackend,
     state: &mut IdbCursorState,
     target_key: Option<&IdbKey>,
+    with_value: bool,
 ) -> Result<(), BackendError> {
     let start = match target_key {
         Some(key) => Some(Start {
@@ -258,7 +290,7 @@ fn advance_one(
         state.direction,
         start,
         Some(1),
-        true,
+        with_value,
     )?;
     state.current = records.into_iter().next();
     Ok(())
@@ -268,6 +300,8 @@ fn advance_one(
 mod tests {
     use super::*;
     use crate::index;
+    use crate::ops::test_support::stored;
+    use crate::test_record::{bytes, canonical, record};
 
     fn open_store_cursor(
         b: &IdbBackend,
@@ -435,12 +469,12 @@ mod tests {
         let cur = open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
 
         assert_eq!(cur.current().unwrap().key, IdbKey::Number(1.0));
-        update_current(&b, &cur, r#"{"val":999}"#).unwrap();
+        update_current(&b, &cur, record(r#"{"val":999}"#)).unwrap();
 
-        let val = ops::get(&b, "db", "items", &IdbKey::Number(1.0))
-            .unwrap()
-            .unwrap();
-        assert_eq!(val, r#"{"val":999}"#);
+        assert_eq!(
+            stored(&b, "db", "items", &IdbKey::Number(1.0)),
+            Some(bytes(r#"{"val":999}"#))
+        );
     }
 
     /// §4.9 update step 10 and its NOTE: "if the record has been deleted since
@@ -450,10 +484,10 @@ mod tests {
         let b = setup();
         let cur = open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
         delete_current(&b, &cur).unwrap();
-        update_current(&b, &cur, r#""new""#).unwrap();
+        update_current(&b, &cur, record(r#""new""#)).unwrap();
         assert_eq!(
-            ops::get(&b, "db", "items", &IdbKey::Number(1.0)).unwrap(),
-            Some(r#""new""#.to_owned())
+            stored(&b, "db", "items", &IdbKey::Number(1.0)),
+            Some(bytes(r#""new""#))
         );
     }
 
@@ -474,10 +508,7 @@ mod tests {
 
     fn assert_first_record_unchanged(b: &IdbBackend) {
         let one = IdbKey::Number(1.0);
-        assert_eq!(
-            ops::get(b, "db", "items", &one).unwrap().as_deref(),
-            Some(r#"{"val":1}"#)
-        );
+        assert_eq!(stored(b, "db", "items", &one), Some(bytes(r#"{"val":1}"#)));
         assert_eq!(
             index::index_get_key(b, "db", "items", "a", &one).unwrap(),
             Some(one)
@@ -488,7 +519,7 @@ mod tests {
     #[test]
     fn a_failed_cursor_update_changes_nothing() {
         let (b, cur) = setup_failing_index();
-        update_current(&b, &cur, r#"{"val":999}"#).unwrap_err();
+        update_current(&b, &cur, record(r#"{"val":999}"#)).unwrap_err();
         assert_first_record_unchanged(&b);
     }
 
@@ -520,8 +551,7 @@ mod tests {
 
         for (id, age) in [(1.0, 30.0), (2.0, 20.0), (3.0, 25.0)] {
             let val = format!(r#"{{"id":{id},"age":{age}}}"#);
-            let key = ops::test_support::put(&b, "db", "users", None, &val).unwrap();
-            index::update_indexes_for_put(&b, "db", "users", &key, &val).unwrap();
+            ops::test_support::put(&b, "db", "users", None, &val).unwrap();
         }
 
         let mut cur = IdbCursorState::new(
@@ -565,8 +595,7 @@ mod tests {
         index::create_index(&b, "db", "items", "by_tag", "tag", false, false).unwrap();
         for (id, tag) in [(1, "a"), (2, "a"), (3, "a"), (4, "b"), (5, "c"), (6, "c")] {
             let val = format!(r#"{{"id":{id},"tag":"{tag}"}}"#);
-            let key = ops::test_support::put(&b, "db", "items", None, &val).unwrap();
-            index::update_indexes_for_put(&b, "db", "items", &key, &val).unwrap();
+            ops::test_support::put(&b, "db", "items", None, &val).unwrap();
         }
         b
     }
@@ -588,8 +617,8 @@ mod tests {
         assert_eq!(entry.key, IdbKey::string(tag));
         assert_eq!(entry.primary_key, IdbKey::Number(f64::from(id)));
         assert_eq!(
-            entry.value.as_deref(),
-            Some(format!(r#"{{"id":{id},"tag":"{tag}"}}"#).as_str())
+            entry.value.as_ref().map(canonical),
+            Some(bytes(&format!(r#"{{"id":{id},"tag":"{tag}"}}"#)))
         );
     }
 
@@ -618,6 +647,76 @@ mod tests {
             continue_cursor(&b, &mut cur, Some(&IdbKey::string("b"))).unwrap();
             assert_at(&cur, "b", 4);
         }
+    }
+
+    /// Make the value of each record in `ids` unreadable: one byte is no record.
+    fn corrupt(b: &IdbBackend, store: &str, ids: &[i32]) {
+        let table = b.data_table("db", store);
+        for &id in ids {
+            let key = IdbKey::Number(f64::from(id)).serialize();
+            let changed = b
+                .conn()
+                .execute(
+                    &format!("UPDATE [{table}] SET value = X'00' WHERE key_data = ?1"),
+                    [key],
+                )
+                .unwrap();
+            assert_eq!(changed, 1);
+        }
+    }
+
+    #[test]
+    fn advance_does_not_read_the_records_it_passes() {
+        let b = setup();
+        let mut cur =
+            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
+        corrupt(&b, "items", &[2, 3]);
+        advance(&b, &mut cur, 3).unwrap();
+        assert_eq!(
+            cur.current().unwrap().value.as_ref().map(canonical),
+            Some(bytes(r#"{"val":4}"#))
+        );
+        // Control: the value at which the cursor stops is read.
+        let mut cur =
+            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
+        advance(&b, &mut cur, 1).unwrap_err();
+    }
+
+    #[test]
+    fn a_key_cursor_reads_no_value() {
+        let b = setup();
+        corrupt(&b, "items", &[1, 2, 3, 4, 5]);
+        let mut cur =
+            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, true).unwrap();
+        continue_cursor(&b, &mut cur, None).unwrap();
+        continue_cursor(&b, &mut cur, Some(&IdbKey::Number(4.0))).unwrap();
+        advance(&b, &mut cur, 1).unwrap();
+        assert_eq!(cur.current().unwrap().key, IdbKey::Number(5.0));
+        assert!(cur.current().unwrap().value.is_none());
+
+        let index = setup_duplicate_index_keys();
+        corrupt(&index, "items", &[1, 2, 3, 4, 5, 6]);
+        let source = RecordSource::Index {
+            db_name: "db".into(),
+            store_name: "items".into(),
+            index_name: "by_tag".into(),
+        };
+        let mut cur = IdbCursorState::new(source, None, CursorDirection::Next, true);
+        cur.position_first(&index).unwrap();
+        continue_primary_key(&index, &mut cur, &IdbKey::string("c"), &IdbKey::Number(6.0)).unwrap();
+        assert!(cur.current().unwrap().value.is_none());
+    }
+
+    #[test]
+    fn continue_primary_key_reads_the_value_where_it_stops() {
+        let b = setup_duplicate_index_keys();
+        let mut cur = open_tag_cursor(&b, CursorDirection::Next);
+        corrupt(&b, "items", &[2, 3, 4]);
+        continue_primary_key(&b, &mut cur, &IdbKey::string("c"), &IdbKey::Number(5.0)).unwrap();
+        assert_at(&cur, "c", 5);
+        // Control: it is read, so a corrupt one fails.
+        let mut cur = open_tag_cursor(&b, CursorDirection::Next);
+        continue_primary_key(&b, &mut cur, &IdbKey::string("b"), &IdbKey::Number(4.0)).unwrap_err();
     }
 
     #[test]

@@ -23,6 +23,10 @@ mod request_op;
 mod retrieve;
 pub mod scheduling;
 mod source;
+#[cfg(test)]
+mod test_record;
+#[cfg(test)]
+mod tests_record;
 mod transaction;
 pub(crate) mod util;
 
@@ -36,3 +40,4 @@ pub use request_op::{RequestOperation, RequestResult, RetrievalKind};
 pub use retrieve::{retrieve_multiple_items, Record};
 pub use source::{KeyQuery, RecordSource, SourceId};
 pub use transaction::{IdbTransaction, IdbTransactionMode, TransactionState};
+pub use util::sort_names;

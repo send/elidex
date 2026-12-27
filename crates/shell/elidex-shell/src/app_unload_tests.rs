@@ -43,8 +43,7 @@ fn app_on(html: &str, network: Rc<NetworkHandle>) -> (App, Arc<WebStorageManager
         crate::DocumentActivation::new(true),
         None,
     );
-    let mut app = App::new_interactive_with_url(pipeline, "elidex".to_string());
-    app.origin_storage = owner;
+    let app = App::new_interactive_with_url(pipeline, "elidex".to_string(), owner);
     (app, storage, profile)
 }
 
