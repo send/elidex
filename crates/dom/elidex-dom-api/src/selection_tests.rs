@@ -805,7 +805,7 @@ fn selection_range_moved_out_by_range_write() {
         // A Range native writes the selection's own registered Range.
         t.reg
             .with_range_mut(id, &t.dom, |r, dom| {
-                r.set_start_to_boundary(x, 0, dom).unwrap()
+                r.set_start_to_boundary(x, 0, dom).unwrap();
             })
             .unwrap();
         let collapsed = t.reg.with_range(id, &t.dom, |r, _| {
