@@ -612,9 +612,7 @@ fn out_of_range_read_returns_undefined() {
 #[test]
 fn out_of_range_write_is_no_op() {
     let mut vm = Vm::new();
-    // The index remains absent. Known VM P4 defect: the VM returns before
-    // converting the RHS (§10.4.5.18 steps 1–3). Literal 99 masks the difference.
-    // #11-vm-typed-array-invalid-index-store-skips-conversion
+    // §10.4.5.18 step 3 leaves the out-of-range index absent.
     assert!(eval_bool(
         &mut vm,
         "var a = new Uint8Array(3); a[5] = 99; \
@@ -744,4 +742,18 @@ fn typed_array_ctor_requires_new_bigint64() {
 #[test]
 fn typed_array_ctor_requires_new_biguint64() {
     super::assert_ctor_requires_new("BigUint64Array(8)", "BigUint64Array");
+}
+
+#[test]
+fn conversion_typed_array_store_precedes_index_check() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "var a = new Uint8Array(1), n = 0, errors = 0;
+         var rhs = {valueOf() { return ++n; }};
+         a[-1] = rhs; a[1.5] = rhs; a[2] = rhs; a['-0'] = rhs; a['NaN'] = rhs;
+         a[0] = rhs;
+         try { a[2] = 1n; } catch(e) { if (e instanceof TypeError) errors++; }
+         try { new BigInt64Array(0)[0] = 1; } catch(e) { if (e instanceof TypeError) errors++; }
+         n === 6 && a[0] === 6 && errors === 2;"
+    ));
 }
