@@ -558,7 +558,7 @@ fn a_navigation_in_a_frame_thread_fires_both_events() {
             &child,
             &routes,
             &SecurityOrigin::from_url(&base()),
-            |url, viewport, grant, inputs| {
+            |url, viewport, grant, inputs, storage| {
                 crate::document_activation::build_url_with_handle(
                     url,
                     viewport,
@@ -566,6 +566,7 @@ fn a_navigation_in_a_frame_thread_fires_both_events() {
                     inputs,
                     Rc::clone(&network),
                     Arc::default(),
+                    storage,
                 )
             },
         );

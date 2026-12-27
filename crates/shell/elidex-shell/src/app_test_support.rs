@@ -61,7 +61,9 @@ pub(super) fn app_at(html: &str, url: url::Url) -> App {
         crate::DocumentActivation::new(true),
         None,
     );
-    let mut app = App::new_interactive_with_url(pipeline, "elidex".to_string());
+    let root = elidex_storage_core::ProfileRoot::temporary().unwrap();
+    let owner = elidex_storage_core::OriginStorageManager::new(root);
+    let mut app = App::new_interactive_with_url(pipeline, "elidex".to_string(), owner);
     crate::re_render(&mut app.interactive.as_mut().unwrap().pipeline);
     app
 }

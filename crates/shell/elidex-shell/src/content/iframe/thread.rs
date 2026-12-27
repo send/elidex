@@ -266,6 +266,7 @@ pub(in crate::content) fn handle_navigate(
         Size,
         crate::DocumentActivation,
         UrlLoadTarget,
+        Option<std::sync::Arc<elidex_storage_core::WebStorageManager>>,
     ) -> Result<Option<crate::PipelineResult>, elidex_navigation::LoadError>,
 ) -> bool {
     // Rebuild at the iframe's current box (tracked in `pipeline.viewport` via
@@ -326,7 +327,8 @@ pub(in crate::content) fn handle_navigate(
     let activation = activation.after_publication();
     let target = UrlLoadTarget::Framed(Box::new(inputs.clone()));
     pipeline.fire_beforeunload();
-    let Some(outcome) = build(url, viewport, activation, target).transpose() else {
+    // The new document also keeps Web Storage in its own VM.
+    let Some(outcome) = build(url, viewport, activation, target, None).transpose() else {
         return false;
     };
     // What a frame's document queues for others has no reader.

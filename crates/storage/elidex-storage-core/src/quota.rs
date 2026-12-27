@@ -26,19 +26,16 @@ pub struct QuotaEstimate {
 
 /// Manages per-origin storage quotas (Ch.22).
 ///
-/// Current implementation: fixed global limit (default 10 GB), per-origin = limit / 5.
-/// Tracks usage and persistent flag per origin. `eviction_candidates()` returns
-/// non-persistent origins sorted by LRU for the caller to evict.
-///
-/// TODO(M4-8.5): disk-aware limit (`min(20% of available disk, 10 GB)`),
-/// automatic eviction enforcement.
+/// The shelf quota is independent of storage pressure (Storage §6).
+/// Eviction candidates are non-persistent origins sorted by last access.
 pub struct QuotaManager {
     origins: Mutex<HashMap<OriginKey, QuotaInfo>>,
     /// Global storage limit in bytes.
     global_limit: u64,
 }
 
-const DEFAULT_GLOBAL_LIMIT: u64 = 10 * 1024 * 1024 * 1024; // 10 GB
+const DEFAULT_GLOBAL_LIMIT: u64 = 10 * 1024 * 1024 * 1024; // 10 GiB
+const SHELF_QUOTA: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
 
 impl QuotaManager {
     pub fn new() -> Self {
@@ -71,11 +68,9 @@ impl QuotaManager {
     pub fn estimate(&self, origin: &OriginKey) -> QuotaEstimate {
         let origins = self.origins.lock().unwrap();
         let usage = origins.get(origin).map_or(0, |i| i.usage);
-        // global_limit * 0.20 — integer arithmetic avoids f64 cast warnings.
-        let per_origin_quota = self.global_limit / 5;
         QuotaEstimate {
             usage,
-            quota: per_origin_quota,
+            quota: SHELF_QUOTA,
         }
     }
 
@@ -83,9 +78,7 @@ impl QuotaManager {
     pub fn check_quota(&self, origin: &OriginKey, additional_bytes: u64) -> bool {
         let origins = self.origins.lock().unwrap();
         let current = origins.get(origin).map_or(0, |i| i.usage);
-        // global_limit * 0.20 — integer arithmetic avoids f64 cast warnings.
-        let per_origin_quota = self.global_limit / 5;
-        current.saturating_add(additional_bytes) <= per_origin_quota
+        current.saturating_add(additional_bytes) <= SHELF_QUOTA
     }
 
     /// Request persistent storage for an origin.
@@ -173,18 +166,16 @@ mod tests {
     }
 
     #[test]
-    fn check_quota_under_limit() {
-        let qm = QuotaManager::with_global_limit(1_000_000);
+    fn shelf_quota_is_independent_of_global_limit() {
         let o = origin("example.com");
-        assert!(qm.check_quota(&o, 100_000)); // 100K < 200K (20% of 1M)
-    }
-
-    #[test]
-    fn check_quota_over_limit() {
-        let qm = QuotaManager::with_global_limit(1_000_000);
-        let o = origin("example.com");
-        qm.report_usage(&o, 190_000);
-        assert!(!qm.check_quota(&o, 20_000)); // 190K + 20K > 200K
+        for global in [1_000_000, DEFAULT_GLOBAL_LIMIT, u64::MAX] {
+            let qm = QuotaManager::with_global_limit(global);
+            assert_eq!(qm.estimate(&o).quota, 2_147_483_648);
+            qm.report_usage(&o, SHELF_QUOTA - 1);
+            assert!(qm.check_quota(&o, 1));
+            assert!(!qm.check_quota(&o, 2));
+            assert!(!qm.check_quota(&o, u64::MAX));
+        }
     }
 
     #[test]
