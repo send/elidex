@@ -247,3 +247,238 @@ fn rl_what_resumes_nothing_does_not_ask() {
         [c, it.next().done, ran].join()";
     assert_eq!(eval_not_reaching(&mut vm, 2, script), "5,true,0");
 }
+
+// ── The consumers of the error (§4 D-9) ─────────────────────────────────────
+
+/// A VM with the native `limit`, which fails as a resource limit does.
+fn vm_with_limit(definitions: &str) -> Vm {
+    let mut vm = Vm::new();
+    let limit = vm
+        .inner
+        .create_native_function("limit", |_, _, _| Err(VmError::resource_limit()));
+    vm.set_global("limit", JsValue::Object(limit));
+    vm.eval(definitions).unwrap();
+    vm
+}
+
+#[test]
+fn rl_refused_return_getter_under_a_close() {
+    let definitions = "var it = {
+        [Symbol.iterator]() { return it },
+        next() { return { done: false } },
+        get return() { return function () { return {} } },
+    };";
+    for (body, expected) in [
+        ("for (const x of it) throw 5", "5".to_string()),
+        ("for (const x of it) break", refused()),
+    ] {
+        let script = format!(
+            "var out = 'none';
+             try {{ {body} }}
+             catch (e) {{ out = e === 5 ? '5' : e.name + ': ' + e.message }}
+             out"
+        );
+        let mut vm = vm_with(definitions);
+        // 4: the script, `[Symbol.iterator]`, `next`, the getter.
+        assert_eq!(eval_refusing(&mut vm, 4, &script), expected, "{body}");
+    }
+}
+
+#[test]
+fn rl_for_await_break_is_caught_where_the_loop_stands() {
+    let mut vm = vm_with_limit(
+        "var out = 'none', fin = 0;
+         const it = {
+             next() { return { value: 1 } },
+             return: limit,
+             [Symbol.asyncIterator]() { return this },
+         };
+         async function f() {
+             try { for await (const x of it) break }
+             catch (e) { out = e.name }
+             finally { fin++ }
+         }",
+    );
+    vm.eval("f();").unwrap();
+    assert_eq!(eval_str(&mut vm, "out + '/' + fin"), "RangeError/1");
+}
+
+#[test]
+fn rl_sync_close_keeps_the_throw() {
+    let definitions = "var it = {
+        [Symbol.iterator]() { return this },
+        next() { return { done: false, value: 1 } },
+        return: limit,
+    };
+    var target = { set p(v) { throw 5 } };";
+    for (body, expected) in [
+        ("for (const x of it) throw 5", "5"),
+        ("[target.p] = it", "5"),
+        ("Array.from(it, () => { throw 5 })", "5"),
+        ("for (const x of it) break", "RangeError"),
+    ] {
+        let mut vm = vm_with_limit(definitions);
+        let out = eval_str(
+            &mut vm,
+            &format!(
+                "var out = 'none';
+                 try {{ {body} }}
+                 catch (e) {{ out = e === 5 ? '5' : e.name }}
+                 out"
+            ),
+        );
+        assert_eq!(out, expected, "{body}");
+    }
+}
+
+/// The object `%AsyncFromSyncIteratorPrototype%` works on, for the sync
+/// iterable `source` evaluates to.
+fn async_from_sync(vm: &mut Vm, source: &str) -> ObjectId {
+    let iterable = vm.eval(source).unwrap();
+    vm.inner.stack.push(iterable);
+    vm.inner.async_iterator_op(Op::GetAsyncIterator).unwrap();
+    let record = vm.inner.stack.pop().unwrap();
+    let (adapter, _, _) = vm.inner.record_parts(record).unwrap();
+    let JsValue::Object(adapter) = adapter else {
+        panic!("the adapter of {source} is no object");
+    };
+    vm.set_global("adapter", JsValue::Object(adapter));
+    adapter
+}
+
+#[test]
+fn rl_adapter_rejects_its_promise() {
+    let methods = "({ next: limit, return: limit, throw: limit,
+                       [Symbol.iterator]() { return this } })";
+    let done = "({ next() { return Object.defineProperty({}, 'done', { get: limit }) },
+                    [Symbol.iterator]() { return this } })";
+    let value =
+        "({ next() { return Object.defineProperty({ done: false }, 'value', { get: limit }) },
+                     [Symbol.iterator]() { return this } })";
+    for (source, method) in [
+        (methods, "next"),
+        (methods, "return"),
+        (methods, "throw"),
+        (done, "next"),
+        (value, "next"),
+    ] {
+        let mut vm = vm_with_limit("");
+        let adapter = async_from_sync(&mut vm, source);
+        let function = eval_object(&mut vm, &format!("adapter.{method}"));
+        let promise = vm
+            .inner
+            .call(function, JsValue::Object(adapter), &[])
+            .unwrap_or_else(|e| panic!("{method} of {source}: thrown {e:?}"));
+        vm.set_global("p", promise);
+        vm.eval("var seen = 'pending'; p.catch(e => { seen = e.name });")
+            .unwrap();
+        assert_eq!(
+            eval_str(&mut vm, "seen"),
+            "RangeError",
+            "{method} of {source}"
+        );
+    }
+}
+
+/// `Promise[Symbol.species]` is `Child`, whose reject function notes what it
+/// gets.
+const CHILD: &str = "var got = [];
+    function Child(executor) {
+        executor(function (v) {}, function (e) { got.push(e.name); if (boom) { throw 1 } });
+    }
+    var boom = false;
+    var p1 = Promise.resolve(1), p2 = Promise.resolve(2), bad = Promise.reject(7);
+    bad.catch(() => {});
+    var two = Promise.resolve(2);
+    Object.defineProperty(Promise, Symbol.species, { value: Child, configurable: true });
+    var res;";
+
+/// Run `script`, which puts a combinator's promise in `res`, with the call of
+/// the first input's element function refused.  `calls` counts the checks of
+/// the whole script when nothing is refused and `before_end` how far that call
+/// is from the last: it is check `calls - before_end`.
+fn run_with_element_refused(script: &str, calls: u32, before_end: u32, boom: bool) -> (Vm, u32) {
+    let mut vm = vm_with(CHILD);
+    let ((), seen) = count(CheckKind::Entry(EntryKind::Call), || {
+        vm.eval(script).unwrap();
+    });
+    assert_eq!(seen, calls, "calls of {script:?}");
+    let mut vm = vm_with(CHILD);
+    if boom {
+        vm.eval("boom = true;").unwrap();
+    }
+    let ((), reports) = count_reports(|| {
+        let armed = inject(InjectAt::Entry(EntryKind::Call, calls - before_end));
+        vm.eval(script).unwrap();
+        assert!(armed.fired(), "{script:?}");
+    });
+    (vm, reports)
+}
+
+fn status(vm: &mut Vm) -> (PromiseStatus, JsValue) {
+    let Some(JsValue::Object(id)) = vm.get_global("res") else {
+        panic!("res is not an object");
+    };
+    let ObjectKind::Promise(state) = &vm.inner.get_object(id).kind else {
+        panic!("res is not a Promise");
+    };
+    (state.status, state.result)
+}
+
+// A combinator's element function is native and pushes no frame, so its call
+// is refused at `Entry(Call)`.  The calls of a script here are: the script,
+// the combinator, the array's `[Symbol.iterator]`; for each input one `next`,
+// the construction of its child and the call of the executor; the last `next`;
+// then the microtasks, two calls for each input, and for `all` over one input
+// the call of the result's resolve function between them.  So 10 and 9 calls
+// for one input, 14 for two.  The microtasks are last, and the offset is
+// counted from the end:
+//
+// - `all` over one input: the element function (it completes the combinator),
+//   the resolve function of the result, the child's resolve: offset 2.
+// - `race` over one input: the element function is the result's resolve
+//   function itself, then the child's resolve: offset 1.
+// - `race` over two: `p1`'s function, `p1`'s child's reject, `p2`'s function,
+//   `p2`'s child's resolve: offset 3.
+// - `all` over two, the second rejected: `p1`'s function, `p1`'s child's
+//   reject, the result's reject for the second, the second child's resolve:
+//   offset 3.
+
+#[test]
+fn rl_species_child_is_rejected_not_the_combinator() {
+    for (script, calls, offset) in [
+        ("res = Promise.all([p1]);", 10, 2),
+        ("res = Promise.race([p1]);", 9, 1),
+    ] {
+        let (mut vm, reports) = run_with_element_refused(script, calls, offset, false);
+        assert_eq!(reports, 0, "{script}");
+        assert_eq!(eval_str(&mut vm, "got.join()"), "RangeError", "{script}");
+        assert!(
+            matches!(status(&mut vm).0, PromiseStatus::Pending),
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn rl_species_child_with_a_second_input() {
+    let (mut vm, _) = run_with_element_refused("res = Promise.race([p1, two]);", 14, 3, false);
+    assert_eq!(eval_str(&mut vm, "got.join()"), "RangeError");
+    let (state, value) = status(&mut vm);
+    assert!(matches!(state, PromiseStatus::Fulfilled), "{state:?}");
+    assert_eq!(value.as_number(), Some(2.0));
+
+    let (mut vm, _) = run_with_element_refused("res = Promise.all([p1, bad]);", 14, 3, false);
+    assert_eq!(eval_str(&mut vm, "got.join()"), "RangeError");
+    let (state, value) = status(&mut vm);
+    assert!(matches!(state, PromiseStatus::Rejected), "{state:?}");
+    assert_eq!(value.as_number(), Some(7.0));
+}
+
+#[test]
+fn rl_species_child_reject_that_throws_is_reported() {
+    let (mut vm, reports) = run_with_element_refused("res = Promise.all([p1]);", 10, 2, true);
+    assert_eq!(reports, 1);
+    assert_eq!(eval_str(&mut vm, "got.join()"), "RangeError");
+    assert!(matches!(status(&mut vm).0, PromiseStatus::Pending));
+}

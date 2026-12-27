@@ -267,7 +267,6 @@ pub enum ObjectKind {
         result: ObjectId,
         resolve: ObjectId,
         reject: ObjectId,
-        combinator: Option<ObjectId>,
     },
     /// ECMA-262 §27.5.1.5. Captured slots can escape Construct.
     PromiseExecutor([JsValue; 2]),

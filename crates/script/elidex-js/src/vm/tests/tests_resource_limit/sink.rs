@@ -252,7 +252,7 @@ fn rl_stream_pull_step_entry_failure_errors_stream() {
 }
 
 #[test]
-fn for_await_close_distinguishes_resource_limit_from_script_range_error() {
+fn for_await_close_keeps_the_throw_over_any_error_of_return() {
     for body in [
         "it[Symbol.asyncIterator]=function(){return this}; for await(const x of it) throw 5",
         "it[Symbol.iterator]=function(){return this}; it.next=()=>({value:Promise.reject(5)}); for await(const x of it) break",
@@ -268,9 +268,10 @@ fn for_await_close_distinguishes_resource_limit_from_script_range_error() {
             globalThis.limited=f(limit);
             globalThis.control=f(()=>{{throw new RangeError('script')}});
         ")).unwrap();
-        assert_rejected_range_error(&mut vm,"limited");
-        let (status,value)=promise_outcome(&mut vm,"control");
-        assert!(matches!(status,super::super::super::value::PromiseStatus::Rejected));
-        assert_eq!(value.as_number(),Some(5.0));
+        for name in ["limited", "control"] {
+            let (status, value) = promise_outcome(&mut vm, name);
+            assert!(matches!(status, super::super::super::value::PromiseStatus::Rejected));
+            assert_eq!(value.as_number(), Some(5.0), "{name}");
+        }
     }
 }

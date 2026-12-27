@@ -38,6 +38,8 @@ fn rl_push_state_resource_limit_throws_no_entry() {
         });
         for at in [
             InjectAt::Entry(EntryKind::Call, getter),
+            // The getter's frame: the script's own is question 1.
+            InjectAt::Frame(2),
             InjectAt::JsonStringify(1),
             InjectAt::JsonParse(1),
         ] {
@@ -90,6 +92,7 @@ fn rl_worker_post_message_resource_limit_is_range_error() {
         vm.inner.worker_outgoing.clear();
         for at in [
             InjectAt::Entry(EntryKind::Call, getter),
+            InjectAt::Frame(2),
             InjectAt::JsonStringify(1),
         ] {
             let armed = inject(at);

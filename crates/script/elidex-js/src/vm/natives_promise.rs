@@ -682,8 +682,7 @@ pub(super) fn then_impl(
             .map(JsValue::Object),
     );
     let ctor = super::natives_promise_capability::species(&mut roots, src)?;
-    let (capability, target) =
-        super::natives_promise_capability::capability(&mut roots, ctor, None)?;
+    let (capability, target) = super::natives_promise_capability::capability(&mut roots, ctor)?;
     then_impl_internal(&mut roots, src, on_fulfilled, on_rejected, target)?;
     Ok(JsValue::Object(capability))
 }

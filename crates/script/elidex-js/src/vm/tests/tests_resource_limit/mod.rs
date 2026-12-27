@@ -21,8 +21,9 @@
 
 use super::super::error::{report_count::count as count_reports, STACK_EXHAUSTED_MSG};
 use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
-use super::super::value::{JsValue, ObjectId, VmError, VmErrorKind};
+use super::super::value::{JsValue, ObjectId, ObjectKind, PromiseStatus, VmError, VmErrorKind};
 use super::super::Vm;
+use crate::bytecode::opcode::Op;
 use crate::compiler::{CompileError, CompileErrorKind};
 
 /// The string a script evaluates to.  Local, not `test_helpers::eval_str`:
