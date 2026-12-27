@@ -202,18 +202,12 @@ impl VmInner {
     /// Whether `id` has an `[[ErrorData]]` slot: an object an Error constructor
     /// made (ECMA-262 §20.5.4), or a DOMException (WebIDL §3.14.1).
     pub(crate) fn has_error_data(&self, id: ObjectId) -> bool {
-        matches!(self.get_object(id).kind, ObjectKind::Error) || self.is_dom_exception(id)
-    }
-
-    #[cfg(feature = "engine")]
-    fn is_dom_exception(&self, id: ObjectId) -> bool {
-        self.dom_exception_states.contains_key(&id)
-    }
-
-    #[cfg(not(feature = "engine"))]
-    #[allow(clippy::unused_self)]
-    fn is_dom_exception(&self, _id: ObjectId) -> bool {
-        false
+        match self.get_object(id).kind {
+            ObjectKind::Error => true,
+            #[cfg(feature = "engine")]
+            ObjectKind::PlatformObject(slots) => slots.error_data(),
+            _ => false,
+        }
     }
 
     /// A thrown DOMException's text, read from its engine-side state

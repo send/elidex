@@ -17,7 +17,9 @@ use hashbrown::HashMap;
 
 use super::coerce::{self, FoundProperty, PropertyResult};
 use super::shape::PropertyAttrs;
-use super::value::{FuncId, JsValue, Property, PropertyKey, PropertyValue, StringId, VmError};
+use super::value::{
+    FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
+};
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
 
@@ -167,7 +169,14 @@ impl VmInner {
     /// accessor, an inherited name and an absent one; runs no script.
     #[inline]
     pub(super) fn own_global_data(&self, name: StringId) -> Option<JsValue> {
-        let object = self.objects[self.global_object.0 as usize].as_ref()?;
+        self.own_data(self.global_object, name)
+    }
+
+    /// The value of an own data property of `id`. `None` for an accessor, an
+    /// inherited name and an absent one; runs no script.
+    #[inline]
+    pub(super) fn own_data(&self, id: ObjectId, name: StringId) -> Option<JsValue> {
+        let object = self.objects[id.0 as usize].as_ref()?;
         match object
             .storage
             .get(PropertyKey::String(name), &self.shapes)?

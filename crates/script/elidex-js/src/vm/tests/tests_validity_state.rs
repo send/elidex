@@ -420,8 +420,6 @@ fn validity_anchor_flags_false_for_barred_controls() {
     // This disabled text input is immutable (HTML §4.10.5), so the
     // required constraint in §4.10.5.3.4 does not make its value missing.
     // Separately, disabling bars validation (§§4.10.19.5 and 4.10.21.3).
-    // This case cannot detect a hidden custom error
-    // (#11-validity-state-barred-controls-report-defaults).
     let out = run("var i = document.createElement('input'); \
          i.required = true; \
          i.disabled = true; \
@@ -494,4 +492,61 @@ fn check_validity_runs_for_readonly_checkbox() {
          var v = i.checkValidity(); \
          '' + v + '/' + fired + '/' + i.willValidate;");
     assert_eq!(out, "false/true/true");
+}
+
+#[test]
+fn validity_flags_remain_live_while_validation_is_barred() {
+    for (tag, setup) in [
+        ("input", "i.disabled = true"),
+        ("input", "fs.disabled = true"),
+        ("input", "i.readOnly = true"),
+        ("input", "i.type = 'hidden'"),
+        ("textarea", "i.readOnly = true"),
+        ("textarea", "fs.disabled = true"),
+    ] {
+        let out = run(&format!(
+            "var form = document.createElement('form'), fs = document.createElement('fieldset');
+             var i = document.createElement('{tag}');
+             form.appendChild(fs); fs.appendChild(i);
+             i.required = true;
+             var flags = i.validity;
+             {setup};
+             var valid = i.matches(':valid'), invalid = i.matches(':invalid'), submitCount = 0;
+             form.addEventListener('submit', e => {{ e.preventDefault(); submitCount++; }});
+             i.setCustomValidity('fix this');
+             form.requestSubmit();
+             var result = [flags.customError, flags.valid, flags.valueMissing,
+                 i.willValidate, i.checkValidity(), i.reportValidity(), i.validationMessage,
+                 form.checkValidity(), form.reportValidity(), submitCount,
+                 i.matches(':valid') === valid, i.matches(':invalid') === invalid];
+             i.setCustomValidity('');
+             result.concat([flags.customError, flags.valid]).join('/');"
+        ));
+        assert_eq!(
+            out, "true/false/false/false/true/true//true/true/1/true/true/false/true",
+            "{tag}: {setup}"
+        );
+    }
+}
+
+#[test]
+fn validity_disabled_email_keeps_type_mismatch() {
+    let out = run("var i = document.createElement('input');
+        i.type = 'email'; i.value = 'not-an-address'; i.disabled = true;
+        [i.validity.typeMismatch, i.validity.valid, i.validationMessage, i.checkValidity()].join('/');");
+    assert_eq!(out, "true/false//true");
+}
+
+#[test]
+fn validation_message_prefers_custom_then_reports_the_constraint() {
+    let out = run("var i = document.createElement('input');
+        i.required = true; i.setCustomValidity('Enter your name.');
+        var messages = [i.validationMessage];
+        i.setCustomValidity(''); messages.push(i.validationMessage);
+        i.value = 'Ada'; messages.push(i.validationMessage);
+        messages.join('/');");
+    assert_eq!(
+        out,
+        "Enter your name./Fill in this field or make a selection./"
+    );
 }

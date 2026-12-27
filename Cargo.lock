@@ -2194,6 +2194,7 @@ name = "elidex-navigation"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "crossbeam-channel",
  "elidex-ecs",
  "elidex-html-parser",
  "elidex-net",
@@ -2201,6 +2202,7 @@ dependencies = [
  "elidex-script-element",
  "elidex-script-session",
  "image",
+ "rayon",
  "tracing",
  "url",
 ]

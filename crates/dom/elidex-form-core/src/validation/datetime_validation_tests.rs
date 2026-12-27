@@ -32,15 +32,15 @@ fn datetime_state(
 fn date_bad_input_invalid_value() {
     // Out-of-grammar date value (month 13, day 40) → strict parse fails → bad_input.
     let state = datetime_state(FormControlKind::Date, "2025-13-40", None, None, None);
-    assert!(validate_control(&state).bad_input);
+    assert!(validate_detached(&state).bad_input);
 
     // A valid date value is not bad input.
     let state = datetime_state(FormControlKind::Date, "2025-06-15", None, None, None);
-    assert!(!validate_control(&state).bad_input);
+    assert!(!validate_detached(&state).bad_input);
 
     // Empty is never bad input.
     let state = datetime_state(FormControlKind::Date, "", None, None, None);
-    assert!(!validate_control(&state).bad_input);
+    assert!(!validate_detached(&state).bad_input);
 }
 
 #[test]
@@ -50,11 +50,11 @@ fn time_bad_input_over_precision() {
     // value-path parity: the stored value is read as sanitization would leave
     // it, not silently truncated).
     let state = datetime_state(FormControlKind::Time, "12:30:45.1234", None, None, None);
-    assert!(validate_control(&state).bad_input);
+    assert!(validate_detached(&state).bad_input);
 
     // Three-digit fraction is a valid time string → not bad input.
     let state = datetime_state(FormControlKind::Time, "12:30:45.123", None, None, None);
-    assert!(!validate_control(&state).bad_input);
+    assert!(!validate_detached(&state).bad_input);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn date_range_underflow_overflow() {
         None,
         None,
     );
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.range_underflow);
     assert!(!v.range_overflow);
 
@@ -79,7 +79,7 @@ fn date_range_underflow_overflow() {
         Some("2025-06-01"),
         None,
     );
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.range_underflow);
     assert!(v.range_overflow);
 
@@ -91,7 +91,7 @@ fn date_range_underflow_overflow() {
         Some("2025-12-31"),
         None,
     );
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.range_underflow);
     assert!(!v.range_overflow);
 }
@@ -100,7 +100,7 @@ fn date_range_underflow_overflow() {
 fn datetime_local_month_week_time_range_each_type() {
     // datetime-local: each type maps into its own number space via the
     // canonical `convert_value_to_number`, so the same `check_range` works.
-    let v = validate_control(&datetime_state(
+    let v = validate_detached(&datetime_state(
         FormControlKind::DatetimeLocal,
         "2025-01-01T08:00",
         Some("2025-01-01T09:00"),
@@ -110,7 +110,7 @@ fn datetime_local_month_week_time_range_each_type() {
     assert!(v.range_underflow, "datetime-local before min → underflow");
 
     // month (month-count space).
-    let v = validate_control(&datetime_state(
+    let v = validate_detached(&datetime_state(
         FormControlKind::Month,
         "2025-01",
         None,
@@ -120,7 +120,7 @@ fn datetime_local_month_week_time_range_each_type() {
     assert!(v.range_overflow, "month after max → overflow");
 
     // week (week-ms space).
-    let v = validate_control(&datetime_state(
+    let v = validate_detached(&datetime_state(
         FormControlKind::Week,
         "2025-W01",
         Some("2025-W10"),
@@ -130,7 +130,7 @@ fn datetime_local_month_week_time_range_each_type() {
     assert!(v.range_underflow, "week before min → underflow");
 
     // time (ms-since-midnight space).
-    let v = validate_control(&datetime_state(
+    let v = validate_detached(&datetime_state(
         FormControlKind::Time,
         "08:00",
         None,
@@ -144,15 +144,15 @@ fn datetime_local_month_week_time_range_each_type() {
 fn time_step_mismatch_and_alignment() {
     // step=60 (seconds) → 60 000 ms grid anchored at 0; value 30 s off grid.
     let state = datetime_state(FormControlKind::Time, "12:00:30", None, None, Some("60"));
-    assert!(validate_control(&state).step_mismatch);
+    assert!(validate_detached(&state).step_mismatch);
 
     // On-grid (whole minute) → no mismatch.
     let state = datetime_state(FormControlKind::Time, "12:00:00", None, None, Some("60"));
-    assert!(!validate_control(&state).step_mismatch);
+    assert!(!validate_detached(&state).step_mismatch);
 
     // step="any" → never a step mismatch.
     let state = datetime_state(FormControlKind::Time, "12:00:30", None, None, Some("any"));
-    assert!(!validate_control(&state).step_mismatch);
+    assert!(!validate_detached(&state).step_mismatch);
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn month_step_mismatch_with_min_base() {
         None,
         Some("2"),
     );
-    assert!(validate_control(&state).step_mismatch);
+    assert!(validate_detached(&state).step_mismatch);
 
     // "2025-03" is two months from the base → on grid.
     let state = datetime_state(
@@ -176,7 +176,7 @@ fn month_step_mismatch_with_min_base() {
         None,
         Some("2"),
     );
-    assert!(!validate_control(&state).step_mismatch);
+    assert!(!validate_detached(&state).step_mismatch);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn far_future_date_step_no_false_mismatch() {
     // 2999-01-01 is an integer number of days from the epoch; default step =
     // 1 day → it lies exactly on the grid.
     let state = datetime_state(FormControlKind::Date, "2999-01-01", None, None, None);
-    assert!(!validate_control(&state).step_mismatch);
+    assert!(!validate_detached(&state).step_mismatch);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn step_up_result_never_step_mismatch() {
     for &(kind, value, min, step) in cases {
         let mut state = datetime_state(kind, value, min, None, step);
         crate::apply_step(&mut state, 1.0, 1.0).expect("step applies to these kinds");
-        let v = validate_control(&state);
+        let v = validate_detached(&state);
         assert!(
             !v.step_mismatch,
             "{kind:?} value {value:?} step {step:?}: stepUp result {:?} reported stepMismatch",
@@ -239,7 +239,7 @@ fn number_step_cancellation_not_mismatch() {
         step: Some("0.001".to_string()),
         ..FormControlState::default()
     };
-    assert!(!validate_control(&state).step_mismatch);
+    assert!(!validate_detached(&state).step_mismatch);
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn range_validation_on_unsanitized_value() {
     // in HTML §4.10.5.1.13. Validation checks the stored value against the
     // bounds and step grid without clamping or rounding it.
     let range = |value: &str, min: Option<&str>, max: Option<&str>, step: Option<&str>| {
-        validate_control(&FormControlState {
+        validate_detached(&FormControlState {
             kind: FormControlKind::Range,
             value: value.to_string().into(),
             min: min.map(str::to_string),
@@ -279,7 +279,7 @@ fn time_reversed_range() {
     // strictly between max and min is invalid (simultaneously under+overflow);
     // values in the wrap-around band are in range.
     let reversed = |value: &str| {
-        validate_control(&datetime_state(
+        validate_detached(&datetime_state(
             FormControlKind::Time,
             value,
             Some("21:00"),
@@ -308,7 +308,7 @@ fn time_reversed_range() {
     );
 
     // A normal (non-reversed) time range still uses the plain comparison.
-    let v = validate_control(&datetime_state(
+    let v = validate_detached(&datetime_state(
         FormControlKind::Time,
         "05:00",
         Some("09:00"),

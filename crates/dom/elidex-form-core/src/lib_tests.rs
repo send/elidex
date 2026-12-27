@@ -420,15 +420,15 @@ fn update_pattern_rebuilds_cache() {
     attrs.set("value", "abc");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
     // Original pattern: digits only → "abc" should mismatch.
-    assert!(crate::validate_control(&state).pattern_mismatch);
+    assert!(crate::validation::validate_detached(&state).pattern_mismatch);
 
     // Update pattern to accept letters.
     state.update_pattern(Some("[a-z]+"));
-    assert!(!crate::validate_control(&state).pattern_mismatch);
+    assert!(!crate::validation::validate_detached(&state).pattern_mismatch);
 
     // Remove pattern.
     state.update_pattern(None);
-    assert!(!crate::validate_control(&state).pattern_mismatch);
+    assert!(!crate::validation::validate_detached(&state).pattern_mismatch);
 }
 
 #[test]
