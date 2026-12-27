@@ -33,6 +33,9 @@ struct Targets {
 pub trait FamilyTable: Send + Sync {
     /// Detach unread payloads under the table lock, then drop them outside it.
     fn retire(&self);
+    /// The owner is leaving. Empty the table before unregistering it,
+    /// even if a producer has already upgraded its weak reference.
+    fn depart(&self);
 }
 
 /// Keeps a table registered until its owner goes away.
@@ -44,6 +47,9 @@ pub struct FamilyRegistration {
 
 impl Drop for FamilyRegistration {
     fn drop(&mut self) {
+        if let Some(table) = self.table.upgrade() {
+            table.depart();
+        }
         if let Some(targets) = self.family.targets().as_mut() {
             targets.tables.retain(|table| !table.ptr_eq(&self.table));
         }
@@ -253,6 +259,9 @@ mod tests {
     fn tables_retire_once_outside_the_registration_lock() {
         struct Probe(NetworkFamily, AtomicBool);
         impl FamilyTable for Probe {
+            fn depart(&self) {
+                assert!(self.0.targets.try_lock().is_ok());
+            }
             fn retire(&self) {
                 assert!(self.0.targets.try_lock().is_ok());
                 assert!(!self.1.swap(true, Ordering::Relaxed));
@@ -274,6 +283,35 @@ mod tests {
         assert!(late.1.load(Ordering::Relaxed));
     }
 
+    fn success(body: bytes::Bytes) -> crate::Response {
+        crate::Response {
+            status: 200,
+            headers: vec![],
+            body,
+            url: url::Url::parse("https://example.test/").unwrap(),
+            version: crate::HttpVersion::H1,
+            url_list: vec![],
+            is_redirect_tainted: false,
+        }
+    }
+
+    #[test]
+    fn consume_rejects_success_before_the_family_reaches_this_table() {
+        use crate::broker::{FetchEvent, FetchId};
+        let family = NetworkFamily::new(Vec::new());
+        let (publisher, events) = crate::broker::delivery::for_family(family.clone());
+        let id = FetchId::next();
+        events.reserve(id);
+        publisher
+            .send(FetchEvent::Response(id, Ok(success(bytes::Bytes::new()))))
+            .unwrap();
+        // Pause end after publishing its flag, before draining the tables.
+        family.ended.store(true, Ordering::Release);
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+        );
+    }
+
     #[test]
     fn ending_the_family_revokes_a_subscription_body_before_consumption() {
         use crate::broker::{FetchEvent, FetchId};
@@ -292,15 +330,7 @@ mod tests {
             .unwrap();
         events.reserve(id);
         let body = bytes::Bytes::from(vec![1, 2, 3]);
-        let response = crate::Response {
-            status: 200,
-            headers: vec![],
-            body: body.clone(),
-            url: url::Url::parse("https://example.test/").unwrap(),
-            version: crate::HttpVersion::H1,
-            url_list: vec![],
-            is_redirect_tainted: false,
-        };
+        let response = success(body.clone());
         let mut other = response.clone();
         other.body = bytes::Bytes::new();
         publisher

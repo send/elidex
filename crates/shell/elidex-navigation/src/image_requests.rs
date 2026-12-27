@@ -57,9 +57,9 @@ impl<'a> Parsed<'a> {
 }
 
 struct Driver {
-    family: NetworkFamily,
-    jobs: Arc<cpu::Jobs>,
+    // Clear the table before dropping the owner reference or queued tasks.
     _registration: FamilyRegistration,
+    jobs: Arc<cpu::Jobs>,
     rows: Vec<Row>,
     transport: Transport,
     can_claim: bool,
@@ -86,11 +86,10 @@ enum Notice {
 impl Driver {
     fn new(family: NetworkFamily) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let jobs = cpu::Jobs::new(family.clone(), tx);
+        let jobs = cpu::Jobs::new(family, tx);
         Self {
-            _registration: family.register_table(&jobs),
+            _registration: jobs.family.register_table(&jobs),
             jobs,
-            family,
             rows: Vec::new(),
             transport: Transport::default(),
             can_claim: false,
@@ -269,7 +268,7 @@ impl Driver {
         budget: usize,
     ) -> Progress {
         for _ in 0..budget {
-            if self.family.retired() {
+            if self.jobs.family.retired() {
                 // Publication can still return its document after forced close.
                 // No worker remains responsible for settling these attempts.
                 for row in &self.rows {

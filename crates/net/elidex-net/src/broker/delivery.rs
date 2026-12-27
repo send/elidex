@@ -16,6 +16,15 @@ struct Row {
 type Rows = Mutex<BTreeMap<u64, Row>>;
 
 impl FamilyTable for Rows {
+    fn depart(&self) {
+        let unread = std::mem::take(
+            &mut *self
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        drop(unread);
+    }
+
     fn retire(&self) {
         let mut unread = Vec::new();
         let mut rows = self
@@ -48,10 +57,11 @@ pub(super) struct Publisher {
 }
 
 pub(super) struct Deliveries {
+    // Drop the registration before releasing our reference to the rows.
+    _registration: FamilyRegistration,
     notices: Receiver<Notice>,
     rows: Arc<Rows>,
     family: NetworkFamily,
-    _registration: FamilyRegistration,
 }
 
 #[cfg(test)]
@@ -98,7 +108,7 @@ impl Publisher {
                 Notice::Start(id)
             }
             // After retirement keep committed failures and finish even a
-            // late mock success in place. Drop its body after unlocking.
+            // late mock success in place. Drop its body after unlocking the rows.
             FetchEvent::Response(_, Ok(_)) if self.family.retired() => {
                 row.terminal = Some(FetchEvent::Response(id, Err("aborted".into())));
                 Notice::Finish(id)
@@ -193,6 +203,36 @@ impl Deliveries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn departure_empties_rows_even_if_a_publisher_has_upgraded() {
+        let (publisher, events) = channel();
+        let first = FetchId::next();
+        let second = FetchId::next();
+        events.reserve(first);
+        events.reserve(second);
+        let body = bytes::Bytes::from(vec![1, 2, 3]);
+        publisher
+            .send(FetchEvent::Response(
+                first,
+                Ok(crate::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: body.clone(),
+                    url: url::Url::parse("https://example.test/").unwrap(),
+                    version: crate::HttpVersion::H1,
+                    url_list: vec![],
+                    is_redirect_tainted: false,
+                }),
+            ))
+            .unwrap();
+        let paused = publisher.rows.upgrade().unwrap();
+        assert!(!body.is_unique());
+        drop(events);
+        assert!(body.is_unique());
+        assert!(paused.lock().unwrap().is_empty());
+        assert!(publisher.send(FetchEvent::NotStarted(second)).is_err());
+    }
 
     #[test]
     fn readiness_does_not_consume_the_last_notice() {

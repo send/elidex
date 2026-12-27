@@ -56,17 +56,29 @@ pub(super) enum Event {
 // Row numbers belong to the driver and are never reused.
 #[derive(Default)]
 struct Payloads {
+    departed: bool,
     inputs: Vec<(usize, Input)>,
     images: Vec<(usize, ImageData)>,
 }
 
 pub(super) struct Jobs {
-    family: NetworkFamily,
+    pub(super) family: NetworkFamily,
     sender: Sender<Event>,
     payloads: Mutex<Payloads>,
 }
 
 impl FamilyTable for Jobs {
+    fn depart(&self) {
+        let unread = std::mem::replace(
+            &mut *self.lock(),
+            Payloads {
+                departed: true,
+                ..Payloads::default()
+            },
+        );
+        drop(unread);
+    }
+
     fn retire(&self) {
         let unread = std::mem::take(&mut *self.lock());
         drop(unread);
@@ -91,7 +103,7 @@ impl Jobs {
 
     fn input(&self, row: usize) -> Option<Input> {
         let mut data = self.lock();
-        if self.family.retired() {
+        if data.departed || self.family.retired() {
             return None;
         }
         let pos = data.inputs.iter().position(|(i, _)| *i == row)?;
@@ -100,7 +112,7 @@ impl Jobs {
 
     pub(super) fn image(&self, row: usize) -> Option<ImageData> {
         let mut data = self.lock();
-        if self.family.retired() {
+        if data.departed || self.family.retired() {
             return None;
         }
         let pos = data.images.iter().position(|(i, _)| *i == row)?;
@@ -110,7 +122,7 @@ impl Jobs {
     fn finish(&self, row: usize, result: Option<ImageData>) {
         if let Some(image) = result {
             let mut data = self.lock();
-            if self.family.retired() {
+            if data.departed || self.family.retired() {
                 return;
             }
             data.images.push((row, image));
@@ -216,7 +228,7 @@ pub(super) struct Task {
 impl Task {
     pub(super) fn new(jobs: &Arc<Jobs>, input: Input, row: usize) -> Option<Arc<Self>> {
         let mut data = jobs.lock();
-        if jobs.family.retired() {
+        if data.departed || jobs.family.retired() {
             return None;
         }
         data.inputs.push((row, input));
@@ -282,6 +294,35 @@ pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn late_pixels_do_not_survive_retirement_or_owner_departure() {
+        for end in [true, false] {
+            let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+            let main = process.create_renderer_handle();
+            let mut driver = super::super::Driver::new(main.family());
+            driver.manual = true;
+            let body = bytes::Bytes::from(vec![1, 2, 3]);
+            driver.enqueue(1, Input::Body(body.clone()));
+            let jobs = driver.jobs.clone();
+            let owner = Arc::new(vec![1u8; 4]);
+            let weak = Arc::downgrade(&owner);
+            let pixels = ImageData {
+                width: 1,
+                height: 1,
+                pixels: elidex_ecs::Blob::new(owner),
+            };
+            if end {
+                process.end_family(main.family());
+            } else {
+                drop(driver);
+            }
+            assert!(body.is_unique());
+            jobs.finish(0, Some(pixels));
+            assert!(weak.upgrade().is_none());
+            process.shutdown();
+        }
+    }
 
     #[test]
     fn both_permits_busy_then_inline_and_callbacks_share_the_queue() {

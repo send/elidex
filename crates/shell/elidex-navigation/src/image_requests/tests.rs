@@ -749,7 +749,14 @@ fn family_end_wakes_publication_while_the_last_decoder_is_running() {
         done.send(()).unwrap();
     });
     wait.recv_timeout(Duration::from_secs(60)).unwrap();
-    process.end_family(family);
+    let (ended, end_notice) = crossbeam_channel::bounded(1);
+    let closer = std::thread::spawn(move || {
+        process.end_family(family);
+        ended.send(()).unwrap();
+        process
+    });
+    end_notice.recv_timeout(Duration::from_secs(60)).unwrap();
+    let process = closer.join().unwrap();
     returned.recv_timeout(Duration::from_secs(60)).unwrap();
     thread.join().unwrap();
     release.send(()).unwrap();

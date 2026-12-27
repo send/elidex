@@ -49,6 +49,7 @@ the next operation when the budget runs out, including a failure ready
 to publish. Parsed publication runs another step immediately while
 runnable and blocks only when no progress is possible. Keep its current
 subscription call until ①. No timer expires CPU conversion.
+Forced family shutdown alone settles all rows once in linear time.
 
 Drain queued events before replenishing the window or expiring a wait.
 If interrupted, resume draining first. Capture the time just before the
@@ -267,8 +268,7 @@ choice and a one-line rationale. Include generated entities, retained and
 animated styles, canvas and tracks. Keep no separate registry. On 2,000
 boxes without URLs the additional cost must stay within 1% of list
 construction time. Report the same measurement with one URL alongside it.
-In ④a assess whether one walk can both select and paint. If the two
-walks must stay separate, document why in one line.
+Step ④a must select and paint during the same display-list walk before ④b.
 Only a proven absence permits an empty batch. Unknown requires a walk.
 Even an empty batch releases the previous uses.
 
