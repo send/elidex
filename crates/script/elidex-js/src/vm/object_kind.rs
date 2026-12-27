@@ -1207,7 +1207,7 @@ pub enum ObjectKind {
     ///
     /// GC contract (Copilot R8): filter callback `ObjectId`s are
     /// reached via per-wrapper trace fan-out in `vm/gc/trace.rs`
-    /// (looking up `filter_object_id` from
+    /// (looking up `filter.callback_bits` from
     /// `HostData::tree_walker_states[walker_id]` when the wrapper
     /// itself is being marked).  `HostData::gc_root_object_ids`
     /// explicitly does NOT root these filters — earlier rounds
