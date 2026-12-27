@@ -167,10 +167,13 @@ pub(crate) fn start_error(e: io::Error) -> crate::NetError {
     crate::NetError::with_source(kind, "network runtime unavailable", e)
 }
 
+pub(crate) mod budget;
+
 /// The last owner wakes the broker even when a connection attempt or a
 /// resolver outlives its parent. Established drivers never inherit this.
 pub(crate) struct Reservation {
-    pub(crate) released: crossbeam_channel::Sender<()>,
+    pub(crate) count: Option<budget::Count<'static>>,
+    pub(crate) released: crossbeam_channel::Sender<u64>,
     #[cfg(test)]
     pub(crate) probe: Option<crossbeam_channel::Sender<Probe>>,
 }
@@ -186,7 +189,10 @@ pub(crate) enum Probe {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let _ = self.released.send(());
+        let count = self.count.take().expect("live reservation");
+        let id = count.id;
+        drop(count);
+        let _ = self.released.send(id);
     }
 }
 

@@ -44,25 +44,24 @@ fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
         Err(TryRecvError::Empty)
     ));
     let mut select = crossbeam_channel::Select::new();
-    let index = select.recv(other.events());
+    let index = select.recv(sub.events());
     let deadline = Instant::now() + Duration::from_millis(60);
-    let waiting = other.submit(Request::default(), None).unwrap();
-    let expired = other.submit(Request::default(), Some(deadline)).unwrap();
+    let waiting = sub.submit(Request::default(), None).unwrap();
+    let expired = sub.submit(Request::default(), Some(deadline)).unwrap();
     assert_eq!(select.ready_timeout(WAIT).unwrap(), index);
-    assert!(matches!(other.events().try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
+    assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
     assert!(Instant::now() >= deadline);
-    assert!(other.cancel(expired));
-    assert!(other.cancel(waiting));
-    assert!(other.cancel(waiting));
+    assert!(sub.cancel(expired));
+    assert!(sub.cancel(waiting));
+    assert!(sub.cancel(waiting));
     assert!(
-        matches!(other.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason=="aborted")
+        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason=="aborted")
     );
     assert!(sub.cancel(gate));
     assert!(
         matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason=="aborted")
     );
-    other
-        .submit(Request::default(), Some(Instant::now() + WAIT))
+    sub.submit(Request::default(), Some(Instant::now() + WAIT))
         .unwrap();
     broker.end_family(root.family());
     assert!(matches!(
@@ -109,18 +108,6 @@ fn more_than_sixty_five_requests_rotate_before_backlog_drains() {
         .collect();
     let one = other.submit(request.clone(), None).unwrap();
     let ordinary = root.fetch_async(request);
-    // The expired request is a barrier after all three clients entered.
-    let barrier = other
-        .submit(Request::default(), Some(Instant::now()))
-        .unwrap();
-    assert!(
-        matches!(other.events().recv_timeout(WAIT),Ok(FetchEvent::NotStarted(id)) if id==barrier)
-    );
-    assert!(sub.cancel(gate));
-    assert!(
-        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(_))) if id==gate)
-    );
-    drop(release);
     let consume = |stream: &FetchSubscription, id| {
         let FetchEvent::Started(actual, at) = stream.events().recv_timeout(WAIT).unwrap() else {
             panic!("expected assignment")
@@ -131,13 +118,18 @@ fn more_than_sixty_five_requests_rotate_before_backlog_drains() {
         );
         at
     };
-    let first = consume(&sub, ids[0]);
     let next = consume(&other, one);
     assert!(
         matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(id,Ok(_))) if id==ordinary)
     );
-    let second = consume(&sub, ids[1]);
-    assert!(first <= next && next <= second);
+    assert!(sub.events().is_empty());
+    assert!(sub.cancel(gate));
+    assert!(
+        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(_))) if id==gate)
+    );
+    drop(release);
+    assert!(next <= consume(&sub, ids[0]));
+    consume(&sub, ids[1]);
     for id in ids.into_iter().skip(2) {
         consume(&sub, id);
     }
@@ -214,7 +206,18 @@ fn panic_after_assignment_finishes_once_and_releases_the_only_slot() {
 
 #[test]
 fn blocking_timeout_withdraws_a_queued_post() {
-    let (_broker, root, sub, gate, release) = blocked();
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
+    let mut client = test_client();
+    *client.assignment_gate.get_mut().unwrap() = Some((entered_tx, release_rx));
+    let broker = spawn_network_process_with_limit(client, 1).unwrap();
+    let root = broker.create_renderer_handle();
+    let gate = root.fetch_async(Request {
+        method: "GET".into(),
+        url: "http://127.0.0.1:1/gate".parse().unwrap(),
+        ..Default::default()
+    });
+    entered.recv_timeout(WAIT).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let request = Request {
@@ -229,11 +232,14 @@ fn blocking_timeout_withdraws_a_queued_post() {
         .submit_blocking(id, request, Duration::from_millis(100))
         .unwrap_err()
         .contains("timeout"));
-    assert!(sub.cancel(gate));
-    let barrier = root.fetch_async(Request::default());
-    assert!(
-        matches!(sub.events().recv_timeout(WAIT), Ok(FetchEvent::Response(actual, Err(e))) if actual == gate && e == "aborted")
+    assert!(root.cancel_fetch(gate));
+    // The timed-out POST and the gate share this response channel.
+    assert_eq!(
+        root.wait_for_fetch(gate, Instant::now() + WAIT)
+            .unwrap_err(),
+        "aborted"
     );
+    let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
     let mut select = crossbeam_channel::Select::new();
     select.recv(&root.response_rx);
@@ -522,4 +528,146 @@ fn active_parent_can_stop_its_own_broker() {
             break;
         }
     }
+}
+
+#[test]
+fn starts_are_independent_across_subscriptions() {
+    use std::io::{BufRead, BufReader, Write};
+    let broker = spawn_network_process(crate::NetClient::with_config(crate::NetClientConfig {
+        transport: crate::TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }));
+    let root = broker.create_renderer_handle();
+    let subscribe = || root.subscribe_fetches(WAIT).unwrap();
+    let (a, b, c) = (subscribe(), subscribe(), subscribe());
+    let hold = |sub: &FetchSubscription, count: usize| {
+        let mut held = Vec::new();
+        for chunk in (0..count).step_by(6) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            for _ in 0..(count - chunk).min(6) {
+                let request = Request {
+                    method: "GET".into(),
+                    url: format!("http://{}/", listener.local_addr().unwrap())
+                        .parse()
+                        .unwrap(),
+                    ..Default::default()
+                };
+                let id = sub.submit(request, None).unwrap();
+                assert!(
+                    matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==id)
+                );
+                let end = Instant::now() + WAIT;
+                let stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && Instant::now() < end =>
+                        {
+                            std::thread::yield_now();
+                        }
+                        Err(e) => panic!("{e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(WAIT)).unwrap();
+                let mut reader = BufReader::new(stream);
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                held.push((id, reader.into_inner()));
+            }
+        }
+        held
+    };
+    let mut first = hold(&a, 64);
+    let next = a.submit(Request::default(), None).unwrap();
+    let _second = hold(&b, 64);
+    let _third = hold(&c, 1);
+    assert!(a.events().is_empty() && b.events().is_empty());
+    let (id, mut stream) = first.pop().unwrap();
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    assert!(matches!(a.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if key==id));
+    assert!(matches!(a.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==next));
+    broker.shutdown();
+}
+
+#[test]
+fn residual_dns_counts_across_real_brokers() {
+    use crate::runtime::budget::PROCESS;
+    const CHILD: &str = "ELIDEX_RESIDUAL_DNS_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(
+                concat!(module_path!(), "::residual_dns_counts_across_real_brokers")
+                    .split_once("::")
+                    .unwrap()
+                    .1,
+            )
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let (probe, events) = crossbeam_channel::unbounded();
+    let mut client = test_client();
+    client.probe = Some(probe);
+    let a = spawn_network_process(client);
+    let root = a.create_renderer_handle();
+    let sub = root.subscribe_fetches(WAIT).unwrap();
+    let id = sub
+        .submit(
+            Request {
+                method: "POST".into(),
+                url: "http://localhost:1/".parse().unwrap(),
+                body: bytes::Bytes::from_static(b"test"),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    let Ok(Probe::Lookup(release)) = events.recv_timeout(WAIT) else {
+        panic!("lookup did not start")
+    };
+    assert!(sub.cancel(id));
+    a.shutdown();
+    assert_eq!(PROCESS.usage(), (1, 0));
+    let b = spawn_network_process(test_client());
+    let other = b.create_renderer_handle();
+    let next = other.subscribe_fetches(WAIT).unwrap();
+    let held: Vec<_> = (0..4351)
+        .map(|i| PROCESS.admit(u64::MAX - i / 1088, 0).unwrap())
+        .collect();
+    let rejected = next.submit(Request::default(), None).unwrap();
+    assert!(
+        matches!(next.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e=="too many concurrent fetches")
+    );
+    release.send(()).unwrap();
+    let end = Instant::now() + WAIT;
+    while PROCESS.usage().0 != 4351 {
+        assert!(Instant::now() < end);
+        std::thread::yield_now();
+    }
+    let accepted = next.submit(Request::default(), None).unwrap();
+    assert!(
+        matches!(next.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==accepted)
+    );
+    b.shutdown();
+    drop(held);
+    assert_eq!(PROCESS.usage(), (0, 0));
 }

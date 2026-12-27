@@ -187,6 +187,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
     let id = FetchId::next();
     let now = Instant::now();
     state.waiting.push(Pending {
+        charge: None,
         client: 1,
         id,
         request: Request::default(),
@@ -212,6 +213,7 @@ fn cancellation_and_retirement_drop_all_deadline_entries() {
         let id = FetchId::next();
         let cid = i % 2;
         queue.push(Pending {
+            charge: None,
             client: cid,
             id,
             request: Request::default(),
@@ -242,6 +244,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     state.subscribers.insert(2, Arc::new(tx));
     let client = Arc::new(NetClient::default());
     let pending = |cid, body| Pending {
+        charge: None,
         client: cid,
         id: FetchId::next(),
         request: Request {
@@ -294,6 +297,7 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
         let (_sender, replies) = register(&mut state, 1);
         state.active_workers = 1;
         state.waiting.push(Pending {
+            charge: None,
             client: 1,
             id,
             request: Request {
@@ -330,6 +334,7 @@ fn first_broker_action_settles_a_waiting_subscription() {
             state.subscribers.insert(1, Arc::new(tx));
             let now = Instant::now();
             state.waiting.push(Pending {
+                charge: None,
                 client: 1,
                 id,
                 request: Request::default(),
@@ -414,4 +419,53 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
             NetworkToRenderer::EventSourceEvent(2, SseEvent::FatalError(_))
         ]
     ));
+}
+
+#[test]
+fn two_releases_restore_one_turn_and_no_stale_index() {
+    let mut state = NetworkProcessState::with_runtime(2, crate::runtime::broker().unwrap());
+    let (_sender, _rx) = register(&mut state, 1);
+    let client = Arc::new(NetClient::default());
+    state.clients.get_mut(&1).unwrap().started = 2;
+    state.active_workers = 2;
+    let ids = [FetchId::next(), FetchId::next(), FetchId::next()];
+    for id in ids {
+        state.handle_fetch(1, id, Request::default(), &client);
+    }
+    state.release_start(1);
+    state.release_start(1);
+    state.start_waiting_fetches(&client);
+    assert_eq!(state.clients[&1].started, 2);
+    assert_eq!(state.waiting.ids(1).collect::<Vec<_>>(), [ids[2]]);
+    state.handle_cancel_fetch(1, ids[2]);
+    assert!(state.waiting.is_empty());
+    assert!(state.waiting.pop().is_none());
+}
+
+#[test]
+fn full_broker_resumes_in_client_order_after_retirement() {
+    let mut state = NetworkProcessState::with_runtime(
+        MAX_CONCURRENT_FETCHES,
+        crate::runtime::broker().unwrap(),
+    );
+    let client = Arc::new(NetClient::default());
+    let _handles: Vec<_> = (1..=6).map(|id| register(&mut state, id)).collect();
+    for id in 1..=4 {
+        for _ in 0..64 {
+            state.handle_fetch(id, FetchId::next(), Request::default(), &client);
+        }
+        assert_eq!(state.clients[&id].started, 64);
+    }
+    assert_eq!(state.active_workers, 256);
+    state.unregister_client(1);
+    for id in 5..=6 {
+        state.handle_fetch(id, FetchId::next(), Request::default(), &client);
+    }
+    assert_eq!(state.waiting.len(), 2);
+    for id in 5..=6 {
+        state.release_start(1);
+        state.start_waiting_fetches(&client);
+        assert_eq!(state.clients[&id].started, 1);
+        assert_eq!(state.active_workers, 256);
+    }
 }

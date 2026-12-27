@@ -108,7 +108,9 @@ pub(super) fn network_process_main(
         state.drain_requests(&client);
 
         state.parents -= state.worker_done_rx.try_iter().count();
-        state.active_workers -= state.released_rx.try_iter().count();
+        while let Ok(id) = state.released_rx.try_recv() {
+            state.release_start(id);
+        }
         state.start_waiting_fetches(&client);
 
         // 3. Forward WS/SSE events from I/O threads to renderers.
@@ -124,11 +126,12 @@ pub(super) fn network_process_main(
 // Internal state
 // ---------------------------------------------------------------------------
 
-/// Maximum concurrent fetch reservations across all renderers.
+/// Maximum concurrent fetch reservations per registered client.
 pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
 /// A registered renderer.
 struct Client {
+    started: usize,
     family: FamilyId,
     ended: Arc<std::sync::atomic::AtomicBool>,
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
@@ -147,9 +150,10 @@ struct NetworkProcessState {
     parents: usize,
     #[cfg(test)]
     probe: Option<crossbeam_channel::Sender<crate::runtime::Probe>>,
-    released_tx: crossbeam_channel::Sender<()>,
-    released_rx: crossbeam_channel::Receiver<()>,
-    /// Upper bound on active reservations.
+    released_tx: crossbeam_channel::Sender<u64>,
+    released_rx: crossbeam_channel::Receiver<u64>,
+    broker_limit: usize,
+    /// Upper bound on active reservations per client.
     max_concurrent_fetches: usize,
     active_workers: usize,
     worker_done_tx: crossbeam_channel::Sender<()>,
@@ -183,7 +187,10 @@ struct NetworkProcessState {
 impl NetworkProcessState {
     #[cfg(test)]
     fn new(max_concurrent_fetches: usize) -> Self {
-        Self::with_runtime(max_concurrent_fetches, crate::runtime::broker().unwrap())
+        Self {
+            broker_limit: max_concurrent_fetches,
+            ..Self::with_runtime(max_concurrent_fetches, crate::runtime::broker().unwrap())
+        }
     }
 
     fn with_runtime(
@@ -203,6 +210,7 @@ impl NetworkProcessState {
             worker_done_rx,
             waiting: Waiting::default(),
             subscribers: HashMap::new(),
+            broker_limit: crate::transport::DEFAULT_CONNECTION_LIMIT,
             max_concurrent_fetches,
             requests: Requests::new(),
             clients: HashMap::new(),
@@ -238,19 +246,9 @@ impl NetworkProcessState {
     }
 
     fn handle_request(&mut self, cid: u64, msg: BrokerRequest, client: &Arc<NetClient>) {
-        // Drop messages from clients that have already been
-        // unregistered.  A stale `NetworkHandle` clone (e.g. one
-        // captured by a fetch task before its renderer was
-        // unregistered) could otherwise spawn fetch workers
-        // that consume `MAX_CONCURRENT_FETCHES` slots with no
-        // response sender to deliver the reply, or open WS/SSE
-        // I/O threads whose events would never reach a renderer
-        // (Copilot R10 finding, pre-existing).  Cancel /
-        // Shutdown for an unregistered cid are likewise no-ops
-        // — the per-client tables (`ws_handles` / `sse_handles`
-        // / `cancel_tokens`) are already empty for that cid
-        // because `UnregisterRenderer` ran `close_all_for_client`
-        // + `cancel_inflight_fetches_for` on the way out.
+        // A stale handle must not consume fetch slots or open WS/SSE
+        // connections after its renderer and response sender are gone.
+        // Unregistration already cancelled all work for that client.
         //
         // **Layered defence**.  Slot #10.6c's ack handshake
         // (factories block on broker `clients.insert`) makes the
@@ -283,6 +281,7 @@ impl NetworkProcessState {
             BrokerRequest::Scheduled(id, request, deadline) => {
                 self.enqueue(
                     Pending {
+                        charge: None,
                         client: cid,
                         id,
                         request,
@@ -452,6 +451,7 @@ impl NetworkProcessState {
     ) {
         self.enqueue(
             Pending {
+                charge: None,
                 client: cid,
                 id: fetch_id,
                 request,
@@ -461,7 +461,7 @@ impl NetworkProcessState {
         );
     }
 
-    fn enqueue(&mut self, item: Pending, client: &Arc<NetClient>) {
+    fn enqueue(&mut self, mut item: Pending, client: &Arc<NetClient>) {
         let key = (item.client, item.id);
         if self.waiting.contains(item.client, item.id)
             || self
@@ -485,7 +485,16 @@ impl NetworkProcessState {
             self.fail_fetch(item.client, item.id, "too many concurrent fetches");
             return;
         }
+        let id = item.client;
+        item.charge = crate::runtime::budget::PROCESS.admit(id, item.request.body.len() as u64);
+        if item.charge.is_none() {
+            self.fail_fetch(id, item.id, "too many concurrent fetches");
+            return;
+        }
         self.waiting.push(item);
+        if self.clients[&id].started >= self.max_concurrent_fetches {
+            self.waiting.pause(id);
+        }
         self.start_waiting_fetches(client);
     }
 
@@ -503,9 +512,20 @@ impl NetworkProcessState {
         }
     }
 
+    fn release_start(&mut self, id: u64) {
+        self.active_workers -= 1;
+        if let Some(client) = self.clients.get_mut(&id) {
+            let was_full = client.started == self.max_concurrent_fetches;
+            client.started -= 1;
+            if was_full {
+                self.waiting.resume(id);
+            }
+        }
+    }
+
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
         self.expire_waiting(Instant::now());
-        while self.active_workers < self.max_concurrent_fetches {
+        while self.active_workers < self.broker_limit {
             let Some(item) = self.waiting.pop() else {
                 break;
             };
@@ -518,6 +538,11 @@ impl NetworkProcessState {
                 self.fail_fetch(item.client, item.id, "renderer unregistered");
                 continue;
             }
+            let registered = self.clients.get_mut(&item.client).expect("live client");
+            registered.started += 1;
+            if registered.started == self.max_concurrent_fetches {
+                self.waiting.pause(item.client);
+            }
             self.active_workers += 1;
             self.parents += 1;
             if let Some(events) = self.subscribers.get(&item.client) {
@@ -528,24 +553,24 @@ impl NetworkProcessState {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert((item.client, item.id), cancel.clone());
-            self.spawn_fetch_worker(
-                item.client,
-                item.id,
-                item.request,
-                cancel,
-                Arc::clone(client),
-            );
+            self.spawn_fetch_worker(item, cancel, Arc::clone(client));
         }
     }
 
     fn spawn_fetch_worker(
         &self,
-        cid: u64,
-        fetch_id: FetchId,
-        request: Request,
+        item: Pending,
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
+        let Pending {
+            client: cid,
+            id: fetch_id,
+            request,
+            charge,
+            ..
+        } = item;
+        let (count, body) = charge.expect("admitted request");
         let reply = match self.subscribers.get(&cid) {
             Some(events) => Reply::Subscriber(Arc::downgrade(events)),
             None => Reply::Renderer(self.clients[&cid].response_tx.clone()),
@@ -554,7 +579,9 @@ impl NetworkProcessState {
             token: cancel,
             map: Arc::clone(&self.cancel_tokens),
             key: (cid, fetch_id),
+            body: Some(body),
             slot: Some(Arc::new(crate::runtime::Reservation {
+                count: Some(count),
                 released: self.released_tx.clone(),
                 #[cfg(test)]
                 probe: self.probe.clone(),
@@ -593,6 +620,7 @@ impl NetworkProcessState {
                 self.clients.insert(
                     client_id,
                     Client {
+                        started: 0,
                         family,
                         ended,
                         response_tx,
@@ -732,6 +760,7 @@ mod tests {
         state.clients.insert(
             cid,
             Client {
+                started: 0,
                 family: FamilyId(cid),
                 ended: Arc::default(),
                 response_tx: tx,
@@ -755,7 +784,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
         state.parents -= 1;
-        state.active_workers -= 1;
+        state.release_start(cid);
         state.start_waiting_fetches(&client);
         assert_eq!(state.active_workers, 1);
         assert!(state.waiting.is_empty());
@@ -778,6 +807,7 @@ mod tests {
         state.clients.insert(
             cid,
             Client {
+                started: 0,
                 family: FamilyId(cid),
                 ended: Arc::default(),
                 response_tx: tx,
@@ -929,6 +959,7 @@ mod tests {
         state.clients.insert(
             cid,
             Client {
+                started: 0,
                 family: FamilyId(cid),
                 ended: Arc::default(),
                 response_tx: resp_tx,

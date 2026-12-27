@@ -8,7 +8,7 @@ use super::FetchId;
 
 /// Per-fetch cancellation token map.  Worker tasks drop their
 /// entry on completion (regardless of outcome) so the map is
-/// bounded by `MAX_CONCURRENT_FETCHES` rather than the total
+/// bounded by the broker start limit rather than the total
 /// fetch count.  Wrapped in `Arc<Mutex<...>>` because the broker
 /// thread inserts/cancels and worker tasks remove on
 /// completion.
@@ -33,6 +33,7 @@ pub(super) struct CancelMapEntryGuard {
     pub(super) token: crate::CancelHandle,
     pub(super) map: CancelMap,
     pub(super) key: (u64, FetchId),
+    pub(super) body: Option<crate::runtime::budget::Body<'static>>,
     pub(super) slot: Option<Arc<crate::runtime::Reservation>>,
     pub(super) done: crossbeam_channel::Sender<()>,
     pub(super) reply: Reply,
@@ -69,6 +70,7 @@ impl Drop for CancelMapEntryGuard {
             }
         }
         drop(entries);
+        drop(self.body.take());
         drop(self.slot.take());
         let _ = self.done.send(());
     }
@@ -102,6 +104,7 @@ mod tests {
         let map_for_worker = Arc::clone(&map);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
+                body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
                 reply: Reply::Renderer(crossbeam_channel::unbounded().0),
@@ -130,6 +133,7 @@ mod tests {
         map.lock().unwrap().insert(key, token.clone());
         {
             let _entry = CancelMapEntryGuard {
+                body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
                 reply: Reply::Renderer(crossbeam_channel::unbounded().0),
@@ -151,6 +155,7 @@ mod tests {
         let replacement = crate::CancelHandle::new();
         map.lock().unwrap().insert(key, old.clone());
         let guard = CancelMapEntryGuard {
+            body: None,
             slot: None,
             done: crossbeam_channel::unbounded().0,
             reply: Reply::Renderer(crossbeam_channel::unbounded().0),
