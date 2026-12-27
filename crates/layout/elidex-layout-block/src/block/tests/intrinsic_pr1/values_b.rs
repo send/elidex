@@ -281,17 +281,29 @@ fn case29_contents_and_out_of_flow_in_a_run() {
     case.done();
 }
 
-/// Case 30 (guard): floats side by side are still measured as block-level children (PR 3
-/// takes 60 / 100).
+/// Case 30: the max-content of floats side by side is their sum (CSS 2 §9.5.1).
 #[test]
-fn case30_floats_count_as_blocks() {
+fn case30_floats_side_by_side_add_up() {
     let mut fx = Fx::new();
     let d = fx.d();
     let p = fx.auto_ib(d, |_| {});
     make_float_child(&mut fx.dom, p, Float::Left, 40.0, 10.0);
     make_float_child(&mut fx.dom, p, Float::Right, 60.0, 10.0);
     let mut case = Case::new("case 30");
-    case.eq("P > float 40, float 60", fx.measure(p), (60.0, 60.0));
+    case.eq("P > float 40, float 60", fx.measure(p), (60.0, 100.0));
+    case.done();
+}
+
+/// A block-level replaced box does not overlap a float (CSS 2 §9.5), so it is beside it.
+#[test]
+fn a_replaced_block_is_beside_a_float() {
+    let mut fx = Fx::new();
+    let d = fx.d();
+    let p = fx.auto_ib(d, |_| {});
+    make_float_child(&mut fx.dom, p, Float::Left, 40.0, 10.0);
+    fx.img(p, |s| s.display = Display::Block);
+    let mut case = Case::new("replaced block");
+    case.eq("P > float 40, img 60", fx.measure(p), (60.0, 100.0));
     case.done();
 }
 
