@@ -38,15 +38,8 @@ fn shows_the_text(declaration: &str) {
     ));
 
     let body = find_by_id(&result, "body", "b").expect("should find body#b");
-    let class = result
-        .dom
-        .world()
-        .get::<&elidex_ecs::Attributes>(body)
-        .unwrap()
-        .get("class")
-        .and_then(|v| v.as_scalar())
-        .map(str::to_owned);
-    assert_eq!(class.as_deref(), Some(" ready"));
+    let class = result.dom.get_attribute(body, "class").unwrap();
+    assert_eq!(class.as_scalar(), Some(" ready"));
     let span = result.dom.query_by_tag("span")[0];
     assert_eq!(result.dom.child_text_content(span), "Harbor");
 

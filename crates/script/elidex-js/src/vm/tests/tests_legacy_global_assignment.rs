@@ -30,26 +30,11 @@ mod legacy {
 
     use super::super::super::test_helpers::with_page;
     use super::super::tests_global_object_record::with_service_worker_vm;
+    use super::super::tests_global_reference::in_worker;
     use super::super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
-    use super::super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
+    use super::super::tests_worker::js_response;
     use super::super::tests_worker_parent::{pump_until, with_main_vm_in};
     use super::super::Vm;
-
-    /// Run `f` in a dedicated worker that can load each of `helpers` once.
-    fn in_worker(helpers: &[(&str, &'static str)], f: impl FnOnce(&mut Vm)) {
-        let responses = helpers
-            .iter()
-            .map(|&(name, body)| {
-                let url = format!("https://example.com/app/{name}");
-                let response = js_response(&url, "text/javascript", body.as_bytes());
-                (Url::parse(&url).unwrap(), Ok(response))
-            })
-            .collect();
-        with_worker_vm("", WORKER_URL, true, |vm| {
-            vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
-            f(vm);
-        });
-    }
 
     // ── A name that nothing binds ─────────────────────────────
 

@@ -376,31 +376,8 @@ fn service_worker_has_exactly_the_listed_properties() {
 
 // ── Writing and deleting ──────────────────────────────────
 
-/// SetMutableBinding (ECMA-262 §9.1.1.2.5) step 4 and PutValue (§6.2.5.6)
-/// step 3.e: in strict code a write to a non-writable property throws.
-#[test]
-fn read_only_globals_refuse_writes() {
-    check(
-        "const original = fetch;
-         const frozen = [
-             thrown(() => { undefined = 1; }),
-             thrown(() => { NaN = 1; }),
-             thrown(() => { globalThis.Infinity = 1; }),
-             undefined === void 0, NaN !== NaN, Infinity === 1 / 0,
-         ];
-         Object.defineProperty(globalThis, 'fetch', {writable: false});
-         frozen.push(fetch === original, thrown(() => { fetch = 1; }), fetch === original);
-         frozen.join()",
-        "TypeError,TypeError,TypeError,true,true,true,true,TypeError,true",
-    );
-}
-
-/// The twin without the directive: the plain `=` is silent; a property write
-/// keeps the error.
-#[cfg(feature = "compat-webapi")]
-#[test]
-fn read_only_globals_take_a_plain_write_in_silence_without_the_directive() {
-    let source = "const original = fetch;
+/// Writes to the read-only globals and to one made read-only.
+const READ_ONLY_WRITES: &str = "const original = fetch;
          const frozen = [
              thrown(() => { undefined = 1; }),
              thrown(() => { NaN = 1; }),
@@ -410,6 +387,23 @@ fn read_only_globals_take_a_plain_write_in_silence_without_the_directive() {
          Object.defineProperty(globalThis, 'fetch', {writable: false});
          frozen.push(fetch === original, thrown(() => { fetch = 1; }), fetch === original);
          frozen.join()";
+
+/// SetMutableBinding (ECMA-262 §9.1.1.2.5) step 4 and PutValue (§6.2.5.6)
+/// step 3.e: in strict code a write to a non-writable property throws.
+#[test]
+fn read_only_globals_refuse_writes() {
+    check(
+        READ_ONLY_WRITES,
+        "TypeError,TypeError,TypeError,true,true,true,true,TypeError,true",
+    );
+}
+
+/// The twin without the directive: the plain `=` is silent; a property write
+/// keeps the error.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn read_only_globals_take_a_plain_write_in_silence_without_the_directive() {
+    let source = READ_ONLY_WRITES;
     assert_eq!(
         eval_string(&format!("{}{source}", helpers_not_strict())),
         "nothing,nothing,TypeError,true,true,true,true,nothing,true"
@@ -489,30 +483,8 @@ fn an_identifier_runs_the_getter_of_an_own_accessor() {
     );
 }
 
-/// HasBinding (ECMA-262 §9.1.1.2.1) step 2 is HasProperty, which asks the
-/// prototype chain. `closed` is `readonly` without `[Replaceable]` (HTML
-/// §7.2.2), so writing it fails.
-#[test]
-fn absent_and_inherited_names() {
-    check(
-        "[
-             thrown(() => missing),
-             thrown(() => { missing = 1; }),
-             typeof missing,
-             toString === Object.prototype.toString,
-             typeof innerWidth,
-             thrown(() => { closed = true; }),
-             'missing' in globalThis,
-         ].join()",
-        "ReferenceError,ReferenceError,undefined,true,number,TypeError,false",
-    );
-}
-
-/// The twin without the directive.
-#[cfg(feature = "compat-webapi")]
-#[test]
-fn absent_and_inherited_names_without_the_directive() {
-    let source = "[
+/// Reads and writes of a name that is absent and of inherited ones.
+const ABSENT_AND_INHERITED: &str = "[
              thrown(() => missing),
              thrown(() => { missing = 1; }),
              typeof missing,
@@ -521,6 +493,23 @@ fn absent_and_inherited_names_without_the_directive() {
              thrown(() => { closed = true; }),
              'missing' in globalThis,
          ].join()";
+
+/// HasBinding (ECMA-262 §9.1.1.2.1) step 2 is HasProperty, which asks the
+/// prototype chain. `closed` is `readonly` without `[Replaceable]` (HTML
+/// §7.2.2), so writing it fails.
+#[test]
+fn absent_and_inherited_names() {
+    check(
+        ABSENT_AND_INHERITED,
+        "ReferenceError,ReferenceError,undefined,true,number,TypeError,false",
+    );
+}
+
+/// The twin without the directive.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn absent_and_inherited_names_without_the_directive() {
+    let source = ABSENT_AND_INHERITED;
     assert_eq!(
         eval_string(&format!("{}{source}", helpers_not_strict())),
         "ReferenceError,nothing,number,true,number,nothing,true"
@@ -591,23 +580,22 @@ fn worker_scope_members_are_on_the_prototype() {
     );
 }
 
+/// Writes in a worker to names of the prototype.
+const SHADOWING_WRITES: &str = "const original = fetch;
+         const steps = [delete self.fetch, fetch === original];
+         fetch = () => 'mine';
+         steps.push(attrs(self, 'fetch'), fetch());
+         steps.push(delete self.fetch, fetch === original, attrs(self, 'fetch'));
+         steps.push(thrown(() => { crypto = 1; }));
+         steps.join()";
+
 /// Set on an inherited writable data property creates an own one (ECMA-262
 /// §10.1.9.2 step 2.e); deleting it uncovers the inherited one. An inherited
 /// read-only one refuses the write.
 #[test]
 fn worker_writes_shadow_the_prototype() {
     let expected = "true,true,WEC,mine,true,true,absent,TypeError";
-    check_workers(
-        "const original = fetch;
-         const steps = [delete self.fetch, fetch === original];
-         fetch = () => 'mine';
-         steps.push(attrs(self, 'fetch'), fetch());
-         steps.push(delete self.fetch, fetch === original, attrs(self, 'fetch'));
-         steps.push(thrown(() => { crypto = 1; }));
-         steps.join()",
-        expected,
-        expected,
-    );
+    check_workers(SHADOWING_WRITES, expected, expected);
 }
 
 /// The twin without the directive: the refused write is silent.
@@ -615,13 +603,7 @@ fn worker_writes_shadow_the_prototype() {
 #[test]
 fn worker_writes_shadow_the_prototype_without_the_directive() {
     let expected = "true,true,WEC,mine,true,true,absent,nothing";
-    let source = "const original = fetch;
-         const steps = [delete self.fetch, fetch === original];
-         fetch = () => 'mine';
-         steps.push(attrs(self, 'fetch'), fetch());
-         steps.push(delete self.fetch, fetch === original, attrs(self, 'fetch'));
-         steps.push(thrown(() => { crypto = 1; }));
-         steps.join()";
+    let source = SHADOWING_WRITES;
     let source = format!("{}{source}", helpers_not_strict());
     with_worker_vm("", WORKER_URL, true, |vm| {
         assert_eval_string(vm, &source, expected);

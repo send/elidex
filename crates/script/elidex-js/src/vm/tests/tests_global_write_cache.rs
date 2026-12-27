@@ -159,16 +159,33 @@ fn a_setter_that_collects_leaves_the_value_of_the_assignment() {
     assert_eval_string(&mut vm(), not_strict(SOURCE), "7");
 }
 
+/// The object that stands for the global object while it has a shape.
+const SHAPED_OBJECT: &str =
+    "({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown, twice,
+        define: Object.defineProperty })";
+
+/// What happens to its `x` once it is written in place.
+const SHAPED_LOG: &str = "'use strict'; log.push(up(), look(), down(), look());
+         write(8);
+         log.push(look(), before, after);
+         define(this, 'x', { writable: false });
+         // The first refusal records the new shape; the second starts from it.
+         log.push(...[() => write(1), up, down].map((f) => twice(thrown, f)), look());
+         define(this, 'x', { get: () => 40, set: (v) => { log.push('set ' + v); } });
+         write(1);
+         log.push(up(), down());
+         define(this, 'x', { value: 6, writable: true });
+         write(7);
+         log.push(up(), look(), before, after);";
+
 /// The global object starts with a shape and leaves it when it has changed
 /// often. Both are written in place.
 #[test]
 fn a_global_object_with_a_shape_is_written_in_place() {
     let mut vm = vm();
     vm.eval(&format!("{NAMED} globalThis.log = [];")).unwrap();
-    let source =
-        "'use strict'; ({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown, twice,
-        define: Object.defineProperty })";
-    let Ok(JsValue::Object(small)) = vm.eval(source) else {
+    let source = format!("'use strict'; {SHAPED_OBJECT}");
+    let Ok(JsValue::Object(small)) = vm.eval(&source) else {
         panic!("an object")
     };
     let shape = |vm: &Vm| match vm.inner.get_object(small).storage {
@@ -182,21 +199,7 @@ fn a_global_object_with_a_shape_is_written_in_place() {
         cached(&vm, ["write", "up", "down"]),
         [Some((shape(&vm), 1)); 3]
     );
-    vm.eval(
-        "'use strict'; log.push(up(), look(), down(), look());
-         write(8);
-         log.push(look(), before, after);
-         define(this, 'x', { writable: false });
-         // The first refusal records the new shape; the second starts from it.
-         log.push(...[() => write(1), up, down].map((f) => twice(thrown, f)), look());
-         define(this, 'x', { get: () => 40, set: (v) => { log.push('set ' + v); } });
-         write(1);
-         log.push(up(), down());
-         define(this, 'x', { value: 6, writable: true });
-         write(7);
-         log.push(up(), look(), before, after);",
-    )
-    .unwrap();
+    vm.eval(SHAPED_LOG).unwrap();
     shape(&vm);
     vm.inner.global_object = large;
     assert_eval_string(
@@ -213,9 +216,7 @@ fn a_global_object_with_a_shape_is_written_in_place_without_the_directive() {
     let mut vm = vm();
     vm.eval(&format!("{} globalThis.log = [];", not_strict(NAMED)))
         .unwrap();
-    let source = "({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown, twice,
-        define: Object.defineProperty })";
-    let Ok(JsValue::Object(small)) = vm.eval(source) else {
+    let Ok(JsValue::Object(small)) = vm.eval(SHAPED_OBJECT) else {
         panic!("an object")
     };
     let shape = |vm: &Vm| match vm.inner.get_object(small).storage {
@@ -228,21 +229,7 @@ fn a_global_object_with_a_shape_is_written_in_place_without_the_directive() {
         cached(&vm, ["write", "up", "down"]),
         [Some((shape(&vm), 1)); 3]
     );
-    vm.eval(
-        "'use strict'; log.push(up(), look(), down(), look());
-         write(8);
-         log.push(look(), before, after);
-         define(this, 'x', { writable: false });
-         // The first refusal records the new shape; the second starts from it.
-         log.push(...[() => write(1), up, down].map((f) => twice(thrown, f)), look());
-         define(this, 'x', { get: () => 40, set: (v) => { log.push('set ' + v); } });
-         write(1);
-         log.push(up(), down());
-         define(this, 'x', { value: 6, writable: true });
-         write(7);
-         log.push(up(), look(), before, after);",
-    )
-    .unwrap();
+    vm.eval(SHAPED_LOG).unwrap();
     shape(&vm);
     vm.inner.global_object = large;
     assert_eval_string(
@@ -254,18 +241,22 @@ fn a_global_object_with_a_shape_is_written_in_place_without_the_directive() {
 
 // ── The property changes in place ─────────────────────────
 
-/// The layout of a dictionary stays when only attributes change.
-#[test]
-fn a_read_only_global_refuses_cached_writes() {
-    check(
-        "const out = [], define = (d) => Object.defineProperty(globalThis, 'x', d);
+/// The cached writes while `x` is read-only, writable again and frozen.
+const READ_ONLY_GLOBAL: &str =
+    "const out = [], define = (d) => Object.defineProperty(globalThis, 'x', d);
          define({ writable: false });
          out.push(attempt(), x);
          define({ writable: true });
          out.push(attempt(), x);
          Object.freeze(globalThis);
          out.push(attempt(), x, beside());
-         out.join()",
+         out.join()";
+
+/// The layout of a dictionary stays when only attributes change.
+#[test]
+fn a_read_only_global_refuses_cached_writes() {
+    check(
+        READ_ONLY_GLOBAL,
         &format!("{ALL_REFUSED},5,{ALL_WRITTEN},1,{ALL_REFUSED},1,before after"),
     );
 }
@@ -275,22 +266,14 @@ fn a_read_only_global_refuses_cached_writes() {
 #[test]
 fn a_read_only_global_takes_no_cached_write_without_the_directive() {
     check_not_strict(
-        "const out = [], define = (d) => Object.defineProperty(globalThis, 'x', d);
-         define({ writable: false });
-         out.push(attempt(), x);
-         define({ writable: true });
-         out.push(attempt(), x);
-         Object.freeze(globalThis);
-         out.push(attempt(), x, beside());
-         out.join()",
+        READ_ONLY_GLOBAL,
         &format!("{PLAIN_SILENT},5,{ALL_WRITTEN},1,{PLAIN_SILENT},1,before after"),
     );
 }
 
-#[test]
-fn a_global_becomes_an_accessor_and_data_again() {
-    check(
-        "const out = [], define = (d) => Object.defineProperty(globalThis, 'x', d);
+/// The writes while `x` turns into an accessor and back.
+const ACCESSOR_AND_DATA: &str =
+    "const out = [], define = (d) => Object.defineProperty(globalThis, 'x', d);
          define({ get: () => 40, set: (v) => { out.push('set ' + v); } });
          out.push(attempt());
          out.push(attempt());
@@ -298,7 +281,12 @@ fn a_global_becomes_an_accessor_and_data_again() {
          out.push(attempt(), x);
          define({ value: 3, writable: true });
          out.push(attempt(), x, beside());
-         out.join()",
+         out.join()";
+
+#[test]
+fn a_global_becomes_an_accessor_and_data_again() {
+    check(
+        ACCESSOR_AND_DATA,
         &format!(
             "set 1,set 41,set 39,value undefined,value 40,value 39,\
              set 1,set 41,set 39,value undefined,value 40,value 39,\
@@ -312,15 +300,7 @@ fn a_global_becomes_an_accessor_and_data_again() {
 #[test]
 fn a_global_becomes_an_accessor_and_data_again_without_the_directive() {
     check_not_strict(
-        "const out = [], define = (d) => Object.defineProperty(globalThis, 'x', d);
-         define({ get: () => 40, set: (v) => { out.push('set ' + v); } });
-         out.push(attempt());
-         out.push(attempt());
-         define({ set: undefined });
-         out.push(attempt(), x);
-         define({ value: 3, writable: true });
-         out.push(attempt(), x, beside());
-         out.join()",
+        ACCESSOR_AND_DATA,
         &format!(
             "set 1,set 41,set 39,value undefined,value 40,value 39,\
              set 1,set 41,set 39,value undefined,value 40,value 39,\
@@ -331,10 +311,8 @@ fn a_global_becomes_an_accessor_and_data_again_without_the_directive() {
 
 // ── Names come and go ─────────────────────────────────────
 
-#[test]
-fn a_deleted_global_is_not_written() {
-    check(
-        "const out = [];
+/// The writes after `x` is deleted, and after it is made again.
+const DELETED_GLOBAL: &str = "const out = [];
          delete globalThis.x;
          out.push(attempt(), 'x' in globalThis);
          globalThis.x = 9;
@@ -348,7 +326,12 @@ fn a_deleted_global_is_not_written() {
              out.push(x, y, beside());
              delete globalThis.y;
          }
-         out.join()",
+         out.join()";
+
+#[test]
+fn a_deleted_global_is_not_written() {
+    check(
+        DELETED_GLOBAL,
         &format!(
             "{ALL_UNRESOLVED},false,{ALL_WRITTEN},1,before after,\
              1,y,before after,10,y,before after,8,y,before after"
@@ -362,21 +345,7 @@ fn a_deleted_global_is_not_written() {
 #[test]
 fn a_deleted_global_is_made_again_without_the_directive() {
     check_not_strict(
-        "const out = [];
-         delete globalThis.x;
-         out.push(attempt(), 'x' in globalThis);
-         globalThis.x = 9;
-         out.push(attempt(), x, beside());
-         for (const place of places) {
-             fill();
-             delete globalThis.x;
-             globalThis.y = 'y';
-             globalThis.x = 9;
-             place();
-             out.push(x, y, beside());
-             delete globalThis.y;
-         }
-         out.join()",
+        DELETED_GLOBAL,
         &format!(
             "{ALL_WRITTEN},true,{ALL_WRITTEN},1,before after,\
              1,y,before after,10,y,before after,8,y,before after"
@@ -402,11 +371,8 @@ fn a_write_follows_a_global_that_moves() {
     );
 }
 
-/// An inherited property is not written: Set makes an own one, or refuses.
-#[test]
-fn a_write_to_an_inherited_name_makes_an_own_property() {
-    check(
-        "const out = [], proto = Object.getPrototypeOf(globalThis);
+/// The writes while `x` is a property of the prototype.
+const INHERITED_NAME: &str = "const out = [], proto = Object.getPrototypeOf(globalThis);
          proto.x = 20;
          for (let round = 0; round < 2; round++) {
              for (const place of places) {
@@ -420,7 +386,13 @@ fn a_write_to_an_inherited_name_makes_an_own_property() {
          Object.defineProperty(proto, 'x', { writable: false });
          out.push(attempt(), Object.prototype.hasOwnProperty.call(globalThis, 'x'), proto.x);
          delete proto.x;
-         out.join()",
+         out.join()";
+
+/// An inherited property is not written: Set makes an own one, or refuses.
+#[test]
+fn a_write_to_an_inherited_name_makes_an_own_property() {
+    check(
+        INHERITED_NAME,
         &format!(
             "1,true,20,21,true,20,19,true,20,1,true,20,21,true,20,19,true,20,\
              {ALL_REFUSED},false,20"
@@ -433,21 +405,7 @@ fn a_write_to_an_inherited_name_makes_an_own_property() {
 #[test]
 fn a_write_to_an_inherited_name_makes_an_own_property_without_the_directive() {
     check_not_strict(
-        "const out = [], proto = Object.getPrototypeOf(globalThis);
-         proto.x = 20;
-         for (let round = 0; round < 2; round++) {
-             for (const place of places) {
-                 delete globalThis.x;
-                 twice(read);
-                 place();
-                 out.push(x, Object.prototype.hasOwnProperty.call(globalThis, 'x'), proto.x);
-             }
-         }
-         delete globalThis.x;
-         Object.defineProperty(proto, 'x', { writable: false });
-         out.push(attempt(), Object.prototype.hasOwnProperty.call(globalThis, 'x'), proto.x);
-         delete proto.x;
-         out.join()",
+        INHERITED_NAME,
         &format!(
             "1,true,20,21,true,20,19,true,20,1,true,20,21,true,20,19,true,20,\
              {PLAIN_SILENT},false,20"
@@ -473,14 +431,17 @@ fn a_global_beyond_the_cached_positions_is_written() {
 
 // ── Several scripts ───────────────────────────────────────
 
+/// Scripts that write one global from several places.
+const SHARING_SCRIPTS: [&str; 3] = [
+    "'use strict'; var n = 0; function put(v) { n = v; } twice(put, 1);",
+    "'use strict'; function more() { return ++n; } for (var i = 0; i < 3; i++) more();",
+    "'use strict'; put(10); n++; for (var i = 0; i < 3; i++) { n = n + i; more(); }",
+];
+
 #[test]
 fn places_of_several_scripts_share_a_global() {
     let mut vm = vm();
-    for script in [
-        "'use strict'; var n = 0; function put(v) { n = v; } twice(put, 1);",
-        "'use strict'; function more() { return ++n; } for (var i = 0; i < 3; i++) more();",
-        "'use strict'; put(10); n++; for (var i = 0; i < 3; i++) { n = n + i; more(); }",
-    ] {
+    for script in SHARING_SCRIPTS {
         vm.eval(script).unwrap();
     }
     assert_eval_number(&mut vm, "'use strict'; n", 17.0);
@@ -499,11 +460,7 @@ fn places_of_several_scripts_share_a_global() {
 #[test]
 fn places_of_several_scripts_share_a_global_without_the_directive() {
     let mut vm = vm();
-    for script in [
-        "var n = 0; function put(v) { n = v; } twice(put, 1);",
-        "function more() { return ++n; } for (var i = 0; i < 3; i++) more();",
-        "put(10); n++; for (var i = 0; i < 3; i++) { n = n + i; more(); }",
-    ] {
+    for script in SHARING_SCRIPTS.map(not_strict) {
         vm.eval(script).unwrap();
     }
     assert_eval_number(&mut vm, "n", 17.0);

@@ -19,35 +19,33 @@ pub(super) enum Lowered {
 }
 
 /// What a compile lowers, from its options. A build without LegacySemantics has
-/// no fact here, and every question is declined.
+/// no fact in them, and every question is declined.
 #[derive(Clone, Copy)]
-pub(super) struct Lowering {
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    installed: bool,
-}
+pub(super) struct Lowering(CompileOptions);
 
 impl Lowering {
+    pub(super) fn new(options: CompileOptions) -> Self {
+        Self(options)
+    }
+
     /// For tests that build a function compiler by hand.
     #[cfg(test)]
     pub(super) fn declines() -> Self {
-        Self {
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            installed: false,
-        }
+        Self(CompileOptions::not_installed())
     }
 }
 
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 impl Lowering {
-    pub(super) fn new(options: CompileOptions) -> Self {
-        Self {
-            installed: options.installs_legacy_semantics(),
-        }
+    /// Whether a site is lowered: LegacySemantics is installed and the code
+    /// there is not strict. What decides is the scope of the site, not the
+    /// function around it.
+    fn applies(self, fc: &FunctionCompiler, analysis: &ScopeAnalysis) -> bool {
+        self.0.installs_legacy_semantics() && !analysis.scopes[fc.current_scope_idx].is_strict
     }
 
     /// `[reference value -- value]`: the write of a plain `=` to a global name
-    /// in code that is not strict. What decides is the scope of the site, not
-    /// the function around it.
+    /// in code that is not strict.
     pub(super) fn store_global_name(
         self,
         fc: &mut FunctionCompiler,
@@ -56,10 +54,7 @@ impl Lowering {
         ic: u32,
         form: WriteForm,
     ) -> Lowered {
-        if self.installed
-            && form == WriteForm::PlainAssignment
-            && !analysis.scopes[fc.current_scope_idx].is_strict
-        {
+        if form == WriteForm::PlainAssignment && self.applies(fc, analysis) {
             fc.emit_u32_u32(crate::bytecode::opcode::Op::LegacySetGlobalRef, name, ic);
             Lowered::Emitted
         } else {
@@ -70,10 +65,6 @@ impl Lowering {
 
 #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
 impl Lowering {
-    pub(super) fn new(_options: CompileOptions) -> Self {
-        Self {}
-    }
-
     #[allow(clippy::unused_self)] // The other rows read the fact it holds.
     pub(super) fn store_global_name(
         self,

@@ -504,13 +504,18 @@ mod tests {
         (output.program, analysis)
     }
 
+    /// The compiler of a script that lowers nothing.
+    fn compiler(strict: bool) -> FunctionCompiler {
+        FunctionCompiler::new(0, 0, strict, Lowering::declines())
+    }
+
     #[test]
     fn scope_is_left_after_success_and_after_an_error() {
         let (program, analysis) = analyze("{ let x; }");
         let mut func_scopes = build_function_scopes(&analysis).unwrap();
         let block = (program.body[0], ScopePart::Body);
         for succeeds in [true, false] {
-            let mut fc = FunctionCompiler::new(0, 0, true, Lowering::declines());
+            let mut fc = compiler(true);
             let mut inside = None;
             let result = with_scope(
                 &mut fc,
@@ -556,7 +561,7 @@ mod tests {
                     });
                 }
                 let mut func_scopes = build_function_scopes(&analysis).unwrap();
-                let mut fc = FunctionCompiler::new(0, 0, true, Lowering::declines());
+                let mut fc = compiler(true);
                 let result = compile_stmt(
                     &mut fc,
                     &program,
@@ -614,7 +619,7 @@ mod tests {
                 .find_map(|(_, &scope_idx)| func_scopes[0].locals.get(&(scope_idx, x)))
                 .expect("x in the scope of a finalizer")
                 .slot;
-            let mut fc = FunctionCompiler::new(0, 0, true, Lowering::declines());
+            let mut fc = compiler(true);
             compile_stmt(
                 &mut fc,
                 &program,
@@ -638,7 +643,7 @@ mod tests {
         let (program, analysis) = analyze("{ let x; }");
         let mut func_scopes = build_function_scopes(&analysis).unwrap();
         let block = (program.body[0], ScopePart::Body);
-        let mut fc = FunctionCompiler::new(0, 0, true, Lowering::declines());
+        let mut fc = compiler(true);
         let outer = fc.current_scope_idx;
         let mut compiled = false;
         let result = with_scope(
@@ -672,7 +677,7 @@ mod tests {
         let StmtKind::Block(statements) = &program.stmts.get(block).kind else {
             panic!("not a block");
         };
-        let mut fc = FunctionCompiler::new(0, 0, true, Lowering::declines());
+        let mut fc = compiler(true);
         with_scope(
             &mut fc,
             &program,
@@ -719,7 +724,7 @@ mod tests {
         let slot = func_scopes[0].locals[&(scope_of(2), inner)].slot;
         let [low, high] = slot.to_le_bytes();
         for (statement, expected) in [(1, vec![]), (2, vec![Op::FreshLocal as u8, low, high])] {
-            let mut fc = FunctionCompiler::new(0, 0, true, Lowering::declines());
+            let mut fc = compiler(true);
             fc.current_scope_idx = scope_of(statement);
             emit_scope_entry(&mut fc, &analysis, &func_scopes);
             assert_eq!(fc.bytecode, expected, "statement {statement}");
@@ -794,7 +799,7 @@ mod tests {
 
     #[test]
     fn emit_basic() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.emit(Op::PushUndefined);
         fc.emit(Op::Return);
         assert_eq!(fc.bytecode, vec![Op::PushUndefined as u8, Op::Return as u8]);
@@ -802,7 +807,7 @@ mod tests {
 
     #[test]
     fn emit_u32() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.emit_u32(Op::PushConst, 0x0102);
         assert_eq!(fc.bytecode, vec![Op::PushConst as u8, 0x02, 0x01, 0, 0]);
     }
@@ -814,7 +819,7 @@ mod tests {
         assert!(checked_length(u32::MAX as usize + 1)
             .unwrap_err()
             .is_resource_limit());
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.emit(Op::Return);
         fc.patch_jump_to(u32::MAX - 3, 0);
         fc.patch_exception_handler(u32::MAX - 7, None, None);
@@ -824,7 +829,7 @@ mod tests {
     #[test]
     fn branch_width_operands_round_trip() {
         use crate::bytecode::control::{destination, handler_pc, word};
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.bytecode.resize(65_536, Op::Pop as u8);
         let jump = fc.emit_jump(Op::Jump);
         let end = fc.pc();
@@ -854,7 +859,7 @@ mod tests {
 
     #[test]
     fn jump_patching() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         let patch = fc.emit_jump(Op::JumpIfFalse);
         fc.emit(Op::Pop);
         fc.emit(Op::Pop);
@@ -866,7 +871,7 @@ mod tests {
 
     #[test]
     fn index_width_pool_preserves_exact_keys_across_growth() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         let numbers = [
             0.0,
             -0.0,
@@ -891,7 +896,7 @@ mod tests {
 
     #[test]
     fn constant_dedup() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         let a = fc.add_constant(Constant::Number(42.0)).unwrap();
         let b = fc.add_constant(Constant::Number(42.0)).unwrap();
         assert_eq!(a, b);
@@ -907,7 +912,7 @@ mod tests {
     #[test]
     fn loop_break_patching() {
         use crate::compiler::exit::{Iteration, Region};
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.enter_loop(Iteration::Plain);
         let patch = fc.emit_jump(Op::Jump);
         let Some(Region::Loop { breaks, .. }) = fc.regions.last_mut() else {
@@ -922,7 +927,7 @@ mod tests {
 
     #[test]
     fn index_width_closure_checks_the_actual_child() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.constants.resize_with(65_536, || Constant::Number(0.0));
         for observes in [false, true] {
             let mut child = CompiledFunction::new();
@@ -938,7 +943,7 @@ mod tests {
 
     #[test]
     fn index_width_cache_limit_rejects_before_increment() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.ic_slot_count = u32::MAX - 1;
         fc.call_ic_slot_count = u32::MAX - 1;
         assert_eq!(fc.alloc_ic_slot().unwrap(), u32::MAX - 1);
@@ -953,7 +958,7 @@ mod tests {
 
     #[test]
     fn index_width_reuses_high_constants() {
-        let mut fc = FunctionCompiler::new(0, 0, false, Lowering::declines());
+        let mut fc = compiler(false);
         fc.constants.resize_with(65_536, || Constant::Number(0.0));
         for _ in 0..2 {
             assert_eq!(fc.add_name("high").unwrap(), 65_536);

@@ -53,6 +53,22 @@ fn check_after(scripts: &[&str], last: &str) {
     assert_true(&mut vm, last);
 }
 
+/// Run `f` in a dedicated worker that can load each of `helpers` once.
+pub(super) fn in_worker(helpers: &[(&str, &'static str)], f: impl FnOnce(&mut Vm)) {
+    let responses = helpers
+        .iter()
+        .map(|&(name, body)| {
+            let url = format!("https://example.com/app/{name}");
+            let response = js_response(&url, "text/javascript", body.as_bytes());
+            (Url::parse(&url).unwrap(), Ok(response))
+        })
+        .collect();
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
+        f(vm);
+    });
+}
+
 /// Run `scripts`, each one script, in a worker that can load `helpers` once
 /// each, then check `last`.
 fn worker_check(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str) {
@@ -72,18 +88,12 @@ fn worker_reads_as(
     last: &str,
     expected: &str,
 ) {
-    let responses = helpers
+    // Leaked: the response takes a `&'static` body.
+    let helpers: Vec<(&str, &'static str)> = helpers
         .iter()
-        .map(|&(name, body)| {
-            let url = format!("https://example.com/app/{name}");
-            // Leaked: the response takes a `&'static` body.
-            let body = script(body).leak();
-            let response = js_response(&url, "text/javascript", body.as_bytes());
-            (Url::parse(&url).unwrap(), Ok(response))
-        })
+        .map(|&(name, body)| (name, &*script(body).leak()))
         .collect();
-    with_worker_vm("", WORKER_URL, true, |vm| {
-        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
+    in_worker(&helpers, |vm| {
         let scripts: Vec<String> = scripts.iter().map(|source| script(source)).collect();
         run(vm, &scripts.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eval_string(vm, &script(last), expected);

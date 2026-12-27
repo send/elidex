@@ -159,14 +159,15 @@ fn eval_get_global_reference_error() {
     );
 }
 
+/// A plain `=` to a name that nothing binds; `r` takes what it throws.
+const UNDECLARED_WRITE: &str = "var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; }";
+
 #[test]
 fn eval_set_global_strict_mode_reference_error() {
     // The script has the directive, so assigning to an unresolvable reference
     // throws a ReferenceError (ECMA-262 §6.2.5.6 PutValue step 2.a).
     assert_eq!(
-        eval_string(
-            "'use strict'; var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; } r;"
-        ),
+        eval_string(&format!("'use strict'; {UNDECLARED_WRITE} r;")),
         "Assignment to undeclared variable 'undeclared'",
     );
 }
@@ -175,9 +176,7 @@ fn eval_set_global_strict_mode_reference_error() {
 #[test]
 fn eval_set_global_in_code_that_is_not_strict_makes_the_property() {
     assert_eq!(
-        eval_string(
-            "var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; } r + undeclared;"
-        ),
+        eval_string(&format!("{UNDECLARED_WRITE} r + undeclared;")),
         "ok1",
     );
 }
@@ -189,27 +188,33 @@ fn thrown(source: &str) -> String {
     ))
 }
 
+const READ: &str = "ReferenceError: nope is not defined";
+const WRITTEN: &str = "ReferenceError: Assignment to undeclared variable 'nope'";
+
+/// Sources that use a name that nothing binds: each with what strict code
+/// throws and with what code that is not strict throws.
+const NOTHING_BINDS: [(&str, &str, &str); 10] = [
+    ("nope;", READ, READ),
+    ("nope();", READ, READ),
+    ("nope += 1;", READ, READ),
+    ("nope++;", READ, READ),
+    ("nope = 1;", WRITTEN, "nothing"),
+    ("for (nope of [1]) {}", WRITTEN, WRITTEN),
+    ("[nope] = [1];", WRITTEN, WRITTEN),
+    ("[...nope] = [1];", WRITTEN, WRITTEN),
+    ("({ nope } = { nope: 1 });", WRITTEN, WRITTEN),
+    // The property goes away between the resolution and the write.
+    (
+        "globalThis.nope = 1; nope = (delete globalThis.nope, 2);",
+        WRITTEN,
+        "nothing",
+    ),
+];
+
 /// The messages are VM-defined. An operator that reads first reports the read.
 #[test]
 fn a_name_that_nothing_binds_is_reported_as_read_or_written() {
-    let read = "ReferenceError: nope is not defined";
-    let written = "ReferenceError: Assignment to undeclared variable 'nope'";
-    for (source, expected) in [
-        ("nope;", read),
-        ("nope();", read),
-        ("nope += 1;", read),
-        ("nope++;", read),
-        ("nope = 1;", written),
-        ("for (nope of [1]) {}", written),
-        ("[nope] = [1];", written),
-        ("[...nope] = [1];", written),
-        ("({ nope } = { nope: 1 });", written),
-        // The property goes away between the resolution and the write.
-        (
-            "globalThis.nope = 1; nope = (delete globalThis.nope, 2);",
-            written,
-        ),
-    ] {
+    for (source, expected, _) in NOTHING_BINDS {
         assert_eq!(thrown(source), expected, "{source}");
     }
 }
@@ -218,23 +223,7 @@ fn a_name_that_nothing_binds_is_reported_as_read_or_written() {
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 #[test]
 fn a_name_that_nothing_binds_takes_a_plain_assignment_without_the_directive() {
-    let read = "ReferenceError: nope is not defined";
-    let written = "ReferenceError: Assignment to undeclared variable 'nope'";
-    for (source, expected) in [
-        ("nope;", read),
-        ("nope();", read),
-        ("nope += 1;", read),
-        ("nope++;", read),
-        ("nope = 1;", "nothing"),
-        ("for (nope of [1]) {}", written),
-        ("[nope] = [1];", written),
-        ("[...nope] = [1];", written),
-        ("({ nope } = { nope: 1 });", written),
-        (
-            "globalThis.nope = 1; nope = (delete globalThis.nope, 2);",
-            "nothing",
-        ),
-    ] {
+    for (source, _, expected) in NOTHING_BINDS {
         let got = eval_string(&format!(
             "var r = 'nothing'; try {{ {source} }} catch (e) {{ r = e.name + ': ' + e.message; }} r;"
         ));

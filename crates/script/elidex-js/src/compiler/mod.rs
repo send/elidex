@@ -116,7 +116,7 @@ pub(crate) fn compile_script(
     source: &str,
     options: CompileOptions,
 ) -> Result<CompiledScript, CompileError> {
-    compile_script_if(source, |_| Ok(()), options)
+    compile_script_if(source, options, |_| Ok(()))
 }
 
 /// [`compile_script`] for a source built by putting a function body between
@@ -154,13 +154,13 @@ pub(crate) fn compile_function_expression(
             message: "the source is not a function body".to_string(),
         })
     };
-    compile_script_if(source, function_only, options)
+    compile_script_if(source, options, function_only)
 }
 
 fn compile_script_if(
     source: &str,
-    accept: impl FnOnce(&mut Program) -> Result<(), CompileError>,
     options: CompileOptions,
+    accept: impl FnOnce(&mut Program) -> Result<(), CompileError>,
 ) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;

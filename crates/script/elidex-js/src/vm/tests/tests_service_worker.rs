@@ -81,13 +81,21 @@ impl Harness {
         responses: Vec<(url::Url, Result<NetResponse, String>)>,
         pump_timeout: Option<Duration>,
     ) -> Self {
-        Self::spawn_shared(source, clients, responses, pump_timeout, shared_conn())
+        let mode = elidex_plugin::EngineMode::BrowserCompat;
+        Self::spawn_shared(
+            source,
+            clients,
+            responses,
+            pump_timeout,
+            shared_conn(),
+            mode,
+        )
     }
 
     /// A realm under `engine_mode`, which the shell does not select.
     #[cfg(feature = "compat-webapi")]
     fn spawn_in(source: &str, engine_mode: elidex_plugin::EngineMode) -> Self {
-        Self::spawn_under(
+        Self::spawn_shared(
             source,
             Vec::new(),
             Vec::new(),
@@ -98,17 +106,6 @@ impl Harness {
     }
 
     fn spawn_shared(
-        source: &str,
-        clients: Vec<ClientSnapshot>,
-        responses: Vec<(url::Url, Result<NetResponse, String>)>,
-        pump_timeout: Option<Duration>,
-        cache_conn: Arc<Mutex<SqliteConnection>>,
-    ) -> Self {
-        let mode = elidex_plugin::EngineMode::BrowserCompat;
-        Self::spawn_under(source, clients, responses, pump_timeout, cache_conn, mode)
-    }
-
-    fn spawn_under(
         source: &str,
         clients: Vec<ClientSnapshot>,
         responses: Vec<(url::Url, Result<NetResponse, String>)>,
@@ -810,6 +807,7 @@ fn cache_shared_window_put_then_sw_match() {
         Vec::new(),
         None,
         conn,
+        elidex_plugin::EngineMode::BrowserCompat,
     );
     h.send(fetch_event("https://example.com/x", "c1"));
     match h.recv() {
