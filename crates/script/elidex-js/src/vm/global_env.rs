@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::coerce::{self, FoundProperty, PropertyResult};
+use super::coerce::{self, FoundProperty};
 use super::shape::PropertyAttrs;
 use super::value::{FuncId, JsValue, Property, PropertyKey, PropertyValue, StringId, VmError};
 use super::VmInner;
@@ -303,10 +303,16 @@ impl VmInner {
     }
 
     /// Record in the inline cache the place of a property of the global object
-    /// that was found, if it is an own data property.
+    /// that was found, if it is an own data property. The descriptor that is
+    /// stored there is asked, not the result of the walk:
+    /// `PropertyResult::Data` stands for an accessor without a getter too.
     pub(super) fn cache_own_global_data(&mut self, found: &FoundProperty, cache: (FuncId, usize)) {
-        if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
-            let global = self.global_object;
+        let (0, Some(Ok(slot))) = (found.hops, found.position.map(u16::try_from)) else {
+            return;
+        };
+        let global = self.global_object;
+        let stored = self.get_object(global).storage.value_at(slot);
+        if matches!(stored, PropertyValue::Data(_)) {
             self.fill_get_prop_ic(global, found, cache.0, cache.1);
         }
     }

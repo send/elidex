@@ -114,22 +114,49 @@ fn a_new_value_keeps_the_layout() {
     assert_eq!(cached(&vm, ["write", "up", "look"]), places);
 }
 
+/// Writes and updates of `x` while it is an accessor, with a getter or without,
+/// own or inherited.
+const ELSEWHERE: &str = "'use strict'; delete globalThis.x;
+    const accessor = { get() { return 1; }, set() {}, configurable: true };
+    const setterOnly = { set() {}, configurable: true };
+    for (const target of [globalThis, Object.getPrototypeOf(globalThis)]) {
+        for (const descriptor of [accessor, setterOnly]) {
+            Object.defineProperty(target, 'x', descriptor);
+            write(1); write(2); up(); up(); down(); down();
+            delete target.x;
+        }
+    }";
+
 /// An accessor and an inherited property are not places to write to.
 #[test]
 fn a_write_that_ends_elsewhere_leaves_the_cache_empty() {
     let mut vm = vm();
     vm.eval(NAMED).unwrap();
-    vm.eval(
-        "'use strict'; delete globalThis.x;
-         const accessor = { get() { return 1; }, set() {}, configurable: true };
-         for (const target of [globalThis, Object.getPrototypeOf(globalThis)]) {
-             Object.defineProperty(target, 'x', accessor);
-             write(1); write(2); up(); up(); down(); down();
-             delete target.x;
-         }",
-    )
-    .unwrap();
+    vm.eval(ELSEWHERE).unwrap();
     assert_eq!(cached(&vm, ["write", "up", "down"]), [None, None, None]);
+}
+
+/// The twin without the directive.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+#[test]
+fn a_write_that_ends_elsewhere_leaves_the_cache_empty_without_the_directive() {
+    let mut vm = vm();
+    vm.eval(not_strict(NAMED)).unwrap();
+    vm.eval(not_strict(ELSEWHERE)).unwrap();
+    assert_eq!(cached(&vm, ["write", "up", "down"]), [None, None, None]);
+}
+
+/// The value of an assignment is the right side's, whatever its setter does to
+/// the heap.
+#[test]
+fn a_setter_that_collects_leaves_the_value_of_the_assignment() {
+    const SOURCE: &str = "'use strict';
+        Object.defineProperty(globalThis, 'x', { configurable: true,
+            set(v) { v = null; collect(); globalThis.other = { tag: 0 }; } });
+        String((x = { tag: 7 }).tag)";
+    assert_eval_string(&mut vm(), SOURCE, "7");
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    assert_eval_string(&mut vm(), not_strict(SOURCE), "7");
 }
 
 /// The global object starts with a shape and leaves it when it has changed
