@@ -183,7 +183,7 @@ fn a_printed_page_refers_to_the_frame_and_is_drawn_against_a_table() {
             _ => None,
         })
         .collect();
-    assert_eq!(named, [id.clone()]);
+    assert_eq!(named, std::slice::from_ref(&id));
 
     let inside = DisplayList(vec![fill(Rect::new(5., 6., 30., 20.), CssColor::BLACK)]);
     let count = |picture: &Picture| {

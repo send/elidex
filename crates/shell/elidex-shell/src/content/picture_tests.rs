@@ -104,7 +104,7 @@ fn changes_of<'a>(
 fn the_page_names_its_frame_and_the_table_has_the_frames_list() {
     let (state, _browser, picture) = shown(RED_FRAME);
     let id = id_of(&state, iframe_entity(&state));
-    assert_eq!(references(picture.page()), [id.clone()]);
+    assert_eq!(references(picture.page()), std::slice::from_ref(&id));
     assert!(!paints(picture.page(), RED));
     assert!(paints(picture.frame(&id).unwrap(), RED));
 }
@@ -261,7 +261,9 @@ fn the_first_list_of_a_new_frame_comes_with_its_reference() {
     let updates = sent(&browser);
     let named = updates
         .iter()
-        .find(|update| (update.page.as_ref()).is_some_and(|page| references(page) == [id.clone()]))
+        .find(|update| {
+            (update.page.as_ref()).is_some_and(|page| references(page) == std::slice::from_ref(&id))
+        })
         .expect("a list with the reference");
     let last = changes_of(named, &id).pop().flatten();
     assert!(paints(last.expect("the frame's list"), RED));
@@ -303,7 +305,7 @@ fn a_frame_that_is_put_back_has_a_new_id_and_the_old_one_ends() {
     assert!(changes_of(&update, &old).last().unwrap().is_none());
     assert!(changes_of(&update, &new).last().unwrap().is_some());
     picture.apply(update);
-    assert_eq!(references(picture.page()), [new.clone()]);
+    assert_eq!(references(picture.page()), std::slice::from_ref(&new));
     assert!(picture.frame(&old).is_none());
     assert!(paints(picture.frame(&new).unwrap(), RED));
 }
