@@ -194,8 +194,8 @@ impl App {
         //
         // This mirrors the existing `DisplayListReady` pattern. The `TreeUpdate`
         // type is `Send` (it contains only owned data), so it can cross threads.
-        // Implementation deferred until accessibility testing infrastructure is
-        // available.
+        // Deferred to `#11-a11y-tree-not-delivered-in-threaded-mode`, which also turns
+        // the Linux adapter on again (`accesskit_winit` in the workspace `Cargo.toml`).
 
         let mut needs_redraw = false;
         for action in chrome_actions {
