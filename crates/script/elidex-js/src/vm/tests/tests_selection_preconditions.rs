@@ -695,9 +695,8 @@ fn selection_change_reentry_runs_after_a_microtask_checkpoint() {
         s.collapse(pre, 1);
         Promise.resolve().then(() => { order += 'P'; });",
         );
-        assert_eq!(vm.get_global("n"), Some(JsValue::Number(1.0)));
-        assert_eq!(vm.inner.deferred_tasks.len(), 1);
-        vm.inner.settle_tasks_and_reactions();
+        assert_eq!(vm.get_global("n"), Some(JsValue::Number(2.0)));
+        assert!(vm.inner.deferred_tasks.is_empty());
         assert_eq!(val(vm, "order"), "PEME");
         assert_eq!(count(vm), 2.0);
     });

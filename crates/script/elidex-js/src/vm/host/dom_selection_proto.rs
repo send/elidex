@@ -702,7 +702,7 @@ pub(super) fn dispatch_selectionchange(vm: &mut VmInner, document_entity: elidex
     if let Some(state) = &mut host.selection_state {
         state.observe_boundaries(&host.live_range_registry);
     }
-    vm.selectionchange_fired = true;
+    vm.selectionchange_count = vm.selectionchange_count.saturating_add(1);
     let type_sid = vm.well_known.selectionchange_event;
 
     // Build a minimal Event (selectionchange is non-bubbling,

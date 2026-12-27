@@ -200,15 +200,17 @@ impl TaskTurn {
         }
     }
 
-    fn defers(self, task: &PendingTask, selectionchange_fired: bool) -> bool {
+    fn defers(self, task: &PendingTask, selectionchange_count: u8) -> bool {
         if !matches!(self, Self::Draining | Self::Notifying) {
             return false;
         }
-        // A listener can change selection on every delivery. Yield to the
-        // host before dispatching another selectionchange in this case.
         #[cfg(feature = "engine")]
         if matches!(task, PendingTask::SelectionChange(_)) {
-            return selectionchange_fired;
+            // Deliver listener edits while the selection is still bound, but
+            // yield after a VM-defined limit to bound self-triggering listeners.
+            // #11-unbind-clears-held-object-state (C4): overflow can lose its selection at unbind.
+            const MAX_SELECTION_CHANGES_PER_TURN: u8 = 16;
+            return selectionchange_count >= MAX_SELECTION_CHANGES_PER_TURN;
         }
         matches!(task, PendingTask::PostMessage { .. })
             || (self == Self::Notifying && task.is_rejection_notification())
@@ -249,7 +251,7 @@ impl VmInner {
         if self.worker_close_requested {
             return;
         }
-        if self.task_turn.defers(&task, self.selectionchange_fired) {
+        if self.task_turn.defers(&task, self.selectionchange_count) {
             self.deferred_tasks.push_back(task);
             return;
         }
@@ -310,7 +312,7 @@ impl VmInner {
         {
             return false;
         }
-        self.selectionchange_fired = false;
+        self.selectionchange_count = 0;
         // Check edits made by the initiating script while still idle.
         // Edits during the turn are checked after CE reactions below.
         #[cfg(feature = "engine")]
