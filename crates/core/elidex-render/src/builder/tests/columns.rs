@@ -188,7 +188,7 @@ impl Page {
                     width: 20,
                     height: 20,
                 };
-                self.dom.world_mut().insert_one(entity, image).unwrap();
+                self.dom.set_image_fixture(entity, Some(image));
             }
             self.insert(entity, &node.children);
         }
@@ -301,7 +301,7 @@ impl Page {
                 | DisplayItem::ConicGradient { .. }
                 | DisplayItem::RoundedBorderRing { .. }
                 | DisplayItem::StyledBorderSegment { .. }
-                | DisplayItem::SubDisplayList { .. } => panic!("{item:?}"),
+                | DisplayItem::Frame { .. } => panic!("{item:?}"),
             }
         }
         assert_eq!((matrices.len(), clips.len()), (1, 0), "all is closed");

@@ -3,6 +3,7 @@
 use super::check::{check_off, check_off_and_on, compare, observe, Seen, SCREEN_PASSES};
 use super::reuse_tests::{eval, generated, x, READ};
 use super::*;
+use crate::content::test_support::glyphs;
 use crate::pipeline::build_paged_pipeline;
 use crate::{build_pipeline_interactive, re_render};
 use elidex_ecs::{Attributes, ShadowRootMode};
@@ -10,13 +11,13 @@ use elidex_plugin::{ComputedStyle, EdgeSizes, Overflow, PageGeometry, Vector};
 use elidex_render::{DisplayItem, DisplayList};
 use std::time::{Duration, Instant};
 
-fn reusable(p: &PipelineResult) -> bool {
+pub(super) fn reusable(p: &PipelineResult) -> bool {
     Screen::from(p).current(&p.dom, FrameDuties::Done)
 }
 
 /// One frame, which runs `passes` passes of style and layout.
 #[track_caller]
-fn frame(p: &mut PipelineResult, passes: u32, name: &str) {
+pub(super) fn frame(p: &mut PipelineResult, passes: u32, name: &str) {
     let before = SCREEN_PASSES.get();
     re_render(p);
     assert_eq!(SCREEN_PASSES.get() - before, passes, "{name}: passes");
@@ -24,12 +25,12 @@ fn frame(p: &mut PipelineResult, passes: u32, name: &str) {
 
 /// One frame, after which the next would reuse the pass.
 #[track_caller]
-fn ready(p: &mut PipelineResult, name: &str) {
+pub(super) fn ready(p: &mut PipelineResult, name: &str) {
     re_render(p);
     assert!(reusable(p), "{name}: control, a reusable pass");
 }
 
-fn see(p: &mut PipelineResult) -> Seen {
+pub(super) fn see(p: &mut PipelineResult) -> Seen {
     let root = p
         .dom
         .children_iter(p.document)
@@ -42,7 +43,7 @@ fn see(p: &mut PipelineResult) -> Seen {
 
 /// The page shows what a full pass on the same page shows.
 #[track_caller]
-fn assert_full_pass(p: &mut PipelineResult, name: &str) {
+pub(super) fn assert_full_pass(p: &mut PipelineResult, name: &str) {
     let shown = see(p);
     let _off = check_off();
     unpublish(&mut p.dom);
@@ -66,7 +67,7 @@ fn boxes(dom: &EcsDom, node: Entity, path: &str, out: &mut Vec<String>) {
 
 /// The page shows what a new page made from `html` shows after one frame.
 #[track_caller]
-fn assert_new_page(p: &PipelineResult, name: &str, html: &str, css: &str) {
+pub(super) fn assert_new_page(p: &PipelineResult, name: &str, html: &str, css: &str) {
     let mut new_page = build_pipeline_interactive(html, css);
     re_render(&mut new_page);
     let [got, want] = [p, &new_page].map(|p| {
@@ -310,7 +311,7 @@ fn an_image_size_runs_the_frame() {
             height,
             pixels: vec![0; bytes].into(),
         };
-        p.dom.world_mut().insert_one(x, image).unwrap();
+        p.dom.set_image_fixture(x, Some(image));
     };
     for (name, size) in [
         ("wider", Some([2, 1])),
@@ -324,7 +325,7 @@ fn an_image_size_runs_the_frame() {
             if let Some(size) = size {
                 set(p, x, size);
             } else {
-                p.dom.world_mut().remove_one::<ImageData>(x).unwrap();
+                p.dom.set_image_fixture(x, None);
             }
         });
         assert!(change.is_some(), "{name}: {VISIBLE}");
@@ -372,28 +373,31 @@ fn disabled_scripting_runs_the_frame() {
     assert!(change.is_some(), "{VISIBLE}");
 }
 
+type ScreenEdit = (&'static str, fn(&mut Screen));
+
+/// An edit of each value of `Screen` alone.
+pub(super) const SCREEN_EDITS: [ScreenEdit; 6] = [
+    ("viewport", |s| s.viewport.width += 1.),
+    ("scale", |s| s.media.resolution_dppx += 1.),
+    ("colour scheme", |s| {
+        s.media.color_scheme = elidex_css::media::ColorScheme::Dark;
+    }),
+    ("engine mode", |s| s.mode = EngineMode::BrowserCore),
+    ("fonts", |s| {
+        s.fonts = Arc::new(FontDatabase::from_fixtures(&[], "fixture"));
+    }),
+    ("registry", |s| {
+        s.registry = Arc::new(crate::create_css_property_registry());
+    }),
+];
+
 /// C12: each value of `Screen` alone. A frame makes its own `Screen`, so none runs here.
 #[test]
 fn each_screen_value_refuses_the_reuse() {
-    type Edit = fn(&mut Screen);
     let mut p = build_pipeline_interactive("<body><div>ok</div>", "");
     ready(&mut p, "screen");
     let screen = Screen::from(&p);
-    let rows: [(&str, Edit); 6] = [
-        ("viewport", |s| s.viewport.width += 1.),
-        ("scale", |s| s.media.resolution_dppx += 1.),
-        ("colour scheme", |s| {
-            s.media.color_scheme = elidex_css::media::ColorScheme::Dark;
-        }),
-        ("engine mode", |s| s.mode = EngineMode::BrowserCore),
-        ("fonts", |s| {
-            s.fonts = Arc::new(FontDatabase::from_fixtures(&[], "fixture"));
-        }),
-        ("registry", |s| {
-            s.registry = Arc::new(crate::create_css_property_registry());
-        }),
-    ];
-    let mut reused = rows.to_vec();
+    let mut reused = SCREEN_EDITS.to_vec();
     reused.retain(|(_, edit)| {
         let mut changed = screen.clone();
         edit(&mut changed);
@@ -560,15 +564,6 @@ struct PaintRow {
     shown: fn(&DisplayList, &DisplayList) -> bool,
 }
 
-fn glyphs(list: &DisplayList) -> usize {
-    list.iter()
-        .map(|item| match item {
-            DisplayItem::Text { glyphs, .. } => glyphs.len(),
-            _ => 0,
-        })
-        .sum()
-}
-
 fn rects(list: &DisplayList) -> usize {
     list.iter()
         .filter(|item| matches!(item, DisplayItem::SolidRect { .. }))
@@ -638,6 +633,68 @@ fn typing_caret_and_scroll_reuse_the_pass() {
     });
 }
 
+#[test]
+fn replacing_an_image_at_equal_size_repaints_without_layout() {
+    check_off_and_on(|| {
+        let mut p = build_pipeline_interactive("<body><img id=x>", "");
+        let target = x(&p);
+        let replace = |p: &mut PipelineResult, value: u8| {
+            p.dom.set_image_fixture(
+                target,
+                Some(ImageData {
+                    width: 2,
+                    height: 2,
+                    pixels: vec![value; 16].into(),
+                }),
+            );
+        };
+        let drawn = |p: &PipelineResult| {
+            p.display_list
+                .iter()
+                .find_map(|item| match item {
+                    DisplayItem::Image { pixels, .. } => Some(pixels.id()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        replace(&mut p, 1);
+        ready(&mut p, "img");
+        let first = drawn(&p);
+        replace(&mut p, 2);
+        frame(&mut p, 0, "img");
+        assert_ne!(first, drawn(&p));
+        assert_eq!(
+            drawn(&p),
+            p.dom.image_for_paint(target).unwrap().pixels.id()
+        );
+        assert_full_pass(&mut p, "img");
+    });
+}
+
+#[test]
+fn canvas_size_and_presence_invalidate_the_pass_independently_of_img() {
+    let mut p = build_pipeline_interactive("<body><img id=i><canvas id=x></canvas>", "");
+    let img = p.dom.find_by_id(p.document, "i").unwrap();
+    let canvas = x(&p);
+    let bitmap = |width: u32, height: u32| ImageData {
+        width,
+        height,
+        pixels: vec![0; usize::try_from(width * height * 4).unwrap()].into(),
+    };
+    p.dom.set_image_fixture(img, Some(bitmap(1, 1)));
+    for size in [Some((1, 1)), Some((2, 1)), Some((2, 2)), None] {
+        let change = runs_after(&mut p, "canvas dimensions", |p| {
+            if let Some((w, h)) = size {
+                p.dom.world_mut().insert_one(canvas, bitmap(w, h)).unwrap();
+            } else {
+                p.dom.world_mut().remove_one::<ImageData>(canvas).unwrap();
+            }
+        });
+        assert!(change.is_some(), "{VISIBLE}");
+        assert_eq!(p.dom.image_dimensions(img), Some((1, 1)));
+    }
+}
+
 /// U3: a canvas draws at the same size.
 #[test]
 fn a_canvas_draw_reuses_the_pass() {
@@ -679,7 +736,7 @@ fn style<T>(p: &PipelineResult, value: impl Fn(&ComputedStyle) -> T) -> T {
 }
 
 #[track_caller]
-fn assert_opacity(p: &PipelineResult, expected: f32, name: &str) {
+pub(super) fn assert_opacity(p: &PipelineResult, expected: f32, name: &str) {
     let opacity = style(p, |style| style.opacity);
     assert!(
         (opacity - expected).abs() < 1e-4,
@@ -689,7 +746,7 @@ fn assert_opacity(p: &PipelineResult, expected: f32, name: &str) {
 
 /// A page after a frame, and the time at which its document's clock stands.
 #[track_caller]
-fn timed_page(html: &str, css: &str) -> (PipelineResult, Instant) {
+pub(super) fn timed_page(html: &str, css: &str) -> (PipelineResult, Instant) {
     let mut p = build_pipeline_interactive(html, css);
     let now = Instant::now();
     p.advance_animation_frame(now);
@@ -698,7 +755,7 @@ fn timed_page(html: &str, css: &str) -> (PipelineResult, Instant) {
 }
 
 /// The transitions and animations on `#x`.
-fn effects(p: &PipelineResult) -> (usize, usize) {
+pub(super) fn effects(p: &PipelineResult) -> (usize, usize) {
     p.dom
         .world()
         .get::<&ActiveAnimations>(x(p))
@@ -719,7 +776,7 @@ fn assert_fades_from_zero(p: &mut PipelineResult, now: Instant, name: &str) {
 
 /// The published pass is that of a read.
 #[track_caller]
-fn assert_read_pass(p: &PipelineResult) {
+pub(super) fn assert_read_pass(p: &PipelineResult) {
     assert!(
         Screen::from(p).current(&p.dom, FrameDuties::Open),
         "control: the read published its pass"

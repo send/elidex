@@ -188,6 +188,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
     let id = FetchId::next();
     let now = Instant::now();
     state.waiting.push(Pending {
+        blocking: None,
         charge: None,
         client: 1,
         id,
@@ -214,6 +215,7 @@ fn cancellation_and_retirement_drop_all_deadline_entries() {
         let id = FetchId::next();
         let cid = i % 2;
         queue.push(Pending {
+            blocking: None,
             charge: None,
             client: cid,
             id,
@@ -246,6 +248,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     state.subscribers.insert(second, Arc::new(tx));
     let client = Arc::new(NetClient::default());
     let pending = |cid, body| Pending {
+        blocking: None,
         charge: None,
         client: cid,
         id: FetchId::next(),
@@ -297,8 +300,10 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
     for cancel_first in [false, true] {
         let mut state = NetworkProcessState::new(1);
         let (_sender, replies) = register(&mut state, 1);
+        let (tx, rx) = crossbeam_channel::bounded(1);
         state.active_workers = 1;
         state.waiting.push(Pending {
+            blocking: Some(tx),
             charge: None,
             client: 1,
             id,
@@ -316,11 +321,13 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
         state.handle_cancel_fetch(1, id);
         assert_eq!(state.active_workers, 0);
         assert!(state.waiting.is_empty());
-        if cancel_first {
-            assert!(
-                matches!(replies.try_recv(), Ok(NetworkToRenderer::FetchResponse(actual, Err(e))) if actual == id && e == "aborted")
-            );
-        }
+        let expected = if cancel_first {
+            "aborted"
+        } else {
+            "fetch timeout (30s)"
+        };
+        assert_eq!(rx.try_recv().unwrap().unwrap_err(), expected);
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
         assert!(replies.is_empty());
     }
 }
@@ -336,6 +343,7 @@ fn first_broker_action_settles_a_waiting_subscription() {
             state.subscribers.insert(1, Arc::new(tx));
             let now = Instant::now();
             state.waiting.push(Pending {
+                blocking: None,
                 charge: None,
                 client: 1,
                 id,
@@ -467,6 +475,7 @@ fn full_broker_resumes_in_client_order_after_retirement() {
     let deadline = Instant::now() + Duration::from_secs(60);
     state.enqueue(
         Pending {
+            blocking: None,
             charge: None,
             client: ids[4],
             id: expired,

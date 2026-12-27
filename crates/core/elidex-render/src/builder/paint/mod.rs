@@ -5,7 +5,7 @@ mod geometry;
 mod tests;
 mod track;
 
-use elidex_ecs::{BackgroundImages, EcsDom, Entity};
+use elidex_ecs::{BackgroundSource, EcsDom, Entity};
 use elidex_plugin::background::{
     BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis, BgSize, BoxArea,
 };
@@ -41,16 +41,17 @@ pub(crate) fn emit_background(
     lb: &dyn BoxModel,
     bg: CssColor,
     border_radii: [f32; 4],
-    bg_images: Option<&BackgroundImages>,
+    bg_images: Option<BackgroundSource<'_>>,
     style: &ComputedStyle,
     decoration_offset: Vector,
     dl: &mut DisplayList,
+    mut layers: super::backgrounds::Layers,
 ) {
     // The source style and the destination box are independent.
     let lists = style.backgrounds();
     // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
     let color = bg;
-    if color.a > 0 {
+    if layers.painting() && color.a > 0 {
         let (rect, border_radii) = clip_box(lb, lists.color_clip(), border_radii);
         let has_radius = border_radii.iter().any(|r| *r > 0.0);
         if has_radius {
@@ -69,6 +70,9 @@ pub(crate) fn emit_background(
         return;
     }
     for (i, layer) in lists.layers().enumerate().rev() {
+        if !layers.paint(i, &layer) {
+            continue;
+        }
         if let Some(item) = background_layer(
             &layer,
             i,
@@ -194,13 +198,13 @@ pub(super) fn background_layer(
     border_radii: [f32; 4],
     part: Option<Rect>,
     current_color: CssColor,
-    bg_images: Option<&BackgroundImages>,
+    bg_images: Option<BackgroundSource<'_>>,
     decoration_offset: Vector,
 ) -> Option<DisplayItem> {
     let image = match layer.image {
         BackgroundImage::None => return None,
         BackgroundImage::Url(_) => {
-            let image = bg_images?.layers.get(index)?.as_ref()?;
+            let image = bg_images?.image(index)?;
             if image.width == 0 || image.height == 0 {
                 return None;
             }
@@ -213,14 +217,14 @@ pub(super) fn background_layer(
         border_radii,
         part,
         layer,
-        image.map(|im| (im.width, im.height)),
+        image.as_ref().map(|im| (im.width, im.height)),
         decoration_offset,
     )?;
     if let Some(img) = image {
         return Some(DisplayItem::Image {
             painting_area: clip,
             pattern,
-            pixels: img.pixels.clone(),
+            pixels: img.pixels,
             image_width: img.width,
             image_height: img.height,
         });

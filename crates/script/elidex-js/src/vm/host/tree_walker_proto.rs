@@ -217,7 +217,10 @@ fn native_tree_walker_get_filter(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let walker_id = require_tree_walker_receiver(ctx, this, "filter")?;
-    let filter = require_walker_state(ctx, walker_id, "filter")?.filter_object_id;
+    let filter = require_walker_state(ctx, walker_id, "filter")?
+        .filter
+        .as_ref()
+        .map(|f| f.callback_bits);
     Ok(match filter {
         Some(bits) => JsValue::Object(ObjectId(bits as u32)),
         None => JsValue::Null,
@@ -274,7 +277,7 @@ fn require_walker_state<'a>(
         .ok_or_else(|| walker_detached_error(method))
 }
 
-/// Common scaffold: brand-check + active-flag set + run `step` with
+/// Common scaffold: brand-check + run `step` with
 /// `JsFilter`, then unpack outcome.
 ///
 /// The `step` closure receives a mutable `TreeWalker` snapshot (so
@@ -296,21 +299,12 @@ where
 {
     let walker_id = require_tree_walker_receiver(ctx, this, method)?;
     let invalid_state = ctx.vm.well_known.dom_exc_invalid_state_error;
-    let (root, what_to_show, filter_id, current) = {
-        // Before the active flag is read or set.
+    let (root, what_to_show, callback, current) = {
         let state = require_walker_state(ctx, walker_id, method)?;
-        // DOM §6 *filter a node* step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
-        if state.active {
-            return Err(VmError::dom_exception(
-                invalid_state,
-                format!("Failed to execute '{method}' on 'TreeWalker': filter is already active."),
-            ));
-        }
-        state.active = true;
         (
             state.root,
             state.what_to_show,
-            state.filter_object_id,
+            state.filter.clone(),
             state.current,
         )
     };
@@ -322,7 +316,7 @@ where
     };
 
     let found: Option<Entity> = {
-        let mut filter = JsFilter::new(ctx, filter_id);
+        let mut filter = JsFilter::new(ctx, callback);
         // Snapshot the dom pointer separately so the filter borrow
         // and step call don't conflict.
         let dom_ptr: *const elidex_ecs::EcsDom = std::ptr::from_ref(filter.ctx.host().dom());
@@ -331,25 +325,22 @@ where
         // a VM call is in flight — same contract as `host().dom()`).
         let dom = unsafe { &*dom_ptr };
         match step(&mut walker, dom, &mut filter) {
-            // DOM §6 *filter* step 6: unset the active flag and rethrow; the
-            // step writes nothing (`current_node` is left as it was).
-            Err(FilterError::Script(ScriptFailure)) => {
-                let err = filter.take_script_error();
-                let host = filter.ctx.host();
-                if let Some(state) = host.tree_walker_states.get_mut(&walker_id) {
-                    state.active = false;
-                }
-                return Err(err);
+            Err(FilterError::AlreadyActive) => {
+                return Err(VmError::dom_exception(
+                    invalid_state,
+                    format!(
+                        "Failed to execute '{method}' on 'TreeWalker': filter is already active."
+                    ),
+                ))
             }
+            Err(FilterError::Script(ScriptFailure)) => return Err(filter.take_script_error()),
             Ok(found) => found,
         }
     };
 
-    // Reset active + write back current_node.
-    {
-        let host = ctx.host();
-        if let Some(state) = host.tree_walker_states.get_mut(&walker_id) {
-            state.active = false;
+    // A callback can assign currentNode. Only an accepted step replaces it.
+    if found.is_some() {
+        if let Some(state) = ctx.host().tree_walker_states.get_mut(&walker_id) {
             state.current = walker.current_node;
         }
     }

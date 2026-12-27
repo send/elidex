@@ -22,6 +22,8 @@ mod flex_baseline_groups;
 mod flex_collapsed;
 mod flex_placement;
 mod flexible_lengths;
+mod float_inline_position;
+mod float_intrinsic;
 mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;
@@ -30,6 +32,7 @@ mod intrinsic_pr1;
 mod known_height;
 mod multicol_columns;
 mod multicol_fit;
+mod multicol_intrinsic;
 mod multicol_zero_height;
 mod output_census;
 mod positioned_root;
@@ -187,25 +190,26 @@ fn replaced_height_and_ratio_follow_the_selected_containing_block() {
         dom.remove_child(html, body);
         dom.append_child(html, image);
         dom.world_mut()
-            .insert(
+            .insert_one(
                 image,
-                (
-                    ComputedStyle {
-                        position,
-                        display: Display::Block,
-                        height: Dimension::Percentage(50.),
-                        top: Dimension::Length(0.),
-                        left: Dimension::Length(0.),
-                        ..Default::default()
-                    },
-                    elidex_ecs::ImageData {
-                        width: 60,
-                        height: 30,
-                        pixels: vec![0; 7200].into(),
-                    },
-                ),
+                ComputedStyle {
+                    position,
+                    display: Display::Block,
+                    height: Dimension::Percentage(50.),
+                    top: Dimension::Length(0.),
+                    left: Dimension::Length(0.),
+                    ..Default::default()
+                },
             )
             .unwrap();
+        dom.set_image_fixture(
+            image,
+            Some(elidex_ecs::ImageData {
+                width: 60,
+                height: 30,
+                pixels: vec![0; 7200].into(),
+            }),
+        );
         layout_tree(&mut dom, viewport, &fonts);
         assert_eq!(
             get_layout(&dom, image).content.size,

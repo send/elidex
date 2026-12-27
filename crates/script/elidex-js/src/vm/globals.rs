@@ -99,9 +99,6 @@ impl VmInner {
             PropertyAttrs::BUILTIN,
         );
 
-        // console object
-        self.register_console();
-
         // Function properties (ECMA-262 §19.2) and Web IDL operations (§3.7.7).
         let (method, operation) = (PropertyAttrs::METHOD, PropertyAttrs::DATA);
         // Global functions: parseInt, parseFloat, isNaN, isFinite, URI encoding
@@ -177,6 +174,9 @@ impl VmInner {
         // Symbol.prototype + Symbol global
         self.register_symbol_prototype();
         self.register_symbol_global();
+
+        // console namespace (Console Standard §1)
+        self.register_console();
 
         // BigInt global
         self.register_bigint_global();
@@ -460,11 +460,8 @@ impl VmInner {
             // reached via `window.getSelection()` /
             // `document.getSelection()`.  Constructor throws
             // "Illegal constructor" (`new Selection()` is not
-            // user-callable per spec).  Must run AFTER
-            // `register_range_global()` because `Selection.prototype`
-            // methods reference `range_instances` cache and
-            // `range_prototype` for `getRangeAt(0)` wrapper
-            // materialisation.
+            // user-callable per spec). Registration installs the method.
+            // getRangeAt(0) uses the Range cache and prototype at call time.
             self.register_selection_global();
             // Storage — chains directly to Object.prototype.
             // Constructor is a stub (`Storage()` throws) but the

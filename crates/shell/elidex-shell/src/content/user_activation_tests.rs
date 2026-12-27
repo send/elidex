@@ -87,7 +87,6 @@ fn move_to_thread(
             generation: crate::DocumentActivation::new(true).generation,
             needs_animation_frame: false,
             channel: parent,
-            display_list: elidex_render::DisplayList::default(),
             thread: None,
         });
     child
@@ -387,7 +386,7 @@ fn a_frame_thread_consumes_when_it_is_told() {
     // The first frame has the layout that the hit test reads.
     while !matches!(
         oop.channel.recv_timeout(WAIT).expect("the first frame"),
-        IframeToBrowser::DisplayListReady { .. }
+        IframeToBrowser::Picture(_)
     ) {}
     assert!(!is_active(&oop.channel));
     let click = click_at(elidex_plugin::Point::new(50.0, 50.0));

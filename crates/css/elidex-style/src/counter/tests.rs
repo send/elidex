@@ -382,10 +382,12 @@ fn reversed_ol_implicit_counters() {
     attrs.set("reversed", "");
     apply_implicit_list_counters(&mut ol_style, "ol", &attrs, 3);
 
-    assert!(ol_style.counter_reset[0].reversed);
     // Initial value = li_count + 1 = 4, so first <li> decrements to 3.
     // Same pattern as normal: normal init=0, first <li> increments to 1.
-    assert_eq!(ol_style.counter_reset[0].value, 4);
+    assert_eq!(
+        ol_style.counter_reset[0].kind,
+        elidex_plugin::CounterResetKind::Reversed(Some(4))
+    );
 
     cs.push_scope();
     cs.process_element(&ol_style, false);

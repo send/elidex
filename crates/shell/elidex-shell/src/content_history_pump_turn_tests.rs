@@ -35,8 +35,7 @@ use elidex_navigation::{DrainCoordinator, DrainHost};
 use elidex_script_session::HostDriver;
 
 use super::test_support::{
-    base, build_test_content_state_with_url, count_display_lists, drain_browser,
-    seed_same_document_pair,
+    base, build_test_content_state_with_url, count_pictures, drain_browser, seed_same_document_pair,
 };
 use crate::ipc::BrowserToContent;
 
@@ -315,7 +314,7 @@ fn route_window_opens_fails_closed_after_mid_drain_teardown() {
     let _ = DrainCoordinator::drain_synchronous_updates(&mut state);
 
     assert_eq!(
-        count_display_lists(&browser),
+        count_pictures(&browser),
         0,
         "HOLE A — a torn-down pipeline's drain-2 route_window_opens ships nothing"
     );
@@ -341,9 +340,9 @@ fn route_window_opens_fails_closed_after_mid_drain_teardown() {
 /// Pinned via the real coordinator path with the document destroyed beforehand (as a mid-drain
 /// teardown would leave it): a staged `pushState` drives `run_synchronous_updates_body` to
 /// record `own_context_action` (even though the already-guarded `handle_history_action`
-/// no-ops on the torn-down controller), so `ship_if_needed` calls `ship_frame`. The
-/// `ship_frame` entry guard is the last line of defense — fail-before-fix: unguarded it
-/// sends one `DisplayListReady` from the dead pipeline; guarded it sends none.
+/// no-ops on the torn-down controller), so `ship_if_needed` calls `ship_frame`, and that
+/// calls `send_picture`. The list of this fixture was never sent, so `send_picture` would
+/// send it if it did not ask whether the document is destroyed.
 #[test]
 fn ship_frame_fails_closed_after_mid_drain_teardown() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -359,11 +358,11 @@ fn ship_frame_fails_closed_after_mid_drain_teardown() {
     drain_browser(&browser);
 
     // The full Phase-1 drain (the step-6 role) records own_context_action from the
-    // pushState and reaches `ship_if_needed` → `ship_frame`, which must fail closed.
+    // pushState and reaches `ship_if_needed` → `ship_frame` → `send_picture`, which must send nothing.
     let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
 
     assert_eq!(
-        count_display_lists(&browser),
+        count_pictures(&browser),
         0,
         "HOLE B — ship_frame ships nothing from the torn-down pipeline"
     );

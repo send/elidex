@@ -21,7 +21,6 @@ pub(super) fn species(vm: &mut VmInner, src: ObjectId) -> Result<ObjectId, VmErr
 pub(super) fn capability(
     vm: &mut VmInner,
     ctor: ObjectId,
-    combinator: Option<ObjectId>,
 ) -> Result<(ObjectId, ReactionTarget), VmError> {
     if Some(ctor) == vm.promise_constructor {
         let id = create_promise(vm);
@@ -69,7 +68,6 @@ pub(super) fn capability(
             result,
             resolve,
             reject,
-            combinator,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,
@@ -84,7 +82,7 @@ pub(super) fn static_call(
     rejected: bool,
     value: JsValue,
 ) -> Result<ObjectId, VmError> {
-    let (result, target) = capability(vm, ctor, None)?;
+    let (result, target) = capability(vm, ctor)?;
     match target {
         ReactionTarget::Capability(id) => {
             let _ = settle_promise_gated(vm, id, rejected, value);
@@ -166,7 +164,7 @@ pub(super) fn native_promise_with_resolvers(
     let JsValue::Object(ctor) = this else {
         return Err(VmError::type_error("Expected a Promise constructor"));
     };
-    let (promise, target) = capability(ctx.vm, ctor, None)?;
+    let (promise, target) = capability(ctx.vm, ctor)?;
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.push(JsValue::Object(promise));
     let (resolve, reject) = match target {

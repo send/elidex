@@ -228,6 +228,9 @@ impl EcsDom {
     /// Stamp `node` and the Attr entities it has materialized with
     /// `document` (*adopt* steps 3.1 and 3.3.1).
     fn stamp_node_and_attrs(&mut self, node: Entity, document: Entity) {
+        if self.get_associated_document(node) != Some(document) {
+            self.release_images(node);
+        }
         let _ = self.set_associated_document(node, document);
         let attrs: Vec<Entity> = self
             .world

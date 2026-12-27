@@ -1,6 +1,6 @@
 [package]
 name = "elidex-js"
-description = "JavaScript parser (ES2020+ strict mode, pure Rust)"
+description = "JavaScript engine (ES2020+, pure Rust)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,6 +19,10 @@ default = []
 # `[package.metadata.elidex.feature-profiles]` below. When `compat-webapi` is off
 # the VM applies a hard ceiling that excludes every `Legacy` Web/DOM API
 # regardless of the runtime `EngineMode` (see `vm/init.rs`).
+#
+# With `engine`, the feature also builds LegacySemantics, the ECMAScript compat
+# semantics of `compiler/legacy.rs` and `vm/legacy/`; the realm's policy says
+# whether they are installed.
 #
 # A2 demotes the Web Storage family into `Legacy`, so `compat-webapi` now also
 # (a) compile-gates the in-`elidex-js` storage glue (`vm/host/storage*.rs` +

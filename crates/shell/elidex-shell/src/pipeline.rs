@@ -375,17 +375,28 @@ impl PipelineResult {
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
+        let run = self.initial_pass();
+        #[cfg(not(test))]
+        let _ = run;
+        #[cfg(test)]
+        if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
+            crate::screen::check::rerun_initial(self);
+        }
+        self.display_list = Arc::new(build_display_list(&self.dom, &self.font_db));
+        // Initial layout establishes the first frame baseline.
+        let _ = crate::animation::take_before_change(&mut self.dom, document);
+        initialize_document_animations(self);
+    }
+
+    /// The style and layout at the end of the load.
+    pub(crate) fn initial_pass(&mut self) -> crate::LayoutRun {
         let pass = crate::Screen::from(&*self).begin(
             &mut self.dom,
             &mut self.animation_engine,
             crate::FrameDuties::Done,
         );
         self.viewport_overflow = pass.overflow;
-        pass.finish(&mut self.dom);
-        self.display_list = build_display_list(&self.dom, &self.font_db);
-        // Initial layout establishes the first frame baseline.
-        let _ = crate::animation::take_before_change(&mut self.dom, document);
-        initialize_document_animations(self);
+        pass.finish(&mut self.dom)
     }
 }
 
@@ -424,6 +435,8 @@ pub(super) fn build_paged_pipeline_at_scale(
     elidex_plugin::PreparedPages,
 ) {
     let sheets: Vec<_> = stylesheets.iter().collect();
+    // The styles that the walk below replaces stay beside the new ones until the next pass of
+    // the screen, which lays out because nothing is published, and settles.
     crate::screen::unpublish(dom);
     let pages = if engine_mode.style_compat_policy().presentational_compat() {
         elidex_style::page::prepare_print_style_at_scale(
@@ -527,7 +540,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,
@@ -612,7 +625,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,
@@ -711,7 +724,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,
@@ -810,7 +823,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,

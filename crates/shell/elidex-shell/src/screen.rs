@@ -3,10 +3,15 @@
 //! stable, completed pass. A frame needs a pass that a frame made, because only a frame
 //! starts transitions and animations.
 //!
+//! A pass runs style and then asks again, for layout alone: if every other input is that of
+//! the last publication and no value that the style pass wrote differs from the one
+//! published, the boxes of that publication stay, and it is published again with the new
+//! inputs.
+//!
 //! No later step repairs a missed input. A value that style or layout reads, and that
 //! neither advances a compared revision nor has a row in [`Inputs`], stays wrong on the
 //! screen until something else changes. In tests, `check` runs the full pass on every
-//! reuse and compares.
+//! reuse, whole or of the boxes alone, and compares.
 use super::{
     screen_cascade, screen_sheets, AnimationEngine, EcsDom, EngineMode, Entity, FontDatabase,
     PipelineResult, Size, ViewportOverflow,
@@ -14,7 +19,7 @@ use super::{
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{ElementState, IframeData, ImageData, LinkStylesheet};
+use elidex_ecs::{ElementState, IframeData, ImageData, ImageRef, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
 use std::sync::Arc;
@@ -95,7 +100,8 @@ struct Inputs {
     defined: Snapshot<CustomElementState, bool>,
     controls: Snapshot<FormControlState, (FormControlKind, Size)>,
     frames: Snapshot<IframeData, (u32, u32)>,
-    images: Snapshot<ImageData, (u32, u32)>,
+    images: Snapshot<ImageRef, Option<(u32, u32)>>,
+    canvases: Snapshot<ImageData, (u32, u32)>,
     links: Snapshot<LinkStylesheet, LinkStylesheet>,
 }
 
@@ -124,20 +130,27 @@ impl Inputs {
             defined: Snapshot::read(dom, |s| matches!(s.state, CEState::Custom)),
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
-            images: Snapshot::read(dom, |i| (i.width, i.height)),
+            images: Snapshot::read(dom, ImageRef::dimensions),
+            canvases: Snapshot::read(dom, |i| (i.width, i.height)),
             links: Snapshot::read(dom, LinkStylesheet::clone),
         })
     }
 
     fn matches(&self, dom: &EcsDom, document: Entity) -> bool {
+        self.match_for_layout(dom, document) && self.states.matches(dom)
+    }
+
+    /// Every row but `states`, which only selector matching reads: a state that changes a
+    /// box does so through a style.
+    fn match_for_layout(&self, dom: &EcsDom, document: Entity) -> bool {
         self.revision == dom.authored_revision()
             && Self::eligible(dom, document)
             && self.scripting_disabled == Self::scripting_disabled(dom, document)
-            && self.states.matches(dom)
             && self.defined.matches(dom)
             && self.controls.matches(dom)
             && self.frames.matches(dom)
             && self.images.matches(dom)
+            && self.canvases.matches(dom)
             && self.links.matches_by(dom, |live, saved| {
                 // Retain the allocation to prevent address reuse. Only the final
                 // location compares by value, borrowing both strings on a hit.
@@ -167,8 +180,35 @@ struct Published {
     overflow: ViewportOverflow,
 }
 
+impl Published {
+    /// What layout reads is as it was for this publication, except for what style writes on
+    /// nodes ([`EcsDom::style_outputs_changed`]).
+    /// The size of an image or a canvas is no style output: a request or the canvas writes it,
+    /// and its row in [`Inputs`] compares it. Its pixels are read only by the paint.
+    fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
+        dom.published_screen_generation() == Some(self.generation)
+            && dom.generated_revision() == self.generated
+            && screen.viewport == self.screen.viewport
+            && screen.mode == self.screen.mode
+            && screen.media == self.screen.media
+            && Arc::ptr_eq(&screen.fonts, &self.screen.fonts)
+            && Arc::ptr_eq(&screen.registry, &self.screen.registry)
+            && self.inputs.match_for_layout(dom, screen.document)
+    }
+}
+
+/// Whether a pass laid out, or kept the boxes of the last publication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "a kept layout is for the check"]
+pub(super) enum LayoutRun {
+    Kept,
+    Ran,
+}
+
 pub(super) struct Pass {
     screen: Screen,
+    /// The publication that this pass replaces.
+    last: Option<Published>,
     before: Option<Inputs>,
     duties: FrameDuties,
     pub overflow: ViewportOverflow,
@@ -179,15 +219,9 @@ impl Screen {
         let Ok(last) = dom.world().get::<&Published>(self.document) else {
             return false;
         };
-        dom.published_screen_generation() == Some(last.generation)
-            && dom.generated_revision() == last.generated
-            && (needs == FrameDuties::Open || last.duties == FrameDuties::Done)
-            && self.viewport == last.screen.viewport
-            && self.mode == last.screen.mode
-            && self.media == last.screen.media
-            && Arc::ptr_eq(&self.fonts, &last.screen.fonts)
-            && Arc::ptr_eq(&self.registry, &last.screen.registry)
-            && last.inputs.matches(dom, self.document)
+        (needs == FrameDuties::Open || last.duties == FrameDuties::Done)
+            && last.layout_inputs_hold(dom, self)
+            && last.inputs.states.matches(dom)
     }
 
     pub fn begin(
@@ -198,7 +232,7 @@ impl Screen {
     ) -> Pass {
         #[cfg(test)]
         check::SCREEN_PASSES.set(check::SCREEN_PASSES.get() + 1);
-        let _ = dom.world_mut().remove_one::<Published>(self.document);
+        let last = dom.world_mut().remove_one::<Published>(self.document).ok();
         let before = Inputs::read(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
         animations.sync_stylesheets(&sheets, &self.media);
@@ -212,6 +246,7 @@ impl Screen {
         );
         Pass {
             screen: self.clone(),
+            last,
             before,
             duties,
             overflow,
@@ -220,14 +255,38 @@ impl Screen {
 }
 
 impl Pass {
-    pub fn finish(self, dom: &mut EcsDom) {
+    /// Lay out, unless nothing that layout reads differs from the last publication, and
+    /// publish. All that writes a style output in this pass must have run.
+    pub fn finish(self, dom: &mut EcsDom) -> LayoutRun {
         let screen = self.screen;
-        elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
-        let Some(inputs) = self.before else { return };
-        let Some(generation) = dom.published_screen_generation() else {
-            return;
+        // The key is all of `ComputedStyle`, so a change of colour lays out too; the split of
+        // the style components in `#11-layout-reads-components-per-entity` narrows it to what
+        // layout reads.
+        let held = self
+            .last
+            .is_some_and(|last| last.layout_inputs_hold(dom, &screen))
+            && !dom.style_outputs_changed()
+            && self
+                .before
+                .as_ref()
+                .is_some_and(|inputs| inputs.matches(dom, screen.document));
+        let run = if held {
+            LayoutRun::Kept
+        } else {
+            #[cfg(test)]
+            check::LAYOUT_RUNS.set(check::LAYOUT_RUNS.get() + 1);
+            elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
+            LayoutRun::Ran
         };
-        if inputs.matches(dom, screen.document) {
+        dom.settle_style_outputs();
+        let Some(inputs) = self.before else {
+            return run;
+        };
+        let Some(generation) = dom.published_screen_generation() else {
+            return run;
+        };
+        // Where the boxes were kept, the inputs were compared above.
+        if held || inputs.matches(dom, screen.document) {
             let generated = dom.generated_revision();
             let _ = dom.world_mut().insert_one(
                 screen.document,
@@ -242,6 +301,7 @@ impl Pass {
                 },
             );
         }
+        run
     }
 }
 
@@ -256,6 +316,8 @@ pub(super) fn unpublish(dom: &mut EcsDom) {
 pub(crate) mod check;
 #[cfg(test)]
 mod frame_reuse_tests;
+#[cfg(test)]
+mod layout_keep_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

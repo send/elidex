@@ -1,4 +1,4 @@
-//! `DOMParser` (HTML §8.5.1) + `XMLSerializer` (HTML §8.5.8)
+//! `DOMParser` (HTML §8.5.1) + `XMLSerializer` (HTML §8.5.9)
 //! interfaces.
 //!
 //! Both are WebIDL interfaces rooted at `Object` — not `EventTarget`,
@@ -34,11 +34,8 @@
 //!    `getElementById` / `body` / `head` / `documentElement` with no
 //!    path-specific install.
 //!
-//! `serializeToString` reuses the engine-indep
-//! [`elidex_dom_api::serialize_node_to_string`] node-kind-dispatching
-//! serializer (element → outer markup; Document / DocumentFragment →
-//! children markup; comment → `<!--data-->`; character data → escaped
-//! text) rather than hand-building tags.
+//! `serializeToString` uses the HTML tree walk with DOM Parsing escaping
+//! for every Text node and attribute value.
 //!
 //! ## Deferred
 //!
@@ -327,16 +324,10 @@ fn native_xml_serializer_constructor(
     Ok(JsValue::Object(inst_id))
 }
 
-/// `XMLSerializer.prototype.serializeToString(node)` (HTML §8.5.8).
+/// `XMLSerializer.prototype.serializeToString(node)` (HTML §8.5.9).
 ///
-/// D4 — reuses the engine-indep
-/// [`elidex_dom_api::serialize_node_to_string`], which dispatches by
-/// `NodeKind`: an Element serializes via its outer markup; a Document /
-/// DocumentFragment as the markup of its children (the canonical
-/// `serializeToString(parseFromString(...))` round-trip); a Comment as
-/// `<!--data-->`; character data as the escaped text serialization. This
-/// is HTML serialization (boa parity); true XML serialization
-/// (self-closing void elements, namespace prefixes) is deferred → slot
+/// The engine applies DOM Parsing §5.2.1.5 and §5.2.1.1.3 escaping
+/// during the HTML walk. Other XML rules belong to
 /// `#11-domparser-xml-real-parsing`.
 fn native_xml_serializer_serialize_to_string(
     ctx: &mut NativeContext<'_>,
@@ -388,13 +379,7 @@ fn native_xml_serializer_serialize_to_string(
              parameter 1 is not of type 'Node'.",
         ));
     }
-    // HTML fragment serialization of an ARBITRARY node, dispatched by
-    // NodeKind in the engine-indep serializer (layering mandate — no tag /
-    // comment / doctype strings hand-built in vm/host/): an Element
-    // serializes as its outer markup; a Document / DocumentFragment as the
-    // markup of its children (so `serializeToString(parseFromString(...))`
-    // round-trips to real markup, not concatenated text); a Comment as
-    // `<!--data-->`; character data as the escaped text serialization.
+    // The engine chooses the walk and XML escaping from this entry.
     let serialized = elidex_dom_api::serialize_node_to_string(entity, dom);
     let sid = strings.intern_utf16(&serialized.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))

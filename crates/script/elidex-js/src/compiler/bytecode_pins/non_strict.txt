@@ -6247,6 +6247,211 @@ typeof o.x;
 ----- bytes
 <script>: 11 00 00 00 00 00 00 00 00 17 01 00 00 00 01 00 00 00 3e 08 55
 
+##### assign-paren
+----- source
+(x) = 1;
+----- disassembly
+=== Script ===
+--- <script> (locals=0, params=0, upvalues=0) ---
+  0000: ResolveGlobal 0, ic=0 ; "x"
+  0009: PushI8 1
+  0011: SetGlobalRef 0, ic=1 ; "x"
+  0020: PopCompletion
+  0021: ReturnUndefined
+----- bytes
+<script>: 13 00 00 00 00 00 00 00 00 04 01 14 00 00 00 00 01 00 00 00 08 55
+
+##### assign-function
+----- source
+x = function () {};
+----- disassembly
+=== Script ===
+--- <script> (locals=0, params=0, upvalues=0) ---
+  0000: ResolveGlobal 0, ic=0 ; "x"
+  0009: Closure 1 ; <function>
+  0014: SetGlobalRef 0, ic=1 ; "x"
+  0023: PopCompletion
+  0024: ReturnUndefined
+
+  --- <fn#1> (locals=1, params=0, upvalues=0) ---
+    0000: ReturnUndefined
+----- bytes
+<script>: 13 00 00 00 00 00 00 00 00 57 01 00 00 00 14 00 00 00 00 01 00 00 00 08 55
+<script>/1:: 55
+
+##### pattern-default-assign
+----- source
+[y = (x = 1)] = [];
+----- disassembly
+=== Script ===
+--- <script> (locals=1, params=0, upvalues=0) ---
+  0000: CreateArray
+  0001: Dup
+  0002: GetIterator
+  0003: PushExceptionHandler catch=Some(76), finally=Some(80)
+  0012: ResolveGlobal 0, ic=0 ; "y"
+  0021: SetLocal 0
+  0024: Pop
+  0025: IteratorNext
+  0026: Pop
+  0027: Dup
+  0028: PushUndefined
+  0029: StrictNotEq
+  0030: JumpIfTrue 21 (-> 56)
+  0035: Pop
+  0036: ResolveGlobal 1, ic=1 ; "x"
+  0045: PushI8 1
+  0047: SetGlobalRef 1, ic=2 ; "x"
+  0056: GetLocal 0
+  0059: Swap
+  0060: SetGlobalRef 0, ic=3 ; "y"
+  0069: Pop
+  0070: PopExceptionHandler
+  0071: Jump 6 (-> 82)
+  0076: PushException
+  0077: Swap
+  0078: IteratorCloseThrow
+  0079: Throw
+  0080: IteratorClose
+  0081: EndFinally
+  0082: IteratorClose
+  0083: PopCompletion
+  0084: ReturnUndefined
+----- bytes
+<script>: 63 06 69 76 4c 00 00 00 50 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 15 00 00 00 07 13 01 00 00 00 01 00 00 00 04 01 14 01 00 00 00 02 00 00 00 0b 00 00 09 14 00 00 00 00 03 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+
+##### param-default-assign
+----- source
+function f(a = (x = 1)) {}
+----- disassembly
+=== Script ===
+--- <script> (locals=0, params=0, upvalues=0) ---
+  0000: Closure 0 ; <function>
+  0005: GlobalDeclarationInstantiation 1 ; functions: [f], vars: [], lexical: []
+  0010: ReturnUndefined
+
+  --- f (locals=2, params=1, upvalues=0) ---
+    0000: GetLocal 0
+    0003: PushUndefined
+    0004: StrictEq
+    0005: JumpIfFalse 24 (-> 34)
+    0010: ResolveGlobal 0, ic=0 ; "x"
+    0019: PushI8 1
+    0021: SetGlobalRef 0, ic=1 ; "x"
+    0030: SetLocal 0
+    0033: Pop
+    0034: ReturnUndefined
+----- bytes
+<script>: 57 00 00 00 00 16 01 00 00 00 55
+<script>/0:f: 0b 00 00 00 32 4a 18 00 00 00 13 00 00 00 00 00 00 00 00 04 01 14 00 00 00 00 01 00 00 00 0c 00 00 07 55
+
+##### class-in-function
+----- source
+function f() { class A extends (x = B) { [x = 1]() {} [x = 2] = (x = 3); static { x = 4; } } x = 5; }
+----- disassembly
+=== Script ===
+--- <script> (locals=0, params=0, upvalues=0) ---
+  0000: Closure 0 ; <function>
+  0005: GlobalDeclarationInstantiation 1 ; functions: [f], vars: [], lexical: []
+  0010: ReturnUndefined
+
+  --- f (locals=5, params=0, upvalues=0) ---
+    0000: FreshLocal 2
+    0003: Closure 0 ; <function>
+    0008: ResolveGlobal 1, ic=0 ; "x"
+    0017: GetGlobal 2, ic=1 ; "B"
+    0026: SetGlobalRef 1, ic=2 ; "x"
+    0035: SetLocal 3
+    0038: AssertConstructor
+    0039: GetLocal 3
+    0042: JumpIfNullish 36 (-> 83)
+    0047: Pop
+    0048: Dup
+    0049: GetProp 3, ic=3 ; "prototype"
+    0058: GetLocal 3
+    0061: GetProp 3, ic=4 ; "prototype"
+    0070: SetPrototype
+    0071: Pop
+    0072: Dup
+    0073: GetLocal 3
+    0076: SetPrototype
+    0077: Pop
+    0078: Jump 14 (-> 97)
+    0083: Pop
+    0084: Dup
+    0085: GetProp 3, ic=5 ; "prototype"
+    0094: PushNull
+    0095: SetPrototype
+    0096: Pop
+    0097: Dup
+    0098: GetProp 3, ic=6 ; "prototype"
+    0107: ResolveGlobal 1, ic=7 ; "x"
+    0116: PushI8 1
+    0118: SetGlobalRef 1, ic=8 ; "x"
+    0127: Closure 4 ; <function>
+    0132: DefineComputedMethod
+    0133: Pop
+    0134: ResolveGlobal 1, ic=9 ; "x"
+    0143: PushI8 2
+    0145: SetGlobalRef 1, ic=10 ; "x"
+    0154: ToPropertyKey
+    0155: SetLocal 4
+    0158: Pop
+    0159: Dup
+    0160: InitLocal 2
+    0163: SetLocal 2
+    0166: Pop
+    0167: GetLocal 4
+    0170: Closure 5 ; <function>
+    0175: SetInstanceElements 1
+    0178: Dup
+    0179: Closure 6 ; <function>
+    0184: CallMethod argc=0, ic=0
+    0190: Pop
+    0191: InitLocal 1
+    0194: SetLocal 1
+    0197: Pop
+    0198: ResolveGlobal 1, ic=11 ; "x"
+    0207: PushI8 5
+    0209: SetGlobalRef 1, ic=12 ; "x"
+    0218: PopCompletion
+    0219: ReturnUndefined
+
+    --- A (locals=1, params=1, upvalues=0, strict) ---
+      0000: GetLocal 0
+      0003: SuperCallSpread
+      0004: InitializeFields
+      0005: Pop
+      0006: Pop
+      0007: ReturnUndefined
+
+    --- <fn#4> (locals=1, params=0, upvalues=0, strict) ---
+      0000: ReturnUndefined
+
+    --- <fn#5> (locals=1, params=1, upvalues=0, strict) ---
+      0000: PushThis
+      0001: GetLocal 0
+      0004: ResolveGlobal 0, ic=0 ; "x"
+      0013: PushI8 3
+      0015: SetGlobalRef 0, ic=1 ; "x"
+      0024: DefineField
+      0025: Pop
+      0026: ReturnUndefined
+
+    --- <fn#6> (locals=0, params=0, upvalues=0, strict) ---
+      0000: ResolveGlobal 0, ic=0 ; "x"
+      0009: PushI8 4
+      0011: SetGlobalRef 0, ic=1 ; "x"
+      0020: PopCompletion
+      0021: ReturnUndefined
+----- bytes
+<script>: 57 00 00 00 00 16 01 00 00 00 55
+<script>/0:f: 95 02 00 57 00 00 00 00 13 01 00 00 00 00 00 00 00 11 02 00 00 00 01 00 00 00 14 01 00 00 00 02 00 00 00 0c 03 00 86 0b 03 00 4c 24 00 00 00 07 06 17 03 00 00 00 03 00 00 00 0b 03 00 17 03 00 00 00 04 00 00 00 84 07 06 0b 03 00 84 07 49 0e 00 00 00 07 06 17 03 00 00 00 05 00 00 00 01 84 07 06 17 03 00 00 00 06 00 00 00 13 01 00 00 00 07 00 00 00 04 01 14 01 00 00 00 08 00 00 00 57 04 00 00 00 5b 07 13 01 00 00 00 09 00 00 00 04 02 14 01 00 00 00 0a 00 00 00 60 0c 04 00 07 06 0e 02 00 0c 02 00 07 0b 04 00 57 05 00 00 00 80 01 00 06 57 06 00 00 00 4f 00 00 00 00 00 07 0e 01 00 0c 01 00 07 13 01 00 00 00 0b 00 00 00 04 05 14 01 00 00 00 0c 00 00 00 08 55
+<script>/0:f/0:A: 0b 00 00 83 81 07 07 55
+<script>/0:f/4:: 55
+<script>/0:f/5:: 56 0b 00 00 13 00 00 00 00 00 00 00 00 04 03 14 00 00 00 00 01 00 00 00 7f 07 55
+<script>/0:f/6:: 13 00 00 00 00 00 00 00 00 04 04 14 00 00 00 00 01 00 00 00 08 55
+
 ##### class/constructor
 ----- source
 class C { constructor() { x = 1; } }
@@ -6778,4 +6983,71 @@ function o() { function i() { 'use strict'; x = 1; } x = 2; }
 <script>: 57 00 00 00 00 16 01 00 00 00 55
 <script>/0:o: 00 0c 01 00 07 57 00 00 00 00 0c 01 00 07 13 01 00 00 00 00 00 00 00 04 02 14 01 00 00 00 01 00 00 00 08 55
 <script>/0:o/0:i: 05 00 00 00 00 08 13 01 00 00 00 00 00 00 00 04 01 14 01 00 00 00 01 00 00 00 08 55
+
+##### nested/strict-arrow
+----- source
+() => { "use strict"; x = 1; }; x = 2;
+----- disassembly
+=== Script ===
+--- <script> (locals=0, params=0, upvalues=0) ---
+  0000: Closure 0 ; <function>
+  0005: PopCompletion
+  0006: ResolveGlobal 1, ic=0 ; "x"
+  0015: PushI8 2
+  0017: SetGlobalRef 1, ic=1 ; "x"
+  0026: PopCompletion
+  0027: ReturnUndefined
+
+  --- <fn#0> (locals=0, params=0, upvalues=0, strict) ---
+    0000: PushConst 0 ; "use strict"
+    0005: PopCompletion
+    0006: ResolveGlobal 1, ic=0 ; "x"
+    0015: PushI8 1
+    0017: SetGlobalRef 1, ic=1 ; "x"
+    0026: PopCompletion
+    0027: ReturnUndefined
+----- bytes
+<script>: 57 00 00 00 00 08 13 01 00 00 00 00 00 00 00 04 02 14 01 00 00 00 01 00 00 00 08 55
+<script>/0:: 05 00 00 00 00 08 13 01 00 00 00 00 00 00 00 04 01 14 01 00 00 00 01 00 00 00 08 55
+
+##### nested/param-default
+----- source
+function f() { "use strict"; function g(a = (x = 1)) {} } x = 2;
+----- disassembly
+=== Script ===
+--- <script> (locals=0, params=0, upvalues=0) ---
+  0000: Closure 0 ; <function>
+  0005: GlobalDeclarationInstantiation 1 ; functions: [f], vars: [], lexical: []
+  0010: ResolveGlobal 2, ic=0 ; "x"
+  0019: PushI8 2
+  0021: SetGlobalRef 2, ic=1 ; "x"
+  0030: PopCompletion
+  0031: ReturnUndefined
+
+  --- f (locals=2, params=0, upvalues=0, strict) ---
+    0000: PushUndefined
+    0001: SetLocal 1
+    0004: Pop
+    0005: Closure 0 ; <function>
+    0010: SetLocal 1
+    0013: Pop
+    0014: PushConst 1 ; "use strict"
+    0019: PopCompletion
+    0020: ReturnUndefined
+
+    --- g (locals=2, params=1, upvalues=0, strict) ---
+      0000: GetLocal 0
+      0003: PushUndefined
+      0004: StrictEq
+      0005: JumpIfFalse 24 (-> 34)
+      0010: ResolveGlobal 0, ic=0 ; "x"
+      0019: PushI8 1
+      0021: SetGlobalRef 0, ic=1 ; "x"
+      0030: SetLocal 0
+      0033: Pop
+      0034: ReturnUndefined
+----- bytes
+<script>: 57 00 00 00 00 16 01 00 00 00 13 02 00 00 00 00 00 00 00 04 02 14 02 00 00 00 01 00 00 00 08 55
+<script>/0:f: 00 0c 01 00 07 57 00 00 00 00 0c 01 00 07 05 01 00 00 00 08 55
+<script>/0:f/0:g: 0b 00 00 00 32 4a 18 00 00 00 13 00 00 00 00 00 00 00 00 04 01 14 00 00 00 00 01 00 00 00 0c 00 00 07 55
 

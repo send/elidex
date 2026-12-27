@@ -289,24 +289,17 @@ fn canvas_image_repeats_from_the_root_box_through_the_margin_after_scroll() {
 
 #[test]
 fn canvas_image_uses_body_resources_and_root_geometry_in_layer_order() {
-    use elidex_ecs::{BackgroundImages, ImageData};
+    use elidex_ecs::ImageData;
     let (mut dom, root, body) = document(
         "margin:10px; padding:12px; height:1000px; color:red",
         "height:20px; margin:4px; color:blue; background-image:linear-gradient(currentcolor,blue),url(tile.png); background-origin:content-box; background-size:10px 20px; background-position:right bottom; background-repeat:no-repeat; background-attachment:fixed,scroll",
     );
-    let image = std::sync::Arc::new(ImageData {
+    let image = ImageData {
         pixels: vec![255u8; 4].into(),
         width: 1,
         height: 1,
-    });
-    dom.world_mut()
-        .insert_one(
-            body,
-            BackgroundImages {
-                layers: vec![None, Some(image)],
-            },
-        )
-        .unwrap();
+    };
+    dom.set_background_images_fixture(body, vec![None, Some(image)]);
     let viewport = Size::new(300., 200.);
     let scroll = Vector::new(0., 850.);
     let list = screen(&mut dom, viewport, scroll);
@@ -356,26 +349,32 @@ fn canvas_image_is_confined_to_its_frame() {
         "iframe",
         "display:block;width:80px;height:50px;margin:15px;opacity:.25",
     );
-    dom.world_mut()
-        .insert_one(frame, crate::IframeDisplayList(std::sync::Arc::new(inner)))
-        .unwrap();
+    let data = elidex_ecs::IframeData::default();
+    dom.world_mut().insert_one(frame, data).unwrap();
+    let doc = dom.get_parent(dom.get_parent(body).unwrap()).unwrap();
+    dom.activate_iframe_containers(doc);
     let outer = screen(&mut dom, Size::new(320., 240.), Vector::<f32>::ZERO);
     assert!(!outer
         .iter()
         .any(|i| matches!(i, DisplayItem::LinearGradient { .. })));
-    let (offset, clip, list) = outer
+    let (navigable, offset, clip) = outer
         .grouped_items()
         .find_map(|(i, groups)| match i {
-            DisplayItem::SubDisplayList { offset, clip, list } => {
+            DisplayItem::Frame {
+                navigable,
+                offset,
+                clip,
+            } => {
                 assert_eq!(groups, [0.25]);
-                Some((*offset, *clip, list))
+                Some((navigable, *offset, *clip))
             }
             _ => None,
         })
         .unwrap();
+    assert_eq!(Some(navigable), dom.iframe_navigable(frame).as_ref());
     assert_eq!(clip, Rect::from_origin_size(offset, size));
     assert!(
-        matches!(list.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
+        matches!(inner.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
     );
 }
 
@@ -692,3 +691,5 @@ fn row_group_fill_keeps_cell_transform_and_clip_when_absolute_content_escapes() 
         ]
     );
 }
+
+mod selection;

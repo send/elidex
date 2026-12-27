@@ -32,6 +32,7 @@ mod mutation_event;
 mod node_document;
 pub mod shadow;
 mod slot;
+mod style_output;
 pub use slot::{SlotExpansion, SlotOrigin, SummarySlots};
 pub use tree::StructuralStop;
 mod template_owner;
@@ -49,6 +50,7 @@ pub use mutation_event::{
     AdoptedContents, CloneScope, CreationCause, MutationDispatcher, MutationEvent,
 };
 pub use node_document::NewNodeOwner;
+pub use style_output::{SinceLayout, StyleOutput};
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
 pub use world_binding::WorldBinding;
 

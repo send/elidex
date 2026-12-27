@@ -1,9 +1,9 @@
-//! The comparison check, on in every shell test: where a published pass is reused,
-//! run the pass all the same and compare what the two leave. It repairs nothing: a
-//! difference ends the process.
+//! The comparison check, on in every shell test: where a published pass is reused, or a
+//! pass keeps the boxes of the one before it, run style and layout in full all the same and
+//! compare what the two leave. It repairs nothing: a difference ends the process.
 use super::{EcsDom, Entity, FrameDuties, PipelineResult, Published, ViewportOverflow};
 use elidex_ecs::{MutationDispatcher, MutationEvent};
-use elidex_plugin::{ComputedStyle, DomString, RenderedTextItem, Size};
+use elidex_plugin::{ComputedStyle, DomString, InlineClientRects, Rect, RenderedTextItem, Size};
 use std::cell::Cell;
 use std::io::Write as _;
 use std::sync::{atomic::AtomicU64, atomic::Ordering, Arc};
@@ -12,6 +12,8 @@ thread_local! {
     static CHECK: Cell<bool> = const { Cell::new(true) };
     /// Passes of style and layout on this thread, the check's own left out.
     pub(crate) static SCREEN_PASSES: Cell<u32> = const { Cell::new(0) };
+    /// Those of them that laid out.
+    pub(crate) static LAYOUT_RUNS: Cell<u32> = const { Cell::new(0) };
 }
 
 /// The check is off on this thread while this lives.
@@ -45,9 +47,12 @@ pub(super) struct ObservedNode {
     /// The node itself, or the parent of a generated node: a new pass replaces
     /// generated entities.
     pub owner: Entity,
+    pub image_dimensions: Option<(u32, u32)>,
     pub generated_index: Option<usize>,
     pub style: ComputedStyle,
     pub fragments: Vec<elidex_ecs::FragmentView>,
+    /// Those of an inline box of several lines.
+    pub rects: Option<Vec<Rect>>,
     pub text: Option<DomString>,
 }
 
@@ -87,9 +92,15 @@ pub(super) fn observe(
             } else {
                 e
             },
+            image_dimensions: dom.image_dimensions(e),
             generated_index: generated.then(|| dom.index_in_parent(e).expect("connected")),
             style: style.clone(),
             fragments: geometry.box_fragments(e).collect(),
+            rects: dom
+                .world()
+                .get::<&InlineClientRects>(e)
+                .ok()
+                .map(|rects| rects.0.clone()),
             text: dom
                 .world()
                 .get::<&elidex_ecs::TextContent>(e)
@@ -139,6 +150,7 @@ pub(super) fn compare(expected: &Seen, actual: &Seen) -> Option<String> {
                 )
                 .or_else(|| part(&format!("{node} style"), &a.style, &b.style))
                 .or_else(|| part(&format!("{node} fragments"), &a.fragments, &b.fragments))
+                .or_else(|| part(&format!("{node} rectangles"), &a.rects, &b.rects))
                 .or_else(|| part(&format!("{node} text"), &a.text, &b.text))
             })
         })
@@ -168,11 +180,12 @@ pub(crate) fn put_back(
     }
 }
 
-/// One checked reuse: [`start`](Self::start), run the pass, [`finish`](Self::finish).
+/// One checked reuse of a pass or of its boxes: [`start`](Self::start), run the pass, [`finish`](Self::finish).
 pub(crate) struct Rerun {
     expected: Seen,
     duties: FrameDuties,
     passes: u32,
+    layouts: u32,
     // Set aside for a `Discard`, so the pass is not counted as a mutation and moves
     // no range.
     dispatcher: Option<Box<dyn MutationDispatcher + Send + Sync>>,
@@ -186,6 +199,8 @@ impl Rerun {
             .expect("a reuse")
             .duties;
         let observation = observe(dom, document, target).expect("a reuse");
+        // Without a publication before it, the pass that follows cannot keep the boxes.
+        super::unpublish(dom);
         Self {
             expected: Seen {
                 observation,
@@ -193,6 +208,7 @@ impl Rerun {
             },
             duties,
             passes: SCREEN_PASSES.get(),
+            layouts: LAYOUT_RUNS.get(),
             dispatcher: dom.set_mutation_dispatcher(Box::new(Discard)),
         }
     }
@@ -215,6 +231,7 @@ impl Rerun {
     ) -> Option<String> {
         put_back(dom, self.dispatcher);
         SCREEN_PASSES.set(self.passes);
+        LAYOUT_RUNS.set(self.layouts);
         match observe(dom, document, target) {
             Some(observation) => compare(&self.expected, &Seen { observation, list }),
             None => Some("the full pass published nothing".into()),
@@ -222,14 +239,27 @@ impl Rerun {
     }
 }
 
-/// The check of a frame that reused a pass, after its display list is built. An effect
-/// that the full pass starts shows as a pass that publishes nothing.
+fn document_element(page: &PipelineResult) -> Option<Entity> {
+    page.dom
+        .children_iter(page.document)
+        .find(|&child| page.dom.is_element(child))
+}
+
+/// The check of an initial pass that kept the boxes of a read, before the display list is
+/// built.
+pub(crate) fn rerun_initial(page: &mut PipelineResult) {
+    let document = page.document;
+    let target = document_element(page);
+    let rerun = Rerun::start(&mut page.dom, document, target);
+    let _ = page.initial_pass();
+    rerun.finish(&mut page.dom, document, target);
+}
+
+/// The check of a frame that reused a pass or its boxes, after its display list is built. An
+/// effect that the full pass starts shows as a pass that publishes nothing.
 pub(crate) fn rerun_frame(page: &mut PipelineResult) {
     let document = page.document;
-    let target = page
-        .dom
-        .children_iter(document)
-        .find(|&child| page.dom.is_element(child));
+    let target = document_element(page);
     let mut rerun = Rerun::start(&mut page.dom, document, target);
     rerun.expected.list = Some(format!("{:?}", page.display_list));
     let overflow = page.viewport_overflow;
@@ -237,7 +267,7 @@ pub(crate) fn rerun_frame(page: &mut PipelineResult) {
     // A number of its own, so the shared one does not move.
     let number = AtomicU64::new(page.transition_generation.load(Ordering::Relaxed));
     let shared = std::mem::replace(&mut page.transition_generation, Arc::new(number));
-    crate::style_and_layout(page);
+    let _ = crate::style_and_layout(page);
     page.transition_generation = shared;
     page.display_list = crate::display_list(page);
     let list = Some(format!("{:?}", page.display_list));

@@ -352,6 +352,7 @@ pub(super) fn layout_float(
         margin_box_inline,
         margin_box_block,
         cursor_block,
+        used_inline_size(input, wm),
     );
     let (float_inline, float_block) = (float_pos.x, float_pos.y);
 

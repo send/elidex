@@ -397,3 +397,61 @@ fn normal_removal_retires_the_retained_network() {
         .create_sibling_handle()
         .send(elidex_net::broker::RendererToNetwork::WebSocketClose(7)));
 }
+
+/// R7: a tab whose content thread ended draws its last picture, the page and its frame.
+#[test]
+fn a_tab_keeps_its_last_picture_when_the_content_thread_ends() {
+    let mut app = threaded_app();
+    let network = NetworkHandle::disconnected();
+    let family = network.family();
+    let (browser, content) = channel_pair();
+    let (woken, wakes) = unbounded();
+    let size = elidex_plugin::Size::new(800., 600.);
+    let thread = crate::content::spawn_content_thread(
+        content,
+        network,
+        Arc::new(elidex_net::CookieJar::new()),
+        Arc::clone(app.origin_storage.web_storage()),
+        "<iframe srcdoc='<p>x</p>'></iframe>".to_owned(),
+        String::new(),
+        crate::ipc::ViewportCell::new(size),
+        Box::new(move || {
+            let _ = woken.send(());
+        }),
+    );
+    let id = app.tab_manager.as_mut().unwrap().create_tab(
+        browser,
+        thread,
+        ChromeState::new(None),
+        String::new(),
+        family,
+    );
+    let tab = |app: &App| {
+        let tabs = app.tab_manager.as_ref().unwrap();
+        let tab = tabs.tabs().iter().find(|tab| tab.id == id).unwrap();
+        (tab.connected, tab.picture.clone())
+    };
+    let pump_until = |app: &mut App, done: &dyn Fn(&App) -> bool| {
+        while !done(app) {
+            wakes.recv_timeout(LIMIT).unwrap();
+            app.pump_browser_messages();
+        }
+    };
+    pump_until(&mut app, &|app| !tab(app).1.page().is_empty());
+    let last = tab(&app).1;
+    let active = app.tab_manager.as_ref().unwrap().active_tab().unwrap();
+    active.channel.send(BrowserToContent::Shutdown).unwrap();
+    pump_until(&mut app, &|app| !tab(app).0);
+
+    let kept = tab(&app).1;
+    let frame = |picture: &elidex_render::Picture| {
+        let named = picture.page().iter().find_map(|item| match item {
+            elidex_render::DisplayItem::Frame { navigable, .. } => Some(navigable.clone()),
+            _ => None,
+        });
+        Arc::clone(picture.frame(&named.unwrap()).expect("the frame's list"))
+    };
+    assert!(Arc::ptr_eq(kept.page(), last.page()));
+    assert!(Arc::ptr_eq(&frame(&kept), &frame(&last)));
+    app.tab_manager.as_mut().unwrap().shutdown_all();
+}

@@ -634,7 +634,7 @@ impl SelectionState {
     /// Returns `None` for the "do nothing" branch, and `Some(records)` when
     /// `deleteContents()` ran (a collapsed range included:
     /// `Some(vec![])`): the `MutationRecord`s produced by
-    /// `Range::delete_contents` (childList removals + characterData
+    /// `LiveRangeRef::delete_contents` (childList removals + characterData
     /// text-splice records) so the VM-side caller routes them through the
     /// same `commit_notify_records` chokepoint as the Range natives
     /// (One-issue-one-way: a record-producing primitive's records are never
@@ -646,26 +646,7 @@ impl SelectionState {
         owner_document: Entity,
     ) -> Option<Vec<MutationRecord>> {
         let id = self.range_in_document_tree(registry, dom, owner_document)?;
-        // `with_range_mut` would need `&mut EcsDom` to call
-        // `delete_contents` from inside the closure, but `with_range_mut`'s
-        // closure receives `&EcsDom`. Clone the boundary state out under
-        // a shared borrow, run `delete_contents(&mut dom)` outside the
-        // closure, then write the post-deletion boundaries back via
-        // `with_range_mut`.
-        let snapshot = registry.with_range(id, dom, |range, _| range.clone());
-        let mut records = Vec::new();
-        if let Some(mut range) = snapshot {
-            records = range.delete_contents(dom);
-            // Live-range mutation hooks have already updated registered
-            // boundaries for any text-splice / removal; the deletion
-            // collapses our range to its start, so write that back.
-            registry.with_range_mut(id, dom, |reg_range, _| {
-                reg_range.start_container = range.start_container;
-                reg_range.start_offset = range.start_offset;
-                reg_range.end_container = range.start_container;
-                reg_range.end_offset = range.start_offset;
-            });
-        }
+        let records = registry.range_ref(id)?.delete_contents(dom);
         // Selection API §2 preserves direction when the range is mutated.
         Some(records)
     }

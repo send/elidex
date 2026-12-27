@@ -100,11 +100,20 @@ fn has_doctype_following(_parent: Entity, child: Option<Entity>, dom: &EcsDom) -
     false
 }
 
+/// DOM §4.2.3, pre-insertion validity. Stop at the first disqualifying
+/// child. Only a malformed sibling cycle can outlast the entity count.
+fn document_children(parent: Entity, dom: &EcsDom) -> impl Iterator<Item = Entity> + '_ {
+    std::iter::successors(dom.first_exposed_child(parent), move |&child| {
+        dom.next_exposed_sibling(child)
+    })
+    .take(dom.world().len() as usize)
+}
+
 /// Check if an element child precedes `child` in parent's child list.
 fn has_element_preceding(parent: Entity, child: Option<Entity>, dom: &EcsDom) -> bool {
     let Some(ref_child) = child else {
         // No reference child — check if any element exists among parent's children.
-        return dom.children_iter(parent).any(|c| dom.is_element(c));
+        return document_children(parent, dom).any(|c| dom.is_element(c));
     };
     let mut cursor = dom.get_prev_sibling(ref_child);
     while let Some(sib) = cursor {
@@ -177,10 +186,7 @@ fn validate_document_element_constraint(
     let child = insertion.reference();
     match node_kind {
         NodeKind::Element | NodeKind::DocumentFragment => {
-            if dom
-                .children_iter(parent)
-                .any(|c| Some(c) != excluded && dom.is_element(c))
-            {
+            if document_children(parent, dom).any(|c| Some(c) != excluded && dom.is_element(c)) {
                 return Err(hierarchy_error("Document already has an element child"));
             }
             if (child != excluded && child.is_some_and(|c| dom.is_document_type(c)))
@@ -192,8 +198,7 @@ fn validate_document_element_constraint(
             }
         }
         NodeKind::DocumentType => {
-            if dom
-                .children_iter(parent)
+            if document_children(parent, dom)
                 .any(|c| Some(c) != excluded && dom.is_document_type(c))
             {
                 return Err(hierarchy_error("Document already has a DocumentType child"));

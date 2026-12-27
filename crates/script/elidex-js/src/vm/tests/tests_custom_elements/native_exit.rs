@@ -833,3 +833,17 @@ fn declarative_reuse_unbind_discards_the_backup_queue_and_microtask() {
         .iter()
         .any(|t| matches!(t, Microtask::InvokeBackupReactions)));
 }
+
+#[test]
+fn range_contents_reactions_on_one_connected_element() {
+    let selected = "globalThis.r = document.createRange(); r.selectNode(x);";
+    assert_eq!(after(selected, "r.deleteContents();"), "x.out");
+    assert_eq!(after(selected, "r.insertNode(x);"), "x.out,x.in");
+    assert_eq!(
+        after(
+            selected,
+            "document.getSelection().addRange(r); document.getSelection().deleteFromDocument();"
+        ),
+        "x.out"
+    );
+}

@@ -180,7 +180,7 @@ impl Page {
                     width: 20,
                     height: 20,
                 };
-                self.dom.world_mut().insert_one(entity, image).unwrap();
+                self.dom.set_image_fixture(entity, Some(image));
             }
             self.entries.push(Entry {
                 part,

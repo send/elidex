@@ -11,6 +11,8 @@
 //! this file holds the shared helpers and fixtures;
 //!
 //! - [`entry`] — identity, CP-1 / CP-2 / CP-3, D-13, B-1 / B-2;
+//! - `frame` — the question before a frame is pushed
+//!   (`docs/plans/2026-12-vm-frame-depth-limit.md` §6);
 //! - [`sink`] — D-16, the failed internal reaction step's owner;
 //! - `boundary` — the engine boundary (D-14, D-15, async start);
 //! - `handler` — an event handler's source at its first compile (D-1, D-2) and
@@ -18,9 +20,13 @@
 //! - `html` — `history` and the worker scope (D-6, D-7, D-10, D-11).
 
 use super::super::error::{report_count::count as count_reports, STACK_EXHAUSTED_MSG};
-use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
-use super::super::value::{JsValue, ObjectId, VmError, VmErrorKind};
+use super::super::resource_limit::{
+    check_frame, count, inject, with_slot_limit, CheckKind, EntryKind, InjectAt, MAX_JS_FRAMES,
+    MAX_STACK_SLOTS,
+};
+use super::super::value::{JsValue, ObjectId, ObjectKind, PromiseStatus, VmError, VmErrorKind};
 use super::super::Vm;
+use crate::bytecode::opcode::Op;
 use crate::compiler::{CompileError, CompileErrorKind};
 
 /// The string a script evaluates to.  Local, not `test_helpers::eval_str`:
@@ -83,6 +89,7 @@ fn with_doc_vm(body: impl FnOnce(&mut Vm)) {
 }
 
 mod entry;
+mod frame;
 mod sink;
 
 #[cfg(feature = "engine")]

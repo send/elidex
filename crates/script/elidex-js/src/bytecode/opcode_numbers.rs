@@ -175,10 +175,24 @@ fn core_instructions_keep_their_numbers() {
     }
 }
 
+/// The instructions of LegacySemantics, which follow `CORE` in a build that has
+/// them.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 152)];
+#[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+const LEGACY: &[(&str, u8)] = &[];
+
 #[test]
-fn no_core_instruction_follows_the_table() {
+fn only_legacy_instructions_follow_the_table() {
     for byte in CORE.len()..=usize::from(u8::MAX) {
         let byte = u8::try_from(byte).expect("the range ends at u8::MAX");
-        assert_eq!(Op::from_byte(byte), None, "byte {byte}");
+        let expected = LEGACY
+            .get(usize::from(byte) - CORE.len())
+            .map(|&(name, at)| {
+                assert_eq!(at, byte, "{name}");
+                name
+            });
+        let found = Op::from_byte(byte).map(|op| format!("{op:?}"));
+        assert_eq!(found.as_deref(), expected, "byte {byte}");
     }
 }

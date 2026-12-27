@@ -42,6 +42,9 @@ pub(crate) mod subtree_walk;
 pub mod traversal;
 pub mod tree_nav;
 pub(crate) mod util;
+pub(crate) mod xml_serialization;
+#[cfg(test)]
+mod xml_serialization_tests;
 
 // Re-export handlers for convenient access.
 pub use char_data::{

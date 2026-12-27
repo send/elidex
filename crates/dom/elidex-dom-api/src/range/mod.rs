@@ -4,12 +4,13 @@
 //! manipulating the range boundaries and extracting/deleting content.
 
 mod boundary;
+mod containment;
 pub mod live;
 mod mutation;
 mod static_range;
 
 pub use boundary::RangePointError;
-pub use live::{LiveRangeBridge, LiveRangeRegistry, RangeId};
+pub use live::{LiveRangeBridge, LiveRangeRef, LiveRangeRegistry, RangeId};
 pub use static_range::static_range_is_valid;
 
 /// Test-only minimal [`elidex_ecs::MutationDispatcher`] wiring ONLY
@@ -115,26 +116,9 @@ impl Range {
     /// Find the common ancestor container of start and end.
     #[must_use]
     pub fn common_ancestor_container(&self, dom: &EcsDom) -> Entity {
-        // Collect ancestors of start_container.
-        let mut ancestors = Vec::new();
-        let mut node = self.start_container;
-        ancestors.push(node);
-        while let Some(parent) = dom.get_parent(node) {
-            ancestors.push(parent);
-            node = parent;
-        }
-
-        // Walk up from end_container to find first match.
-        let mut node = self.end_container;
-        loop {
-            if ancestors.contains(&node) {
-                return node;
-            }
-            match dom.get_parent(node) {
-                Some(parent) => node = parent,
-                None => return node,
-            }
-        }
+        let bounds = containment::Bounds::from(self);
+        containment::common_ancestor(&bounds, dom)
+            .unwrap_or_else(|| containment::end_root(&bounds, dom))
     }
 }
 
@@ -454,45 +438,12 @@ fn child_index_in_ancestor(descendant: Entity, ancestor: Entity, dom: &EcsDom) -
     }
 }
 
-/// WHATWG DOM §5.6, same non-CharacterData container: `deleteContents()`
-/// step 4, extract step 10 and stringification step 4 select children at
-/// indices in [start, end). Own the `child_list_uncapped` snapshot before
-/// any mutation. For invalid raw offsets elidex clamps the end to the
-/// length, then the start to that end, so a reversed span is empty.
-fn children_between_offsets(
-    container: Entity,
-    start: usize,
-    end: usize,
-    dom: &EcsDom,
-) -> Vec<Entity> {
-    let mut list = dom.child_list_uncapped(container);
-    list.truncate(end);
-    list.drain(..start.min(list.len()));
-    list
-}
-
-/// Global pre-order next (not confined to a root).
-///
-/// The downward and sideways steps take the node tree's children
-/// (`children_iter` / `next_exposed_sibling`, which skip a host's shadow root),
-/// so the walk never enters a shadow tree from its host: WHATWG DOM §5.6
-/// *contained* ([`#contained`]) requires "node's root is range's root", and a
-/// shadow tree's nodes have the shadow root as their root. The upward step is
-/// unchanged: it climbs by the stored parent, so a walk that starts inside a
-/// shadow tree still leaves it (tracked by `#11-shadow-root-is-a-tree-root`).
-///
-/// [`#contained`]: https://dom.spec.whatwg.org/#contained
-fn next_in_preorder_global(current: Entity, dom: &EcsDom) -> Option<Entity> {
-    if let Some(child) = dom.children_iter(current).next() {
-        return Some(child);
-    }
-    let mut node = current;
-    loop {
-        if let Some(sib) = dom.next_exposed_sibling(node) {
-            return Some(sib);
-        }
-        node = dom.get_parent(node)?;
-    }
+#[cfg(test)]
+pub(crate) fn registered(dom: &mut EcsDom, range: Range) -> LiveRangeRef {
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let id = registry.register(range);
+    registry.range_ref(id).unwrap()
 }
 
 #[cfg(test)]
@@ -501,3 +452,6 @@ mod tests;
 mod tests_adjust;
 #[cfg(test)]
 mod tests_position;
+
+#[cfg(test)]
+mod tests_contents;

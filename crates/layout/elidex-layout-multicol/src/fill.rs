@@ -2,10 +2,11 @@
 //!
 //! CSS Multi-column Layout Level 1 §7.1 (column-fill) and §8.2 (overflow columns).
 
-use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, ImageData, Placement};
+use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, Placement};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::{
     BreakToken, BreakTokenData, FragmentainerContext, FragmentationType, LayoutEnv, LayoutInput,
+    FIT_SLACK,
 };
 use elidex_plugin::{
     ComputedStyle, CssSize, LayoutBox, Overflow, Point, Vector, WritingModeContext,
@@ -100,12 +101,6 @@ fn snapshot(
 
 /// Maximum number of binary search iterations for balanced fill.
 const MAX_BALANCE_ITERATIONS: u32 = 10;
-
-/// By how much content may be larger than a column and still be put in it. The specification
-/// has no such rule. elidex chose it because a parent can hand back the height that was
-/// measured for the columns, after adding and subtracting edges in `f32`: the rounding must
-/// not send content to the next column.
-const FIT_SLACK: f32 = 1.0 / 64.0;
 
 /// Maximum number of overflow columns to prevent infinite loops.
 const MAX_OVERFLOW_COLUMNS: u32 = 1000;
@@ -394,7 +389,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
     for &child in children {
         let is_monolithic = dom.world().get::<&ComputedStyle>(child).is_ok_and(|style| {
             style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible
-        }) || dom.world().get::<&ImageData>(child).is_ok();
+        }) || dom.image_dimensions(child).is_some();
 
         if is_monolithic {
             if let Some(lb) = dom.output::<LayoutBox>(child) {

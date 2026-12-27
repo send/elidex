@@ -370,9 +370,11 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
     let mut dl = crate::display_list::DisplayList::default();
     let mut ctx = PaintContext {
         dom: &dom,
-        font_db: &font_db,
+        output: crate::builder::Output::Paint {
+            font_db: &font_db,
+            caret_visible: false,
+        },
         dl: &mut dl,
-        caret_visible: false,
         scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,

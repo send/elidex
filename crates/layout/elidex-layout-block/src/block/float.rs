@@ -7,11 +7,13 @@ use std::cell::RefCell;
 
 use elidex_plugin::{Clear, Float, Point, Rect};
 
+use crate::FIT_SLACK;
+
 /// A placed float stored as a `Rect` in **abstract** coordinates.
 ///
-/// `FloatContext` itself is axis-agnostic: it treats its `containing_width`
-/// as the inline-axis size and `y` positions as block-axis positions, measured
-/// from the content start of the box that owns the context.
+/// `FloatContext` itself is axis-agnostic: `x` positions are inline-axis positions and `y`
+/// positions block-axis positions, both measured from the content start of the box that owns
+/// the context.
 /// Callers (see `layout_float` in `children.rs`) are responsible for
 /// mapping between physical and logical coordinates based on writing mode.
 /// This means `float: left` = inline-start and `float: right` = inline-end
@@ -37,20 +39,9 @@ pub struct FloatContext {
     left_floats: Vec<PlacedFloat>,
     /// Inline-end (right in LTR, bottom in vertical) floated elements.
     right_floats: Vec<PlacedFloat>,
-    /// Inline-axis size of the containing block.
-    containing_width: f32,
 }
 
 impl FloatContext {
-    /// Create a new float context for the given containing block width.
-    pub fn new(containing_width: f32) -> Self {
-        Self {
-            left_floats: Vec::new(),
-            right_floats: Vec::new(),
-            containing_width,
-        }
-    }
-
     /// Returns `true` if there are any active floats.
     #[cfg(test)]
     fn has_floats(&self) -> bool {
@@ -59,63 +50,49 @@ impl FloatContext {
 
     /// Place a float and return its margin-box position.
     ///
-    /// The float is placed at or below `cursor_y`, on the left or right edge
-    /// of its containing block, avoiding overlap with existing floats.
+    /// The float is placed at or below `cursor_y`, at the left or right one of `edges`, the
+    /// content edges of its containing block, or beside the floats that reach past that edge
+    /// (CSS 2 §9.5.1, rules 1 and 2). It goes down only for a float that is in its way
+    /// (rules 3, 7 and 8), so one that is wider than its containing block can pass the far edge.
     ///
-    /// The returned `y` is, like `cursor_y`, a distance from the content start
-    /// of the box that owns this context.
-    /// The horizontal position (`x`) is relative to the containing block's
-    /// content edge.
+    /// The positions given and returned are distances from the content start of the box that
+    /// owns this context.
     pub fn place_float(
         &mut self,
         float_side: Float,
         margin_box_width: f32,
         margin_box_height: f32,
         cursor_y: f32,
+        [left, right]: [f32; 2],
     ) -> Point {
-        // Find the lowest Y at which the float can fit without overlapping
-        // existing floats on the same side.
         let mut y = cursor_y;
-
-        // Drop below floats until the new float fits horizontally.
-        loop {
-            let (left_used, right_used) = self.used_width_at(y, margin_box_height);
-            let available = self.containing_width - left_used - right_used;
-
-            if margin_box_width <= available {
-                break;
-            }
-
-            // Float doesn't fit — drop below the shallowest float at this Y.
+        let x = loop {
+            let (lefts, rights) = self.ends_beside(y, margin_box_height);
+            // Rule 3: the float may not pass a float of the other side.
+            // Rule 7: beside a float of its own side it may not pass the far edge "unless it is
+            // already as far to the left as possible", which it is when that float does not
+            // reach the near edge.
+            let (x, fits) = if float_side == Float::Right {
+                let x = right.min(rights) - margin_box_width;
+                let at_edge = rights >= right - FIT_SLACK;
+                (
+                    x.max(lefts),
+                    x >= lefts - FIT_SLACK && (at_edge || x >= left - FIT_SLACK),
+                )
+            } else {
+                let x = left.max(lefts);
+                let end = x + margin_box_width;
+                let at_edge = lefts <= left + FIT_SLACK;
+                (
+                    x,
+                    end <= rights + FIT_SLACK && (at_edge || end <= right + FIT_SLACK),
+                )
+            };
             let next_y = self.next_clear_y(y, margin_box_height);
-            if next_y <= y {
-                break; // No more floats to clear
+            if fits || next_y <= y {
+                break x;
             }
             y = next_y;
-        }
-
-        let (left_used, right_used) = self.used_width_at(y, margin_box_height);
-
-        let available = self.containing_width - left_used - right_used;
-
-        let x = match float_side {
-            Float::Left => left_used,
-            // CSS 2.1 §9.5.1 rule 3: right float's right edge must not be to
-            // the right of the containing block, and must not overlap existing
-            // right floats. Also must not be to the left of any left float.
-            //
-            // If the float is wider than the available space, we still align
-            // its right edge with the containing block (which can yield a
-            // negative x) instead of clamping to `left_used`.
-            Float::Right => {
-                let base_x = self.containing_width - right_used - margin_box_width;
-                if margin_box_width <= available {
-                    base_x.max(left_used)
-                } else {
-                    base_x
-                }
-            }
-            Float::None => return Point::new(0.0, y), // shouldn't happen
         };
 
         let placed = Rect::new(x, y, margin_box_width, margin_box_height);
@@ -123,7 +100,7 @@ impl FloatContext {
         match float_side {
             Float::Left => self.left_floats.push(placed),
             Float::Right => self.right_floats.push(placed),
-            Float::None => {}
+            Float::None => {} // shouldn't happen
         }
 
         Point::new(x, y)
@@ -143,32 +120,28 @@ impl FloatContext {
         }
     }
 
-    /// Get the total horizontal space used by floats at vertical position `y`
-    /// over a span of `height`.
-    ///
-    /// Returns `(left_used, right_used)`.
-    fn used_width_at(&self, y: f32, height: f32) -> (f32, f32) {
-        let left_used = self
-            .left_floats
-            .iter()
-            .filter(|f| f.overlaps_span(y, height))
-            .map(Rect::right)
-            .fold(0.0_f32, f32::max);
-
-        let right_used = self
-            .right_floats
-            .iter()
-            .filter(|f| f.overlaps_span(y, height))
-            .map(|f| self.containing_width - f.origin.x)
-            .fold(0.0_f32, f32::max);
-
-        (left_used, right_used)
+    /// Among the floats beside the span `[y, y+height)`, the furthest right edge of a left float
+    /// and the furthest left edge of a right one; infinite where there is none.
+    fn ends_beside(&self, y: f32, height: f32) -> (f32, f32) {
+        let beside = |float: &&PlacedFloat| float.overlaps_span(y, height);
+        (
+            self.left_floats
+                .iter()
+                .filter(beside)
+                .map(Rect::right)
+                .fold(f32::NEG_INFINITY, f32::max),
+            self.right_floats
+                .iter()
+                .filter(beside)
+                .map(|float| float.origin.x)
+                .fold(f32::INFINITY, f32::min),
+        )
     }
 
     /// Find the next Y coordinate where a float clears (lowest bottom of
     /// the shallowest float that overlaps the vertical span `[y, y+height)`).
     ///
-    /// Uses the same overlap condition as `used_width_at()` so that
+    /// Uses the same overlap condition as `ends_beside()` so that
     /// `place_float()` correctly drops below floats that start within
     /// the new float's height span, not just at or above `y`.
     fn next_clear_y(&self, y: f32, height: f32) -> f32 {
@@ -200,27 +173,34 @@ impl FloatContext {
 /// The floats of the nearest block formatting context, seen from a box inside it.
 ///
 /// The context measures from the content start of the box that owns it, and each box in it
-/// measures from its own. `start` is the distance between the two, so neither depends on
+/// measures from its own. The two starts are the distance between them, so neither depends on
 /// where the formatting context is in the document.
 #[derive(Clone, Copy, Debug)]
 pub struct FloatFrame<'a> {
     ctx: &'a RefCell<FloatContext>,
     /// This box's start, as a block-axis distance from the content start of the box that
-    /// owns `ctx`. One number is enough: a box with another block axis than its parent has
-    /// its own context (`establishes_bfc`).
+    /// owns `ctx`. One number on each axis is enough: a box with another block axis than its
+    /// parent has its own context (`establishes_bfc`).
     start: f32,
+    /// The same on the inline axis, from line-left.
+    inline_start: f32,
 }
 
 impl<'a> FloatFrame<'a> {
     /// The frame of the box that owns `ctx`.
     pub(super) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
-        Self { ctx, start: 0.0 }
+        Self {
+            ctx,
+            start: 0.0,
+            inline_start: 0.0,
+        }
     }
 
-    /// The frame of a box that starts `block` after this one on the block axis.
-    pub(super) fn moved_by(self, block: f32) -> Self {
+    /// The frame of a box that starts `inline` and `block` after this one on the two axes.
+    pub(super) fn moved_by(self, inline: f32, block: f32) -> Self {
         Self {
             start: self.start + block,
+            inline_start: self.inline_start + inline,
             ..self
         }
     }
@@ -235,14 +215,23 @@ impl<'a> FloatFrame<'a> {
     }
 
     /// Place a float whose margin box has the size `inline` by `block`, at or below `cursor`
-    /// (CSS 2 §9.5.1). Returns the inline and block position of its margin box; the block
-    /// position is, like `cursor`, a distance from this box's start.
-    pub(super) fn place(self, side: Float, inline: f32, block: f32, cursor: f32) -> Point {
-        let placed = self
-            .ctx
-            .borrow_mut()
-            .place_float(side, inline, block, self.start + cursor);
-        Point::new(placed.x, placed.y - self.start)
+    /// (CSS 2 §9.5.1), in this box, whose content has the inline size `containing`. Returns the
+    /// inline and block position of its margin box; both are, like `cursor`, distances from
+    /// this box's start.
+    pub(super) fn place(
+        self,
+        side: Float,
+        inline: f32,
+        block: f32,
+        cursor: f32,
+        containing: f32,
+    ) -> Point {
+        let edges = [self.inline_start, self.inline_start + containing];
+        let placed =
+            self.ctx
+                .borrow_mut()
+                .place_float(side, inline, block, self.start + cursor, edges);
+        Point::new(placed.x - self.inline_start, placed.y - self.start)
     }
 
     /// How many floats there are now, for [`FloatFrame::forget_after`].
@@ -271,15 +260,15 @@ mod tests {
 
     #[test]
     fn empty_context() {
-        let ctx = FloatContext::new(800.0);
+        let ctx = FloatContext::default();
         assert!(!ctx.has_floats());
         assert_eq!(ctx.float_bottom(), 0.0);
     }
 
     #[test]
     fn place_left_float() {
-        let mut ctx = FloatContext::new(800.0);
-        let pos = ctx.place_float(Float::Left, 200.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        let pos = ctx.place_float(Float::Left, 200.0, 100.0, 0.0, [0.0, 800.0]);
         assert_eq!(pos.x, 0.0);
         assert_eq!(pos.y, 0.0);
         assert!(ctx.has_floats());
@@ -288,17 +277,17 @@ mod tests {
 
     #[test]
     fn place_right_float() {
-        let mut ctx = FloatContext::new(800.0);
-        let pos = ctx.place_float(Float::Right, 200.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        let pos = ctx.place_float(Float::Right, 200.0, 100.0, 0.0, [0.0, 800.0]);
         assert_eq!(pos.x, 600.0); // 800 - 200
         assert_eq!(pos.y, 0.0);
     }
 
     #[test]
     fn left_floats_stack_horizontally() {
-        let mut ctx = FloatContext::new(800.0);
-        ctx.place_float(Float::Left, 200.0, 100.0, 0.0);
-        let pos = ctx.place_float(Float::Left, 200.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 200.0, 100.0, 0.0, [0.0, 800.0]);
+        let pos = ctx.place_float(Float::Left, 200.0, 100.0, 0.0, [0.0, 800.0]);
         assert_eq!(pos.x, 200.0); // next to the first float
         assert_eq!(pos.y, 0.0);
     }
@@ -306,53 +295,65 @@ mod tests {
     #[test]
     fn right_floats_stack_horizontally() {
         // CSS 2.1 §9.5.1 rule 3: right floats must not overlap.
-        let mut ctx = FloatContext::new(800.0);
-        let pos1 = ctx.place_float(Float::Right, 200.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        let pos1 = ctx.place_float(Float::Right, 200.0, 100.0, 0.0, [0.0, 800.0]);
         assert_eq!(pos1.x, 600.0); // 800 - 200
-        let pos2 = ctx.place_float(Float::Right, 200.0, 100.0, 0.0);
+        let pos2 = ctx.place_float(Float::Right, 200.0, 100.0, 0.0, [0.0, 800.0]);
         assert_eq!(pos2.x, 400.0); // 800 - 200 - 200
     }
 
     #[test]
     fn clear_left() {
-        let mut ctx = FloatContext::new(800.0);
-        ctx.place_float(Float::Left, 200.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 200.0, 100.0, 0.0, [0.0, 800.0]);
         let y = ctx.clear_y(Clear::Left, 0.0);
         assert_eq!(y, 100.0);
     }
 
     #[test]
     fn clear_right() {
-        let mut ctx = FloatContext::new(800.0);
-        ctx.place_float(Float::Right, 200.0, 150.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Right, 200.0, 150.0, 0.0, [0.0, 800.0]);
         let y = ctx.clear_y(Clear::Right, 0.0);
         assert_eq!(y, 150.0);
     }
 
     #[test]
     fn clear_both() {
-        let mut ctx = FloatContext::new(800.0);
-        ctx.place_float(Float::Left, 200.0, 100.0, 0.0);
-        ctx.place_float(Float::Right, 200.0, 150.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 200.0, 100.0, 0.0, [0.0, 800.0]);
+        ctx.place_float(Float::Right, 200.0, 150.0, 0.0, [0.0, 800.0]);
         let y = ctx.clear_y(Clear::Both, 0.0);
         assert_eq!(y, 150.0);
     }
 
     #[test]
     fn clear_none_unchanged() {
-        let mut ctx = FloatContext::new(800.0);
-        ctx.place_float(Float::Left, 200.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 200.0, 100.0, 0.0, [0.0, 800.0]);
         let y = ctx.clear_y(Clear::None, 50.0);
         assert_eq!(y, 50.0);
     }
 
     #[test]
     fn float_drops_when_no_space() {
-        let mut ctx = FloatContext::new(400.0);
-        ctx.place_float(Float::Left, 250.0, 100.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 250.0, 100.0, 0.0, [0.0, 400.0]);
         // Second float doesn't fit beside the first (250 + 250 > 400).
-        let pos = ctx.place_float(Float::Left, 250.0, 100.0, 0.0);
+        let pos = ctx.place_float(Float::Left, 250.0, 100.0, 0.0, [0.0, 400.0]);
         assert_eq!(pos.y, 100.0); // Drops below the first float
+    }
+
+    #[test]
+    fn a_float_fits_in_a_room_up_to_the_slack_too_narrow() {
+        for side in [Float::Left, Float::Right] {
+            for (missing, y) in [(1.0 / 64.0, 0.0), (1.25 / 64.0, 100.0)] {
+                let mut ctx = FloatContext::default();
+                ctx.place_float(side, 700.0, 100.0, 0.0, [0.0, 800.0]);
+                let pos = ctx.place_float(side, 100.0 + missing, 100.0, 0.0, [0.0, 800.0]);
+                assert_eq!(pos.y, y, "{side:?}, {missing} missing");
+            }
+        }
     }
 
     #[test]
@@ -360,10 +361,10 @@ mod tests {
         // Left float fills entire width. A second float must drop below it
         // instead of being stuck at y=0 (tests that the loop doesn't break
         // early on negative available width).
-        let mut ctx = FloatContext::new(400.0);
-        ctx.place_float(Float::Left, 400.0, 80.0, 0.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 400.0, 80.0, 0.0, [0.0, 400.0]);
         // Second float can't fit at y=0 (available=0), drops below.
-        let pos = ctx.place_float(Float::Left, 100.0, 50.0, 0.0);
+        let pos = ctx.place_float(Float::Left, 100.0, 50.0, 0.0, [0.0, 400.0]);
         assert_eq!(pos.y, 80.0);
     }
 
@@ -372,17 +373,17 @@ mod tests {
         // A right float wider than the containing block should have its
         // right edge aligned with the containing block (negative x),
         // not clamped to left_used = 0.
-        let mut ctx = FloatContext::new(200.0);
-        let pos = ctx.place_float(Float::Right, 300.0, 50.0, 0.0);
+        let mut ctx = FloatContext::default();
+        let pos = ctx.place_float(Float::Right, 300.0, 50.0, 0.0, [0.0, 200.0]);
         assert_eq!(pos.x, -100.0); // 200 - 0 - 300 = -100
     }
 
     #[test]
     fn float_bottom_with_multiple() {
-        let mut ctx = FloatContext::new(800.0);
-        ctx.place_float(Float::Left, 200.0, 80.0, 0.0);
-        ctx.place_float(Float::Left, 200.0, 120.0, 0.0);
-        ctx.place_float(Float::Right, 200.0, 100.0, 50.0);
+        let mut ctx = FloatContext::default();
+        ctx.place_float(Float::Left, 200.0, 80.0, 0.0, [0.0, 800.0]);
+        ctx.place_float(Float::Left, 200.0, 120.0, 0.0, [0.0, 800.0]);
+        ctx.place_float(Float::Right, 200.0, 100.0, 50.0, [0.0, 800.0]);
         assert_eq!(ctx.float_bottom(), 150.0); // max(80, 120, 50+100)
     }
 }

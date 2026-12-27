@@ -11,9 +11,11 @@
 mod components;
 mod dom;
 mod fragment_tree;
+mod images;
 mod script_state;
 
 pub use elidex_plugin::NavigableId;
+pub use images::{BackgroundSource, ImageAttempt, ImageRef, ParsedImageBatch};
 
 /// The placeholder `about:blank` base URL used while
 /// `#11-document-base-url` slot is pending (no real
@@ -41,12 +43,12 @@ pub fn about_srcdoc_url() -> url::Url {
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes,
-    BackgroundImages, BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData,
-    DocumentBaseUrl, ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine,
-    InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
-    LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
-    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode,
-    SrcdocReferrerSource, TagType, TextContent, TopLevelCreationUrl,
+    BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl,
+    ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun,
+    InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute,
+    Namespace, NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
@@ -57,9 +59,9 @@ pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
     layout_output_types, AdoptedContents, AttributeWrite, CloneScope, CreationCause,
     DespawnCapture, DispatcherTake, EcsDom, FragmentInsertion, FragmentView, LayoutOutput,
-    MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SlotExpansion,
-    SlotOrigin, StructuralStop, SummarySlots, SweepCounts, TemplateContentsWalk, WorldBinding,
-    MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
+    MutationDispatcher, MutationEvent, NewNodeOwner, Placement, ScreenGeometry, SinceLayout,
+    SlotExpansion, SlotOrigin, StructuralStop, StyleOutput, SummarySlots, SweepCounts,
+    TemplateContentsWalk, WorldBinding, MAX_ANCESTOR_DEPTH, TRANSIENT_ACTIVATION_DURATION,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.

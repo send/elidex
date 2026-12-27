@@ -4,6 +4,7 @@
 use super::helpers::eval_string;
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 fn check(cases: &[(&str, &str)]) {
     for (source, expected) in cases {
@@ -283,7 +284,11 @@ fn the_identifier_form_and_the_form_without_a_parameter() {
 
 #[test]
 fn the_identifier_form_stores_the_value_and_nothing_else() {
-    let script = compile_script("try { throw 1; } catch (e) { e; }").expect("compile failed");
+    let script = compile_script(
+        "try { throw 1; } catch (e) { e; }",
+        CompileOptions::not_installed(),
+    )
+    .expect("compile failed");
     // No `CloseLocal`: no closure captures `e`.
     assert_eq!(
         disassemble_script(&script),

@@ -7,6 +7,8 @@
 //! and tabs are replaced with spaces, and runs of spaces are collapsed
 //! to a single space. Whitespace-only text is discarded.
 
+mod backgrounds;
+use backgrounds::Output;
 mod bidi;
 mod canvas;
 mod clips;
@@ -42,6 +44,7 @@ fn group_alpha(style: &ComputedStyle) -> Option<f32> {
 
 // Re-export sub-module items used across sibling modules.
 use crate::display_list::DisplayItem;
+pub use backgrounds::{background_uses, BackgroundSite, BackgroundUse};
 pub(super) use bidi::bidi_visual_order;
 pub(super) use glyph::{families_as_refs, place_glyphs_vertical};
 pub(super) use inline::{emit_inline_run, StyledTextSegment};
@@ -144,6 +147,17 @@ pub fn build_display_list_with_scroll(
     caret_visible: bool,
     scroll_offset: Vector,
 ) -> DisplayList {
+    walk_output(
+        dom,
+        Output::Paint {
+            font_db,
+            caret_visible,
+        },
+        scroll_offset,
+    )
+}
+
+fn walk_output(dom: &EcsDom, mut output: Output, scroll_offset: Vector) -> DisplayList {
     let mut dl = DisplayList::default();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
@@ -158,16 +172,20 @@ pub fn build_display_list_with_scroll(
     if let Some(alpha) = root_alpha {
         dl.push(DisplayItem::PushOpacity { alpha });
     }
-    let canvas_source = canvas::paint(dom, has_scroll.then_some(scroll_offset), &mut dl);
+    let canvas_source = canvas::paint(
+        dom,
+        has_scroll.then_some(scroll_offset),
+        &mut dl,
+        &mut output,
+    );
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
 
     let mut ctx = PaintContext {
         dom,
-        font_db,
+        output,
         dl: &mut dl,
-        caret_visible,
         scroll_offset,
         counter_state: CounterState::new(),
         paged: false,

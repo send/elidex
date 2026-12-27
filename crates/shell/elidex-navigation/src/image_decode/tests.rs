@@ -200,3 +200,35 @@ fn extreme_dimensions_do_not_wrap() {
     data[16..24].fill(0xff);
     assert!(header::inspect(&mut data).is_none());
 }
+
+#[test]
+fn stale_delivery_and_document_retirement_refund_only_unheld_pixels() {
+    use elidex_ecs::{Attributes, EcsDom, ParsedImageBatch};
+    let full = 17 * 19 * 4;
+    let budget = account(Limits {
+        process: full,
+        ..Limits::default()
+    });
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let node = dom.create_element_ownerless_fixture("img", Attributes::default());
+    assert!(dom.append_child(doc, node));
+    let batch = ParsedImageBatch::new(doc, &url::Url::parse("https://example.test/").unwrap());
+    let (old, _) = dom.bind_parsed_image(&batch, node, "old").unwrap().unwrap();
+    let (current, _) = dom
+        .bind_parsed_image(&batch, node, "next")
+        .unwrap()
+        .unwrap();
+    let read = || decode(&mut fixture(ImageFormat::Png), &budget).unwrap();
+    dom.complete_image(&old, Some(read()));
+    assert_eq!(budget.bytes.load(Ordering::Relaxed), 0);
+    dom.complete_image(&current, Some(read()));
+    let held = dom.image_for_paint(node).unwrap().pixels;
+    assert!(dom.remove_child(doc, node));
+    assert!(dom.destroy_entity(doc));
+    assert!(dom.image_dimensions(node).is_none());
+    assert!(dom.image_for_paint(node).is_none());
+    assert_eq!(budget.bytes.load(Ordering::Relaxed), full);
+    drop(held);
+    assert_eq!(budget.bytes.load(Ordering::Relaxed), 0);
+}

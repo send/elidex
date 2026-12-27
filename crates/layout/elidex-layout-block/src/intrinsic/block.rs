@@ -2,10 +2,11 @@
 
 use crate::{inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size, WritingModeContext};
+use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Float, Size, WritingModeContext};
 use elidex_text::ShapeAxis;
 
-use super::{intrinsic_contribution, ContentQuestion};
+use super::floats::Floats;
+use super::{contribution, intrinsic_contribution, ContentQuestion};
 use crate::block::FlowChild;
 
 #[cfg(test)]
@@ -71,21 +72,53 @@ pub(super) fn child_reference(
 /// skipped and does not end the run. Sizes add inside a run; between runs and blocks the
 /// largest wins.
 ///
+/// The max-content counts the floats beside a child. CSS has no formula for that (CSS 2
+/// §10.3.5); this one is derived from CSS Sizing 3 §2.1 (the narrowest size that fits the
+/// contents in unlimited space) and CSS 2 §9.5, §9.5.1 rules 2, 3 and 8, and §9.5.2. With L and
+/// R what the floats take from the line-left and line-right content edges:
+///
+/// - a float of the outer size w adds w to its side and gives L + R;
+/// - a run, and a block that may not overlap the floats, of the size c gives L + R + c;
+/// - any other block shares the floats, and of a block with a definite size only the floats are
+///   asked (`Floats::inside`);
+/// - `clear` sets its sides to zero.
+///
+/// It is an estimate from above: a measure knows no heights, so a float counts as beside
+/// everything up to the next `clear` of its side. The min-content stays the largest child.
+///
 /// The children get the percentage reference the box gives them (`child_reference`).
 pub fn compute_block_intrinsic(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
+    let mut floats = Floats::default();
+    let mut sizes = block_sizes(dom, question, env, &mut floats);
+    // The one place that keeps a sum of finite sizes finite.
+    sizes.max_content = sizes.max_content.max(floats.widest).min(f32::MAX);
+    sizes
+}
+
+/// `floats` are those beside the first child, and afterwards those beside what follows the last.
+pub(super) fn block_sizes(
+    dom: &mut EcsDom,
+    question: &ContentQuestion<'_>,
+    env: &LayoutEnv<'_>,
+    floats: &mut Floats,
+) -> IntrinsicSizes {
     let (style, children) = (question.style(), question.children());
     let child_reference = child_reference(style, question.reference());
     let kinds: Vec<FlowChild> = children
         .iter()
-        .map(|&child| crate::block::flow_child(crate::try_get_style(dom, child).as_ref()))
+        .map(|&child| {
+            let style = dom.world().get::<&ComputedStyle>(child).ok();
+            crate::block::flow_child(style.as_deref())
+        })
         .collect();
-    let has_block_child = kinds
-        .iter()
-        .any(|kind| matches!(kind, FlowChild::InFlow | FlowChild::Float));
+    let has_block_child = question.beside_blocks
+        || kinds
+            .iter()
+            .any(|kind| matches!(kind, FlowChild::InFlow | FlowChild::Float));
     let walk = BlockWalk {
         parent: question.entity(),
         style,
@@ -103,20 +136,13 @@ pub fn compute_block_intrinsic(
             FlowChild::Hidden | FlowChild::OutOfFlow => {}
             FlowChild::Inline => run.push(child),
             FlowChild::InFlow | FlowChild::Float => {
-                if !run.is_empty() {
-                    total = largest(total, walk.run(dom, &run));
-                    run.clear();
-                }
-                let sizes =
-                    intrinsic_contribution(dom, child, walk.flow, child_reference, &env.deeper());
-                total = largest(total, sizes);
+                total = largest(total, walk.run_beside(dom, &run, floats));
+                run.clear();
+                total = largest(total, walk.block(dom, child, floats));
             }
         }
     }
-    if !run.is_empty() {
-        total = largest(total, walk.run(dom, &run));
-    }
-    total
+    largest(total, walk.run_beside(dom, &run, floats))
 }
 
 /// The larger of two pairs of sizes, each size apart.
@@ -127,7 +153,7 @@ fn largest(a: IntrinsicSizes, b: IntrinsicSizes) -> IntrinsicSizes {
     }
 }
 
-/// What the runs of one block measure share.
+/// What the children of one block measure share.
 struct BlockWalk<'s, 'e> {
     parent: Entity,
     style: &'s ComputedStyle,
@@ -139,6 +165,54 @@ struct BlockWalk<'s, 'e> {
 }
 
 impl BlockWalk<'_, '_> {
+    /// The sizes of one run, which may be empty, beside `floats`.
+    fn run_beside(&self, dom: &mut EcsDom, run: &[Entity], floats: &Floats) -> IntrinsicSizes {
+        if run.is_empty() || floats.skips(None) {
+            return IntrinsicSizes::default();
+        }
+        let mut sizes = self.run(dom, run);
+        sizes.max_content += floats.width();
+        sizes
+    }
+
+    /// The contribution of a block-level child beside `floats`, which then has the floats
+    /// beside what follows it.
+    fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
+        let (flow, reference, room) = (self.flow, self.reference, floats.room);
+        // A child without a style is in a run (`flow_child`).
+        let Ok((clear, float, establishes_bfc)) =
+            dom.world().get::<&ComputedStyle>(child).map(|style| {
+                let establishes_bfc = crate::block::establishes_bfc(&style, flow.writing_mode);
+                (style.clear, style.float, establishes_bfc)
+            })
+        else {
+            return IntrinsicSizes::default();
+        };
+        floats.clear(clear);
+        let mut env = self.env.deeper();
+        // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
+        // not overlap a float.
+        if !establishes_bfc && crate::helpers::replaced_size(dom, child, None).is_none() {
+            return contribution(dom, child, flow, reference, &env, room, Some(floats));
+        }
+        let side = (float != Float::None).then(|| usize::from(float == Float::Right));
+        if floats.skips(side) {
+            return IntrinsicSizes::default();
+        }
+        if room.size.is_some() {
+            // The size of this box did not need the float. The question adds no way into a
+            // layout: an orthogonal box in it without a stated size counts zero.
+            env = self.env.deeper_without_probes();
+        }
+        let mut sizes = contribution(dom, child, flow, reference, &env, room, None);
+        if let Some(side) = side {
+            floats.place(side, sizes.max_content);
+            sizes.max_content = 0.0;
+        }
+        sizes.max_content += floats.width();
+        sizes
+    }
+
     /// The sizes of one run. Each atomic gives its contribution under the "no probe" mark
     /// (plan §7.2), except where the box has a block-level child: there an atomic that is a
     /// direct child is measured in full, probes included, and each other direct inline-level
