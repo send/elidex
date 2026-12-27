@@ -40,6 +40,8 @@ memo cites by symbol at its own baseline.
 **Rev 7** (2026-12-24; PM 3273), with E1 memo Rev 7: E1 lands before R-NAT of the native construct umbrella
 (`docs/plans/2026-11-vm-native-construct-contract.md`, which E1b's PR corrects; E1 memo §1.7); the clone's
 own-property rule is E1's (§1); §2's F → E1 edge and §5's SR-1 corrected.
+**Rev 8** (2026-12-28): E2's per-PR plan is `docs/plans/2026-12-vm-native-error-e2-prototypes.md`. §4 names the
+deserializer that replaced `clone_error`, and points to that plan for the decisions it left to E2.
 
 ## §0. Frame, premises, decisions
 
@@ -287,16 +289,17 @@ facts it must not lose.
   whether `VmErrorKind` needs an EvalError variant depends on whether any engine path throws one — none does at
   `f9cf8c40`, `git grep -n 'EvalError' f9cf8c40 -- crates/script/elidex-js/src` → no output, so measure,
   do not add by symmetry); call-mode `error_entry`; `build_aggregate_error` and `wasm_error_to_js_value`
-  keep theirs. Every site listed in E1 memo §1.1 but `clone_error` is in E2's census. **Not a construction site of E2's**:
-  `clone_error` — it chooses by serialized name in E1 (PM 365); E2 fills `error_intrinsic_prototype`'s table
-  with the own prototypes (E1 memo §1.6), and changes nothing in `clone_error`.
+  keep theirs. Every site listed in E1 memo §1.1 but the clone is in E2's census. **Not a construction site of E2's**:
+  the deserializer's Error branch (`vm/host/serialized_value/deserialize.rs`, which replaced `clone_error`) — it
+  chooses by serialized name since E1 (PM 365); E2 fills `error_intrinsic_prototype`'s table with the own prototypes
+  (E1 memo §1.6), and deletes `define_error_name` there.
 - **The instance-level own `.name`** that `error_ctor_impl` (`vm/natives.rs:456-462`), the throw path
   (`vm/ops.rs:209-214`) and `build_aggregate_error` define is a workaround for the shared prototype; with
-  own prototypes the spec's inherited `name` is the source of truth. **E2 decides whether and how it is
-  removed** — this is the one statement of that decision; E1 keeps the property and references this line.
+  own prototypes the spec's inherited `name` is the source of truth. **E2 removes it everywhere** (its plan §1.5)
+  — this is the one statement of that decision; E1 keeps the property and references this line.
   One E1 cell depends on it: T-PROMO-UPGRADE's `el.name === 'TypeError'` row (E1 memo §4.1) pins the
-  instance-level `name` that `error_ctor_impl` defines on the upgraded wrapper, so E2's decision changes that
-  row, and E2's plan states the row's new value with the decision.
+  instance-level `name` that `error_ctor_impl` defines on the upgraded wrapper, so E2 changes that
+  row to `'undefined'` (its plan §4.2).
 - **The table fill lands with the own prototypes**: E2 changes `error_intrinsic_prototype`'s arms in the same
   PR as axis A, never after it — a table still returning `error_prototype` once the NativeErrors have their
   own prototypes regresses `structuredClone(new RangeError()) instanceof RangeError` (true today through the
@@ -307,10 +310,10 @@ facts it must not lose.
   `structuredClone(new X()) instanceof X` for each of the six NativeErrors, and a script-set
   `e.name = 'RangeError'` on a TypeError choosing %RangeError.prototype% — with a mutant on the table (an arm
   returning `error_prototype`) in E2's mutant list.
-- **E2's split verdict** (§0.2): E2's own plan-review measures it; the constructors' `[[Prototype]]` chain
+- **E2's split verdict** (§0.2): one PR (its plan §2), which its plan-review measures; the constructors' `[[Prototype]]` chain
   is an axis that review must measure, not assume folded into A or B's instance sites.
 - **Not E2**: `do_new`'s GetPrototypeFromConstructor fallback (E1 memo SD-5) is engine-wide; E2 meets it when
-  `ctor.prototype` is replaced and must say whether it consumes or defers it.
+  `ctor.prototype` is replaced and must say whether it consumes or defers it (it defers it: its plan §1.8).
 
 ## §5. Out of scope and slots
 
