@@ -3,6 +3,7 @@
 use super::check::{check_off, check_off_and_on, compare, observe, Seen, SCREEN_PASSES};
 use super::reuse_tests::{eval, generated, x, READ};
 use super::*;
+use crate::content::test_support::glyphs;
 use crate::pipeline::build_paged_pipeline;
 use crate::{build_pipeline_interactive, re_render};
 use elidex_ecs::{Attributes, ShadowRootMode};
@@ -561,15 +562,6 @@ struct PaintRow {
     act: fn(&mut PipelineResult),
     /// Whether the second list shows what `act` did to the first.
     shown: fn(&DisplayList, &DisplayList) -> bool,
-}
-
-fn glyphs(list: &DisplayList) -> usize {
-    list.iter()
-        .map(|item| match item {
-            DisplayItem::Text { glyphs, .. } => glyphs.len(),
-            _ => 0,
-        })
-        .sum()
 }
 
 fn rects(list: &DisplayList) -> usize {

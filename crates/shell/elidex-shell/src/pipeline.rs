@@ -382,7 +382,7 @@ impl PipelineResult {
         if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
             crate::screen::check::rerun_initial(self);
         }
-        self.display_list = build_display_list(&self.dom, &self.font_db);
+        self.display_list = Arc::new(build_display_list(&self.dom, &self.font_db));
         // Initial layout establishes the first frame baseline.
         let _ = crate::animation::take_before_change(&mut self.dom, document);
         initialize_document_animations(self);
@@ -540,7 +540,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,
@@ -625,7 +625,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,
@@ -724,7 +724,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,
@@ -823,7 +823,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: Arc::default(),
         dom,
         document,
         session,

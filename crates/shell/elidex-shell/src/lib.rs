@@ -203,7 +203,7 @@ pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Delegates to [`build_pipeline_interactive`] and returns only the display list.
 #[must_use]
-pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
+pub fn build_pipeline(html: &str, css: &str) -> Arc<DisplayList> {
     let mut result = build_pipeline_interactive(html, css);
     finish_static_tasks(&mut result);
     result.display_list
@@ -240,8 +240,8 @@ fn finish_static_tasks(result: &mut PipelineResult) {
 pub struct PipelineResult {
     pending_initial_scripts: Option<Vec<elidex_navigation::ResolvedScript>>,
     generation: DocumentGeneration,
-    /// The initial display list.
-    pub display_list: DisplayList,
+    /// The display list of the page. A build makes a new one.
+    pub display_list: Arc<DisplayList>,
     /// The ECS DOM.
     pub dom: EcsDom,
     /// The document root entity.
@@ -798,13 +798,13 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
 }
 
 /// The display list of the page as style and layout left it.
-fn display_list(page: &PipelineResult) -> DisplayList {
-    build_display_list_with_scroll(
+fn display_list(page: &PipelineResult) -> Arc<DisplayList> {
+    Arc::new(build_display_list_with_scroll(
         &page.dom,
         &page.font_db,
         page.caret_visible,
         page.scroll_offset,
-    )
+    ))
 }
 
 /// The style and layout of one frame, from the transition baseline to the published

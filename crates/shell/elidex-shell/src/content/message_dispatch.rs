@@ -253,7 +253,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             state.pipeline.deliver_media_query_changes();
 
             state.re_render();
-            state.send_display_list();
+            state.send_picture();
         }
 
         BrowserToContent::SetDeviceFacts {
@@ -282,7 +282,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 );
                 state.pipeline.deliver_media_query_changes();
                 state.re_render();
-                state.send_display_list();
+                state.send_picture();
             }
         }
 
@@ -325,7 +325,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 state.pipeline.dispatch_event(&mut event);
             }
             state.re_render();
-            state.send_display_list();
+            state.send_picture();
         }
 
         BrowserToContent::GoBack => {

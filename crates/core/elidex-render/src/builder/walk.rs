@@ -1,7 +1,5 @@
 //! Pre-order tree walk for display list building.
 
-use std::sync::Arc;
-
 use elidex_ecs::{
     BackgroundImages, EcsDom, Entity, FragmentContent, ImageData, ListItemMarker,
     MAX_ANCESTOR_DEPTH,
@@ -388,17 +386,14 @@ pub(crate) fn walk(
                             });
                         }
                     }
-                    // Iframe DOM children are fallback content — emit the iframe's own
-                    // display list and skip child painting.
-                    if let Ok(iframe_dl) = ctx
-                        .dom
-                        .world()
-                        .get::<&crate::display_list::IframeDisplayList>(entity)
-                    {
-                        ctx.dl.push(DisplayItem::SubDisplayList {
+                    // An `<iframe>` is a replaced element (HTML §15.4.1): its children are not
+                    // painted. While connected it has a content navigable (HTML §7.3.1.3),
+                    // which its box shows.
+                    if let Some(navigable) = ctx.dom.iframe_navigable(entity) {
+                        ctx.dl.push(DisplayItem::Frame {
+                            navigable,
                             offset: lb.content.origin,
                             clip: lb.content,
-                            list: Arc::clone(&iframe_dl.0),
                         });
                         has_children = false;
                         break;
