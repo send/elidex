@@ -91,7 +91,6 @@ fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGenerat
             generation,
             needs_animation_frame: false,
             channel: parent,
-            display_list: std::sync::Arc::default(),
             thread: None,
         }),
         navigable: state.pipeline.dom.iframe_navigable(element),

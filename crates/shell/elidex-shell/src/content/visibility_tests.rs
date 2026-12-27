@@ -97,7 +97,7 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
     while frames < 2 {
         match receive(&state) {
             IframeToBrowser::DisplayListReady { .. } => frames += 1,
-            IframeToBrowser::DocumentLoaded(_) => {}
+            IframeToBrowser::DocumentLoaded(_) | IframeToBrowser::WantsAnimationFrame(_) => {}
             IframeToBrowser::RequestFrame(_) => panic!("hidden child requested a frame"),
         }
     }
@@ -125,7 +125,9 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
                     .unwrap();
                 admitted += 1;
             }
-            IframeToBrowser::DisplayListReady { .. } | IframeToBrowser::DocumentLoaded(_) => {}
+            IframeToBrowser::DisplayListReady { .. }
+            | IframeToBrowser::DocumentLoaded(_)
+            | IframeToBrowser::WantsAnimationFrame(_) => {}
         }
     }
     assert_eq!(collect(&state), ["start:visible"]);
@@ -149,7 +151,6 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
         generation: activation.generation,
         needs_animation_frame: false,
         channel: parent,
-        display_list: std::sync::Arc::default(),
         thread: None,
     });
     state
@@ -203,7 +204,6 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         generation,
         needs_animation_frame: true,
         channel: parent,
-        display_list: std::sync::Arc::default(),
         thread: None,
     });
     state

@@ -88,8 +88,10 @@ pub enum IframeToBrowser {
     /// A new display list is ready for compositing into the parent.
     DisplayListReady {
         display_list: std::sync::Arc<DisplayList>,
-        needs_animation_frame: bool,
     },
+    /// Whether the document needs an animation frame. Sent when the answer is not the
+    /// one told last, which is `true` for a new thread.
+    WantsAnimationFrame(bool),
     /// The document of this generation has run its initial scripts: it has
     /// finished loading.
     DocumentLoaded(crate::DocumentGeneration),
@@ -118,15 +120,11 @@ pub struct InProcessIframe {
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.
 pub struct OutOfProcessIframe {
     pub(crate) generation: crate::DocumentGeneration,
+    /// What the thread told last ([`IframeToBrowser::WantsAnimationFrame`]), `true`
+    /// before it tells anything. `false` once the thread is gone.
     pub(crate) needs_animation_frame: bool,
     /// IPC channel to the iframe thread.
     pub channel: LocalChannel<BrowserToIframe, IframeToBrowser>,
-    /// Latest display list received from the iframe thread.
-    ///
-    /// Updated atomically when `IframeToBrowser::DisplayListReady` is received.
-    /// The parent thread always renders the most recent snapshot; stale frames
-    /// are acceptable and will be replaced on the next update.
-    pub display_list: std::sync::Arc<DisplayList>,
     /// Handle to the iframe's content thread.
     pub thread: Option<JoinHandle<()>>,
 }

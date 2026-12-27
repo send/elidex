@@ -24,6 +24,7 @@ mod types;
 
 use std::collections::HashMap;
 
+use crossbeam_channel::TryRecvError;
 use elidex_ecs::Entity;
 use elidex_script_session::{HostDriver, WindowRoutes};
 
@@ -153,7 +154,16 @@ impl IframeRegistry {
             let current = entry.is_current(dom, entity);
             match &mut entry.handle {
                 IframeHandle::OutOfProcess(oop) => {
-                    while let Ok(msg) = oop.channel.try_recv() {
+                    loop {
+                        let msg = match oop.channel.try_recv() {
+                            Ok(msg) => msg,
+                            Err(TryRecvError::Empty) => break,
+                            // After the last message. A thread that is gone asks for nothing.
+                            Err(TryRecvError::Disconnected) => {
+                                oop.needs_animation_frame = false;
+                                break;
+                            }
+                        };
                         match msg {
                             IframeToBrowser::RequestFrame(generation) => {
                                 let admitted =
@@ -169,12 +179,12 @@ impl IframeRegistry {
                                     frame_admitted |= admitted;
                                 }
                             }
-                            IframeToBrowser::DisplayListReady {
-                                display_list,
-                                needs_animation_frame,
-                            } => {
-                                oop.display_list = display_list;
-                                oop.needs_animation_frame = needs_animation_frame;
+                            // The page does not paint a frame that has its own thread.
+                            IframeToBrowser::DisplayListReady { display_list } => {
+                                drop(display_list);
+                            }
+                            IframeToBrowser::WantsAnimationFrame(wanted) => {
+                                oop.needs_animation_frame = wanted;
                             }
                             IframeToBrowser::DocumentLoaded(generation) => {
                                 self.finished_documents.push((entity, generation));

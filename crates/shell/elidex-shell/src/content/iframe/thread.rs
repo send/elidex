@@ -60,6 +60,8 @@ pub(super) fn iframe_thread_main(
 ) {
     let mut last_frame = Instant::now();
     let mut awaiting_frame = false;
+    // What the parent holds of a new thread (`OutOfProcessIframe::needs_animation_frame`).
+    let mut told_wish = true;
     let frame_interval = Duration::from_millis(16);
 
     loop {
@@ -152,8 +154,7 @@ pub(super) fn iframe_thread_main(
         let _ = super::turn::run_frame_turn(&mut pipeline);
 
         // Re-render and send updated display list.
-        let dt = now.duration_since(last_frame);
-        if dt >= frame_interval {
+        if now.duration_since(last_frame) >= frame_interval {
             last_frame = now;
             if system_visible && !awaiting_frame && pipeline.needs_animation_frame() {
                 awaiting_frame = channel
@@ -162,6 +163,9 @@ pub(super) fn iframe_thread_main(
             }
             render_and_send(&mut pipeline, channel);
         }
+
+        // After the render, whose style pass can start an animation.
+        tell_wish(&pipeline, channel, &mut told_wish);
     }
     pipeline.destroy();
 }
@@ -174,8 +178,21 @@ fn render_and_send(
     pipeline.render_after_tasks();
     let _ = channel.send(IframeToBrowser::DisplayListReady {
         display_list: pipeline.display_list.clone(),
-        needs_animation_frame: pipeline.needs_animation_frame(),
     });
+}
+
+/// Tell the parent whether the document needs an animation frame, if that is not what
+/// it was told last.
+fn tell_wish(
+    pipeline: &crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+    told: &mut bool,
+) {
+    let wish = pipeline.needs_animation_frame();
+    if wish != *told {
+        *told = wish;
+        let _ = channel.send(IframeToBrowser::WantsAnimationFrame(wish));
+    }
 }
 
 /// How long the loop waits for a message: until the next timer is due.
@@ -369,7 +386,6 @@ pub(in crate::content) fn handle_navigate(
     pipeline.run_initial_scripts();
     let _ = channel.send(IframeToBrowser::DisplayListReady {
         display_list: pipeline.display_list.clone(),
-        needs_animation_frame: pipeline.needs_animation_frame(),
     });
     let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
     true
