@@ -88,11 +88,23 @@ pub fn build_pipeline_from_url(
     url: &url::Url,
     viewport: elidex_plugin::Size,
 ) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
+    // A standalone load owns a profile for the lifetime of its storage handle.
+    let web_storage = match elidex_storage_core::ProfileRoot::resolve() {
+        Ok(profile) => {
+            let storage = elidex_storage_core::OriginStorageManager::new(profile);
+            Some(Arc::clone(storage.web_storage()))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Cannot create a temporary profile, using in-memory storage");
+            None
+        }
+    };
     build_pipeline_from_url_for_activation(
         url,
         viewport,
         DocumentActivation::new(true),
         UrlLoadTarget::TopLevel,
+        web_storage,
     )
 }
 
@@ -103,6 +115,7 @@ pub(crate) fn build_url_with_handle(
     target: UrlLoadTarget,
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: Arc<elidex_net::CookieJar>,
+    web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
 ) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
     let (embedding, sandbox_flags) = match &target {
         UrlLoadTarget::TopLevel => (Embedding::TopLevel, SandboxingFlagSet::unsandboxed()),
@@ -122,17 +135,6 @@ pub(crate) fn build_url_with_handle(
         UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(&loaded.url)),
     };
     let font_db = Arc::clone(elidex_text::FontDatabase::system());
-    // A standalone load owns a profile for the lifetime of its storage handle.
-    let web_storage = match elidex_storage_core::ProfileRoot::resolve() {
-        Ok(profile) => {
-            let storage = elidex_storage_core::OriginStorageManager::new(profile);
-            Some(Arc::clone(storage.web_storage()))
-        }
-        Err(error) => {
-            tracing::warn!(%error, "Cannot create a temporary profile, using in-memory storage");
-            None
-        }
-    };
     let pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
         network_handle,
@@ -169,6 +171,7 @@ pub(crate) fn build_pipeline_from_url_for_activation(
     viewport: Size,
     activation: crate::DocumentActivation,
     target: UrlLoadTarget,
+    web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
 ) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
     // Standalone mode: use a disconnected handle for pipeline (no broker).
     // receive_document still routes through NetworkHandle::fetch_blocking which
@@ -183,6 +186,7 @@ pub(crate) fn build_pipeline_from_url_for_activation(
         target,
         network_handle,
         Arc::clone(np.cookie_jar()),
+        web_storage,
     )?;
     if let Some(pipeline) = &mut result {
         pipeline.broker_keepalive = Some(np);

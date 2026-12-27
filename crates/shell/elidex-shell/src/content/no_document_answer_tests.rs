@@ -254,6 +254,7 @@ fn a_frame_thread_keeps_its_document_for_an_answer_without_one() {
                     inputs,
                     Rc::clone(&network),
                     Arc::default(),
+                    Some(crate::content::test_support::test_web_storage()),
                 )
             },
         );

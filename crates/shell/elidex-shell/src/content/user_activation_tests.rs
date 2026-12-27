@@ -366,6 +366,7 @@ fn a_frame_thread_consumes_when_it_is_told() {
         std::sync::Arc::default(),
         crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::from_url(&base()),
+        Some(crate::content::test_support::test_web_storage()),
     );
     let IframeHandle::OutOfProcess(mut oop) = entry.handle else {
         panic!("the frame has a thread")

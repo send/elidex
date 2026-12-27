@@ -202,6 +202,7 @@ pub(super) fn assert_failed_navigation(
                 inputs,
                 Rc::clone(network),
                 std::sync::Arc::default(),
+                Some(crate::content::test_support::test_web_storage()),
             )
         },
     );

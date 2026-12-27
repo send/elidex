@@ -163,7 +163,10 @@ impl OriginStorageManager {
 
         // Slow path: open outside the lock (filesystem I/O).
         let path = self.db_path(origin, storage_type);
-        let new_conn = self.backend.open(&path, OpenOptions::default())?;
+        let new_conn = self
+            .backend
+            .open(&path, OpenOptions::default())?
+            .with_profile(&self.profile);
 
         // Re-acquire and double-check (another thread may have inserted).
         let mut conns = self.connections.lock().unwrap();
@@ -297,12 +300,46 @@ mod tests {
         assert_eq!(independent.web_storage().local_get(ORIGIN, "key"), None);
     }
 
+    #[test]
+    fn cache_connection_keeps_temporary_profile_after_manager_drop() {
+        use crate::backend::StorageConnection;
+        let root = crate::ProfileRoot::temporary().unwrap();
+        let path = root.path().to_owned();
+        let owner = OriginStorageManager::new(root);
+        let key = OriginKey::from_parts("https", "example.com", 443);
+        let cache = owner.cache_connection(&key).unwrap();
+        drop(owner);
+        assert!(path.is_dir());
+        cache
+            .lock()
+            .unwrap()
+            .raw_connection()
+            .execute_batch("CREATE TABLE probe (v INTEGER); INSERT INTO probe VALUES (1);")
+            .unwrap();
+        drop(cache);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn browser_db_keeps_temporary_profile_until_close() {
+        let root = crate::ProfileRoot::temporary().unwrap();
+        let path = root.path().to_owned();
+        let db = crate::BrowserDb::open(&root).unwrap();
+        drop(root);
+        assert!(path.is_dir());
+        db.raw_connection()
+            .execute_batch("CREATE TABLE probe (v INTEGER)")
+            .unwrap();
+        drop(db);
+        assert!(!path.exists());
+    }
+
     #[cfg(feature = "web-storage")]
     #[test]
     fn shared_temporary_profile_lasts_until_the_last_backend_is_dropped() {
         let root = crate::ProfileRoot::temporary().unwrap();
         let path = root.path().to_owned();
-        let db = crate::BrowserDb::open(root.path()).unwrap();
+        let db = crate::BrowserDb::open(&root).unwrap();
         let owner = OriginStorageManager::new(root);
         let key = OriginKey::from_parts("https", "example.com", 443);
         owner.connection(&key, StorageType::CacheApi).unwrap();

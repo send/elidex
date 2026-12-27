@@ -57,6 +57,12 @@ pub(super) fn iframe_thread_main(
     mut system_visible: bool,
     routes: &elidex_script_session::WindowRoutes,
     parent_origin: &SecurityOrigin,
+    build: impl Fn(
+        &url::Url,
+        Size,
+        crate::DocumentActivation,
+        UrlLoadTarget,
+    ) -> Result<Option<crate::PipelineResult>, elidex_navigation::LoadError>,
 ) {
     let mut last_frame = Instant::now();
     let mut awaiting_frame = false;
@@ -134,7 +140,7 @@ pub(super) fn iframe_thread_main(
                         channel,
                         routes,
                         parent_origin,
-                        crate::document_activation::build_pipeline_from_url_for_activation,
+                        &build,
                     );
                     if replaced {
                         awaiting_frame = false;

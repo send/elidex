@@ -36,8 +36,14 @@ impl ProfileRoot {
     /// # Errors
     /// Returns the filesystem error if creating the profile fails.
     pub fn temporary() -> std::io::Result<Self> {
-        tempfile::Builder::new()
-            .prefix("elidex-")
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("elidex-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        builder
             .tempdir()
             .map(|dir| Self(Root::Temporary(Arc::new(dir))))
     }
@@ -60,6 +66,17 @@ impl From<PathBuf> for ProfileRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn temporary_profile_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = ProfileRoot::temporary().unwrap();
+        assert_eq!(
+            root.path().metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
 
     #[test]
     fn persistent_profile_survives_shutdown() {

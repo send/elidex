@@ -163,6 +163,7 @@ fn a_navigation_of_a_frame_thread_carries_the_top_level_creation_url() {
                     inputs,
                     Rc::clone(&network),
                     std::sync::Arc::default(),
+                    Some(crate::content::test_support::test_web_storage()),
                 )
             },
         );

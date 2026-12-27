@@ -459,7 +459,7 @@ impl App {
                 crate::DEFAULT_VIEWPORT_HEIGHT,
             ),
         };
-        app.init_browser_db(profile.path());
+        app.init_browser_db(profile);
         app
     }
 
@@ -467,8 +467,8 @@ impl App {
     ///
     /// Call once during startup, after the Network Process is spawned.
     /// Loads cookies from BrowserDb into the shared CookieJar.
-    fn init_browser_db(&mut self, profile_dir: &std::path::Path) {
-        match elidex_storage_core::BrowserDb::open(profile_dir) {
+    fn init_browser_db(&mut self, profile: &elidex_storage_core::ProfileRoot) {
+        match elidex_storage_core::BrowserDb::open(profile) {
             Ok(db) => {
                 // Load persisted cookies into the shared CookieJar.
                 if let Some(ref np) = self.network_process {
