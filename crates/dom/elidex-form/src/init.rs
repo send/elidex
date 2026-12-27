@@ -1,25 +1,8 @@
 //! Form control initialization: bulk DOM walk and dynamic single-entity attach.
 
-use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, Namespace, TagType};
+use elidex_ecs::{Attributes, EcsDom, ElementState, Entity, TagType};
 
 use crate::{fieldset, select, FormControlKind, FormControlState};
-
-/// Whether `entity` is in the HTML namespace.
-///
-/// Form controls are HTML-namespace elements — the form-associated element
-/// definitions live in HTML §4.10 "Forms" (the `<input>`/`<select>`/
-/// `<textarea>`/`<button>`/… elements). A foreign (SVG / MathML)
-/// element that merely shares a form-control *local* name — e.g.
-/// `<svg><input>`, where `input` is not in the SVG breakout list and so
-/// stays SVG-namespaced — must NOT receive [`FormControlState`], or form
-/// traversal / submission / reset would treat it as an HTML control. This is
-/// the single namespace gate shared by the bulk parse-time walk
-/// ([`init_form_controls`]) and the dynamic single-entity attach
-/// ([`create_form_control_state`], used by the reconciler and
-/// `Document::createElement`).
-fn is_html_namespaced(dom: &EcsDom, entity: Entity) -> bool {
-    dom.namespace_of(entity) == Namespace::Html
-}
 
 /// Find the first element with `autofocus` attribute in the DOM tree.
 #[must_use]
@@ -33,7 +16,9 @@ pub fn find_autofocus_target(dom: &EcsDom) -> Option<Entity> {
 
 /// Walk the DOM tree and attach `FormControlState` to form control elements.
 ///
-/// Must be called after HTML parsing, before first render.
+/// Must be called after HTML parsing, before first render. As in
+/// [`create_form_control_state`], a matching local name in SVG or MathML
+/// does not make an element an HTML form control.
 pub fn init_form_controls(dom: &mut EcsDom) {
     let entities: Vec<(Entity, String, Attributes)> = dom
         .world()
@@ -43,7 +28,7 @@ pub fn init_form_controls(dom: &mut EcsDom) {
         .collect();
 
     for (entity, tag, attrs) in &entities {
-        if !is_html_namespaced(dom, *entity) {
+        if !dom.is_html_namespace(*entity) {
             continue;
         }
         if let Some(mut state) = FormControlState::from_element(tag, attrs) {
@@ -61,9 +46,7 @@ pub fn init_form_controls(dom: &mut EcsDom) {
 /// Returns `true` if a form control state was created and attached.
 /// This is the single-entity equivalent of `init_form_controls()`.
 pub fn create_form_control_state(dom: &mut EcsDom, entity: Entity) -> bool {
-    // Foreign-namespace elements never become form controls (see
-    // `is_html_namespaced`).
-    if !is_html_namespaced(dom, entity) {
+    if !dom.is_html_namespace(entity) {
         return false;
     }
     let Some(tag) = dom

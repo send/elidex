@@ -241,6 +241,8 @@ impl SwCoordinator {
             Some(wake) => sw_ch.with_send_wake(wake.clone()),
             None => sw_ch,
         };
+        let closing = elidex_plugin::ClosingFlag::default();
+        let sw_closing = closing.clone();
         let sw_script_url = script_url.clone();
         let sw_scope = scope.clone();
         let thread = elidex_plugin::spawn_script_thread(move || {
@@ -248,13 +250,20 @@ impl SwCoordinator {
                 sw_script_url,
                 sw_scope,
                 sw_ch,
+                sw_closing,
                 nh,
                 cache_conn,
                 initial_clients,
             );
         });
 
-        let mut handle = SwHandle::new(scope.clone(), script_url.clone(), browser_ch, thread);
+        let mut handle = SwHandle::new(
+            scope.clone(),
+            script_url.clone(),
+            browser_ch,
+            closing,
+            thread,
+        );
         handle.set_state(SwState::Installing);
 
         // Send Install event.
@@ -646,7 +655,13 @@ mod tests {
                     let _worker = worker;
                     assert!(!panic_on_exit, "simulated worker failure");
                 });
-                let mut handle = SwHandle::new(base(), base(), parent, thread);
+                let mut handle = SwHandle::new(
+                    base(),
+                    base(),
+                    parent,
+                    elidex_plugin::ClosingFlag::default(),
+                    thread,
+                );
                 handle.set_state(SwState::Activated);
                 coordinator.handles.insert(base().to_string(), handle);
                 let mut repaint = Repaint::default();
@@ -932,7 +947,13 @@ mod tests {
         // Install a handle whose worker end we can read back.
         let (parent_ch, worker_ch) =
             elidex_plugin::channel_pair::<elidex_api_sw::ContentToSw, elidex_api_sw::SwToContent>();
-        let handle = SwHandle::new(scope.clone(), script, parent_ch, std::thread::spawn(|| {}));
+        let handle = SwHandle::new(
+            scope.clone(),
+            script,
+            parent_ch,
+            elidex_plugin::ClosingFlag::default(),
+            std::thread::spawn(|| {}),
+        );
         coord.handles.insert(scope.to_string(), handle);
 
         coord.post_message_to_worker(

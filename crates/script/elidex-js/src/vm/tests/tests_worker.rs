@@ -19,7 +19,7 @@ use elidex_api_workers::{spawn_worker, WorkerToParent};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::{CredentialsMode, HttpVersion, Response as NetResponse};
-use elidex_script_session::SessionCore;
+use elidex_script_session::{SessionCore, TargetOrigin};
 use url::Url;
 
 use super::super::host_data::HostData;
@@ -607,12 +607,39 @@ fn post_message_does_not_intern_transient_json() {
 }
 
 #[test]
-fn close_sets_close_requested() {
+fn close_sets_the_closing_flag() {
     with_worker_vm("", WORKER_URL, true, |vm| {
-        assert!(!vm.inner.worker_close_requested);
+        assert!(!vm.inner.worker_closing.is_set());
         vm.eval("close();").unwrap();
-        assert!(vm.inner.worker_close_requested);
+        assert!(vm.inner.worker_closing.is_set());
     });
+}
+
+/// What the parent's `terminate()` does to the realm: it sets the flag from outside, so
+/// tasks may wait. HTML §10.2.4 *terminate a worker* step 2 discards them.
+#[test]
+fn a_closing_worker_runs_no_task_that_waits() {
+    for (closing, expected) in [(false, "task;message;timer;"), (true, "")] {
+        with_worker_vm("", WORKER_URL, true, |vm| {
+            vm.eval(
+                "globalThis.log = ''; globalThis.kind = 'task';
+                 onmessage = () => { log += kind + ';'; };
+                 setTimeout(() => { log += 'timer;'; }, 0);",
+            )
+            .unwrap();
+            vm.inner.queue_window_message("1", "", TargetOrigin::Any);
+            if closing {
+                vm.inner.worker_closing.set();
+            }
+            vm.inner.settle_tasks_and_reactions();
+            assert!(vm.inner.pending_tasks.is_empty());
+            vm.eval("kind = 'message';").unwrap();
+            vm.inner.dispatch_worker_message("2", "");
+            let later = std::time::Instant::now() + Duration::from_secs(1);
+            vm.inner.drain_timers(later);
+            assert_eq!(eval_str_on(vm, "log"), expected);
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -622,7 +649,7 @@ fn close_sets_close_requested() {
 #[test]
 fn worker_thread_round_trip_echo() {
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = function(e) { postMessage(e.data + ' pong'); };",
             &url,
@@ -632,6 +659,7 @@ fn worker_thread_round_trip_echo() {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 
@@ -649,7 +677,7 @@ fn worker_thread_round_trip_echo() {
 #[test]
 fn worker_thread_drains_pending_tasks_without_timer() {
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = () => {
                  const fr = new FileReader();
@@ -663,6 +691,7 @@ fn worker_thread_drains_pending_tasks_without_timer() {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 
@@ -688,7 +717,7 @@ fn worker_thread_discards_task_queued_after_close() {
 
 fn check_close(actions: &'static str) {
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             &format!(
                 "self.onmessage = () => {{
@@ -706,6 +735,7 @@ fn check_close(actions: &'static str) {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 
@@ -723,7 +753,7 @@ fn check_close(actions: &'static str) {
 #[test]
 fn worker_thread_discards_timer_set_before_close() {
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = () => {
                  postMessage('first');
@@ -737,6 +767,7 @@ fn worker_thread_discards_timer_set_before_close() {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 
@@ -762,7 +793,7 @@ fn worker_thread_inbound_message_origin_is_empty() {
     // The worker echoes `typeof e.origin` + the emptiness verdict so a
     // missing property and a stamped origin both fail distinctly.
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = function(e) {
                  postMessage(typeof e.origin + ':' + (e.origin === '' ? 'empty' : e.origin));
@@ -774,6 +805,7 @@ fn worker_thread_inbound_message_origin_is_empty() {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 
@@ -796,7 +828,7 @@ fn worker_thread_accepts_sibling_network_handle() {
     let sibling = np.create_renderer_handle().create_sibling_handle();
 
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = function(e) { postMessage(typeof fetch); };",
             &url,
@@ -806,6 +838,7 @@ fn worker_thread_accepts_sibling_network_handle() {
             Some(sibling),
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 
@@ -822,7 +855,7 @@ fn worker_thread_accepts_sibling_network_handle() {
 #[test]
 fn worker_data_url_skips_mime_check() {
     let url = Url::parse("data:text/plain,postMessage(42);close()").unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker(
             &url,
             String::new(),
@@ -831,6 +864,7 @@ fn worker_data_url_skips_mime_check() {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
     match recv_next(&handle) {
@@ -842,7 +876,7 @@ fn worker_data_url_skips_mime_check() {
 #[test]
 fn worker_thread_close_sends_closed_and_exits() {
     let url = Url::parse(WORKER_URL).unwrap();
-    let handle = spawn_worker(String::new(), move |ch| {
+    let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "close();",
             &url,
@@ -852,6 +886,7 @@ fn worker_thread_close_sends_closed_and_exits() {
             None,
             elidex_plugin::EngineMode::BrowserCompat,
             &ch,
+            closing,
         );
     });
 

@@ -2730,11 +2730,11 @@ pub(crate) struct VmInner {
     /// queue (that is Window-target only).
     #[cfg(feature = "engine")]
     pub(crate) worker_outgoing: Vec<String>,
-    /// Set when the worker scope calls `close()` (WHATWG HTML §10.2.1.2 /
-    /// the §10.2.2 closing flag). The worker thread loop observes it and
-    /// exits after the current tick. Always `false` in a Window VM.
+    /// The closing flag of a worker realm (WHATWG HTML §10.2.2), shared with the
+    /// parent's handle: `close()` sets it here, `terminate()` there. Read before
+    /// each task; the worker thread loop exits on it. Never set in a Window VM.
     #[cfg(feature = "engine")]
-    pub(crate) worker_close_requested: bool,
+    pub(crate) worker_closing: elidex_plugin::ClosingFlag,
     /// Main-side registry of spawned dedicated workers
     /// ([`WorkerId`](elidex_api_workers::WorkerId) → transport handle), keyed
     /// the same as each `Worker` object's `WorkerRef` ECS component (WHATWG

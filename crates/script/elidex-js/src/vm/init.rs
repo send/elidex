@@ -919,7 +919,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 worker_outgoing: Vec::new(),
                 #[cfg(feature = "engine")]
-                worker_close_requested: false,
+                worker_closing: elidex_plugin::ClosingFlag::default(),
                 #[cfg(feature = "engine")]
                 worker_registry: elidex_api_workers::WorkerRegistry::new(),
                 #[cfg(feature = "engine")]

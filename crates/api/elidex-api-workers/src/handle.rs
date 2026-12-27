@@ -2,7 +2,7 @@
 
 use std::thread::JoinHandle;
 
-use elidex_plugin::LocalChannel;
+use elidex_plugin::{ClosingFlag, LocalChannel};
 
 use crate::types::{ParentToWorker, WorkerToParent};
 
@@ -14,6 +14,8 @@ use crate::types::{ParentToWorker, WorkerToParent};
 pub struct WorkerHandle {
     /// Channel to communicate with the worker thread.
     pub(crate) channel: LocalChannel<ParentToWorker, WorkerToParent>,
+    /// Shared with the worker's realm.
+    closing: ClosingFlag,
     /// Thread join handle (consumed on terminate/drop).
     pub(crate) thread: Option<JoinHandle<()>>,
     /// Worker name (from `new Worker(url, { name })` option).
@@ -25,10 +27,12 @@ impl WorkerHandle {
     pub fn new(
         name: String,
         channel: LocalChannel<ParentToWorker, WorkerToParent>,
+        closing: ClosingFlag,
         thread: JoinHandle<()>,
     ) -> Self {
         Self {
             channel,
+            closing,
             thread: Some(thread),
             name,
         }
@@ -64,12 +68,13 @@ impl WorkerHandle {
         !self.channel.is_empty() || self.thread.as_ref().is_some_and(JoinHandle::is_finished)
     }
 
-    /// Terminate the worker thread.
+    /// Terminate the worker (WHATWG HTML §10.2.4 "terminate a worker").
     ///
-    /// Sends `Shutdown` and drops the `JoinHandle` to detach the thread.
-    /// The worker will exit when it processes `Shutdown` or detects channel
-    /// disconnect.
+    /// Sets the closing flag, which the worker reads before each task, sends
+    /// `Shutdown`, which wakes an idle worker, and drops the `JoinHandle` to
+    /// detach the thread.
     pub fn terminate(&mut self) {
+        self.closing.set();
         let _ = self.channel.send(ParentToWorker::Shutdown);
         // Drop the JoinHandle to detach the worker thread.
         self.thread.take();
