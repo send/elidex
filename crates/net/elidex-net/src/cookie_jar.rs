@@ -130,6 +130,7 @@ impl CookieJar {
     ///
     /// Replaces all current cookies. Does not bump generation (load is
     /// a restore, not a mutation).
+    /// Rejected rows remain on disk until the next cookie writeback.
     pub fn load(&self, cookies: Vec<CookieSnapshot>) {
         let mut jar = self
             .cookies
@@ -150,6 +151,8 @@ impl CookieJar {
                 http_only: c.http_only,
                 same_site: match c.same_site.to_ascii_lowercase().as_str() {
                     "strict" => SameSite::Strict,
+                    // Apply the RFC 6265bis -22 §5.7 step 19 storage rule on restore.
+                    "none" if !c.secure => continue,
                     "none" => SameSite::None,
                     _ => SameSite::Lax,
                 },
@@ -328,17 +331,6 @@ impl CookieJar {
                 .collect::<Vec<_>>()
                 .join("; "),
         )
-    }
-
-    /// Check if storing a cookie from `cookie_domain` for a request to
-    /// `request_domain` would be a third-party cookie.
-    ///
-    /// Uses the Mozilla Public Suffix List (via the `psl` crate) to extract
-    /// registrable domains (eTLD+1) for accurate same-site determination.
-    /// This prevents Cookie Monster attacks where a cookie set on a public
-    /// suffix (e.g. `co.jp`) would be sent to all sites under that suffix.
-    pub fn is_third_party(request_domain: &str, cookie_domain: &str) -> bool {
-        !is_same_site(request_domain, cookie_domain)
     }
 
     /// Return cookies for script access (`document.cookie` getter).
@@ -654,33 +646,6 @@ fn path_matches(request_path: &str, cookie_path: &str) -> bool {
     false
 }
 
-/// Same-site check using the Public Suffix List (eTLD+1 comparison).
-///
-/// Two domains are considered same-site if they share the same registrable
-/// domain (eTLD+1). For example, `www.example.co.jp` and `api.example.co.jp`
-/// are same-site because both have registrable domain `example.co.jp`.
-fn is_same_site(request_domain: &str, cookie_domain: &str) -> bool {
-    let req = request_domain.to_ascii_lowercase();
-    let cookie = cookie_domain.to_ascii_lowercase();
-
-    // If either domain is a public suffix itself, they can only be same-site
-    // if they are identical.
-    match (registrable_domain(&req), registrable_domain(&cookie)) {
-        (Some(r), Some(c)) => r == c,
-        _ => req == cookie,
-    }
-}
-
-/// Extract the registrable domain (eTLD+1) using the Public Suffix List.
-///
-/// Returns `None` if the domain is itself a public suffix (e.g. "com", "co.jp")
-/// or is not a valid domain.
-fn registrable_domain(domain: &str) -> Option<String> {
-    let bytes = domain.as_bytes();
-    let d = psl::List.domain(bytes)?;
-    Some(std::str::from_utf8(d.as_bytes()).ok()?.to_ascii_lowercase())
-}
-
 /// Check if a domain is a public suffix (e.g. "com", "co.jp", "github.io").
 ///
 /// Public suffixes must not be used as cookie domains (RFC 6265 §5.3 step 5).
@@ -854,22 +819,6 @@ mod tests {
     }
 
     #[test]
-    fn is_third_party_check() {
-        assert!(!CookieJar::is_third_party("example.com", "example.com"));
-        assert!(!CookieJar::is_third_party("www.example.com", "example.com"));
-        assert!(!CookieJar::is_third_party(
-            "api.example.com",
-            "cdn.example.com"
-        ));
-        assert!(CookieJar::is_third_party("example.com", "tracker.com"));
-        // Different github.io subdomains are different sites (github.io is a public suffix).
-        assert!(CookieJar::is_third_party(
-            "user1.github.io",
-            "user2.github.io"
-        ));
-    }
-
-    #[test]
     fn default_path_derivation() {
         assert_eq!(default_path("/a/b/c"), "/a/b");
         assert_eq!(default_path("/a"), "/");
@@ -901,37 +850,6 @@ mod tests {
 
         let result = parse_set_cookie("k=v; Domain=github.io", "user.github.io", "/");
         assert!(result.is_none(), "github.io is a public suffix");
-    }
-
-    #[test]
-    fn registrable_domain_extraction() {
-        assert_eq!(
-            registrable_domain("www.example.com"),
-            Some("example.com".to_string())
-        );
-        assert_eq!(
-            registrable_domain("sub.example.co.jp"),
-            Some("example.co.jp".to_string())
-        );
-        assert_eq!(
-            registrable_domain("user.github.io"),
-            Some("user.github.io".to_string())
-        );
-        // Public suffixes have no registrable domain.
-        assert_eq!(registrable_domain("com"), None);
-        assert_eq!(registrable_domain("co.jp"), None);
-    }
-
-    #[test]
-    fn same_site_etld1() {
-        // Same registrable domain = same site.
-        assert!(is_same_site("www.example.com", "example.com"));
-        assert!(is_same_site("api.example.com", "cdn.example.com"));
-        assert!(is_same_site("sub.example.co.jp", "example.co.jp"));
-
-        // Different registrable domain = different site.
-        assert!(!is_same_site("example.com", "other.com"));
-        assert!(!is_same_site("user1.github.io", "user2.github.io"));
     }
 
     #[test]
