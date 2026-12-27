@@ -268,7 +268,7 @@ fn an_image_has_its_natural_or_transferred_width() {
             height: 30,
             pixels: vec![0; 7200].into(),
         };
-        page.dom.world_mut().insert_one(item, image).unwrap();
+        page.dom.set_image_fixture(item, Some(image));
         page.layout();
         let got = get_layout(&page.dom, item).content.size.width;
         if !approx_eq(got, want) {

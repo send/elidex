@@ -772,7 +772,7 @@ fn the_automatic_minimum_of_an_image_follows_its_ratio() {
             height: 40,
             pixels: vec![0; 9600].into(),
         };
-        page.dom.world_mut().insert_one(item, image).unwrap();
+        page.dom.set_image_fixture(item, Some(image));
         page.layout();
         let got = get_layout(&page.dom, item).content.size.height;
         assert_eq!(got, want, "{css}");

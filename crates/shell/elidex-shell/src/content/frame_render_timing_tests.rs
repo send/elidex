@@ -215,7 +215,7 @@ fn frame_render_timing() {
             height,
             pixels,
         };
-        p.dom.world_mut().insert_one(image, image_data).unwrap();
+        p.dom.set_image_fixture(image, Some(image_data));
     }
     let links = p.dom.query_by_tag("link");
     for &link in &links {

@@ -5,7 +5,7 @@ mod geometry;
 mod tests;
 mod track;
 
-use elidex_ecs::{BackgroundImages, EcsDom, Entity};
+use elidex_ecs::{BackgroundSource, EcsDom, Entity};
 use elidex_plugin::background::{
     BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis, BgSize, BoxArea,
 };
@@ -41,7 +41,7 @@ pub(crate) fn emit_background(
     lb: &dyn BoxModel,
     bg: CssColor,
     border_radii: [f32; 4],
-    bg_images: Option<&BackgroundImages>,
+    bg_images: Option<BackgroundSource<'_>>,
     style: &ComputedStyle,
     decoration_offset: Vector,
     dl: &mut DisplayList,
@@ -194,13 +194,13 @@ pub(super) fn background_layer(
     border_radii: [f32; 4],
     part: Option<Rect>,
     current_color: CssColor,
-    bg_images: Option<&BackgroundImages>,
+    bg_images: Option<BackgroundSource<'_>>,
     decoration_offset: Vector,
 ) -> Option<DisplayItem> {
     let image = match layer.image {
         BackgroundImage::None => return None,
         BackgroundImage::Url(_) => {
-            let image = bg_images?.layers.get(index)?.as_ref()?;
+            let image = bg_images?.image(index)?;
             if image.width == 0 || image.height == 0 {
                 return None;
             }
@@ -213,14 +213,14 @@ pub(super) fn background_layer(
         border_radii,
         part,
         layer,
-        image.map(|im| (im.width, im.height)),
+        image.as_ref().map(|im| (im.width, im.height)),
         decoration_offset,
     )?;
     if let Some(img) = image {
         return Some(DisplayItem::Image {
             painting_area: clip,
             pattern,
-            pixels: img.pixels.clone(),
+            pixels: img.pixels,
             image_width: img.width,
             image_height: img.height,
         });

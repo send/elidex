@@ -55,7 +55,8 @@ impl VmInner {
     /// recorded initializer, called on the constructor's `this`, as
     /// `Op::CallMethod` would: its return leaves the undefined, and a throw
     /// goes through the constructor's frame.  Without a record, pushes the
-    /// undefined itself.
+    /// undefined itself.  The caller throws an error of this function, a
+    /// refused push included, as `Op::CallMethod` does.
     pub(super) fn op_initialize_fields(&mut self) -> Result<(), VmError> {
         let frame = self
             .frames

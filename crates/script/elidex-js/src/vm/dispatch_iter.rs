@@ -375,17 +375,18 @@ impl VmInner {
         result
     }
 
-    /// Native callers keep their original error in Rust. Root any thrown
-    /// JS value just as IteratorCloseThrow does on the operand stack.
+    /// IteratorClose under a throw completion, for a native caller: it keeps
+    /// its error in Rust and gets the same one back.  Root any thrown JS
+    /// value just as IteratorCloseThrow does on the operand stack.
     pub(super) fn close_on_throw(&mut self, iterator: JsValue, error: VmError) -> VmError {
         let mut frame = self.push_stack_scope();
         if let VmErrorKind::ThrowValue(value) = error.kind {
             frame.stack.push(value);
         }
-        frame
-            .iter_close(iterator, CloseCompletion::Throw)
-            .err()
-            .unwrap_or(error)
+        // Every close under a throw answers `Ok` (§7.4.11 step 5).
+        let closed = frame.iter_close(iterator, CloseCompletion::Throw);
+        debug_assert!(closed.is_ok());
+        error
     }
 
     /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
@@ -400,11 +401,8 @@ impl VmInner {
         let name = frame.well_known.return_str;
         let inner = frame.call_iterator_method(iterator, name, &[]);
         if matches!(completion, CloseCompletion::Throw) {
-            // Preserve the incoming JS throw, but surface VM exhaustion.
-            return match inner {
-                Err(error) if error.is_resource_limit() => Err(error),
-                _ => Ok(()),
-            };
+            // Step 5: the throw under way goes on, whatever `return` did.
+            return Ok(());
         }
         match inner? {
             None | Some(JsValue::Object(_)) => Ok(()),

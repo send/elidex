@@ -76,7 +76,7 @@ fn add<'a>(page: &mut Page, parent: Entity, source: &'a str, shown: &mut Vec<Ent
             height: 40,
             pixels: vec![0; 9600].into(),
         };
-        page.dom.world_mut().insert_one(node, image).unwrap();
+        page.dom.set_image_fixture(node, Some(image));
     }
     if is_shown {
         shown.push(node);

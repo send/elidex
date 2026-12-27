@@ -6,12 +6,11 @@ mod tests;
 mod transport;
 
 use std::collections::HashMap;
-use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use elidex_ecs::{EcsDom, Entity, ImageData};
+use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
 use elidex_net::broker::{FetchEvent, NetworkHandle};
 use url::Url;
 
@@ -24,63 +23,15 @@ const WINDOW: usize = 6;
 
 struct Row {
     representative: usize,
-    targets: Vec<Entity>,
-    image: Option<ImageData>,
+    attempt: ImageAttempt,
     fetch_error: Option<String>,
     http_error: Option<u16>,
 }
 
-#[derive(Default)]
-struct Index {
+struct Driver<'a> {
+    dom: &'a mut EcsDom,
+    document: Entity,
     rows: Vec<Row>,
-    buckets: HashMap<u64, Vec<usize>>,
-    hash: RandomState,
-}
-
-impl Index {
-    // All rows in this publication use the same request constructor. Keep
-    // one base and original source indices, not one expanded base per key.
-    fn insert(
-        &mut self,
-        base: &Url,
-        sources: &[ImageSource],
-        i: usize,
-        url: &Url,
-    ) -> Option<usize> {
-        let hash = self.hash.hash_one(url);
-        self.insert_at(hash, base, sources, i, url)
-    }
-    fn insert_at(
-        &mut self,
-        hash: u64,
-        base: &Url,
-        sources: &[ImageSource],
-        i: usize,
-        url: &Url,
-    ) -> Option<usize> {
-        let candidates = self.buckets.entry(hash).or_default();
-        for &row in candidates.iter() {
-            let entry = &mut self.rows[row];
-            if base.join(&sources[entry.representative].src).as_ref() == Ok(url) {
-                entry.targets.push(sources[i].entity);
-                return None;
-            }
-        }
-        let row = self.rows.len();
-        candidates.push(row);
-        self.rows.push(Row {
-            representative: i,
-            targets: vec![sources[i].entity],
-            image: None,
-            fetch_error: None,
-            http_error: None,
-        });
-        Some(row)
-    }
-}
-
-struct Driver {
-    index: Index,
     transport: Transport,
     parallel: bool,
     positions: usize,
@@ -100,11 +51,13 @@ enum Notice {
     Timer,
 }
 
-impl Driver {
-    fn new() -> Self {
+impl<'a> Driver<'a> {
+    fn new(dom: &'a mut EcsDom, document: Entity) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
-            index: Index::default(),
+            dom,
+            document,
+            rows: Vec::new(),
             transport: Transport::default(),
             parallel: false,
             positions: 0,
@@ -167,7 +120,8 @@ impl Driver {
 
     fn fail_fetch(&mut self, row: usize, reason: String) {
         self.positions -= 1;
-        self.index.rows[row].fetch_error = Some(reason);
+        self.rows[row].fetch_error = Some(reason);
+        self.dom.complete_image(&self.rows[row].attempt, None);
     }
 
     fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
@@ -191,7 +145,7 @@ impl Driver {
                         Err(reason) => return self.fail_fetch(row, reason),
                     };
                     if !is_ok_status(response.status) {
-                        self.index.rows[row].http_error = Some(response.status);
+                        self.rows[row].http_error = Some(response.status);
                     }
                     self.enqueue(row, Input::Body(response.body));
                 }
@@ -203,7 +157,7 @@ impl Driver {
             }
             Notice::Cpu(Event::Finished(row, image)) => {
                 self.active -= 1;
-                self.index.rows[row].image = image;
+                self.dom.complete_image(&self.rows[row].attempt, image);
             }
             Notice::Inline(permit) => {
                 if let Some(row) = self.tasks.keys().next().copied() {
@@ -227,6 +181,7 @@ impl Driver {
 
     fn drive(mut self, base: &Url, main: &NetworkHandle, sources: &[ImageSource]) -> Vec<Row> {
         self.parallel = sources.len() > 1;
+        let batch = ParsedImageBatch::new(self.document, base);
         let mut next = 0;
         let mut invalid = std::collections::HashSet::new();
         loop {
@@ -240,7 +195,7 @@ impl Driver {
             }
             if let Some(row) = self.transport.retry() {
                 let url = base
-                    .join(&sources[self.index.rows[row].representative].src)
+                    .join(&sources[self.rows[row].representative].src)
                     .expect("previously resolved");
                 self.submit(main, row, url);
                 continue;
@@ -248,7 +203,10 @@ impl Driver {
             if next < sources.len() && self.positions < WINDOW && self.transport.can_fill() {
                 let i = next;
                 next += 1;
-                let Ok(url) = base.join(&sources[i].src) else {
+                let Ok(work) =
+                    self.dom
+                        .bind_parsed_image(&batch, sources[i].entity, &sources[i].src)
+                else {
                     if invalid.insert(&sources[i].src) {
                         tracing::warn!(
                             "Failed to fetch image {}: invalid reference",
@@ -257,9 +215,16 @@ impl Driver {
                     }
                     continue;
                 };
-                let Some(row) = self.index.insert(base, sources, i, &url) else {
+                let Some((attempt, url)) = work else {
                     continue;
                 };
+                let row = self.rows.len();
+                self.rows.push(Row {
+                    representative: i,
+                    attempt,
+                    fetch_error: None,
+                    http_error: None,
+                });
                 self.positions += 1;
                 if url.scheme() == "data" {
                     self.enqueue(row, Input::Local(url));
@@ -276,7 +241,7 @@ impl Driver {
                 .expect("blocking wait always returns an event");
             self.apply(event);
         }
-        self.index.rows
+        self.rows
     }
 }
 
@@ -285,25 +250,23 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
     if sources.is_empty() {
         return;
     }
-    for row in Driver::new().drive(base, main, &sources) {
+    for row in Driver::new(dom, document).drive(base, main, &sources) {
+        let failed = dom
+            .image_dimensions(sources[row.representative].entity)
+            .is_none();
         let reference = || display_reference(base, &sources[row.representative].src);
         if let Some(status) = row.http_error {
-            let outcome = if row.image.is_none() {
+            let outcome = if failed {
                 "Failed to decode image"
             } else {
                 "Image"
             };
             tracing::warn!("{outcome} {} (HTTP {status})", reference());
-        } else if row.image.is_none() {
+        } else if failed {
             if let Some(reason) = row.fetch_error {
                 tracing::warn!("Failed to fetch image {}: {reason}", reference());
             } else {
                 tracing::warn!("Failed to decode image {}", reference());
-            }
-        }
-        if let Some(image) = row.image {
-            for target in row.targets {
-                let _ = dom.world_mut().insert_one(target, image.clone());
             }
         }
     }

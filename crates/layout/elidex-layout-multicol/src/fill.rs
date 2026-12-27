@@ -2,7 +2,7 @@
 //!
 //! CSS Multi-column Layout Level 1 §7.1 (column-fill) and §8.2 (overflow columns).
 
-use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, ImageData, Placement};
+use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, Placement};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::{
     BreakToken, BreakTokenData, FragmentainerContext, FragmentationType, LayoutEnv, LayoutInput,
@@ -389,7 +389,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
     for &child in children {
         let is_monolithic = dom.world().get::<&ComputedStyle>(child).is_ok_and(|style| {
             style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible
-        }) || dom.world().get::<&ImageData>(child).is_ok();
+        }) || dom.image_dimensions(child).is_some();
 
         if is_monolithic {
             if let Some(lb) = dom.output::<LayoutBox>(child) {

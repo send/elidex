@@ -38,7 +38,7 @@ fn image_builds_scene() {
 }
 
 #[test]
-fn an_image_is_painted_from_the_buffer_of_its_component() {
+fn old_lists_and_scenes_retain_their_pixels_across_replacement() {
     use elidex_ecs::{Attributes, Blob, EcsDom, ImageData};
     let bytes = Arc::new(vec![255u8; 4]);
     let mut dom = EcsDom::new();
@@ -58,15 +58,29 @@ fn an_image_is_painted_from_the_buffer_of_its_component() {
         width: 1,
         height: 1,
     };
-    dom.world_mut().insert(img, (style, layout, image)).unwrap();
+    dom.world_mut().insert(img, (style, layout)).unwrap();
+    dom.set_image_fixture(img, Some(image));
 
     let fonts = elidex_text::FontDatabase::from_fixtures(&[LATIN], "");
-    let mut scenes = [Scene::new(), Scene::new()];
-    for scene in &mut scenes {
-        build_scene(scene, &crate::build_display_list(&dom, &fonts));
-    }
-    // Held here, by the component and by each scene.
-    assert_eq!(Arc::strong_count(&bytes), 4);
+    let list = crate::build_display_list(&dom, &fonts);
+    let mut scene = Scene::new();
+    build_scene(&mut scene, &list);
+    let old = dom.image_for_paint(img).unwrap().pixels.id();
+    dom.set_image_fixture(
+        img,
+        Some(ImageData {
+            pixels: vec![0; 4].into(),
+            width: 1,
+            height: 1,
+        }),
+    );
+    assert_ne!(dom.image_for_paint(img).unwrap().pixels.id(), old);
+    assert!(dom.despawn_subtree(img));
+    assert_eq!(Arc::strong_count(&bytes), 3);
+    drop(list);
+    assert_eq!(Arc::strong_count(&bytes), 2);
+    drop(scene);
+    assert_eq!(Arc::strong_count(&bytes), 1);
 }
 
 #[test]
@@ -142,7 +156,7 @@ fn image_repeat_builds_scene() {
 /// The first row and column are partially outside the painting area.
 #[test]
 fn background_of_a_block_is_filled_to_its_end() {
-    use elidex_ecs::{Attributes, BackgroundImages, EcsDom, ImageData};
+    use elidex_ecs::{Attributes, EcsDom, ImageData};
     use elidex_plugin::background::{
         BackgroundImage, BackgroundList, BackgroundLists, BgPosition, BgPositionAxis,
     };
@@ -171,13 +185,8 @@ fn background_of_a_block_is_filled_to_its_end() {
         width: 1,
         height: 1,
     };
-    let images = BackgroundImages {
-        layers: vec![Some(Arc::new(image))],
-    };
-    dom.world_mut()
-        .insert(block, (style, layout, images))
-        .unwrap();
-
+    dom.set_background_images_fixture(block, vec![Some(image)]);
+    dom.world_mut().insert(block, (style, layout)).unwrap();
     let list = crate::build_display_list(&dom, &elidex_text::FontDatabase::new());
     let [DisplayItem::Image {
         painting_area,
