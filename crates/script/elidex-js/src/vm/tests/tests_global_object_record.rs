@@ -4,17 +4,14 @@
 #![cfg(feature = "engine")]
 #![allow(unsafe_code)]
 
-use elidex_ecs::EcsDom;
 use elidex_net::CredentialsMode;
 use elidex_plugin::WebApiSpecLevel;
-use elidex_script_session::{
-    event_handler_attr_spec_level, HandlerScope, SessionCore, EVENT_HANDLER_ATTRS,
-};
+use elidex_script_session::{event_handler_attr_spec_level, HandlerScope, EVENT_HANDLER_ATTRS};
 use url::Url;
 
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use super::super::Vm;
-use super::tests_worker::{bind_worker_vm, with_worker_vm, WORKER_URL};
+use super::tests_worker::{with_service_worker_vm, with_worker_vm, WORKER_URL};
 use super::{assert_eval_string, eval_string};
 
 /// Script helpers. `attrs` is the attributes of an own property (`WEC`, `-` for
@@ -43,24 +40,6 @@ fn helpers_not_strict() -> &'static str {
 
 fn check(source: &str, expected: &str) {
     assert_eq!(eval_string(&format!("{HELPERS}{source}")), expected);
-}
-
-pub(super) fn with_service_worker_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = dom.create_document_root();
-    let mut vm = Vm::new_service_worker(
-        Url::parse("https://example.com/").unwrap(),
-        Url::parse("https://example.com/sw.js").unwrap(),
-        true,
-        CredentialsMode::SameOrigin,
-        elidex_plugin::EngineMode::BrowserCompat,
-    );
-    // SAFETY: `session` and `dom` outlive `vm`, which is dropped first.
-    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
-    let result = f(&mut vm);
-    drop(vm);
-    result
 }
 
 /// Check `source` in a dedicated worker and in a service worker.

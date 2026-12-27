@@ -29,10 +29,9 @@ mod legacy {
     use url::Url;
 
     use super::super::super::test_helpers::with_page;
-    use super::super::tests_global_object_record::with_service_worker_vm;
     use super::super::tests_global_reference::in_worker;
     use super::super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
-    use super::super::tests_worker::js_response;
+    use super::super::tests_worker::{js_response, with_service_worker_vm};
     use super::super::tests_worker_parent::{pump_until, with_main_vm_in};
     use super::super::Vm;
 

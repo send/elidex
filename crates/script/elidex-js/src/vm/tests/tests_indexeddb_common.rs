@@ -328,6 +328,12 @@ pub(crate) const STORED: &str = r"globalThis.show = (v, seen = new Map()) => {
     if (v instanceof Blob) return 'Blob ' + v.size + ' ' + v.type;
     if (v instanceof CryptoKey)
         return 'CryptoKey ' + [v.type, v.extractable, v.algorithm.name, v.usages].join();
+    if (v instanceof DOMException)
+        return 'DOMException ' + show(v.name) + show(v.message) + v.code + props();
+    if (v instanceof DOMRectReadOnly)
+        return (v instanceof DOMRect ? 'DOMRect ' : 'DOMRectReadOnly ')
+            + [v.x, v.y, v.width, v.height].map((n) => show(n)) + props();
+    if (v instanceof ImageData) return 'ImageData ' + [v.width, v.height, bytes(v.data)];
     if (v instanceof Error) return 'Error ' + v.name + ' ' + show(v.message, seen) + props();
     return '{' + props() + '}';
 };

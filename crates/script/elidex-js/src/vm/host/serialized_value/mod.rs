@@ -11,9 +11,6 @@
 //!
 //! - `#11-file-filelist-serializable`: File and `FileList` are serializable (File
 //!   API §4, §5) and are refused (defect).
-//! - `#11-imagedata-serializable`: `ImageData` is serializable (HTML §2.7.1) and
-//!   is built as an ordinary object, so its clone is a plain object (defect). The
-//!   VM has no `ImageBitmap`.
 //! - `#11-messageport-transfer`: `MessagePort` is not transferred. The VM
 //!   transfers nothing (VM-defined), so every nonempty list is refused, where HTML
 //!   §2.7.8 step 2 admits one.
@@ -23,7 +20,7 @@
 
 pub(super) mod classify;
 mod deserialize;
-mod interfaces;
+pub(super) mod interfaces;
 mod serialize;
 #[cfg(test)]
 pub(in crate::vm) use serialize::break_next_record;

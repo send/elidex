@@ -41,6 +41,7 @@ use super::super::coerce;
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, PropertyValue, VmError};
 use super::super::VmInner;
+use super::platform_object::generic_interface;
 
 // ---------------------------------------------------------------------------
 // Accessors
@@ -306,7 +307,8 @@ pub(super) fn native_history_replace_state(
 impl VmInner {
     /// Install `globalThis.history` (WHATWG HTML §7.2.5).
     pub(in crate::vm) fn register_history_global(&mut self) {
-        let obj_id = self.create_object_with_methods(HISTORY_METHODS);
+        let obj_id = self.alloc_platform_object(generic_interface!(History), self.object_prototype);
+        self.install_methods(obj_id, HISTORY_METHODS);
         self.install_ro_accessors(obj_id, HISTORY_RO_ACCESSORS);
         let name = self.well_known.history;
         // Read-only accessor in Web IDL §3.7.6; a writable data property until
