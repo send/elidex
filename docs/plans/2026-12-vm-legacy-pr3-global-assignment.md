@@ -567,6 +567,8 @@ Order:
 1. (a) Two builds of main against each other on S1 and S2: the noise.
 2. (b) Main against main plus one instruction that is never emitted, on S1 and S2. Bound 1.02. Above it the body of the
    arm goes out of line and (b) is measured again; still above, the PM decides.
+   Result: 1.023 on S2 and 1.027 on the S1 loop that writes a global, and the same with the body out of line. The decision
+   rests on step 3, which measures the change itself: S1 0.976 to 1.001, S2 0.980.
 3. The change against main on S1 and S2: bound 1.02. This includes the move of §4.7. Above it, commit 2 alone is measured
    against main, which tells the move from the instruction; the part that is above goes out of line or back, and the step
    is repeated. Still above, the PM decides.
