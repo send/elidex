@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write;
 use std::time::Duration;
 
 fn page() -> Url {
@@ -259,7 +260,6 @@ fn a_full_single_thread_pool_can_publish_many_images() {
 #[test]
 fn disconnect_keeps_local_images_and_received_bodies() {
     let _serial = cpu::serial();
-    use std::fmt::Write;
     let mut local = String::from("data:image/png,");
     for byte in png() {
         write!(local, "%{byte:02X}").unwrap();
@@ -472,7 +472,6 @@ fn failures_preserve_the_broker_reason_and_start_timeout() {
 #[test]
 fn local_image_at_the_raw_payload_limit_and_one_byte_over() {
     let _serial = cpu::serial();
-    use std::fmt::Write;
     let mut payload = String::new();
     for byte in png() {
         write!(payload, "%{byte:02X}").unwrap();
@@ -506,7 +505,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
         let id = driver.transport.id_for(row);
         tx.send(FetchEvent::Started(
             id,
-            Instant::now() - Duration::from_secs(31),
+            Instant::now().checked_sub(Duration::from_secs(31)).unwrap(),
         ))
         .unwrap();
     }
@@ -656,7 +655,7 @@ fn expiry_snapshot_settles_one_row_per_operation() {
     driver.events = Some(rx);
     let base = page();
     let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
-    let at = Instant::now() - Duration::from_secs(31);
+    let at = Instant::now().checked_sub(Duration::from_secs(31)).unwrap();
     for row in 0..3 {
         assert!(driver.transport.submit(&main, row, page()));
         driver.positions += 1;
