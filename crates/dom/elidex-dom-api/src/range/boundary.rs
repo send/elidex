@@ -52,107 +52,72 @@ fn parent_position(node: Entity, dom: &EcsDom) -> Result<(Entity, usize), DomApi
     Ok((parent, child_index(node, dom)))
 }
 
-// A standalone Range and a live registration share the same algorithms.
-// Only the final infallible edit needs access to the stored endpoints.
-macro_rules! boundary_setters {
-    () => {
-        /// DOM §5.6 set the start of a range.
-        pub fn set_start_to_boundary(
-            &mut self,
-            node: Entity,
-            offset: usize,
-            dom: &EcsDom,
-        ) -> Result<(), DomApiError> {
-            check_boundary(node, offset, dom)?;
-            self.apply_boundary(dom, |range| range.assign_start(node, offset, dom))
-        }
-        /// DOM §5.6 setStartBefore.
-        pub fn set_start_before(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
-            let (parent, index) = parent_position(node, dom)?;
-            self.apply_boundary(dom, |range| range.assign_start(parent, index, dom))
-        }
-        /// DOM §5.6 setStartAfter.
-        pub fn set_start_after(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
-            let (parent, index) = parent_position(node, dom)?;
-            self.apply_boundary(dom, |range| range.assign_start(parent, index + 1, dom))
-        }
-        /// DOM §5.6 set the end of a range.
-        pub fn set_end_to_boundary(
-            &mut self,
-            node: Entity,
-            offset: usize,
-            dom: &EcsDom,
-        ) -> Result<(), DomApiError> {
-            check_boundary(node, offset, dom)?;
-            self.apply_boundary(dom, |range| range.assign_end(node, offset, dom))
-        }
-        /// DOM §5.6 setEndBefore.
-        pub fn set_end_before(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
-            let (parent, index) = parent_position(node, dom)?;
-            self.apply_boundary(dom, |range| range.assign_end(parent, index, dom))
-        }
-        /// DOM §5.6 setEndAfter.
-        pub fn set_end_after(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
-            let (parent, index) = parent_position(node, dom)?;
-            self.apply_boundary(dom, |range| range.assign_end(parent, index + 1, dom))
-        }
-        /// DOM §5.6 select steps 1–5. Commit both endpoints together.
-        pub fn select_node(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
-            let (parent, index) = parent_position(node, dom)?;
-            self.apply_boundary(dom, |range| {
-                range.set_start(parent, index);
-                range.set_end(parent, index + 1);
-            })
-        }
-
-        /// DOM §5.6 selectNodeContents steps 1–4.
-        pub fn select_node_contents(
-            &mut self,
-            node: Entity,
-            dom: &EcsDom,
-        ) -> Result<(), DomApiError> {
-            check_boundary_node(node, dom)?;
-            let length = node_length(node, dom);
-            self.apply_boundary(dom, |range| {
-                range.set_start(node, 0);
-                range.set_end(node, length);
-            })
-        }
-    };
-}
-
 impl LiveRangeRef {
-    boundary_setters!();
-}
-
-// Standalone ranges can always be edited. A live handle may have lost
-// its registration, in which case no registered row may be touched.
-pub(super) trait BoundaryTarget {
-    fn apply_boundary(
+    /// DOM §5.6 set the start of a range.
+    pub fn set_start_to_boundary(
         &mut self,
+        node: Entity,
+        offset: usize,
         dom: &EcsDom,
-        write: impl FnOnce(&mut Range),
-    ) -> Result<(), DomApiError>;
-}
-
-impl BoundaryTarget for Range {
-    fn apply_boundary(
-        &mut self,
-        _dom: &EcsDom,
-        write: impl FnOnce(&mut Range),
     ) -> Result<(), DomApiError> {
-        write(self);
-        Ok(())
+        check_boundary(node, offset, dom)?;
+        self.apply_boundary(dom, |range| range.assign_start(node, offset, dom))
+    }
+    /// DOM §5.6 setStartBefore.
+    pub fn set_start_before(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
+        let (parent, index) = parent_position(node, dom)?;
+        self.apply_boundary(dom, |range| range.assign_start(parent, index, dom))
+    }
+    /// DOM §5.6 setStartAfter.
+    pub fn set_start_after(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
+        let (parent, index) = parent_position(node, dom)?;
+        self.apply_boundary(dom, |range| range.assign_start(parent, index + 1, dom))
+    }
+    /// DOM §5.6 set the end of a range.
+    pub fn set_end_to_boundary(
+        &mut self,
+        node: Entity,
+        offset: usize,
+        dom: &EcsDom,
+    ) -> Result<(), DomApiError> {
+        check_boundary(node, offset, dom)?;
+        self.apply_boundary(dom, |range| range.assign_end(node, offset, dom))
+    }
+    /// DOM §5.6 setEndBefore.
+    pub fn set_end_before(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
+        let (parent, index) = parent_position(node, dom)?;
+        self.apply_boundary(dom, |range| range.assign_end(parent, index, dom))
+    }
+    /// DOM §5.6 setEndAfter.
+    pub fn set_end_after(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
+        let (parent, index) = parent_position(node, dom)?;
+        self.apply_boundary(dom, |range| range.assign_end(parent, index + 1, dom))
+    }
+    /// DOM §5.6 select steps 1–5. Commit both endpoints together.
+    pub fn select_node(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
+        let (parent, index) = parent_position(node, dom)?;
+        self.apply_boundary(dom, |range| {
+            range.set_start(parent, index);
+            range.set_end(parent, index + 1);
+        })
+    }
+
+    /// DOM §5.6 selectNodeContents steps 1–4.
+    pub fn select_node_contents(&mut self, node: Entity, dom: &EcsDom) -> Result<(), DomApiError> {
+        check_boundary_node(node, dom)?;
+        let length = node_length(node, dom);
+        self.apply_boundary(dom, |range| {
+            range.set_start(node, 0);
+            range.set_end(node, length);
+        })
     }
 }
 
 impl Range {
-    boundary_setters!();
-
     /// Set the start boundary WITHOUT spec collapse-on-cross-root /
     /// after-end logic.  Engine-indep primitive used by in-crate
     /// callers (live-range hooks, tests).  VM-side spec algorithm
-    /// uses [`Self::set_start_to_boundary`] instead.
+    /// uses [`LiveRangeRef::set_start_to_boundary`] instead.
     pub fn set_start(&mut self, node: Entity, offset: usize) {
         self.start_container = node;
         self.start_offset = offset;
@@ -183,7 +148,7 @@ impl Range {
 
     /// WHATWG §5.6 "set the start or end of a range to a boundary point"
     /// (as "set the end") step 4 sub-steps 1-2: mirror of
-    /// [`Self::set_start_to_boundary`].
+    /// [`LiveRangeRef::set_start_to_boundary`].
     pub(crate) fn assign_end(&mut self, node: Entity, offset: usize, dom: &EcsDom) {
         let new_root = dom.find_tree_root(node);
         let before_start = dom.find_tree_root(self.start_container) != new_root

@@ -114,7 +114,6 @@ impl SelectionType {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Selection API §3. Keep exception construction on the engine side.
 fn empty_selection() -> DomApiError {
     DomApiError {
@@ -410,7 +409,7 @@ impl SelectionState {
     /// shadow-including inclusive ancestor of `node` → abort (step 1);
     /// empty → `InvalidStateError` (step 2); DocumentType → throw and
     /// offset beyond the length → throw (DOM *set the start or end*
-    /// steps 1-2, run by the writes of steps 5-7); `node`'s root is not the
+    /// steps 1-2, checked before the root test and any writes); `node`'s root is not the
     /// range's root → both points to `(node, offset)` (step 5); otherwise
     /// forward / backward through DOM *set the start* / *set the end*
     /// (steps 6-7). Step 9 sets backwards if the new focus precedes the old

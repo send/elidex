@@ -637,6 +637,27 @@ fn rejected_setter_does_not_repair_or_mark_selected_range_changed() {
         elidex_script_session::DomApiErrorKind::IndexSizeError
     );
     assert!(!selection.boundaries_changed(&registry));
+    let snapshot = live.read(&dom).unwrap();
+    for (how, kind) in [
+        (
+            999,
+            elidex_script_session::DomApiErrorKind::NotSupportedError,
+        ),
+        (
+            0,
+            elidex_script_session::DomApiErrorKind::WrongDocumentError,
+        ),
+    ] {
+        let detached = dom.create_text_ownerless_fixture("z");
+        let other = Range::new(detached);
+        assert_eq!(
+            snapshot
+                .compare_boundary_points(how, &other, &dom)
+                .unwrap_err()
+                .kind,
+            kind
+        );
+    }
     let map = registry.ranges.lock().unwrap();
     let row = &map[&id];
     assert_eq!(row.version(), 0);
@@ -650,4 +671,9 @@ fn rejected_setter_does_not_repair_or_mark_selected_range_changed() {
         ),
         (deleted, 1, valid, 1)
     );
+    drop(map);
+    live.set_start_to_boundary(valid, 1, &dom).unwrap();
+    assert_eq!(registry.boundary_version(id), Some(1));
+    live.set_start_to_boundary(valid, 1, &dom).unwrap();
+    assert_eq!(registry.boundary_version(id), Some(1));
 }

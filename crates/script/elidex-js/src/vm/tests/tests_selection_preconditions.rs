@@ -822,6 +822,7 @@ fn cross_root_extend_validates_before_assignment() {
 #[test]
 fn failed_registered_setter_does_not_schedule_selectionchange() {
     with_tree(|vm| {
+        run(vm, "globalThis.b = new Range(); b.selectNodeContents(dt)");
         run(vm, "s.collapse(pre, 1); globalThis.r = s.getRangeAt(0)");
         assert_eq!(count(vm), 1.0);
         let host = vm.inner.host_data.as_mut().unwrap();
@@ -837,6 +838,17 @@ fn failed_registered_setter_does_not_schedule_selectionchange() {
             .unwrap();
         // Reproduce a stale endpoint without running the mutation hook.
         host.dom().world_mut().despawn(start).unwrap();
+        assert_eq!(
+            thrown(vm, "r.compareBoundaryPoints(999, r)"),
+            "NotSupportedError"
+        );
+        assert_eq!(
+            thrown(vm, "r.compareBoundaryPoints(0, b)"),
+            "WrongDocumentError"
+        );
+        assert_eq!(thrown(vm, "r.comparePoint(dt, 1)"), "WrongDocumentError");
+        assert_eq!(val(vm, "r.isPointInRange(dt, 1)"), "false");
+        assert_eq!(count(vm), 1.0);
         assert_eq!(thrown(vm, "r.setStart(post, 99)"), "IndexSizeError");
         assert_eq!(count(vm), 1.0);
         run(vm, "r.setStart(post, 1)");

@@ -597,6 +597,25 @@ fn registration_precedes_range_steps_after_conversion() {
     for (call, name) in cases {
         assert_name(&mut vm, call, name);
     }
+    vm.eval("globalThis.b = new Range()").unwrap();
+    let registry = &mut vm.inner.host_data.as_mut().unwrap().live_range_registry;
+    let other = elidex_dom_api::RangeId(registry.next_id_marker() - 1);
+    registry.unregister(other).unwrap();
+    assert_name(
+        &mut vm,
+        "r.compareBoundaryPoints(999, b)",
+        "InvalidStateError",
+    );
+    assert_name(
+        &mut vm,
+        "b.compareBoundaryPoints(999, r)",
+        "InvalidStateError",
+    );
+    assert_name(
+        &mut vm,
+        "r.compareBoundaryPoints(999, r)",
+        "NotSupportedError",
+    );
     let registry = &mut vm.inner.host_data.as_mut().unwrap().live_range_registry;
     assert_eq!(registry.len(), 1);
     registry.clear();

@@ -62,9 +62,10 @@ fn range_common_ancestor() {
 
 #[test]
 fn range_select_node_contents() {
-    let (dom, _root, t1, _, _) = build_range_tree();
-    let mut range = Range::new(t1);
-    range.select_node_contents(t1, &dom).unwrap();
+    let (mut dom, _root, t1, _, _) = build_range_tree();
+    let mut live = registered(&mut dom, Range::new(t1));
+    live.select_node_contents(t1, &dom).unwrap();
+    let range = live.read(&dom).unwrap();
     assert_eq!(range.start_offset, 0);
     assert_eq!(range.end_offset, 5); // "Hello" length
 }
@@ -336,8 +337,9 @@ fn range_select_node_contents_utf16() {
     let t = dom.create_text_ownerless_fixture("A\u{1F600}B");
     dom.append_child(root, t);
 
-    let mut range = Range::new(t);
-    range.select_node_contents(t, &dom).unwrap();
+    let mut live = registered(&mut dom, Range::new(t));
+    live.select_node_contents(t, &dom).unwrap();
+    let range = live.read(&dom).unwrap();
     assert_eq!(range.start_offset, 0);
     // UTF-16 length: A(1) + surrogate(2) + B(1) = 4
     assert_eq!(range.end_offset, 4);
@@ -562,8 +564,13 @@ fn shadow_contents_c() {
     let mut t = build_host_tree(LightShape::None);
     let inside = t.dom.get_parent(t.sp_text).unwrap();
     assert!(t.dom.set_text_data(t.sp_text, "in").is_some());
-    let mut r = Range::new(t.sr);
-    r.select_node_contents(t.sr, &t.dom).unwrap();
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    t.dom
+        .set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let id = registry.register(Range::new(t.sr));
+    let mut live = registry.range_ref(id).unwrap();
+    live.select_node_contents(t.sr, &t.dom).unwrap();
+    let r = live.read(&t.dom).unwrap();
     let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
     assert_eq!(
         containment::contained_roots(&resolved),
@@ -573,15 +580,10 @@ fn shadow_contents_c() {
         containment::contained_text_nodes(&resolved, &t.dom),
         [t.sp_text]
     );
-    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
-    t.dom
-        .set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
-    let id = registry.register(r);
     let mut observer = Range::new(t.sp_text);
     observer.set_start(t.sp_text, 1);
     observer.set_end(t.sp_text, 1);
     let other = registry.register(observer);
-    let live = registry.range_ref(id).unwrap();
     assert_eq!(live.read(&t.dom).unwrap().to_string(&t.dom), "in");
     let records = live.delete_contents(&mut t.dom);
     assert_eq!(records.len(), 1);
@@ -723,6 +725,7 @@ fn failed_boundary_edits_preserve_both_endpoints() {
     let mut r = Range::new(root);
     r.set_start(text, 1);
     r.set_end(end, 3);
+    let mut r = registered(&mut dom, r);
     for (result, expected) in [
         (r.set_start_to_boundary(text, 99, &dom), IndexSizeError),
         (r.set_end_to_boundary(text, 99, &dom), IndexSizeError),
@@ -737,6 +740,7 @@ fn failed_boundary_edits_preserve_both_endpoints() {
     ] {
         assert_eq!(result.unwrap_err().kind, expected);
     }
+    let r = r.read(&dom).unwrap();
     assert_eq!(
         (
             r.start_container,
@@ -753,35 +757,21 @@ fn derived_shadow_positions_keep_the_stored_parent_until_tree_model_tr() {
     let mut dom = EcsDom::new();
     let h = dom.create_element_ownerless_fixture("div", Attributes::default());
     let sr = dom.attach_shadow(h, ShadowRootMode::Open).unwrap();
-    let mut r = Range::new(h);
-    r.set_start_after(sr, &dom).unwrap();
-    assert_eq!(
+    let mut live = registered(&mut dom, Range::new(h));
+    let points = |live: &LiveRangeRef| {
+        let r = live.read(&dom).unwrap();
         (
             r.start_container,
             r.start_offset,
             r.end_container,
-            r.end_offset
-        ),
-        (h, 1, h, 1)
-    );
-    r.set_end_after(sr, &dom).unwrap();
-    assert_eq!(
-        (
-            r.start_container,
-            r.start_offset,
-            r.end_container,
-            r.end_offset
-        ),
-        (h, 1, h, 1)
-    );
-    r.select_node(sr, &dom).unwrap();
-    assert_eq!(
-        (
-            r.start_container,
-            r.start_offset,
-            r.end_container,
-            r.end_offset
-        ),
-        (h, 0, h, 1)
-    );
+            r.end_offset,
+        )
+    };
+    live.set_start_after(sr, &dom).unwrap();
+    assert_eq!(points(&live), (h, 1, h, 1));
+    live.select_node_contents(h, &dom).unwrap();
+    live.set_end_after(sr, &dom).unwrap();
+    assert_eq!(points(&live), (h, 0, h, 1));
+    live.select_node(sr, &dom).unwrap();
+    assert_eq!(points(&live), (h, 0, h, 1));
 }

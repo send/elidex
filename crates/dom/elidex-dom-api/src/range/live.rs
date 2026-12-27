@@ -397,12 +397,6 @@ pub struct LiveRangeRegistry {
     next_id: u64,
 }
 
-fn repair_registered_ranges(ranges: &mut HashMap<RangeId, RegisteredRange>, dom: &EcsDom) {
-    for entry in ranges.values_mut() {
-        entry.edit(|range| repair_boundaries(range, dom));
-    }
-}
-
 impl LiveRangeRegistry {
     /// Borrow the registration by ID for a synchronous contents algorithm.
     #[must_use]
@@ -506,7 +500,9 @@ impl LiveRangeRegistry {
     /// < 10).
     pub fn finalize_pending(&mut self, dom: &EcsDom) {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        repair_registered_ranges(&mut guard, dom);
+        for entry in guard.values_mut() {
+            entry.edit(|range| repair_boundaries(range, dom));
+        }
     }
 
     /// Read the associated range alone, without a finalize_pending scan.
@@ -593,32 +589,32 @@ pub struct LiveRangeRef {
     ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
     id: RangeId,
 }
-impl super::boundary::BoundaryTarget for LiveRangeRef {
+
+impl LiveRangeRef {
     // A rejected setter must not repair endpoints or advance a version.
     // Only enter the registry after validating the caller's arguments.
-    fn apply_boundary(
+    pub(super) fn apply_boundary(
         &mut self,
         dom: &EcsDom,
         write: impl FnOnce(&mut Range),
     ) -> Result<(), elidex_script_session::DomApiError> {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        if !guard.contains_key(&self.id) {
-            return Err(elidex_script_session::DomApiError {
+        let row = guard
+            .get_mut(&self.id)
+            .ok_or_else(|| elidex_script_session::DomApiError {
                 kind: elidex_script_session::DomApiErrorKind::InvalidStateError,
                 message: "The range is no longer registered.".into(),
-            });
-        }
-        repair_registered_ranges(&mut guard, dom);
-        guard
-            .get_mut(&self.id)
-            .expect("repair retains registrations")
-            .edit(write);
+            })?;
+        row.edit(|range| {
+            repair_boundaries(range, dom);
+            write(range);
+        });
         Ok(())
     }
-}
 
-impl LiveRangeRef {
-    pub(super) fn read(&self, dom: &EcsDom) -> Option<Range> {
+    /// Snapshot this registration. Repair dangling endpoints only on the copy.
+    #[must_use]
+    pub fn read(&self, dom: &EcsDom) -> Option<Range> {
         let mut range = self
             .ranges
             .lock()

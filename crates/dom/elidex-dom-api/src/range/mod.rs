@@ -374,7 +374,7 @@ fn child_index(child: Entity, dom: &EcsDom) -> usize {
 /// Comment (Comment IS CharacterData) — without it `Range.setStart`/`setEnd`
 /// would reject any non-zero offset into a Comment (the node would report a
 /// child count of 0).
-pub fn node_length(node: Entity, dom: &EcsDom) -> usize {
+pub(crate) fn node_length(node: Entity, dom: &EcsDom) -> usize {
     if let Ok(tc) = dom.world().get::<&TextContent>(node) {
         return tc.0.len();
     }

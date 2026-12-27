@@ -323,15 +323,17 @@ pub(super) fn detached_range_error_on(
     )
 }
 
-/// Run `f` with a shared [`Range`] borrow + `&EcsDom`, returning
-/// `Ok(value)` when the range is still registered.  Throws
-/// `InvalidStateError` if the Range was unregistered (orphaned by GC,
-/// post-`unbind` access of a retained reference).
-///
-/// `finalize_pending` runs internally inside
-/// [`elidex_dom_api::LiveRangeRegistry::with_range`] so dangling-collapse
-/// is applied transparently — VM-side code never calls
-/// `finalize_pending` directly.
+/// Read a repaired snapshot without writing back to any registration.
+fn range_snapshot(
+    ctx: &mut NativeContext<'_>,
+    id: RangeId,
+    method: &'static str,
+) -> Result<Range, VmError> {
+    live_range(ctx, id, method)?
+        .read(ctx.host().dom())
+        .ok_or_else(|| detached_range_error(ctx, method))
+}
+
 fn read_range<F, R>(
     ctx: &mut NativeContext<'_>,
     id: RangeId,
@@ -341,19 +343,7 @@ fn read_range<F, R>(
 where
     F: FnOnce(&mut NativeContext<'_>, &Range) -> Result<R, VmError>,
 {
-    // Copilot R6: retained `Range` wrappers across `Vm::unbind()`
-    // would otherwise panic in `split_dom_and_live_ranges` (which
-    // asserts `is_bound()`).  Surface as the documented detached
-    // semantics — `InvalidStateError` — so JS code can recover.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, method));
-    }
-    let host = ctx.host();
-    let (dom, registry) = host.split_dom_and_live_ranges();
-    let captured = registry.with_range(id, dom, |range, _dom| range.clone());
-    let Some(range) = captured else {
-        return Err(detached_range_error(ctx, method));
-    };
+    let range = range_snapshot(ctx, id, method)?;
     f(ctx, &range)
 }
 
@@ -631,18 +621,7 @@ fn native_range_compare_boundary_points(
     let how = super::super::coerce::to_uint16(ctx.vm, how_val)?;
     let other_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let other_id = require_range_arg(ctx, other_arg, "compareBoundaryPoints")?;
-    // Copilot R7: gate on `host_if_bound` BEFORE
-    // `split_dom_and_live_ranges` — the latter asserts on unbound
-    // `dom_ptr` and would panic for retained Range refs across
-    // `Vm::unbind()`.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, "compareBoundaryPoints"));
-    }
-    let host = ctx.host();
-    let (dom, registry) = host.split_dom_and_live_ranges();
-    let other_range = registry
-        .with_range(other_id, dom, |r, _| r.clone())
-        .ok_or_else(|| detached_range_error(ctx, "compareBoundaryPoints"))?;
+    let other_range = range_snapshot(ctx, other_id, "compareBoundaryPoints")?;
     let result = read_range(ctx, id, "compareBoundaryPoints", |ctx, r| {
         let dom = ctx.host().dom();
         r.compare_boundary_points(how, &other_range, dom)
