@@ -849,6 +849,8 @@ mod error_document_tests;
 mod document_network_tests;
 #[cfg(test)]
 mod document_turn_tests;
+#[cfg(test)]
+mod worker_end_tests;
 
 #[cfg(test)]
 mod no_document_answer_tests;
