@@ -48,6 +48,7 @@ fn high_call_site_uses_its_own_cache_slot() {
 #[test]
 fn ordinary_and_rest_parameters_share_the_source_limit() {
     use crate::compiler::{compile_script, CompileErrorKind};
+    use crate::vm::CompileOptions;
     use std::fmt::Write;
     let mut params = String::new();
     for i in 0..65_535 {
@@ -55,7 +56,7 @@ fn ordinary_and_rest_parameters_share_the_source_limit() {
     }
     for tail in ["z", "...z"] {
         let source = format!("function f({params}{tail}){{}}");
-        let err = compile_script(&source).unwrap_err();
+        let err = compile_script(&source, CompileOptions::not_installed()).unwrap_err();
         assert_eq!(err.kind, CompileErrorKind::Syntax);
         assert!(err.message.contains("Too many parameters"), "{err}");
     }

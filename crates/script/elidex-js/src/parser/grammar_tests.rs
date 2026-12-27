@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 use crate::{analyze_scopes, parse_module, parse_script};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,7 +79,7 @@ fn outcome(goal: Goal, source: &str) -> Outcome {
         Goal::Script => {
             if !parse_script(source).errors.is_empty() {
                 Outcome::ParseError
-            } else if compile_script(source).is_err() {
+            } else if compile_script(source, CompileOptions::not_installed()).is_err() {
                 Outcome::CompileError
             } else {
                 Outcome::Accepted

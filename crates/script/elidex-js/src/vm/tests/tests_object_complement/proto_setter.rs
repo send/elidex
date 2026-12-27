@@ -1,6 +1,7 @@
 //! Object initializers, ECMA-262 §§13.2.5.1 and 13.2.5.6.
 use super::eval_bool;
 use crate::compiler::{compile_script, CompileErrorKind};
+use crate::vm::CompileOptions;
 
 #[test]
 fn identifier_and_string_set_the_prototype_without_an_own_property() {
@@ -37,7 +38,7 @@ fn primitive_defines_nothing_and_preserves_order() {
 fn proto_value_skips_named_evaluation() {
     let src = "const p=Object.getPrototypeOf({__proto__:function(){}});
                typeof p==='function' && p.name===''";
-    let script = compile_script(src).unwrap();
+    let script = compile_script(src, CompileOptions::not_installed()).unwrap();
     let output = crate::bytecode::disasm::disassemble_script(&script);
     assert!(output.contains("SetLiteralPrototype"));
     assert!(!output.contains("SetFunctionName"));
@@ -76,7 +77,11 @@ fn computed_and_spread_keys_coexist_with_literal_prototype() {
 
 #[test]
 fn duplicate_static_setters_are_early_errors() {
-    let err = compile_script("({__proto__:1,'__proto__':2})").unwrap_err();
+    let err = compile_script(
+        "({__proto__:1,'__proto__':2})",
+        CompileOptions::not_installed(),
+    )
+    .unwrap_err();
     assert_eq!(err.kind, CompileErrorKind::Syntax);
     assert!(eval_bool("({__proto__:1,['__proto__']:2}).__proto__===2"));
 }

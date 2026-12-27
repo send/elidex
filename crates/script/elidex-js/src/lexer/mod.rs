@@ -7,7 +7,7 @@
 //! - Comments and whitespace
 //! - Line terminator tracking for ASI
 //!
-//! Always strict mode. No Annex B (see crate-level docs).
+//! Strict mode syntax only (see crate-level docs).
 
 mod ident;
 mod literal;
