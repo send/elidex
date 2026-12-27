@@ -2,21 +2,19 @@
 //!
 //! Extracted from `vm/globals.rs` to keep that file under the
 //! 1000-line convention.  Covers `String` / `Number` / `Boolean` /
-//! `RegExp` / `Symbol` / `BigInt` prototypes and globals, plus the
-//! `console` namespace.  `Object.prototype` / `Array.prototype` /
+//! `RegExp` / `Symbol` / `BigInt` prototypes and globals.  `Object.prototype` / `Array.prototype` /
 //! `Function.prototype` live in `globals_fundamentals.rs` and the Error
 //! constructor family in `globals_errors.rs`; the former bootstrap the
 //! prototype chain itself (Object.prototype must exist before any other
 //! prototype's `create_object_with_methods` call).
 
 use super::natives::{
-    native_console_error, native_console_log, native_console_warn, native_string_char_at,
-    native_string_char_code_at, native_string_ends_with, native_string_includes,
-    native_string_index_of, native_string_iterator, native_string_match, native_string_replace,
-    native_string_search, native_string_slice, native_string_split, native_string_starts_with,
-    native_string_substring, native_string_to_lower_case, native_string_to_upper_case,
-    native_string_trim, native_symbol_constructor, native_symbol_for, native_symbol_key_for,
-    native_symbol_prototype_to_primitive, native_symbol_prototype_to_string,
+    native_string_char_at, native_string_char_code_at, native_string_ends_with,
+    native_string_includes, native_string_index_of, native_string_iterator, native_string_match,
+    native_string_replace, native_string_search, native_string_slice, native_string_split,
+    native_string_starts_with, native_string_substring, native_string_to_lower_case,
+    native_string_to_upper_case, native_string_trim, native_symbol_constructor, native_symbol_for,
+    native_symbol_key_for, native_symbol_prototype_to_primitive, native_symbol_prototype_to_string,
     native_symbol_prototype_value_of,
 };
 use super::natives_boolean::{native_boolean_to_string, native_boolean_value_of};
@@ -515,47 +513,6 @@ impl VmInner {
         self.define_global_property(
             bigint_name,
             PropertyValue::Data(JsValue::Object(bigint_fn)),
-            PropertyAttrs::METHOD,
-        );
-    }
-
-    pub(super) fn register_console(&mut self) {
-        use super::natives::{native_console_debug, native_console_info, native_console_trace};
-        // Namespace object; omit Object.prototype so console behaves like a
-        // direct-property host object with only its own methods, matching
-        // most engines' layout more closely.
-        let console_id = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: None,
-            extensible: true,
-        });
-        // WHATWG Console §2.  Signature parity with `log` — variadic,
-        // returns undefined.  Output routes through `eprintln!` for now;
-        // the shell will swap in `host.session().log(level, ...)` later.
-        let methods: &[(&str, NativeFn)] = &[
-            ("log", native_console_log),
-            ("error", native_console_error),
-            ("warn", native_console_warn),
-            ("info", native_console_info),
-            ("debug", native_console_debug),
-            ("trace", native_console_trace),
-        ];
-        for &(name, func) in methods {
-            let fn_id = self.create_native_function(name, func);
-            let key = PropertyKey::String(self.strings.intern(name));
-            self.define_shaped_property(
-                console_id,
-                key,
-                PropertyValue::Data(JsValue::Object(fn_id)),
-                PropertyAttrs::METHOD,
-            );
-        }
-
-        let console_name = self.strings.intern("console");
-        self.define_global_property(
-            console_name,
-            PropertyValue::Data(JsValue::Object(console_id)),
             PropertyAttrs::METHOD,
         );
     }

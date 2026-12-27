@@ -6,7 +6,7 @@
 //! assert on the bounded per-VM tee buffer behind
 //! [`Vm::console_messages`] (the S5-6 B26 test-oracle accessor).
 
-use super::super::natives::{CONSOLE_CAPTURE_LIMIT, CONSOLE_CAPTURE_MSG_BYTES};
+use super::super::natives_console::{CONSOLE_CAPTURE_LIMIT, CONSOLE_CAPTURE_MSG_BYTES};
 use super::super::value::JsValue;
 use super::super::Vm;
 use super::{eval_bool, eval_number, eval_string};
