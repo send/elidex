@@ -72,7 +72,7 @@ ids, drop the subscription and withdraw unclaimed jobs. Running jobs
 release their permits on exit and discard stale results. PR 2b's document
 table will receive retirement from the content turn and withdraw work.
 
-Submit once with an absolute start deadline 30 s after window entry.
+Set an absolute start deadline 30 s after each submission attempt begins.
 The broker alone arbitrates assignment against expiry. Under T2 (#1475)
 each client has up to 64 starts, the broker has 256 by default and the
 process admission budget spans brokers. Eligible clients take turns within
@@ -81,26 +81,26 @@ network capacity. A full queue or process budget can reject before start.
 
 | Observation | Action for a live matching attempt |
 |---|---|
-| submit returns SendFailed | Settle failure immediately. No event follows for this id. |
+| submit returns SendFailed | Apply the pre-start refusal rule. No event follows for this id. |
 | submit returns an id | Map it before reading events. No response timer yet. |
 | NotStarted | Settle the expired queued attempt once. |
-| Response with error, even before Started | Settle once without retry, including admission refusal. |
+| Response with error | Before Started apply the refusal rule. Otherwise settle failure once. |
 | Started(id, at) | Set the response deadline to the reported timestamp plus 30 s, even on delayed delivery. |
 | Complete successful response | Clear the timer and hand the body to conversion. |
 
-After a pre-start refusal, pause new transport submissions until one
-other outstanding fetch in this document settles. If there is no other
-outstanding fetch, fail only the refused row and continue. Mark the pause
-before refilling, even if more window positions are free. Any subsequent
-terminal event for a live peer releases the pause, including timeout.
-Never resend the refused request. Do not pause the CPU service.
+On a pre-start refusal with other fetches outstanding, retain the row's
+position and return it to the front of the queue in source order. Wait
+for a peer to settle (including timeout) before resubmitting one deferred
+row. Several outcomes in one drain need only wake one row. Once no peer
+remains, process the deferred rows one at a time. A refusal with no peer
+is terminal. Deferral itself never wakes another row. Keep CPU work moving.
 
 T1 (#1466) runs fetches as tasks on the network runtime. Started records
 assignment before task execution or connection acquisition. Under A3
 (#1476) the pool orders eligible waiters for reusable connections and dial
 capacity inside the transport deadline. An independent key can progress.
 The owner's response deadline includes this time. Neither capacity nor
-connection waits reset either timer. Do not retry in navigation.
+connection waits reset either timer. Never retry a started fetch.
 This supersedes the caller capacity protocol and decode timeout in
 [the umbrella §5.1](2026-12-document-images.md#51-admission-and-completion).
 
@@ -124,8 +124,8 @@ Confine receiver access to one navigation function for polling and
 waiting. Use crossbeam Select over the FIFO when present and CPU
 notifications with the nearest response or broker silence deadline.
 Consume the selected event, drain again and refill before sleeping.
-Register CPU interest under the service lock and recheck availability.
-Release the lock before notifying, waiting or running any job inline.
+Select directly on the shared permit channel when unclaimed jobs remain.
+Remove a job from the inline candidates before attempting to claim it.
 Retain wakeups for starts, completion and permit release.
 
 For an id with no Started, NotStarted or Response, guard against broker
@@ -135,8 +135,9 @@ transport as disconnected and drop the subscription. This is a broker
 health check. The broker alone decides whether a start met its deadline.
 A delayed assignment at 29 s still carries its original timestamp.
 
-After draining the FIFO to Empty, expire only started ids still awaiting
-a response. A complete
+Sample the clock before each poll. For both timers use the sample from
+the final empty poll. Expire only started ids still awaiting a response
+when applying the response timer. A complete
 reply present during that drain wins even at equality or after delayed
 observation. Freeze the expired set at Empty before issuing any cancels.
 Cancel those ids and drain again. Complete body receipt
@@ -150,20 +151,18 @@ seven images each take 16 s, the sixth can finish no earlier than 32 s
 and miss its 30 s deadline. Sequential requests could all succeed.
 Track this difference under `#11-request-timeout-counts-capacity-wait`
 (CS, 2027-01-31). Keep six positions without origin-specific throttling
-or retries. Local data URLs use the same CPU service and existing parser
+or retries of started requests. Local data URLs use the same CPU service and existing parser
 without a transport timer. CPU queue delay and conversion never expire.
 
 ### §1.2 Decode and allocation lifetime
 
-Initialize the process CPU service and byte account once in shell startup
-(`app/mod.rs`). Pass the same handles through headless and pipeline setup,
-`app/navigation.rs`, `document_activation.rs`, `content/mod.rs`,
-`content/navigation.rs` and `content/iframe/load.rs` into navigation.
-Use one general Rayon pool per process, initialized at startup if absent.
-The service owns no DOM state. Acquire one of two permits at actual job
-entry. Use a shared runnable queue whose unclaimed work can also be taken
-inline. When publication runs on a Rayon thread, claim and run its own
-CPU work inline with the same permit and byte checks. Never wait for work
+Use lazy process statics for the two CPU permits and shared byte account.
+Navigation owns no dedicated threads. Rayon uses the current pool inside
+a worker and its global pool otherwise. The two permits limit concurrent
+jobs, independently of the configured thread count. Publication waits for
+its results. Process exit does not guarantee completion of abandoned work.
+Each owner keeps its own unclaimed jobs. A scheduled closure holds a weak
+reference. The owner may claim work inline with the same checks. Never wait for work
 queued behind that thread. No queued closure owns a permit. When both
 permits are busy, a release wakes eligible owners. A job never waits for
 another job. Claim or cancel queued work once, including when an inline
@@ -303,7 +302,8 @@ RGBA buffer still live as scratch.
 - D = bytes per decoded pixel times P for an intermediate that cannot be
   moved directly into the final RGBA8 blob. Use zero for direct RGBA8,
   1–3 for 8-bit gray, gray-alpha or RGB and 2, 4, 6 or 8 for 16-bit data.
-  Apply palette and transparency expansion before selecting this width.
+  For PNG add D using the decoder's expanded color type after header
+  preparation, before allocating pixels. An ignored tRNS must not hide RGB.
 - JPEG C is the number of encoded components. For sampling factors hᵢ,vᵢ,
   let X and Y be the counts of padded MCU columns and rows, rounding up
   by 8 max(hᵢ) and 8 max(vᵢ). For non-interleaved scans use the
@@ -331,8 +331,8 @@ allocation ceiling or the reader can pass one through to the codec.
 | JPEG, progressive or split sequential scans | K + L | H + D + J + 2B for i16 coefficients |
 | GIF, direct full-width rows | K + 4W | H + 8W + 2L |
 | GIF, offset or partial frame | K + 4W | H + 8W + 2L + 4F |
-| WebP, VP8 | K | H + D + 2L + V. Add F for raw alpha or 5F + T for compressed alpha |
-| WebP, VP8L | K | H + D + 2L + T. Add 4F if an opaque frame uses a temporary RGBA plane |
+| WebP, VP8 | K | H + D + 2L + V. Add F for raw alpha or 5F + T for compressed alpha, including ALPH after VP8 in an extended still |
+| WebP, VP8L | K | H + D + 2L + T. Add 4F for opaque output. Use the simple VP8L alpha bit or the extended VP8X flag |
 | Animated WebP | K | Corresponding frame bound plus 4P for the canvas and 4F for the frame, plus 3F if VP8 also materializes RGB |
 
 Require bounded row and chunk buffers. Skip PNG ICC and text chunks
@@ -384,8 +384,8 @@ size in §4 has no animation canvas and remains within budget.
   occupied past 30 s. Require one expiry and no remaining waiter.
   Exercise the 20 s hold and seven 16 s images from §1.1 with a controlled
   schedule. Compare against sequential success and assert sixth expiry.
-  With one process admission left, admit A and reject B before Started.
-  C must wait for A to finish. Test the zero-peer case separately.
+  With one admission left, admit A and delay refusal notices for B–F.
+  Require six successes in sequence. Test the zero-peer case separately.
 - R5. Repeat all six measurements through the real driver. Measure six
   queued bodies, PNG, JPEG, GIF and WebP scratch and simultaneous documents.
   Require equal initial success counts on the ordinary fixtures. Log explicit
