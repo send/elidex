@@ -256,3 +256,46 @@ fn html_collection_dot_and_computed_reads_share_named_visibility() {
     ");
     assert_eq!(out, "ok");
 }
+
+#[test]
+fn conversion_children_negative_key_uses_named_property() {
+    // Set the ID outside JS so the VM has not interned its spelling.
+    let result = run_with_setup(
+        "var list = document.body.children;
+         [list[-12345] === list[0], list[-0] === list[0]].join(',');",
+        |dom, doc| {
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+            dom.set_attribute(child, "id", "-12345");
+            assert!(dom.append_child(body, child));
+        },
+    );
+    assert_eq!(result, "true,true");
+}
+
+#[test]
+fn conversion_numeric_collection_misses_do_not_grow_the_string_pool() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    for expr in ["children", "childNodes", "attributes"] {
+        let list = vm.eval(&format!("document.body.{expr};")).unwrap();
+        vm.inner.get_element(list, JsValue::Number(-1.5)).unwrap();
+        let before = vm.inner.strings.len();
+        for i in 0..512 {
+            let key = JsValue::Number(-1_000_000_000.125 - f64::from(i));
+            assert!(matches!(
+                vm.inner.get_element(list, key).unwrap(),
+                JsValue::Undefined
+            ));
+        }
+        assert_eq!(vm.inner.strings.len(), before, "{expr}");
+    }
+    vm.unbind();
+}
