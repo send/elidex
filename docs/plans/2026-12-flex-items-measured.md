@@ -1,6 +1,6 @@
 # Flex items are measured, not probed
 
-Layout · per-PR plan of PR 5, draft 4, 2026-12-27 · under docs/plans/2026-12-intrinsic-contribution-producer.md
+Layout · per-PR plan of PR 5, draft 5, 2026-12-27 · under docs/plans/2026-12-intrinsic-contribution-producer.md
 ("the intrinsic umbrella", its unit PR 5, rows F and 7) and docs/plans/2026-12-layout-reuse-within-pass.md ("the
 layout umbrella", its §5.1 and §6) · PM 4010 (what this plan must contain, and the order PR 5 → K2-1 → K2-2 → K2-3),
 PM 2768, PM 4029 to 4040 (the measure is put right first; §7) · slots `#11-intrinsic-contribution-producer`, `#11-nested-flex-grid-items-laid-out-twice` · code read at
@@ -122,7 +122,7 @@ code is the fact. Read at 5fb8f3bbd:
   item, F1 for a block-main item, none for a replaced item. The exceptions are named (§8).
 - **Q — One measure.** One layout of a container asks for an item's content sizes at most once. One measure of a
   container asks for each item's at most once. So a measure visits each box below it once. **Exception**: below a
-  block-main item under the measure. `orthogonal_extent` measures the item and then lays it out, and that layout measures
+  block-main item under the measure. Its probe needs the item's content sizes for the cross size, and the layout it makes measures
   again. Where the writing mode alternates by level each level doubles, on main and after K2 (§6). Receiver: the
   block-extent question of the intrinsic umbrella's PR 4.
 - **S — Same box.** The box a probe or a measure sizes is the box that is then placed: the same cross size, the same
@@ -132,7 +132,7 @@ code is the fact. Read at 5fb8f3bbd:
 |---|---|
 | L × N | The measure and layout compute the three numbers of an item by the same function, from the same style. They differ only in the space they pass: a definite main size, an infinite one, or a constraint (§9.2 step 3, case C). |
 | L × X | The list holds every item once, whatever its axis. The item's axis is a field of the item, set where the list is made, and read by layout and the measure alike. |
-| L × P | The measure sends no F1 and no F3. For a block-main item it asks for the content extent through the orthogonal probe, the one way into layout main has there too. So the one list adds no way into a probe. |
+| L × P | The measure sends no F3. For a block-main item it calls `measured`, which sends the probe that main sends there through `orthogonal_extent`, under the same mark (`may_probe`). So the one list adds no probe. |
 | L × Q | The measure collects the items once and computes the min-content and the max-content size from that one collection. It does not collect once per size. |
 | L × S | A direct text run is in the measure's list and not in layout's, until the text-item PR. It is the one entry the two lists do not share; the shared function returns it as its own variant, and layout drops it at one named line. |
 | N × X | For an inline-main item the three numbers come from one pair of content sizes. For a block-main item they come from one layout: its box is the base size, its content extent is the content size suggestion and the content of the contribution. |
@@ -190,7 +190,8 @@ body`. No specification says how often an item is laid out: P and Q are engine-d
   size of 1,000,000px (row 4b of §4.3); that goes.
 - **Depth.** Every measure entry returns zero at `MAX_LAYOUT_DEPTH`, as on main. PR 5 adds no recursion that does
   not pass through `content_sizes` or the dispatch.
-- **The one way from a measure into a layout** is `orthogonal_extent`. PR 5-A opens it for an orthogonal box inside
+- **The ways from a measure into a layout** are `orthogonal_extent` and, in the flex measure in its place, `measured`; one
+  test, `may_probe`, guards both (§5.1). PR 5-A opens the first for an orthogonal box inside
   an atomic when a flex container asks for an item's sizes (§4.5). The page controls how often such boxes nest; the
   count test of §4.5 holds the cost at or below main's.
 
@@ -253,7 +254,15 @@ fit today (`shrink_to_fit_input`), so the value is the one F3 returns on main fo
 not replaced (derived: F3 asks `FitTarget::FitContent`, the entry measures and assigns the result, and the formatter
 uses the assigned size). For a stretched item of a multi-line container main's F3 asks for no fit, and the item
 fills the container; the hypothetical size is now the fit-content one, as §9.4 says. That closes
-`#11-column-flex-wrap-stretched-item-hypothetical-size`.
+`#11-column-flex-wrap-stretched-item-hypothetical-size`. A second difference: where a vertical container does not know its
+height, the entry fits a vertical item into 0, its min-content size, and `hypothetical_cross` gives the max-content
+size, as CSS Sizing 3 says for an indefinite space (read, no page run). PR 5-C's first test looks for a page; if there is one it
+becomes a row of §4.3.
+
+**One fit.** This supersedes the layout umbrella's §5.1 (a), which had F1 ask the entry for `FitTarget::FitContent`: the
+container needs the number before F1, for the stretch and for the line. `fit_inline_content` stays the one rule. After 5-C
+only the replaced items of X-c send `FitTarget::FitContent`, and after PR 5-D nothing does; 5-D deletes the variant and
+the entry's branch for it.
 
 **(b) F1 is made at that cross size.** `measured` sends one layout with the cross size assigned and its origin
 `SizeOrigin::Definite`, and `limits_by_parent` on the main axis as today. It no longer lays the item out at
@@ -286,8 +295,11 @@ percentage padding against the same width. This is the inline-axis half of
 **An orthogonal flow.** A vertical item in a row with an `auto` height and no known cross size of the container has no
 available inline space. CSS Writing Modes 4 §7.3.1 puts a constraint in its place. The engine has one stand-in for it
 today, the containing block's width (`layout_block_inner`, `available_height().unwrap_or(containing_width)`), and
-`hypothetical_cross` takes the same: the item is fit-content into that width. So F1, F4 and every other box in such a flow see one
-number, and `#11-orthogonal-flow-indefinite-available-space` puts the specification's in all of them at once. Row 7b shows the difference that is left.
+`hypothetical_cross` takes the same, through the same function: `used_inline_size`
+(crates/layout/elidex-layout-block/src/block/children/helpers.rs) becomes public, and `hypothetical_cross` keeps no copy of it. The item is
+fit-content into that width. So F1, F4 and every other box in such a flow see one
+number, and `#11-orthogonal-flow-indefinite-available-space` puts the specification's in all of them at once. The entry's own fit (`shrink_to_fit_input`) has another
+stand-in, the percentage reference or 0; it stays for atomics, and the slot's append names it. Row 7b shows the difference that is left.
 
 **A percentage below the item.** §9.4 step 7 lays the item out "with the used main size". `hypothetical_cross` is found
 before the main size, so a percentage height inside a flexed column item does not count for its cross size. Page: a
@@ -365,13 +377,14 @@ overflows by 30px, and the next box lies at x 0, on top of it. With `overflow: h
 
 So a question that takes the place of a layout asks without the mark. `LayoutEnv::no_probe` becomes a value of three
 states (NEW): as today (the walk marks the atomics of a run), never mark, marked. PR 5-0a builds it, for the content of a
-table cell. In flex, layout sets "never mark" in two questions: the content sizes of an inline-main item whose base size needs
+table cell. In flex, "never mark" is for two questions of a layout: the content sizes of an inline-main item whose base size needs
 them (in the place of F1), and those of a block-main item whose cross size needs them (in the place of F3, PR 5-C). The base
 size, the automatic minimum and the fit-content cross size are then the box's extent, 30.
 
-- **Who sets it.** `layout_flex`, in the environment it hands to `collect_flex_items`; the function never sets it. The container's own
-  measure (§5) hands down the state it was asked with. So a marked question stays marked, and an `inline-block` keeps main's 0
-  for itself. `deeper()` carries the state; a layout starts from "as today" (`from_input`).
+- **Who sets it.** `collect_flex_items`, for each question: it alone knows whether the question takes the place of a layout.
+  It does so only if its `ItemSpace` says that a layout asks. The container's own measure (§5) hands down the state it was asked
+  with. So a marked question stays marked, and an `inline-block` keeps main's 0 for itself. `deeper()` carries the
+  state; a layout starts from "as today" (`from_input`).
 - **An item with a definite basis** (`flex: 1`) is asked for its minimum only. Main sends it no F1, so its question stays as today,
   and its minimum does not count such a box, as on main. Without this, the count below would be above main's.
   Receiver: the intrinsic umbrella's PR 4.
@@ -399,15 +412,19 @@ adds them. It reads no `flex-basis`, no flex factor and no automatic minimum.
 
 After PR 5-B:
 
-- **The list.** One function in the flex crate, `flex_children` (NEW), turns a child list into the items: an
+- **The list.** One function in elidex-layout-block, `item_children` (NEW), beside `is_container_item` and
+  `text_sequence_has_content`, turns a child list into the items: an
   element that `is_container_item` accepts, or a run of adjacent text nodes that
   `text_sequence_has_content` accepts. Both callers give it `composed_children_flat`, not the
   question's filtered children: an absolutely positioned element or a comment between two text nodes must part or
   join the runs in both alike. Layout drops the text runs at one line that names
   `#11-direct-text-in-flex-and-grid-not-an-item`; the measure sizes them with the inline measure, as today.
-- **The numbers.** The measure builds its items with `collect_flex_items`, the function layout uses. What that
+  It is the one grouping rule of the intrinsic umbrella §6.4: the grid crate and the painter take it up in the text-item PR.
+- **The numbers.** The measure builds its items with `collect_flex_items`, the function layout uses. The sort by `order`,
+  today in `layout_flex`, moves into it, so that both break the same lines. What that
   function reads of the container goes into one value, `ItemSpace` (NEW): the main axis, the percentage references,
-  the main space, and what §4.2 needs of the cross axis. `FlexContext` holds one; the measure builds one from the
+  the main space, what §4.2 needs of the cross axis, and whether the asker is a layout (§4.5). The gaps by axis
+  and `ContainerSizing` are derived in `layout_flex` today; each becomes one function that both askers call. `FlexContext` holds one; the measure builds one from the
   `ContentQuestion` alone. So the measure cannot read a field that only a layout has, and that is a type, not a
   review rule. **Which axis is asked decides what is collected.** On the main axis (a row container) the three numbers.
   On the cross axis (a column container) `collect_flex_items` asks nothing of the content: it takes from the style the
@@ -420,15 +437,16 @@ After PR 5-B:
 - **Where it lives.** `compute_flex_intrinsic` moves to a new file intrinsic.rs of the flex crate (the intrinsic
   umbrella §5.2, point 3). The orchestrator's `content_sizes_by_context`
   (crates/layout/elidex-layout/src/intrinsic/mod.rs) calls it there. `collect_child_intrinsic_sizes` is deleted.
-  `run_content_sizes` and `child_reference` in intrinsic/block.rs become public for it; they are not copied.
-- **A block-main item under the measure** has the same three numbers by the same rules. Only its content size comes from
-  another place: the content extent (`natural_block_size`) of the orthogonal probe, which main's `orthogonal_extent`
-  sends too and answers with the laid-out border box. PR 5-B splits the function, so that the measure gets the extent of the
-  content without the item's stated size and limits. The probe is made at the item's `hypothetical_cross` (§4.2 (a)), as F1 is,
-  from the `ItemSpace`: in an `inline-flex` row `height: 100px` the item of row 7c is 100 wide in the measure and in layout.
-  Main probes at the max-content height and gives 20. The base size is a definite basis, or that extent; the minimum
-  is §4.5's; the contribution is §9.9.3's. Example: an `inline-flex` row > a `vertical-rl` item `flex: 0 0 100px`
-  holding 20px of columns: 100, where the bare extent would say 20. Under the "no probe" mark the extent is 0, as on main.
+  `child_reference` becomes a public method of `ContentQuestion`, and a run of text without atomics gets one public
+  function over `run_content_sizes`; neither is copied.
+- **A block-main item under the measure** has the same three numbers by the same rules and by the same function,
+  `measured` (§4.2 (b)): one probe at the item's `hypothetical_cross`, its rules for a percentage height, for the limits and for
+  a formatter that reports no content extent. Main's flex measure reaches the same probe through `orthogonal_extent`,
+  which stays as it is for the other formatters. `measured` obeys the same mark: a method of `LayoutEnv`, `may_probe` (NEW),
+  is the one test, read by both; where it says no, the content extent is 0, as on main. So in an `inline-flex` row
+  `height: 100px` the item of row 7c is 100 wide in the measure and in layout (main probes at the max-content height
+  and gives 20). Example: an `inline-flex` row > a `vertical-rl` item `flex: 0 0 100px` holding 20px of columns: 100,
+  where the bare extent would say 20. PR 5-B needs PR 5-C for this.
 
 ### §5.2 The main axis: §9.9.1.1, §9.9.1.3, §9.9.3
 
@@ -480,6 +498,7 @@ max-content. The items hold `ib` boxes as in §4.3.
 | M7 | F with `flex-direction: column; flex-wrap: wrap; height: 20px` > two items 20×20 | 20 / 20 | 20 / 40 | §9.9.2, multi-line column |
 | M7a | M7 with `max-height: 20px` in place of `height` | 20 / 20 (derived) | 20 / 40 | the same, the main size within its limits |
 | M7b | F with `flex-direction: column; flex-wrap: wrap; height: 100px` > two items `flex: 0 0 20px` holding a 20×80 box | 20 / 20 (derived) | = | by §9.9.2 40: each minimum is 80. Not taken (§5.3) |
+| M7c | F with `flex-direction: column; flex-wrap: wrap; height: 100px` > items 20 wide, `min-height: 0`, `flex: 0 0` 60px, 60px, 40px, 40px with `order` 0, 2, 1, 3 | 20 / 20 (derived) | 20 / 40 | lines are broken in `order` (§5.4 of the specification); without the sort 60 |
 | M8 | F > an item with `visibility: collapse` holding `ib(40)`, an item holding `ib(60)` | 100 / 100 | 60 / 60 | §9.9.1.1: "Considering only non-collapsed flex items" |
 | M9 | F > an item `flex: 1 1 content; width: 100px` holding three `ib(20)` | 100 / 100 | = | §9.9.3: the preferred size is the larger. In layout its base size is 60 and its minimum 20 (row 4a) |
 | M10 | F > a text run and an item | the run counts | = | the run is an item of the measure (§5.1) |
@@ -652,13 +671,13 @@ Each pull request answers one question. Lines are estimates of ADDED lines.
 
 | PR | The one question | Files | Production | Tests |
 |---|---|---|---|---|
-| **5-0a** | What are the content sizes of a table, and its column widths? | elidex-layout-table: a new intrinsic.rs, helpers.rs, algo.rs (layout gives its columns out from the same column measure); elidex-layout-block: intrinsic/table.rs goes, lib.rs (the mark of §4.5) | 250 | 550 |
+| **5-0a** | What are the content sizes of a table, and its column widths? | elidex-layout-table: a new intrinsic.rs, helpers.rs, algo.rs (layout gives its columns out from the same column measure); elidex-layout-block: intrinsic/table.rs goes, lib.rs (the mark of §4.5), intrinsic/mod.rs (`participating_children` becomes public) | 250 | 550 |
 | **5-0b** | What are the content sizes of a block with floats? | elidex-layout-block: intrinsic/block.rs | 110 | 220 |
 | **5-0c** | What are the content sizes of a multi-column container? | elidex-layout-multicol: a new intrinsic.rs; elidex-layout: intrinsic/mod.rs | 80 | 150 |
-| **5-A** | What is the flex base size of an inline-main item? | elidex-layout-flex: helpers.rs, main_size.rs, flexible_lengths.rs, algo.rs (`build_line_ranges`); elidex-layout: intrinsic/mod.rs (the test counter), tests | 80 | 420 |
-| **5-B** | What are the min-content and max-content sizes of a flex container? | elidex-layout-flex: a new intrinsic.rs, helpers.rs, main_size.rs, lib.rs; elidex-layout-block: intrinsic/block.rs (the flex half goes), intrinsic/mod.rs (the split of `orthogonal_extent`); elidex-layout: intrinsic/mod.rs | 210 | 400 |
-| **5-C** | What are the main sizes and the cross size of a block-main item? | elidex-layout-flex: helpers.rs, main_size.rs, algo.rs, rounds.rs; tests of both crates | 130 | 380 |
-| **5-D** | What does a definite cross size change in an item's main sizes? | elidex-layout-block: intrinsic/mod.rs, intrinsic/block.rs; elidex-layout-flex: helpers.rs; the three other callers of `content_sizes` (the entry, the grid crate's position.rs) | 90 | 260 |
+| **5-A** | What is the flex base size of an inline-main item? | elidex-layout-flex: helpers.rs, main_size.rs, flexible_lengths.rs, lib.rs, algo.rs (`build_line_ranges`); elidex-layout: intrinsic/mod.rs (the test counter), tests | 80 | 420 |
+| **5-B** | What are the min-content and max-content sizes of a flex container? | elidex-layout-flex: a new intrinsic.rs, helpers.rs, main_size.rs, lib.rs; elidex-layout-block: intrinsic/block.rs (the flex half goes), intrinsic/mod.rs (`item_children`, `ContentQuestion`), lib.rs (`may_probe`); elidex-layout: intrinsic/mod.rs | 220 | 420 |
+| **5-C** | What are the main sizes and the cross size of a block-main item? | elidex-layout-flex: helpers.rs, main_size.rs, algo.rs, rounds.rs; elidex-layout-block: block/sizing.rs (`fit_inline_content` takes the basis and the assignment in place of a whole input), block/children/helpers.rs; tests of both crates | 140 | 380 |
+| **5-D** | What does a definite cross size change in an item's main sizes? | elidex-layout-block: intrinsic/mod.rs, intrinsic/block.rs; elidex-layout-flex: helpers.rs, algo.rs; the three other callers of `content_sizes` (the entry, the grid crate's position.rs); `FitTarget::FitContent` goes from lib.rs and the entry | 90 | 260 |
 
 **PR 5-D in one paragraph.** `content_sizes` gains one parameter: the content-box size the box's container has set
 on the axis that is not asked, where that size is definite. Only flex passes one, for a stated cross size and for
@@ -670,8 +689,8 @@ F3 on either axis. The PR's description names `#11-button-layout`: its trigger i
 replaced sizing changes; a `<button>` keeps its natural size.
 
 **Order.** 5-0c → 5-0b → 5-0a → 5-A → 5-C → 5-B → 5-D, then K2-1. 5-A needs the first three (§7), which are
-reviewed on their own. 5-0a comes last of them: after it a table column is as wide as the measure of its cells says. 5-B and 5-C each need 5-A and not each
-other; 5-C is first because K2-3 needs it. 5-D needs 5-A and 5-C. K2-3 needs 5-A and 5-C; with 5-D after K2-2, K2-2
+reviewed on their own. 5-0a comes last of them: after it a table column is as wide as the measure of its cells says. 5-C needs 5-A, and 5-B needs both (§5.1);
+K2-3 needs 5-C too. 5-D needs 5-A and 5-C. K2-3 needs 5-A and 5-C; with 5-D after K2-2, K2-2
 names X-c as a kind and 5-D deletes it. K2-1 and K2-2 change no result, so they can be written while 5-B and 5-D
 are in review.
 
@@ -709,7 +728,7 @@ block, as the driver's file does.
 | `a_block_main_item_has_three_numbers_in_the_measure` | §5.1: the example; `flex-basis: content; width: 100px` with 20px of content; a stated minimum | 5-B |
 | `an_orthogonal_item_fits_the_stand_in_space` | §4.2: rows 7a, 7b; a hundred 20×40 boxes are 300 high in a 300px row; F1 and F4 see one height | 5-C |
 | `three_numbers_three_rules` | M9 with row 4a: contribution 100, base size 60, minimum 20 | 5-B |
-| `a_wrapped_container_has_these_sizes` | M5, M7, M7a, M7b; the single-line fallback of §5.3 with its slot named | 5-B |
+| `a_wrapped_container_has_these_sizes` | M5, M7, M7a to M7c; the single-line fallback of §5.3 with its slot named | 5-B |
 | `the_measure_counts_the_items_layout_places` | L: for each fixture of the flex suites, the entities the measure sizes are those layout places, and text runs besides; M8, M10 | 5-B |
 | `a_column_item_is_measured_at_its_cross_size` | rows 7a to 7c, 21, 23; the pages of `#11-column-flex-base-size-at-fit-content-width` and of `#11-flex-automatic-minimum-measured-at-1px` | 5-C |
 | `the_cross_size_of_a_column_item` | X5: the four values of §4.2 (a); row 22; a vertical item in a row that is not stretched (`#11-orthogonal-flex-item-fit-content-cross-size`, written first and seen to fail on main) | 5-C |
@@ -758,7 +777,8 @@ Texts cite a file and a symbol. The driver hands them to the PM; this plan edits
   `main_sizing` and `content_width` in `layout_flex` (elidex-layout-flex lib.rs) take the available width for an
   `auto` block size on a horizontal axis. Trigger: a PR of its own after PR 5-C."
 - `#11-orthogonal-flow-indefinite-available-space`: "Since PR 5-C one more place takes the containing block's width where §7.3.1 has its
-  constraint: `hypothetical_cross` (elidex-layout-flex, helpers.rs), for a vertical item in a row with no known cross space. Page: a 300px row with an
+  constraint: `hypothetical_cross` (elidex-layout-flex, helpers.rs), for a vertical item in a row with no known cross space. It reads the space with
+  `used_inline_size`, as lines and floats do. `shrink_to_fit_input` (elidex-layout) has a stand-in of its own, the percentage reference or 0. Page: a 300px row with an
   item `writing-mode: vertical-rl` that holds ten 20×40 inline-blocks: 40 wide and 300 high, by the specification 20 and 400 (derived)."
 - `#11-intrinsic-contribution-producer`: "PR 5 is docs/plans/2026-12-flex-items-measured.md §9. Row F is closed by 5-A,
   5-B and 5-C. Row 7 was right on main when PR 5 was planned and is pinned by 5-A. Rows 11 and T2 are closed by 5-0a,
@@ -804,8 +824,7 @@ min-content and max-content sizes after 5-B (M2, M3, M7, M8), and a track reads 
 2. Decided (PM 4029): the rows 5-0a and 5-0b take from the intrinsic umbrella's PR 2 and PR 3.
 3. **PR 5-D before or after K2-2?** Before: K2 needs no kind for X-c. After: K2 starts sooner. Recommendation:
    before, if its review does not hold K2-1.
-4. **The order of 5-B and 5-C.** This plan puts 5-C first, for K2. If pages matter more for a week, 5-B first.
-   Neither needs the other.
+4. Decided: 5-C before 5-B, which calls its `hypothetical_cross` and `measured`.
 5. **The inline-axis half of `#11-flex-item-percentage-after-cross-size` in 5-C.** It changes what F4 hands down,
    which is more than a size. Without it F1 and F4 see different widths (invariant S), so this plan takes it.
    Recommendation: keep it in 5-C, with its own commit and test.
