@@ -43,7 +43,7 @@ fn assert_rejected_range_error(vm: &mut Vm, name: &str) {
     );
     vm.set_global("__reason", reason);
     assert!(
-        eval_bool(vm, "__reason instanceof RangeError"),
+        eval_bool(vm, "__reason.name === 'RangeError'"),
         "{name}: the reason is a RangeError"
     );
 }

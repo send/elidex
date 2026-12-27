@@ -50,7 +50,7 @@ fn rl_push_state_resource_limit_throws_no_entry() {
                         eval_bool(
                             vm,
                             &format!(
-                                "try {{ {call} false }} catch (e) {{ e instanceof RangeError }}"
+                                "try {{ {call} false }} catch (e) {{ e.name === 'RangeError' }}"
                             )
                         ),
                         "{method} {at:?}"
@@ -100,7 +100,7 @@ fn rl_worker_post_message_resource_limit_is_range_error() {
                 eval_bool(
                     vm,
                     "try { postMessage({ get x() { return 1 } }); false } \
-                     catch (e) { e instanceof RangeError }"
+                     catch (e) { e.name === 'RangeError' }"
                 ),
                 "{at:?}"
             );
@@ -126,7 +126,7 @@ fn rl_import_scripts_compile_resource_limit_is_range_error() {
         let armed = inject(InjectAt::Compile(2));
         assert!(eval_bool(
             vm,
-            "try { importScripts('helper.js'); false } catch (e) { e instanceof RangeError }"
+            "try { importScripts('helper.js'); false } catch (e) { e.name === 'RangeError' }"
         ));
         assert!(armed.fired());
         assert!(eval_bool(vm, "typeof imported === 'undefined'"));

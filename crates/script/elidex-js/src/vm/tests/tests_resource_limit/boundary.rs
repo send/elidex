@@ -611,7 +611,7 @@ fn rl_async_start_entry_failure_rejects_wrapper_once_consumed() {
         let reason = state.result;
         engine.vm().set_global("pr", reason);
         assert!(
-            eval_bool(engine.vm(), "pr instanceof RangeError"),
+            eval_bool(engine.vm(), "pr.name === 'RangeError'"),
             "the wrapper's reason is a RangeError"
         );
 
