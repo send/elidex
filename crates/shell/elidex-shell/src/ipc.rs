@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use elidex_css::media::ColorScheme;
 use elidex_plugin::{Point, Size, Vector};
 use elidex_render::PictureUpdate;
+use elidex_script_session::DocumentTarget;
 
 pub use elidex_plugin::{channel_pair, LocalChannel};
 
@@ -401,6 +402,8 @@ pub enum BrowserToContent {
     /// The browser thread broadcasts this to all same-origin tabs except
     /// the one that originated the change.
     StorageEvent {
+        /// The documents the event is for.
+        target: DocumentTarget,
         /// The key that changed (`None` for `clear()`).
         key: Option<String>,
         /// The old value (`None` if the key was newly set or cleared).
@@ -417,11 +420,14 @@ pub enum BrowserToContent {
         /// `true` when the tab becomes visible, `false` when hidden.
         visible: bool,
     },
-    /// Another tab is requesting an `IndexedDB` version change (W3C `IndexedDB` §2.4).
+    /// Another tab is requesting an `IndexedDB` version change (W3C `IndexedDB` §5.1
+    /// step 10.2, §5.3 step 6).
     ///
     /// This tab should fire `versionchange` events on all open connections
     /// to the named database and close them.
     IdbVersionChange {
+        /// The documents whose connections get the event.
+        target: DocumentTarget,
         /// Correlation ID for matching responses to requests.
         request_id: u64,
         /// Database name.
@@ -550,7 +556,8 @@ pub enum ContentToBrowser {
     OpenNewTab(url::Url),
     /// Request the browser thread to focus the window (from `window.focus()`).
     FocusWindow,
-    /// `IndexedDB` open/delete is requesting a version change (W3C `IndexedDB` §2.4).
+    /// `IndexedDB` open/delete is requesting a version change (W3C `IndexedDB` §5.1
+    /// step 10, §5.3).
     ///
     /// Browser thread broadcasts `IdbVersionChange` to other same-origin tabs
     /// and currently sends `IdbUpgradeReady` immediately (TODO(M4-10): wait for
