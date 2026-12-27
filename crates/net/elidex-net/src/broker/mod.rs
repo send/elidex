@@ -55,6 +55,7 @@ mod dispatch;
 mod handle;
 mod issuer;
 mod register;
+mod registry;
 mod renderer;
 mod requests;
 
@@ -62,7 +63,7 @@ pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
-pub use issuer::NetworkFamily;
+pub use issuer::NetworkRoot;
 
 // ---------------------------------------------------------------------------
 // ID types
@@ -81,10 +82,6 @@ pub use issuer::NetworkFamily;
 /// ```
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FetchId(u64);
-
-/// Broker-local lookup key for all the clients that end together.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct FamilyId(u64);
 
 /// Monotonic counter for fetch request IDs.
 static FETCH_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -199,9 +196,6 @@ enum NetworkProcessControl {
     RegisterRenderer {
         /// Unique client identifier.
         client_id: u64,
-        /// The family of the handle. The broker registers no client of a family
-        /// that has ended: it drops `ack_tx` instead.
-        family: FamilyId,
         ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
         /// Channel to send responses/events to this renderer.
         response_tx: renderer::Output,
@@ -214,8 +208,8 @@ enum NetworkProcessControl {
         /// Client ID to remove.
         client_id: u64,
     },
-    /// End every client of a family, and each one that registers later.
-    EndFamily(FamilyId),
+    /// Filter stale request notifications after retiring a branch.
+    PruneRetired,
     /// Shutdown the Network Process.
     Shutdown,
 }

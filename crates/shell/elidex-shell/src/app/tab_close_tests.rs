@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use elidex_net::broker::{spawn_network_process, NetworkFamily, NetworkHandle};
+use elidex_net::broker::{spawn_network_process, NetworkHandle, NetworkRoot};
 use elidex_storage_core::WebStorageManager;
 
 use super::tab::{TabId, TabManager};
@@ -32,7 +32,7 @@ fn threaded_app() -> App {
 /// receiver gets a wake for each message of the thread, and one for its end.
 fn add_tab(
     app: &mut App,
-    family: NetworkFamily,
+    family: NetworkRoot,
     page: impl FnOnce(BrowserChannel) + Send + 'static,
 ) -> (TabId, Receiver<()>) {
     let (browser, raw) = channel_pair();
@@ -64,7 +64,7 @@ struct Held {
 /// Adds a [`Held`] tab. Its thread ends with `at_end`.
 fn held_tab(app: &mut App, at_end: impl FnOnce(&BrowserChannel) + Send + 'static) -> Held {
     let (word, wait) = unbounded();
-    let family = NetworkHandle::disconnected().family();
+    let family = NetworkRoot::disconnected();
     let (id, wakes) = add_tab(app, family, move |endpoint| {
         let _ = wait.recv_timeout(LIMIT);
         at_end(&endpoint);
@@ -83,7 +83,7 @@ impl Held {
 /// Adds a tab whose page's end stays with the test.
 fn open_tab(app: &mut App) -> (TabId, BrowserChannel) {
     let (hand_over, endpoint) = unbounded();
-    let family = NetworkHandle::disconnected().family();
+    let family = NetworkRoot::disconnected();
     let (id, _) = add_tab(app, family, move |endpoint| {
         hand_over.send(endpoint).unwrap();
     });
@@ -215,10 +215,10 @@ fn a_forced_removal_ends_the_fetch_that_the_thread_waits_for() {
 
     let mut app = threaded_app();
     let process = spawn_network_process(client(true));
-    let handle = process.create_renderer_handle();
+    let (owner, handle) = process.create_tab_network();
     app.network_process = Some(process);
     let (done, result) = unbounded();
-    let (id, _wakes) = add_tab(&mut app, handle.family(), move |_endpoint| {
+    let (id, _wakes) = add_tab(&mut app, owner, move |_endpoint| {
         let request = elidex_net::Request {
             method: "GET".to_owned(),
             url: silent,
@@ -386,9 +386,9 @@ fn an_application_without_tabs_is_finished_only_after_its_first_tab() {
 fn normal_removal_retires_the_retained_network() {
     let mut app = threaded_app();
     let process = spawn_network_process(client(true));
-    let handle = process.create_renderer_handle();
+    let (owner, handle) = process.create_tab_network();
     app.network_process = Some(process);
-    let (id, wakes) = add_tab(&mut app, handle.family(), |_| {});
+    let (id, wakes) = add_tab(&mut app, owner, |_| {});
     wakes.recv_timeout(LIMIT).unwrap();
     app.request_close(id, Instant::now());
     app.pump_browser_messages();
@@ -403,7 +403,7 @@ fn normal_removal_retires_the_retained_network() {
 fn a_tab_keeps_its_last_picture_when_the_content_thread_ends() {
     let mut app = threaded_app();
     let network = NetworkHandle::disconnected();
-    let family = network.family();
+    let family = NetworkRoot::disconnected();
     let (browser, content) = channel_pair();
     let (woken, wakes) = unbounded();
     let size = elidex_plugin::Size::new(800., 600.);

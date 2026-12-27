@@ -262,8 +262,7 @@ impl App {
             .network_process
             .as_ref()
             .expect("threaded-mode initial spawn requires a network process");
-        let nh = np.create_renderer_handle();
-        let family = nh.family();
+        let (family, nh) = np.create_tab_network();
         let jar = Arc::clone(np.cookie_jar());
         let web_storage = Arc::clone(self.origin_storage.web_storage());
         let wake = Self::wake_or_noop(self.wake_proxy.as_ref());

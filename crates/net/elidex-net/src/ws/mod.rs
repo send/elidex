@@ -194,7 +194,7 @@ pub struct WsHandle {
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal.  Triggered by the broker
     /// during teardown ([`crate::broker::NetworkProcessHandle::shutdown`]
-    /// / [`crate::broker::NetworkProcessHandle::unregister_renderer`])
+    /// / [`crate::broker::NetworkRoot::end`])
     /// so the worker exits within bounded time even if the
     /// underlying socket is stuck on a never-completing read
     /// (server alive but silent post-handshake).  Without this

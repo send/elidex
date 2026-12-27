@@ -350,8 +350,7 @@ impl App {
             let title = crate::chrome::window_title(&url);
             let chrome = crate::chrome::ChromeState::new(Some(&url));
             if let Some(np) = &self.network_process {
-                let nh = np.create_renderer_handle();
-                let family = nh.family();
+                let (family, nh) = np.create_tab_network();
                 let jar = Arc::clone(np.cookie_jar());
                 let web_storage = Arc::clone(self.origin_storage.web_storage());
                 // Mint via the disjoint `wake_proxy` field (an associated fn, not
@@ -406,7 +405,7 @@ mod tests {
             std::thread::spawn(|| {}),
             crate::chrome::ChromeState::new(None),
             String::new(),
-            elidex_net::broker::NetworkHandle::disconnected().family(),
+            elidex_net::broker::NetworkRoot::disconnected(),
         );
         app.tab_manager = Some(tabs);
         let mut repaint = Repaint::default();
@@ -506,7 +505,7 @@ mod tests {
                     thread,
                     crate::chrome::ChromeState::new(None),
                     String::new(),
-                    elidex_net::broker::NetworkHandle::disconnected().family(),
+                    elidex_net::broker::NetworkRoot::disconnected(),
                 );
                 app.tab_manager = Some(tabs);
                 let mut repaint = Repaint::default();

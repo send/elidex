@@ -38,14 +38,13 @@ pub struct FetchSubscription {
 }
 
 impl NetworkHandle {
-    /// Register a sibling with a private ordered start and completion stream.
+    /// Register a child with a private ordered start and completion stream.
     /// The timeout can shorten the usual registration ceiling.
     pub fn subscribe_fetches(
         &self,
         timeout: Duration,
     ) -> Result<FetchSubscription, RegistrationError> {
-        let (handle, status) =
-            self.register_sibling(timeout.min(super::register::REGISTER_ACK_TIMEOUT));
+        let (handle, status) = self.register_endpoint(Some(self.client_id), timeout);
         let (tx, events) = super::delivery::channel();
         #[cfg(feature = "test-hooks")]
         if handle.mock_responses.is_some() {

@@ -126,9 +126,7 @@ impl App {
     /// Take the tab `id` out. If it was active, its neighbour becomes active.
     fn remove_tab(&mut self, id: TabId) -> Option<Tab> {
         let (tab, successor) = self.tab_manager.as_mut()?.remove(id)?;
-        if let Some(process) = &self.network_process {
-            process.end_family(tab.network_family.clone());
-        }
+        tab.network_root.end();
         if let Some(successor) = successor {
             self.activate_tab(successor);
         }

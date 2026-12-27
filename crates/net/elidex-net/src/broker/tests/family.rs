@@ -51,11 +51,10 @@ fn fetch(
 #[test]
 fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
     let process = spawn_network_process(test_client());
-    let first = process.create_renderer_handle();
+    let (family, first) = process.create_tab_network();
     let sibling = first.create_sibling_handle();
     let nested = sibling.create_sibling_handle();
     let other = process.create_renderer_handle();
-    let family = first.family();
 
     let (url, connections) = unanswered();
     let members = [first, sibling, nested].map(|handle| fetch(handle, &url));
@@ -64,7 +63,7 @@ fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
     let answered = fetch(other, &url);
     let mut connection = connections.recv_timeout(LIMIT).unwrap();
 
-    process.end_family(family);
+    family.end();
 
     for member in members {
         let (handle, response) = member.recv_timeout(LIMIT).expect("the fetch must end");
@@ -90,8 +89,7 @@ fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
 #[test]
 fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
     let process = spawn_network_process(test_client());
-    let first = process.create_renderer_handle();
-    let family = first.family();
+    let (family, first) = process.create_tab_network();
     let second = first.create_sibling_handle();
     drop(first);
     let (frame, _broker) = second
@@ -101,7 +99,7 @@ fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
     let (url, connections) = unanswered();
     let answered = fetch(frame, &url);
     let _held = connections.recv_timeout(LIMIT).unwrap();
-    process.end_family(family);
+    family.end();
     let (frame, response) = answered.recv_timeout(LIMIT).unwrap();
     assert!(response.is_err());
     assert!(matches!(
@@ -117,10 +115,10 @@ fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
 #[test]
 fn retirement_during_spawn_discards_the_whole_broker() {
     let process = spawn_network_process(test_client());
-    let root = process.create_renderer_handle();
+    let (family, root) = process.create_tab_network();
     let frame = root
         .create_frame_network(|| {
-            process.end_family(root.family());
+            family.end();
             Ok(spawn_network_process(test_client()))
         })
         .unwrap();

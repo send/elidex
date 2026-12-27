@@ -26,8 +26,7 @@ use crate::NetClient;
 
 use super::cancel::{Blocking, CancelMap, CancelMapEntryGuard, Reply, Running};
 use super::{
-    BrokerRequest, FamilyId, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
-    Request,
+    BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
 };
 
 #[cfg(test)]
@@ -119,7 +118,6 @@ pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 /// A registered renderer.
 struct Client {
     started: usize,
-    family: FamilyId,
     ended: Arc<std::sync::atomic::AtomicBool>,
     response_tx: super::renderer::Output,
 }
@@ -663,7 +661,6 @@ impl NetworkProcessState {
         match ctrl {
             NetworkProcessControl::RegisterRenderer {
                 client_id,
-                family,
                 ended,
                 response_tx,
                 ack_tx,
@@ -677,7 +674,6 @@ impl NetworkProcessState {
                     client_id,
                     Client {
                         started: 0,
-                        family,
                         ended,
                         response_tx,
                     },
@@ -692,16 +688,7 @@ impl NetworkProcessState {
                 self.unregister_client(client_id);
                 true
             }
-            NetworkProcessControl::EndFamily(family) => {
-                let members: Vec<u64> = self
-                    .clients
-                    .iter()
-                    .filter(|(_, client)| client.family == family)
-                    .map(|(&client_id, _)| client_id)
-                    .collect();
-                for client_id in members {
-                    self.unregister_client(client_id);
-                }
+            NetworkProcessControl::PruneRetired => {
                 self.requests.discard_retired();
                 true
             }
@@ -767,7 +754,6 @@ mod tests {
             cid,
             Client {
                 started: 0,
-                family: FamilyId(cid),
                 ended: Arc::default(),
                 response_tx: tx.into(),
             },
@@ -814,7 +800,6 @@ mod tests {
             cid,
             Client {
                 started: 0,
-                family: FamilyId(cid),
                 ended: Arc::default(),
                 response_tx: tx.into(),
             },
@@ -966,7 +951,6 @@ mod tests {
             cid,
             Client {
                 started: 0,
-                family: FamilyId(cid),
                 ended: Arc::default(),
                 response_tx: resp_tx.into(),
             },

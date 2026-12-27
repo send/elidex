@@ -10,13 +10,12 @@ pub(super) fn register(
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
 ) {
-    register_family(state, client_id, FamilyId(client_id), Arc::default())
+    register_family(state, client_id, Arc::default())
 }
 
 fn register_family(
     state: &mut NetworkProcessState,
     client_id: u64,
-    family: FamilyId,
     ended: Arc<AtomicBool>,
 ) -> (
     RequestSender,
@@ -27,7 +26,6 @@ fn register_family(
     assert!(
         state.handle_control(NetworkProcessControl::RegisterRenderer {
             client_id,
-            family,
             ended,
             response_tx: response_tx.into(),
             ack_tx
@@ -105,10 +103,9 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
     let mut state = NetworkProcessState::new(4);
     state.active_workers = 4;
     let client = Arc::new(NetClient::default());
-    let family = FamilyId(1);
     let ended = Arc::new(AtomicBool::new(false));
-    let (a, _ra) = register_family(&mut state, 1, family, ended.clone());
-    let (b, _rb) = register_family(&mut state, 2, family, ended.clone());
+    let (a, _ra) = register_family(&mut state, 1, ended.clone());
+    let (b, _rb) = register_family(&mut state, 2, ended.clone());
     let (other, _rc) = register(&mut state, 3);
     fetch(&a);
     fetch(&b);
@@ -121,7 +118,10 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
     }
     let second = fetch(&other);
     ended.store(true, Ordering::Release);
-    state.handle_control(NetworkProcessControl::EndFamily(family));
+    for client_id in [1, 2] {
+        state.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
+    }
+    state.handle_control(NetworkProcessControl::PruneRetired);
     assert!(state.waiting.is_empty());
     for sender in [a, b] {
         assert!(sender
@@ -138,15 +138,13 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
 #[test]
 fn ended_family_declines_registration_without_a_receiver() {
     let mut state = NetworkProcessState::new(1);
-    let family = FamilyId(1);
     let ended = Arc::new(AtomicBool::new(false));
     ended.store(true, Ordering::Release);
-    state.handle_control(NetworkProcessControl::EndFamily(family));
+
     let (response_tx, _responses) = crossbeam_channel::unbounded();
     let (ack_tx, ack) = crossbeam_channel::bounded(1);
     state.handle_control(NetworkProcessControl::RegisterRenderer {
         client_id: 2,
-        family,
         ended,
         response_tx: response_tx.into(),
         ack_tx,
@@ -397,7 +395,11 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
     let (tx, rx) = crossbeam_channel::unbounded();
     let tx = Arc::new(tx);
     let control = Arc::clone(&tx);
-    let root = std::thread::spawn(move || crate::broker::NetworkFamily::root(&control));
+    let root = std::thread::spawn(move || {
+        crate::broker::issuer::Scope::new(Default::default())
+            .issue(&control, None, "test", Duration::from_millis(500))
+            .0
+    });
     let mut state = NetworkProcessState::new(1);
     state.handle_control(rx.recv_timeout(Duration::from_secs(3)).unwrap());
     let root = root.join().unwrap();
@@ -405,7 +407,7 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
     state.active_workers = 1;
     let queued = root.fetch_async(Request::default());
     state.drain_requests(&client);
-    root.family().end();
+    root.scope.end();
     let late = root.fetch_async(Request::default());
     state.active_workers = 0;
     state.start_waiting_fetches(&client);

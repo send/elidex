@@ -546,8 +546,7 @@ impl App {
         let Some(np) = &self.network_process else {
             return;
         };
-        let nh = np.create_renderer_handle();
-        let family = nh.family();
+        let (family, nh) = np.create_tab_network();
         let jar = std::sync::Arc::clone(np.cookie_jar());
         let web_storage = std::sync::Arc::clone(self.origin_storage.web_storage());
         let (browser_ch, content_ch) =

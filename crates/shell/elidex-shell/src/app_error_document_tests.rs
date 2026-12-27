@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use elidex_net::broker::NetworkHandle;
+use elidex_net::broker::{NetworkHandle, NetworkRoot};
 use elidex_plugin::Vector;
 use elidex_script_session::NavigationType;
 
@@ -274,7 +274,7 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
         thread,
         ChromeState::new(None),
         String::new(),
-        NetworkHandle::disconnected().family(),
+        NetworkRoot::disconnected(),
     );
     app.tab_manager = Some(tabs);
 

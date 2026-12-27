@@ -10,12 +10,12 @@
 //! - [`REGISTER_ACK_TIMEOUT`] — 500 ms upper bound on the
 //!   `RegisterRenderer` ack wait.  See the doc comment for the
 //!   trade-off rationale.
-//! - [`register_with_timeout`] lets subscribers shorten that ceiling.
+//! - [`send_registration`] lets subscribers shorten that ceiling.
 
 use super::RegistrationError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{requests::RequestSender, FamilyId, NetworkProcessControl};
+use super::{requests::RequestSender, NetworkProcessControl};
 
 /// Slot #10.6c: upper bound a renderer-creation call waits for
 /// the broker's `RegisterRenderer` ack.
@@ -53,12 +53,12 @@ use super::{requests::RequestSender, FamilyId, NetworkProcessControl};
 /// preventing pair is processed in order — Copilot R1 F1).
 pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Slot #10.6c: send `RegisterRenderer { client_id, family,
+/// Slot #10.6c: send `RegisterRenderer { client_id,
 /// response_tx, ack_tx }` on `control_tx` and block on the ack receiver up
 /// to [`REGISTER_ACK_TIMEOUT`].  Returns an error when the caller
 /// should construct a **pre-unregistered** [`super::handle::NetworkHandle`]
 /// (the ack was lost — broker is hung or already gone — or the
-/// broker refused it because `family` has ended),
+/// broker refused it because the parent has retired),
 /// and the connection sender on a healthy ack.
 ///
 /// `caller_label` distinguishes the warn-log emit site
@@ -74,21 +74,49 @@ pub(super) const REGISTER_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 /// correctness here (the broker has already inserted into
 /// `clients` by the time it sends the ack — buffering one element
 /// for the broker to release the channel immediately is fine).
-pub(super) fn register_with_timeout(
+#[cfg(test)]
+fn register_with_timeout(
     control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
     client_id: u64,
-    family: FamilyId,
     ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
     response_tx: super::renderer::Output,
     caller_label: &'static str,
     timeout: Duration,
 ) -> Result<RequestSender, RegistrationError> {
+    send_registration(
+        control_tx,
+        client_id,
+        ended,
+        response_tx,
+        caller_label,
+        timeout,
+    )?
+    .receive()
+}
+
+pub(super) struct PendingRegistration {
+    registry: Option<super::registry::ClientRegistry>,
+    control: Option<crossbeam_channel::Sender<NetworkProcessControl>>,
+    client_id: u64,
+    caller: &'static str,
+    ack: crossbeam_channel::Receiver<RequestSender>,
+    deadline: Instant,
+}
+
+pub(super) fn send_registration(
+    control_tx: &crossbeam_channel::Sender<NetworkProcessControl>,
+    client_id: u64,
+    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    response_tx: super::renderer::Output,
+    caller_label: &'static str,
+    timeout: Duration,
+) -> Result<PendingRegistration, RegistrationError> {
+    let deadline = Instant::now() + timeout.min(REGISTER_ACK_TIMEOUT);
     let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
 
     if control_tx
         .send(NetworkProcessControl::RegisterRenderer {
             client_id,
-            family,
             ended,
             response_tx,
             ack_tx,
@@ -108,78 +136,133 @@ pub(super) fn register_with_timeout(
         return Err(RegistrationError::Disconnected);
     }
 
-    match ack_rx.recv_timeout(timeout) {
-        Ok(sender) => Ok(sender),
-        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-            tracing::warn!(
-                client_id,
-                caller = caller_label,
-                timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                "RegisterRenderer ack timed out — broker may be hung; \
-                 returning a pre-unregistered handle (fetch_async / \
-                 fetch_blocking will surface a synthetic 'renderer \
-                 unregistered' Err; cancel_fetch / send return false)"
-            );
-            // Slot #10.6c (Copilot R1 F1): the Register message
-            // is still in flight on `control_tx` — a broker that
-            // is merely stalled (not dead) may eventually drain
-            // it and insert `client_id` into `clients`, leaving
-            // an orphan entry whose response_tx is held by a
-            // renderer that will never read from it.  Pre-emptively
-            // queue the matching `UnregisterRenderer` so when the
-            // broker resumes draining, the FIFO order on
-            // `control_tx` guarantees Register is processed
-            // first (insert) and our follow-up second
-            // (synthesise / close / cancel / clients.remove).
-            // No reliance on the caller's eventual
-            // `NetworkHandle::Drop` — pre-unregistered handles
-            // can outlive their factory call by an unbounded
-            // amount under embedder control.
-            //
-            // Best-effort: if the broker exits between the
-            // timeout and this send, the channel is now
-            // disconnected and the send fails silently — that's
-            // fine, the broker exit drops `control_rx`
-            // unconditionally so any orphan would have been
-            // dropped too.
-            super::issuer::unregister(control_tx, client_id);
-            Err(RegistrationError::Timeout)
+    Ok(PendingRegistration {
+        registry: None,
+        control: Some(control_tx.clone()),
+        client_id,
+        caller: caller_label,
+        ack: ack_rx,
+        deadline,
+    })
+}
+
+impl PendingRegistration {
+    pub(super) fn tracked(mut self, registry: super::registry::ClientRegistry) -> Self {
+        self.registry = Some(registry);
+        self
+    }
+
+    pub(super) fn id(&self) -> u64 {
+        self.client_id
+    }
+
+    pub(super) fn receive(mut self) -> Result<RequestSender, RegistrationError> {
+        match self.ack.recv_deadline(self.deadline) {
+            Ok(sender) if Instant::now() < self.deadline => {
+                if let Some(registry) = &self.registry {
+                    if !registry.publish(self.client_id, self.deadline) {
+                        return Err(RegistrationError::Disconnected);
+                    }
+                }
+                self.registry = None;
+                self.control = None;
+                Ok(sender)
+            }
+            Ok(_) | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                tracing::warn!(
+                    client_id = self.client_id,
+                    caller = self.caller,
+                    "RegisterRenderer ack timed out"
+                );
+                Err(RegistrationError::Timeout)
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                // A rejected registration or a closed broker has no live entry.
+                self.control = None;
+                Err(RegistrationError::Disconnected)
+            }
         }
-        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-            tracing::warn!(
-                client_id,
-                caller = caller_label,
-                "RegisterRenderer ack channel disconnected — the family has \
-                 ended or the broker exited before acking; returning a \
-                 pre-unregistered handle"
-            );
-            // No follow-up needed: Disconnected means the broker
-            // dropped the ack because the family has ended, or
-            // exited without sending it, which means the
-            // Register message was either never processed (and
-            // got dropped along with `control_rx`) OR the ack_tx
-            // was dropped without a send.  Either way there is
-            // no live `clients` entry to clean up.
-            Err(RegistrationError::Disconnected)
+    }
+}
+
+impl Drop for PendingRegistration {
+    fn drop(&mut self) {
+        // A timeout or abandonment must follow Register on the same FIFO,
+        // even if the broker has not processed the request yet.
+        if let Some(registry) = &self.registry {
+            registry.retire(self.client_id);
+        } else if let Some(control) = &self.control {
+            super::issuer::unregister(control, self.client_id);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    //! Slot #10.6c unit tests for [`register_with_timeout`].  The
+    //! Slot #10.6c unit tests for [`send_registration`].  The
     //! integration coverage in `broker/tests/lifecycle.rs`
     //! exercises the live-broker happy path and the broker-
     //! exited disconnect path, but the **timeout** branch is
     //! hard to trigger with a real broker (we'd have to hang
     //! the broker thread for >`REGISTER_ACK_TIMEOUT`).  These
-    //! tests drive [`register_with_timeout`] directly with
+    //! tests drive [`send_registration`] directly with
     //! a tight injected timeout against a manually-controlled
     //! `control_rx` so the timeout / pre-unregistered cleanup
     //! branches fire deterministically in milliseconds.
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn abandoning_registration_withdraws_once_even_before_the_broker_reads_it() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (output, _events) = super::super::renderer::Pending::default().channel();
+        let pending = send_registration(
+            &tx,
+            42,
+            std::sync::Arc::default(),
+            output,
+            "test",
+            REGISTER_ACK_TIMEOUT,
+        )
+        .unwrap();
+        drop(pending);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(NetworkProcessControl::RegisterRenderer { client_id: 42, .. })
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(NetworkProcessControl::UnregisterRenderer { client_id: 42 })
+        ));
+        assert!(rx.is_empty());
+    }
+
+    #[test]
+    fn queued_ack_cannot_publish_after_the_deadline() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (output, _events) = super::super::renderer::Pending::default().channel();
+        let pending = send_registration(
+            &tx,
+            42,
+            std::sync::Arc::default(),
+            output,
+            "test",
+            Duration::ZERO,
+        )
+        .unwrap();
+        let NetworkProcessControl::RegisterRenderer { ack_tx, .. } = rx.try_recv().unwrap() else {
+            panic!("expected registration");
+        };
+        let mut requests = crate::broker::requests::Requests::new();
+        ack_tx.send(requests.register(42)).unwrap();
+        assert!(matches!(pending.receive(), Err(RegistrationError::Timeout)));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(NetworkProcessControl::UnregisterRenderer { client_id: 42 })
+        ));
+        assert!(rx.is_empty());
+    }
 
     /// Slot #10.6c (Copilot R1 F1) regression: when the ack
     /// times out, `register_with_timeout` must NOT leave the
@@ -203,7 +286,6 @@ mod tests {
         let sender = register_with_timeout(
             &control_tx,
             999,
-            FamilyId(999),
             std::sync::Arc::default(),
             response_tx,
             "test",
@@ -264,7 +346,6 @@ mod tests {
         let sender = register_with_timeout(
             &control_tx,
             42,
-            FamilyId(42),
             std::sync::Arc::default(),
             response_tx,
             "test",
@@ -304,7 +385,6 @@ mod tests {
         let sender = register_with_timeout(
             &control_tx,
             7,
-            FamilyId(7),
             std::sync::Arc::default(),
             response_tx,
             "test",
@@ -324,111 +404,29 @@ mod tests {
         ));
     }
 
-    /// Slot #10.6c (Copilot R12 F1) regression: distinct from
-    /// the SendError fast-fail path
-    /// (`send_error_fast_fail_when_broker_already_gone`), the
-    /// `RecvTimeoutError::Disconnected` branch fires when the
-    /// broker received the RegisterRenderer message (taking
-    /// ownership of `ack_tx`) but exited before sending
-    /// the registration reply — at that point all senders for the
-    /// ack channel are dropped and `recv_timeout` returns
-    /// `Disconnected` rather than `Timeout`.  This branch
-    /// **intentionally** does NOT emit a follow-up
-    /// `UnregisterRenderer` (unlike the timeout branch),
-    /// because Disconnect means the broker is gone and the
-    /// orphan-cleanup it would have served is vacuous.  We
-    /// simulate it with a surrogate that consumes the message
-    /// but never acks, then exits — dropping `ack_tx`.
     #[test]
     fn disconnected_path_returns_pre_unregistered_without_followup_unregister() {
-        let (control_tx, control_rx) = crossbeam_channel::unbounded();
-        let (response_tx, _response_rx) = super::super::renderer::Pending::default().channel();
-
-        // Run the helper on a separate thread so the test
-        // thread can play the surrogate broker role inline:
-        // recv the Register message and drop it (releasing
-        // `ack_tx`, which disconnects the ack channel for the
-        // helper) while keeping `control_rx` alive — that lets
-        // us drain it after the call to verify the Disconnect
-        // branch did NOT queue a follow-up `UnregisterRenderer`
-        // (Copilot R15 F3: previously the surrogate dropped
-        // `control_rx` along with the message, so any
-        // accidental follow-up send would have been silently
-        // swallowed and the test would have passed even on a
-        // regression).
-        let control_tx_for_helper = control_tx.clone();
-        let helper = std::thread::spawn(move || {
-            let started = std::time::Instant::now();
-            let sender = register_with_timeout(
-                &control_tx_for_helper,
-                123,
-                FamilyId(123),
-                std::sync::Arc::default(),
-                response_tx,
-                "test",
-                // Generous timeout: the disconnect should fire well
-                // before we approach this ceiling.  Anything close
-                // to the ceiling means the Disconnect path was
-                // mis-classified as Timeout.
-                Duration::from_secs(5),
-            );
-            (sender, started.elapsed())
-        });
-
-        // Receive the Register message on the test thread,
-        // explicitly bind `ack_tx`, and drop it — that
-        // disconnects the ack channel so the helper's
-        // `recv_timeout` returns `Disconnected` rather than
-        // waiting the full 5 s ceiling.  We bind by name (not
-        // `..`) because struct-pattern `..` does NOT
-        // necessarily drop the unmatched fields at the end of
-        // the match arm in this case (they may stay attached
-        // to `msg` and only drop when `msg` itself is dropped),
-        // and we want a deterministic drop point so the helper
-        // observes Disconnect promptly.
-        let msg = control_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("Register message should arrive");
-        let (got_cid, ack_tx, response_tx) = match msg {
-            NetworkProcessControl::RegisterRenderer {
-                client_id,
-                response_tx,
-                ack_tx,
-                ..
-            } => (client_id, ack_tx, response_tx),
-            other => panic!("expected RegisterRenderer, got {other:?}"),
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (output, _events) = super::super::renderer::Pending::default().channel();
+        let pending = send_registration(
+            &tx,
+            123,
+            std::sync::Arc::default(),
+            output,
+            "test",
+            REGISTER_ACK_TIMEOUT,
+        )
+        .unwrap();
+        // Drop only the acknowledgement sender. Keep the control receiver
+        // alive so an erroneous withdrawal would still be observable.
+        let NetworkProcessControl::RegisterRenderer { ack_tx, .. } = rx.try_recv().unwrap() else {
+            panic!("expected registration");
         };
-        assert_eq!(got_cid, 123, "Register payload must carry the cid we sent");
-        drop(response_tx);
         drop(ack_tx);
-        // ack_tx is now gone; helper's `recv_timeout` returns
-        // `Disconnected` synchronously.
-
-        let (sender, elapsed) = helper.join().expect("helper thread panicked");
-
-        assert!(
-            matches!(sender, Err(RegistrationError::Disconnected)),
-            "Disconnect branch must return pre-unregistered=true"
-        );
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "Disconnect branch took {elapsed:?}; expected sub-second.  \
-             A regression that mis-classified Disconnect as Timeout \
-             would have waited the full 5 s recv ceiling configured \
-             in this test."
-        );
-
-        // Crucially: no follow-up `UnregisterRenderer` queued.
-        // The Timeout branch deliberately emits one (R1 F1
-        // orphan-cleanup); the Disconnect branch deliberately
-        // does NOT, because the broker is gone and the cleanup
-        // would be vacuous.  A regression that copy-pasted the
-        // follow-up into Disconnect would queue an extra
-        // message here, caught by this drain.
-        assert!(
-            control_rx.try_recv().is_err(),
-            "Disconnect branch must NOT emit a follow-up `UnregisterRenderer` — \
-             only the Timeout branch does (R1 F1 orphan cleanup)"
-        );
+        assert!(matches!(
+            pending.receive(),
+            Err(RegistrationError::Disconnected)
+        ));
+        assert!(rx.is_empty());
     }
 }

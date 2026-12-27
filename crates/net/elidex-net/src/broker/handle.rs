@@ -22,8 +22,12 @@ use std::time::Duration;
 use crate::{NetClient, Request, Response};
 
 use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
+use super::issuer::Scope;
+use super::issuer::{BrokerExit, BrokerLifetime};
+#[cfg(feature = "test-hooks")]
+use super::registry::ClientRegistry;
 use super::requests::RequestSender;
-use super::{BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, RendererToNetwork};
+use super::{BrokerRequest, FetchId, NetworkProcessControl, NetworkRoot, RendererToNetwork};
 
 // ---------------------------------------------------------------------------
 // NetworkProcessHandle (Browser side)
@@ -34,6 +38,7 @@ use super::{BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, Render
 /// Creates [`NetworkHandle`]s for content threads and manages the Network
 /// Process lifecycle.
 pub struct NetworkProcessHandle {
+    lifetime: BrokerLifetime,
     control_tx: Arc<crossbeam_channel::Sender<NetworkProcessControl>>,
     thread: Option<JoinHandle<()>>,
     /// Shared cookie jar from the `NetClient` (for `document.cookie` access).
@@ -71,7 +76,16 @@ impl NetworkProcessHandle {
     /// `Drop`).
     #[must_use]
     pub fn create_renderer_handle(&self) -> NetworkHandle {
-        NetworkFamily::root(&self.control_tx)
+        self.lifetime
+            .scope()
+            .child()
+            .issue(
+                &self.control_tx,
+                None,
+                "create_renderer_handle",
+                super::register::REGISTER_ACK_TIMEOUT,
+            )
+            .0
     }
 
     /// Get a reference to the shared cookie jar (for `document.cookie`).
@@ -80,14 +94,15 @@ impl NetworkProcessHandle {
         &self.cookie_jar
     }
 
-    /// Unregister a renderer. All its connections will be closed.
-    pub fn unregister_renderer(&self, client_id: u64) {
-        super::issuer::unregister(&self.control_tx, client_id);
+    /// Create the tab's retirement authority separately from the renderer.
+    #[must_use]
+    pub fn create_tab_network(&self) -> (NetworkRoot, NetworkHandle) {
+        self.lifetime.scope().tab(&self.control_tx)
     }
 
-    /// Retire a tab on every broker it has used, including dedicated frames.
-    pub fn end_family(&self, family: NetworkFamily) {
-        family.end();
+    #[cfg(test)]
+    pub(super) fn unregister_renderer(&self, id: u64) {
+        self.lifetime.scope().retire(id);
     }
 
     /// Stop the broker. Network workers cannot synchronously join a
@@ -98,6 +113,7 @@ impl NetworkProcessHandle {
 
     fn stop(&mut self) {
         if let Some(thread) = self.thread.take() {
+            self.lifetime.close();
             let _ = self.control_tx.send(NetworkProcessControl::Shutdown);
             if !std::thread::panicking() && !crate::runtime::on_worker() {
                 let _ = thread.join();
@@ -131,11 +147,11 @@ pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
     /// The family that this handle gives to its siblings.
-    pub(super) family: NetworkFamily,
+    pub(super) scope: Scope,
     /// Dedicated sender returned by the broker at registration.
     pub(super) request_tx: RequestSender,
     /// Control channel for registering sibling handles (e.g., for workers).
-    pub(super) control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
+    pub(super) control_tx: Arc<crossbeam_channel::Sender<NetworkProcessControl>>,
     /// Dedicated response channel (Network Process → this renderer).
     pub(super) response_rx: crossbeam_channel::Receiver<Notice>,
     /// Events buffered while checking for retirement (drained by `drain_events()`).
@@ -237,9 +253,9 @@ impl NetworkHandle {
         let (_response_tx, response_rx) = crossbeam_channel::unbounded();
         Self {
             client_id: 0,
-            family: NetworkFamily::disconnected(),
+            scope: Scope::disconnected(),
             request_tx,
-            control_tx,
+            control_tx: Arc::new(control_tx),
             response_rx,
             buffered: std::cell::RefCell::new(VecDeque::new()),
             // Disconnected handles never see a broker-side
@@ -302,7 +318,7 @@ impl NetworkHandle {
     /// will register the sibling normally if the broker itself
     /// is alive.
     ///
-    /// The family is shared: [`NetworkProcessHandle::end_family`] ends the
+    /// Ending the tab via [`NetworkRoot::end`] ends the
     /// sibling too, and a sibling made after it is pre-unregistered.
     #[must_use]
     pub fn create_sibling_handle(&self) -> Self {
@@ -314,20 +330,28 @@ impl NetworkHandle {
         &self,
         timeout: Duration,
     ) -> (Self, Result<(), super::RegistrationError>) {
+        self.register_endpoint(None, timeout)
+    }
+
+    pub(super) fn register_endpoint(
+        &self,
+        parent: Option<u64>,
+        timeout: Duration,
+    ) -> (Self, Result<(), super::RegistrationError>) {
         // Failed registration keeps a live family for a later retry.
-        if self.client_id == 0 && !self.family.live() {
+        if self.client_id == 0 && !self.scope.live() {
             return (
                 Self::disconnected(),
                 Err(super::RegistrationError::Disconnected),
             );
         }
         #[cfg(feature = "test-hooks")]
-        if self.mock_responses.is_some() && self.family.live() {
+        if self.mock_responses.is_some() && self.scope.live() {
             return (Self::disconnected().with_mock_of(self), Ok(()));
         }
 
-        self.family
-            .issue(&self.control_tx, "create_sibling_handle", timeout)
+        self.scope
+            .issue(&self.control_tx, parent, "create_sibling_handle", timeout)
     }
 
     /// Start a dedicated broker in this tab, preserving isolation of its data.
@@ -336,20 +360,14 @@ impl NetworkHandle {
         &self,
         spawn: impl FnOnce() -> std::io::Result<NetworkProcessHandle>,
     ) -> std::io::Result<Option<(Self, NetworkProcessHandle)>> {
-        if !self.family.live() {
+        if !self.scope.live() {
             return Ok(None);
         }
         let broker = spawn()?;
-        let handle = self.family.attach(&broker.control_tx);
+        let handle = self.scope.attach(&broker.control_tx, &broker.lifetime);
         // A timed-out first client has ID zero but keeps the live family
         // and control channel for the document's sibling registration.
-        Ok(handle.family.live().then_some((handle, broker)))
-    }
-
-    /// The family of this handle, for [`NetworkProcessHandle::end_family`].
-    #[must_use]
-    pub fn family(&self) -> NetworkFamily {
-        self.family.clone()
+        Ok(handle.scope.live().then_some((handle, broker)))
     }
 
     /// Get this renderer's client ID.
@@ -362,7 +380,7 @@ impl NetworkHandle {
     /// logs if `source` is a mock.
     #[cfg(feature = "test-hooks")]
     fn with_mock_of(mut self, source: &Self) -> Self {
-        self.family = source.family();
+        self.scope = source.scope.clone();
         self.mock_responses.clone_from(&source.mock_responses);
         self.recorded_requests.clone_from(&source.recorded_requests);
         self.recorded_outgoing.clone_from(&source.recorded_outgoing);
@@ -386,7 +404,7 @@ impl NetworkHandle {
             .map(|(u, r)| (u.to_string(), r))
             .collect();
         let mut handle = Self::disconnected();
-        handle.family = NetworkFamily::mock();
+        handle.scope = Scope::new(ClientRegistry::default());
         handle.mock_responses = Some(Arc::new(Mutex::new(map)));
         handle.recorded_requests = Some(Arc::new(Mutex::new(Vec::new())));
         handle.recorded_outgoing = Some(Arc::new(Mutex::new(Vec::new())));
@@ -628,7 +646,7 @@ impl Drop for NetworkHandle {
         // Unregister from the broker so per-client resources are cleaned up.
         // Disconnected handles (client_id == 0) skip this.
         if self.client_id != 0 {
-            super::issuer::unregister(&self.control_tx, self.client_id);
+            self.scope.retire(self.client_id);
         }
     }
 }
@@ -676,13 +694,17 @@ pub(crate) fn spawn_network_process_with_limit(
     let runtime = crate::runtime::broker()?;
     let cookie_jar = client.cookie_jar_arc();
     let client = Arc::new(client);
+    let lifetime = BrokerLifetime::default();
+    let guard = BrokerExit(lifetime.clone());
     let thread = std::thread::Builder::new()
         .name("elidex-network".into())
         .spawn(move || {
+            let _exit = guard;
             network_process_main(client, control_rx, max_concurrent_fetches, runtime);
         })?;
 
     Ok(NetworkProcessHandle {
+        lifetime,
         control_tx: Arc::new(control_tx),
         thread: Some(thread),
         cookie_jar,
@@ -764,6 +786,7 @@ mod tests {
         let (frame, mut broker) = root
             .create_frame_network(|| {
                 Ok(NetworkProcessHandle {
+                    lifetime: BrokerLifetime::default(),
                     control_tx: Arc::new(tx),
                     cookie_jar: client.cookie_jar_arc(),
                     thread: None,
@@ -782,7 +805,7 @@ mod tests {
         let document = frame.create_sibling_handle();
         assert_ne!(document.client_id(), 0);
         assert!(document.control_tx.same_channel(&broker.control_tx));
-        process.end_family(root.family());
+        root.scope.end();
         assert_eq!(document.create_sibling_handle().client_id(), 0);
     }
 
@@ -799,7 +822,7 @@ mod tests {
         std::thread::spawn(move || {
             let _ = done.send(thread.join().is_ok());
         });
-        process.end_family(root.family());
+        root.scope.end();
         assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
         assert_ne!(process.create_renderer_handle().client_id(), 0);
     }
@@ -808,7 +831,7 @@ mod tests {
     #[test]
     fn retired_mock_refuses_registration() {
         let root = NetworkHandle::mock_with_responses(Vec::new());
-        root.family().end();
+        root.scope.end();
         assert!(root.create_sibling_handle().mock_responses.is_none());
         assert!(matches!(
             root.subscribe_fetches(Duration::from_secs(1)),
