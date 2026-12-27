@@ -9,7 +9,8 @@ pub mod live;
 mod mutation;
 mod static_range;
 
-pub use boundary::RangePointError;
+pub use boundary::check_boundary_node;
+pub(crate) use boundary::{check_boundary, check_offset};
 pub use live::{LiveRangeBridge, LiveRangeRef, LiveRangeRegistry, RangeId};
 pub use static_range::static_range_is_valid;
 

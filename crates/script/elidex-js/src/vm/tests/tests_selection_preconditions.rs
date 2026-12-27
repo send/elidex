@@ -805,3 +805,41 @@ fn selection_change_observes_a_call_before_unbind() {
     assert_eq!(count(&mut vm), 2.0);
     vm.unbind();
 }
+
+#[test]
+fn cross_root_extend_validates_before_assignment() {
+    with_tree(|vm| {
+        run(vm, "s.collapse(pre, 1)");
+        assert_eq!(thrown(vm, "s.extend(st, 99)"), "IndexSizeError");
+        assert_eq!(
+            val(vm, "s.anchorNode === pre && s.anchorOffset === 1"),
+            "true"
+        );
+        assert_eq!(count(vm), 1.0);
+    });
+}
+
+#[test]
+fn failed_registered_setter_does_not_schedule_selectionchange() {
+    with_tree(|vm| {
+        run(vm, "s.collapse(pre, 1); globalThis.r = s.getRangeAt(0)");
+        assert_eq!(count(vm), 1.0);
+        let host = vm.inner.host_data.as_mut().unwrap();
+        let id = host
+            .selection_state
+            .as_ref()
+            .unwrap()
+            .current_range_id()
+            .unwrap();
+        let (dom, registry) = host.split_dom_and_live_ranges();
+        let start = registry
+            .with_range(id, dom, |r, _| r.start_container)
+            .unwrap();
+        // Reproduce a stale endpoint without running the mutation hook.
+        host.dom().world_mut().despawn(start).unwrap();
+        assert_eq!(thrown(vm, "r.setStart(post, 99)"), "IndexSizeError");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "r.setStart(post, 1)");
+        assert_eq!(count(vm), 2.0, "a successful edit still notifies");
+    });
+}

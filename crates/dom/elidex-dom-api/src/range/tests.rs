@@ -64,7 +64,7 @@ fn range_common_ancestor() {
 fn range_select_node_contents() {
     let (dom, _root, t1, _, _) = build_range_tree();
     let mut range = Range::new(t1);
-    range.select_node_contents(t1, &dom);
+    range.select_node_contents(t1, &dom).unwrap();
     assert_eq!(range.start_offset, 0);
     assert_eq!(range.end_offset, 5); // "Hello" length
 }
@@ -91,7 +91,11 @@ fn range_compare_boundary_points() {
     r2.set_start(root, 1);
     r2.set_end(root, 3);
 
-    assert_eq!(r1.compare_boundary_points(START_TO_START, &r2, &dom), -1);
+    assert_eq!(
+        r1.compare_boundary_points(START_TO_START, &r2, &dom)
+            .unwrap(),
+        -1
+    );
 }
 
 #[test]
@@ -105,8 +109,12 @@ fn range_compare_boundary_points_mixed_modes() {
     // (start, end) for these modes. Step 5 returns +1 for after, −1 for before.
     assert_eq!(
         (
-            range.compare_boundary_points(START_TO_END, &range, &dom),
-            range.compare_boundary_points(END_TO_START, &range, &dom),
+            range
+                .compare_boundary_points(START_TO_END, &range, &dom)
+                .unwrap(),
+            range
+                .compare_boundary_points(END_TO_START, &range, &dom)
+                .unwrap(),
         ),
         (1, -1)
     );
@@ -329,7 +337,7 @@ fn range_select_node_contents_utf16() {
     dom.append_child(root, t);
 
     let mut range = Range::new(t);
-    range.select_node_contents(t, &dom);
+    range.select_node_contents(t, &dom).unwrap();
     assert_eq!(range.start_offset, 0);
     // UTF-16 length: A(1) + surrogate(2) + B(1) = 4
     assert_eq!(range.end_offset, 4);
@@ -555,7 +563,7 @@ fn shadow_contents_c() {
     let inside = t.dom.get_parent(t.sp_text).unwrap();
     assert!(t.dom.set_text_data(t.sp_text, "in").is_some());
     let mut r = Range::new(t.sr);
-    r.select_node_contents(t.sr, &t.dom);
+    r.select_node_contents(t.sr, &t.dom).unwrap();
     let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
     assert_eq!(
         containment::contained_roots(&resolved),
@@ -700,4 +708,80 @@ fn to_string_over_host_skips_shadow_tree_text_p3b() {
 #[test]
 fn to_string_over_host_skips_shadow_tree_text_p3c() {
     to_string_over_host(LightShape::After, "reLIGHTpo");
+}
+
+#[test]
+fn failed_boundary_edits_preserve_both_endpoints() {
+    use elidex_script_session::DomApiErrorKind::{IndexSizeError, InvalidNodeTypeError};
+    let (mut dom, root, text, _, end) = build_range_tree();
+    let dt = dom.create_document_type(
+        "html",
+        "",
+        "",
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    let mut r = Range::new(root);
+    r.set_start(text, 1);
+    r.set_end(end, 3);
+    for (result, expected) in [
+        (r.set_start_to_boundary(text, 99, &dom), IndexSizeError),
+        (r.set_end_to_boundary(text, 99, &dom), IndexSizeError),
+        (r.set_start_to_boundary(dt, 1, &dom), InvalidNodeTypeError),
+        (r.set_end_to_boundary(dt, 1, &dom), InvalidNodeTypeError),
+        (r.set_start_before(root, &dom), InvalidNodeTypeError),
+        (r.set_start_after(root, &dom), InvalidNodeTypeError),
+        (r.set_end_before(root, &dom), InvalidNodeTypeError),
+        (r.set_end_after(root, &dom), InvalidNodeTypeError),
+        (r.select_node(root, &dom), InvalidNodeTypeError),
+        (r.select_node_contents(dt, &dom), InvalidNodeTypeError),
+    ] {
+        assert_eq!(result.unwrap_err().kind, expected);
+    }
+    assert_eq!(
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        ),
+        (text, 1, end, 3)
+    );
+}
+
+#[test]
+fn derived_shadow_positions_keep_the_stored_parent_until_tree_model_tr() {
+    let mut dom = EcsDom::new();
+    let h = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let sr = dom.attach_shadow(h, ShadowRootMode::Open).unwrap();
+    let mut r = Range::new(h);
+    r.set_start_after(sr, &dom).unwrap();
+    assert_eq!(
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        ),
+        (h, 1, h, 1)
+    );
+    r.set_end_after(sr, &dom).unwrap();
+    assert_eq!(
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        ),
+        (h, 1, h, 1)
+    );
+    r.select_node(sr, &dom).unwrap();
+    assert_eq!(
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        ),
+        (h, 0, h, 1)
+    );
 }

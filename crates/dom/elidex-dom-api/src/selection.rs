@@ -46,10 +46,10 @@
 //! demand — `RangeId` is the source of truth.
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_script_session::MutationRecord;
+use elidex_script_session::{DomApiError, DomApiErrorKind, MutationRecord};
 
 use crate::range::{
-    compare_points,
+    check_boundary, check_boundary_node, check_offset, compare_points,
     live::{LiveRangeRegistry, RangeId},
     node_length, Range,
 };
@@ -115,22 +115,19 @@ impl SelectionType {
 }
 
 // ---------------------------------------------------------------------------
-// SelectionError
-// ---------------------------------------------------------------------------
+// Selection API §3. Keep exception construction on the engine side.
+fn empty_selection() -> DomApiError {
+    DomApiError {
+        kind: DomApiErrorKind::InvalidStateError,
+        message: "Selection has no current Range.".into(),
+    }
+}
 
-/// Errors returned by the selection engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectionError {
-    /// `node` is a `DocumentType` (DOM §5.6, setting a range boundary point).
-    InvalidNodeType,
-    /// `offset` exceeds `node`'s length per WHATWG DOM "length of a node".
-    IndexSize,
-    /// This selection is empty.
-    InvalidState,
-    /// The range passed to removeRange is not associated with this selection.
-    NotFound,
-    /// `getRangeAt(index)` with `index >= rangeCount`.
-    OutOfRange,
+fn invalid_index() -> DomApiError {
+    DomApiError {
+        kind: DomApiErrorKind::IndexSizeError,
+        message: "Range index is out of bounds.".into(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -358,19 +355,14 @@ impl SelectionState {
         owner_document: Entity,
         node: Entity,
         offset: usize,
-    ) -> Result<bool, SelectionError> {
-        if dom.is_document_type(node) {
-            return Err(SelectionError::InvalidNodeType);
-        }
-        if offset > node_length(node, dom) {
-            return Err(SelectionError::IndexSize);
-        }
+    ) -> Result<bool, DomApiError> {
+        check_boundary(node, offset, dom)?;
         if !crate::focus::is_in_document(dom, node, owner_document) {
             return Ok(false);
         }
         let mut range = Range::new_with_owner(node, owner_document);
-        range.set_start_to_boundary(node, offset, dom);
-        range.set_end_to_boundary(node, offset, dom);
+        range.assign_start(node, offset, dom);
+        range.assign_end(node, offset, dom);
         let id = registry.register(range);
         self.associate(id, registry);
         self.direction = SelectionDirection::Directionless;
@@ -382,7 +374,7 @@ impl SelectionState {
         &mut self,
         registry: &mut LiveRangeRegistry,
         dom: &EcsDom,
-    ) -> Result<bool, SelectionError> {
+    ) -> Result<bool, DomApiError> {
         self.collapse_to_boundary(registry, dom, true)
     }
 
@@ -391,7 +383,7 @@ impl SelectionState {
         &mut self,
         registry: &mut LiveRangeRegistry,
         dom: &EcsDom,
-    ) -> Result<bool, SelectionError> {
+    ) -> Result<bool, DomApiError> {
         self.collapse_to_boundary(registry, dom, false)
     }
 
@@ -400,11 +392,11 @@ impl SelectionState {
         registry: &mut LiveRangeRegistry,
         dom: &EcsDom,
         start: bool,
-    ) -> Result<bool, SelectionError> {
-        let id = self.active_range_id.ok_or(SelectionError::InvalidState)?;
+    ) -> Result<bool, DomApiError> {
+        let id = self.active_range_id.ok_or_else(empty_selection)?;
         let mut range = registry
             .with_range(id, dom, |range, _| range.clone())
-            .ok_or(SelectionError::InvalidState)?;
+            .ok_or_else(empty_selection)?;
         range.collapse(start);
         let id = registry.register(range);
         self.associate(id, registry);
@@ -433,17 +425,12 @@ impl SelectionState {
         owner_document: Entity,
         node: Entity,
         offset: usize,
-    ) -> Result<bool, SelectionError> {
+    ) -> Result<bool, DomApiError> {
         if !crate::focus::is_in_document(dom, node, owner_document) {
             return Ok(false);
         }
-        let id = self.active_range_id.ok_or(SelectionError::InvalidState)?;
-        if dom.is_document_type(node) {
-            return Err(SelectionError::InvalidNodeType);
-        }
-        if offset > node_length(node, dom) {
-            return Err(SelectionError::IndexSize);
-        }
+        let id = self.active_range_id.ok_or_else(empty_selection)?;
+        check_boundary(node, offset, dom)?;
         // Capture the current anchor BEFORE allocating any new range so
         // we keep the pre-extend boundary semantics.
         let ((anchor_node, anchor_offset), range_root) = registry
@@ -453,7 +440,7 @@ impl SelectionState {
                     dom.find_tree_root(range.start_container),
                 )
             })
-            .ok_or(SelectionError::InvalidState)?;
+            .ok_or_else(empty_selection)?;
         let new_direction = direction_between(anchor_node, anchor_offset, node, offset, dom);
         let mut range = Range::new_with_owner(anchor_node, owner_document);
         if dom.find_tree_root(node) != range_root {
@@ -463,11 +450,11 @@ impl SelectionState {
             range.set_start(node, offset);
             range.set_end(node, offset);
         } else if new_direction == SelectionDirection::Backward {
-            range.set_start_to_boundary(node, offset, dom);
-            range.set_end_to_boundary(anchor_node, anchor_offset, dom);
+            range.assign_start(node, offset, dom);
+            range.assign_end(anchor_node, anchor_offset, dom);
         } else {
-            range.set_start_to_boundary(anchor_node, anchor_offset, dom);
-            range.set_end_to_boundary(node, offset, dom);
+            range.assign_start(anchor_node, anchor_offset, dom);
+            range.assign_end(node, offset, dom);
         }
         // Old RangeId is left in the registry — `mutate_selection`
         // unregisters it when no wrapper holds it.
@@ -502,29 +489,25 @@ impl SelectionState {
         anchor_offset: usize,
         focus_node: Entity,
         focus_offset: usize,
-    ) -> Result<bool, SelectionError> {
-        if anchor_offset > node_length(anchor_node, dom)
-            || focus_offset > node_length(focus_node, dom)
-        {
-            return Err(SelectionError::IndexSize);
-        }
+    ) -> Result<bool, DomApiError> {
+        check_offset(anchor_node, anchor_offset, dom)?;
+        check_offset(focus_node, focus_offset, dom)?;
         if !crate::focus::is_in_document(dom, anchor_node, owner_document)
             || !crate::focus::is_in_document(dom, focus_node, owner_document)
         {
             return Ok(false);
         }
-        if dom.is_document_type(anchor_node) || dom.is_document_type(focus_node) {
-            return Err(SelectionError::InvalidNodeType);
-        }
+        check_boundary_node(anchor_node, dom)?;
+        check_boundary_node(focus_node, dom)?;
         let new_direction =
             direction_between(anchor_node, anchor_offset, focus_node, focus_offset, dom);
         let mut range = Range::new_with_owner(anchor_node, owner_document);
         if new_direction == SelectionDirection::Backward {
-            range.set_start_to_boundary(focus_node, focus_offset, dom);
-            range.set_end_to_boundary(anchor_node, anchor_offset, dom);
+            range.assign_start(focus_node, focus_offset, dom);
+            range.assign_end(anchor_node, anchor_offset, dom);
         } else {
-            range.set_start_to_boundary(anchor_node, anchor_offset, dom);
-            range.set_end_to_boundary(focus_node, focus_offset, dom);
+            range.assign_start(anchor_node, anchor_offset, dom);
+            range.assign_end(focus_node, focus_offset, dom);
         }
         let id = registry.register(range);
         self.associate(id, registry);
@@ -546,10 +529,8 @@ impl SelectionState {
         dom: &EcsDom,
         owner_document: Entity,
         parent: Entity,
-    ) -> Result<bool, SelectionError> {
-        if dom.is_document_type(parent) {
-            return Err(SelectionError::InvalidNodeType);
-        }
+    ) -> Result<bool, DomApiError> {
+        check_boundary_node(parent, dom)?;
         if !root_is_document(parent, owner_document, dom) {
             return Ok(false);
         }
@@ -600,14 +581,16 @@ impl SelectionState {
 
     /// `Selection.removeRange(range)` per Selection API §3.
     /// A different range throws `NotFoundError`.
-    pub fn remove_range(&mut self, range_id: RangeId) -> Result<bool, SelectionError> {
+    pub fn remove_range(&mut self, range_id: RangeId) -> Result<bool, DomApiError> {
         match self.active_range_id {
             Some(current) if current == range_id => {
                 self.active_range_id = None;
                 self.direction = SelectionDirection::Directionless;
                 Ok(true)
             }
-            _ => Err(SelectionError::NotFound),
+            _ => Err(DomApiError::not_found(
+                "The range is not associated with this selection.",
+            )),
         }
     }
 
@@ -652,7 +635,7 @@ impl SelectionState {
     }
 
     /// `Selection.getRangeAt(index)` per Selection API §3: throw
-    /// `IndexSizeError` (here [`SelectionError::OutOfRange`]) "if index is
+    /// `IndexSizeError` "if index is
     /// not 0, or if this is empty or either focus or anchor is not in the
     /// document tree"; otherwise the current range (a reference, not a
     /// copy: the caller wraps the same `RangeId`).
@@ -662,12 +645,12 @@ impl SelectionState {
         registry: &mut LiveRangeRegistry,
         dom: &EcsDom,
         owner_document: Entity,
-    ) -> Result<RangeId, SelectionError> {
+    ) -> Result<RangeId, DomApiError> {
         if index != 0 {
-            return Err(SelectionError::OutOfRange);
+            return Err(invalid_index());
         }
         self.range_in_document_tree(registry, dom, owner_document)
-            .ok_or(SelectionError::OutOfRange)
+            .ok_or_else(invalid_index)
     }
 
     /// `Selection.containsNode(node, allowPartialContainment)` per

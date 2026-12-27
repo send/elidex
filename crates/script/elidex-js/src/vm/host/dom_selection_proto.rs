@@ -55,7 +55,7 @@
 #![cfg(feature = "engine")]
 
 use crate::vm::event_state::EventInterface;
-use elidex_dom_api::{RangeId, SelectionDirection, SelectionError, SelectionState, SelectionType};
+use elidex_dom_api::{RangeId, SelectionDirection, SelectionState, SelectionType};
 use elidex_ecs::Entity;
 
 use super::super::shape;
@@ -289,46 +289,6 @@ pub(super) fn require_selection_receiver(
             "Failed to execute '{method}' on 'Selection': Illegal invocation"
         ))),
     }
-}
-
-// ---------------------------------------------------------------------------
-// Error mapping (SelectionError → DOMException)
-// ---------------------------------------------------------------------------
-
-/// Map selection errors to DOM exceptions (Selection API §3).
-///
-/// Shared with sibling [`super::dom_selection_mutation`].
-pub(super) fn map_selection_error(
-    ctx: &NativeContext<'_>,
-    err: SelectionError,
-    method: &'static str,
-) -> VmError {
-    let (sid, label) = match err {
-        SelectionError::InvalidNodeType => (
-            ctx.vm.well_known.dom_exc_invalid_node_type_error,
-            "The node provided is a DocumentType",
-        ),
-        SelectionError::IndexSize => (
-            ctx.vm.well_known.dom_exc_index_size_error,
-            "The offset is larger than the node's length",
-        ),
-        SelectionError::InvalidState => (
-            ctx.vm.well_known.dom_exc_invalid_state_error,
-            "Selection has no current Range",
-        ),
-        SelectionError::NotFound => (
-            ctx.vm.well_known.dom_exc_not_found_error,
-            "The range is not associated with this selection",
-        ),
-        SelectionError::OutOfRange => (
-            ctx.vm.well_known.dom_exc_index_size_error,
-            "Index is out of range",
-        ),
-    };
-    VmError::dom_exception(
-        sid,
-        format!("Failed to execute '{method}' on 'Selection': {label}"),
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -615,7 +575,7 @@ fn native_selection_get_range_at(
     let range_id = read_selection(ctx, "getRangeAt", |s, reg, dom, doc| {
         s.range_at(index, reg, dom, doc)
     })?;
-    let rid = range_id.map_err(|e| map_selection_error(ctx, e, "getRangeAt"))?;
+    let rid = range_id.map_err(|e| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, e))?;
     let wrapper = wrap_range_id(ctx, rid);
     Ok(JsValue::Object(wrapper))
 }

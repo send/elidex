@@ -610,3 +610,44 @@ fn preflight_repairs_the_copy_only() {
     );
     assert_eq!(dom.world().len(), count);
 }
+
+#[test]
+fn rejected_setter_does_not_repair_or_mark_selected_range_changed() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let deleted = dom.create_text_ownerless_fixture("x");
+    let valid = dom.create_text_ownerless_fixture("y");
+    let parent = elem(&mut dom, "div");
+    assert!(dom.append_child(doc, parent));
+    assert!(dom.append_child(parent, deleted));
+    assert!(dom.append_child(parent, valid));
+    let (mut registry, _bridge) = LiveRangeRegistry::new_pair();
+    let mut range = Range::new_with_owner(deleted, doc);
+    range.set_start(deleted, 1);
+    range.set_end(valid, 1);
+    let id = registry.register(range);
+    let mut selection = crate::SelectionState::new();
+    assert!(selection.add_range(&mut registry, &dom, doc, id));
+    // Intentionally no dispatcher: leave the stored start dangling.
+    assert!(dom.destroy_entity(deleted));
+    let mut live = registry.range_ref(id).unwrap();
+    let error = live.set_start_to_boundary(valid, 99, &dom).unwrap_err();
+    assert_eq!(
+        error.kind,
+        elidex_script_session::DomApiErrorKind::IndexSizeError
+    );
+    assert!(!selection.boundaries_changed(&registry));
+    let map = registry.ranges.lock().unwrap();
+    let row = &map[&id];
+    assert_eq!(row.version(), 0);
+    let r = row.get();
+    assert_eq!(
+        (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        ),
+        (deleted, 1, valid, 1)
+    );
+}

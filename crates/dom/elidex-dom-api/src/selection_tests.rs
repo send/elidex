@@ -71,8 +71,9 @@ fn collapse_rejects_doctype() {
     );
     let mut sel = SelectionState::new();
     assert_eq!(
-        sel.collapse(&mut reg, &dom, doc, doctype, 0),
-        Err(SelectionError::InvalidNodeType)
+        sel.collapse(&mut reg, &dom, doc, doctype, 0)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::InvalidNodeTypeError)
     );
     assert!(sel.is_empty(), "state untouched on reject");
 }
@@ -95,8 +96,9 @@ fn collapse_rejects_out_of_bounds_offset() {
     let _ = dom.append_child(doc, child);
     let mut sel = SelectionState::new();
     assert_eq!(
-        sel.collapse(&mut reg, &dom, doc, child, 99),
-        Err(SelectionError::IndexSize)
+        sel.collapse(&mut reg, &dom, doc, child, 99)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::IndexSizeError)
     );
 }
 
@@ -162,8 +164,8 @@ fn extend_rejects_without_initial_range() {
     let _ = dom.append_child(doc, p);
     let mut sel = SelectionState::new();
     assert_eq!(
-        sel.extend(&mut reg, &dom, doc, p, 0),
-        Err(SelectionError::InvalidState)
+        sel.extend(&mut reg, &dom, doc, p, 0).map_err(|e| e.kind),
+        Err(DomApiErrorKind::InvalidStateError)
     );
 }
 
@@ -263,8 +265,8 @@ fn remove_range_clears_when_matching() {
 fn remove_range_rejects_non_current() {
     let mut sel = SelectionState::new();
     assert_eq!(
-        sel.remove_range(RangeId(999)),
-        Err(SelectionError::NotFound)
+        sel.remove_range(RangeId(999)).map_err(|e| e.kind),
+        Err(DomApiErrorKind::NotFoundError)
     );
 }
 
@@ -604,24 +606,28 @@ fn setter_step_order() {
     );
     // D2: an own-document doctype throws.
     assert_eq!(
-        sel.set_base_and_extent(&mut t.reg, &t.dom, doc, p, 0, own_dt, 0),
-        Err(SelectionError::InvalidNodeType)
+        sel.set_base_and_extent(&mut t.reg, &t.dom, doc, p, 0, own_dt, 0)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::InvalidNodeTypeError)
     );
     // D3: the offset (step 1) precedes the DocumentType.
     assert_eq!(
-        sel.set_base_and_extent(&mut t.reg, &t.dom, doc, p, 0, own_dt, 5),
-        Err(SelectionError::IndexSize)
+        sel.set_base_and_extent(&mut t.reg, &t.dom, doc, p, 0, own_dt, 5)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::IndexSizeError)
     );
     // D5: extend's document check (step 1) precedes the emptiness check.
     assert_eq!(sel.extend(&mut t.reg, &t.dom, doc, fdt, 0), Ok(false));
     // collapse: the offset (step 3) precedes the document check (step 4).
     assert_eq!(
-        sel.collapse(&mut t.reg, &t.dom, doc, t.ft, 99),
-        Err(SelectionError::IndexSize)
+        sel.collapse(&mut t.reg, &t.dom, doc, t.ft, 99)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::IndexSizeError)
     );
     assert_eq!(
-        sel.extend(&mut t.reg, &t.dom, doc, p, 0),
-        Err(SelectionError::InvalidState)
+        sel.extend(&mut t.reg, &t.dom, doc, p, 0)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::InvalidStateError)
     );
     assert!(sel.is_empty());
 }
@@ -703,8 +709,9 @@ fn range_at_outside_document_tree_is_index_size() {
     let mut t = tree();
     let mut sel = SelectionState::new();
     assert_eq!(
-        sel.range_at(0, &mut t.reg, &t.dom, t.doc),
-        Err(SelectionError::OutOfRange),
+        sel.range_at(0, &mut t.reg, &t.dom, t.doc)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::IndexSizeError),
         "empty"
     );
     assert_eq!(
@@ -712,8 +719,9 @@ fn range_at_outside_document_tree_is_index_size() {
         Ok(true)
     );
     assert_eq!(
-        sel.range_at(0, &mut t.reg, &t.dom, t.doc),
-        Err(SelectionError::OutOfRange)
+        sel.range_at(0, &mut t.reg, &t.dom, t.doc)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::IndexSizeError)
     );
     assert_eq!(
         sel.set_base_and_extent(&mut t.reg, &t.dom, t.doc, t.pre, 0, t.pre, 2),
@@ -724,8 +732,9 @@ fn range_at_outside_document_tree_is_index_size() {
         Ok(sel.current_range_id().unwrap())
     );
     assert_eq!(
-        sel.range_at(1, &mut t.reg, &t.dom, t.doc),
-        Err(SelectionError::OutOfRange)
+        sel.range_at(1, &mut t.reg, &t.dom, t.doc)
+            .map_err(|e| e.kind),
+        Err(DomApiErrorKind::IndexSizeError)
     );
 }
 
@@ -795,7 +804,9 @@ fn selection_range_moved_out_by_range_write() {
         let id = sel.current_range_id().unwrap();
         // A Range native writes the selection's own registered Range.
         t.reg
-            .with_range_mut(id, &t.dom, |r, dom| r.set_start_to_boundary(x, 0, dom))
+            .with_range_mut(id, &t.dom, |r, dom| {
+                r.set_start_to_boundary(x, 0, dom).unwrap()
+            })
             .unwrap();
         let collapsed = t.reg.with_range(id, &t.dom, |r, _| {
             (r.collapsed(), r.start_container, r.start_offset)
@@ -812,8 +823,8 @@ fn selection_range_moved_out_by_range_write() {
         assert_eq!(sel.anchor_in_document_tree(reg, dom, doc), None);
         assert_eq!(sel.focus_in_document_tree(reg, dom, doc), None);
         assert_eq!(
-            sel.range_at(0, reg, dom, doc),
-            Err(SelectionError::OutOfRange)
+            sel.range_at(0, reg, dom, doc).map_err(|e| e.kind),
+            Err(DomApiErrorKind::IndexSizeError)
         );
         assert!(sel
             .delete_from_document(&mut t.reg, &mut t.dom, t.doc)
