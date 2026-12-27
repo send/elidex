@@ -651,37 +651,58 @@ fn native_selection_to_string(
 // selectionchange dispatch (Selection API §6.2.2)
 // ---------------------------------------------------------------------------
 
-/// Dispatch a coalesced `selectionchange` event at the bound Document
-/// when its dirty bit is set. Selection API §6.2.1 queues a user interaction
-/// task. This VM checks the flag during its pending-task drain and clears it
-/// before firing the event (§6.2.2).
-///
-/// Each time the pending task queue empties, `VmInner::drain_tasks` checks
-/// the flag. This helper fires at most one event for changes accumulated
-/// since the previous check.
-///
-/// Returns `true` when an event was actually fired (telemetry /
-/// tests).
-#[allow(clippy::missing_panics_doc)] // panics only on shape-table mis-init (impossible after register_globals)
-pub(in crate::vm) fn dispatch_selectionchange_if_pending(vm: &mut VmInner) -> bool {
-    // Read + reset the pending bit atomically (single-threaded VM).
-    let should_fire = match vm.host_data.as_deref_mut() {
-        Some(hd) if hd.selectionchange_pending && hd.is_bound() => {
-            hd.selectionchange_pending = false;
-            true
-        }
-        _ => false,
+/// Selection API §6.2.1 steps 1–3. The VM shares its task queue across
+/// task sources, including the user interaction task source.
+pub(super) fn schedule_selectionchange(vm: &mut VmInner) {
+    let Some(host) = vm.host_data.as_deref_mut() else {
+        return;
     };
-    if !should_fire {
-        return false;
+    let Some(document) = host.document_entity_opt() else {
+        return;
+    };
+    if host.selectionchange_pending == Some(document) {
+        return;
     }
+    host.selectionchange_pending = Some(document);
+    vm.queue_task(super::pending_tasks::PendingTask::SelectionChange(document));
+}
+
+/// VM-defined checkpoint for Selection API §6.2 live boundary edits.
+/// Only the associated range is queried. A queued task covers later edits.
+pub(in crate::vm) fn check_selection_boundaries(vm: &mut VmInner) {
     let Some(host) = vm.host_data.as_deref() else {
-        return false;
+        return;
     };
-    if !host.is_bound() {
-        return false;
+    if host.is_bound()
+        && host.selectionchange_pending != host.document_entity_opt()
+        && host
+            .selection_state
+            .as_ref()
+            .is_some_and(|state| state.boundaries_changed(&host.live_range_registry))
+    {
+        schedule_selectionchange(vm);
     }
-    let document_entity = host.document();
+}
+
+/// Selection API §6.2.2 steps 1 and 3. Coalesce through the instant before
+/// dispatch. A listener's changes can then schedule another task.
+pub(super) fn dispatch_selectionchange(vm: &mut VmInner, document_entity: elidex_ecs::Entity) {
+    let Some(host) = vm.host_data.as_deref_mut() else {
+        return;
+    };
+    // A later bracket may have scheduled a task for a different document.
+    // A stale task must never clear that document's reservation.
+    if host.selectionchange_pending != Some(document_entity) {
+        return;
+    }
+    host.selectionchange_pending = None;
+    if host.document_entity_opt() != Some(document_entity) {
+        return;
+    }
+    if let Some(state) = &mut host.selection_state {
+        state.observe_boundaries(&host.live_range_registry);
+    }
+    vm.selectionchange_count = vm.selectionchange_count.saturating_add(1);
     let type_sid = vm.well_known.selectionchange_event;
 
     // Build a minimal Event (selectionchange is non-bubbling,
@@ -704,5 +725,4 @@ pub(in crate::vm) fn dispatch_selectionchange_if_pending(vm: &mut VmInner) -> bo
         );
     }
     g.dispatched_events.remove(&event_id);
-    true
 }

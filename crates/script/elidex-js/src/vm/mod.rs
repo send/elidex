@@ -2774,6 +2774,9 @@ pub(crate) struct VmInner {
     pub(crate) pending_tasks: VecDeque<host::pending_tasks::PendingTask>,
     #[cfg(feature = "engine")]
     pub(crate) task_turn: host::pending_tasks::TaskTurn,
+    /// Number of selectionchange events dispatched in this VM turn.
+    #[cfg(feature = "engine")]
+    pub(crate) selectionchange_count: u8,
     #[cfg(feature = "engine")]
     pub(crate) deferred_tasks: VecDeque<host::pending_tasks::PendingTask>,
 }

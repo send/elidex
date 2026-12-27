@@ -17,6 +17,7 @@
 #![allow(unsafe_code)]
 
 use super::super::test_helpers::{bind_vm, eval_num, eval_str, with_bound_vm};
+use super::super::value::JsValue;
 use super::super::Vm;
 
 /// The tree: `L` (the document element) > (`pre` text "pre", `H`, `post`
@@ -613,4 +614,194 @@ fn selection_contains_checks_text_endpoints() {
         assert_eq!(val(vm, "s.containsNode(pre)"), "false");
         assert_eq!(val(vm, "s.containsNode(pre, true)"), "true");
     });
+}
+// Selection API §§3, 6.2. Each eval drains pending events.
+#[test]
+fn selection_change_requires_a_dissociation() {
+    for call in ["s.removeAllRanges()", "s.empty()", "s.collapse(null)"] {
+        with_tree(|vm| {
+            run(vm, call);
+            assert_eq!(count(vm), 0.0, "{call}");
+            run(vm, "s.collapse(pre, 1)");
+            run(vm, call);
+            assert_eq!(count(vm), 2.0, "{call}");
+            run(vm, call);
+            assert_eq!(count(vm), 2.0, "{call}");
+        });
+    }
+}
+
+#[test]
+fn selection_change_skips_collapsed_deletion() {
+    with_tree(|vm| {
+        run(vm, "s.collapse(pre, 1)");
+        run(vm, "s.deleteFromDocument()");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "s.setBaseAndExtent(pre, 2, pre, 0)");
+        run(vm, "s.deleteFromDocument()");
+        assert_eq!(count(vm), 3.0);
+        assert_eq!(val(vm, "pre.data"), "e");
+        assert_eq!(val(vm, "s.direction"), "backward");
+    });
+}
+
+#[test]
+fn selection_change_tracks_the_associated_range() {
+    with_tree(|vm| {
+        run(vm, "s.selectAllChildren(L); globalThis.r = s.getRangeAt(0)");
+        run(vm, "r.setStart(L, 1); r.setStart(L, 0)");
+        assert_eq!(count(vm), 2.0, "coalesce even when the change is reversed");
+        run(vm, "r.setStart(L, 0); r.cloneRange().collapse(true)");
+        assert_eq!(count(vm), 2.0, "unchanged or unrelated");
+        run(vm, "r.collapse(true)");
+        assert_eq!(count(vm), 3.0);
+        run(vm, "s.removeAllRanges()");
+        run(vm, "r.selectNode(pre)");
+        assert_eq!(count(vm), 4.0, "displaced range");
+        run(vm, "s.addRange(r)");
+        run(vm, "r.selectNodeContents(post)");
+        assert_eq!(count(vm), 6.0, "range passed to addRange");
+    });
+}
+
+#[test]
+fn selection_change_tracks_live_boundary_adjustments() {
+    with_tree(|vm| {
+        run(vm, "s.collapse(pre, 2)");
+        run(vm, "post.deleteData(0, 1)");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "pre.deleteData(0, 1)");
+        assert_eq!(val(vm, "s.anchorOffset"), "1");
+        assert_eq!(count(vm), 2.0);
+        run(vm, "L.removeChild(pre)");
+        assert_eq!(val(vm, "s.anchorNode === L"), "true");
+        assert_eq!(count(vm), 3.0);
+    });
+}
+
+#[test]
+fn selection_change_reentry_runs_after_a_microtask_checkpoint() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "globalThis.order = ''; document.addEventListener('selectionchange', e => {
+            order += 'E';
+            if (n === 1) {
+                s.getRangeAt(0).setEnd(pre, 2);
+                Promise.resolve().then(() => { order += 'M'; });
+                throw Error('listener failed');
+            }
+        });
+        s.collapse(pre, 1);
+        Promise.resolve().then(() => { order += 'P'; });",
+        );
+        assert_eq!(vm.get_global("n"), Some(JsValue::Number(2.0)));
+        assert!(vm.inner.deferred_tasks.is_empty());
+        assert_eq!(val(vm, "order"), "PEME");
+        assert_eq!(count(vm), 2.0);
+    });
+}
+
+#[test]
+fn selection_change_coalesces_until_dispatch() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "s.setBaseAndExtent(pre, 0, pre, 0); globalThis.r = s.getRangeAt(0)",
+        );
+        let JsValue::Object(f) = vm.eval("() => r.setEnd(pre, r.endOffset + 1)").unwrap() else {
+            panic!("expected callback");
+        };
+        vm.call(f, JsValue::Undefined, &[]).unwrap();
+        super::super::host::dom_selection_proto::check_selection_boundaries(&mut vm.inner);
+        assert_eq!(vm.inner.pending_tasks.len(), 1);
+        vm.call(f, JsValue::Undefined, &[]).unwrap();
+        assert!(vm.inner.run_next_task());
+        assert!(!vm.inner.run_next_task());
+        assert_eq!(count(vm), 2.0);
+        assert_eq!(val(vm, "s.focusOffset"), "2");
+    });
+}
+
+#[test]
+fn selection_change_does_not_cross_documents() {
+    for (replace, select_next) in [(false, false), (false, true), (true, false)] {
+        let mut vm = Vm::new();
+        let mut session = elidex_script_session::SessionCore::new();
+        let mut dom = elidex_ecs::EcsDom::new();
+        let root = dom.create_document_root();
+        // SAFETY: both host objects outlive each bind bracket.
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+        vm.eval(SETUP).unwrap();
+        if replace {
+            // Host replacement cancels the current task turn inside the
+            // listener. The host closes the bracket once JS returns.
+            let replace = vm.inner.create_native_function("replace", |ctx, _, _| {
+                ctx.vm.discard_document_tasks();
+                Ok(JsValue::Undefined)
+            });
+            vm.set_global("replace", JsValue::Object(replace));
+            run(
+                &mut vm,
+                "document.addEventListener('selectionchange', () => {
+                if (n === 1) { s.collapse(pre, 2); replace(); }
+            }); s.collapse(pre, 1)",
+            );
+            assert!(vm.inner.pending_tasks.is_empty());
+            assert!(vm.inner.deferred_tasks.is_empty());
+            vm.teardown_document();
+        } else {
+            let JsValue::Object(f) = vm.eval("() => s.collapse(pre, 1)").unwrap() else {
+                panic!("expected callback");
+            };
+            vm.call(f, JsValue::Undefined, &[]).unwrap();
+            assert_eq!(vm.inner.pending_tasks.len(), 1);
+            vm.unbind();
+        }
+        let next = dom.create_document_root();
+        // SAFETY: the first bracket is closed, both objects remain live.
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom, next) };
+        run(
+            &mut vm,
+            if select_next {
+                "document.addEventListener('selectionchange', () => { n += 10; }); document.getSelection().collapse(document, 0)"
+            } else {
+                "document.addEventListener('selectionchange', () => { n += 10; })"
+            },
+        );
+        let expected = if select_next {
+            10.0
+        } else if replace {
+            1.0
+        } else {
+            0.0
+        };
+        assert_eq!(count(&mut vm), expected);
+        vm.unbind();
+    }
+}
+
+#[test]
+fn selection_change_observes_a_call_before_unbind() {
+    let mut vm = Vm::new();
+    let mut session = elidex_script_session::SessionCore::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    let root = dom.create_document_root();
+    // SAFETY: both objects remain live throughout both brackets.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+    run(&mut vm, SETUP);
+    let JsValue::Object(f) = vm
+        .eval("s.collapse(pre, 0); () => s.getRangeAt(0).setEnd(pre, 1)")
+        .unwrap()
+    else {
+        panic!("expected callback");
+    };
+    assert_eq!(vm.get_global("n"), Some(JsValue::Number(1.0)));
+    vm.call(f, JsValue::Undefined, &[]).unwrap();
+    vm.unbind();
+    // SAFETY: the first bracket has closed over the same host objects.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+    run(&mut vm, "0");
+    assert_eq!(count(&mut vm), 2.0);
+    vm.unbind();
 }

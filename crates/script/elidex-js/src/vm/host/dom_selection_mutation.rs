@@ -16,7 +16,7 @@
 //! dispatch into [`elidex_dom_api::SelectionState`] for the actual state
 //! mutation / direction derivation / validity gates.  The two shared
 //! borrow-split helpers ([`mutate_selection`] / [`delete_selection_contents`])
-//! own only the HostData borrow choreography + dirty-bit / MutationRecord
+//! own only the HostData borrow choreography + task / MutationRecord
 //! delivery, never spec prose.
 
 #![cfg(feature = "engine")]
@@ -36,11 +36,8 @@ use super::dom_selection_proto::{
 // ---------------------------------------------------------------------------
 
 /// Mutable access pattern for Selection methods that mutate state +
-/// registry + (optionally) read DOM.  The closure returns the
-/// `SelectionState` method's own "did something" value; this function
-/// sets `selectionchange_pending` only on `Ok(true)` (Selection API §6.2:
-/// the event is scheduled when the selection is dissociated with its
-/// range, associated with a new range, or its range boundaries change).
+/// registry + (optionally) read DOM. Schedule association changes here;
+/// the task checkpoint observes live boundary changes (Selection API §6.2).
 /// Engine-indep errors returned by the closure
 /// (as [`SelectionError`]) are mapped to the corresponding
 /// `DOMException` here so the engine-indep crate stays free of
@@ -98,7 +95,7 @@ where
         let state = sel_slot.as_mut().expect("just initialised");
         f(state, registry, dom, doc)
     };
-    let did_something = outcome.map_err(|e| map_selection_error(ctx, e, method))?;
+    outcome.map_err(|e| map_selection_error(ctx, e, method))?;
     let new_id = ctx
         .host()
         .selection_state
@@ -112,8 +109,8 @@ where
             }
         }
     }
-    if did_something {
-        ctx.host().selectionchange_pending = true;
+    if prev_id != new_id {
+        super::dom_selection_proto::schedule_selectionchange(ctx.vm);
     }
     Ok(())
 }
@@ -123,7 +120,7 @@ where
 /// SelectionState`.  Per CLAUDE.md layering mandate (Copilot R1
 /// IMP-2), the spec algorithm lives in the engine-indep
 /// [`SelectionState::delete_from_document`] — this VM-side function
-/// owns only the borrow split + dirty-bit flip.
+/// owns only the borrow split and record delivery.
 fn delete_selection_contents(
     ctx: &mut NativeContext<'_>,
     method: &'static str,
@@ -155,7 +152,6 @@ fn delete_selection_contents(
     // natives (the `host`/split borrow above has ended). One-issue-one-way —
     // a record-producing primitive's records are never silently dropped.
     ctx.vm.commit_notify_records(records);
-    ctx.host().selectionchange_pending = true;
     Ok(())
 }
 
