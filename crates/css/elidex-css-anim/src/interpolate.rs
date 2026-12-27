@@ -19,6 +19,12 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         Pair::Computed(a, b, range) => a
             .interpolate(&b, t, range)
             .map_or_else(|| discrete(from, to, t), |value| value.to_css_value()),
+        // CSS Multicol 1 §3.2 and CSS Values 4 §5.2.1. Counts use the
+        // Number representation. Round positive ties before narrowing to f32.
+        Pair::Number(a, b) if property == "column-count" => {
+            let count = weighted_sum(f64::from(a), f64::from(b), t);
+            CssValue::Number(output_number(count.round().max(1.), a))
+        }
         Pair::Number(a, b) => CssValue::Number(lerp(a, b, t)),
         Pair::Integer(a, b) => {
             let n = weighted_sum(f64::from(a), f64::from(b), t);
@@ -118,15 +124,9 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
     }
 }
 
-/// All animatable CSS property names (CSS Transitions Level 1 §3).
-///
-/// Used by the transition detection system to compare old vs new computed values.
-/// Includes all properties that can be interpolated with the current `CssValue` types
-/// (lengths, colors, numbers, percentages, keywords).
-///
-/// Properties not yet interpolatable:
-/// - `filter`, `clip-path`: require dedicated `ComputedStyle` fields
-/// - `background-position`, `background-size`: stored in `BackgroundLists`, not as `CssValue`
+/// Properties considered for transitions and underlying keyframe values.
+/// Layered background position and size participate in transition timing
+/// but still need component-wise sampling and application.
 pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     // Transforms
     "transform",
@@ -170,10 +170,6 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "border-top-right-radius",
     "border-bottom-right-radius",
     "border-bottom-left-radius",
-    // Outline (color and width can be interpolated with current types)
-    "outline-color",
-    "outline-width",
-    "outline-offset",
     // Typography
     "font-size",
     "font-weight",
@@ -181,7 +177,6 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "letter-spacing",
     "word-spacing",
     "line-height",
-    "text-indent",
     "text-decoration-color",
     // Positioning
     "top",
@@ -207,7 +202,6 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "column-width",
     "column-rule-color",
     "column-rule-width",
-    "tab-size",
 ];
 
 /// Returns `true` if the given CSS property name is animatable.
@@ -708,16 +702,10 @@ mod tests {
         assert!(is_animatable("top"));
         assert!(is_animatable("z-index"));
         assert!(is_animatable("border-top-left-radius"));
-        // Newly added properties
-        assert!(is_animatable("outline-color"));
-        assert!(is_animatable("outline-width"));
-        assert!(is_animatable("outline-offset"));
-        assert!(is_animatable("text-indent"));
         assert!(is_animatable("column-count"));
         assert!(is_animatable("column-width"));
         assert!(is_animatable("column-rule-color"));
         assert!(is_animatable("column-rule-width"));
-        assert!(is_animatable("tab-size"));
         // Non-animatable
         assert!(!is_animatable("display"));
         assert!(!is_animatable("position"));
@@ -739,7 +727,6 @@ mod tests {
         assert!(is_animatable("top"));
         assert!(is_animatable("z-index"));
         assert!(is_animatable("border-top-left-radius"));
-        assert!(is_animatable("outline-color"));
         assert!(is_animatable("column-rule-color"));
     }
 

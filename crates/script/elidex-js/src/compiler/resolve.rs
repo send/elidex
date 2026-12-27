@@ -41,8 +41,6 @@ pub struct FunctionScope {
     pub next_local: u16,
     /// Index in ScopeAnalysis::function_roots.
     owner: usize,
-    /// Whether this function is strict mode.
-    pub is_strict: bool,
 }
 
 /// Information about a local variable.
@@ -74,14 +72,13 @@ pub struct UpvalueInfo {
 
 impl FunctionScope {
     /// Create a new function scope.
-    fn new(owner: usize, is_strict: bool) -> Self {
+    fn new(owner: usize) -> Self {
         Self {
             locals: HashMap::new(),
             upvalues: Vec::new(),
             upvalue_map: HashMap::new(),
             next_local: 0,
             owner,
-            is_strict,
         }
     }
 
@@ -182,11 +179,8 @@ impl FunctionScope {
 pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
     let scopes = &analysis.scopes;
     let scope_to_func = &analysis.scope_to_func;
-    let mut func_scopes: Vec<_> = analysis
-        .function_roots
-        .iter()
-        .enumerate()
-        .map(|(owner, &root)| FunctionScope::new(owner, scopes[root].is_strict))
+    let mut func_scopes: Vec<_> = (0..analysis.function_roots.len())
+        .map(FunctionScope::new)
         .collect();
 
     // Allocate local slots for bindings in each function.
@@ -579,7 +573,7 @@ mod tests {
 
     #[test]
     fn index_width_local_count_and_module_index() {
-        let mut scope = FunctionScope::new(0, false);
+        let mut scope = FunctionScope::new(0);
         scope.next_local = u16::MAX - 1;
         assert_eq!(scope.reserve_slot().unwrap(), u16::MAX - 1);
         assert!(scope
@@ -594,7 +588,7 @@ mod tests {
 
     #[test]
     fn index_width_last_capture_can_be_reused_when_full() {
-        let mut scope = FunctionScope::new(0, false);
+        let mut scope = FunctionScope::new(0);
         let info = UpvalueInfo {
             is_local: true,
             index: 0,

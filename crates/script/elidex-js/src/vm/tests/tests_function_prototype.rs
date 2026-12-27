@@ -260,7 +260,8 @@ fn bound_method_keeps_this() {
 
 #[test]
 fn call_with_primitive_this_stays_primitive() {
-    // §10.2.1.2 step 3: strict mode does not box primitive thisArg.
+    // `this` is not coerced (§10.2.1.2) in any code, until
+    // `#11-vm-legacy-this-coercion`.
     assert_eq!(
         super::eval_string("function f() { return typeof this; } f.call(42);"),
         "number"

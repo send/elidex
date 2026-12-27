@@ -289,7 +289,7 @@ fn the_identifier_form_stores_the_value_and_nothing_else() {
         disassemble_script(&script),
         concat!(
             "=== Script ===\n",
-            "--- <script> (locals=1, params=0, upvalues=0, strict) ---\n",
+            "--- <script> (locals=1, params=0, upvalues=0) ---\n",
             "  0000: PushExceptionHandler catch=Some(18), finally=None\n",
             "  0009: PushI8 1\n",
             "  0011: Throw\n",

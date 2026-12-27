@@ -815,6 +815,23 @@ fn handler_script_keeps_the_body_on_its_lines() {
     assert_eq!(location.line, 3);
 }
 
+#[test]
+fn a_handler_is_strict_by_the_directive_of_its_body() {
+    // The wrapper script, then the handler.
+    let strictness = |body: &str| -> Vec<bool> {
+        let out = crate::parse_script(&handler_script("onclick", body));
+        assert!(out.errors.is_empty(), "{body:?}: {:?}", out.errors);
+        let analysis = crate::analyze_scopes(&out.program);
+        analysis
+            .function_roots
+            .iter()
+            .map(|&scope| analysis.scopes[scope].is_strict)
+            .collect()
+    };
+    assert_eq!(strictness("'use strict'; x"), [false, true]);
+    assert_eq!(strictness("x; 'use strict'"), [false, false]);
+}
+
 /// The VM compiler currently accepts scalar source. The final X37 PR
 /// (#11-vm-source-text-code-points) removes this lossy boundary alongside
 /// the inline script conversion in elidex-navigation.
