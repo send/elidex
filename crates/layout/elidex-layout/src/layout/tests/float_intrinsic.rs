@@ -688,6 +688,18 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             assert_eq!(TRACK_TOTAL.get(), 1, "{size:?}, depth {depth}");
         }
     }
+    // A table neither: it counts by its stated size.
+    let table = "float:left;writing-mode:vertical-rl;display:table;width:40px;height:20px";
+    let laid_out =
+        Holder::InlineBlock.lay_out("", &[wrap("width:50px", [wrap(table, [])]), left(60)]);
+    assert_eq!(laid_out.size().width, 100.);
+    let mut page = Page::new();
+    let holder = page.add(page.body, "display:inline-block");
+    let block = page.add(holder, "width:50px");
+    TRACK_CHILD.set(Some(page.add(block, table)));
+    TRACK_TOTAL.set(0);
+    page.layout();
+    assert_eq!(TRACK_TOTAL.get(), 1, "a table");
 }
 
 /// An orthogonal float gives its stated block size, and a table at least its rows.

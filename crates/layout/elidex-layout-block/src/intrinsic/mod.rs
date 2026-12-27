@@ -177,10 +177,11 @@ fn contribution(
     let horizontal = container_flow.is_horizontal();
     let own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
     if style.writing_mode.is_horizontal() != horizontal {
-        // The child's block size: a length, but for a table, which its rows can make larger
-        // (CSS Tables 3 §3.10.1), or else that of a probe layout at its max-content inline size.
+        // The child's block size: a length, or else that of a probe layout at its max-content
+        // inline size. The rows of a table can make it larger than its length (CSS Tables 3
+        // §3.10.1), so a table is probed too; without probes its length can be too little.
         let table = matches!(style.display, Display::Table | Display::InlineTable);
-        if matches!(own.preferred, own::Stated::Length(_)) && !table {
+        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe) {
             return own.contribution(IntrinsicSizes::default);
         }
         let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
