@@ -243,9 +243,9 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 ### D12. 速さ — checkpoint ごとの全表の走査
 
 - **事実**: microtask checkpoint ごとに `idb_cleanup_transactions` と `reserve_backend` が `idb_transaction_states` の全行を見る。待っている open があると `conn_queue_requests` が全部の request も見る。終わった取引と request の行は、script が wrapper を持つ間と次の GC まで残るようになるので、表の大きさは仕事の量を表さなくなる。
-- **決定**: 走査は表でなく、終わっていないものの一覧を見る。`IdbUnfinished` (NEW、`vm/host/indexeddb/schedule.rs`) は `ObjectId` の `Vec` を 2 つ持つ: 終わっていない取引と、connection queue に居る request。`VmInner` では今の `idb_conn_queue_bound` と置き換える (field の数は変わらない)。
+- **決定**: 走査は表でなく、終わっていないものの一覧を見る。`IdbUnfinished` (NEW、`vm/host/indexeddb/schedule.rs`) は `ObjectId` の `Vec` を 2 つ持つ: 用の済んでいない取引と、connection queue に居る request。`VmInner` では今の `idb_conn_queue_bound` と置き換える (field の数は変わらない)。
   - 入れる所は 1 か所ずつ: 取引は `create_transaction` / `create_upgrade_transaction` の行の挿入、request は `idb_conn_queue_bound` を増やしている所。
-  - 抜く所は走査そのもの: 見た時に終わっている・行が無いものを `retain` で落とす。終わりの 2 か所 (`txn.rs`) に外す処理は足さない。
+  - 抜く所は走査そのもの: 見た時に用の済んだもの・行が無いものを `retain` で落とす。終わりの 2 か所 (`txn.rs`) に外す処理は足さない。取引の「用が済んだ」は **`Finished` で、かつ `upgrade_request` が `None`**。upgrade の取引は commit の時に `Finished` になるが、open request への結果はその後の task の中の `settle_open_request` が渡し、そこで初めて `upgrade_request` が消える。その間も `has_running_upgrade` は「まだ」と答えなければならない (次の request が先に進む)。`Finished` だけで抜くとこの窓の答えが変わる。`connections_to` と `reserve_backend`、`gc/roots.rs` は今と同じ `Finished` の判定を残す。
   - GC の prune は、mark の無い id を 2 つの一覧からも落とす (`ObjectId` は再利用される)。終わっていない取引と queue の request は root なので、落ちるのは終わったものだけ。`vm/gc/roots.rs` のその 2 つの走査も一覧を見る。
   - 同じ一覧に替える所: `idb_cleanup_transactions`・`reserve_backend`・`conn_queue_requests` (upgrade の request を先に探す枝は要らなくなり、消す)・`connections_to`・`has_running_upgrade`。`idb_roll_back_and_delete` は表のまま。
   - 行は getter のために残す。
@@ -364,6 +364,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 - **T2**: microtask だけの bracket (animation の checkpoint の形) で始まった取引が、後の bracket で task が流れて commit し、その次の bracket の `get` が書いた値を返す。
 - **T3**: T2 の取引が終わる前に後の bracket で作った 2 つ目の取引は例外にならず、1 つ目の `complete` の後に始まって、その書き込みを見る。
 - **T4**: 1 つ目の bracket で `blocked` になった open が、後の bracket の `close()` の後に `upgradeneeded` → `success` へ進む。
+- **T4b (D12)**: 同じ名前の 2 つ目の open が並んでいる時、upgrade の commit と、その open request の `success` の間に checkpoint をはさんでも、2 つ目は進まない。`success` の後に進む。
 - **T5 (受け入れ条件)**: 前の bracket が開いて閉じていない connection は、後の bracket の `open(name, 2)` で `versionchange` (1 → 2) を受け取る。(a) handler がその場で `close()` すると `blocked` は出ず `upgradeneeded` に進む (§5.1 step 10.4 は閉じていない時だけ)。(b) handler が閉じなければ `blocked` が出て、後の bracket の `close()` で進む。
 - **T7 (D9)**: 参照も listener も無い connection が version を保っていて open が `blocked` の時、`Vm::unbind` の GC がその connection を落とすと、入力も timer も無しで `upgradeneeded` → `success` に進む。対照: 待ちが無い時は GC が task を積まない。GC の前、connection が参照されている間は進まない。
 - **T8 (D12)**: 終わった取引を持たせたまま、2 つの一覧が空に戻る。GC で刈られた id を新しい取引が再利用しても一覧に 2 度入らない。
