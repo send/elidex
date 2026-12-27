@@ -1,19 +1,21 @@
 //! EH-attrs-at-creation slice a: VM cells C8, C17, C18, C19, C19b, C19c,
 //! C20 (i), C20 (ii) and plan cell P3 (umbrella §6.1; plan §4.2, §4.5) —
-//! Window-delegating pairs stay on HEAD's path (X-W).
+//! Window-delegating pairs. The expected values are T3's
+//! (`docs/plans/2026-10-eh-attrs-t3-target-determination.md` §5.2): the target
+//! is the Window when the element's node document is the active document, else
+//! null, and an insertion never writes a handler.
 //!
-//! Window pins assert HEAD's outcome where it is not the spec's; each names
-//! what inverts it and is never the correct answer. Every cell gets its own
-//! VM, session and DOM (`with_page`); C20 (i) and C20 (ii) are separate
-//! tests so (ii) does not inherit (i)'s `window.onhashchange` (plan §0.5).
+//! Every cell gets its own VM, session and DOM (`with_page`); C20 (i) and
+//! C20 (ii) are separate tests so (ii) does not inherit (i)'s
+//! `window.onhashchange` (plan §0.5).
 
 #![cfg(feature = "engine")]
 
 use super::super::test_helpers::{run, with_page};
 
-// ---- C8 (window pin, X-W): a moved <body> re-raws its WEH attribute onto the Window ----
+// ---- C8: moving a <body> leaves the Window's handler alone (DOM §4.2.3 *insert* sets no handler) ----
 #[test]
-fn c8_moved_body_reraws_window_handler() {
+fn c8_moved_body_keeps_window_handler() {
     with_page(|vm| {
         let got = run(
             vm,
@@ -26,15 +28,14 @@ fn c8_moved_body_reraws_window_handler() {
              p.append(b); \
              r.push(typeof window.onhashchange === 'function', window.onhashchange !== fn);",
         );
-        // HEAD's. Spec: `fn`; slice b (S-5) inverts this pin.
         assert_eq!(
-            got, "true,true",
-            "C8: the move re-raws X onto the Window (HEAD's)"
+            got, "true,false",
+            "C8: after the move window.onhashchange is still fn"
         );
     });
 }
 
-// ---- C17 (guard / window pin, X-W at T-a3): DOMParser <body onhashchange>, IDL write, append ----
+// ---- C17: DOMParser <body onhashchange>, IDL write, append ----
 #[test]
 fn c17_domparser_body_weh_idl_write_then_append() {
     with_page(|vm| {
@@ -50,16 +51,17 @@ fn c17_domparser_body_weh_idl_write_then_append() {
              window.dispatchEvent(new Event('hashchange')); \
              r.push(window.hit === 1, fnRan === 0);",
         );
-        // HEAD's at every stage. Spec: null target at the first push, null at the
-        // second, nothing runs at the third; reached after T3 and slice b.
+        // The target is null in the DOMParser document, so the IDL write sets
+        // nothing, and the insertion writes nothing: `window.onhashchange` is null
+        // throughout and nothing runs.
         assert_eq!(
-            got, "true,true,true,true,true,true",
-            "C17: HEAD's outcome at each step"
+            got, "true,false,false,true,false,true",
+            "C17: the Window has no handler at any step"
         );
     });
 }
 
-// ---- C18 (guard / window pin, X-W at T-a3): <body> in template contents, then into the document ----
+// ---- C18: <body> in template contents, then into the document ----
 #[test]
 fn c18_template_contents_body_weh_then_append() {
     with_page(|vm| {
@@ -76,15 +78,21 @@ fn c18_template_contents_body_weh_then_append() {
              window.dispatchEvent(new Event('hashchange')); \
              r.push(window.hit === 1, fnRan === 0);",
         );
-        // HEAD's. Spec: `window.onhashchange === null` (inert node document,
-        // HTML §8.1.8.1 *determine the target of an event handler* step 3); reached after T3 and slice b.
-        assert_eq!(got, "true,true,true,true,true", "C18: HEAD's outcome");
+        // The contents' node document is inert, so the attribute change and the IDL
+        // write have a null target (HTML §8.1.8.1 *determine the target of an event
+        // handler* step 3), and the move out writes nothing.
+        assert_eq!(
+            got, "false,false,true,false,true",
+            "C18: window.onhashchange stays null"
+        );
     });
 }
 
-// ---- C19 (guard, X-W at T-a2): a marked <body>'s WEH pair is re-raw'd at insertion ----
+// ---- C19 (guard): an IDL write in a DOMParser document does not replace the Window's handler ----
+// The attribute change in the active document wrote the Window; the setter has a
+// null target in `dp`; the insertion writes nothing.
 #[test]
-fn c19_marked_body_weh_pair_reraw_at_insertion() {
+fn c19_marked_body_weh_pair_keeps_window_handler() {
     with_page(|vm| {
         let got = run(
             vm,
@@ -98,7 +106,10 @@ fn c19_marked_body_weh_pair_reraw_at_insertion() {
              window.dispatchEvent(new Event('hashchange')); \
              r.push(window.hit === 1);",
         );
-        assert_eq!(got, "true,true,true", "C19: HEAD's and the spec's");
+        assert_eq!(
+            got, "true,true,true",
+            "C19: the Window keeps the attribute's handler"
+        );
     });
 }
 
@@ -117,23 +128,29 @@ fn reflecting_pair_shape(tag: &str) -> String {
     )
 }
 
-// ---- C19b (window pin, X-W at T-a2, reflecting set) ----
+// ---- C19b: the reflecting set targets the Window ----
+// The getter reads the Window's function; a non-bubbling `focus` at the element
+// runs no Window handler.
 #[test]
-fn c19b_body_reflecting_pair_reraw_at_insertion() {
+fn c19b_body_reflecting_pair_targets_window() {
     with_page(|vm| {
         let got = run(vm, &reflecting_pair_shape("body"));
-        // HEAD's. Spec: target is the Window (facet 4); reached after T3 and slice b.
-        assert_eq!(got, "true,true,true,true", "C19b: HEAD's outcome");
+        assert_eq!(
+            got, "true,true,false,true",
+            "C19b: the handler is the Window's"
+        );
     });
 }
 
-// ---- C19c (window pin, X-W at T-a2, <frameset>) ----
+// ---- C19c: C19b on <frameset> ----
 #[test]
-fn c19c_frameset_reflecting_pair_reraw_at_insertion() {
+fn c19c_frameset_reflecting_pair_targets_window() {
     with_page(|vm| {
         let got = run(vm, &reflecting_pair_shape("frameset"));
-        // HEAD's. Spec: target is the Window (facets 3, 4); reached after T3 and slice b.
-        assert_eq!(got, "true,true,true,true", "C19c: HEAD's outcome");
+        assert_eq!(
+            got, "true,true,false,true",
+            "C19c: the handler is the Window's"
+        );
     });
 }
 
@@ -153,7 +170,9 @@ fn c20_i_mixed_body_write_leaves_window_handler() {
     });
 }
 
-// ---- C20 (ii) (guard, X-W at T-a3, mixed DOMParser element; fresh VM) ----
+// ---- C20 (ii) (guard, mixed DOMParser element; fresh VM) ----
+// The pair's target is null in the DOMParser document at the element's creation,
+// and the write to `onclick` concerns that pair only.
 #[test]
 fn c20_ii_mixed_domparser_body_write_leaves_window_null() {
     with_page(|vm| {
@@ -184,10 +203,10 @@ fn p3_frameset_clone_classified_by_tag_and_name() {
              f.dispatchEvent(new Event('hashchange')); \
              r.push(window.h === 1);",
         );
-        // First: spec (red). Second: HEAD's target, a window pin (T3 facet 3).
+        // `onhashchange` on a <frameset> is the Window's, so the event at `f` runs nothing.
         assert_eq!(
-            got, "true,true",
-            "P3: f.onclick === fn; hashchange at f runs h=1"
+            got, "true,false",
+            "P3: f.onclick === fn; hashchange at f runs nothing"
         );
     });
 }

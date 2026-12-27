@@ -5,6 +5,9 @@
 
 use crate::{CssColor, Size};
 
+/// Shared specified and computed conversions for background geometry.
+pub mod geometry;
+
 /// A resolved background image for a single layer.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]

@@ -43,11 +43,12 @@ pub use event_handler_consumer::{
     WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 pub use event_handler_processing::{
-    process_before_handler_write, ActiveDocument, HandlerAttrsProcessed,
-    PreBindHandlerAttrsProcessed,
+    determine_event_handler_target, process_before_handler_write, ActiveDocument,
+    HandlerAttrsProcessed, PreBindHandlerAttrsProcessed,
 };
 pub use event_handler_reconcile::{
-    complete_event_handler_compile, reconcile_event_handler, HandlerCompiled, HandlerReconcile,
+    complete_event_handler_compile, reconcile_event_handler, HandlerCompiled, HandlerParameters,
+    HandlerReconcile,
 };
 pub use event_listener::{
     EventListeners, ListenerEntry, ListenerId, ListenerKind, UncompiledHandler,

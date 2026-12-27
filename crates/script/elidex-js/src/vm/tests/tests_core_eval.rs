@@ -907,3 +907,12 @@ fn eval_line_after_an_arrow_body() {
         assert_eq!(eval_number(source), 1.0, "{source}");
     }
 }
+
+#[test]
+fn conversion_spread_boxes_string_and_skips_nullish() {
+    assert!(eval_bool(
+        "var o = {...null, ...'a😀', ...undefined, ...42, ...true};
+         Object.keys(o).join() === '0,1,2' && o[0] === 'a' &&
+         o[1].length === 1 && o[1] + o[2] === '😀';"
+    ));
+}

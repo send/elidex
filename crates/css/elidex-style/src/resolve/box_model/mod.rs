@@ -670,19 +670,13 @@ pub(super) fn resolve_table_properties(
     );
 
     // orphans / widows (inherited)
-    if let Some(CssValue::Number(n)) = get_resolved_winner("orphans", winners, parent_style) {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        {
-            style.orphans = (n as u32).max(1);
-        }
+    if let Some(CssValue::Integer(n)) = get_resolved_winner("orphans", winners, parent_style) {
+        style.orphans = n.max(1).unsigned_abs();
     } else if !winners.contains_key("orphans") {
         style.orphans = parent_style.orphans;
     }
-    if let Some(CssValue::Number(n)) = get_resolved_winner("widows", winners, parent_style) {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        {
-            style.widows = (n as u32).max(1);
-        }
+    if let Some(CssValue::Integer(n)) = get_resolved_winner("widows", winners, parent_style) {
+        style.widows = n.max(1).unsigned_abs();
     } else if !winners.contains_key("widows") {
         style.widows = parent_style.widows;
     }
@@ -700,12 +694,7 @@ fn resolve_multicol_properties(
 ) {
     // column-count: integer ≥ 1, or None for auto
     match get_resolved_winner("column-count", winners, parent_style) {
-        Some(CssValue::Number(n)) if n.is_finite() => {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            {
-                style.column_count = Some((n as u32).max(1));
-            }
-        }
+        Some(CssValue::Integer(n)) => style.column_count = Some(n.max(1).unsigned_abs()),
         Some(CssValue::Auto) => {
             style.column_count = None;
         }

@@ -299,3 +299,23 @@ fn ctor_detach_during_options_leaves_empty_buffer_parts() {
     "#
     ));
 }
+
+#[test]
+fn conversion_native_endings_are_applied_per_part() {
+    for constructor in ["new Blob(parts, opts)", "new File(parts, 'x', opts)"] {
+        for endings in ["native", "transparent"] {
+            let source = format!(
+                r"
+                var parts = ['\r', '\n'], opts = {{endings: '{endings}'}};
+                {constructor}.text().then(v => {{globalThis.result = v;}});
+            "
+            );
+            let expected = match endings {
+                "transparent" => "\r\n",
+                _ if cfg!(windows) => "\r\n\r\n",
+                _ => "\n\n",
+            };
+            assert_eq!(eval_global_string(&source, "result"), expected);
+        }
+    }
+}

@@ -8,6 +8,7 @@ mod transform_lists;
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
 use transform_lists::transform_transitionable;
 
+pub(crate) mod layers;
 mod pair;
 pub(crate) use pair::transitionable_pair;
 use pair::{classify, Pair};
@@ -19,12 +20,6 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         Pair::Computed(a, b, range) => a
             .interpolate(&b, t, range)
             .map_or_else(|| discrete(from, to, t), |value| value.to_css_value()),
-        // CSS Multicol 1 §3.2 and CSS Values 4 §5.2.1. Counts use the
-        // Number representation. Round positive ties before narrowing to f32.
-        Pair::Number(a, b) if property == "column-count" => {
-            let count = weighted_sum(f64::from(a), f64::from(b), t);
-            CssValue::Number(output_number(count.round().max(1.), a))
-        }
         Pair::Number(a, b) => CssValue::Number(lerp(a, b, t)),
         Pair::Integer(a, b) => {
             let n = weighted_sum(f64::from(a), f64::from(b), t);
@@ -36,7 +31,13 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
             };
             // Conversion saturates at the i32 limits of computed integer fields.
             #[allow(clippy::cast_possible_truncation)]
-            CssValue::Integer(rounded as i32)
+            let value = rounded as i32;
+            // CSS Multicol 1 §3.2: extrapolation must preserve the minimum.
+            CssValue::Integer(if property == "column-count" {
+                value.max(1)
+            } else {
+                value
+            })
         }
         Pair::Length(a, b, unit) => CssValue::Length(lerp(a, b, t), unit),
         Pair::Percentage(a, b) => CssValue::Percentage(lerp(a, b, t)),
@@ -58,6 +59,7 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         }
         Pair::Transform => transform_lists::sample(from, to, t),
         Pair::ZeroMixed => lerp_css_value(from, to, t),
+        Pair::Layers(n) => layers::sample(property, from, to, n, t)?,
         Pair::UnsupportedSample | Pair::Discrete => discrete(from, to, t),
     })
 }
@@ -125,8 +127,6 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
 }
 
 /// Properties considered for transitions and underlying keyframe values.
-/// Layered background position and size participate in transition timing
-/// but still need component-wise sampling and application.
 pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     // Transforms
     "transform",

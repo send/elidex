@@ -61,14 +61,17 @@ pub struct ConsumerDispatcher {
     /// Inline event-handler content attribute detection (`<button
     /// onclick="...">`). Consumer recording uncompiled handler source into the
     /// [`EventListeners`] component; lazy compile happens VM-side at first
-    /// read / dispatch. Two delegates: its `handle` arms (AttributeChange +
-    /// Insert, keyed on the event's node) and
+    /// read / dispatch. Two delegates: its `handle` arms (AttributeChange,
+    /// Insert and SubtreeCreated, keyed on the event's node) and
     /// [`Self::initialize_consumers`]'s bind pass over the pre-bind tree
-    /// (keyed on the bound document). WHATWG HTML §8.1.8.1. Order-independent
+    /// (keyed on the bound document). It holds the binding's
+    /// [`ActiveDocument`], from which it determines each handler's target
+    /// (WHATWG HTML §8.1.8.1). Order-independent
     /// — it only writes [`EventListeners`] and the `HandlerAttrsProcessed`
     /// (element) / `PreBindHandlerAttrsProcessed` (Document) markers, none of
     /// which another consumer reads.
     ///
+    /// [`ActiveDocument`]: elidex_script_session::ActiveDocument
     /// [`EventListeners`]: elidex_script_session::EventListeners
     event_handler_attrs: EventHandlerAttributeConsumer,
     /// Canvas bitmap reset on `<canvas>` `width`/`height` content-attribute

@@ -245,10 +245,29 @@ mod tests {
                     usize::from(starts)
                 );
                 assert_eq!(transitionable_pair(name, from, to), starts);
-                // Component sampling is deferred. Both endpoint classes currently
-                // sample the original lists without expanding their repetitions.
-                assert_eq!(interpolate(from, to, 0.49, name).as_ref(), Some(from));
-                assert_eq!(interpolate(from, to, 0.5, name).as_ref(), Some(to));
+                if starts {
+                    let Some(CssValue::List(items)) = interpolate(from, to, 0.5, name) else {
+                        panic!("expected sampled layers");
+                    };
+                    if left == &two {
+                        assert_eq!(items, vec![auto(20.), size(30.), auto(20.), size(30.)]);
+                    } else {
+                        assert_eq!(
+                            items,
+                            vec![
+                                size(2.5),
+                                size(3.5),
+                                size(3.5),
+                                size(3.),
+                                size(3.),
+                                size(4.)
+                            ]
+                        );
+                    }
+                } else {
+                    assert_eq!(interpolate(from, to, 0.49, name).as_ref(), Some(from));
+                    assert_eq!(interpolate(from, to, 0.5, name).as_ref(), Some(to));
+                }
             }
         }
     }
@@ -273,22 +292,44 @@ mod tests {
             );
             assert_eq!(value.used_value(Some(200.)), Some(expected));
         }
-        for (name, from, to) in [
-            (
-                "background-size",
-                CssValue::SpaceList(vec![px(10.), px(5.)]),
-                CssValue::SpaceList(vec![px(20.), px(10.)]),
-            ),
-            (
-                "border-radius",
-                CssValue::List(vec![px(2.), px(4.)]),
-                CssValue::List(vec![px(4.), px(8.)]),
-            ),
-        ] {
-            assert!(transitionable_pair(name, &from, &to));
-            assert_eq!(interpolate(&from, &to, 0.49, name).as_ref(), Some(&from));
-            assert_eq!(interpolate(&from, &to, 0.5, name).as_ref(), Some(&to));
-        }
+        let size = |w, h| CssValue::SpaceList(vec![px(w), px(h)]);
+        assert_eq!(
+            interpolate(&size(10., 5.), &size(20., 10.), 0.5, "background-size"),
+            Some(size(15., 7.5))
+        );
+        let name = "border-radius";
+        let from = CssValue::List(vec![px(2.), px(4.)]);
+        let to = CssValue::List(vec![px(4.), px(8.)]);
+        assert!(transitionable_pair(name, &from, &to));
+        assert_eq!(interpolate(&from, &to, 0.49, name).as_ref(), Some(&from));
+        assert_eq!(interpolate(&from, &to, 0.5, name).as_ref(), Some(&to));
+    }
+
+    #[test]
+    fn repeated_background_layers_bound_the_common_period() {
+        use crate::interpolate::interpolate;
+        let name = "background-position";
+        let list = |n, p| {
+            CssValue::List(vec![
+                CssValue::SpaceList(vec![CssValue::Percentage(p); 2]);
+                n
+            ])
+        };
+        let left = list(32, 0.);
+        let allowed = list(crate::MAX_LIST_ITEMS, 100.);
+        assert_eq!(
+            interpolate(&left, &allowed, 0.5, name),
+            Some(list(crate::MAX_LIST_ITEMS, 50.))
+        );
+        let right = list(33, 100.);
+        assert!(!transitionable_pair(name, &left, &right));
+        assert!(detect_transitions(
+            &make_anim_style(name, 1.),
+            &[(name.into(), left.clone(), right.clone())]
+        )
+        .is_empty());
+        assert_eq!(interpolate(&left, &right, 0.49, name).as_ref(), Some(&left));
+        assert_eq!(interpolate(&left, &right, 0.5, name).as_ref(), Some(&right));
     }
 
     #[test]

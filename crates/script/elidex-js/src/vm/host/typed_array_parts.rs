@@ -89,6 +89,18 @@ pub(super) fn require_typed_array_parts(
     this: JsValue,
     method: &str,
 ) -> Result<TypedArrayParts, VmError> {
+    let parts = typed_array_slots(ctx, this, method)?;
+    parts.validate_bounds(ctx, method)?;
+    Ok(parts)
+}
+
+/// RequireInternalSlot without checking bounds. The set method converts
+/// its offset between these two operations (§23.2.3.26 steps 2–6).
+pub(super) fn typed_array_slots(
+    ctx: &NativeContext<'_>,
+    this: JsValue,
+    method: &str,
+) -> Result<TypedArrayParts, VmError> {
     let JsValue::Object(id) = this else {
         return Err(VmError::type_error(format!(
             "TypedArray.prototype.{method} called on non-TypedArray"
@@ -113,10 +125,20 @@ pub(super) fn require_typed_array_parts(
             )));
         }
     };
-    if super::array_buffer::is_detached_buffer(ctx.vm, parts.buffer_id) {
-        return Err(VmError::type_error(format!(
-            "TypedArray.prototype.{method} called on a TypedArray whose buffer is detached"
-        )));
-    }
     Ok(parts)
+}
+
+impl TypedArrayParts {
+    pub(super) fn validate_bounds(
+        &self,
+        ctx: &NativeContext<'_>,
+        method: &str,
+    ) -> Result<(), VmError> {
+        if super::array_buffer::is_detached_buffer(ctx.vm, self.buffer_id) {
+            return Err(VmError::type_error(format!(
+                "TypedArray.prototype.{method} called on a TypedArray whose buffer is detached"
+            )));
+        }
+        Ok(())
+    }
 }

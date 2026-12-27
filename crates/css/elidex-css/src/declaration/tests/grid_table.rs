@@ -66,10 +66,7 @@ fn parse_grid_column_start_span() {
     assert_eq!(decls.len(), 1);
     assert_eq!(
         decls[0].value,
-        CssValue::List(vec![
-            CssValue::Keyword("span".into()),
-            CssValue::Number(2.0),
-        ])
+        CssValue::SpaceList(vec![CssValue::Keyword("span".into()), CssValue::Integer(2),])
     );
 }
 
@@ -78,9 +75,9 @@ fn parse_grid_column_shorthand() {
     let decls = parse_single("grid-column", "1 / 3");
     assert_eq!(decls.len(), 2);
     assert_eq!(decls[0].property, "grid-column-start");
-    assert_eq!(decls[0].value, CssValue::Number(1.0));
+    assert_eq!(decls[0].value, CssValue::Integer(1));
     assert_eq!(decls[1].property, "grid-column-end");
-    assert_eq!(decls[1].value, CssValue::Number(3.0));
+    assert_eq!(decls[1].value, CssValue::Integer(3));
 }
 
 #[test]
@@ -88,13 +85,13 @@ fn parse_grid_area_shorthand() {
     let decls = parse_single("grid-area", "1 / 2 / 3 / 4");
     assert_eq!(decls.len(), 4);
     assert_eq!(decls[0].property, "grid-row-start");
-    assert_eq!(decls[0].value, CssValue::Number(1.0));
+    assert_eq!(decls[0].value, CssValue::Integer(1));
     assert_eq!(decls[1].property, "grid-column-start");
-    assert_eq!(decls[1].value, CssValue::Number(2.0));
+    assert_eq!(decls[1].value, CssValue::Integer(2));
     assert_eq!(decls[2].property, "grid-row-end");
-    assert_eq!(decls[2].value, CssValue::Number(3.0));
+    assert_eq!(decls[2].value, CssValue::Integer(3));
     assert_eq!(decls[3].property, "grid-column-end");
-    assert_eq!(decls[3].value, CssValue::Number(4.0));
+    assert_eq!(decls[3].value, CssValue::Integer(4));
 }
 
 #[test]

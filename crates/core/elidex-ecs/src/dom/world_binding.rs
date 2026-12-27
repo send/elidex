@@ -202,7 +202,7 @@ mod tests {
         let element = dom.create_element_ownerless_fixture("div", crate::Attributes::default());
         assert!(dom.append_child(document, element));
         assert_eq!(dom.document_root(), Some(document));
-        assert_eq!(dom.window_entity(), Some(window));
+        assert_eq!(dom.node_kind(window), Some(crate::NodeKind::Window));
         assert_eq!(dom.worker_scope_entity(), Some(worker));
         assert!(!dom.query_by_tag("div").contains(&identity));
         assert_eq!(dom.node_kind(identity), None);

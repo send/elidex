@@ -5,6 +5,9 @@ use elidex_plugin::{PointerEvents, TransformFunction};
 
 #[test]
 fn advertised_samples_reach_their_style_fields() {
+    use elidex_plugin::background::{
+        BackgroundList, BackgroundLists, BgPosition, BgPositionAxis, BgSize,
+    };
     let keyword = |s: &str| CssValue::Keyword(s.into());
     let number = (CssValue::Number(6.), CssValue::Number(10.));
     let integer = (CssValue::Integer(6), CssValue::Integer(10));
@@ -36,7 +39,7 @@ fn advertised_samples_reach_their_style_fields() {
     check("order", &integer, |s| s.order = 8);
     check("z-index", &integer, |s| s.z_index = Some(8));
     check("font-weight", &number, |s| s.font_weight = 8);
-    check("column-count", &number, |s| s.column_count = Some(8));
+    check("column-count", &integer, |s| s.column_count = Some(8));
     check("flex-grow", &number, |s| s.flex_grow = 8.);
     check("flex-shrink", &number, |s| s.flex_shrink = 8.);
     check(
@@ -65,11 +68,25 @@ fn advertised_samples_reach_their_style_fields() {
         &(keyword("disc"), keyword("decimal")),
         |s| s.list_style_type = ListStyleType::Decimal,
     );
-    // Repeatable layers still need component-wise sampling and application.
-    assert_eq!(
-        remaining,
-        std::collections::BTreeSet::from(["background-position", "background-size"])
-    );
+    let layer = |v| CssValue::SpaceList(vec![CssValue::Percentage(v); 2]);
+    let endpoints = (layer(10.), layer(30.));
+    check("background-position", &endpoints, |s| {
+        s.background_lists = Some(std::sync::Arc::new(BackgroundLists {
+            positions: BackgroundList::single(BgPosition {
+                x: BgPositionAxis::Percentage(20.),
+                y: BgPositionAxis::Percentage(20.),
+            }),
+            ..BackgroundLists::initial().clone()
+        }));
+    });
+    check("background-size", &endpoints, |s| {
+        let axis = Some(BgPositionAxis::Percentage(20.));
+        s.background_lists = Some(std::sync::Arc::new(BackgroundLists {
+            sizes: BackgroundList::single(BgSize::Explicit(axis.clone(), axis)),
+            ..BackgroundLists::initial().clone()
+        }));
+    });
+    assert!(remaining.is_empty(), "uncovered properties: {remaining:?}");
 }
 
 #[test]
@@ -77,8 +94,8 @@ fn multicol_samples_round_before_narrowing_and_reset_auto() {
     let mut style = ComputedStyle::default();
     let count = |progress| {
         interpolate(
-            &CssValue::Number(2.),
-            &CssValue::Number(3.),
+            &CssValue::Integer(2),
+            &CssValue::Integer(3),
             progress,
             "column-count",
         )

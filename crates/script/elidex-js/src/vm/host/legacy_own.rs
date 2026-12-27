@@ -35,6 +35,7 @@ pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
     match kind {
         ObjectKind::HtmlCollection
         | ObjectKind::FileList
+        | ObjectKind::DOMStringList(_)
         | ObjectKind::TouchList
         | ObjectKind::DataTransferItemList { .. }
         | ObjectKind::NodeList
@@ -130,6 +131,7 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
                     .collect(),
             ));
         }
+        ObjectKind::DOMStringList(ref strings) => return Ok((strings.len(), Vec::new())),
         ObjectKind::FileList => super::file_list::native_file_list_get_length,
         ObjectKind::TouchList => touch::native_touch_list_get_length,
         ObjectKind::DataTransferItemList { .. } => item_list::native_dt_item_list_get_length,
@@ -154,6 +156,9 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
 pub(in crate::vm) fn list_item(vm: &mut VmInner, id: ObjectId, index: u32) -> Option<JsValue> {
     let i = index as usize;
     let item = match vm.get_object(id).kind {
+        ObjectKind::DOMStringList(ref strings) => {
+            return strings.get(i).map(|&string| JsValue::String(string))
+        }
         ObjectKind::FileList => *vm.file_list_data.get(&id)?.file_ids.get(i)?,
         ObjectKind::TouchList => *vm.touch_list_states.get(&id)?.items.get(i)?,
         ObjectKind::DataTransferItemList { parent_dt_id } => {
@@ -163,6 +168,39 @@ pub(in crate::vm) fn list_item(vm: &mut VmInner, id: ObjectId, index: u32) -> Op
         _ => return None,
     };
     Some(JsValue::Object(item))
+}
+
+/// A finite numeric key can name a DOM item even before JS interns
+/// its spelling. Probe just that name, without interning any misses.
+pub(in crate::vm) fn supports_uninterned_name(
+    vm: &mut VmInner,
+    id: ObjectId,
+    name: &str,
+) -> Result<bool, VmError> {
+    match vm.get_object(id).kind {
+        ObjectKind::HtmlCollection => {
+            let units: Vec<_> = name.encode_utf16().collect();
+            super::dom_collection::with_collection(vm, id, false, |dom, _, coll| {
+                coll.named_item(dom, &units).is_some()
+            })
+        }
+        ObjectKind::NamedNodeMap => {
+            let Some(&owner) = vm.named_node_map_states.get(&id) else {
+                return Ok(false);
+            };
+            let Some(host) = vm.host_data.as_deref().filter(|h| h.is_bound()) else {
+                return Ok(false);
+            };
+            let dom = host.dom_shared();
+            Ok(dom.has_attribute(owner, name)
+                && elidex_dom_api::live_collection::supports_attribute_name(
+                    dom,
+                    owner,
+                    &name.into(),
+                ))
+        }
+        _ => Ok(false),
+    }
 }
 
 pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Result<bool, VmError> {
