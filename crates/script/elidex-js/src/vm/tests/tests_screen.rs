@@ -136,14 +136,14 @@ fn screen_width_is_integer_long() {
 #[test]
 fn screen_assignment_leaves_singleton_intact() {
     // T3: `window.screen` is a no-setter RO accessor (the `[Replaceable]`
-    // Window-attr family form). elidex-js core is strict-mode-only, so assigning
-    // `screen = null` hits the inherited-no-setter branch and THROWS a TypeError
-    // (rather than the sloppy-mode silent no-op) — and crucially must NOT replace
+    // Window-attr family form). The directive makes the script strict, so
+    // `screen = null` hits the inherited-no-setter branch and throws a TypeError
+    // — and crucially must NOT replace
     // the cached singleton: a subsequent read still returns the same `Screen`.
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
-        "var before = window.screen; var threw = false; \
+        "'use strict'; var before = window.screen; var threw = false; \
          try { screen = null; } catch (e) { threw = e instanceof TypeError; } \
          threw && window.screen === before && (window.screen instanceof Screen)"
     ));

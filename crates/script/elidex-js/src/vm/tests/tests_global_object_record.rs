@@ -19,7 +19,7 @@ use super::{assert_eval_string, eval_string};
 
 /// Script helpers. `attrs` is the attributes of an own property (`WEC`, `-` for
 /// a false one, `aEC` for an accessor); `thrown` is what a call throws.
-const HELPERS: &str = "
+const HELPERS: &str = "'use strict';
     globalThis.attrs = (object, name) => {
         const d = Object.getOwnPropertyDescriptor(object, name);
         if (d === undefined) return 'absent';
