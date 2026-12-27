@@ -55,11 +55,7 @@ impl VmInner {
 
     pub(super) fn css_list_interface(&mut self, name: &str, proto: ObjectId) {
         self.css_interface(name, proto, None);
-        let key = PropertyKey::Symbol(self.well_known_symbols.iterator);
-        let values = self
-            .get_property_value(self.array_prototype.expect("Array.prototype"), key)
-            .expect("pristine Array iterator");
-        self.define_shaped_property(proto, key, PropertyValue::Data(values), Attrs::METHOD);
+        self.install_indexed_list_iterator(proto);
     }
 
     pub(super) fn install_rule_interfaces(&mut self) {

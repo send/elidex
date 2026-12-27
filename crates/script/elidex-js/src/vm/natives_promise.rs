@@ -63,6 +63,9 @@ pub(crate) enum Microtask {
     /// enqueued at signal time, not at drain-tail.
     #[cfg(feature = "engine")]
     NotifyMutationObservers,
+    /// HTML §4.13.7, invoke the backup element queue.
+    #[cfg(feature = "engine")]
+    InvokeBackupReactions,
 }
 
 // ---------------------------------------------------------------------------
@@ -410,6 +413,8 @@ fn drain_queue_pass(vm: &mut VmInner) {
             Microtask::Callback { func } => {
                 run_callback(vm, func);
             }
+            #[cfg(feature = "engine")]
+            Microtask::InvokeBackupReactions => vm.invoke_backup_reactions(),
             #[cfg(feature = "engine")]
             Microtask::NotifyMutationObservers => {
                 // WHATWG DOM §4.3 "notify mutation observers".

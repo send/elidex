@@ -203,6 +203,12 @@ impl VmInner {
         }
     }
 
+    /// ECMA-262 §7.3.3 GetV. Element lookup handles string indices and
+    /// starts primitive prototype walks with the original receiver.
+    pub(super) fn get_v(&mut self, value: JsValue, key: PropertyKey) -> Result<JsValue, VmError> {
+        self.get_element(value, key.into())
+    }
+
     pub(crate) fn get_element(&mut self, obj: JsValue, key: JsValue) -> Result<JsValue, VmError> {
         self.lookup_element(obj, key, JsValue::Undefined)
     }
@@ -299,6 +305,18 @@ impl VmInner {
                     return Some(Ok(JsValue::Object(attr_id)));
                 }
                 None
+            }
+            ObjectKind::FileList
+            | ObjectKind::TouchList
+            | ObjectKind::DataTransferItemList { .. } => {
+                let index = match key {
+                    JsValue::Number(n) => u32::try_from(try_as_array_index(n)?).ok()?,
+                    JsValue::String(sid) => {
+                        super::coerce_format::parse_array_index_u32(self.strings.get(sid))?
+                    }
+                    _ => return None,
+                };
+                host::legacy_own::list_item(self, id, index).map(Ok)
             }
             ObjectKind::DOMTokenList { .. } => host::class_list::try_indexed_get(self, id, key),
             ObjectKind::DOMStringMap { .. } => {
@@ -531,11 +549,12 @@ impl VmInner {
             }
         } else if matches!(
             obj,
-            JsValue::Number(_) | JsValue::Boolean(_) | JsValue::BigInt(_)
+            JsValue::Number(_) | JsValue::Boolean(_) | JsValue::BigInt(_) | JsValue::Symbol(_)
         ) {
             let proto = match obj {
                 JsValue::Number(_) => self.number_prototype,
                 JsValue::BigInt(_) => self.bigint_prototype,
+                JsValue::Symbol(_) => self.symbol_prototype,
                 _ => self.boolean_prototype,
             };
             let pk = self.to_property_key(key)?;

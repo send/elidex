@@ -279,18 +279,14 @@ fn set_property_rejects_value_injection() {
     assert_eq!(out, "|||");
 }
 
-/// Codex R7 F23: an invalid custom-property name (one carrying CSS
-/// delimiters) must be rejected by `setProperty` — otherwise the verbatim
-/// `css_text()` write-back lets the cascade re-parse split off an injected
-/// declaration (`--x;color: red` ⇒ applied `color: red`).
+/// CSSOM §6.6.1: delimiters in a literal name cannot introduce declarations.
 #[test]
-fn set_property_rejects_invalid_custom_property_name_injection() {
+fn set_property_escapes_custom_property_name_without_injection() {
     let out = run("var d = document.createElement('div'); \
          d.style.setProperty('--x;color', 'red'); \
          '|' + d.style.cssText + '|' + (d.getAttribute('style') || '') + '|' + \
          d.style.getPropertyValue('color') + '|';");
-    // No declaration stored, no attribute written, no injected color.
-    assert_eq!(out, "||||");
+    assert_eq!(out, r"|--x\;color: red|--x\;color: red||");
 }
 
 /// Codex R8 F24 / CSS Cascade 4 §6.3: an important inline declaration must

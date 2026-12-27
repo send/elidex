@@ -474,9 +474,10 @@ fn apply_document_style(
     };
     let ctx = ResolveContext {
         viewport,
+        resolution_dppx: media_env.resolution_dppx,
         ..ResolveContext::default()
     };
-    let default_parent = ComputedStyle::default();
+    let default_parent = ctx.initial_style();
 
     let mut total_shadow_css = 0;
     let mut state = WalkState {

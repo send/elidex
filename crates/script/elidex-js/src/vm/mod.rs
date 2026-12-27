@@ -748,12 +748,8 @@ pub(crate) struct VmInner {
     /// `register_storage_event_global()` runs.
     #[cfg(feature = "engine")]
     pub(crate) storage_event_prototype: Option<ObjectId>,
-    /// Local storage wrapper cache for one bind cycle. The engine uses
-    /// `with_bound` to bind and unbind around each batch (such as event
-    /// dispatch). Unbind clears both storage wrapper caches, even when
-    /// the next batch uses the same document. This makes wrapper identity
-    /// shorter-lived than the Document's holders in HTML §§12.2.2–12.2.3
-    /// (`#11-storage-holder-document-lifetime`).
+    /// Document's local storage holder (HTML §12.2.3). Both Storage
+    /// holders are GC roots across unbind until document release.
     #[cfg(feature = "engine")]
     pub(crate) storage_local_instance: Option<ObjectId>,
     /// Session storage counterpart of [`Self::storage_local_instance`].
@@ -1189,19 +1185,19 @@ pub(crate) struct VmInner {
     /// `htmlFor` (`[SameObject, PutForwards=value]` DOMTokenList) +
     /// `form` / `name` / `type` / `defaultValue` / `value` (state
     /// machine via [`elidex_ecs::OutputDefaultValue`] +
-    /// [`elidex_ecs::OutputValueOverride`]) / `labels` stub +
+    /// [`elidex_ecs::OutputValueOverride`]) / `labels` NodeList +
     /// ConstraintValidation mixin.
     #[cfg(feature = "engine")]
     pub(crate) html_output_prototype: Option<ObjectId>,
     /// `HTMLProgressElement.prototype` (HTML §4.10.14).  Carries
     /// `value` / `max` (double IDL with clamping) + `position`
     /// (computed: -1 if indeterminate else clamp(value,0,max)/max) +
-    /// `labels` stub.
+    /// `labels` NodeList.
     #[cfg(feature = "engine")]
     pub(crate) html_progress_prototype: Option<ObjectId>,
     /// `HTMLMeterElement.prototype` (HTML §4.10.15).  Carries
     /// `value` / `min` / `max` / `low` / `high` / `optimum` (all
-    /// double IDL) + `labels` stub.
+    /// double IDL) + `labels` NodeList.
     #[cfg(feature = "engine")]
     pub(crate) html_meter_prototype: Option<ObjectId>,
     /// `HTMLFormControlsCollection.prototype` (HTML §2.6.4.2) —

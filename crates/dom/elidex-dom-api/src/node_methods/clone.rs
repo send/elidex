@@ -284,7 +284,7 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         // Pass 4 (DOM §4.4 "clone a node" step 6): a clonable shadow host's
         // shadow root is replicated onto the clone. Pushes the shadow children's
         // pairs onto this same worklist, so nested shadow trees converge here.
-        let Some((init, src_shadow_root)) = read_clonable_shadow_init(s, dom) else {
+        let Some((init, src_shadow_root, declarative)) = read_clonable_shadow_init(s, dom) else {
             continue;
         };
         // `attach_shadow_with_init` can refuse (e.g. clone is a tag
@@ -294,6 +294,10 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         let Ok(cloned_shadow) = dom.attach_shadow_with_init(d, init) else {
             continue;
         };
+        // DOM §4.4 clone a node step 6.5.
+        if declarative {
+            dom.mark_shadow_declarative(cloned_shadow);
+        }
         // The replicated shadow root takes its host's node document at
         // attach (*attach a shadow root* step 5), and the cloned host was
         // made with `pair_owner`, so the shadow tree shares the pair's
@@ -455,7 +459,7 @@ fn replicate_template_contents(
 /// shadow host whose root opts into cloning. Returns the init and the
 /// source shadow root entity so the caller can also enumerate its
 /// children.
-fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit, Entity)> {
+fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit, Entity, bool)> {
     let shadow_root = dom.get_shadow_root(entity)?;
     let sr = dom.world().get::<&ShadowRoot>(shadow_root).ok()?;
     if !sr.clonable {
@@ -475,5 +479,6 @@ fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit
             null_registry: sr.null_registry,
         },
         shadow_root,
+        sr.declarative,
     ))
 }

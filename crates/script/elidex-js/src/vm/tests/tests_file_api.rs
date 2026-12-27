@@ -1651,13 +1651,8 @@ fn data_transfer_add_file_then_get_as_file_round_trip() {
         "let dt = new DataTransfer(); \
          let f = new File(['x'], 'a.txt'); \
          dt.items.add(f); \
-         dt.items[0] !== undefined ? dt.items.length === 1 : true;"
+         dt.items.length === 1 && dt.items[0].getAsFile() === f;"
     ));
-    // dt.items[0] is undefined per pending indexed-exotic, but
-    // `.item(0)` via DataTransferItemList works in principle —
-    // however DataTransferItemList doesn't expose `.item(i)` either
-    // per its sparse IDL.  The cleanest round-trip path is via
-    // files.item(0).
     let mut vm2 = Vm::new();
     assert!(eval_bool(
         &mut vm2,
@@ -1749,10 +1744,6 @@ fn data_transfer_files_wrapper_invalidates_on_clear() {
 
 #[test]
 fn data_transfer_item_get_as_file_for_string_kind_null() {
-    // String-kind entries: getAsFile() returns null.  Round-trip
-    // via DataTransferItem requires reaching items[i] — since
-    // indexed-exotic is deferred, use the `add` return value
-    // (it's the newly-added DataTransferItem wrapper).
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,

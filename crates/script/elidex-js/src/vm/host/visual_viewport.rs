@@ -70,8 +70,7 @@
 //! would (a) break `visualViewport === visualViewport` across batches and (b)
 //! **drop a `resize` listener registered in an earlier batch** — the next
 //! frame-drain producer would fire at a freshly-allocated, listener-less
-//! singleton (Codex R4-B). Unlike `localStorage` (cleared on unbind for
-//! cross-ORIGIN data-leak safety), this is a payload-free device-fact reader with
+//! singleton (Codex R4-B). This is a payload-free device-fact reader with
 //! no per-origin / per-document state to scrub. A script that retains the object
 //! across an actual navigation still reads the current `ViewportState` (it does
 //! not become the §12.1 not-fully-active `0` object for its old associated

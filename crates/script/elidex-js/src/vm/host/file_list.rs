@@ -12,14 +12,7 @@
 //! - `item(index)` method (out-of-range returns `null` per WebIDL
 //!   nullable return).
 //!
-//! ## Indexed-property exotic — NOT implemented
-//!
-//! `fileList[0]` returns `undefined`; callers must use `.item(i)`.
-//! Defer to slot `#11-filelist-indexed-exotic` keyed to the general
-//! `#11-events-modern-indexed-exotic` infrastructure also pending for
-//! `TouchList` / `DataTransferItemList` / `CSSRuleList`.  When the
-//! indexed-exotic infra lands, FileList joins the same `[[Get]]`
-//! dispatch path.
+//! Indexed properties share the item lookup with the IDL getter.
 //!
 //! ## Construction
 //!
@@ -108,6 +101,7 @@ impl VmInner {
         });
         self.install_file_list_members(proto_id);
         self.file_list_prototype = Some(proto_id);
+        self.install_indexed_list_iterator(proto_id);
 
         // FileList has no public IDL ctor — `new FileList()` throws
         // "Illegal constructor".  Use the shared `install_ctor` helper
@@ -169,7 +163,7 @@ fn require_file_list_this(
 // Members
 // ---------------------------------------------------------------------------
 
-fn native_file_list_get_length(
+pub(super) fn native_file_list_get_length(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -196,11 +190,6 @@ fn native_file_list_item(
     // `fileList.item(NaN)` returns the index-0 entry on
     // non-empty lists rather than null.
     let n = super::super::coerce::to_number(ctx.vm, index_arg)?;
-    let index = super::super::coerce::f64_to_uint32(n) as usize;
-    let file_id_opt = ctx
-        .vm
-        .file_list_data
-        .get(&id)
-        .and_then(|d| d.file_ids.get(index).copied());
-    Ok(file_id_opt.map_or(JsValue::Null, JsValue::Object))
+    let index = super::super::coerce::f64_to_uint32(n);
+    Ok(super::legacy_own::list_item(ctx.vm, id, index).unwrap_or(JsValue::Null))
 }

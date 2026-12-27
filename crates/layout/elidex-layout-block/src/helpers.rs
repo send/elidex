@@ -2,7 +2,8 @@
 
 use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_plugin::{
-    AlignItems, AlignSelf, ComputedStyle, Dimension, Display, EdgeSizes, Size, WritingModeContext,
+    AlignItems, AlignSelf, ComputedStyle, Dimension, Direction, Display, EdgeSizes, Size,
+    WritingMode, WritingModeContext,
 };
 
 use super::MAX_LAYOUT_DEPTH;
@@ -244,6 +245,18 @@ pub fn adjust_min_max_for_border_box(min: &mut f32, max: &mut f32, pb: f32) {
     if *max < f32::INFINITY {
         *max = (*max - pb).max(0.0);
     }
+}
+
+/// Whether two boxes with first-baseline preference can share a baseline (CSS Align 3 §9.2): they
+/// have the same block flow direction. Boxes of opposite directions can only with opposite
+/// preferences.
+#[must_use]
+pub fn baseline_compatible(a: WritingMode, b: WritingMode) -> bool {
+    let block_flow = |mode| {
+        let flow = WritingModeContext::new(mode, Direction::Ltr);
+        (flow.is_horizontal(), flow.is_block_reversed())
+    };
+    block_flow(a) == block_flow(b)
 }
 
 /// Resolve the effective cross-axis alignment for an item.
@@ -718,6 +731,29 @@ mod slot_tests {
             assert_eq!(after[1], before[1]);
             assert_eq!(dom.slot_reader_work_fixture(), readers);
             assert_eq!(after[2], before[2]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CSS Align 3 §9.2, over all pairs.
+    #[test]
+    fn baselines_are_shared_in_one_block_flow_direction() {
+        use WritingMode::{HorizontalTb, SidewaysLr, SidewaysRl, VerticalLr, VerticalRl};
+        let flows = [
+            (HorizontalTb, "down"),
+            (VerticalRl, "left"),
+            (SidewaysRl, "left"),
+            (VerticalLr, "right"),
+            (SidewaysLr, "right"),
+        ];
+        for (a, flow_a) in flows {
+            for (b, flow_b) in flows {
+                assert_eq!(baseline_compatible(a, b), flow_a == flow_b, "{a:?} {b:?}");
+            }
         }
     }
 }

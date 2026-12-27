@@ -3,6 +3,7 @@
 use super::*;
 
 fn check(inline: bool, grid: &str, children: &str, expected: f32) {
+    let horizontal = !grid.contains("writing-mode:vertical");
     let display = if inline { "inline-grid" } else { "grid" };
     let grid = format!("display:{display};width:100px;height:100px;grid-template-columns:50px 50px;grid-template-rows:100px;align-items:baseline;{grid}{children}");
     let source = if inline {
@@ -15,12 +16,15 @@ fn check(inline: bool, grid: &str, children: &str, expected: f32) {
     let grid = get_layout(&page.dom, nodes[1]);
     let parent = get_layout(&page.dom, nodes[0]);
     assert_eq!(grid.first_baseline, Some(expected), "{source}");
-    assert_eq!(parent.first_baseline, Some(expected), "{source}");
+    // CSS Align 3 §9.2: the peer, a horizontal box 10px high, shares no baseline with a grid in
+    // another block flow direction, and the row has that of its own direction.
+    let shared = if inline || horizontal { expected } else { 10. };
+    assert_eq!(parent.first_baseline, Some(shared), "{source}");
     if !inline {
         let peer = get_layout(&page.dom, *nodes.last().unwrap()).content;
         assert_eq!(
             peer.origin.y + peer.size.height,
-            grid.content.origin.y + expected,
+            grid.content.origin.y + shared,
             "{source}"
         );
     }

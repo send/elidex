@@ -599,7 +599,9 @@ fn explicit_cross_size_already_definite() {
     );
 }
 
-// CSS Flexbox 1 §§5.2, 8.5: first line in flex order, in physical coordinates.
+// CSS Flexbox 1 §§5.2, 8.5: first line in flex order, in physical coordinates. The baselines of a
+// container are parallel to its inline axis (§8.5): in a vertical writing mode they are vertical,
+// so there it answers no horizontal one, although the main axis of a column is horizontal.
 #[test]
 fn exported_baseline_follows_the_placed_line() {
     use elidex_plugin::{
@@ -644,7 +646,7 @@ fn exported_baseline_follows_the_placed_line() {
             assert_eq!(child.content.origin.y, y);
             assert_eq!(
                 container.first_baseline,
-                Some(child.border_box().bottom()),
+                (mode == HorizontalTb).then(|| child.border_box().bottom()),
                 "{mode:?} {direction:?} {flex_wrap:?}"
             );
         }

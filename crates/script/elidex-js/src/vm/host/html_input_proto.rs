@@ -916,17 +916,14 @@ fn native_input_get_form(
 
 /// HTML §4.10.4 returns null in the Hidden state. A previously returned
 /// list stays live and becomes empty. Leaving Hidden exposes the same
-/// list again. This getter always returns a fresh empty snapshot
-/// (`#11-form-labels-walker`).
+/// list again.
 fn native_input_get_labels(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let _ = require_input_receiver(ctx, this, "labels")?;
-    Ok(JsValue::Object(
-        super::dom_collection::empty_labels_collection(ctx.vm),
-    ))
+    let control = require_input_receiver(ctx, this, "labels")?;
+    Ok(super::dom_collection::control_labels(ctx, control))
 }
 
 fn native_input_get_files(

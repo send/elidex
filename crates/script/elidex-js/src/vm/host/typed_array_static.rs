@@ -547,13 +547,9 @@ fn lookup_iterator_method(
     ctx: &mut NativeContext<'_>,
     source: JsValue,
 ) -> Result<JsValue, VmError> {
-    let obj_id = match source {
-        JsValue::Undefined | JsValue::Null => return Ok(JsValue::Undefined),
-        _ => super::super::coerce::to_object(ctx.vm, source)?,
-    };
-    let iter_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
-    match super::super::coerce::get_property(ctx.vm, obj_id, iter_key) {
-        Some(prop) => ctx.vm.resolve_property(prop, source),
-        None => Ok(JsValue::Undefined),
+    if source.is_nullish() {
+        return Ok(JsValue::Undefined);
     }
+    let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
+    ctx.vm.get_v(source, key)
 }

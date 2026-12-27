@@ -85,6 +85,16 @@ impl Connector {
         }
     }
 
+    /// Keep TLS session tickets separate across credential modes (Fetch §2.6).
+    pub(crate) fn separate_sessions(&self) -> Self {
+        let mut config = (*self.tls_config).clone();
+        config.resumption = rustls::client::Resumption::default();
+        Self {
+            tls_config: Arc::new(config),
+            config: self.config.clone(),
+        }
+    }
+
     /// Connect to the given host and port.
     ///
     /// Resolves DNS, validates all resolved IPs against SSRF rules,

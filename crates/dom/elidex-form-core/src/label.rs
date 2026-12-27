@@ -1,48 +1,44 @@
 //! Label association for form controls.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 
 use crate::FormControlState;
 
-/// Approximate the built-in labelable elements in HTML §4.10.2. For
+mod index;
+pub use index::{ensure_label_index, labels_for_control};
+
+/// HTML §2.1.3 and §4.10.2 define the built-in labelable elements. For
 /// inputs, check the state or fall back to the type attribute to exclude
 /// Hidden. Form-associated custom elements are also labelable
 /// (`#11-element-internals`).
 #[must_use]
 pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
+    if !dom.is_html_namespace(entity) {
+        return false;
+    }
     let Ok(tag) = dom.world().get::<&TagType>(entity) else {
         return false;
     };
-    let tag_str = tag.0.as_str();
-    // This ASCII-insensitive tag check ignores namespace and exact local
-    // name (#11-html-element-type-tests-without-namespace).
-    let is_input = tag_str.eq_ignore_ascii_case("input");
-    if !is_input
-        && ![
-            "button", "meter", "output", "progress", "select", "textarea",
-        ]
-        .iter()
-        .any(|labelable| tag_str.eq_ignore_ascii_case(labelable))
-    {
-        return false;
+    match tag.0.as_str() {
+        "button" | "meter" | "output" | "progress" | "select" | "textarea" => return true,
+        "input" => {}
+        _ => return false,
     }
-    if is_input {
-        // `<input type=hidden>` is explicitly NOT labelable.  Prefer
-        // `FormControlState.kind` (already ASCII-lowered at attach
-        // time); fall back to the raw content attribute for
-        // JS-created inputs without state.
-        drop(tag);
-        if let Ok(state) = dom.world().get::<&FormControlState>(entity) {
-            return state.kind != crate::FormControlKind::Hidden;
-        }
-        if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-            if attrs
-                .get("type")
-                .and_then(elidex_plugin::DomString::as_scalar)
-                .is_some_and(|v| v.eq_ignore_ascii_case("hidden"))
-            {
-                return false;
-            }
+    // `<input type=hidden>` is explicitly NOT labelable.  Prefer
+    // `FormControlState.kind` (already ASCII-lowered at attach
+    // time); fall back to the raw content attribute for
+    // JS-created inputs without state.
+    drop(tag);
+    if let Ok(state) = dom.world().get::<&FormControlState>(entity) {
+        return state.kind != crate::FormControlKind::Hidden;
+    }
+    if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
+        if attrs
+            .get("type")
+            .and_then(elidex_plugin::DomString::as_scalar)
+            .is_some_and(|v| v.eq_ignore_ascii_case("hidden"))
+        {
+            return false;
         }
     }
     true
@@ -53,66 +49,97 @@ pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
 /// has no labeled control.
 #[must_use]
 pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
-    let for_id = {
-        let attrs = dom.world().get::<&Attributes>(label_entity).ok()?;
-        let v = attrs.get("for")?;
-        if v.is_empty() {
-            return None;
-        }
-        v.to_owned()
-    };
+    let id = dom.get_attribute(label_entity, "for")?;
+    explicit_target(dom, &id, |id| first_with_id(dom, label_entity, id))
+}
 
-    // find_by_id starts below the root. Check the root first and decide
-    // labelability only after selecting the first matching element.
-    let root = dom.find_tree_root(label_entity);
-    let first = if dom
-        .world()
-        .get::<&Attributes>(root)
-        .is_ok_and(|attrs| attrs.get("id") == Some(&for_id))
-    {
-        root
-    } else {
-        dom.find_by_id(root, for_id)?
-    };
-    is_labelable_element(dom, first).then_some(first)
+fn first_with_id(dom: &EcsDom, label: Entity, id: &elidex_plugin::DomString) -> Option<Entity> {
+    let root = dom.find_tree_root(label);
+    first_matching(dom, root, |node| {
+        dom.world()
+            .get::<&Attributes>(node)
+            .is_ok_and(|attrs| attrs.get("id") == Some(id))
+    })
+}
+
+// Follow light-tree links in both directions so even a wide parent
+// needs no child buffer. Each node is entered and left exactly once.
+// Bound the walk by the world size in case of corrupt links.
+fn tree_steps(dom: &EcsDom, root: Entity) -> impl Iterator<Item = (Entity, bool)> + '_ {
+    let mut step = Some((root, false));
+    let mut remaining = u64::from(dom.world().len()) * 2;
+    std::iter::from_fn(move || {
+        let (node, leaving) = step?;
+        remaining = remaining.checked_sub(1)?;
+        step = if !leaving {
+            Some(
+                dom.first_exposed_child(node)
+                    .map_or((node, true), |child| (child, false)),
+            )
+        } else if node == root {
+            None
+        } else if let Some(next) = dom.next_exposed_sibling(node) {
+            Some((next, false))
+        } else {
+            dom.get_parent(node).map(|parent| (parent, true))
+        };
+        Some((node, leaving))
+    })
+}
+
+fn first_matching(dom: &EcsDom, root: Entity, matches: impl Fn(Entity) -> bool) -> Option<Entity> {
+    tree_steps(dom, root).find_map(|(node, leaving)| (!leaving && matches(node)).then_some(node))
+}
+
+fn explicit_target(
+    dom: &EcsDom,
+    id: &elidex_plugin::DomString,
+    lookup: impl FnOnce(&elidex_plugin::DomString) -> Option<Entity>,
+) -> Option<Entity> {
+    if id.is_empty() {
+        return None;
+    }
+    lookup(id).filter(|&first| is_labelable_element(dom, first))
 }
 
 /// HTML §4.10.4 uses the first labelable descendant in tree order only
 /// when `for` is absent.
 #[must_use]
-pub fn find_label_target(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
-    if dom.has_attribute(label_entity, "for") {
-        return resolve_label_for(dom, label_entity);
-    }
-
-    find_first_descendant_control(dom, label_entity, 0)
+pub fn find_label_target(dom: &EcsDom, label: Entity) -> Option<Entity> {
+    find_label_target_with(
+        dom,
+        label,
+        |id| first_with_id(dom, label, id),
+        || {
+            first_matching(dom, label, |node| {
+                node != label && is_labelable_element(dom, node)
+            })
+        },
+    )
 }
 
-/// Search descendants in tree order (HTML §4.10.4). A Hidden input
-/// is excluded by §4.10.2 even when it has FormControlState.
-fn find_first_descendant_control(dom: &EcsDom, entity: Entity, depth: usize) -> Option<Entity> {
-    if depth >= MAX_ANCESTOR_DEPTH {
-        return None;
-    }
-    let mut child = dom.get_first_child(entity)?;
-    loop {
-        if is_labelable_element(dom, child) {
-            return Some(child);
-        }
-        // Recurse into subtree.
-        if let Some(found) = find_first_descendant_control(dom, child, depth + 1) {
-            return Some(found);
-        }
-        child = dom.get_next_sibling(child)?;
+// Single association rule for label.control, activation and the reverse
+// index. The index supplies precomputed tree-order lookups.
+fn find_label_target_with(
+    dom: &EcsDom,
+    label: Entity,
+    first_with_id: impl FnOnce(&elidex_plugin::DomString) -> Option<Entity>,
+    first_descendant: impl FnOnce() -> Option<Entity>,
+) -> Option<Entity> {
+    match dom.get_attribute(label, "for") {
+        Some(id) => explicit_target(dom, &id, first_with_id),
+        None => first_descendant(),
     }
 }
 
 /// Check if an entity is a `<label>` element.
 #[must_use]
 pub fn is_label(dom: &EcsDom, entity: Entity) -> bool {
-    dom.world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| t.0 == "label")
+    dom.is_html_namespace(entity)
+        && dom
+            .world()
+            .get::<&TagType>(entity)
+            .is_ok_and(|t| t.0 == "label")
 }
 
 #[cfg(test)]
@@ -366,16 +393,16 @@ mod tests {
     }
 
     #[test]
-    fn is_labelable_element_ascii_ci_tag_match() {
-        // These assertions record the current ASCII-insensitive lookup
-        // (#11-html-element-type-tests-without-namespace).
+    fn label_association_requires_exact_html_local_names() {
         let mut dom = EcsDom::new();
+        let upper_label = dom.create_element_ownerless_fixture("LABEL", Attributes::default());
+        assert!(!is_label(&dom, upper_label));
         let upper_input = dom.create_element_ownerless_fixture("INPUT", Attributes::default());
         let mixed_button = dom.create_element_ownerless_fixture("BuTToN", Attributes::default());
         let upper_textarea =
             dom.create_element_ownerless_fixture("TEXTAREA", Attributes::default());
-        assert!(is_labelable_element(&dom, upper_input));
-        assert!(is_labelable_element(&dom, mixed_button));
-        assert!(is_labelable_element(&dom, upper_textarea));
+        assert!(!is_labelable_element(&dom, upper_input));
+        assert!(!is_labelable_element(&dom, mixed_button));
+        assert!(!is_labelable_element(&dom, upper_textarea));
     }
 }
