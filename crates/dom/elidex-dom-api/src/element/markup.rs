@@ -324,6 +324,7 @@ fn serialize_children(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomStrin
     DomString::from_units(serialize(Entry::Contents(entity), dom, walk).html)
 }
 
+#[derive(Clone, Copy)]
 enum Entry {
     Node(Entity),
     Contents(Entity),

@@ -105,24 +105,30 @@ fn deep_shadow_returns_to_each_light_tail() {
 }
 
 fn wide(dom: &mut EcsDom, parent: Entity, width: usize) -> String {
-    let mut nodes: Vec<_> = (1..width)
+    let last = dom.create_text_ownerless_fixture("Z");
+    assert!(dom.append_child(parent, last));
+    let prefix: Vec<_> = (1..width)
         .map(|_| dom.create_text_ownerless_fixture("x"))
         .collect();
-    nodes.push(dom.create_text_ownerless_fixture("Z"));
-    assert!(dom.insert_children_before(parent, &nodes, None));
+    assert!(dom.insert_children_before(parent, &prefix, Some(last)));
     "x".repeat(width - 1) + "Z"
 }
 
 #[test]
 fn wide_siblings_keep_one_cursor() {
-    for width in [9_999, 10_000, 10_001] {
-        for shadow in [false, true] {
-            let mut dom = EcsDom::new();
-            let node = element(&mut dom, "div");
-            if shadow {
-                dom.attach_shadow(node, ShadowRootMode::Open).unwrap();
+    for shadow in [false, true] {
+        let mut dom = EcsDom::new();
+        let node = element(&mut dom, "div");
+        if shadow {
+            dom.attach_shadow(node, ShadowRootMode::Open).unwrap();
+        }
+        // Reuse the long prefix. Each boundary has a distinct last child.
+        let mut expected = wide(&mut dom, node, 9_999);
+        for tail in ["", "Y", "X"] {
+            if !tail.is_empty() {
+                text(&mut dom, node, tail);
+                expected.push_str(tail);
             }
-            let expected = wide(&mut dom, node, width);
             all_entries(&dom, node, &expected);
             let out = serialize(
                 Entry::Contents(node),
