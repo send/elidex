@@ -293,6 +293,10 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("IDBKeyRange", Any("IDBKeyRange.only(1)")),
     ("IDBOpenDBRequest", in_upgrade!("done(open);")),
     ("IDBDatabase", in_upgrade!("done(open.result);")),
+    (
+        "DOMStringList",
+        in_upgrade!("done(open.result.objectStoreNames);"),
+    ),
     ("IDBTransaction", in_upgrade!("done(open.transaction);")),
     ("IDBObjectStore", in_upgrade!("done(s);")),
     ("IDBIndex", in_upgrade!("done(s.index('i'));")),
