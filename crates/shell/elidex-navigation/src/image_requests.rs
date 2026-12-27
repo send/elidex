@@ -81,41 +81,59 @@ impl<'a> Driver<'a> {
     // Keep the subscription receiver entirely here. Poll it to Empty
     // before applying timeouts, even after a timer wins the blocking select.
     fn receive(&self, block: bool) -> Option<Notice> {
-        let net = self
-            .transport
-            .subscription
-            .as_ref()
-            .map(elidex_net::broker::FetchSubscription::events);
-        #[cfg(test)]
-        let net = self.events.as_ref().filter(|_| net.is_some()).or(net);
-        if !block {
-            if let Some(net) = net {
-                match net.try_recv() {
-                    Ok(event) => return Some(Notice::Fetch(event)),
-                    Err(TryRecvError::Disconnected) => return Some(Notice::Disconnected),
-                    Err(TryRecvError::Empty) => {}
-                }
+        let net = self.transport.subscription.as_ref();
+        let poll_fetch = || {
+            let sub = net?;
+            #[cfg(test)]
+            if let Some(events) = &self.events {
+                return Some(events.try_recv());
             }
-            return self.rx.try_recv().ok().map(Notice::Cpu);
-        }
-        let never = crossbeam_channel::never();
-        let net = net.unwrap_or(&never);
-        let idle = crossbeam_channel::never();
-        let permits = if self.tasks.is_empty() {
-            &idle
-        } else {
-            cpu::available()
+            Some(sub.try_recv())
         };
-        let timer = self
-            .transport
-            .deadline()
-            .map_or_else(crossbeam_channel::never, crossbeam_channel::at);
-        Some(crossbeam_channel::select! {
-            recv(net)->event=>event.map_or(Notice::Disconnected,Notice::Fetch),
-            recv(self.rx)->event=>Notice::Cpu(event.expect("owner retains sender")),
-            recv(permits)->_=>Notice::Inline(cpu::Permit),
-            recv(timer)->_=>Notice::Timer,
-        })
+        let fetch = || match poll_fetch()? {
+            Ok(event) => Some(Notice::Fetch(event)),
+            Err(TryRecvError::Disconnected) => Some(Notice::Disconnected),
+            Err(TryRecvError::Empty) => None,
+        };
+        if !block {
+            return fetch().or_else(|| self.rx.try_recv().ok().map(Notice::Cpu));
+        }
+
+        let mut select = crossbeam_channel::Select::new();
+        let network = net.map(|sub| {
+            #[cfg(test)]
+            if let Some(events) = &self.events {
+                return select.recv(events);
+            }
+            sub.register(&mut select)
+        });
+        let cpu_event = select.recv(&self.rx);
+        let permit = (!self.tasks.is_empty()).then(|| select.recv(cpu::available()));
+        let deadline = self.transport.deadline();
+        // Readiness reserves nothing. Another owner can take a permit
+        // first, so retry against the same absolute deadline.
+        loop {
+            let ready = match deadline {
+                None => select.ready(),
+                Some(at) => {
+                    let Ok(index) = select.ready_deadline(at) else {
+                        return Some(Notice::Timer);
+                    };
+                    index
+                }
+            };
+            if Some(ready) == network {
+                if let Some(notice) = fetch() {
+                    return Some(notice);
+                }
+            } else if ready == cpu_event {
+                if let Ok(event) = self.rx.try_recv() {
+                    return Some(Notice::Cpu(event));
+                }
+            } else if Some(ready) == permit && cpu::available().try_recv().is_ok() {
+                return Some(Notice::Inline(cpu::Permit));
+            }
+        }
     }
 
     fn fail_fetch(&mut self, row: usize, reason: String) {
