@@ -34,6 +34,17 @@ ignore = [
     # migration lands (tracked as its own slot) — at which point this ignore and
     # the workspace rustybuzz pin are both deleted together.
     "RUSTSEC-2026-0206",
+    # RUSTSEC-2026-0724 — zbus 5.16.0 stops reading a D-Bus connection at a
+    # message whose header has a field code it does not know (denial of service).
+    # Fix = zbus >=6.9.0, unreachable: zbus is transitive-only via accesskit_unix
+    # 0.21.1, atspi-common 0.13.0 and atspi-proxies 0.13.0, whose latest releases
+    # still ask for zbus 5, and no 5.x release has the fix.  Exposure: the
+    # accessibility D-Bus connection on Linux only — a peer on the same machine
+    # that can send to it could cut it off; web content cannot reach this: its
+    # text is only ever a value inside a message, and zbus writes the header
+    # fields itself, from a fixed set.  REMOVAL TRIGGER: accesskit_unix and atspi
+    # releases that accept zbus >=6.9 — re-check on the next Dependabot cycle.
+    "RUSTSEC-2026-0724",
 ]
 
 [licenses]
@@ -65,6 +76,9 @@ deny = [
     # transitive parents.  Any NEW direct dependent (e.g. a web-content XML path)
     # fails this bans check and forces re-evaluating the ignore.
     { name = "quick-xml", wrappers = ["wayland-scanner", "zbus_xml"] },
+    # The same tripwire for the RUSTSEC-2026-0724 ignore: any other direct
+    # dependent of zbus fails here and forces re-evaluating that ignore.
+    { name = "zbus", wrappers = ["accesskit_unix", "atspi-common", "atspi-proxies"] },
     # These run code on another stack than the thread's own, which invalidates
     # the bound that elidex-js caches per thread (`src/stack_guard.rs`).
     { name = "stacker" },
