@@ -21,6 +21,11 @@ In: umbrella §5 rows 4 and 5, and the path that carries the policy to the compi
 supreme goal, ECS and layering is the umbrella's §0 "Position"; nothing here adds entity state, and `vm/host/` changes
 only in the options that its two calls of the compiler pass.
 
+**Lands first**: the setters of the `[Replaceable]` attributes on `Window.prototype` and of `opener`, in a PR of their
+own (branch `vm-window-replaceable`, the `[Replaceable]` part of `#11-window-platform-object-rigor-engine-wide`). Without
+them `length = 0` or `parent = x`, a TypeError on main, would leave the old value with no error after this PR, though Web
+IDL §3.7.6 makes the assigned value the property's. That is the silent wrong write that R-6 forbids.
+
 ## §2. Coupled invariants
 
 | | Invariant |
@@ -109,7 +114,7 @@ pub(crate) struct CompileOptions {
   `spec_level_policy.installs_es(EsSpecLevel::LegacySemantics)`. In `default` and `app` the field does not exist, so
   "installed" cannot be written there; `clippy::unused_self` is allowed for those rows by `cfg_attr`, as on
   `compile_regexp` (`vm/regexp_compile.rs`).
-- `CompileOptions::for_event_handler` (NEW), under `engine`, takes a `HandlerGate` (NEW) and answers "not installed".
+- `CompileOptions::for_event_handler` (NEW), `pub(in crate::vm)` like the type of its argument and under `engine`, takes a `HandlerGate` (NEW) and answers "not installed".
   The gate is `pub(in crate::vm) struct HandlerGate(());` in `vm/host/event_handler_attrs.rs`. Its field is private, so only that
   file can make one, and `lazy_compile_handler` is the one place that does. Facet 1 of
   `#11-event-handler-attribute-edge-cases` deletes both.
@@ -178,8 +183,8 @@ pub(super) fn store_global_name(
   expression.
 - **The seam** (`compile_store_via`) allocates the cache slot and adds the source position as today, then asks. On
   `Lowered::Declined` it emits `Op::SetGlobalRef`. So a switched site differs from main in one byte.
-- **Rows without the feature**: a second `impl` block whose method answers `Declined`, with underscored arguments and one
-  `allow(clippy::unused_self)`. `Emitted` does not exist there, so no variant is dead. The seam compares with `Declined`
+- **Rows without the feature**: a second `impl` block. Its constructor takes the options and its method answers `Declined`,
+  both with underscored arguments, the method with one `allow(clippy::unused_self)`. `Emitted` does not exist there, so no variant is dead. The seam compares with `Declined`
   and compiles in every row.
 
 Rejected: a method that returns the instruction for core to emit. Core would then emit a legacy instruction, which D-1
@@ -409,6 +414,10 @@ in a handler attribute:
 | Writable property; property with a setter; a setter that throws | written; runs; propagates | the same |
 | `let` / uninitialized / `const` | written / ReferenceError / TypeError | the same |
 
+The accessors of a Window's global object without a setter are then `window`, `document`, `top`, `closed`, `frameElement`,
+`localStorage` and `sessionStorage`. Each is `readonly` in the HTML IDL without `[Replaceable]`, so a non-strict write to
+it is silent by the specification too. L checks each of the seven names.
+
 Without the error, a `catch` around the assignment does not run and nothing is reported on the Window.
 
 **What stays as on main** in the same code: `x += 1`, `x ||= 1`, `x++`, `var x = 1`, `for (x of …)`, `[x] = …` and
@@ -438,6 +447,9 @@ These stay true and are left: "Core runs all code with the strict instructions" 
 this PR does not switch; "(strict code)" in the comment of `set_global_binding`; "elidex is always strict" in the parser
 and `token.rs`, which speak of syntax. Chapter 14 of the design docs describes this form already.
 
+`vm/mod.rs` (2795 lines, `wc -l`, 2026-12-27) gets two module declarations and nothing else. No split goes with them:
+declarations move no seam of that file, and `#11-vm-inner-substruct-decomposition` owns its reduction (umbrella §6).
+
 ## §5. Tests
 
 ### §5.1 The pairs
@@ -454,11 +466,11 @@ New file `vm/tests/tests_legacy_global_assignment.rs` (NEW), "L" below. "Main" i
 | 4b | unresolvable; `importScripts` on the right adds a `let`; then a second run | **red**, ReferenceError | the property is made, the `let` keeps its value; the second run writes the `let` | L |
 | 5 | `x = (delete globalThis.x, 2)` | **red**, ReferenceError | own property 2 | L |
 | 6 | unresolvable; the right side defines a setter / a read-only property | **red**, ReferenceError | runs / silent | L |
-| 7 | `undefined = 1`; accessor without setter, own and inherited; new name after `Object.preventExtensions(globalThis)` in a VM without a page | **red**, TypeError or ReferenceError | silent; the value is the right side's | L |
+| 7 | `undefined = 1`; accessor without setter, own and inherited; the seven names of §4.10; new name after `Object.preventExtensions(globalThis)` in a VM without a page | **red**, TypeError or ReferenceError | silent; the value is the right side's | L |
 | 8a | one site run three times on a new name; then after a change of layout, a redefinition as accessor and as read-only, and a deletion | **red** at the first run | each step gives the slow path's result | L |
 | 8b | a reader in another function that failed before; a reader that cached the inherited name | the first is **red**, ReferenceError; the second passes | both see the new value | L |
 | 9 | isolations, §5.2 | passes | as main | L |
-| 10 on | a non-strict function; `importScripts`; first script of a worker, of a service worker | **red**, ReferenceError | property made | L; `tests_worker.rs`; `tests_service_worker.rs` |
+| 10 on | a non-strict function; `importScripts`; first script of a worker, of a service worker | **red**, ReferenceError | property made | L, the worker rows too (`tests_worker.rs` has 959 lines); `tests_service_worker.rs` |
 | 10 off | each place of §4.3 inside a non-strict function | passes | ReferenceError | L |
 | 11 | handler from the parser, `setAttribute`, `innerHTML`, a clone; a function inside a handler; a Window handler on `<body>` | passes | ReferenceError reported; no property on the Window | `tests_event_handler_legacy_gate.rs` (NEW) |
 
@@ -478,11 +490,12 @@ Further checks in L: `(x) = 1`, `a = b = 1`, `x = yield`, `x = await`; and `x +=
 | the declarative record is asked for an unresolvable reference | 4b |
 
 **Twins.** The umbrella's §6 lists the tests whose strict result a non-strict script does not share. Each gets a twin
-without the directive beside it, under the feature: two in `tests_core_eval.rs`, five in `tests_global_reference.rs`, six
-in `tests_global_write_cache.rs`, three in `tests_global_object_record.rs`, one each in `tests_object_complement.rs`,
-`tests_screen.rs` and `tests_visual_viewport.rs`. `tests_object_complement.rs` has 973 lines (`wc -l`, 2026-12-27); its
-twin is one short test, and the file stays under 1000. A test outside that list whose result changes is reported in the
-PR body with the reason.
+without the directive beside it, under the feature: two in `tests_core_eval.rs`, five in `tests_global_reference.rs`,
+six in `tests_global_write_cache.rs`, three in `tests_global_object_record.rs`, and one in `tests_object_complement.rs`.
+The umbrella also lists one in `tests_screen.rs` and one in `tests_visual_viewport.rs`; after the PR of §1 that lands
+first, they assign in the same way in both modes and need no twin. `tests_object_complement.rs` has 973 lines (`wc -l`,
+2026-12-27); its twin is one short test, and the file stays under 1000. A test outside that list whose result changes is
+reported in the PR body with the reason.
 
 ### §5.2 Isolation, by build row
 
@@ -528,7 +541,9 @@ Order:
 1. (a) Two builds of main against each other on S1 and S2: the noise.
 2. (b) Main against main plus one instruction that is never emitted, on S1 and S2. Bound 1.02. Above it the body of the
    arm goes out of line and (b) is measured again; still above, the PM decides.
-3. The change against main on S1 and S2: bound 1.02. This includes the move of §4.7.
+3. The change against main on S1 and S2: bound 1.02. This includes the move of §4.7. Above it, commit 2 alone is measured
+   against main, which tells the move from the instruction; the part that is above goes out of line or back, and the step
+   is repeated. Still above, the PM decides.
 4. N2 against S2 in the binary of the change: bound 1.02, readable only if (a) is not above it.
 5. R1 and R2 against the same files with `globalThis.n0 = 0` and so on: reported, not bounded.
 
@@ -545,7 +560,8 @@ One PR. The options without a reader, or the instruction without the options, wo
 | 5 | `Lowering`, `WriteForm`, the instruction, `vm/legacy/`, the third fixture, the number test | rows 4 and 5 |
 | 6 | Texts of §4.11 | none |
 
-In commit 3 nothing reads the field yet, so it carries `allow(dead_code)`, which commit 5 removes. Before the push: the
+In commit 3 nothing reads the field yet, so it carries `allow(dead_code)`, which commit 5 removes.
+`CompileOptions::installed` comes with its first users, in commit 4. Before the push: the
 checks of CLAUDE.md "Push 前" for `elidex-js` and `elidex-shell`, and `wc -l` of `vm/dispatch.rs` and
 `compiler/function.rs` in the PR body.
 
