@@ -189,7 +189,9 @@ now closed, and the measure half of the last is PR 1's (§10.1 D33):
   `<iframe>`) or a widget, which includes a default `<meter>` and `<progress>` (read). Only `input`,
   `textarea`, `select` and `button` are `inline-block` by UA rule. `#11-replaced-inline-no-atomic-layout`
   is closed for elements with content; an undrawn `<canvas>` and `<video>` stay with IBP (§6.3).
-- **`white-space: nowrap` is not read by line breaking** (read: `place_item`). Slot
+- **`white-space: nowrap` in line breaking.** Layout and the measure read it through the same two
+  functions (`allows_soft_wraps`, `InlineItem::can_start_line`). Between two items they ask the block
+  container, not the nearest common ancestor (CSS Text 3 §5.5). That rest is
   `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §7.3, §10.1 D6).
 - **A multi-column container is measured as a block container.** Layout sends a box with `column-count` or
   `column-width` to `layout_multicol` (the `is_multicol` arm of `dispatch_inner`); the measure's `match` in
@@ -1019,11 +1021,9 @@ Two rules are not in layout today, and the measure follows layout (invariant A):
 
 - No opportunity between an atomic and an adjacent character of class GL, WJ or ZWJ, U+00A0 excepted.
   The line-box memo owns the rule.
-- No wrapping under `white-space: nowrap` or `pre` (CSS2 §16.6): `place_item` wraps on overflow
-  whatever the value (read; slot `#11-white-space-nowrap-ignored-by-line-breaking`, §10.1 D6). The PR
-  that makes layout stop wrapping makes the measure's pieces follow, in the same PR. If it is on main
-  when PR 1 starts, §7.1(c) needs nothing more: the forced line is one piece. If not, such a run has a
-  piece per item, as layout breaks it, and case 19 is that slot's.
+- The `white-space` of the nearest common ancestor of two items (CSS Text 3 §5.5): both layout and the
+  measure ask the block container instead (slot `#11-white-space-nowrap-ignored-by-line-breaking`,
+  §10.1 D6). No wrapping inside text under `nowrap` or `pre` is a rule of both: case 19 passes.
 
 When the min-content prerequisite PR (§6.3) joins text across items, text is never joined across an
 atomic: that guard is that memo's cell 25f, and case 12 gives it a base that is already green.
