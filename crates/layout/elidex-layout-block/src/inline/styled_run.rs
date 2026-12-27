@@ -62,7 +62,7 @@ impl InlineItem {
                     && (super::allows_soft_wraps(parent)
                         || super::allows_soft_wraps(run.white_space))
             }
-            Self::Atomic { .. } => true,
+            Self::Atomic { .. } => super::allows_soft_wraps(parent),
             Self::Placeholder(_) => false,
         }
     }
