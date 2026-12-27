@@ -84,13 +84,19 @@ impl CounterState {
     pub fn process_element(&mut self, style: &ComputedStyle, is_continuation: bool) {
         // Phase 1: counter-reset — creates new scope entries.
         for entry in &style.counter_reset {
+            use elidex_plugin::CounterResetKind;
+            let (value, reversed) = match entry.kind {
+                CounterResetKind::Normal(n) => (n, false),
+                // LC-1c2 will derive the omitted start from the counter scope.
+                CounterResetKind::Reversed(start) => (start.unwrap_or(0), true),
+            };
             self.counters
                 .entry(entry.name.clone())
                 .or_default()
                 .push(CounterInstance {
                     scope_depth: self.scope_depth,
-                    value: entry.value,
-                    reversed: entry.reversed,
+                    value,
+                    reversed,
                 });
         }
 
@@ -359,7 +365,7 @@ pub fn apply_implicit_list_counters(
                     // Reversed counters use -1 increment; normal use +1.
                     // We check whether the parent <ol> is reversed by checking
                     // if the most recent list-item counter-reset is reversed.
-                    // This info is passed via the `reversed` flag in CounterResetEntry.
+                    // This info is passed via CounterResetKind.
                     // However, at this point we don't have parent info, so we
                     // always use +1. The reversed counter's higher initial value
                     // combined with +1 increment is wrong — we need -1 for reversed.

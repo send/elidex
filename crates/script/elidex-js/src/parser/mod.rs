@@ -1,6 +1,6 @@
 //! Recursive-descent parser with Pratt expression parsing.
 //!
-//! Always strict mode. No Annex B (see crate-level docs).
+//! Strict mode syntax only (see crate-level docs).
 
 mod arrow;
 mod control_flow;

@@ -7,6 +7,7 @@
 use super::super::Vm;
 use super::{arm_gc_at_alloc, armed_gc_fired, assert_eval_number, assert_eval_string};
 use crate::bytecode::disasm::disassemble_script;
+use crate::vm::CompileOptions;
 
 /// The attributes of an own property of the global object: `WEC`, `-` for a
 /// false one, `a` for an accessor.
@@ -299,12 +300,20 @@ fn only_a_script_root_instantiates_globals() {
     let source = "export function m() {} var v; { function b() {} }";
     let parsed = crate::parse_module(source);
     let analysis = crate::analyze_scopes(&parsed.program);
-    let module = crate::compiler::compile(&parsed.program, &analysis, source).expect("compiles");
+    let module = crate::compiler::compile(
+        &parsed.program,
+        &analysis,
+        source,
+        CompileOptions::not_installed(),
+    )
+    .expect("compiles");
     assert!(!disassemble_script(&module).contains(OP));
 
-    let script =
-        crate::compiler::compile_script("function m() { function n() {} { function o() {} } }")
-            .expect("compiles");
+    let script = crate::compiler::compile_script(
+        "function m() { function n() {} { function o() {} } }",
+        CompileOptions::not_installed(),
+    )
+    .expect("compiles");
     assert_eq!(disassemble_script(&script).matches(OP).count(), 1);
 }
 
@@ -394,7 +403,11 @@ fn update_of_a_local_stays_a_local_op() {
         &["function f() { let l = '5'; l++; return l }"],
         "f() === 6",
     );
-    let script = crate::compiler::compile_script("function f() { let l = 5; l++; --l }").unwrap();
+    let script = crate::compiler::compile_script(
+        "function f() { let l = 5; l++; --l }",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let text = disassemble_script(&script);
     assert!(text.contains("IncLocal") && text.contains("DecLocal"));
     assert!(!text.contains("IncGlobal") && !text.contains("DecGlobal"));

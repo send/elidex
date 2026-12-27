@@ -199,6 +199,9 @@ fn walk(
         }
         current = vm.get_object(id).prototype;
     }
+    if current.is_some() {
+        return Err(super::coerce::prototype_chain_too_deep());
+    }
     Ok(Lookup::Missing)
 }
 

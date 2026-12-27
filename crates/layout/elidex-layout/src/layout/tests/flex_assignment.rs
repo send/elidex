@@ -238,13 +238,13 @@ fn stretch_uses_content_height_for_descendants_and_replaced_final_pair() {
             },
         );
         if image {
-            dom.world_mut().insert_one(
+            dom.set_image_fixture(
                 item,
-                elidex_ecs::ImageData {
+                Some(elidex_ecs::ImageData {
                     width: 60,
                     height: 30,
                     pixels: vec![0; 7200].into(),
-                },
+                }),
             );
         }
         let child = (!image).then(|| {
@@ -559,13 +559,13 @@ fn fully_assigned_replaced_flex_item_skips_its_dom_children() {
                 ..style(Display::Block)
             },
         );
-        dom.world_mut().insert_one(
+        dom.set_image_fixture(
             item,
-            elidex_ecs::ImageData {
+            Some(elidex_ecs::ImageData {
                 width: 60,
                 height: 30,
                 pixels: vec![0; 7200].into(),
-            },
+            }),
         );
         let child = node(&mut dom, Some(item), style(Display::Block));
         let abs = node(

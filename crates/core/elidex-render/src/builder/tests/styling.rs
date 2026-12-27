@@ -458,13 +458,13 @@ fn image_data_emits_image_item() {
             ..Default::default()
         },
     );
-    let _ = dom.world_mut().insert_one(
+    dom.set_image_fixture(
         img,
-        elidex_ecs::ImageData {
+        Some(elidex_ecs::ImageData {
             pixels: vec![255u8; 4].into(), // 1x1 white pixel
             width: 1,
             height: 1,
-        },
+        }),
     );
 
     let font_db = elidex_text::FontDatabase::new();
@@ -526,13 +526,13 @@ fn image_in_zero_opacity_group() {
             ..Default::default()
         },
     );
-    let _ = dom.world_mut().insert_one(
+    dom.set_image_fixture(
         img,
-        elidex_ecs::ImageData {
+        Some(elidex_ecs::ImageData {
             pixels: vec![255u8; 4].into(),
             width: 1,
             height: 1,
-        },
+        }),
     );
 
     let font_db = elidex_text::FontDatabase::new();

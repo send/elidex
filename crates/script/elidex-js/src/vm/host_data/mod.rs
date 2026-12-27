@@ -534,12 +534,9 @@ mod engine_feature {
         pub what_to_show: u32,
         /// VM-side filter callback `ObjectId` bits.  `None` for
         /// "no filter" (every node ACCEPTed without callback).
-        pub filter_object_id: Option<u64>,
+        pub filter: Option<elidex_dom_api::traversal::TraversalFilter>,
         /// `currentNode` per spec §6.4.
         pub current: Entity,
-        /// Active flag for filter re-entrancy detection (DOM §6 *filter a
-        /// node* step 1).
-        pub active: bool,
     }
 
     impl HostData {

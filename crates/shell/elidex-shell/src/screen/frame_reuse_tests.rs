@@ -311,7 +311,7 @@ fn an_image_size_runs_the_frame() {
             height,
             pixels: vec![0; bytes].into(),
         };
-        p.dom.world_mut().insert_one(x, image).unwrap();
+        p.dom.set_image_fixture(x, Some(image));
     };
     for (name, size) in [
         ("wider", Some([2, 1])),
@@ -325,7 +325,7 @@ fn an_image_size_runs_the_frame() {
             if let Some(size) = size {
                 set(p, x, size);
             } else {
-                p.dom.world_mut().remove_one::<ImageData>(x).unwrap();
+                p.dom.set_image_fixture(x, None);
             }
         });
         assert!(change.is_some(), "{name}: {VISIBLE}");
@@ -631,6 +631,68 @@ fn typing_caret_and_scroll_reuse_the_pass() {
             assert_full_pass(&mut p, row.name);
         }
     });
+}
+
+#[test]
+fn replacing_an_image_at_equal_size_repaints_without_layout() {
+    check_off_and_on(|| {
+        let mut p = build_pipeline_interactive("<body><img id=x>", "");
+        let target = x(&p);
+        let replace = |p: &mut PipelineResult, value: u8| {
+            p.dom.set_image_fixture(
+                target,
+                Some(ImageData {
+                    width: 2,
+                    height: 2,
+                    pixels: vec![value; 16].into(),
+                }),
+            );
+        };
+        let drawn = |p: &PipelineResult| {
+            p.display_list
+                .iter()
+                .find_map(|item| match item {
+                    DisplayItem::Image { pixels, .. } => Some(pixels.id()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        replace(&mut p, 1);
+        ready(&mut p, "img");
+        let first = drawn(&p);
+        replace(&mut p, 2);
+        frame(&mut p, 0, "img");
+        assert_ne!(first, drawn(&p));
+        assert_eq!(
+            drawn(&p),
+            p.dom.image_for_paint(target).unwrap().pixels.id()
+        );
+        assert_full_pass(&mut p, "img");
+    });
+}
+
+#[test]
+fn canvas_size_and_presence_invalidate_the_pass_independently_of_img() {
+    let mut p = build_pipeline_interactive("<body><img id=i><canvas id=x></canvas>", "");
+    let img = p.dom.find_by_id(p.document, "i").unwrap();
+    let canvas = x(&p);
+    let bitmap = |width: u32, height: u32| ImageData {
+        width,
+        height,
+        pixels: vec![0; usize::try_from(width * height * 4).unwrap()].into(),
+    };
+    p.dom.set_image_fixture(img, Some(bitmap(1, 1)));
+    for size in [Some((1, 1)), Some((2, 1)), Some((2, 2)), None] {
+        let change = runs_after(&mut p, "canvas dimensions", |p| {
+            if let Some((w, h)) = size {
+                p.dom.world_mut().insert_one(canvas, bitmap(w, h)).unwrap();
+            } else {
+                p.dom.world_mut().remove_one::<ImageData>(canvas).unwrap();
+            }
+        });
+        assert!(change.is_some(), "{VISIBLE}");
+        assert_eq!(p.dom.image_dimensions(img), Some((1, 1)));
+    }
 }
 
 /// U3: a canvas draws at the same size.

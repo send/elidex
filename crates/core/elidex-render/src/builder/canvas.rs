@@ -1,7 +1,7 @@
 //! Screen canvas backgrounds (CSS Backgrounds 3 §2.11).
 use super::paint::background_layer;
 use crate::display_list::{DisplayItem, DisplayList};
-use elidex_ecs::{BackgroundImages, BoxFragment, EcsDom, Entity};
+use elidex_ecs::{BoxFragment, EcsDom, Entity};
 use elidex_layout::ScreenViewport;
 use elidex_plugin::{
     background::{BackgroundImage, BgAttachment},
@@ -68,7 +68,7 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
             viewport.size.width.max(extent.width),
             viewport.size.height.max(extent.height),
         );
-        let resources = dom.world().get::<&BackgroundImages>(source).ok();
+        let resources = dom.background_source(source);
         for (i, layer) in style.backgrounds().layers().enumerate().rev() {
             // §2.8: fixed layers use the initial containing block for all origins.
             // Keep scroll out of tile coordinates. The shell patches only
@@ -87,7 +87,7 @@ pub(super) fn paint(dom: &EcsDom, scroll: Option<Vector>, dl: &mut DisplayList) 
                 [0.; 4],
                 Some(clip),
                 root_style.color,
-                resources.as_deref(),
+                Some(resources),
                 Vector::<f32>::ZERO,
             ) else {
                 continue;

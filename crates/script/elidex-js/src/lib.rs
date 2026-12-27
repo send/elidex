@@ -1,23 +1,25 @@
-//! JavaScript parser for elidex (ES2020+ strict mode, pure Rust).
+//! JavaScript engine for elidex (ES2020+, pure Rust).
 //!
-//! Stage 1 of the elidex JS engine: a full-fidelity parser producing an
-//! Arena-allocated AST with byte-offset spans on every node.
+//! The parser produces an arena-allocated AST with byte-offset spans on every
+//! node; the compiler turns it into bytecode that the VM runs.
 //!
 //! # Features
 //! - Byte-oriented lexer + recursive descent + Pratt expression parser
-//! - ES2020+ strict mode baseline
+//! - ES2020+ baseline, with the syntax of strict mode
 //! - Error recovery: partial AST returned even on syntax errors
 //! - Arena allocation with typed `NodeId` references
 //! - Post-parse scope analysis
 //!
-//! # Design Policy: No Annex B
+//! # Design Policy: strict mode syntax
 //!
-//! elidex intentionally does NOT implement ECMA-262 Annex B ("Additional ECMAScript
-//! Features for Web Browsers"). This includes: legacy octal escapes in strings/regexps,
-//! `\0` followed by digits in non-unicode regexps, legacy octal integer literals,
-//! sloppy mode `with` statements, the `Object.prototype.__proto__` accessor, HTML-like comments, relaxed
-//! `RegExp` identity escapes/control escapes/backreferences in non-unicode mode, and
-//! block-scoped function declarations in sloppy mode. See `docs/design` for rationale.
+//! The parser takes the syntax of strict mode. Of what ECMA-262 has beyond it,
+//! `with`, legacy octal literals and octal escapes in string literals, and the
+//! legacy hoisting of function declarations in blocks belong to
+//! LegacySemantics; the Annex B features (HTML-like comments, the
+//! `Object.prototype.__proto__` accessor, relaxed `RegExp` syntax in non-unicode
+//! mode) belong to AnnexB. The lowering of LegacySemantics is in
+//! `compiler/legacy.rs` and the bodies of its instructions are in `vm/legacy/`.
+//! See `docs/design` for rationale.
 
 // Source positions are always < 4GB in a JS parser.
 #![allow(clippy::cast_possible_truncation)]

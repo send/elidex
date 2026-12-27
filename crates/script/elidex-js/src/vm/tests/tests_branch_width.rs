@@ -2,6 +2,7 @@
 use super::{eval_bool, eval_string};
 use crate::bytecode::{CompiledFunction, Constant, Op};
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 #[test]
 fn long_if_arms() {
@@ -109,7 +110,7 @@ fn repeated_finally_copies_stop_at_statement_budget() {
         "}".repeat(20)
     );
     let start = std::time::Instant::now();
-    let error = compile_script(&source).unwrap_err();
+    let error = compile_script(&source, CompileOptions::not_installed()).unwrap_err();
     eprintln!("20 nested finalizers: {:?}", start.elapsed());
     assert!(error.is_resource_limit(), "{error}");
     assert!(error.message.contains("16 MiB"), "{error}");
@@ -152,7 +153,7 @@ fn ordinary_script_sizes() {
         ("handler", "function read(s){try{return JSON.parse(s);}catch(e){return null;}} read('[]');"),
         ("mixed", "function titles(rows){let out=[]; for(const row of rows){if(row.hidden)continue; out.push(row.title ?? '');} return out.join(',');} titles([]);"),
     ] {
-        let script = compile_script(source).unwrap();
+        let script = compile_script(source, CompileOptions::not_installed()).unwrap();
         let (bytes, jumps, handlers) = measure(&script.top_level);
         eprintln!("{name}: {bytes} bytes, {jumps} jumps, {handlers} handlers");
         assert!(bytes > 0);

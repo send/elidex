@@ -127,13 +127,13 @@ fn make_dom_with_image(style: ComputedStyle, img_w: u32, img_h: u32) -> (EcsDom,
     let mut dom = EcsDom::new();
     let img = dom.create_element_ownerless_fixture("img", Attributes::default());
     dom.world_mut().insert_one(img, style);
-    dom.world_mut().insert_one(
+    dom.set_image_fixture(
         img,
-        ImageData {
+        Some(ImageData {
             pixels: vec![0u8; (img_w * img_h * 4) as usize].into(),
             width: img_w,
             height: img_h,
-        },
+        }),
     );
     (dom, img)
 }

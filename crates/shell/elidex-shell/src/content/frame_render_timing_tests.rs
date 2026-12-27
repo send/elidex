@@ -105,7 +105,7 @@ fn many_rows_page(css: &str) -> PipelineResult {
             height,
             pixels,
         };
-        p.dom.world_mut().insert_one(image, image_data).unwrap();
+        p.dom.set_image_fixture(image, Some(image_data));
     }
     for link in p.dom.query_by_tag("link") {
         let sheet = LinkStylesheet {

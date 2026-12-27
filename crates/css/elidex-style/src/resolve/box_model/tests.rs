@@ -510,3 +510,85 @@ fn get_computed_table_properties() {
         CssValue::Keyword("bottom".into())
     );
 }
+
+fn counter_style(css: &str, parent: &ComputedStyle) -> ComputedStyle {
+    let declarations = elidex_css::parse_declaration_block(css);
+    let winners: PropertyMap<'_> = declarations
+        .iter()
+        .map(|d| (d.property.as_str(), &d.value))
+        .collect();
+    let mut style = ComputedStyle::default();
+    super::resolve_content(&mut style, &winners, parent);
+    style
+}
+
+#[test]
+fn missing_reversed_start_does_not_consume_another_name() {
+    use elidex_plugin::{CounterResetEntry as Reset, ListStyleType};
+    let style = counter_style(
+        "content:normal;counter-reset:reversed(a) b 2;counter-increment:A 16777217;counter-set:B -16777217",
+        &ComputedStyle::default(),
+    );
+    assert_eq!(
+        style.counter_reset,
+        [Reset::reversed_without_start("a"), Reset::new("b", 2)]
+    );
+    assert_eq!(style.counter_increment, [("A".to_owned(), 16_777_217)]);
+    assert_eq!(style.counter_set, [("B".to_owned(), -16_777_217)]);
+    let mut state = crate::counter::CounterState::new();
+    state.process_element(&style, false);
+    assert_eq!(state.evaluate_counter("b", ListStyleType::Decimal), "2");
+    // LC-6 will resolve explicit inheritance through the property handler.
+    let child = counter_style("content:normal;counter-reset:inherit", &style);
+    assert!(child.counter_reset.is_empty());
+}
+
+#[test]
+fn content_counter_names_keep_the_winner_until_lc2() {
+    use elidex_plugin::ListStyleType;
+    for k in [
+        "none",
+        "None",
+        "default",
+        "initial",
+        "inherit",
+        "unset",
+        "revert",
+        "revert-layer",
+        "revert-rule",
+    ] {
+        for value in [format!("counter({k})"), format!("counters({k}, \".\")")] {
+            let style = counter_style(
+                &format!("content:{value};counter-reset:c 5"),
+                &ComputedStyle::default(),
+            );
+            let mut state = crate::counter::CounterState::new();
+            state.process_element(&style, false);
+            assert_eq!(
+                state.evaluate_counter("c", ListStyleType::Decimal),
+                "5",
+                "{value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn counter_properties_ignore_mismatched_variants() {
+    let content = CssValue::Keyword("normal".into());
+    let set = CssValue::CounterSet(vec![("x".to_owned(), 3)]);
+    let inc = CssValue::CounterIncrement(vec![("y".to_owned(), 4)]);
+    let winners = HashMap::from([
+        ("content", &content),
+        ("counter-reset", &inc),
+        ("counter-increment", &set),
+        ("counter-set", &inc),
+    ]);
+    let mut style = ComputedStyle::default();
+    super::resolve_content(&mut style, &winners, &ComputedStyle::default());
+    assert!(
+        style.counter_reset.is_empty()
+            && style.counter_set.is_empty()
+            && style.counter_increment.is_empty()
+    );
+}

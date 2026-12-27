@@ -1,0 +1,421 @@
+//! Document-local image requests. Only this module changes entries and their
+//! reverse edges. Layout needs no table lookup, and paint shares the ready blob.
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
+use url::Url;
+
+use crate::{EcsDom, Entity, ImageData};
+
+/// One publication. The shared base allocation also identifies its cohort:
+/// later sources in this batch see a failure even if it arrived between
+/// submissions. A subsequent batch can retry without reviving those uses.
+pub struct ParsedImageBatch {
+    document: Entity,
+    base: Arc<Url>,
+}
+
+impl ParsedImageBatch {
+    /// Start registering a document's parsed sources against the accepted URL.
+    #[must_use]
+    pub fn new(document: Entity, base: &Url) -> Self {
+        Self {
+            document,
+            base: Arc::new(base.clone()),
+        }
+    }
+}
+
+/// Identity of one pending request. A retained handle keeps its allocation
+/// unique even across document replacement or entity reuse in another world.
+#[derive(Clone)]
+pub struct ImageAttempt {
+    document: Entity,
+    hash: u64,
+    generation: Arc<()>,
+}
+
+impl ImageAttempt {
+    fn matches(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.generation, &other.generation)
+    }
+}
+
+/// Published natural dimensions of a parsed image.
+pub struct ImageRef {
+    attempt: ImageAttempt,
+    dimensions: Option<(u32, u32)>,
+}
+
+impl ImageRef {
+    /// Missing for pending and failed images.
+    #[must_use]
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.dimensions
+    }
+}
+
+struct BackgroundImages(Vec<Option<ImageAttempt>>);
+type Consumer = (Entity, Option<usize>);
+
+enum State {
+    Pending,
+    Ready(ImageData),
+    Failed,
+}
+
+struct Entry {
+    attempt: ImageAttempt,
+    // Do not retain an expanded copy of a long common base for each URL.
+    base: Arc<Url>,
+    source: String,
+    users: HashSet<Consumer>,
+    state: State,
+}
+
+impl Entry {
+    fn image(&self) -> Option<&ImageData> {
+        if let State::Ready(image) = &self.state {
+            Some(image)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+struct DocumentImages {
+    hash: RandomState,
+    buckets: HashMap<u64, Vec<Entry>>,
+}
+
+impl DocumentImages {
+    fn bind(
+        &mut self,
+        document: Entity,
+        user: Consumer,
+        base: &Arc<Url>,
+        source: &str,
+        url: &Url,
+        hash: u64,
+    ) -> (ImageRef, bool) {
+        let bucket = self.buckets.entry(hash).or_default();
+        let found = bucket.iter().position(|e| {
+            (!matches!(e.state, State::Failed) || Arc::ptr_eq(base, &e.base))
+                && e.base.join(&e.source).as_ref() == Ok(url)
+        });
+        let index = found.unwrap_or_else(|| {
+            bucket.push(Entry {
+                attempt: ImageAttempt {
+                    document,
+                    hash,
+                    generation: Arc::new(()),
+                },
+                base: Arc::clone(base),
+                source: source.into(),
+                users: HashSet::new(),
+                state: State::Pending,
+            });
+            bucket.len() - 1
+        });
+        let entry = &mut bucket[index];
+        entry.users.insert(user);
+        (
+            ImageRef {
+                attempt: entry.attempt.clone(),
+                dimensions: entry.image().map(|i| (i.width, i.height)),
+            },
+            found.is_none(),
+        )
+    }
+
+    fn release(&mut self, user: Consumer, attempt: &ImageAttempt) {
+        let Some(bucket) = self.buckets.get_mut(&attempt.hash) else {
+            return;
+        };
+        bucket.retain_mut(|entry| {
+            if entry.attempt.matches(attempt) {
+                entry.users.remove(&user);
+            }
+            !entry.users.is_empty()
+        });
+        if bucket.is_empty() {
+            self.buckets.remove(&attempt.hash);
+        }
+    }
+}
+
+/// A CSS source element. Layer numbers belong to the source, even when
+/// painting the canvas or a table cell on its behalf.
+#[derive(Clone, Copy)]
+pub struct BackgroundSource<'a> {
+    dom: &'a EcsDom,
+    entity: Entity,
+}
+
+impl BackgroundSource<'_> {
+    /// Resolve one layer without changing the positions of missing layers.
+    #[must_use]
+    pub fn image(self, index: usize) -> Option<ImageData> {
+        let layers = self
+            .dom
+            .world()
+            .get::<&BackgroundImages>(self.entity)
+            .ok()?;
+        self.dom
+            .resolve_image((self.entity, Some(index)), layers.0.get(index)?.as_ref()?)
+    }
+}
+
+impl EcsDom {
+    fn bind_image(
+        &mut self,
+        document: Entity,
+        user: Consumer,
+        base: &Arc<Url>,
+        source: &str,
+        url: &Url,
+    ) -> (ImageRef, bool) {
+        if self.world().get::<&DocumentImages>(document).is_err() {
+            self.world_mut()
+                .insert_one(document, DocumentImages::default())
+                .expect("live document");
+        }
+        let mut table = self
+            .world()
+            .get::<&mut DocumentImages>(document)
+            .expect("document table");
+        let hash = table.hash.hash_one(url);
+        table.bind(document, user, base, source, url, hash)
+    }
+
+    /// Register a parsed source before publication. Only the first consumer
+    /// receives work. All equivalent sources share the same terminal state.
+    ///
+    /// # Errors
+    /// Returns the URL parser error for an invalid reference.
+    pub fn bind_parsed_image(
+        &mut self,
+        batch: &ParsedImageBatch,
+        entity: Entity,
+        source: &str,
+    ) -> Result<Option<(ImageAttempt, Url)>, url::ParseError> {
+        let document = batch.document;
+        let base = &batch.base;
+        if self.node_document(entity) != Some(document) || !self.has_tag(entity, "img") {
+            return Ok(None);
+        }
+        let url = base
+            .join(source)
+            .inspect_err(|_| self.release_parsed(entity))?;
+        let (binding, new) = self.bind_image(document, (entity, None), base, source, &url);
+        let work = new.then(|| (binding.attempt.clone(), url));
+        self.publish_binding(entity, binding);
+        Ok(work)
+    }
+
+    /// Publish a terminal result once, only to the original document and
+    /// consumers still bound to this attempt.
+    pub fn complete_image(&mut self, attempt: &ImageAttempt, image: Option<ImageData>) {
+        let Ok(mut table) = self.world().get::<&mut DocumentImages>(attempt.document) else {
+            return;
+        };
+        let Some(entry) = table
+            .buckets
+            .get_mut(&attempt.hash)
+            .and_then(|b| b.iter_mut().find(|e| e.attempt.matches(attempt)))
+        else {
+            return;
+        };
+        if !matches!(entry.state, State::Pending) {
+            return;
+        }
+        let size = image.as_ref().map(|i| (i.width, i.height));
+        entry.state = image.map_or(State::Failed, State::Ready);
+        for &(entity, layer) in &entry.users {
+            if layer.is_none() && self.node_document(entity) == Some(attempt.document) {
+                if let Ok(mut binding) = self.world().get::<&mut ImageRef>(entity) {
+                    if binding.attempt.matches(attempt) {
+                        binding.dimensions = size;
+                    }
+                }
+            }
+        }
+    }
+
+    fn release_use(&mut self, user: Consumer, attempt: &ImageAttempt) {
+        if let Ok(mut table) = self.world().get::<&mut DocumentImages>(attempt.document) {
+            table.release(user, attempt);
+        }
+    }
+
+    fn publish_binding(&mut self, entity: Entity, binding: ImageRef) {
+        if let Ok(old) = self.world_mut().remove_one::<ImageRef>(entity) {
+            if !old.attempt.matches(&binding.attempt) {
+                self.release_use((entity, None), &old.attempt);
+            }
+        }
+        self.world_mut()
+            .insert_one(entity, binding)
+            .expect("live image");
+    }
+
+    fn release_parsed(&mut self, entity: Entity) {
+        if let Ok(binding) = self.world_mut().remove_one::<ImageRef>(entity) {
+            self.release_use((entity, None), &binding.attempt);
+        }
+    }
+
+    fn release_background(&mut self, entity: Entity) {
+        if let Ok(layers) = self.world_mut().remove_one::<BackgroundImages>(entity) {
+            for (index, attempt) in layers.0.into_iter().enumerate() {
+                if let Some(attempt) = attempt {
+                    self.release_use((entity, Some(index)), &attempt);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn release_images(&mut self, entity: Entity) {
+        self.release_parsed(entity);
+        self.release_background(entity);
+        // Detached consumers can outlive their owner document.
+        if let Ok(table) = self.world_mut().remove_one::<DocumentImages>(entity) {
+            for entry in table.buckets.into_values().flatten() {
+                for (node, layer) in entry.users {
+                    if layer.is_some() {
+                        self.release_background(node);
+                    } else {
+                        self.release_parsed(node);
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_image(&self, user: Consumer, attempt: &ImageAttempt) -> Option<ImageData> {
+        if self.node_document(user.0) != Some(attempt.document) {
+            return None;
+        }
+        let table = self.world().get::<&DocumentImages>(attempt.document).ok()?;
+        table
+            .buckets
+            .get(&attempt.hash)?
+            .iter()
+            .find(|e| e.attempt.matches(attempt) && e.users.contains(&user))?
+            .image()
+            .cloned()
+    }
+
+    // Ordinary boxes miss both image components. Only a direct bitmap
+    // needs a tag check: an injected bitmap must never draw on an img.
+    fn canvas_bitmap(&self, entity: Entity) -> Option<hecs::Ref<'_, ImageData>> {
+        let bitmap = self.world().get::<&ImageData>(entity).ok()?;
+        self.has_tag(entity, "canvas").then_some(bitmap)
+    }
+
+    /// Size of a ready image or canvas, including zero-sized bitmaps.
+    #[must_use]
+    pub fn image_dimensions(&self, entity: Entity) -> Option<(u32, u32)> {
+        if let Ok(binding) = self.world().get::<&ImageRef>(entity) {
+            return (self.node_document(entity) == Some(binding.attempt.document))
+                .then_some(binding.dimensions)?;
+        }
+        self.canvas_bitmap(entity).map(|i| (i.width, i.height))
+    }
+
+    /// Share the current pixels with the display list.
+    #[must_use]
+    pub fn image_for_paint(&self, entity: Entity) -> Option<ImageData> {
+        if let Ok(binding) = self.world().get::<&ImageRef>(entity) {
+            return self.resolve_image((entity, None), &binding.attempt);
+        }
+        self.canvas_bitmap(entity).map(|i| (*i).clone())
+    }
+
+    /// Select the source of a painted background.
+    #[must_use]
+    pub fn background_source(&self, entity: Entity) -> BackgroundSource<'_> {
+        BackgroundSource { dom: self, entity }
+    }
+}
+
+#[cfg(any(test, feature = "fixtures"))]
+impl EcsDom {
+    fn fixture_document(&mut self, entity: Entity) -> Entity {
+        self.node_document(entity).unwrap_or_else(|| {
+            let doc = self
+                .document_root()
+                .unwrap_or_else(|| self.create_document_node());
+            let _ = self.set_associated_document(entity, doc);
+            doc
+        })
+    }
+
+    fn fixture_binding(&mut self, user: Consumer, image: &ImageData) -> (ImageRef, bool) {
+        let doc = self.fixture_document(user.0);
+        let url = Arc::new(
+            Url::parse(&format!(
+                "https://fixture.invalid/{}/{}x{}",
+                image.pixels.id(),
+                image.width,
+                image.height
+            ))
+            .unwrap(),
+        );
+        self.bind_image(doc, user, &url, "", &url)
+    }
+
+    /// Install or remove a test image using the document's actual request table.
+    pub fn set_image_fixture(&mut self, entity: Entity, image: Option<ImageData>) {
+        let Some(image) = image else {
+            return self.release_parsed(entity);
+        };
+        let (binding, new) = self.fixture_binding((entity, None), &image);
+        let attempt = binding.attempt.clone();
+        self.publish_binding(entity, binding);
+        if new {
+            self.complete_image(&attempt, Some(image));
+        }
+    }
+
+    /// Install a background with the same layer positions as the computed style.
+    pub fn set_background_images_fixture(
+        &mut self,
+        entity: Entity,
+        images: Vec<Option<ImageData>>,
+    ) {
+        let layers: Vec<_> = images
+            .into_iter()
+            .enumerate()
+            .map(|(i, image)| {
+                image.map(|image| {
+                    let (binding, new) = self.fixture_binding((entity, Some(i)), &image);
+                    if new {
+                        self.complete_image(&binding.attempt, Some(image));
+                    }
+                    binding.attempt
+                })
+            })
+            .collect();
+        if let Ok(old) = self.world_mut().remove_one::<BackgroundImages>(entity) {
+            for (index, previous) in old.0.into_iter().enumerate() {
+                if let Some(previous) = previous {
+                    if !layers
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|next| next.matches(&previous))
+                    {
+                        self.release_use((entity, Some(index)), &previous);
+                    }
+                }
+            }
+        }
+        self.world_mut()
+            .insert_one(entity, BackgroundImages(layers))
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests;
