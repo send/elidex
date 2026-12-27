@@ -433,6 +433,16 @@ impl ConnectionPool {
         Ok(connection)
     }
 
+    #[cfg(test)]
+    pub(crate) async fn seed_http1(&self, url: &url::Url, io: tokio::io::DuplexStream) {
+        let stream = crate::connector::ConnectedStream::Duplex(io);
+        let PooledConnection::H1(mut h1) = Self::handshake(stream, false).await.unwrap() else {
+            unreachable!()
+        };
+        h1.sender.ready().await.unwrap();
+        self.checkin(url, h1, true);
+    }
+
     async fn handshake(
         stream: crate::connector::ConnectedStream,
         is_h2: bool,

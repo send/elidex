@@ -303,19 +303,25 @@ async fn only_remote_refused_stream_guarantees_non_processing_on_reset() {
 
 #[tokio::test]
 async fn unfinished_post_retires_before_next_get() {
+    // Even after reading the prefix, the rest cannot fit in the pipe.
+    // Keep the peer open without draining until the GET reaches a fresh TCP socket.
+    const CAPACITY: usize = 4096;
+    const PREFIX: usize = 8192;
+    const BODY: usize = PREFIX + CAPACITY + 1;
     let (transport, peer, mut request) = setup().await;
+    let (io, mut old) = tokio::io::duplex(CAPACITY);
+    transport.pool.seed_http1(&request.url, io).await;
     let client = async {
         request.method = "POST".into();
-        request.body = Bytes::from(vec![1; 16 * 1024 * 1024]);
+        request.body = Bytes::from(vec![1; BODY]);
         assert_eq!(transport.send(&request, None).await.unwrap().status, 413);
         request.method = "GET".into();
         request.body = Bytes::new();
         assert_eq!(transport.send(&request, None).await.unwrap().status, 200);
     };
     let server = async {
-        let (mut old, _) = peer.accept().await.unwrap();
         assert!(head(&mut old).await.starts_with(b"POST "));
-        let mut prefix = vec![0; 8192];
+        let mut prefix = vec![0; PREFIX];
         old.read_exact(&mut prefix).await.unwrap();
         assert!(prefix.iter().all(|&byte| byte == 1));
         old.write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
@@ -332,7 +338,7 @@ async fn unfinished_post_retires_before_next_get() {
             }
             drained += n;
         }
-        assert!(drained < 16 * 1024 * 1024);
+        assert!(drained <= PREFIX + CAPACITY);
     };
     tokio::time::timeout(Duration::from_secs(4), async {
         tokio::join!(client, server)

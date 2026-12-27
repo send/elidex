@@ -16,6 +16,9 @@ use crate::tls;
 pub enum ConnectedStream {
     /// Plain TCP (HTTP).
     Plain(TcpStream),
+    /// Bounded HTTP/1 test stream with the same progress tracking as TCP.
+    #[cfg(test)]
+    Duplex(tokio::io::DuplexStream),
     /// TLS-wrapped TCP (HTTPS). The `bool` is `true` if ALPN negotiated `h2`.
     Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>, bool),
 }
@@ -28,6 +31,8 @@ impl ConnectedStream {
     pub fn is_h2(&self) -> bool {
         match self {
             Self::Plain(_) => false,
+            #[cfg(test)]
+            Self::Duplex(_) => false,
             Self::Tls(_, h2) => *h2,
         }
     }
@@ -304,6 +309,8 @@ impl AsyncRead for StreamWrapper {
         let before = buf.filled().len();
         let result = match &mut this.0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            #[cfg(test)]
+            ConnectedStream::Duplex(s) => std::pin::Pin::new(s).poll_read(cx, buf),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_read(cx, buf),
         };
         // Even a partial HTTP/1 status line rules out a transparent retry.
@@ -325,6 +332,8 @@ impl AsyncWrite for StreamWrapper {
         let this = self.get_mut();
         let result = match &mut this.0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            #[cfg(test)]
+            ConnectedStream::Duplex(s) => std::pin::Pin::new(s).poll_write(cx, buf),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_write(cx, buf),
         };
         if let (Some(progress), std::task::Poll::Ready(Ok(n))) = (&this.1, &result) {
@@ -340,6 +349,8 @@ impl AsyncWrite for StreamWrapper {
         let this = self.get_mut();
         let result = match &mut this.0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_flush(cx),
+            #[cfg(test)]
+            ConnectedStream::Duplex(s) => std::pin::Pin::new(s).poll_flush(cx),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_flush(cx),
         };
         if let (Some(progress), std::task::Poll::Ready(Ok(()))) = (&this.1, &result) {
@@ -354,6 +365,8 @@ impl AsyncWrite for StreamWrapper {
     ) -> std::task::Poll<std::io::Result<()>> {
         match &mut self.get_mut().0 {
             ConnectedStream::Plain(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            #[cfg(test)]
+            ConnectedStream::Duplex(s) => std::pin::Pin::new(s).poll_shutdown(cx),
             ConnectedStream::Tls(s, _) => std::pin::Pin::new(s.as_mut()).poll_shutdown(cx),
         }
     }
