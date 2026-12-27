@@ -533,13 +533,7 @@ fn active_parent_can_stop_its_own_broker() {
 #[test]
 fn starts_are_independent_across_subscriptions() {
     use std::io::{BufRead, BufReader, Write};
-    let broker = spawn_network_process(crate::NetClient::with_config(crate::NetClientConfig {
-        transport: crate::TransportConfig {
-            allow_private_ips: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    }));
+    let broker = spawn_network_process_with_limit(test_client(), 2).unwrap();
     let root = broker.create_renderer_handle();
     let subscribe = || root.subscribe_fetches(WAIT).unwrap();
     let (a, b, c) = (subscribe(), subscribe(), subscribe());
@@ -588,9 +582,9 @@ fn starts_are_independent_across_subscriptions() {
         }
         held
     };
-    let mut first = hold(&a, 64);
+    let mut first = hold(&a, 2);
     let next = a.submit(Request::default(), None).unwrap();
-    let _second = hold(&b, 64);
+    let _second = hold(&b, 2);
     let _third = hold(&c, 1);
     assert!(a.events().is_empty() && b.events().is_empty());
     let (id, mut stream) = first.pop().unwrap();
@@ -644,6 +638,7 @@ fn residual_dns_counts_across_real_brokers() {
     let Ok(Probe::Lookup(release)) = events.recv_timeout(WAIT) else {
         panic!("lookup did not start")
     };
+    assert_eq!(PROCESS.usage(), (1, 4));
     assert!(sub.cancel(id));
     a.shutdown();
     assert_eq!(PROCESS.usage(), (1, 0));

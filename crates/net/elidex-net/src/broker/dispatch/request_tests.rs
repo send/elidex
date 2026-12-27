@@ -1,4 +1,5 @@
 use super::*;
+use crate::broker::issuer::test_client_id;
 use crate::broker::requests::RequestSender;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -238,10 +239,11 @@ fn cancellation_and_retirement_drop_all_deadline_entries() {
 fn waiting_limits_are_per_client_and_release_on_removal() {
     let mut state = NetworkProcessState::new(1);
     state.active_workers = 1;
-    let (_a, ordinary) = register(&mut state, 1);
-    let (_b, _) = register(&mut state, 2);
+    let (first, second) = (test_client_id(), test_client_id());
+    let (_a, ordinary) = register(&mut state, first);
+    let (_b, _) = register(&mut state, second);
     let (tx, rx) = crossbeam_channel::unbounded();
-    state.subscribers.insert(2, Arc::new(tx));
+    state.subscribers.insert(second, Arc::new(tx));
     let client = Arc::new(NetClient::default());
     let pending = |cid, body| Pending {
         charge: None,
@@ -254,24 +256,24 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
         deadline: None,
     };
     for _ in 0..1024 {
-        state.enqueue(pending(1, bytes::Bytes::new()), &client);
+        state.enqueue(pending(first, bytes::Bytes::new()), &client);
     }
-    let mut late = pending(1, bytes::Bytes::new());
+    let mut late = pending(first, bytes::Bytes::new());
     late.deadline = Some(Instant::now());
     state.enqueue(late, &client);
     assert!(ordinary.is_empty());
-    let excess = pending(1, bytes::Bytes::new());
+    let excess = pending(first, bytes::Bytes::new());
     let count_id = excess.id;
     state.enqueue(excess, &client);
-    let big = pending(2, bytes::Bytes::from(vec![0; 64 * 1024 * 1024 + 1]));
+    let big = pending(second, bytes::Bytes::from(vec![0; 64 * 1024 * 1024 + 1]));
     let big_id = big.id;
     state.enqueue(big, &client);
-    let mut late = pending(2, bytes::Bytes::new());
+    let mut late = pending(second, bytes::Bytes::new());
     let late_id = late.id;
     late.deadline = Some(Instant::now());
     state.enqueue(late, &client);
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id == late_id));
-    let excess = pending(2, bytes::Bytes::new());
+    let excess = pending(second, bytes::Bytes::new());
     let body_id = excess.id;
     state.enqueue(excess, &client);
     assert!(
@@ -280,9 +282,9 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     assert!(
         matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==body_id && e=="too many concurrent fetches")
     );
-    state.waiting.remove(2, big_id).unwrap();
+    state.waiting.remove(second, big_id).unwrap();
     state.waiting.pop().unwrap();
-    for cid in [1, 2] {
+    for cid in [first, second] {
         state.enqueue(pending(cid, bytes::Bytes::new()), &client);
     }
     assert_eq!(state.waiting.len(), 1025);
@@ -424,20 +426,21 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
 #[test]
 fn two_releases_restore_one_turn_and_no_stale_index() {
     let mut state = NetworkProcessState::with_runtime(2, crate::runtime::broker().unwrap());
-    let (_sender, _rx) = register(&mut state, 1);
+    let cid = test_client_id();
+    let (_sender, _rx) = register(&mut state, cid);
     let client = Arc::new(NetClient::default());
-    state.clients.get_mut(&1).unwrap().started = 2;
+    state.clients.get_mut(&cid).unwrap().started = 2;
     state.active_workers = 2;
     let ids = [FetchId::next(), FetchId::next(), FetchId::next()];
     for id in ids {
-        state.handle_fetch(1, id, Request::default(), &client);
+        state.handle_fetch(cid, id, Request::default(), &client);
     }
-    state.release_start(1);
-    state.release_start(1);
+    state.release_start(cid);
+    state.release_start(cid);
     state.start_waiting_fetches(&client);
-    assert_eq!(state.clients[&1].started, 2);
-    assert_eq!(state.waiting.ids(1).collect::<Vec<_>>(), [ids[2]]);
-    state.handle_cancel_fetch(1, ids[2]);
+    assert_eq!(state.clients[&cid].started, 2);
+    assert_eq!(state.waiting.ids(cid).collect::<Vec<_>>(), [ids[2]]);
+    state.handle_cancel_fetch(cid, ids[2]);
     assert!(state.waiting.is_empty());
     assert!(state.waiting.pop().is_none());
 }
@@ -449,23 +452,45 @@ fn full_broker_resumes_in_client_order_after_retirement() {
         crate::runtime::broker().unwrap(),
     );
     let client = Arc::new(NetClient::default());
-    let _handles: Vec<_> = (1..=6).map(|id| register(&mut state, id)).collect();
-    for id in 1..=4 {
+    let ids: [u64; 6] = std::array::from_fn(|_| test_client_id());
+    let _handles = ids.map(|id| register(&mut state, id));
+    for &id in &ids[..4] {
         for _ in 0..64 {
             state.handle_fetch(id, FetchId::next(), Request::default(), &client);
         }
         assert_eq!(state.clients[&id].started, 64);
     }
     assert_eq!(state.active_workers, 256);
-    state.unregister_client(1);
-    for id in 5..=6 {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    state.subscribers.insert(ids[4], Arc::new(tx));
+    let expired = FetchId::next();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    state.enqueue(
+        Pending {
+            charge: None,
+            client: ids[4],
+            id: expired,
+            request: Request::default(),
+            deadline: Some(deadline),
+        },
+        &client,
+    );
+    assert!(state.waiting.contains(ids[4], expired));
+    state.expire_waiting(deadline);
+    assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
+    state.unregister_client(ids[0]);
+    for &id in &ids[4..] {
         state.handle_fetch(id, FetchId::next(), Request::default(), &client);
     }
     assert_eq!(state.waiting.len(), 2);
-    for id in 5..=6 {
-        state.release_start(1);
+    for &id in &ids[4..] {
+        state.release_start(ids[0]);
         state.start_waiting_fetches(&client);
         assert_eq!(state.clients[&id].started, 1);
         assert_eq!(state.active_workers, 256);
     }
+    assert!(matches!(rx.try_recv(),Ok(FetchEvent::Started(id,_)) if id!=expired));
+    assert!(rx
+        .try_iter()
+        .all(|e| matches!(e,FetchEvent::Response(id,_) if id!=expired)));
 }
