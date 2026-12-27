@@ -9,6 +9,7 @@ use super::*;
 use crate::inline::measure::{MEASURE_CALLS, WORD_MEASURES};
 use crate::intrinsic::{DIRECT_ATOMIC_CHECKS, MEASURES};
 use elidex_ecs::InlineFlow;
+use elidex_plugin::Float;
 
 /// Counts the calls of a measure entry for `tracked` while `run` runs.
 fn measures_of<T>(tracked: Entity, run: impl FnOnce() -> T) -> (T, usize) {
@@ -215,5 +216,76 @@ fn max_content_only_measures_no_word_for_min_content() {
     let (_, both_max) = fx.measure(d);
     case.count("words measured, both", WORD_MEASURES.replace(0), 3);
     case.eq1("max-content, max only ≡ both", max, both_max);
+    case.done();
+}
+
+/// A box four blocks deep is measured once by a measure of the outermost, and the boxes that
+/// share the floats around them are measured once each.
+#[test]
+fn a_measure_asks_each_wrapper_once() {
+    let mut fx = Fx::new();
+    let d = fx.d();
+    fx.block(d, |s| s.float = Float::Left);
+    let mut chain = Vec::new();
+    let mut parent = d;
+    for _ in 0..4 {
+        parent = fx.block(parent, |s| s.padding.left = px(5.0));
+        chain.push(parent);
+    }
+    chain.push(fx.ib(parent, 10.0));
+    let mut case = Case::new("wrappers");
+    for (level, &entity) in chain.iter().enumerate() {
+        let (m, measures) = measures_of(entity, || fx.measure(d));
+        case.eq("value", m, (30.0, 30.0));
+        case.count(&format!("measures of level {level}"), measures, 1);
+    }
+    case.done();
+}
+
+/// Blocks and floats nested by turns, `depth` of each, in an auto-width `inline-block`: a
+/// measure asks the innermost box once, and so does a layout, which measures only the
+/// `inline-block`.
+#[test]
+fn nested_wrappers_and_floats_are_asked_once() {
+    let mut case = Case::new("wrappers and floats");
+    for depth in 1..=4 {
+        let mut fx = Fx::new();
+        let d = fx.d();
+        let mut parent = fx.auto_ib(d, |_| {});
+        for _ in 0..depth {
+            let wrapper = fx.block(parent, |_| {});
+            parent = fx.block(wrapper, |s| s.float = Float::Left);
+        }
+        let inner = fx.ib(parent, 10.0);
+        let (_, measures) = measures_of(inner, || fx.measure(d));
+        case.count(&format!("measure, depth {depth}"), measures, 1);
+        let (_, measures) = measures_of(inner, || fx.layout(d, 500.0));
+        case.count(&format!("layout, depth {depth}"), measures, 1);
+    }
+    case.done();
+}
+
+/// Only the floats of a definite-width block that count outside it are asked: not its other
+/// contents, which do not set its size.
+#[test]
+fn a_definite_block_is_asked_for_its_start_floats_only() {
+    let mut fx = Fx::new();
+    let d = fx.d();
+    let definite = fx.block(d, |s| s.width = px(50.0));
+    let inline = fx.ib(definite, 10.0);
+    let context = fx.block(definite, |s| s.display = Display::FlowRoot);
+    let start = fx.block(definite, |s| s.float = Float::Left);
+    let end = fx.block(definite, |s| s.float = Float::Right);
+    let mut case = Case::new("definite block");
+    for (what, entity, want) in [
+        ("inline", inline, 0),
+        ("context", context, 0),
+        ("start float", start, 1),
+        ("end float", end, 0),
+    ] {
+        let (m, measures) = measures_of(entity, || fx.measure(d));
+        case.eq("value", m, (50.0, 50.0));
+        case.count(what, measures, want);
+    }
     case.done();
 }

@@ -7,6 +7,8 @@ use std::cell::RefCell;
 
 use elidex_plugin::{Clear, Float, Point, Rect};
 
+use crate::FIT_SLACK;
+
 /// A placed float stored as a `Rect` in **abstract** coordinates.
 ///
 /// `FloatContext` itself is axis-agnostic: it treats its `containing_width`
@@ -82,7 +84,7 @@ impl FloatContext {
             let (left_used, right_used) = self.used_width_at(y, margin_box_height);
             let available = self.containing_width - left_used - right_used;
 
-            if margin_box_width <= available {
+            if margin_box_width <= available + FIT_SLACK {
                 break;
             }
 
@@ -109,7 +111,7 @@ impl FloatContext {
             // negative x) instead of clamping to `left_used`.
             Float::Right => {
                 let base_x = self.containing_width - right_used - margin_box_width;
-                if margin_box_width <= available {
+                if margin_box_width <= available + FIT_SLACK {
                     base_x.max(left_used)
                 } else {
                     base_x
@@ -353,6 +355,18 @@ mod tests {
         // Second float doesn't fit beside the first (250 + 250 > 400).
         let pos = ctx.place_float(Float::Left, 250.0, 100.0, 0.0);
         assert_eq!(pos.y, 100.0); // Drops below the first float
+    }
+
+    #[test]
+    fn a_float_fits_in_a_room_up_to_the_slack_too_narrow() {
+        for side in [Float::Left, Float::Right] {
+            for (missing, y) in [(1.0 / 64.0, 0.0), (1.25 / 64.0, 100.0)] {
+                let mut ctx = FloatContext::new(800.0);
+                ctx.place_float(side, 700.0, 100.0, 0.0);
+                let pos = ctx.place_float(side, 100.0 + missing, 100.0, 0.0);
+                assert_eq!(pos.y, y, "{side:?}, {missing} missing");
+            }
+        }
     }
 
     #[test]
