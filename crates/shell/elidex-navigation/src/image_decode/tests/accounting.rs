@@ -177,3 +177,37 @@ fn webp_accounts_for_simple_alpha_and_late_compressed_alpha() {
     assert!(info.scratch >= 550_000_000);
     assert!(!info.fits(&Limits::default()));
 }
+
+#[test]
+fn jpeg_row_bound_accepts_wide_images_and_still_limits_scratch() {
+    // Alter only the SOF dimensions. Probe the header without decoding the
+    // mismatched entropy or allocating either large output.
+    let header = |width: u16, height: u16| {
+        let mut jpeg = fixture(ImageFormat::Jpeg);
+        let sof = jpeg
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xc0])
+            .unwrap();
+        jpeg[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
+        jpeg[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
+        header::inspect(&mut jpeg).unwrap()
+    };
+    let limits = Limits::default();
+    for (width, old_fits) in [
+        (43_392, true),
+        (43_424, false),
+        (60_952, false),
+        (65_048, false),
+    ] {
+        let info = header(width, 18);
+        let row = u64::from(width).next_multiple_of(32);
+        assert_eq!(info.scratch + 3072 * 3 * row <= limits.scratch, old_fits);
+        assert!(info.fits(&limits));
+    }
+    let below = header(65_048, 1721);
+    let above = header(65_048, 1722);
+    assert!(below.fits(&limits));
+    assert!(above.output <= limits.image);
+    assert!(above.scratch > limits.scratch);
+    assert!(!above.fits(&limits));
+}

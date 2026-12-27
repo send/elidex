@@ -306,8 +306,14 @@ RGBA buffer still live as scratch.
 - JPEG C is the number of encoded components. For sampling factors hᵢ,vᵢ,
   let X and Y be the counts of padded MCU columns and rows, rounding up
   by 8 max(hᵢ) and 8 max(vᵢ). For non-interleaved scans use the
-  conservative grid ceil(width / 8) by ceil(height / 8). B = 64XY Σ(hᵢ vᵢ) samples. J = 4096CW covers MCU rows,
-  upsampling and borders for factors 1–4. Skip APP metadata before the
+  conservative grid ceil(width / 8) by ceil(height / 8). B = 64XY Σ(hᵢ vᵢ) samples. J = 1024CW covers MCU rows,
+  upsampling and borders for factors 1–4. In zune-jpeg 0.5.15 the padded
+  stride is at most W. Allow 64W bytes per component for raw coefficients,
+  16W for adjacent rows, 128W for the first upsampled row and 512W for
+  upsampling (ratio at most 16, adjustment at most 2). Include another
+  128W during horizontal resize and 18W shared for temporary rows.
+  This gives 848CW + 18W ≤ 866CW before rounding up. Count the full
+  coefficient grid separately for progressive or split scans. Skip APP metadata before the
   image adapter copies the stream. Count the retained input copy in H.
 - For WebP let Q = frame area padded to 16 on each axis. V = 2Q + 256W
   covers VP8 YUV planes, macroblock row and borders. T = 16 × ceil(frame

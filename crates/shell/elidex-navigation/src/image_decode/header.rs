@@ -271,7 +271,9 @@ fn jpeg_work(sof: &[u8], progressive: bool, scan: u8) -> Option<(Size, u64)> {
         v = v.max(y);
         samples += x * y;
     }
-    let mut work = 4096 * u64::from(channels) * size.row()
+    // zune-jpeg 0.5.15: per padded column allow 848 bytes per
+    // component and 18 shared bytes for row buffers (plan §4.1).
+    let mut work = 1024 * u64::from(channels) * size.row()
         + if channels == 1 {
             size.pixels()
         } else {
