@@ -13,17 +13,50 @@ use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
 use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{DomApiError, DomApiErrorKind, DomApiHandler, Mutation, SessionCore};
 
-use crate::util::{escape_attr, escape_html};
-
 // ---------------------------------------------------------------------------
 // innerHTML getter
 // ---------------------------------------------------------------------------
 
-/// HTML raw text elements whose text children must NOT be escaped during
-/// serialization (the content is literal, not entity-decoded by parsers).
+/// Unconditional list for text_children_literal.
 const RAW_TEXT_ELEMENTS: &[&str] = &[
-    "script", "style", "xmp", "iframe", "noembed", "noframes", "noscript",
+    "style",
+    "script",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "plaintext",
 ];
+
+/// HTML §13.3 step 5.2 (Text), restricted to HTML elements by §2.1.3
+/// XML compatibility. Always escape noscript until the node's scripting
+/// predicate is available (#11-scripting-disabled-predicate-no-document).
+fn text_children_literal(dom: &EcsDom, parent: Entity) -> bool {
+    dom.world().get::<&TagType>(parent).is_ok_and(|tag| {
+        RAW_TEXT_ELEMENTS.contains(&tag.0.as_str()) && dom.is_html_namespace(parent)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EscapingMode {
+    Text,
+    Attribute,
+}
+
+/// HTML §13.3 "Escaping a string", steps 1–5. Process only input units
+/// so the ampersands introduced by each replacement stay untouched.
+fn push_escaped_string(out: &mut Vec<u16>, units: impl Iterator<Item = u16>, mode: EscapingMode) {
+    for unit in units {
+        match unit {
+            0x26 => out.extend("&amp;".encode_utf16()),
+            0xa0 => out.extend("&nbsp;".encode_utf16()),
+            0x3c => out.extend("&lt;".encode_utf16()),
+            0x3e => out.extend("&gt;".encode_utf16()),
+            0x22 if mode == EscapingMode::Attribute => out.extend("&quot;".encode_utf16()),
+            _ => out.push(unit),
+        }
+    }
+}
 
 /// `element.innerHTML` setter — replaces children with parsed HTML.
 ///
@@ -203,10 +236,24 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// HTML §13.3 "serializes as void", steps 1 and 5 (Element).
+    fn serializes_as_void(&self, dom: &EcsDom, entity: Entity, name: &str) -> bool {
+        let void = VOID_ELEMENTS.contains(&name);
+        if matches!(self.escaping, CharacterEscaping::HtmlFragment) {
+            (void || matches!(name, "basefont" | "bgsound" | "frame" | "keygen" | "param"))
+                && dom.is_html_namespace(entity)
+        } else {
+            // Retain XMLSerializer's existing element syntax until #11-domparser-xml-real-parsing.
+            void || name == "param"
+        }
+    }
+
     fn push_text_data(&self, text: &DomString, in_raw_text: bool, html: &mut Vec<u16>) {
         match self.escaping {
             CharacterEscaping::HtmlFragment if in_raw_text => html.extend(text.units()),
-            CharacterEscaping::HtmlFragment => escape_html(text, html),
+            CharacterEscaping::HtmlFragment => {
+                push_escaped_string(html, text.units(), EscapingMode::Text);
+            }
             CharacterEscaping::XmlSerialization => {
                 crate::xml_serialization::push_xml_text(html, text.units());
             }
@@ -215,7 +262,9 @@ impl<'a> Walk<'a> {
 
     fn push_attribute_value(&self, html: &mut Vec<u16>, units: impl Iterator<Item = u16>) {
         match self.escaping {
-            CharacterEscaping::HtmlFragment => escape_attr(html, units),
+            CharacterEscaping::HtmlFragment => {
+                push_escaped_string(html, units, EscapingMode::Attribute);
+            }
             CharacterEscaping::XmlSerialization => {
                 crate::xml_serialization::push_xml_attribute_value(html, units);
             }
@@ -276,12 +325,17 @@ pub fn serialize_inner_html_with_options(
 }
 
 fn serialize_children(entity: Entity, dom: &EcsDom, walk: &Walk<'_>) -> DomString {
-    let mut html = Vec::new();
-    emit_own_shadow_root_if_needed(entity, dom, &mut html, walk);
-    let raw_text = dom
+    // HTML §13.3 step 1 precedes even shadow template emission.
+    if dom
         .world()
         .get::<&TagType>(entity)
-        .is_ok_and(|tag| RAW_TEXT_ELEMENTS.contains(&tag.0.as_str()));
+        .is_ok_and(|tag| walk.serializes_as_void(dom, entity, &tag.0))
+    {
+        return DomString::default();
+    }
+    let mut html = Vec::new();
+    emit_own_shadow_root_if_needed(entity, dom, &mut html, walk);
+    let raw_text = text_children_literal(dom, entity);
     // HTML §13.3: a `<template>`'s serialized children are its *template
     // contents* (the detached fragment), not its (empty) light children.
     for child in dom.children_iter(serialization_children_root(entity, dom)) {
@@ -297,10 +351,10 @@ fn serialization_children_root(entity: Entity, dom: &EcsDom) -> Entity {
     dom.template_contents_fragment(entity).unwrap_or(entity)
 }
 
-/// HTML void elements that must not have a closing tag.
+/// HTML §13.1.2 void elements.
 const VOID_ELEMENTS: &[&str] = &[
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
-    "track", "wbr",
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
 ];
 
 /// Retain the HTML serialization guard independently of DOM name validation.
@@ -383,9 +437,6 @@ fn emit_shadow_root_template(
     if sr_component.delegates_focus {
         html.extend(" shadowrootdelegatesfocus=\"\"".encode_utf16());
     }
-    if sr_component.clonable {
-        html.extend(" shadowrootclonable=\"\"".encode_utf16());
-    }
     if sr_component.serializable {
         html.extend(" shadowrootserializable=\"\"".encode_utf16());
     }
@@ -398,6 +449,10 @@ fn emit_shadow_root_template(
     ) {
         html.extend(" shadowrootslotassignment=\"manual\"".encode_utf16());
     }
+    if sr_component.clonable {
+        html.extend(" shadowrootclonable=\"\"".encode_utf16());
+    }
+    // HTML §13.3 steps 4.2.8–9: #11-shadow-scoped-custom-element-registry.
     html.push(u16::from(b'>'));
     for child in dom.children_iter(sr) {
         serialize_node(child, dom, html, false, walk);
@@ -485,11 +540,11 @@ fn serialize_node(
             }
         }
         html.push(u16::from(b'>'));
-        if VOID_ELEMENTS.contains(&tag.0.as_str()) {
+        if walk.serializes_as_void(dom, entity, &tag.0) {
             return;
         }
         emit_own_shadow_root_if_needed(entity, dom, html, walk);
-        let child_raw_text = RAW_TEXT_ELEMENTS.contains(&tag.0.as_str());
+        let child_raw_text = text_children_literal(dom, entity);
         // HTML §13.3: a `<template>` serializes its template contents (the
         // detached fragment), not its (empty) light children.
         for child in dom.children_iter(serialization_children_root(entity, dom)) {
