@@ -15,6 +15,8 @@ use std::time::Duration;
 
 type Act<'a> = (&'a str, &'a dyn Fn(&mut PipelineResult));
 type FrameEdit = fn(&mut IframeData);
+type Edit = fn(&mut PipelineResult);
+type PutPixels = fn(&mut PipelineResult, u8);
 
 fn counts() -> (u32, u32) {
     (SCREEN_PASSES.get(), LAYOUT_RUNS.get())
@@ -521,7 +523,7 @@ fn an_image_that_arrives_lays_out() {
 /// L8d: the image leaves the element, by its release or through another document.
 #[test]
 fn an_image_that_goes_lays_out() {
-    let edits: [(&str, fn(&mut PipelineResult)); 2] = [
+    let edits: [(&str, Edit); 2] = [
         ("released", |p| {
             let node = by_id(p, "i");
             p.dom.set_image_fixture(node, None);
@@ -562,8 +564,7 @@ fn new_pixels_of_the_same_size_keep_layout() {
             })
             .collect()
     };
-    type Put = fn(&mut PipelineResult, u8);
-    let puts: [(&str, &str, Put); 2] = [
+    let puts: [(&str, &str, PutPixels); 2] = [
         ("image", IMAGE_PAGE, |p, value| {
             let node = by_id(p, "i");
             p.dom.set_image_fixture(node, Some(bitmap([2, 2], value)));
@@ -609,7 +610,6 @@ fn each_input_but_the_states_refuses_the_old_layout() {
         let world = p.dom.world_mut();
         edit(&mut world.get::<&mut LinkStylesheet>(node).unwrap());
     }
-    type Edit = fn(&mut PipelineResult);
     let page = || {
         let html = "<link rel=stylesheet id=l><body><x-box id=x>ok</x-box>";
         let mut p = build_pipeline_interactive(html, "");
