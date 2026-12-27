@@ -106,7 +106,7 @@ impl CssPropertyHandler for AnimHandler {
             "animation-direction" => parse::parse_animation_direction(input),
             "animation-fill-mode" => parse::parse_animation_fill_mode(input),
             "animation-play-state" => parse::parse_animation_play_state(input),
-            "animation" => Ok(parse_animation_shorthand(input)),
+            "animation" => parse_animation_shorthand(input),
             _ => Ok(vec![]),
         }
     }
@@ -165,8 +165,9 @@ impl CssPropertyHandler for AnimHandler {
 /// Also used as the parameter type for [`instance::AnimationInstance::new`]
 /// to avoid a 9-parameter constructor.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SingleAnimationSpec {
-    pub name: String,
+pub struct SingleAnimationSpec<N = String> {
+    /// Parsed entries may have no name. Running instances always have one.
+    pub name: N,
     pub duration: f32,
     pub timing_function: timing::TimingFunction,
     pub delay: f32,
@@ -180,24 +181,15 @@ pub struct SingleAnimationSpec {
 ///
 /// Syntax: `<duration> || <timing-function> || <delay> || <iteration-count> ||
 ///          <direction> || <fill-mode> || <play-state> || <name>`
-fn parse_animation_shorthand(input: &mut cssparser::Parser<'_, '_>) -> Vec<PropertyDeclaration> {
-    let mut specs = Vec::new();
-
-    loop {
-        if specs.len() >= MAX_LIST_ITEMS {
-            break;
-        }
-        specs.push(parse_single_animation(input));
-        if input.try_parse(cssparser::Parser::expect_comma).is_err() {
-            break;
-        }
-    }
-
-    ANIMATION_MEMBERS
+fn parse_animation_shorthand(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<Vec<PropertyDeclaration>, ParseError> {
+    let specs = parse::parse_comma_list(input, parse_single_animation)?;
+    Ok(ANIMATION_MEMBERS
         .into_iter()
         .zip(extract_animation_lists(&specs))
         .map(|(member, value)| PropertyDeclaration::new(member, value))
-        .collect()
+        .collect())
 }
 
 /// Build a `CssValue` from a list of items (single → unwrapped, multiple → `List`).
@@ -241,10 +233,33 @@ fn identifier_list_value<'a>(names: impl Iterator<Item = &'a str>) -> CssValue {
     CssValue::RawTokens(result)
 }
 
+/// CSS Animations 1 §3: use an identifier unless it would become a reserved word.
+fn animation_names_value<'a>(names: impl Iterator<Item = Option<&'a str>>) -> CssValue {
+    let mut result = String::new();
+    for (index, name) in names.enumerate() {
+        if index != 0 {
+            result.push_str(", ");
+        }
+        match name {
+            None => result.push_str("none"),
+            Some(id)
+                if id.eq_ignore_ascii_case("none")
+                    || elidex_plugin::is_excluded_custom_ident(id) =>
+            {
+                cssparser::serialize_string(id, &mut result)
+                    .expect("writing to a String is infallible");
+            }
+            Some(id) => cssparser::serialize_identifier(id, &mut result)
+                .expect("writing to a String is infallible"),
+        }
+    }
+    CssValue::RawTokens(result)
+}
+
 /// Extract the 8 animation longhand values from parsed shorthand specs.
-fn extract_animation_lists(specs: &[SingleAnimationSpec]) -> [CssValue; 8] {
+fn extract_animation_lists(specs: &[SingleAnimationSpec<Option<String>>]) -> [CssValue; 8] {
     [
-        identifier_list_value(specs.iter().map(|s| s.name.as_str())),
+        animation_names_value(specs.iter().map(|s| s.name.as_deref())),
         time_list_value(&specs.iter().map(|s| s.duration).collect::<Vec<_>>()),
         display_list_value(
             &specs
@@ -260,62 +275,73 @@ fn extract_animation_lists(specs: &[SingleAnimationSpec]) -> [CssValue; 8] {
     ]
 }
 
-// Time/timing-function parsing delegated to `parse::TimeAndTiming::try_consume()`,
-// shared with `parse_single_transition` in parse.rs.
-fn parse_single_animation(input: &mut cssparser::Parser<'_, '_>) -> SingleAnimationSpec {
-    let mut name = "none".to_string();
+// CSS Animations 1 §4.9: other unset components take precedence over a name.
+fn parse_single_animation(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<SingleAnimationSpec<Option<String>>, ParseError> {
+    let mut name = None;
     let mut tnt = parse::TimeAndTiming::new();
-    let mut iteration_count = style::IterationCount::Number(1.0);
-    let mut direction = style::AnimationDirection::Normal;
-    let mut fill_mode = style::AnimationFillMode::None;
-    let mut play_state = style::PlayState::Running;
-
-    for _ in 0..MAX_ANIMATION_SHORTHAND_COMPONENTS {
-        // Try timing function and time values via shared helper.
-        // Reject negative duration per CSS Animations §3.2.
-        if tnt.try_consume(input, true).unwrap_or(false) {
-            continue;
+    let mut iteration_count = None;
+    let mut direction = None;
+    let mut fill_mode = None;
+    let mut play_state = None;
+    for index in 0..MAX_ANIMATION_SHORTHAND_COMPONENTS {
+        if index > 0 && parse::at_list_boundary(input) {
+            break;
         }
-        // Try keyword identifiers
-        if let Ok(raw_ident) = input.try_parse(|i| -> Result<String, ParseError> {
-            let id = i
-                .expect_ident()
-                .map_err(|_| parse::parse_err("animation", "expected ident"))?;
-            // Preserve original casing — animation-name is case-sensitive
-            // (CSS Animations Level 1 §3.1). Only lowercase for keyword
-            // comparison; the original string is kept for the name.
-            Ok(id.as_ref().to_string())
-        }) {
-            match raw_ident.to_ascii_lowercase().as_str() {
-                "infinite" => iteration_count = style::IterationCount::Infinite,
-                "normal" => direction = style::AnimationDirection::Normal,
-                "reverse" => direction = style::AnimationDirection::Reverse,
-                "alternate" => direction = style::AnimationDirection::Alternate,
-                "alternate-reverse" => direction = style::AnimationDirection::AlternateReverse,
-                "forwards" => fill_mode = style::AnimationFillMode::Forwards,
-                "backwards" => fill_mode = style::AnimationFillMode::Backwards,
-                "both" => fill_mode = style::AnimationFillMode::Both,
-                "running" => play_state = style::PlayState::Running,
-                "paused" => play_state = style::PlayState::Paused,
-                "none" => name = "none".to_string(),
-                // Not a reserved keyword — treat as animation name, preserving case.
-                _ => name = raw_ident,
+        if iteration_count.is_none() {
+            if let Ok(n) = input.try_parse(cssparser::Parser::expect_number) {
+                if n < 0.0 || !n.is_finite() {
+                    return Err(parse::parse_err("animation", "invalid iteration count"));
+                }
+                iteration_count = Some(style::IterationCount::Number(n));
+                continue;
             }
+        }
+        if tnt.try_consume(input, true)? {
             continue;
         }
-        break;
+        let state = input.state();
+        if let Ok(id) = input.expect_ident() {
+            if iteration_count.is_none() && id.eq_ignore_ascii_case("infinite") {
+                iteration_count = Some(style::IterationCount::Infinite);
+                continue;
+            }
+            if direction.is_none() {
+                direction = style::AnimationDirection::from_keyword(id);
+                if direction.is_some() {
+                    continue;
+                }
+            }
+            if fill_mode.is_none() {
+                fill_mode = style::AnimationFillMode::from_keyword(id);
+                if fill_mode.is_some() {
+                    continue;
+                }
+            }
+            if play_state.is_none() {
+                play_state = style::PlayState::from_keyword(id);
+                if play_state.is_some() {
+                    continue;
+                }
+            }
+        }
+        input.reset(&state);
+        if name.is_some() {
+            return Err(parse::parse_err("animation", "duplicate name"));
+        }
+        name = Some(parse::animation_name(input)?);
     }
-
-    SingleAnimationSpec {
-        name,
+    Ok(SingleAnimationSpec {
+        name: name.flatten(),
         duration: tnt.duration,
         timing_function: tnt.timing_function,
         delay: tnt.delay,
-        iteration_count,
-        direction,
-        fill_mode,
-        play_state,
-    }
+        iteration_count: iteration_count.unwrap_or_default(),
+        direction: direction.unwrap_or_default(),
+        fill_mode: fill_mode.unwrap_or_default(),
+        play_state: play_state.unwrap_or_default(),
+    })
 }
 
 const _: () = {
