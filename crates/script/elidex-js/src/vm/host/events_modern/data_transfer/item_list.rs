@@ -105,71 +105,41 @@ fn native_dt_item_list_add(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let parent_dt_id = match this {
-        JsValue::Object(id) => match ctx.vm.get_object(id).kind {
-            ObjectKind::DataTransferItemList { parent_dt_id } => parent_dt_id,
-            _ => {
-                return Err(VmError::type_error(
-                    "Failed to execute 'add' on 'DataTransferItemList': \
-                     Illegal invocation.",
-                ));
-            }
-        },
-        _ => {
+    let parent_dt_id = require_dt_item_list_receiver(ctx, this, "add", "execute")?;
+    // Web IDL §3.6 steps 1–5, HTML §6.11.3.1. Only the one-argument
+    // signature accepts a File. Extra arguments beyond the second are ignored.
+    let new_index = match *args {
+        [] => {
             return Err(VmError::type_error(
-                "Failed to execute 'add' on 'DataTransferItemList': \
-                 Illegal invocation.",
-            ));
+                "DataTransferItemList.add requires an argument",
+            ))
         }
-    };
-    let data_arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    // `add(File)` overload — WebIDL overload resolution picks this
-    // path when the first arg is a File brand.  Blob is a sibling
-    // (per File API §11.1), NOT a subclass at the IDL overload-
-    // resolution level — but in our impl File IS-A Blob via
-    // prototype chain.  For overload resolution we accept ONLY
-    // ObjectKind::File here (Blob and other Objects fall through to
-    // the (DOMString, DOMString) overload via ToString below).
-    //
-    // D-14 `#11-file-api` Phase 5 — slot `#11-data-transfer-file-paired`
-    // resolved.
-    if let JsValue::Object(file_obj_id) = data_arg {
-        if matches!(ctx.vm.get_object(file_obj_id).kind, ObjectKind::File) {
-            let type_sid = super::super::super::blob::blob_type(ctx.vm, file_obj_id);
-            let new_index = {
-                let state = dt_state_mut(ctx.vm, parent_dt_id);
-                let i = state.items.len() as u32;
-                state.items.push(DataTransferEntry::File {
-                    file_id: file_obj_id,
-                    type_sid,
-                });
-                state.file_entries.push(file_obj_id);
-                // Invalidate cached files_wrapper so the next
-                // `.files` read sees the updated entry list.
-                state.files_wrapper = None;
-                i
-            };
-            let item_wrapper = item_wrapper_for(ctx.vm, parent_dt_id, new_index);
-            return Ok(JsValue::Object(item_wrapper));
+        [JsValue::Object(file_id)]
+            if matches!(ctx.vm.get_object(file_id).kind, ObjectKind::File) =>
+        {
+            let type_sid = super::super::super::blob::blob_type(ctx.vm, file_id);
+            let state = dt_state_mut(ctx.vm, parent_dt_id);
+            let index = state.items.len() as u32;
+            state
+                .items
+                .push(DataTransferEntry::File { file_id, type_sid });
+            state.file_entries.push(file_id);
+            state.files_wrapper = None;
+            index
         }
-    }
-    let type_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    if matches!(type_arg, JsValue::Undefined) {
-        return Err(VmError::type_error(
-            "Failed to execute 'add' on 'DataTransferItemList': \
-             2 arguments required.",
-        ));
-    }
-    let data_sid = super::super::super::super::coerce::to_string(ctx.vm, data_arg)?;
-    let type_sid = super::super::super::super::coerce::to_string(ctx.vm, type_arg)?;
-    let new_index = {
-        let state = dt_state_mut(ctx.vm, parent_dt_id);
-        let i = state.items.len() as u32;
-        state.items.push(DataTransferEntry::String {
-            format: type_sid,
-            data: data_sid,
-        });
-        i
+        [_] => {
+            return Err(VmError::type_error(
+                "DataTransferItemList.add expects a File for a single argument",
+            ))
+        }
+        [data, format, ..] => {
+            let data = super::super::super::super::coerce::to_string(ctx.vm, data)?;
+            let format = super::super::super::super::coerce::to_string(ctx.vm, format)?;
+            let state = dt_state_mut(ctx.vm, parent_dt_id);
+            let index = state.items.len() as u32;
+            state.items.push(DataTransferEntry::String { format, data });
+            index
+        }
     };
     // Return the newly-added DataTransferItem wrapper.
     let item_wrapper = item_wrapper_for(ctx.vm, parent_dt_id, new_index);

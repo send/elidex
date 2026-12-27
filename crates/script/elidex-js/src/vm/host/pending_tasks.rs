@@ -47,8 +47,10 @@ use super::super::value::{
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
 use super::serialized_value::structured_clone;
+use super::structured_clone_binding::TransferList;
 use crate::vm::event_state::EventData;
 use crate::vm::event_state::EventInterface;
+use crate::vm::webidl_string::to_usv_string;
 use elidex_script_session::{TargetOrigin, WindowMessage};
 
 // ---------------------------------------------------------------------------
@@ -582,7 +584,6 @@ fn dispatch_post_message(
 /// HTML §9.3.3.  Also accepts the dictionary signature
 /// `postMessage(message, options)` where `options` is
 /// `{targetOrigin?, transfer?}`.
-#[allow(clippy::similar_names)] // arg1 mirrors WebIDL parameter indexing
 pub(super) fn native_window_post_message(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -608,14 +609,8 @@ pub(super) fn native_window_post_message(
         ));
     };
 
-    // 2. Signature dispatch: legacy (message, targetOrigin string,
-    //    transfer array) vs dict (message, options object).
-    let arg1 = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    let (target_origin, transfer_val) = extract_signature(ctx, arg1, args.get(2).copied())?;
-
-    // Finish Web IDL conversion before the HTML §9.3.3 window post
-    // message steps. Parse targetOrigin before checking transfer support.
-    let transfer = super::structured_clone_binding::TransferList::convert(ctx, transfer_val)?;
+    // Finish Web IDL conversion before HTML §9.3.3 parses targetOrigin.
+    let (target_origin, transfer) = convert_post_message_options(ctx, &args[1..])?;
     // One document per VM. Restricted methods execute in the caller's realm.
     let origin = ctx.vm.document_origin();
     let text = ctx.vm.strings.get_utf8(target_origin);
@@ -688,52 +683,33 @@ pub(super) fn native_window_post_message(
     Ok(JsValue::Undefined)
 }
 
-/// Decompose the 2nd / 3rd arg into a `(targetOrigin, transfer)`
-/// pair, matching the two WHATWG signatures:
-///
-/// - `postMessage(msg, targetOrigin, transfer?)` — arg1 is the
-///   `targetOrigin` string, arg2 is the transfer array.
-/// - `postMessage(msg, options)` — arg1 is an options dict whose
-///   `targetOrigin` / `transfer` properties drive dispatch.
-///
-/// Overload selection: arg1 is an (non-null) Object → dict form;
-/// otherwise legacy.
-fn extract_signature(
+/// Web IDL §3.6: after message, two or more arguments leave only
+/// the USVString signature. With one, null and undefined select the
+/// empty dictionary, as does omission of the optional options argument.
+fn convert_post_message_options(
     ctx: &mut NativeContext<'_>,
-    arg1: JsValue,
-    arg2: Option<JsValue>,
-) -> Result<(StringId, JsValue), VmError> {
-    let is_dict = matches!(arg1, JsValue::Object(_));
-    if is_dict {
-        let JsValue::Object(opts_id) = arg1 else {
-            unreachable!()
-        };
-        // WebIDL dictionary conversion uses ordinary `Get` (§7.3.1):
-        // walks the prototype chain and fires accessor getters.
-        // `storage.get` alone would silently ignore inherited /
-        // accessor-defined `targetOrigin` / `transfer` entries.
-        let target_origin_key = PropertyKey::String(ctx.vm.strings.intern("targetOrigin"));
-        let target_origin_val = ctx.vm.get_property_value(opts_id, target_origin_key)?;
-        let target_origin_sid = coerce_to_string_or_default(ctx, target_origin_val, "/")?;
-        let transfer_key = PropertyKey::String(ctx.vm.strings.intern("transfer"));
-        let transfer_val = ctx.vm.get_property_value(opts_id, transfer_key)?;
-        Ok((target_origin_sid, transfer_val))
-    } else {
-        // Legacy: arg1 is `targetOrigin` (ToString-coerced; default
-        // `"/"` when `undefined`), arg2 is `transfer`.
-        let target_origin_sid = coerce_to_string_or_default(ctx, arg1, "/")?;
-        let transfer_val = arg2.unwrap_or(JsValue::Undefined);
-        Ok((target_origin_sid, transfer_val))
-    }
-}
-
-fn coerce_to_string_or_default(
-    ctx: &mut NativeContext<'_>,
-    v: JsValue,
-    default_str: &str,
-) -> Result<StringId, VmError> {
-    match v {
-        JsValue::Undefined => Ok(ctx.vm.strings.intern(default_str)),
-        other => coerce::to_string(ctx.vm, other),
+    args: &[JsValue],
+) -> Result<(StringId, TransferList), VmError> {
+    match *args {
+        [] | [JsValue::Null | JsValue::Undefined] => {
+            Ok((ctx.vm.strings.intern("/"), TransferList::default()))
+        }
+        [JsValue::Object(options)] => {
+            // Web IDL §3.2.17: fully convert StructuredSerializeOptions
+            // before reading members declared by WindowPostMessageOptions.
+            let transfer =
+                super::structured_clone_binding::convert_transfer(ctx, JsValue::Object(options))?;
+            let key = PropertyKey::String(ctx.vm.strings.intern("targetOrigin"));
+            let origin = match ctx.vm.get_property_value(options, key)? {
+                JsValue::Undefined => ctx.vm.strings.intern("/"),
+                value => to_usv_string(ctx, value)?,
+            };
+            Ok((origin, transfer))
+        }
+        [origin, ..] => {
+            let origin = to_usv_string(ctx, origin)?;
+            let transfer = args.get(1).copied().unwrap_or(JsValue::Undefined);
+            Ok((origin, TransferList::convert(ctx, transfer)?))
+        }
     }
 }
