@@ -398,6 +398,19 @@ pub struct LiveRangeRegistry {
 }
 
 impl LiveRangeRegistry {
+    /// Borrow the registration by ID for a synchronous contents algorithm.
+    #[must_use]
+    pub fn range_ref(&self, id: RangeId) -> Option<LiveRangeRef> {
+        self.ranges
+            .lock()
+            .expect("ranges mutex poisoned")
+            .contains_key(&id)
+            .then(|| LiveRangeRef {
+                ranges: Arc::clone(&self.ranges),
+                id,
+            })
+    }
+
     /// Construct a paired registry + bridge sharing the `ranges`
     /// `Arc<Mutex<>>` handle. The bridge is intended for
     /// [`EcsDom::set_mutation_dispatcher`] at `Vm::bind` time.
@@ -476,7 +489,7 @@ impl LiveRangeRegistry {
     /// Apply the dangling-collapse fallback (boundary container no
     /// longer exists in `dom` → collapse to `owner_document`).
     ///
-    /// Runs UNCONDITIONALLY on every read access because
+    /// Runs on registry access because
     /// [`elidex_ecs::EcsDom::destroy_entity`] of an entity with **no
     /// parent** fires no `after_remove` hook (prereq #185 fire-gate
     /// `(parent, removed_index).is_some()`). The corner case:
@@ -488,20 +501,7 @@ impl LiveRangeRegistry {
     pub fn finalize_pending(&mut self, dom: &EcsDom) {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
         for entry in guard.values_mut() {
-            entry.edit(|range| {
-                if !dom.contains(range.start_container) {
-                    if dom.contains(range.owner_document) {
-                        range.start_container = range.owner_document;
-                    }
-                    range.start_offset = 0;
-                }
-                if !dom.contains(range.end_container) {
-                    if dom.contains(range.owner_document) {
-                        range.end_container = range.owner_document;
-                    }
-                    range.end_offset = 0;
-                }
-            });
+            entry.edit(|range| repair_boundaries(range, dom));
         }
     }
 
@@ -572,3 +572,60 @@ impl LiveRangeRegistry {
 #[cfg(test)]
 #[path = "live_tests.rs"]
 mod tests;
+
+// The preflight copy and the registry's finalization pass use the same
+// dangling-container rule. Only the latter repairs stored boundaries.
+fn repair_boundaries(range: &mut Range, dom: &EcsDom) {
+    if !dom.contains(range.start_container) {
+        if dom.contains(range.owner_document) {
+            range.start_container = range.owner_document;
+        }
+        range.start_offset = 0;
+    }
+    if !dom.contains(range.end_container) {
+        if dom.contains(range.owner_document) {
+            range.end_container = range.owner_document;
+        }
+        range.end_offset = 0;
+    }
+}
+
+/// Short-lived reference to a live range. The bridge can adjust the same
+/// registration during each DOM mutation without re-entering a lock.
+#[derive(Clone)]
+pub struct LiveRangeRef {
+    ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
+    id: RangeId,
+}
+impl LiveRangeRef {
+    pub(super) fn read(&self, dom: &EcsDom) -> Option<Range> {
+        let mut range = self
+            .ranges
+            .lock()
+            .expect("ranges mutex poisoned")
+            .get(&self.id)?
+            .get()
+            .clone();
+        repair_boundaries(&mut range, dom);
+        Some(range)
+    }
+    fn edit(&self, write: impl FnOnce(&mut Range)) {
+        if let Some(entry) = self
+            .ranges
+            .lock()
+            .expect("ranges mutex poisoned")
+            .get_mut(&self.id)
+        {
+            entry.edit(write);
+        }
+    }
+    pub(super) fn set_start_and_end(&self, node: Entity, offset: usize) {
+        self.edit(|r| {
+            r.set_start(node, offset);
+            r.set_end(node, offset);
+        });
+    }
+    pub(super) fn set_end(&self, node: Entity, offset: usize) {
+        self.edit(|r| r.set_end(node, offset));
+    }
+}
