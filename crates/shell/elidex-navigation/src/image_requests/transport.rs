@@ -25,7 +25,7 @@ impl Deadline {
     }
 }
 
-pub(super) type Delivery = (usize, Option<elidex_net::Response>);
+pub(super) type Delivery = (usize, Result<elidex_net::Response, String>);
 
 #[derive(Default)]
 pub(super) struct Transport {
@@ -67,6 +67,14 @@ impl Transport {
         self.deferred.is_empty()
     }
 
+    pub(super) fn submission_error(&self) -> &'static str {
+        if self.closed {
+            "broker disconnected"
+        } else {
+            "could not start request"
+        }
+    }
+
     pub(super) fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) -> bool {
         if self.closed {
             return false;
@@ -106,10 +114,10 @@ impl Transport {
                 }
                 return None;
             }
-            FetchEvent::NotStarted(id) => (id, None, false),
+            FetchEvent::NotStarted(id) => (id, Err("start timed out".into()), false),
             FetchEvent::Response(id, reply) => {
                 let refused = reply.is_err();
-                (id, reply.ok(), refused)
+                (id, reply, refused)
             }
         };
         let (row, deadline) = self.waits.remove(&id)?;

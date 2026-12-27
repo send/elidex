@@ -26,7 +26,7 @@ struct Row {
     representative: usize,
     targets: Vec<Entity>,
     image: Option<ImageData>,
-    decoding: bool,
+    fetch_error: Option<String>,
     http_error: Option<u16>,
 }
 
@@ -72,7 +72,7 @@ impl Index {
             representative: i,
             targets: vec![sources[i].entity],
             image: None,
-            decoding: false,
+            fetch_error: None,
             http_error: None,
         });
         Some(row)
@@ -165,21 +165,35 @@ impl Driver {
         })
     }
 
+    fn fail_fetch(&mut self, row: usize, reason: String) {
+        self.positions -= 1;
+        self.index.rows[row].fetch_error = Some(reason);
+    }
+
+    fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
+        if !self.transport.submit(main, row, url) {
+            self.fail_fetch(row, self.transport.submission_error().into());
+        }
+    }
+
     fn apply(&mut self, notice: Notice) {
         match notice {
             Notice::Timer => {}
-            Notice::Disconnected => self.positions -= self.transport.disconnect().len(),
+            Notice::Disconnected => {
+                for row in self.transport.disconnect() {
+                    self.fail_fetch(row, "broker disconnected".into());
+                }
+            }
             Notice::Fetch(event) => {
                 if let Some((row, body)) = self.transport.apply(event) {
-                    if let Some(response) = body {
-                        self.index.rows[row].decoding = true;
-                        if !is_ok_status(response.status) {
-                            self.index.rows[row].http_error = Some(response.status);
-                        }
-                        self.enqueue(row, Input::Body(response.body));
-                    } else {
-                        self.positions -= 1;
+                    let response = match body {
+                        Ok(response) => response,
+                        Err(reason) => return self.fail_fetch(row, reason),
+                    };
+                    if !is_ok_status(response.status) {
+                        self.index.rows[row].http_error = Some(response.status);
                     }
+                    self.enqueue(row, Input::Body(response.body));
                 }
             }
             Notice::Cpu(Event::Started(row)) => {
@@ -219,16 +233,16 @@ impl Driver {
             let now = self.drain();
             let expired = self.transport.expire(now);
             if !expired.is_empty() {
-                self.positions -= expired.len();
+                for row in expired {
+                    self.fail_fetch(row, "request timed out".into());
+                }
                 continue;
             }
             if let Some(row) = self.transport.retry() {
                 let url = base
                     .join(&sources[self.index.rows[row].representative].src)
                     .expect("previously resolved");
-                if !self.transport.submit(main, row, url) {
-                    self.positions -= 1;
-                }
+                self.submit(main, row, url);
                 continue;
             }
             if next < sources.len() && self.positions < WINDOW && self.transport.can_fill() {
@@ -237,7 +251,7 @@ impl Driver {
                 let Ok(url) = base.join(&sources[i].src) else {
                     if invalid.insert(&sources[i].src) {
                         tracing::warn!(
-                            "Failed to fetch image {}",
+                            "Failed to fetch image {}: invalid reference",
                             display_reference(base, &sources[i].src)
                         );
                     }
@@ -248,10 +262,9 @@ impl Driver {
                 };
                 self.positions += 1;
                 if url.scheme() == "data" {
-                    self.index.rows[row].decoding = true;
                     self.enqueue(row, Input::Local(url));
-                } else if !self.transport.submit(main, row, url) {
-                    self.positions -= 1;
+                } else {
+                    self.submit(main, row, url);
                 }
                 continue;
             }
@@ -282,8 +295,11 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
             };
             tracing::warn!("{outcome} {} (HTTP {status})", reference());
         } else if row.image.is_none() {
-            let stage = if row.decoding { "decode" } else { "fetch" };
-            tracing::warn!("Failed to {stage} image {}", reference());
+            if let Some(reason) = row.fetch_error {
+                tracing::warn!("Failed to fetch image {}: {reason}", reference());
+            } else {
+                tracing::warn!("Failed to decode image {}", reference());
+            }
         }
         if let Some(image) = row.image {
             for target in row.targets {

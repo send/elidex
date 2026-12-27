@@ -71,7 +71,7 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
     assert!(t.submit(&main, WINDOW, page()));
     assert!(matches!(
         t.apply(fail(t.id_for(WINDOW))),
-        Some((WINDOW, None))
+        Some((WINDOW, Err(_)))
     ));
     assert!(t.retry().is_none());
 }
@@ -243,6 +243,10 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     assert_eq!(driver.positions, 1);
     assert!(driver.tasks.contains_key(&0));
     assert_eq!(driver.index.rows[0].http_error, Some(404));
+    assert_eq!(
+        driver.index.rows[1].fetch_error.as_deref(),
+        Some("broker disconnected")
+    );
 }
 
 #[test]
@@ -380,4 +384,17 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
             .is_empty());
         assert!(driver.tasks.contains_key(&0));
     }
+}
+
+#[test]
+fn failures_preserve_the_broker_reason_and_start_timeout() {
+    let main =
+        NetworkHandle::mock_with_responses(vec![(page(), Err("connection refused".to_owned()))]);
+    let rows = Driver::new().drive(&page(), &main, &sources(&[""]));
+    assert_eq!(rows[0].fetch_error.as_deref(), Some("connection refused"));
+    let mut transport = Transport::default();
+    assert!(transport.submit(&main, 0, page()));
+    let id = transport.id_for(0);
+    let (_, result) = transport.apply(FetchEvent::NotStarted(id)).unwrap();
+    assert_eq!(result.unwrap_err(), "start timed out");
 }
