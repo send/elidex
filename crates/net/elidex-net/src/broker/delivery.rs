@@ -15,7 +15,7 @@ struct Row {
 // Rows hold values only. The family and retirement marker determine liveness.
 type Rows = Mutex<BTreeMap<u64, Row>>;
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Notice {
     Start(FetchId),
     Finish(FetchId),

@@ -587,7 +587,7 @@ mod snapshot_tests {
         }
         let reply = |id| {
             tx.send(NetworkToRenderer::FetchResponse(id, Err("reply".into())))
-                .unwrap()
+                .unwrap();
         };
         reply(first);
         reply(second);

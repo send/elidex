@@ -78,7 +78,7 @@ impl FetchSubscription {
     ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
         self.events.reserve(id);
-        self.enqueue(id, request, start_by).map_err(|_| {
+        self.enqueue(id, request, start_by).map_err(|()| {
             self.events.withdraw(id);
             SendFailed(id)
         })?;
