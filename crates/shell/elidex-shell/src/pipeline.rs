@@ -13,7 +13,6 @@ use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
 
 use elidex_navigation::prepare_inline_scripts;
-use elidex_render::build_display_list;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_text::FontDatabase;
 
@@ -382,7 +381,7 @@ impl PipelineResult {
         if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
             crate::screen::check::rerun_initial(self);
         }
-        self.display_list = Arc::new(build_display_list(&self.dom, &self.font_db));
+        self.rebuild_screen_list(crate::ListView::Initial);
         // Initial layout establishes the first frame baseline.
         let _ = crate::animation::take_before_change(&mut self.dom, document);
         initialize_document_animations(self);
