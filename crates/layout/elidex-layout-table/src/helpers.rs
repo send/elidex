@@ -280,8 +280,8 @@ pub(crate) struct TableColumnInput<'a> {
 
 /// Compute column widths based on table-layout algorithm.
 ///
-/// In the collapsing border model, cell intrinsic widths are adjusted by
-/// subtracting the collapsed border half-widths (CSS 2.1 §17.6.2).
+/// The automatic algorithm counts the borders of a cell in full, as its box does; CSS Tables 3
+/// §3.8.2 has half the winning ones (`#11-collapsed-border-half-used-inconsistently`).
 #[must_use]
 pub(crate) fn compute_column_widths(
     dom: &mut EcsDom,
@@ -341,16 +341,7 @@ pub(crate) fn compute_column_widths(
         }
         widths
     } else {
-        let mut sizes = cell_sizes(dom, cells, params.cell_flow, Some(available_for_cols), env);
-        // In the collapsing border model, subtract collapsed border half-widths
-        // from intrinsic sizes (CSS 2.1 §17.6.2).
-        if is_collapse {
-            for (cell, cb) in sizes.iter_mut().zip(collapsed_borders) {
-                let border_adj = f32::midpoint(cb.left, cb.right);
-                cell.min = (cell.min - border_adj).max(0.0);
-                cell.max = (cell.max - border_adj).max(0.0);
-            }
-        }
+        let sizes = cell_sizes(dom, cells, params.cell_flow, Some(available_for_cols), env);
         auto_column_widths(
             num_cols,
             cells,
