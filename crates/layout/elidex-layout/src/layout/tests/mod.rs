@@ -30,6 +30,7 @@ mod intrinsic_pr1;
 mod known_height;
 mod multicol_columns;
 mod multicol_fit;
+mod multicol_intrinsic;
 mod multicol_zero_height;
 mod output_census;
 mod positioned_root;
