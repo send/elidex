@@ -56,13 +56,11 @@
 //! ## Singleton + identity + GC
 //!
 //! `window.visualViewport` is a `[SameObject, Replaceable]` readonly attribute
-//! of type `VisualViewport?` (CSSOM-View §4 — nullable). It is installed as a
-//! **no-setter RO accessor on `Window.prototype`** whose getter returns the
-//! cached singleton `ObjectId`,
-//! giving it the same treatment its sibling `[Replaceable]` Window
-//! attrs (`innerWidth` / `scrollX` / `devicePixelRatio`) already use. (Proper `[Replaceable]`
-//! value-shadowing is implemented for NONE of the family → deferred engine-wide,
-//! `#11-window-platform-object-rigor-engine-wide`.) The singleton is cached in
+//! of type `VisualViewport?` (CSSOM-View §4 — nullable): an accessor on
+//! `Window.prototype` whose getter returns the cached singleton `ObjectId`, and
+//! whose setter, shared by the `[Replaceable]` Window attributes
+//! ([`window`](super::window)), puts an own data property over it on the global
+//! object. The singleton is cached in
 //! `VmInner::visual_viewport_instance` (rooted via the GC proto-roots, SameObject
 //! for free) and **survives `Vm::unbind`** alongside the `vv_delivered` producer
 //! prior. `unbind` closes every BATCH (script-exec / UA-event / frame-drain), not
