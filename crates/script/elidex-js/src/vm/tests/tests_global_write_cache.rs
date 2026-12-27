@@ -10,7 +10,7 @@ use super::{assert_eval_number, assert_eval_string};
 
 /// `x` is a deletable property between two others. `attempt` runs the three
 /// places in turn and tells what became of each.
-const PLACES: &str = "
+const PLACES: &str = "'use strict';
     globalThis.before = 'before'; globalThis.x = 0; globalThis.after = 'after';
     globalThis.read = () => x;
     globalThis.set = (v) => { x = v; };
@@ -33,7 +33,11 @@ fn filled_vm() -> Vm {
 }
 
 fn check(source: &str, expected: &str) {
-    assert_eval_string(&mut filled_vm(), source, expected);
+    assert_eval_string(
+        &mut filled_vm(),
+        &format!("'use strict'; {source}"),
+        expected,
+    );
 }
 
 /// The own cached position of each place in `names`. It is the last cache of
@@ -49,7 +53,7 @@ fn cached(vm: &Vm, names: [&str; 3]) -> Vec<Option<(LayoutId, u16)>> {
 
 // ── What is cached ────────────────────────────────────────
 
-const NAMED: &str = "
+const NAMED: &str = "'use strict';
     function write(v) { x = v; } function up() { return x++; } function down() { return --x; }
     function look() { return x; }
     globalThis.x = 0; look();";
@@ -60,7 +64,7 @@ fn a_write_and_an_update_fill_the_cache() {
     vm.eval(NAMED).unwrap();
     let names = ["write", "up", "down"];
     assert_eq!(cached(&vm, names), [None, None, None]);
-    vm.eval("write(1); up(); down();").unwrap();
+    vm.eval("'use strict'; write(1); up(); down();").unwrap();
     let layout = LayoutId::Dictionary(layout_number(&mut vm, "globalThis"));
     let read = caches(&vm, "look")[0].clone().unwrap();
     assert_eq!(read.receiver_layout, layout);
@@ -73,18 +77,19 @@ fn a_write_and_an_update_fill_the_cache() {
 fn a_new_value_keeps_the_layout() {
     let mut vm = vm();
     vm.eval(NAMED).unwrap();
-    vm.eval("write(1); up(); down(); look();").unwrap();
+    vm.eval("'use strict'; write(1); up(); down(); look();")
+        .unwrap();
     let layout = layout_number(&mut vm, "globalThis");
     let (places, next) = (
         cached(&vm, ["write", "up", "look"]),
         vm.inner.next_dictionary_layout,
     );
     vm.eval(
-        "for (const v of [1, 'text', {}, null, 2n, 7]) { write(v); look(); }
+        "'use strict'; for (const v of [1, 'text', {}, null, 2n, 7]) { write(v); look(); }
          up(); down(); up(); look();",
     )
     .unwrap();
-    assert_eval_number(&mut vm, "x", 8.0);
+    assert_eval_number(&mut vm, "'use strict'; x", 8.0);
     assert_eq!(layout_number(&mut vm, "globalThis"), layout);
     assert_eq!(vm.inner.next_dictionary_layout, next);
     assert_eq!(cached(&vm, ["write", "up", "look"]), places);
@@ -96,7 +101,7 @@ fn a_write_that_ends_elsewhere_leaves_the_cache_empty() {
     let mut vm = vm();
     vm.eval(NAMED).unwrap();
     vm.eval(
-        "delete globalThis.x;
+        "'use strict'; delete globalThis.x;
          const accessor = { get() { return 1; }, set() {}, configurable: true };
          for (const target of [globalThis, Object.getPrototypeOf(globalThis)]) {
              Object.defineProperty(target, 'x', accessor);
@@ -114,7 +119,8 @@ fn a_write_that_ends_elsewhere_leaves_the_cache_empty() {
 fn a_global_object_with_a_shape_is_written_in_place() {
     let mut vm = vm();
     vm.eval(&format!("{NAMED} globalThis.log = [];")).unwrap();
-    let source = "({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown, twice,
+    let source =
+        "'use strict'; ({ before: 'b', x: 1, after: 'a', write, up, down, look, log, thrown, twice,
         define: Object.defineProperty })";
     let Ok(JsValue::Object(small)) = vm.eval(source) else {
         panic!("an object")
@@ -124,13 +130,14 @@ fn a_global_object_with_a_shape_is_written_in_place() {
         PropertyStorage::Dictionary(_) => panic!("a dictionary"),
     };
     let large = std::mem::replace(&mut vm.inner.global_object, small);
-    vm.eval("write(3); up(); down(); write(5);").unwrap();
+    vm.eval("'use strict'; write(3); up(); down(); write(5);")
+        .unwrap();
     assert_eq!(
         cached(&vm, ["write", "up", "down"]),
         [Some((shape(&vm), 1)); 3]
     );
     vm.eval(
-        "log.push(up(), look(), down(), look());
+        "'use strict'; log.push(up(), look(), down(), look());
          write(8);
          log.push(look(), before, after);
          define(this, 'x', { writable: false });
@@ -148,7 +155,7 @@ fn a_global_object_with_a_shape_is_written_in_place() {
     vm.inner.global_object = large;
     assert_eval_string(
         &mut vm,
-        "log.join()",
+        "'use strict'; log.join()",
         "5,6,5,5,8,b,a,TypeError,TypeError,TypeError,8,set 1,set 41,set 39,40,39,7,8,b,a",
     );
 }
@@ -284,19 +291,19 @@ fn a_global_beyond_the_cached_positions_is_written() {
 fn places_of_several_scripts_share_a_global() {
     let mut vm = vm();
     for script in [
-        "var n = 0; function put(v) { n = v; } twice(put, 1);",
-        "function more() { return ++n; } for (var i = 0; i < 3; i++) more();",
-        "put(10); n++; for (var i = 0; i < 3; i++) { n = n + i; more(); }",
+        "'use strict'; var n = 0; function put(v) { n = v; } twice(put, 1);",
+        "'use strict'; function more() { return ++n; } for (var i = 0; i < 3; i++) more();",
+        "'use strict'; put(10); n++; for (var i = 0; i < 3; i++) { n = n + i; more(); }",
     ] {
         vm.eval(script).unwrap();
     }
-    assert_eval_number(&mut vm, "n", 17.0);
-    assert_eval_number(&mut vm, "globalThis.n + i", 20.0);
-    vm.eval("Object.defineProperty(globalThis, 'n', { writable: false });")
+    assert_eval_number(&mut vm, "'use strict'; n", 17.0);
+    assert_eval_number(&mut vm, "'use strict'; globalThis.n + i", 20.0);
+    vm.eval("'use strict'; Object.defineProperty(globalThis, 'n', { writable: false });")
         .unwrap();
     assert_eval_string(
         &mut vm,
-        "[thrown(() => put(1)), thrown(more), n].join()",
+        "'use strict'; [thrown(() => put(1)), thrown(more), n].join()",
         "TypeError,TypeError,17",
     );
 }
@@ -312,18 +319,23 @@ fn a_later_script_declares_the_name_as_a_function() {
              { get() { calls++; return 40; }, set() { calls++; } });
          twice(attempt);",
     ] {
-        for (place, after) in [("set(1)", "1"), ("inc()", "NaN"), ("dec()", "NaN")] {
+        for (place, after) in [
+            ("'use strict'; set(1)", "1"),
+            ("'use strict'; inc()", "NaN"),
+            ("'use strict'; dec()", "NaN"),
+        ] {
             let mut vm = filled_vm();
             vm.eval(&format!(
-                "globalThis.calls = 0; {before} globalThis.was = calls;"
+                "'use strict'; globalThis.calls = 0; {before} globalThis.was = calls;"
             ))
             .unwrap();
-            vm.eval("function x() { return 'called'; }").unwrap();
-            assert_eval_string(&mut vm, "x()", "called");
+            vm.eval("'use strict'; function x() { return 'called'; }")
+                .unwrap();
+            assert_eval_string(&mut vm, "'use strict'; x()", "called");
             vm.eval(place).unwrap();
             assert_eval_string(
                 &mut vm,
-                "const out = [String(x), calls === was, beside(),
+                "'use strict'; const out = [String(x), calls === was, beside(),
                      thrown(() => delete globalThis.x), attempt(), x];
                  const { value, writable, enumerable, configurable } =
                      Object.getOwnPropertyDescriptor(globalThis, 'x');

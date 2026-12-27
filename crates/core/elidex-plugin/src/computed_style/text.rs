@@ -1,5 +1,6 @@
 //! Text-related keyword enums and types.
 
+use crate::CssValue;
 use std::fmt;
 
 keyword_enum! {
@@ -76,6 +77,7 @@ keyword_enum! {
 ///
 /// Not inherited. Multiple values possible (e.g. `underline overline line-through`).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // Each line keyword can be set independently.
 pub struct TextDecorationLine {
     /// Whether `underline` is set.
     pub underline: bool,
@@ -83,27 +85,103 @@ pub struct TextDecorationLine {
     pub overline: bool,
     /// Whether `line-through` is set.
     pub line_through: bool,
+    /// CSS Text Decoration 3 §2.1 permits retaining blink without painting it.
+    pub blink: bool,
+}
+
+impl TextDecorationLine {
+    fn flag(&mut self, name: &str) -> Option<&mut bool> {
+        match name {
+            "underline" => Some(&mut self.underline),
+            "overline" => Some(&mut self.overline),
+            "line-through" => Some(&mut self.line_through),
+            "blink" => Some(&mut self.blink),
+            _ => None,
+        }
+    }
+
+    /// CSS Text Decoration 3 §2.1. Consume one line component, leaving
+    /// adjacent style and color components for the shorthand.
+    #[allow(clippy::result_unit_err)] // Same signature as the other CSS value parsers.
+    pub fn parse(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ()> {
+        let mut lines = Self::default();
+        let mut none = false;
+        loop {
+            let start = input.state();
+            let Ok(ident) = input.try_parse(cssparser::Parser::expect_ident_cloned) else {
+                break;
+            };
+            if ident.eq_ignore_ascii_case("none") {
+                if none || lines != Self::default() {
+                    return Err(());
+                }
+                none = true;
+                continue;
+            }
+            let Some(flag) = lines.flag(&ident.to_ascii_lowercase()) else {
+                input.reset(&start);
+                break;
+            };
+            if none || *flag {
+                return Err(());
+            }
+            *flag = true;
+        }
+        if !none && lines == Self::default() {
+            return Err(());
+        }
+        Ok(lines.to_css_value())
+    }
+
+    /// Resolve a single keyword or list after CSS-wide defaulting.
+    #[must_use]
+    pub fn from_css_value(value: &CssValue) -> Self {
+        let items = match value {
+            CssValue::SpaceList(items) => items.as_slice(),
+            _ => std::slice::from_ref(value),
+        };
+        let mut lines = Self::default();
+        for item in items {
+            if let CssValue::Keyword(name) = item {
+                if let Some(flag) = lines.flag(name) {
+                    *flag = true;
+                }
+            }
+        }
+        lines
+    }
+
+    fn keywords(self) -> impl Iterator<Item = &'static str> {
+        [
+            (self.underline, "underline"),
+            (self.overline, "overline"),
+            (self.line_through, "line-through"),
+            (self.blink, "blink"),
+        ]
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+    }
+
+    /// Return the specified or computed lines in grammar order.
+    #[must_use]
+    pub fn to_css_value(self) -> CssValue {
+        let mut values = self.keywords().map(|k| CssValue::Keyword(k.into()));
+        let Some(first) = values.next() else {
+            return CssValue::Keyword("none".into());
+        };
+        let Some(second) = values.next() else {
+            return first;
+        };
+        CssValue::SpaceList([first, second].into_iter().chain(values).collect())
+    }
 }
 
 impl fmt::Display for TextDecorationLine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let values = [
-            (self.underline, "underline"),
-            (self.overline, "overline"),
-            (self.line_through, "line-through"),
-        ];
-        let mut first = true;
-        for (set, name) in values {
-            if set {
-                if !first {
-                    f.write_str(" ")?;
-                }
-                f.write_str(name)?;
-                first = false;
-            }
-        }
-        if first {
-            f.write_str("none")?;
+        let mut names = self.keywords();
+        f.write_str(names.next().unwrap_or("none"))?;
+        for name in names {
+            write!(f, " {name}")?;
         }
         Ok(())
     }

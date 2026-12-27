@@ -310,12 +310,12 @@ fn parse_text_align_justify() {
 fn parse_text_decoration_line_multiple() {
     let val = parse_value("text-decoration-line", "underline overline");
     match val {
-        CssValue::List(items) => {
+        CssValue::SpaceList(items) => {
             assert_eq!(items.len(), 2);
             assert!(items.contains(&CssValue::Keyword("underline".to_string())));
             assert!(items.contains(&CssValue::Keyword("overline".to_string())));
         }
-        other => panic!("expected List, got {other:?}"),
+        other => panic!("expected SpaceList, got {other:?}"),
     }
 }
 
@@ -448,7 +448,7 @@ fn resolve_text_decoration_line_combined() {
     let mut style = ComputedStyle::default();
     handler.resolve(
         "text-decoration-line",
-        &CssValue::List(vec![
+        &CssValue::SpaceList(vec![
             CssValue::Keyword("underline".to_string()),
             CssValue::Keyword("line-through".to_string()),
         ]),
@@ -602,4 +602,31 @@ fn resolve_unicode_bidi() {
         &mut style,
     );
     assert_eq!(style.unicode_bidi, UnicodeBidi::Isolate);
+}
+
+#[test]
+fn blink_registered_line_grammar() {
+    let name = "text-decoration-line";
+    for invalid in [
+        "blink blink",
+        "blink none",
+        "none blink",
+        "line-through line-through",
+    ] {
+        let mut input = cssparser::ParserInput::new(invalid);
+        assert!(
+            TextHandler
+                .parse(name, &mut cssparser::Parser::new(&mut input))
+                .is_err(),
+            "{invalid}"
+        );
+    }
+    let value = parse_value(name, "underline overline line-through blink");
+    let mut style = ComputedStyle::default();
+    TextHandler.resolve(name, &value, &ResolveContext::default(), &mut style);
+    assert_eq!(
+        style.text_decoration_line.to_string(),
+        "underline overline line-through blink"
+    );
+    assert_eq!(TextHandler.get_computed(name, &style), value);
 }

@@ -190,13 +190,13 @@ fn onresize_handler_roundtrips() {
 #[test]
 fn visual_viewport_assignment_leaves_singleton_intact() {
     // T3: `window.visualViewport` is a no-setter RO accessor (not a writable
-    // global). elidex-js core is strict-mode-only, so assigning `visualViewport
+    // global). The directive makes the script strict, so `visualViewport
     // = null` throws a TypeError (inherited-no-setter branch) and must NOT
     // replace the cached singleton.
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
-        "var before = window.visualViewport; var threw = false; \
+        "'use strict'; var before = window.visualViewport; var threw = false; \
          try { visualViewport = null; } catch (e) { threw = e instanceof TypeError; } \
          threw && window.visualViewport === before \
          && (window.visualViewport instanceof VisualViewport)"

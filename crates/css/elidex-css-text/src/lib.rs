@@ -71,7 +71,8 @@ impl CssPropertyHandler for TextHandler {
                 parse_keyword(input, &["normal", "pre", "nowrap", "pre-wrap", "pre-line"])?
             }
             "letter-spacing" | "word-spacing" => parse_spacing(input)?,
-            "text-decoration-line" => parse_text_decoration_line(input)?,
+            "text-decoration-line" => TextDecorationLine::parse(input)
+                .map_err(|()| ParseError::simple("expected text-decoration-line"))?,
             "text-decoration-style" => {
                 parse_keyword(input, &["solid", "double", "dotted", "dashed", "wavy"])?
             }
@@ -133,7 +134,7 @@ impl CssPropertyHandler for TextHandler {
                 style.word_spacing = resolve_spacing(value, ctx);
             }
             "text-decoration-line" => {
-                resolve_text_decoration_line(value, style);
+                style.text_decoration_line = TextDecorationLine::from_css_value(value);
             }
             "text-decoration-style" => {
                 elidex_plugin::resolve_keyword!(
@@ -256,24 +257,7 @@ impl CssPropertyHandler for TextHandler {
                 None => CssValue::Keyword("normal".to_string()),
                 Some(px) => CssValue::Length(px, LengthUnit::Px),
             },
-            "text-decoration-line" => {
-                let d = &style.text_decoration_line;
-                let mut parts = Vec::new();
-                if d.underline {
-                    parts.push(CssValue::Keyword("underline".to_string()));
-                }
-                if d.overline {
-                    parts.push(CssValue::Keyword("overline".to_string()));
-                }
-                if d.line_through {
-                    parts.push(CssValue::Keyword("line-through".to_string()));
-                }
-                if parts.len() > 1 {
-                    CssValue::List(parts)
-                } else {
-                    CssValue::Keyword(d.to_string())
-                }
-            }
+            "text-decoration-line" => style.text_decoration_line.to_css_value(),
             "text-decoration-style" => keyword_from(&style.text_decoration_style),
             "text-decoration-color" => match style.text_decoration_color {
                 Some(c) => CssValue::Color(c),
@@ -416,44 +400,6 @@ fn parse_spacing(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, Pars
     }
 }
 
-fn parse_text_decoration_line(
-    input: &mut cssparser::Parser<'_, '_>,
-) -> Result<CssValue, ParseError> {
-    // Try "none" first (must be the only keyword).
-    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-        return Ok(CssValue::Keyword("none".to_string()));
-    }
-
-    // Collect one or more keywords.
-    let allowed = ["underline", "overline", "line-through"];
-    let mut values = Vec::new();
-    loop {
-        let ok = input.try_parse(|i| {
-            let ident = i.expect_ident().map_err(|_| ())?;
-            let lower = ident.to_ascii_lowercase();
-            if allowed.contains(&lower.as_str()) {
-                Ok(CssValue::Keyword(lower))
-            } else {
-                Err(())
-            }
-        });
-        match ok {
-            Ok(v) => values.push(v),
-            Err(()) => break,
-        }
-    }
-
-    if values.is_empty() {
-        return Err(ParseError::simple("expected text-decoration-line keyword"));
-    }
-    if values.len() == 1 {
-        // len checked above; pop cannot fail.
-        Ok(values.pop().expect("len == 1"))
-    } else {
-        Ok(CssValue::List(values))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Resolution helpers
 // ---------------------------------------------------------------------------
@@ -579,45 +525,6 @@ fn resolve_spacing(value: &CssValue, ctx: &ResolveContext) -> Option<f32> {
         CssValue::Keyword(ref k) if k == "normal" => None,
         CssValue::Length(v, unit) => Some(resolve_length(*v, *unit, ctx)),
         _ => None,
-    }
-}
-
-fn resolve_text_decoration_line(value: &CssValue, style: &mut ComputedStyle) {
-    style.text_decoration_line = match value {
-        CssValue::Keyword(k) => keyword_to_decoration_line(k),
-        CssValue::List(items) => {
-            let mut result = TextDecorationLine::default();
-            for item in items {
-                if let CssValue::Keyword(k) = item {
-                    match k.as_str() {
-                        "underline" => result.underline = true,
-                        "overline" => result.overline = true,
-                        "line-through" => result.line_through = true,
-                        _ => {}
-                    }
-                }
-            }
-            result
-        }
-        _ => TextDecorationLine::default(),
-    };
-}
-
-fn keyword_to_decoration_line(k: &str) -> TextDecorationLine {
-    match k {
-        "underline" => TextDecorationLine {
-            underline: true,
-            ..TextDecorationLine::default()
-        },
-        "overline" => TextDecorationLine {
-            overline: true,
-            ..TextDecorationLine::default()
-        },
-        "line-through" => TextDecorationLine {
-            line_through: true,
-            ..TextDecorationLine::default()
-        },
-        _ => TextDecorationLine::default(),
     }
 }
 
