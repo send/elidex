@@ -19,11 +19,10 @@ use std::time::Duration;
 use crate::{NetClient, Request, Response};
 
 use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
-use super::register::register_with_ack;
 use super::requests::RequestSender;
 use super::{
     BrokerRequest, FetchId, NetworkFamily, NetworkProcessControl, NetworkToRenderer,
-    RendererToNetwork, CLIENT_ID_COUNTER,
+    RendererToNetwork,
 };
 
 // ---------------------------------------------------------------------------
@@ -35,7 +34,7 @@ use super::{
 /// Creates [`NetworkHandle`]s for content threads and manages the Network
 /// Process lifecycle.
 pub struct NetworkProcessHandle {
-    control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
+    control_tx: Arc<crossbeam_channel::Sender<NetworkProcessControl>>,
     thread: Option<JoinHandle<()>>,
     /// Shared cookie jar from the `NetClient` (for `document.cookie` access).
     cookie_jar: Arc<crate::CookieJar>,
@@ -72,42 +71,7 @@ impl NetworkProcessHandle {
     /// `Drop`).
     #[must_use]
     pub fn create_renderer_handle(&self) -> NetworkHandle {
-        let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let family = NetworkFamily(client_id);
-        let (response_tx, response_rx) = crossbeam_channel::unbounded();
-        let sender = register_with_ack(
-            &self.control_tx,
-            client_id,
-            family,
-            response_tx,
-            "create_renderer_handle",
-        );
-        let pre_unregistered = sender.is_none();
-
-        NetworkHandle {
-            client_id,
-            family,
-            request_tx: sender.unwrap_or_else(RequestSender::disconnected),
-            control_tx: self.control_tx.clone(),
-            response_rx,
-            buffered: std::cell::RefCell::new(VecDeque::new()),
-            // Slot #10.6c: pre-set to `true` if the ack was lost
-            // (timeout / disconnect).  Reuses slot #10.6b's
-            // `unregistered` short-circuit machinery so the
-            // user-observable error is consistent across "broker
-            // dead at register time" and "broker tore us down
-            // post-register" without inventing a new error
-            // variant.  `false` on a healthy ack matches the
-            // pre-#10.6c shape.
-            unregistered: Arc::new(AtomicBool::new(pre_unregistered)),
-            outstanding_fetches: std::cell::RefCell::new(HashSet::new()),
-            #[cfg(feature = "test-hooks")]
-            mock_responses: None,
-            #[cfg(feature = "test-hooks")]
-            recorded_requests: None,
-            #[cfg(feature = "test-hooks")]
-            recorded_outgoing: None,
-        }
+        NetworkFamily::root(&self.control_tx)
     }
 
     /// Get a reference to the shared cookie jar (for `document.cookie`).
@@ -118,21 +82,12 @@ impl NetworkProcessHandle {
 
     /// Unregister a renderer. All its connections will be closed.
     pub fn unregister_renderer(&self, client_id: u64) {
-        let _ = self
-            .control_tx
-            .send(NetworkProcessControl::UnregisterRenderer { client_id });
+        super::issuer::unregister(&self.control_tx, client_id);
     }
 
-    /// End every handle of `family`, as [`Self::unregister_renderer`] ends one:
-    /// its fetches come back with an error and its sockets are closed. A sibling
-    /// that is made later is unregistered from the start.
-    ///
-    /// For an owner that is left behind while it may still run. The broker keeps
-    /// the family in memory until it exits.
+    /// Retire a tab on every broker it has used, including dedicated frames.
     pub fn end_family(&self, family: NetworkFamily) {
-        let _ = self
-            .control_tx
-            .send(NetworkProcessControl::EndFamily(family));
+        family.end();
     }
 
     /// Shutdown the Network Process and wait for the thread to finish.
@@ -299,7 +254,7 @@ impl NetworkHandle {
         let (_response_tx, response_rx) = crossbeam_channel::unbounded();
         Self {
             client_id: 0,
-            family: NetworkFamily(0),
+            family: NetworkFamily::disconnected(),
             request_tx,
             control_tx,
             response_rx,
@@ -376,53 +331,42 @@ impl NetworkHandle {
         &self,
         timeout: Duration,
     ) -> (Self, Result<(), super::RegistrationError>) {
-        // Client id 0 is that of every disconnected handle.
-        if self.client_id == 0 {
-            let sibling = Self::disconnected();
-            #[cfg(feature = "test-hooks")]
-            let sibling = sibling.with_mock_of(self);
-            return (sibling, Err(super::RegistrationError::Disconnected));
+        // Failed registration keeps a live family for a later retry.
+        if self.client_id == 0 && !self.family.live() {
+            return (
+                Self::disconnected(),
+                Err(super::RegistrationError::Disconnected),
+            );
+        }
+        #[cfg(feature = "test-hooks")]
+        if self.mock_responses.is_some() && self.family.live() {
+            return (Self::disconnected().with_mock_of(self), Ok(()));
         }
 
-        let client_id = CLIENT_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let (response_tx, response_rx) = crossbeam_channel::unbounded();
-        let sender = super::register::register_with_timeout(
-            &self.control_tx,
-            client_id,
-            self.family,
-            response_tx,
-            "create_sibling_handle",
-            timeout,
-        );
-        let status = sender.as_ref().map(|_| ()).map_err(|e| *e);
+        self.family
+            .issue(&self.control_tx, "create_sibling_handle", timeout)
+    }
 
-        (
-            Self {
-                client_id,
-                family: self.family,
-                request_tx: sender.unwrap_or_else(|_| RequestSender::disconnected()),
-                control_tx: self.control_tx.clone(),
-                response_rx,
-                buffered: std::cell::RefCell::new(VecDeque::new()),
-                // Each sibling observes its own registration result and
-                // retirement marker independently of its parent.
-                unregistered: Arc::new(AtomicBool::new(status.is_err())),
-                outstanding_fetches: std::cell::RefCell::new(HashSet::new()),
-                #[cfg(feature = "test-hooks")]
-                mock_responses: None,
-                #[cfg(feature = "test-hooks")]
-                recorded_requests: None,
-                #[cfg(feature = "test-hooks")]
-                recorded_outgoing: None,
-            },
-            status,
-        )
+    /// Start a dedicated broker in this tab, preserving isolation of its data.
+    /// A retired tab cannot create a broker or use a racing registration.
+    pub fn create_frame_network(
+        &self,
+        spawn: impl FnOnce() -> std::io::Result<NetworkProcessHandle>,
+    ) -> std::io::Result<Option<(Self, NetworkProcessHandle)>> {
+        if !self.family.live() {
+            return Ok(None);
+        }
+        let broker = spawn()?;
+        let handle = self.family.attach(&broker.control_tx);
+        // A timed-out first client has ID zero but keeps the live family
+        // and control channel for the document's sibling registration.
+        Ok(handle.family.live().then_some((handle, broker)))
     }
 
     /// The family of this handle, for [`NetworkProcessHandle::end_family`].
     #[must_use]
     pub fn family(&self) -> NetworkFamily {
-        self.family
+        self.family.clone()
     }
 
     /// Get this renderer's client ID.
@@ -435,6 +379,7 @@ impl NetworkHandle {
     /// logs if `source` is a mock.
     #[cfg(feature = "test-hooks")]
     fn with_mock_of(mut self, source: &Self) -> Self {
+        self.family = source.family();
         self.mock_responses.clone_from(&source.mock_responses);
         self.recorded_requests.clone_from(&source.recorded_requests);
         self.recorded_outgoing.clone_from(&source.recorded_outgoing);
@@ -458,6 +403,7 @@ impl NetworkHandle {
             .map(|(u, r)| (u.to_string(), r))
             .collect();
         let mut handle = Self::disconnected();
+        handle.family = NetworkFamily::mock();
         handle.mock_responses = Some(Arc::new(Mutex::new(map)));
         handle.recorded_requests = Some(Arc::new(Mutex::new(Vec::new())));
         handle.recorded_outgoing = Some(Arc::new(Mutex::new(Vec::new())));
@@ -844,11 +790,7 @@ impl Drop for NetworkHandle {
         // Unregister from the broker so per-client resources are cleaned up.
         // Disconnected handles (client_id == 0) skip this.
         if self.client_id != 0 {
-            let _ = self
-                .control_tx
-                .send(NetworkProcessControl::UnregisterRenderer {
-                    client_id: self.client_id,
-                });
+            super::issuer::unregister(&self.control_tx, self.client_id);
         }
     }
 }
@@ -902,7 +844,7 @@ pub(crate) fn spawn_network_process_with_limit(
         })?;
 
     Ok(NetworkProcessHandle {
-        control_tx,
+        control_tx: Arc::new(control_tx),
         thread: Some(thread),
         cookie_jar,
     })
@@ -979,5 +921,67 @@ mod tests {
             assert!(handle.drain_events().is_empty());
             assert!(handle.outstanding_fetches.borrow().is_empty());
         }
+    }
+
+    #[test]
+    fn dedicated_document_retries_after_the_first_registration_times_out() {
+        let process = spawn_network_process(NetClient::default());
+        let root = process.create_renderer_handle();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let client = Arc::new(NetClient::new_credentialless());
+        // Leave the dedicated control queue unread through the first timeout.
+        let (frame, mut broker) = root
+            .create_frame_network(|| {
+                Ok(NetworkProcessHandle {
+                    control_tx: Arc::new(tx),
+                    cookie_jar: client.cookie_jar_arc(),
+                    thread: None,
+                })
+            })
+            .unwrap()
+            .expect("a live tab retains the dedicated broker");
+        assert_eq!(frame.client_id(), 0);
+        assert!(frame.unregistered.load(Ordering::Acquire));
+        // FIFO places the late registration and its withdrawal before
+        // the document's own registration on this same broker.
+        assert_eq!(rx.len(), 2);
+        broker.thread = Some(std::thread::spawn(move || {
+            network_process_main(client, rx, 1);
+        }));
+        let document = frame.create_sibling_handle();
+        assert_ne!(document.client_id(), 0);
+        assert!(document.control_tx.same_channel(&broker.control_tx));
+        process.end_family(root.family());
+        assert_eq!(document.create_sibling_handle().client_id(), 0);
+    }
+
+    #[test]
+    fn retired_frame_broker_exits_while_the_parent_keeps_its_handle() {
+        let process = spawn_network_process(NetClient::default());
+        let root = process.create_renderer_handle();
+        let (_frame, mut dedicated) = root
+            .create_frame_network(|| Ok(spawn_network_process(NetClient::default())))
+            .unwrap()
+            .unwrap();
+        let thread = dedicated.thread.take().unwrap();
+        let (done, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = done.send(thread.join().is_ok());
+        });
+        process.end_family(root.family());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
+        assert_ne!(process.create_renderer_handle().client_id(), 0);
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn retired_mock_refuses_registration() {
+        let root = NetworkHandle::mock_with_responses(Vec::new());
+        root.family().end();
+        assert!(root.create_sibling_handle().mock_responses.is_none());
+        assert!(matches!(
+            root.subscribe_fetches(Duration::from_secs(1)),
+            Err(super::super::RegistrationError::Disconnected)
+        ));
     }
 }

@@ -124,11 +124,64 @@ fn a_close_does_not_wait_and_the_tab_goes_when_its_thread_has_ended() {
 }
 
 #[test]
+fn new_tabs_share_local_storage_before_persistence() {
+    use std::io::{BufRead, BufReader, Write};
+
+    // A file in place of the profile directory keeps the per-turn flush from
+    // reaching disk. The second page can only get the value from the live registry.
+    let profile = std::env::temp_dir().join(format!("elidex-tabs-{}", uuid::Uuid::new_v4()));
+    std::fs::File::create_new(&profile).unwrap();
+    let mut app = threaded_app();
+    app.origin_storage = elidex_storage_core::OriginStorageManager::new(profile.clone());
+    app.network_process = Some(spawn_network_process(client(true)));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let html =
+            "<script>localStorage.setItem('k', (localStorage.getItem('k') || '') + 'x')</script>";
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.unwrap();
+            stream.set_read_timeout(Some(LIMIT)).unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                html.len()
+            )
+            .unwrap();
+        }
+    });
+    for expected in ["x", "xx"] {
+        app.handle_chrome_action_threaded(ChromeAction::NewTab);
+        app.handle_chrome_action_threaded(ChromeAction::Navigate(format!("{origin}/{expected}")));
+        let tab = app.tab_manager.as_ref().unwrap().active_tab().unwrap();
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "waiting for the page's storage change");
+            if let ContentToBrowser::StorageChanged { new_value, .. } =
+                tab.channel.recv_timeout(left).unwrap()
+            {
+                assert_eq!(new_value.as_deref(), Some(expected));
+                break;
+            }
+        }
+    }
+    app.tab_manager.as_mut().unwrap().shutdown_all();
+    server.join().unwrap();
+    std::fs::remove_file(profile).unwrap();
+}
+
+#[test]
 fn a_repeated_close_removes_a_tab_that_does_not_end_only_after_the_grace() {
     let profile = std::env::temp_dir().join(format!("elidex-close-{}", uuid::Uuid::new_v4()));
     let mut app = threaded_app();
-    app.web_storage = Arc::new(WebStorageManager::new(profile.clone()));
-    let written_by_page = Arc::clone(&app.web_storage);
+    app.origin_storage = elidex_storage_core::OriginStorageManager::new(profile.clone());
+    let written_by_page = Arc::clone(app.origin_storage.web_storage());
     let tab = held_tab(&mut app, |_| {});
     written_by_page
         .local_set("https://example.com", "k", "v")
@@ -327,4 +380,20 @@ fn an_application_without_tabs_is_finished_only_after_its_first_tab() {
 
     let app_mode = app_at("", base());
     assert!(!app_mode.is_finished());
+}
+
+#[test]
+fn normal_removal_retires_the_retained_network() {
+    let mut app = threaded_app();
+    let process = spawn_network_process(client(true));
+    let handle = process.create_renderer_handle();
+    app.network_process = Some(process);
+    let (id, wakes) = add_tab(&mut app, handle.family(), |_| {});
+    wakes.recv_timeout(LIMIT).unwrap();
+    app.request_close(id, Instant::now());
+    app.pump_browser_messages();
+    assert!(!tab_ids(&app).contains(&id));
+    assert!(!handle
+        .create_sibling_handle()
+        .send(elidex_net::broker::RendererToNetwork::WebSocketClose(7)));
 }

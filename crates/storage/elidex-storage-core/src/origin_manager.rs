@@ -101,32 +101,62 @@ impl std::fmt::Display for OriginKey {
     }
 }
 
-/// Manages per-origin storage connections (Ch.22 OriginStorageManager).
-///
-/// Lazily opens databases on first access. Each origin gets a separate
-/// directory under `profile_dir/origins/`, with one SQLite file per storage type.
-///
-/// Uses per-connection locking (`Arc<Mutex<SqliteConnection>>`) so that
-/// operations on unrelated origins do not serialize against each other.
-/// The global `connections` mutex is held only briefly for map lookups/inserts.
 /// Connection map type alias to reduce type complexity.
 type ConnectionMap = HashMap<(OriginKey, StorageType), Arc<Mutex<SqliteConnection>>>;
 
+/// Manages per-origin storage (Ch.22 OriginStorageManager).
+///
+/// Lazily opens SQLite databases on first access. Each origin gets a separate
+/// directory under `profile_dir/origins/`. Web Storage keeps its JSON files
+/// under `profile_dir/localStorage/` by default.
+///
+/// SQLite connections have separate locks (`Arc<Mutex<SqliteConnection>>`)
+/// so SQLite operations on unrelated origins do not serialize against each other.
+/// The global `connections` mutex is held only briefly for map lookups/inserts.
 pub struct OriginStorageManager {
     profile_dir: PathBuf,
     backend: SqliteBackend,
     connections: Mutex<ConnectionMap>,
     pub quota_manager: QuotaManager,
+    #[cfg(feature = "web-storage")]
+    web_storage: Arc<crate::WebStorageManager>,
 }
 
 impl OriginStorageManager {
     pub fn new(profile_dir: PathBuf) -> Self {
+        Self::build(
+            #[cfg(feature = "web-storage")]
+            crate::WebStorageManager::new(profile_dir.clone()),
+            profile_dir,
+        )
+    }
+
+    fn build(
+        #[cfg(feature = "web-storage")] web_storage: crate::WebStorageManager,
+        profile_dir: PathBuf,
+    ) -> Self {
         Self {
+            #[cfg(feature = "web-storage")]
+            web_storage: Arc::new(web_storage),
             profile_dir,
             backend: SqliteBackend::new(),
             connections: Mutex::new(HashMap::new()),
             quota_manager: QuotaManager::new(),
         }
+    }
+
+    /// Use an existing Web Storage profile when its root differs from SQLite's.
+    #[cfg(feature = "web-storage")]
+    #[must_use]
+    pub fn with_web_storage(profile_dir: PathBuf, web_storage: crate::WebStorageManager) -> Self {
+        Self::build(web_storage, profile_dir)
+    }
+
+    /// The shared localStorage registry (HTML §12.2.3) for this profile.
+    #[cfg(feature = "web-storage")]
+    #[must_use]
+    pub fn web_storage(&self) -> &Arc<crate::WebStorageManager> {
+        &self.web_storage
     }
 
     /// Get or open a connection for the given origin and storage type.
@@ -259,6 +289,33 @@ impl std::fmt::Debug for OriginStorageManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "web-storage")]
+    #[test]
+    fn web_storage_shares_the_existing_json_profile() {
+        const ORIGIN: &str = "https://example.com";
+        let sqlite = tempfile::tempdir().unwrap();
+        let json = tempfile::tempdir().unwrap();
+        let open = || crate::WebStorageManager::new(json.path().to_owned());
+        let previous = open();
+        previous.local_set(ORIGIN, "key", "old").unwrap();
+        previous.flush_dirty();
+
+        let owner = OriginStorageManager::with_web_storage(sqlite.path().to_owned(), open());
+        let first = Arc::clone(owner.web_storage());
+        let second = owner.web_storage();
+        assert!(Arc::ptr_eq(&first, second));
+        assert_eq!(first.local_get(ORIGIN, "key").as_deref(), Some("old"));
+        first.local_set(ORIGIN, "key", "new").unwrap();
+        assert_eq!(second.local_get(ORIGIN, "key").as_deref(), Some("new"));
+        assert_eq!(second.local_get("https://other.test", "key"), None);
+        second.flush_dirty();
+        assert_eq!(open().local_get(ORIGIN, "key").as_deref(), Some("new"));
+        assert!(!sqlite.path().join("localStorage").exists());
+
+        let independent = OriginStorageManager::new(sqlite.path().to_owned());
+        assert_eq!(independent.web_storage().local_get(ORIGIN, "key"), None);
+    }
 
     #[test]
     fn origin_key_from_parts() {

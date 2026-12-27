@@ -14,7 +14,7 @@
 //! - DataTransfer.items `[SameObject]` cache
 //! - DataTransfer.types FrozenArray fresh-each-call + Files literal
 //! - DataTransferItemList add(string, type) + remove(idx) + clear()
-//! - DataTransferItemList add(File) TypeError stub (paired D-14)
+//! - DataTransferItemList.add argument counts and File conversion
 //! - DataTransferItem.kind / .type / .getAsString / .getAsFile null
 //! - DataTransferItem identity cache `(parent, index)` stable
 //! - Touch ctor required members (identifier + target)
@@ -698,12 +698,8 @@ fn input_event_data_transfer_brand_error_says_data_transfer() {
 }
 
 #[test]
-fn data_transfer_item_list_add_blob_falls_through_to_string_overload() {
-    // Per WebIDL overload resolution + File API §11.1, `Blob` is not
-    // a `File` subclass — `dt.items.add(blob, 'text/plain')` follows
-    // the `(DOMString, DOMString)` overload via `ToString(blob)`.
-    // The `add(File)` brand check (D-14) catches `ObjectKind::File`
-    // only, so Blob still falls through here.
+fn data_transfer_item_list_add_blob_and_type_select_string_overload() {
+    // Web IDL §3.6: two arguments select the string signature.
     let out = run("var dt = new DataTransfer(); \
          var blob = new Blob(['x']); \
          var item = dt.items.add(blob, 'text/plain'); \
@@ -714,8 +710,7 @@ fn data_transfer_item_list_add_blob_falls_through_to_string_overload() {
 
 #[test]
 fn data_transfer_item_list_add_string_without_type_throws() {
-    // `(DOMString, DOMString)` overload: `type` is required.  Missing
-    // it throws a WebIDL TypeError (§3.6 overload resolution).
+    // Web IDL §3.6 selects add(File) for a single argument.
     let out = run("var dt = new DataTransfer(); \
          var threw = false; \
          try { dt.items.add('x'); } \

@@ -32,7 +32,7 @@ use crate::app::App;
 ///   seam* (the mirror of `ContentState::ship_frame` → `send_display_list`), and
 ///   app-mode's output path is the winit window — which lives on
 ///   [`App::render_state`](super::App::render_state), not on `InteractiveState`.
-/// - `App` also owns `web_storage`, which the rebuild body reads to re-install the
+/// - `App` also owns `origin_storage`, which the rebuild body reads to re-install the
 ///   fresh pipeline's `localStorage` backend. Under `InteractiveState` that would
 ///   need a bolted-on clone of browser-level shared state (CLAUDE.md side-store
 ///   exception (b) forbids homing it on per-actor state) plus an external output

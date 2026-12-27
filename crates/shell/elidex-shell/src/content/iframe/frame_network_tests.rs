@@ -140,7 +140,7 @@ fn the_load_of_a_frame_uses_the_network_of_the_frame() {
 
 #[test]
 fn a_frame_whose_broker_cannot_be_started_has_no_network() {
-    let network = FrameNetwork::own(Err(std::io::Error::other("no thread")));
+    let network = FrameNetwork::own(&silent(), || Err(std::io::Error::other("no thread")));
     assert_eq!(
         network.handle.client_id(),
         NetworkHandle::disconnected().client_id()
@@ -149,4 +149,21 @@ fn a_frame_whose_broker_cannot_be_started_has_no_network() {
     assert!(network.cookie_jar.is_none());
     assert!(network.web_storage.is_none());
     assert!(network.broker.is_none());
+}
+
+#[test]
+fn the_tab_retires_existing_and_late_credentialless_frames() {
+    let process = elidex_net::broker::spawn_network_process(crate::net_test_support::client(true));
+    let root = Rc::new(process.create_renderer_handle());
+    let attributes = "credentialless srcdoc='<p>x</p>'";
+    let mut existing = page_with_frame(&root, attributes, false);
+    assert!(frame(&mut existing).network_handle.send(MESSAGE));
+    process.end_family(root.family());
+    let mut late = page_with_frame(&root, attributes, false);
+    let existing_closed = !frame(&mut existing)
+        .network_handle
+        .create_sibling_handle()
+        .send(MESSAGE);
+    let late_closed = !frame(&mut late).network_handle.send(MESSAGE);
+    assert_eq!((existing_closed, late_closed), (true, true));
 }
