@@ -104,7 +104,12 @@ impl FetchId {
 enum BrokerRequest {
     Fetch(FetchId, Request),
     Subscribe(crossbeam_channel::Sender<FetchEvent>),
-    Scheduled(FetchId, Request, Option<std::time::Instant>),
+    Scheduled(
+        FetchId,
+        Request,
+        Option<std::time::Instant>,
+        Option<cancel::Blocking>,
+    ),
     Message(RendererToNetwork),
 }
 

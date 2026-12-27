@@ -188,6 +188,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
     let id = FetchId::next();
     let now = Instant::now();
     state.waiting.push(Pending {
+        blocking: None,
         charge: None,
         client: 1,
         id,
@@ -214,6 +215,7 @@ fn cancellation_and_retirement_drop_all_deadline_entries() {
         let id = FetchId::next();
         let cid = i % 2;
         queue.push(Pending {
+            blocking: None,
             charge: None,
             client: cid,
             id,
@@ -246,6 +248,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     state.subscribers.insert(second, Arc::new(tx));
     let client = Arc::new(NetClient::default());
     let pending = |cid, body| Pending {
+        blocking: None,
         charge: None,
         client: cid,
         id: FetchId::next(),
@@ -299,6 +302,7 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
         let (_sender, replies) = register(&mut state, 1);
         state.active_workers = 1;
         state.waiting.push(Pending {
+            blocking: None,
             charge: None,
             client: 1,
             id,
@@ -336,6 +340,7 @@ fn first_broker_action_settles_a_waiting_subscription() {
             state.subscribers.insert(1, Arc::new(tx));
             let now = Instant::now();
             state.waiting.push(Pending {
+                blocking: None,
                 charge: None,
                 client: 1,
                 id,
@@ -467,6 +472,7 @@ fn full_broker_resumes_in_client_order_after_retirement() {
     let deadline = Instant::now() + Duration::from_secs(60);
     state.enqueue(
         Pending {
+            blocking: None,
             charge: None,
             client: ids[4],
             id: expired,
