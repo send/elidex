@@ -30,7 +30,7 @@
 
 **The registry holds them**: `IframeRegistry::changes: Vec<(NavigableId, FrameChange)>` (NEW), private, filled only by its own methods and emptied by `take_changes` (NEW), which `send_picture` calls. The umbrella put one outbox on `ContentState`; but the promise is that no exit can forget `Ended`, and the two exits are methods of the registry that see no `ContentState`. With the vector next to `entries`, an entry cannot leave without its record. `ContentState::sent_list: Option<Arc<DisplayList>>` (NEW) is the other half, the page's list sent last. One registry lives as long as its content thread (it is made once, in `ContentState`), so no change is lost at a navigation. Rank: design principle (Security by structure: the invariant is closed by the type's privacy).
 
-`Shows` is recorded by `IframeRegistry::show(entity, list)` (NEW), which reads the id from the entry. An entry whose `navigable` is `None` exists only between its making and its registration; `show` and the exits record nothing for it. **`activate` inserts over an existing entry** if there is one. Both callers of `insert` take the old entry out first; `activate` gets a `debug_assert` for it, since an entry written over would be a third exit.
+`Shows` is recorded by `IframeRegistry::show(entity, list)` (NEW), which reads the id from the entry. An entry whose `navigable` is `None` exists only between its making and its registration; `show` and the exits record nothing for it. `activate` inserts into the map. Both callers of `insert` take the old entry out first, so nothing is written over today; if something is, `activate` records `Ended` for the entry that the map gives back. So every way out of the map records.
 
 **Order in the vector** is the order of the events, so a frame that navigated gives `Ended`, `Shows` for one id. Two `Shows` for one id in one turn are both kept: `apply` keeps the last, and removing the first would cost a search for no gain in what is drawn.
 
@@ -38,16 +38,26 @@
 
 It builds `PictureUpdate { page, frames }`: `page` is the list if it is not the `Arc` of `sent_list`; `frames` is `take_changes`. If both are empty it sends nothing and wakes nobody.
 
-- **Tests that count messages.** `count_display_lists` in `content_test_support.rs` reads "a send happened" from the number of messages. A send with no new list was one message and is now none. Where a test expects **no** message to prove that a guard held, the guard's absence could now also give none. The one found by reading is `content_history_pump_turn_tests.rs` (a drain after teardown must not send). Such a test keeps its power only if the dead pipeline has a list that was not sent, so it gets one. The implementation goes through every caller of the counter and says for each which of the two it is.
+- **Tests that count messages.** `count_display_lists` in `content_test_support.rs` reads "a send happened" from the number of messages. A send with no new list was one message and is now none. Where a test expects **no** message to prove that a guard held, the guard's absence could now also give none. The one found by reading is `content_history_pump_turn_tests.rs` (a drain after teardown must not send). Such a test keeps its power only if the dead pipeline has a list that was not sent, so it gets one. The opposite also exists: a test that waits for a message that no longer comes, because nothing in it is new. The implementation goes through every caller of the counter and every receive loop, and lists for each which of the three it is.
 - **After the tab's end is closed**, the send is ignored, as today.
 
 ### §2.3 The second build at the end of `ContentState::re_render`
 
-It exists because a frame that the rescan or the lazy check registered was not in the list built before. The item no longer depends on the registry, so the build goes. What it also covered: the `load` listener of a frame can run script in `register_iframe_entry` (`FrameLoadEvent::Now`), and what that script changed in the page was in the second list if layout did not matter for it. It is not lost: the version moved after `last_render_dom_version` was read, so step 5 of the next turn renders the page. That is one turn later than today for a change of text colour, and the same as today for a change that needs layout. **The next turn waits up to 100 ms for a message** when nothing else is due. So `idle_wait_timeout` treats "the version of the page differs from `last_render_dom_version`" like a wanted animation frame: it waits at most for the rest of the frame interval. A wait of zero would let an observer callback that always changes its document run without a pause (umbrella §6.2). The change is then painted up to 16 ms later than today. PR 3 replaces the condition with its own question.
+It exists because a frame that the rescan or the lazy check registered was not in the list built before. The item no longer depends on the registry, so the build goes. It also painted one more thing: what the page's `load` listener changed, when the listener ran inside the rescan. That happens only for `FrameLoadEvent::Now`: an `<iframe>` that keeps its initial `about:blank` (no `src`, no `srcdoc`, or a blank `src`). Every other frame reports a finished document, and `fire_finished_frame_loads` of the next turn compares and paints.
+
+The version alone does not tell that such a listener changed something: `input.value = 'x'` and `focus()` move no version. So:
+
+- `register_iframe_entry` takes `TurnRender::before_script` before it dispatches the event for `Now`, and asks `needs_render` after it. If the answer is yes it sets `ContentState::render_owed` (NEW).
+- Step 5 of the turn renders the page if the mark is set. `re_render` clears it **before it does anything else**, so a mark that is set during the render stays.
+- `idle_wait_timeout` treats the mark like a wanted animation frame, inside its branch for a visible page: at most the rest of the frame interval. A wait of zero would let a listener that always adds such a frame run without a pause (umbrella §6.2).
+
+So this change of the page is painted up to 16 ms later than today. What observer callbacks change is not in the mark: it was not in the second build's reason either, and it waits for the next turn as today. PR 3 replaces the mark's readers with its own question.
+
+**One mark for two plans.** `docs/plans/2026-12-beforeunload-prompt.md` §5.4 has `ContentState::render_owed` with the same meaning. The PR that lands first makes the field, the second uses it.
 
 ### §2.4 The wish for an animation frame
 
-The thread keeps the value it told last, `true` at the start like the page's side (`OutOfProcessIframe::needs_animation_frame`), and sends `WantsAnimationFrame` after a turn in which `PipelineResult::needs_animation_frame` differs. A thread that replaced its document tells the difference in the same way. `drain_frames` stores it. A closed channel sets it to false: today `try_recv` treats "closed" as "empty", so a thread that is gone keeps the page at the rate of the frame interval. PR 4 has the row about a thread that is gone; the flag's part is here, because the flag gets its own message here.
+The thread keeps the value it told last, `true` at the start like the page's side (`OutOfProcessIframe::needs_animation_frame`), and sends `WantsAnimationFrame` after a turn in which `PipelineResult::needs_animation_frame` differs. A thread that replaced its document tells the difference in the same way. `drain_frames` stores it. A closed channel sets it to false, after every message that arrived before the close was handled: today `try_recv` treats "closed" as "empty", so a thread that is gone keeps the page at the rate of the frame interval. PR 4 has the row about a thread that is gone; the flag's part is here, because the flag gets its own message here.
 
 `IframeToBrowser::Picture` of a thread is received and dropped: nothing reads `OutOfProcessIframe::display_list` today, and the field goes. The box of such a frame stays empty until PR 4, as today: the page's list has the reference and the table has no entry.
 
@@ -84,7 +94,10 @@ R1 to R17 of the umbrella's §9, with these additions:
 | | Act | Expected | Mutant |
 |---|---|---|---|
 | T1 | an entry leaves while the page's list is the one sent last | one message, `page` empty, one `Ended` | the send looks at the page's list only |
-| T2 | `srcdoc` frame whose `load` listener in the page changes a colour | the wait is at most the rest of the frame interval, and the next message has the new colour | the wait does not look at the version |
+| T2 | script adds an `<iframe>` with no `src` and no `srcdoc`; the page's `load` listener for it changes a colour | the wait is at most the rest of the frame interval, and the next message has the new colour | the mark is not set; the wait does not look at the mark |
+| T2b | T2 with a listener that only sets the `value` of an `<input>` of the page | the next message has the new text | the mark is set from the version alone |
+| T2c | T2 with a listener that changes nothing the page shows | no further render | the mark is set without a comparison |
+| T2d | T2 in a hidden page | the wait is the poll interval | the condition stands outside the branch for a visible page |
 | T3 | a frame thread is gone; the page is idle | the page waits for the poll interval | "closed" is read as "empty" |
 | T4 | every test that expects no message (§2.2) | red with its guard taken out | – |
 
@@ -101,4 +114,5 @@ Commits, each of which builds: (1) `PipelineResult::display_list` as an `Arc`; (
 ## §7. What stays open
 
 - The page renders when only a frame changed: PR 3. A frame in its own thread is not painted: PR 4. Every frame is laid out for 1024 x 768: `#11-iframe-build-viewport`.
-- `unload 3b` (L3, not on main) edits `ContentState::re_render` and the handling of a close. This PR touches the end of `re_render` and the message type. The later of the two merges the other.
+- `unload 3b` (L3; `docs/plans/2026-12-beforeunload-prompt.md`) splits `ContentState::re_render` into `settle_before_paint` and `paint`, moves the clamp and `update_scroll_offset` into `paint`, and sends the list from `ask_user`. Here that send is `send_picture`; during the rescan it carries the recorded changes and the page's list in one message. The order of the two PRs is free, the later one merges the other, and the mark of §2.3 is shared.
+- The umbrella's lines that name the outbox (§0 to §7) are changed to the registry's record in this PR.

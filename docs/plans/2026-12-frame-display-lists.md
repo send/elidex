@@ -10,7 +10,7 @@
 
 1. **The reference is the frame's navigable.** `DisplayItem::Frame { navigable, offset, clip }` (NEW) replaces `SubDisplayList`. The key is `NavigableId`, kept as a component fact on the `<iframe>` (§4).
 2. **One message is one picture.** `PictureUpdate` (NEW) carries the page's list if it was built again, and for each frame that changed its new list or its end. The drawing side applies a message as a whole (§5).
-3. **One path for both kinds of frame.** A frame in the page's thread and a frame in its own thread put their list into the same outbox of the page's content thread. No list is written into the page's DOM (§5).
+3. **One path for both kinds of frame.** A frame in the page's thread and a frame in its own thread record their list in the same place, the page's frame registry. No list is written into the page's DOM (§5).
 4. **Each document decides about its own rendering update.** A turn in which only a frame changed updates only that frame. Documents update in container order, the page first (§6). One function says whether a document changed since its last list, for the page and for a frame (§6.2).
 5. **A document's update always builds that document's list.** The program removes updates. It never removes the list from an update, so image pixels need no new comparison (§7.2).
 6. **`RenderInputs` and `Inputs` stay two questions**, asked for each document. What changed since the last list is read from the document itself, not from a third snapshot (§7.1).
@@ -33,7 +33,7 @@ Principles behind this. One issue, one way: the builder is the only maker of a l
 | `crates/core/elidex-render/src/builder/walk.rs` | the iframe arm | emits `Frame` for an `<iframe>` with one box and a connection; reads no list |
 | `crates/core/elidex-render/src/vello_backend.rs` | `build_scene`, `build_scene_with_transform`, `VelloRenderer::render` | take a `Picture`; the one arm looks the list up; a depth limit of `MAX_IFRAME_DEPTH` |
 | `ipc.rs`, `content/iframe/types.rs` | `ContentToBrowser::Picture` (NEW), `IframeToBrowser::Picture` (NEW) | replace the two `DisplayListReady` variants; both carry a `PictureUpdate`. `IframeToBrowser::WantsAnimationFrame` (NEW) carries the wish for an animation frame apart from the picture; `BrowserToIframe::RootView` (NEW) carries the root of §6.4 |
-| `content/mod.rs` | `ContentState::outbox` (NEW), `send_picture` (NEW) | replaces `send_display_list` at its 26 call sites (verified 2026-12-26 via `git grep -c "send_display_list()"`, without the one hit in a test) |
+| `content/mod.rs` | `ContentState::sent_list` (NEW), `send_picture` (NEW); the changes not sent yet are in `IframeRegistry` (PR 2's plan §2.1) | replaces `send_display_list` at its 26 call sites (verified 2026-12-26 via `git grep -c "send_display_list()"`, without the one hit in a test) |
 | `content/mod.rs` | `ContentState::update_documents`, `ContentState::after_list` (both NEW) | the one function that updates the page and its frames; the part of `re_render` after the list (§6.1) |
 | `content/scroll.rs` | `handle_wheel` | asks for the part after the list (§6.1) |
 | `lib.rs` | the field `display_list` of `PipelineResult` | becomes `Arc<DisplayList>`; a build makes a new one |
@@ -48,7 +48,7 @@ Principles behind this. One issue, one way: the builder is the only maker of a l
 
 - **V1 Identity**: a reference names one content navigable. The id is made when the element is connected, stays while the frame changes documents, ends when the element is removed, and is equal to no other id in the process.
 - **V2 Picture**: the drawing side holds only states that a content thread put together: the page's list and the table after a whole message.
-- **V3 One path**: every list is made by the builder from its own document and reaches the table through the outbox of the page's content thread.
+- **V3 One path**: every list is made by the builder from its own document and reaches the table through the changes that the page's frame registry records.
 - **V4 Order**: documents update in container order. A document updates only for a reason of its own, and its update delivers its own observers if the document is visible.
 - **V5 Lifetime**: the table has an entry for a navigable only while the registry has an entry for it whose document has rendered.
 - **V6 Whole update**: an update always builds the list of its document.
@@ -61,7 +61,7 @@ Principles behind this. One issue, one way: the builder is the only maker of a l
 | V1 × V4 | none | the order comes from the tree position of the containers, not from ids | T3 |
 | V1 × V5 | an element is removed and put back | the new connection has a new id, so an old entry can never show in the new box | N1, R16 |
 | V1 × V6 | none | the id is no input of a list's content | – |
-| V2 × V3 | a thread's list arrives at any time | it joins the outbox at the drain and goes with that turn's message; the box clips it | X3 |
+| V2 × V3 | a thread's list arrives at any time | it is recorded at the drain and goes with that turn's message; the box clips it | X3 |
 | V2 × V4 | the page and a frame change in one turn | one message, sent after the last update of the turn | T2 |
 | V2 × V5 | the page drops a frame | the list without the reference and `Ended` go together; each alone is also safe (§5.3) | R4 |
 | V2 × V6 | `page` is absent in a message | the list on the drawing side is still the last one built, because no update ran | T1 |
@@ -142,15 +142,15 @@ So the key is `NavigableId`. HTML gives every navigable an id that is "a new uni
 
 `PictureUpdate { page: Option<Arc<DisplayList>>, frames: Vec<(NavigableId, FrameChange)> }`. `Picture::apply` replaces the page's list if one came, then applies the frame changes in order. The tab keeps one `Picture` and draws it. Nothing else changes the table.
 
-- **Has the page's list changed?** No flag answers that. The field `display_list` of `PipelineResult` is an `Arc`; the builder makes a new one, and `update_scroll_offset` goes through `Arc::make_mut`. The outbox keeps the `Arc` it sent last, and a different pointer means a new list. A send no longer copies the list; a scroll patch copies it once, because the drawing side holds the old one.
+- **Has the page's list changed?** No flag answers that. The field `display_list` of `PipelineResult` is an `Arc`; the builder makes a new one, and `update_scroll_offset` goes through `Arc::make_mut`. `ContentState::sent_list` keeps the `Arc` sent last, and a different pointer means a new list. A send no longer copies the list; a scroll patch copies it once, because the drawing side holds the old one.
 - **A send with nothing new sends nothing.**
-- **The content thread keeps no table.** A frame's list goes from its pipeline into the outbox and then to the tab. The field `display_list` of `OutOfProcessIframe`, `cached_display_list` and `IframeDisplayList` have no reader left and are deleted in PR 2.
+- **The content thread keeps no table.** A frame's list goes from its pipeline into the registry's record and then to the tab. The field `display_list` of `OutOfProcessIframe`, `cached_display_list` and `IframeDisplayList` have no reader left and are deleted in PR 2.
 
 ### §5.2 The same path
 
-| Kind | Who builds | How the list reaches the outbox |
+| Kind | Who builds | How the list reaches the message |
 |---|---|---|
-| the page | `ContentState::re_render` | the outbox compares the pointer at the send |
+| the page | `ContentState::re_render` | `send_picture` compares the pointer |
 | a frame in the page's thread | `update_frame` (NEW) of its pipeline, called by `render_frames` | `render_frames` records `Shows` under the id of the element; `register_iframe_entry` records the list of the initial scripts in the same way |
 | a frame in its own thread | the same function, in `iframe_thread_main` | the thread sends a `PictureUpdate` whose `page` is its own list; `drain_frames` records it as `Shows` under the id of the element, if the entry is current |
 
@@ -212,7 +212,7 @@ Today a frame in the page's thread is updated only inside the page's `re_render`
 After PR 3, the update phase, step 5 of `pump_turn_within`, comes after the turns of the page and of its frames. `ContentState::update_documents` (NEW) does the first two steps:
 1. If the page needs an update (§6.2), run `ContentState::re_render`. It is the page's update: flush, focus fixup, style and layout unless `current` of `Screen` holds, the list, scroll clamp, and then the part after the list. If the page needs none and was scrolled by the wheel since its last update, run only the part after the list.
 2. `render_frames`: for each current frame in the page's thread that needs an update, in the order of `document_order_key`, run `update_frame` (NEW) and record `Shows`.
-3. `send_picture`, which sends if the outbox holds anything. `drain_frames` filled it earlier in the turn for frame threads.
+3. `send_picture`, which sends if the page's list is new or a change is recorded. `drain_frames` recorded them earlier in the turn for frame threads.
 
 `ContentState::re_render` gets one caller, `update_documents`. Every other place that calls it today calls `update_documents`, and sets the page's flag first: the input handlers, the arms of `handle_message` for a viewport, for device facts and for visibility, `load_initial_document`, `content_thread_main`, the scroll restoration of `replace_document`, `same_document_step`, and the helpers of the tests. It is not set for an event that is routed to a frame, nor for a frame that was navigated (below). The plan of PR 3 lists them all. They send afterwards, as today. A handler that changed the page sets the page's flag first, so for it nothing changes. A click or a key that is routed to a frame does not set it: the handler takes `TurnRender::before_script` on the page before the routing, and adds the answer after it. The page's focus is in that comparison, and so is what the page's own `blur` and `change` listeners did. Today `handle_click` renders the page after every routed click, and `handle_key` after a routed key that a listener could see.
 
@@ -328,7 +328,7 @@ Two sets of inputs, asked for each document. `RenderInputs` (`task_turn.rs`): di
 PR F loads one frame at the end of a turn and decided that a loaded frame asks for a full render of the page, because a shorter render would leave out observer callbacks. With PR 3 that decision becomes: **a loaded frame updates itself, and the page updates only for a reason of its own.**
 
 - **Where the flag is.** PR F's own plan (`2026-12-window-load-f-frame-navigation.md`, not on main) describes a flag `frames_changed` and a cell that counts one build of the display list for a load. `docs/plans/2026-12-window-load-waits.md` has neither. That plan is where both are changed after PR 3; nothing of them comes into this program. The cell becomes: the page's `RENDER_PASSES` does not move.
-- The flag is not needed. A new frame has its own reason (no update has built its list), a retired frame records `Ended`, and a non-empty outbox is what sends.
+- The flag is not needed. A new frame has its own reason (no update has built its list), a retired frame records `Ended`, and a recorded change is what sends.
 - The observer callbacks that the full render delivered are covered by §6.3.
 - PR F moves the check of lazy frames to its own step of the turn. It then leaves `after_list`, and cell W1 stays as it is.
 - **Order: PR 3 lands first, then PR F.** So PR F does not add the flag or the second build after the rescan, and its time is measured again on main after PR 3. After PR F comes the small PR for "`src` is set to the value it has", then PR 4 and PR 5. The registry's exits and `render_frames` are the meeting points.
@@ -353,7 +353,7 @@ PR F loads one frame at the end of a turn and decided that a loaded frame asks f
 | 0 | split `viewport_tests.rs` (1367 lines), which PR 2 edits at 31 places (verified 2026-12-26 via `git grep -c DisplayListReady`); no other change | – | no |
 | 1 | `elidex-plugin` defines `NavigableId`. The connection holds it, `iframe_navigable` returns it and the registry compares ids. | – | no |
 | O | the transition of an `IntersectionObserver` target: §6.3. Only `elidex-api-observers` | – | no |
-| 2 | the reference and the picture: the item, `Picture`, the builder arm, the backend, both messages' type, the outbox, the tab, inline mode, print, the tests. Frames in the page's thread go through the table, and registration records their first list. The wish for an animation frame gets its own message; the list field of `OutOfProcessIframe` goes. A page still renders when a frame does | 1, 0, the opacity PR | yes |
+| 2 | the reference and the picture: the item, `Picture`, the builder arm, the backend, both messages' type, the record of changes, the tab, inline mode, print, the tests. Frames in the page's thread go through the table, and registration records their first list. The wish for an animation frame gets its own message; the list field of `OutOfProcessIframe` goes. A page still renders when a frame does | 1, 0, the opacity PR | yes |
 | 3 | the turn: §6. `render_frames` after the page, `update_frame` in both kinds of thread, `needs_update` with the version in `PipelineResult`, routed input, the wheel, observers in a frame and not in a hidden document | 2, O, one turn for every document | yes |
 | 4 | frame threads: the thread's loop uses the answer of `run_frame_turn`; `drain_frames` records its list; a thread that is gone | 3 (`needs_update`, `update_frame`), one turn for every document | yes |
 | 5 | the root of an `IntersectionObserver` with no root, in a frame: §6.4. Closes `#11-frame-intersection-observer-implicit-root` and `#11-intersection-observer-cross-origin-rootbounds`. Does not depend on `#11-iframe-build-viewport` | 3, 4 | yes |
