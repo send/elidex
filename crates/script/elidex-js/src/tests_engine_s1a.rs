@@ -567,3 +567,40 @@ fn replacing_document_discards_deferred_posts() {
     engine.vm().teardown_document();
     assert!(!engine.has_queued_tasks());
 }
+
+#[test]
+fn selection_change_yields_and_wakes_the_next_document_turn() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+    bind_engine(&mut engine, &mut ctx);
+    let result = ScriptEngine::eval(
+        &mut engine,
+        "globalThis.hits = 0;
+         document.appendChild(document.createElement('p'));
+         document.addEventListener('selectionchange', () => {
+             hits++;
+             if (hits < 4) document.getSelection().setBaseAndExtent(document, hits % 2, document, hits % 2);
+         });
+         document.getSelection().collapse(document, 0);",
+        &mut ctx,
+    );
+    assert!(result.outcome.is_ok());
+    assert_eq!(engine.vm().get_global("hits"), Some(JsValue::Number(1.0)));
+    engine.unbind();
+    for expected in 2..=4 {
+        assert!(engine.has_queued_tasks());
+        assert!(!engine.has_only_window_messages());
+        assert!(engine
+            .next_timer_deadline()
+            .is_some_and(|d| d <= std::time::Instant::now()));
+        bind_engine(&mut engine, &mut ctx);
+        assert!(engine.drain_timers(&mut ctx).is_empty());
+        assert_eq!(
+            engine.vm().get_global("hits"),
+            Some(JsValue::Number(f64::from(expected)))
+        );
+        engine.unbind();
+    }
+    assert!(!engine.has_queued_tasks());
+    assert!(engine.next_timer_deadline().is_none());
+}

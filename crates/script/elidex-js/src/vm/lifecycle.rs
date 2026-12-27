@@ -160,20 +160,10 @@ impl Vm {
                     .clear();
                 hd.range_instances.clear();
                 hd.node_iterator_instances.clear();
-                // Selection singleton state + cached wrapper + pending
-                // dispatch flag are all bound to the per-DOM session
-                // lifetime; reset on unbind so the next bind cycle
-                // starts from a clean Selection.
+                // The wrapper and live registry end with the bracket.
+                // Queued selectionchange tasks belong to the document.
                 hd.selection_state = None;
                 hd.selection_instance = None;
-                if std::mem::take(&mut hd.selectionchange_pending) {
-                    self.inner.pending_tasks.retain(|task| {
-                        !matches!(
-                            task,
-                            super::host::pending_tasks::PendingTask::SelectionChange
-                        )
-                    });
-                }
                 debug_assert_eq!(
                     std::sync::Arc::strong_count(&hd.node_iterator_states_shared),
                     1,
@@ -691,7 +681,7 @@ impl super::VmInner {
         self.deferred_tasks.clear();
         self.task_turn.cancel();
         if let Some(host) = self.host_data.as_deref_mut() {
-            host.selectionchange_pending = false;
+            host.selectionchange_pending = None;
         }
     }
 }

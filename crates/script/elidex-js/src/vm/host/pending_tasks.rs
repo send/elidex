@@ -68,7 +68,7 @@ use elidex_script_session::{TargetOrigin, WindowMessage};
 pub(crate) enum PendingTask {
     /// Selection API §6.2.1 document task.
     #[cfg(feature = "engine")]
-    SelectionChange,
+    SelectionChange(elidex_ecs::Entity),
     /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
         target_origin: TargetOrigin,
@@ -201,9 +201,17 @@ impl TaskTurn {
     }
 
     fn defers(self, task: &PendingTask) -> bool {
-        matches!(self, Self::Draining | Self::Notifying)
-            && (matches!(task, PendingTask::PostMessage { .. })
-                || (self == Self::Notifying && task.is_rejection_notification()))
+        if !matches!(self, Self::Draining | Self::Notifying) {
+            return false;
+        }
+        // A listener can change selection on every delivery. Yield to the
+        // host before dispatching another selectionchange in this case.
+        #[cfg(feature = "engine")]
+        if matches!(task, PendingTask::SelectionChange(_)) {
+            return true;
+        }
+        matches!(task, PendingTask::PostMessage { .. })
+            || (self == Self::Notifying && task.is_rejection_notification())
     }
 }
 
@@ -302,6 +310,10 @@ impl VmInner {
         {
             return false;
         }
+        // Check edits made by the initiating script while still idle.
+        // Edits during the turn are checked after CE reactions below.
+        #[cfg(feature = "engine")]
+        super::dom_selection_proto::check_selection_boundaries(self);
         self.task_turn = TaskTurn::Draining;
         true
     }
@@ -309,8 +321,6 @@ impl VmInner {
     /// Run the first task and the microtask checkpoint after it (HTML
     /// §8.1.7.3).  False when there is no task.
     fn run_first_task(&mut self) -> bool {
-        #[cfg(feature = "engine")]
-        super::dom_selection_proto::check_selection_boundaries(self);
         let Some(task) = self.pending_tasks.pop_front() else {
             return false;
         };
@@ -461,8 +471,8 @@ impl VmInner {
                 super::cache::dispatch_cache_deliver(self, promise_id, outcome);
             }
             #[cfg(feature = "engine")]
-            PendingTask::SelectionChange => {
-                super::dom_selection_proto::dispatch_selectionchange(self);
+            PendingTask::SelectionChange(document) => {
+                super::dom_selection_proto::dispatch_selectionchange(self, document);
             }
             PendingTask::HashChange {
                 old_url_sid,

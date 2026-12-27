@@ -695,6 +695,9 @@ fn selection_change_reentry_runs_after_a_microtask_checkpoint() {
         s.collapse(pre, 1);
         Promise.resolve().then(() => { order += 'P'; });",
         );
+        assert_eq!(vm.get_global("n"), Some(JsValue::Number(1.0)));
+        assert_eq!(vm.inner.deferred_tasks.len(), 1);
+        vm.inner.settle_tasks_and_reactions();
         assert_eq!(val(vm, "order"), "PEME");
         assert_eq!(count(vm), 2.0);
     });
@@ -722,7 +725,7 @@ fn selection_change_coalesces_until_dispatch() {
 }
 
 #[test]
-fn selection_change_does_not_cross_document_brackets() {
+fn selection_change_does_not_cross_documents() {
     for replace in [false, true] {
         let mut vm = Vm::new();
         let mut session = elidex_script_session::SessionCore::new();
@@ -746,6 +749,7 @@ fn selection_change_does_not_cross_document_brackets() {
             }); s.collapse(pre, 1)",
             );
             assert!(vm.inner.pending_tasks.is_empty());
+            assert!(vm.inner.deferred_tasks.is_empty());
             vm.teardown_document();
         } else {
             let JsValue::Object(f) = vm.eval("() => s.collapse(pre, 1)").unwrap() else {

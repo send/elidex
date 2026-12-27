@@ -406,7 +406,7 @@ mod engine_feature {
         /// A GC root (`gc_root_object_ids`) until `Vm::unbind` clears it.
         pub(crate) selection_instance: Option<ObjectId>,
         /// Document has a scheduled selectionchange task (Selection API §6.2.1).
-        pub(crate) selectionchange_pending: bool,
+        pub(crate) selectionchange_pending: Option<Entity>,
         // -------------------------------------------------------------
         // D-12 #11-net-ws-sse: WebSocket / EventSource side-tables
         // -------------------------------------------------------------
@@ -600,7 +600,7 @@ mod engine_feature {
                 range_instances: HashMap::new(),
                 selection_state: None,
                 selection_instance: None,
-                selectionchange_pending: false,
+                selectionchange_pending: None,
                 websocket_states: HashMap::new(),
                 ws_conn_to_object: HashMap::new(),
                 ws_next_conn_id: 0,

@@ -657,11 +657,14 @@ pub(super) fn schedule_selectionchange(vm: &mut VmInner) {
     let Some(host) = vm.host_data.as_deref_mut() else {
         return;
     };
-    if host.selectionchange_pending || !host.is_bound() {
+    let Some(document) = host.document_entity_opt() else {
+        return;
+    };
+    if host.selectionchange_pending == Some(document) {
         return;
     }
-    host.selectionchange_pending = true;
-    vm.queue_task(super::pending_tasks::PendingTask::SelectionChange);
+    host.selectionchange_pending = Some(document);
+    vm.queue_task(super::pending_tasks::PendingTask::SelectionChange(document));
 }
 
 /// VM-defined checkpoint for Selection API §6.2 live boundary edits.
@@ -670,8 +673,8 @@ pub(in crate::vm) fn check_selection_boundaries(vm: &mut VmInner) {
     let Some(host) = vm.host_data.as_deref() else {
         return;
     };
-    if !host.selectionchange_pending
-        && host.is_bound()
+    if host.is_bound()
+        && host.selectionchange_pending != host.document_entity_opt()
         && host
             .selection_state
             .as_ref()
@@ -683,17 +686,22 @@ pub(in crate::vm) fn check_selection_boundaries(vm: &mut VmInner) {
 
 /// Selection API §6.2.2 steps 1 and 3. Coalesce through the instant before
 /// dispatch. A listener's changes can then schedule another task.
-pub(super) fn dispatch_selectionchange(vm: &mut VmInner) {
+pub(super) fn dispatch_selectionchange(vm: &mut VmInner, document_entity: elidex_ecs::Entity) {
     let Some(host) = vm.host_data.as_deref_mut() else {
         return;
     };
-    if !host.is_bound() || !std::mem::take(&mut host.selectionchange_pending) {
+    // A later bracket may have scheduled a task for a different document.
+    // A stale task must never clear that document's reservation.
+    if host.selectionchange_pending != Some(document_entity) {
+        return;
+    }
+    host.selectionchange_pending = None;
+    if host.document_entity_opt() != Some(document_entity) {
         return;
     }
     if let Some(state) = &mut host.selection_state {
         state.observe_boundaries(&host.live_range_registry);
     }
-    let document_entity = host.document();
     let type_sid = vm.well_known.selectionchange_event;
 
     // Build a minimal Event (selectionchange is non-bubbling,
