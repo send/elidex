@@ -40,4 +40,10 @@ fn a_sample_is_compared_with_the_style_of_the_last_layout() {
     apply_active_animations(&mut p);
     assert!(opacity(&p) > shown, "control: another sample");
     assert_eq!(changed(&p), [target], "another value");
+
+    // No cascade has put the value of the last layout aside: the sample itself must.
+    p.dom.settle_style_outputs();
+    p.advance_animation_frame(now + Duration::from_millis(900));
+    apply_active_animations(&mut p);
+    assert_eq!(changed(&p), [target], "a sample alone");
 }

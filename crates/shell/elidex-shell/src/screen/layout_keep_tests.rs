@@ -570,6 +570,17 @@ fn a_frame_that_starts_an_effect_lays_out() {
         assert_opacity(&p, 0., "start");
         assert!(!published(&p), "an active effect publishes nothing");
         lays_out(&mut p, "the next frame");
+
+        // An animation starts, and the cascade writes the published style again: only what
+        // the frame does after it can refuse.
+        let (mut p, _) = timed_page(
+            "<body><div id=x>ok</div>",
+            "@keyframes z{from{padding-left:9px}} #x:hover{animation:z 1s linear}",
+        );
+        hover(&mut p);
+        lays_out(&mut p, "start of an animation");
+        assert_eq!(effects(&p), (0, 1), "one animation");
+        assert!(!published(&p), "an active animation publishes nothing");
     });
 }
 
