@@ -418,6 +418,11 @@ The accessors of a Window's global object without a setter are then `window`, `d
 `localStorage` and `sessionStorage`. Each is `readonly` in the HTML IDL without `[Replaceable]`, so a non-strict write to
 it is silent by the specification too. L checks each of the seven names.
 
+**Names that the specification binds and the VM lacks**, such as `onerror` in a service worker or `status`: the VM sees a
+name that nothing binds, so the first row applies and a plain property appears. The defect is the missing member, not the
+write: `self.onerror = f` does the same on main, and no realm can tell such a name from any other. The missing handler
+attributes have slots (`#11-event-handler-attrs-mixin-coverage`, `#11-sw-rejection-handler-attributes`).
+
 Without the error, a `catch` around the assignment does not run and nothing is reported on the Window.
 
 **What stays as on main** in the same code: `x += 1`, `x ||= 1`, `x++`, `var x = 1`, `for (x of …)`, `[x] = …` and
@@ -436,6 +441,7 @@ Found 2026-12-27 by searching `crates/script`, `docs/architecture` and `docs/des
 | `lexer/mod.rs`, `parser/mod.rs`: "Always strict mode. No Annex B (see crate-level docs)" | "strict-mode syntax only", since the heading it points to changes |
 | `Cargo.toml`: `description`; the comment on `compat-webapi` | an engine, not only a parser; the feature also builds LegacySemantics |
 | `bytecode/opcode.rs`: `ResolveGlobal` ("for `SetGlobalRef` only"); `SetGlobalRef` | both consumers; `SetGlobalRef` is PutValue with [[Strict]] true |
+| `vm/global_env.rs`, `DeclarativeBinding::set_mutable`: "in strict code, where step 5 always throws" | in both kinds of code: a `const` is a strict binding, so step 2 makes step 5 throw |
 | `vm/ic.rs` (`PropertyIC`), `bytecode/compiled.rs` (`ic_slots`): lists of instructions | add the new one |
 | `compiler/bytecode_pins/mod.rs`: two files; renewal | three files and the options |
 | `compiler/mod.rs`, `compiler/expr_assign.rs` (`StoreVia`, `compile_store_via`) | the argument; who is asked |
@@ -447,8 +453,9 @@ These stay true and are left: "Core runs all code with the strict instructions" 
 this PR does not switch; "(strict code)" in the comment of `set_global_binding`; "elidex is always strict" in the parser
 and `token.rs`, which speak of syntax. Chapter 14 of the design docs describes this form already.
 
-`vm/mod.rs` (2795 lines, `wc -l`, 2026-12-27) gets two module declarations and nothing else. No split goes with them:
-declarations move no seam of that file, and `#11-vm-inner-substruct-decomposition` owns its reduction (umbrella §6).
+`vm/mod.rs` (2795 lines, `wc -l`, 2026-12-27) gets two module declarations and one re-export, and nothing else. No split goes
+with them: declarations move no seam of that file, and no field is added, so `#11-vm-inner-substruct-decomposition` is
+not triggered (umbrella §6).
 
 ## §5. Tests
 
@@ -492,10 +499,8 @@ Further checks in L: `(x) = 1`, `a = b = 1`, `x = yield`, `x = await`; and `x +=
 **Twins.** The umbrella's §6 lists the tests whose strict result a non-strict script does not share. Each gets a twin
 without the directive beside it, under the feature: two in `tests_core_eval.rs`, five in `tests_global_reference.rs`,
 six in `tests_global_write_cache.rs`, three in `tests_global_object_record.rs`, and one in `tests_object_complement.rs`.
-The umbrella also lists one in `tests_screen.rs` and one in `tests_visual_viewport.rs`; after the PR of §1 that lands
-first, they assign in the same way in both modes and need no twin. `tests_object_complement.rs` has 973 lines (`wc -l`,
-2026-12-27); its twin is one short test, and the file stays under 1000. A test outside that list whose result changes is
-reported in the PR body with the reason.
+`tests_object_complement.rs` has 973 lines (`wc -l`, 2026-12-27); its twin is one short test, and the file stays under
+1000. A test outside that list whose result changes is reported in the PR body with the reason.
 
 ### §5.2 Isolation, by build row
 
@@ -561,7 +566,8 @@ One PR. The options without a reader, or the instruction without the options, wo
 | 6 | Texts of §4.11 | none |
 
 In commit 3 nothing reads the field yet, so it carries `allow(dead_code)`, which commit 5 removes.
-`CompileOptions::installed` comes with its first users, in commit 4. Before the push: the
+`CompileOptions::installed` comes with its first users, in commit 4, and `installs_legacy_semantics` with `Lowering`, its
+only caller, in commit 5. Before the push: the
 checks of CLAUDE.md "Push 前" for `elidex-js` and `elidex-shell`, and `wc -l` of `vm/dispatch.rs` and
 `compiler/function.rs` in the PR body.
 

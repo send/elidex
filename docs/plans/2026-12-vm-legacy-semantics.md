@@ -467,8 +467,9 @@ Also not a difference:
 
 Lane order: unbind C1 (landed) → C2 → the PR for `#11-vm-global-store-rechecks-declarative-record` → **PR-1 → PR-2 →
 PR-3** → D2b → R-JS-2 → R-JS-3 → the rest. The mechanism of the interface object installer (the plan "One mechanism for
-Web IDL interface objects in the VM", its PRs 1 to 3) comes before R-JS-2. Two edges into PR-3: the global-store slot
-(§9.1.1.4.5 steps 1–2 for a name found in the object record) lands before PR-3, and so does PR-R.
+Web IDL interface objects in the VM", its PRs 1 to 3) comes before R-JS-2. Three edges into PR-3: the global-store slot
+(§9.1.1.4.5 steps 1–2 for a name found in the object record), PR-R, and the setters of the `[Replaceable]` attributes of
+`Window` and of `opener` (R-6: without them a TypeError would become a silent wrong write) land before PR-3.
 PR-D is docs and can land at any point.
 
 | PR | Content | Size | Depends on | Leaves on main |
@@ -477,7 +478,7 @@ PR-D is docs and can land at any point.
 | PR-R | CLAUDE.md's sentence and `axes.md` lines 56, 57 (it rejects a slot with a legacy motive) and 58 (D-1), apart from PR-D | small, docs and skill | — | docs and skill only |
 | PR-1 | Two fixture dump tests, the table of instruction numbers, and the directive in the tests of strict behaviour (below): tests only | small | — | no behaviour change |
 | PR-2 | The determination (D-4): root, directive marked by the parser, arrow; R1/R2 unconditional; R5 deleted | medium | PR-1 | no behaviour change but the two of D-4; headers of dumps |
-| PR-3 | Slice A: `CompileOptions`, `Lowering`, `Op::LegacySetGlobalRef`, `vm/legacy/`; rows 4–5 switched on, handler attributes excepted | medium to large | PR-2, PR-R, the global-store slot | plain `=` to a global name follows non-strict PutValue under BrowserCompat with the feature |
+| PR-3 | Slice A: `CompileOptions`, `Lowering`, `Op::LegacySetGlobalRef`, `vm/legacy/`; rows 4–5 switched on, handler attributes excepted | medium to large | PR-2, PR-R, the global-store slot, the `[Replaceable]` setters | plain `=` to a global name follows non-strict PutValue under BrowserCompat with the feature |
 
 PR-2 and PR-3 each have a per-PR plan and `/elidex-plan-review`. Each later slice gets its own per-PR plan under this
 umbrella. The first slice that uses a form of D-1 which is not designed yet (accepted syntax, the set of bindings,
@@ -526,7 +527,6 @@ test with the non-strict result beside each. Found by reading, all in `vm/tests/
 | `tests_global_write_cache.rs` | `a_global_object_with_a_shape_is_written_in_place`, `a_read_only_global_refuses_cached_writes`, `a_global_becomes_an_accessor_and_data_again`, `a_deleted_global_is_not_written`, `a_write_to_an_inherited_name_makes_an_own_property`, `places_of_several_scripts_share_a_global` |
 | `tests_global_object_record.rs` | `read_only_globals_refuse_writes`, `absent_and_inherited_names`, `worker_writes_shadow_the_prototype` |
 | `tests_object_complement.rs` | `a_refused_write_names_the_property` (`Infinity = 1`; its other two are row 7) |
-| `tests_screen.rs`, `tests_visual_viewport.rs` | `screen_assignment_leaves_singleton_intact`, `visual_viewport_assignment_leaves_singleton_intact` |
 
 The other tests of `tests_global_reference.rs` and `tests_global_write_cache.rs` keep their result but would move to the
 legacy instruction without a sign, so both files get the directive in every script. `tests_global_lexical.rs`,
@@ -581,7 +581,7 @@ Files near or above 1000 lines:
 - `vm/dispatch.rs` (1041) is governed by `#11-d17b-dispatch-expr-file-growth`: the flat `match` is not split, but the
   file is reduced. The first PR that touches it (PR-3) moves arm bodies out in a commit of its own, so the file does not
   grow.
-- `vm/mod.rs` (2793) gets one line, `mod legacy;`. No field is added, so
+- `vm/mod.rs` (2793) gets declarations of modules only. No field is added, so
   `#11-vm-inner-substruct-decomposition` is not triggered.
 - `compiler/function.rs` (958): PR-3's plan checks that `Lowering` lives in `compiler/legacy.rs` and the file stays
   below.
