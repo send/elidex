@@ -760,6 +760,12 @@ impl<'a> LayoutEnv<'a> {
 /// block, inline, and flex layout modules.
 pub const MAX_LAYOUT_DEPTH: u32 = 1000;
 
+/// By how much content may be larger than the room for it and still fit: a float beside others,
+/// or content in a column. The specifications have no such rule; it is elidex's choice. The room
+/// can come from the size of the same content after additions and subtractions in `f32`, and the
+/// rounding must not send content to the next place.
+pub const FIT_SLACK: f32 = 1.0 / 64.0;
+
 /// Parameters for [`empty_container_box`].
 pub struct EmptyContainerParams {
     /// Content area origin.
