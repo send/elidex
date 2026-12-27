@@ -454,16 +454,22 @@ fn a_new_replaced_size_lays_out() {
         |p| control(p, |control| control.kind = FormControlKind::Password),
         |_| {},
     );
-    hover_lays_out(
-        "frame",
-        page("<iframe id=i></iframe>"),
-        |p| {
-            let node = by_id(p, "i");
-            let world = p.dom.world_mut();
-            world.get::<&mut IframeData>(node).unwrap().width += 1;
-        },
-        |_| {},
-    );
+    let axes: [(&str, fn(&mut IframeData)); 2] = [
+        ("frame width", |frame| frame.width += 1),
+        ("frame height", |frame| frame.height += 1),
+    ];
+    for (name, edit) in axes {
+        hover_lays_out(
+            name,
+            page("<iframe id=i></iframe>"),
+            |p| {
+                let node = by_id(p, "i");
+                let world = p.dom.world_mut();
+                edit(&mut world.get::<&mut IframeData>(node).unwrap());
+            },
+            |_| {},
+        );
+    }
 }
 
 fn holds(p: &PipelineResult, screen: &Screen) -> bool {

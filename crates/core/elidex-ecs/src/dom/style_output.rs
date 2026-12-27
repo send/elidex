@@ -5,7 +5,7 @@
 //! value moves the old one into a component beside it, [`SinceLayout`], where it stays until
 //! [`settle_style_outputs`](EcsDom::settle_style_outputs) says that the boxes on the DOM are
 //! those of the values there now. Whether a node has changed is asked at the end
-//! ([`changed_style_outputs`](EcsDom::changed_style_outputs)) and not at the write, because a
+//! ([`style_outputs_changed`](EcsDom::style_outputs_changed)) and not at the write, because a
 //! pass may write a value and then the old one again.
 //!
 //! What layout itself writes on a node (the style of an anonymous table box) goes past these
@@ -41,16 +41,31 @@ pub enum SinceLayout<T> {
     Was(Box<T>),
 }
 
-/// What the query and the settling need of one type of output.
+impl<T: StyleOutput> SinceLayout<T> {
+    /// Whether `now`, the value on the node, differs from the one that layout saw.
+    fn differs(&self, now: Option<&T>) -> bool {
+        match self {
+            Self::Same => false,
+            Self::Added => now.is_some(),
+            Self::Was(old) => now != Some(&**old),
+        }
+    }
+}
+
+/// What the question and the settling need of one type of output.
 struct OutputType {
-    changed: fn(&EcsDom) -> Vec<Entity>,
+    changed: fn(&EcsDom) -> bool,
+    #[cfg(any(test, feature = "fixtures"))]
+    changed_nodes: fn(&EcsDom) -> Vec<Entity>,
     settle: fn(&mut EcsDom),
 }
 
 impl OutputType {
     const fn of<T: StyleOutput>() -> Self {
         Self {
-            changed: EcsDom::changed_style_output::<T>,
+            changed: EcsDom::style_output_changed::<T>,
+            #[cfg(any(test, feature = "fixtures"))]
+            changed_nodes: EcsDom::changed_style_output::<T>,
             settle: EcsDom::settle_style_output::<T>,
         }
     }
@@ -136,26 +151,37 @@ impl EcsDom {
         }
     }
 
-    /// The nodes with a style output that differs from the one the last layout saw. A node comes
-    /// once for each type that differs. One type is asked after the other, so a caller that only
-    /// needs the first node does not look at the rest.
+    /// Whether a style output of any node differs from the one that the last layout saw. The
+    /// first such node ends the search.
+    #[must_use]
+    pub fn style_outputs_changed(&self) -> bool {
+        STYLE_OUTPUTS.iter().any(|output| (output.changed)(self))
+    }
+
+    fn style_output_changed<T: StyleOutput>(&self) -> bool {
+        self.world
+            .query::<(&SinceLayout<T>, Option<&T>)>()
+            .iter()
+            .any(|(since, now)| since.differs(now))
+    }
+
+    /// The nodes for which [`style_outputs_changed`](Self::style_outputs_changed) holds, for
+    /// tests. A node comes once for each type that differs.
+    #[cfg(any(test, feature = "fixtures"))]
     pub fn changed_style_outputs(&self) -> impl Iterator<Item = Entity> + '_ {
         STYLE_OUTPUTS
             .iter()
-            .flat_map(|output| (output.changed)(self))
+            .flat_map(|output| (output.changed_nodes)(self))
     }
 
     /// [`changed_style_outputs`](Self::changed_style_outputs) for one type.
+    #[cfg(any(test, feature = "fixtures"))]
     #[must_use]
     pub fn changed_style_output<T: StyleOutput>(&self) -> Vec<Entity> {
         self.world
             .query::<(Entity, &SinceLayout<T>, Option<&T>)>()
             .iter()
-            .filter(|(_, since, now)| match since {
-                SinceLayout::Same => false,
-                SinceLayout::Added => now.is_some(),
-                SinceLayout::Was(old) => *now != Some(&**old),
-            })
+            .filter(|(_, since, now)| since.differs(*now))
             .map(|(node, ..)| node)
             .collect()
     }
@@ -215,7 +241,9 @@ mod tests {
     }
 
     fn changed(dom: &EcsDom) -> Vec<Entity> {
-        dom.changed_style_outputs().collect()
+        let nodes: Vec<_> = dom.changed_style_outputs().collect();
+        assert_eq!(dom.style_outputs_changed(), !nodes.is_empty());
+        nodes
     }
 
     /// Every sequence of up to three acts.

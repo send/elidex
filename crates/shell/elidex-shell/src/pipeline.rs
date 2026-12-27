@@ -435,6 +435,8 @@ pub(super) fn build_paged_pipeline_at_scale(
     elidex_plugin::PreparedPages,
 ) {
     let sheets: Vec<_> = stylesheets.iter().collect();
+    // The styles that the walk below replaces stay beside the new ones until the next pass of
+    // the screen, which lays out because nothing is published, and settles.
     crate::screen::unpublish(dom);
     let pages = if engine_mode.style_compat_policy().presentational_compat() {
         elidex_style::page::prepare_print_style_at_scale(

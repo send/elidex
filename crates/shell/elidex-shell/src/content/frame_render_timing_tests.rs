@@ -1,6 +1,6 @@
 //! How long one page render takes when nothing, a frame or one input has changed. A
 //! measurement: run it by name in the release profile. The rows R1 to R5 are those of
-//! `docs/plans/2026-12-frame-reuses-published-pass.md` §8, T1 to T9 those of its §18.
+//! `docs/plans/2026-12-frame-reuses-published-pass.md` §8, T1 to T10 those of its §18.
 //!
 //! To compare with a build that keeps no layout, give `probe::layouts` the body `0` and
 //! `probe::since_layout_size` the body `0`: only these two use names of that change.
@@ -65,6 +65,10 @@ fn blocks() -> String {
 /// The blocks of the pages of T1 to T9.
 const KEEP_BLOCKS: usize = 1_100;
 
+/// The children of T10, and its renders: one takes about ten times as long.
+const MANY_CHILDREN: usize = 10_000;
+const LONG_RENDERS: usize = 12;
+
 /// `STYLE` and `css` on those blocks. The first has the id `x`.
 fn keep_page(css: &str) -> PipelineResult {
     let blocks = "<div class=b>x</div>".repeat(KEEP_BLOCKS - 1);
@@ -119,14 +123,19 @@ fn median(mut times: Vec<Duration>) -> f64 {
 }
 
 /// The median time of a render after `act`, and the passes of all of them.
-fn renders(
+fn renders(name: &str, p: &mut PipelineResult, act: impl FnMut(&mut PipelineResult, usize)) -> f64 {
+    renders_of(RENDERS, name, p, act)
+}
+
+fn renders_of(
+    count: usize,
     name: &str,
     p: &mut PipelineResult,
     mut act: impl FnMut(&mut PipelineResult, usize),
 ) -> f64 {
     re_render(p);
     let before = (passes(), layouts());
-    let times = (0..RENDERS)
+    let times = (0..count)
         .map(|n| {
             act(p, n);
             let start = Instant::now();
@@ -136,7 +145,7 @@ fn renders(
         .collect();
     let time = median(times);
     eprintln!(
-        "{name}: {time:.3} ms, {} passes and {} layouts in {RENDERS}",
+        "{name}: {time:.3} ms, {} passes and {} layouts in {count}",
         passes() - before.0,
         layouts() - before.1
     );
@@ -309,4 +318,13 @@ fn layout_keep_timing() {
     renders("T9 a new text each frame", &mut p, |p, n| {
         eval(p, &format!("{set} = 'text {n}'"));
     });
+
+    let children = "<div class=b>x</div>".repeat(MANY_CHILDREN);
+    let mut p = build_pipeline_interactive(
+        &format!("<body><div id=x>{children}</div>"),
+        &format!("{STYLE} #x:hover {{ color: red }}"),
+    );
+    let node = first_block(&p);
+    let name = "T10 a colour that 10,000 children inherit";
+    renders_of(LONG_RENDERS, name, &mut p, hover(node));
 }

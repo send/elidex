@@ -179,7 +179,7 @@ struct Published {
 
 impl Published {
     /// What layout reads is as it was for this publication, except for what style writes on
-    /// nodes ([`EcsDom::changed_style_outputs`]).
+    /// nodes ([`EcsDom::style_outputs_changed`]).
     fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
         dom.published_screen_generation() == Some(self.generation)
             && dom.generated_revision() == self.generated
@@ -260,7 +260,7 @@ impl Pass {
         let held = self
             .last
             .is_some_and(|last| last.layout_inputs_hold(dom, &screen))
-            && dom.changed_style_outputs().next().is_none()
+            && !dom.style_outputs_changed()
             && self
                 .before
                 .as_ref()

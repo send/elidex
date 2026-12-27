@@ -320,7 +320,7 @@ The specification leaves this open: HTML asks for up-to-date style and layout an
 `finish` of `Pass`, in order:
 1. `held` is true if all of these hold. The cheap ones come first.
    - there is a `last`, and `last.layout_inputs_hold(dom, &screen)`: `published_screen_generation` is `last.generation`; `generated_revision` is `last.generated`; viewport, media, mode, fonts and registry are those of `last.screen`; `eligible` holds; `revision`, `scripting_disabled`, and the rows `defined`, `controls`, `frames`, `images`, `links` match;
-   - `changed_style_outputs` (NEW) yields no entity;
+   - `style_outputs_changed` (NEW) is false;
    - `before` is there and still matches. This is the proof of today that nothing moved during the pass. It does not replace the comparison with `last`.
 2. If `held` is false, run `layout_tree`.
 3. `settle_style_outputs` (NEW).
@@ -333,7 +333,7 @@ Step 1 is asked in `finish` and not in `begin`, because only there have all writ
 
 | File | Symbol | Change |
 |---|---|---|
-| `crates/core/elidex-ecs/src/dom/style_output.rs` (NEW) | `StyleOutput` (NEW), `SinceLayout<T>` (NEW), and on `EcsDom`: `put_style_output`, `edit_style_output`, `take_style_output`, `changed_style_outputs`, `settle_style_outputs` (all NEW) | §13. It stands beside `layout_output.rs`, which does the same for what layout writes |
+| `crates/core/elidex-ecs/src/dom/style_output.rs` (NEW) | `StyleOutput` (NEW), `SinceLayout<T>` (NEW), and on `EcsDom`: `put_style_output`, `edit_style_output`, `take_style_output`, `style_outputs_changed`, `settle_style_outputs` (all NEW), and for tests `changed_style_outputs` (NEW), the list of the nodes | §13. It stands beside `layout_output.rs`, which does the same for what layout writes |
 | `crates/core/elidex-ecs/src/dom/tree_clone.rs` | the table of the clone policy | `SinceLayout` is not copied |
 | `crates/css/elidex-style/src/walk.rs` | `resolve_and_attach_style`, `propagate_root_overflow` | write `ComputedStyle` through the new functions |
 | `crates/css/elidex-style/src/pseudo.rs` | `generate_pseudo_entity` | the same |
@@ -367,7 +367,7 @@ How the list was made: `insert_one`, `insert` and `spawn` with a style in the ar
 
 `T` is a `StyleOutput`: `ComputedStyle`, `ListItemMarker`, `TextContent` of a generated node. No component counts as `Same`.
 
-**"Changed" is computed at the end, not at the write.** `changed_style_outputs` asks each type of `StyleOutput` in turn. It yields the entities with `Added` and a `T` there now, and those with `Was(old)` where `T` is missing or differs from `old`. A→B→A is therefore no change. This happens on real pages: with `html { overflow: hidden }` the cascade writes `hidden`, and `propagate_root_overflow` resets it to `visible` (CSS Overflow 3 §3.1.4), in every pass. It yields entities. The only place that asks "is there one?" is the decision, so a later partial layout can use the same query.
+**"Changed" is computed at the end, not at the write.** `style_outputs_changed` asks each type of `StyleOutput` in turn and stops at the first entity with `Added` and a `T` there now, or with `Was(old)` where `T` is missing or differs from `old`. Its list for tests, `changed_style_outputs`, yields all of them. A→B→A is therefore no change. This happens on real pages: with `html { overflow: hidden }` the cascade writes `hidden`, and `propagate_root_overflow` resets it to `visible` (CSS Overflow 3 §3.1.4), in every pass. The components name the entities, so a later partial layout can ask the same question for each.
 
 **After layout ran or was kept**, `settle_style_outputs` sets every component to `Same` and drops the boxes. It must also run after a layout that is not published: otherwise `Was` would keep the value of an older layout, and a later change back to it would look like no change.
 
@@ -401,7 +401,7 @@ How the list was made: `insert_one`, `insert` and `spawn` with a style in the ar
 
 `defined`, `links` and `scripting_disabled` are not read by name in `crates/layout` either. They stay on the side that must be equal: no measured case needs them, and one that is added needs its own search in its PR.
 
-**Fonts.** The row compares which database it is, not what its files hold. The database keeps the bytes of a file only once a face of it is selected; a candidate that was not selected is read again at each probe. So a font file that is rewritten while the program runs can change a layout with an equal row. A whole reuse has the same gap today. It is closed in the database, whose reads stay fixed for its lifetime (`#11-font-file-opened-for-each-shaping`). No row is added here.
+**Fonts.** The row compares which database it is, not what its files hold. The database keeps the bytes of a file once a face of it is selected. It also keeps that a file could not be read, of a candidate too, so a file that comes back does not change what a text measures (cell E6). A candidate that was read and not selected is read again at each probe. So a font file that is rewritten while the program runs can change a layout with an equal row. A whole reuse has the same gap today. It is closed in the database, whose reads stay fixed for its lifetime (`#11-font-file-opened-for-each-shaping`). No row is added here.
 
 **D4.**
 
@@ -476,6 +476,7 @@ New rows in `frame_render_timing`, release, check off. The page is `STYLE` with 
 | T6 | the page of R3, with T2's act | ≤ 1.05 × main |
 | T7 | the first load, up to the first frame | ≤ 1.05 × main |
 | T9 | a timer replaces the text of one node before every frame: the revision moves each time, so the frame pays for the comparison and for settling, and lays out | ≤ 1.05 × main |
+| T10 | hover on a parent that changes the colour 10,000 children inherit; 12 renders in place of 60. Every child gets a box of `Was` and layout runs, so this page only pays | ≤ 1.05 × main |
 | T8 | the size of `ComputedStyle` and of `SinceLayout<ComputedStyle>` | printed; the second is at most 16 bytes |
 
 **The statistic.** Build main and the branch once each, with the same timing file (without the names that main does not have). One round is one start of one binary and gives, for each row, the median of its 60 renders. That is one sample. Run 15 rounds of each binary, in turn: main, branch, main, branch. The result is the ratio of the two medians of 15. Beside it, each round of the branch is divided by the round of main before it, and the 4th and the 12th of the 15 sorted ratios are given (an interval that holds the median with a probability of 96%). **If that interval contains the limit**, 15 more rounds of each are run, once, and the ratio of the medians of all 30 decides; the interval is then the 10th and the 21st. First do the same with main against main (A/A). If a ratio of the A/A run is outside 0.98 to 1.02, the machine is not quiet enough, and the run does not count. The PR body gives both tables, and says which pages gain nothing: those with a generated `::before` or `::after`, and those with an anonymous table box.
@@ -509,7 +510,7 @@ New file `screen/layout_keep_tests.rs` (NEW). A helper `keeps` (NEW) and a helpe
 | L5b | a page with a constant `::before` elsewhere, L1's act | guard for today's limit; the receiver in §20 turns it |
 | L6 | generated text changes: `#x:hover { counter-reset: c 5 }` with `content: counter(c)` in a `::before` inside `#x`; separately `content: attr(data-x)` and the attribute set in the same turn as L1's act | guard, no mutant of its own: the generated nodes are new, so L5b's comparison refuses first. E4 has the mutant. The new text is shown |
 | L7 | `<div style="display: table-cell">` in a plain block, L1's act | guard; the published value taken before layout wrote the wrapper's style |
-| L8 | L1's act and, **in the same turn**, the size of an image without a width in CSS; separately the kind or size of a control; separately the width of a frame element | guard; the row not compared for layout; `last` replaced by `before`, which already has the new size |
+| L8 | L1's act and, **in the same turn**, the size of an image without a width in CSS; separately the kind or size of a control; separately the width and the height of a frame element | guard; the row not compared for layout; `last` replaced by `before`, which already has the new size |
 | L8b | each of `defined`, `links` (source, version), `scripting_disabled`, `revision`, and each value of `Screen` on a clone (C12), without a style change: `layout_inputs_hold` is false | guard; that comparison dropped |
 | L9 | one `put_output` of an equal box between the publication and L1's act | guard; the generation not compared |
 | L10 | `#x { opacity: 0; transition: opacity 1s } #x:hover { opacity: 1 }`, hover | guard; the decision taken in `begin`, or before the duties. The first sample is 0, the published value, so only the new effect refuses. `eligible` is part of both comparisons in `finish`, so dropping it from one alone is no mutant. The cascade already writes 1 here, so a decision in `begin` would refuse too; the second page starts an animation, whose cascade gives the published style, and only that one kills the decision in `begin`. After the frame: the element has the active effect, there is no `Published`, and the next frame makes a pass and lays out (`SCREEN_PASSES` +1, `LAYOUT_RUNS` +1) |
@@ -518,6 +519,7 @@ New file `screen/layout_keep_tests.rs` (NEW). A helper `keeps` (NEW) and a helpe
 
 | | Cell | Mutant it kills |
 |---|---|---|
+| E6 | (`font_data/tests.rs`) a candidate whose file is away while a text is shaped; the file comes back; the same text: the same face as before. A new database reads the file | the failed read is not kept |
 | E1 | (`style_output.rs`) every sequence of up to three of put A, put B, take, on a node with A and on one with nothing: `changed_style_outputs` yields the node exactly when the end differs from the start. After `settle_style_outputs` it yields nothing | a second write replaces `Was`; a removal not seen; `Added` and then removed counts as a change |
 | E2 | (`style_output.rs`) two nodes, one changed: it yields that one. A despawned node is not yielded. The boxes are gone after settling | the answer is one flag for the document |
 | E3 | (`animation.rs`) an active effect that samples another value: `apply_samples` leaves the target, and no other node, in `changed_style_outputs`. A sample equal to the value of the last layout, after a cascade with another one: no node. After `settle_style_outputs`, with no cascade before it, a sample leaves the target | the sample is written past `edit_style_output` |
@@ -571,4 +573,4 @@ Checks: `cargo nextest run -p elidex-ecs -p elidex-style -p elidex-shell --all-f
 | a hover that no selector reads runs no style | `#11-screen-inputs-rows-cover-whole-world` |
 | a frame where only time moved | `#11-animation-time-only-frame-gate` |
 | a frame after a layout read skips style too | `#11-frame-cannot-reuse-pass-of-layout-read` |
-| layout of a part of the page | no slot here; `changed_style_outputs` gives it the entities |
+| layout of a part of the page | no slot here; `SinceLayout` on the nodes names the entities |
