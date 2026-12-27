@@ -1,4 +1,5 @@
-//! The last activation timestamp of a Window (HTML §6.4.1, §6.4.2).
+//! The last activation timestamp and the sticky activation of a Window (HTML §6.4.1,
+//! §6.4.2).
 
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,26 @@ fn a_consumed_activation_ends_until_the_next_notification() {
     assert!(!dom.has_transient_activation(window, now));
     dom.notify_user_activation(window, now + TICK);
     assert!(dom.has_transient_activation(window, now + TICK));
+}
+
+#[test]
+fn sticky_activation_stays_after_the_duration_and_a_consumption() {
+    let (mut dom, window, now) = window();
+    let other = dom.create_window_root();
+    assert!(!dom.has_sticky_activation(window));
+    dom.consume_user_activation(window);
+    assert!(!dom.has_sticky_activation(window));
+
+    dom.notify_user_activation(window, now);
+    assert!(dom.has_sticky_activation(window));
+    assert!(!dom.has_sticky_activation(other));
+
+    let after = now + TRANSIENT_ACTIVATION_DURATION;
+    assert!(!dom.has_transient_activation(window, after));
+    assert!(dom.has_sticky_activation(window));
+    dom.consume_user_activation(window);
+    assert!(!dom.has_transient_activation(window, now));
+    assert!(dom.has_sticky_activation(window));
 }
 
 #[test]
