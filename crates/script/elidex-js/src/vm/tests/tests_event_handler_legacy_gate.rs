@@ -3,7 +3,8 @@
 //! binds stays a ReferenceError there, and no property appears on the Window.
 //!
 //! Each script writes `window.ran` first, so a test does not pass because no
-//! handler was called.
+//! handler was called. The error is told apart from any other by a catch
+//! in the handler's body, which throws it on to be reported.
 
 #![cfg(all(feature = "engine", feature = "compat-webapi"))]
 
@@ -23,19 +24,32 @@ fn parsed_cell(body: &str, script: &str) -> (String, u32) {
     count_reports(|| parsed_page_cell(true, &html, "globalThis.r = [];", script))
 }
 
-/// `name` was not made and the handler ran: `r` is then `true,false`.
+/// The body of a handler that runs `statement`, which writes to an undeclared
+/// name. It has no double quote, so it can stand in an HTML attribute.
+fn body_of(statement: &str) -> String {
+    format!("window.ran = true; try {{ {statement} }} catch (e) {{ window.caught = e; throw e }}")
+}
+
+/// The handler ran, `name` was not made, and what its write threw is a
+/// ReferenceError that names it: `r` is then `true,false,true`.
 fn outcome(name: &str) -> String {
-    format!("r.push(window.ran === true, '{name}' in window);")
+    format!(
+        "r.push(window.ran === true, '{name}' in window,
+             window.caught instanceof ReferenceError && window.caught.message.includes('{name}'));"
+    )
 }
 
 fn assert_refused_in_the_handler((got, reports): (String, u32)) {
-    assert_eq!((got.as_str(), reports), ("true,false", 1));
+    assert_eq!((got.as_str(), reports), ("true,false,true", 1));
 }
 
 #[test]
 fn a_handler_from_the_parser_keeps_the_error() {
     assert_refused_in_the_handler(parsed_cell(
-        r#"<body><div id="d" onclick="window.ran = true; fromParser = 1"></div></body>"#,
+        &format!(
+            r#"<body><div id="d" onclick="{}"></div></body>"#,
+            body_of("fromParser = 1")
+        ),
         &format!(
             "document.getElementById('d').dispatchEvent(new Event('click')); {}",
             outcome("fromParser")
@@ -46,8 +60,9 @@ fn a_handler_from_the_parser_keeps_the_error() {
 #[test]
 fn a_handler_from_set_attribute_keeps_the_error() {
     assert_refused_in_the_handler(cell(&format!(
-        "el.setAttribute('onclick', 'window.ran = true; fromSetAttribute = 1');
+        "el.setAttribute('onclick', '{}');
          el.dispatchEvent(new Event('click')); {}",
+        body_of("fromSetAttribute = 1"),
         outcome("fromSetAttribute")
     )));
 }
@@ -55,8 +70,9 @@ fn a_handler_from_set_attribute_keeps_the_error() {
 #[test]
 fn a_handler_from_inner_html_keeps_the_error() {
     assert_refused_in_the_handler(cell(&format!(
-        r#"el.innerHTML = '<button onclick="window.ran = true; fromInnerHtml = 1">x</button>';
+        r#"el.innerHTML = '<button onclick="{}">x</button>';
          el.firstChild.dispatchEvent(new Event('click')); {}"#,
+        body_of("fromInnerHtml = 1"),
         outcome("fromInnerHtml")
     )));
 }
@@ -64,8 +80,9 @@ fn a_handler_from_inner_html_keeps_the_error() {
 #[test]
 fn a_handler_of_a_clone_keeps_the_error() {
     assert_refused_in_the_handler(cell(&format!(
-        "el.setAttribute('onclick', 'window.ran = true; fromClone = 1');
+        "el.setAttribute('onclick', '{}');
          el.cloneNode(true).dispatchEvent(new Event('click')); {}",
+        body_of("fromClone = 1"),
         outcome("fromClone")
     )));
 }
@@ -73,9 +90,9 @@ fn a_handler_of_a_clone_keeps_the_error() {
 #[test]
 fn a_function_inside_a_handler_keeps_the_error() {
     assert_refused_in_the_handler(cell(&format!(
-        "el.setAttribute('onclick',
-             'window.ran = true; (function () {{ fromNested = 1 }})()');
+        "el.setAttribute('onclick', '{}');
          el.dispatchEvent(new Event('click')); {}",
+        body_of("(function () { fromNested = 1 })()"),
         outcome("fromNested")
     )));
 }
@@ -83,8 +100,9 @@ fn a_function_inside_a_handler_keeps_the_error() {
 #[test]
 fn a_window_handler_on_body_keeps_the_error() {
     assert_refused_in_the_handler(cell(&format!(
-        "document.body.setAttribute('onhashchange', 'window.ran = true; fromBody = 1');
+        "document.body.setAttribute('onhashchange', '{}');
          window.dispatchEvent(new Event('hashchange')); {}",
+        body_of("fromBody = 1"),
         outcome("fromBody")
     )));
 }
@@ -94,12 +112,13 @@ fn a_window_handler_on_body_keeps_the_error() {
 fn the_onerror_attribute_keeps_the_error() {
     let got = parsed_cell(
         r#"<body onerror="window.seen = [event, source, lineno, colno, error].join();
-             fromAttribute = event"></body>"#,
+             try { fromAttribute = event } catch (e) { window.caught = e; throw e }"></body>"#,
         "window.dispatchEvent(new ErrorEvent('error',
              { message: 'boom', filename: 'f.js', lineno: 2, colno: 3, error: 7 }));
-         r.push(window.seen, 'fromAttribute' in window);",
+         r.push(window.seen, 'fromAttribute' in window,
+             window.caught instanceof ReferenceError && window.caught.message.includes('fromAttribute'));",
     );
-    assert_eq!(got, ("boom,f.js,2,3,7,false".to_string(), 1));
+    assert_eq!(got, ("boom,f.js,2,3,7,false,true".to_string(), 1));
 }
 
 /// A handler that a script assigns is a function of that script.

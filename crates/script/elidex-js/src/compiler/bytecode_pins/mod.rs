@@ -26,7 +26,8 @@
 //! then fail. Who may renew what (`docs/plans/2026-12-vm-legacy-semantics.md`):
 //! a core PR outside the LegacySemantics program that changes what the compiler
 //! emits renews the files that change, with the diff in its review. A PR of
-//! that program renews neither `strict.txt` nor `non_strict.txt`; in
+//! that program adds entries for new sources to `strict.txt` and
+//! `non_strict.txt`, in a commit of its own, and changes none of them; in
 //! `non_strict_legacy.txt` it changes only the sites it switches on, and none
 //! in strict code.
 //!

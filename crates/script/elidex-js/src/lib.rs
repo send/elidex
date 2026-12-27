@@ -17,8 +17,9 @@
 //! legacy hoisting of function declarations in blocks belong to
 //! LegacySemantics; the Annex B features (HTML-like comments, the
 //! `Object.prototype.__proto__` accessor, relaxed `RegExp` syntax in non-unicode
-//! mode) belong to AnnexB. What the crate has of LegacySemantics is in
-//! `compiler/legacy.rs` and `vm/legacy/`. See `docs/design` for rationale.
+//! mode) belong to AnnexB. The lowering of LegacySemantics is in
+//! `compiler/legacy.rs` and the bodies of its instructions are in `vm/legacy/`.
+//! See `docs/design` for rationale.
 
 // Source positions are always < 4GB in a JS parser.
 #![allow(clippy::cast_possible_truncation)]

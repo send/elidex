@@ -22,8 +22,9 @@ use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
 use crate::vm::CompileOptions;
 
-/// `script` as strict code, which every script of this file is but for those of
-/// `not_strict`.
+/// `script` as strict code. The twins of the tests of strict code run their
+/// scripts without the directive: through [`not_strict`] or through
+/// `script_evaluation::check_after`.
 fn strict(script: &str) -> String {
     format!("'use strict'; {script}")
 }

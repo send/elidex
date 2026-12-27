@@ -14,7 +14,7 @@
 
 `ElidexJsEngine` implements `ScriptEngine`. The VM binds the current session and DOM for a batch of script execution. Bindings in `vm/host` validate receivers, marshal values and invoke engine-independent operations. The wrapper store in `HostData` and the VM's GC maintain JS reachability. Unbind retires batch-scoped registrations. Primary registrations survive between batches of the same document and are released at document teardown.
 
-LegacySemantics, the ECMAScript compat semantics, is built under `compat-webapi`: the compiler lowers its sites in `compiler/legacy.rs`, and its instruction bodies are in `vm/legacy/`.
+The lowering and the instructions of LegacySemantics, the ECMAScript compat semantics, are built under `compat-webapi`: the compiler lowers its sites in `compiler/legacy.rs`, and the instruction bodies are in `vm/legacy/`.
 
 The DOM bridge takes the session's notification records after the operation. The observer code queues records for interested observers and schedules a notification microtask on the agent. The VM drains that queue at a microtask checkpoint, alongside promise reactions. Wasm host calls must hand off their effects at the same boundary. The missing observer delivery is tracked by `#11-wasm-dom-op-mutation-records-not-delivered`.
 

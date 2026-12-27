@@ -456,7 +456,7 @@ Found 2026-12-27 by searching `crates/script`, `docs/architecture` and `docs/des
 
 | Text | Change |
 |---|---|
-| `lib.rs`: title, "strict mode baseline", "Design Policy: No Annex B" | the parser takes strict syntax; `with`, octal literals and functions in blocks belong to LegacySemantics, the rest of the list to AnnexB; what the crate has of LegacySemantics is in `compiler/legacy.rs` and `vm/legacy/` |
+| `lib.rs`: title, "strict mode baseline", "Design Policy: No Annex B" | the parser takes strict syntax; `with`, octal literals and functions in blocks belong to LegacySemantics, the rest of the list to AnnexB; the lowering of LegacySemantics is in `compiler/legacy.rs` and its instruction bodies are in `vm/legacy/` |
 | `lexer/mod.rs`, `parser/mod.rs`: "Always strict mode. No Annex B (see crate-level docs)" | "strict-mode syntax only", since the heading it points to changes |
 | `Cargo.toml`: `description`; the comment on `compat-webapi` | an engine, not only a parser; the feature also builds LegacySemantics |
 | `bytecode/opcode.rs`: `ResolveGlobal` ("for `SetGlobalRef` only"); `SetGlobalRef` | both consumers; `SetGlobalRef` is PutValue with [[Strict]] true |
