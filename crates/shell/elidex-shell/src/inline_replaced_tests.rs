@@ -3,13 +3,11 @@
 //! and painted once.
 //! The items stay at the line's top until baseline alignment (`#11-inline-baseline-alignment`).
 
-use std::sync::Arc;
-
 use super::pipeline::build_paged_pipeline;
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_ecs::{Entity, ImageData};
 use elidex_plugin::{EdgeSizes, PageGeometry, Point, Rect, Size};
-use elidex_render::{DisplayItem, DisplayList, IframeDisplayList};
+use elidex_render::{DisplayItem, DisplayList};
 
 /// The default family `serif` has no font on the Linux CI, and text without a font is not painted.
 const BASE: &str = "* { font-family: Arial, Liberation Sans, DejaVu Sans, Noto Sans } \
@@ -235,18 +233,13 @@ fn a_printed_inline_image_is_painted_in_its_place() {
 
 #[test]
 fn an_iframe_stays_between_the_words_with_its_page() {
-    let mut p = page(
+    let p = page(
         "<p>AA<iframe id='f'></iframe>CCC</p>",
         "p { width: 600px }",
         &[],
     );
     let frame = node(&p, "f");
-    let inner = Arc::new(DisplayList::default());
-    p.dom
-        .world_mut()
-        .insert_one(frame, IframeDisplayList(Arc::clone(&inner)))
-        .unwrap();
-    re_render(&mut p);
+    let id = p.dom.iframe_navigable(frame).expect("a connected frame");
     assert_between_the_words(&p, "f", 0.);
     let found = rect(&p, "f");
     assert_eq!(found.size, Size::new(300., 150.));
@@ -254,9 +247,9 @@ fn an_iframe_stays_between_the_words_with_its_page() {
         .display_list
         .ungrouped_items()
         .filter_map(|item| match item {
-            DisplayItem::SubDisplayList { clip, list, .. } if Arc::ptr_eq(list, &inner) => {
-                Some(*clip)
-            }
+            DisplayItem::Frame {
+                navigable, clip, ..
+            } if *navigable == id => Some(*clip),
             _ => None,
         })
         .collect();

@@ -659,7 +659,7 @@ fn same_document_step(
     // `re_render` applies + clamps it against the content size, echoes
     // `scrollX`/`scrollY` + the document-root `ScrollState`, flushes any popstate
     // handler's DOM mutations, and rebuilds the display list — NOT an inline set +
-    // `send_display_list` (which would ship the offset un-applied).
+    // `send_picture` (which would ship the offset un-applied).
     if let Some(offset) = offset {
         state.viewport_scroll.scroll_offset = offset;
     }

@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use elidex_ecs::ScrollState;
 use elidex_navigation::NavigationController;
 use elidex_plugin::SecurityOrigin;
-use elidex_render::DisplayList;
+use elidex_render::PictureUpdate;
 
 use crate::ipc::LocalChannel;
 use crate::PipelineResult;
@@ -85,11 +85,11 @@ pub enum BrowserToIframe {
 pub enum IframeToBrowser {
     /// Request permission to sample this live document at the next opportunity.
     RequestFrame(crate::DocumentGeneration),
-    /// A new display list is ready for compositing into the parent.
-    DisplayListReady {
-        display_list: DisplayList,
-        needs_animation_frame: bool,
-    },
+    /// The document's new display list, as the page's list of its own picture.
+    Picture(PictureUpdate),
+    /// Whether the document needs an animation frame. Sent when the answer is not the
+    /// one told last, which is `true` for a new thread.
+    WantsAnimationFrame(bool),
     /// The document of this generation has run its initial scripts: it has
     /// finished loading.
     DocumentLoaded(crate::DocumentGeneration),
@@ -110,23 +110,16 @@ pub struct InProcessIframe {
     pub scroll_state: ScrollState,
     /// Whether this iframe needs a re-render on the next frame.
     pub needs_render: bool,
-    /// Cached `Arc<DisplayList>` to avoid re-cloning on every parent render.
-    /// Updated only when `needs_render` is true and re-render completes.
-    pub cached_display_list: Option<std::sync::Arc<DisplayList>>,
 }
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.
 pub struct OutOfProcessIframe {
     pub(crate) generation: crate::DocumentGeneration,
+    /// What the thread told last ([`IframeToBrowser::WantsAnimationFrame`]), `true`
+    /// before it tells anything. `false` once the thread is gone.
     pub(crate) needs_animation_frame: bool,
     /// IPC channel to the iframe thread.
     pub channel: LocalChannel<BrowserToIframe, IframeToBrowser>,
-    /// Latest display list received from the iframe thread.
-    ///
-    /// Updated atomically when `IframeToBrowser::DisplayListReady` is received.
-    /// The parent thread always renders the most recent snapshot; stale frames
-    /// are acceptable and will be replaced on the next update.
-    pub display_list: DisplayList,
     /// Handle to the iframe's content thread.
     pub thread: Option<JoinHandle<()>>,
 }

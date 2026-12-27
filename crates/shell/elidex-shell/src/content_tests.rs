@@ -9,7 +9,7 @@ use std::time::Duration;
 /// PR-A: a content-initiated frame must **wake** the browser event loop so it
 /// reaches a rendering opportunity (WHATWG HTML §8.1.7.3) under
 /// `ControlFlow::Wait`. Inject a counting `WakeHandle` and assert the initial
-/// `DisplayListReady` send (via `BrowserChannel`) invoked it.
+/// picture send (via `BrowserChannel`) invoked it.
 #[test]
 fn content_thread_wake_fires_on_display_list() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -36,9 +36,9 @@ fn content_thread_wake_fires_on_display_list() {
         wake,
     );
 
-    // The content thread sends an initial DisplayListReady on startup.
+    // The content thread sends an initial picture on startup.
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     // The send routes through `BrowserChannel`, which calls `wake()` right after
     // the channel send — poll briefly for it to land (the wake runs on the
@@ -53,7 +53,7 @@ fn content_thread_wake_fires_on_display_list() {
     }
     assert!(
         fired,
-        "content-initiated DisplayListReady must invoke the injected wake"
+        "content-initiated picture must invoke the injected wake"
     );
 
     browser.send(BrowserToContent::Shutdown).unwrap();
@@ -118,9 +118,9 @@ fn content_thread_startup_and_shutdown() {
         "div { display: block; }".to_string(),
     );
 
-    // Should receive initial DisplayListReady.
+    // Should receive the initial picture.
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     // Send shutdown.
     browser.send(BrowserToContent::Shutdown).unwrap();
@@ -151,9 +151,9 @@ fn content_thread_mouse_move() {
         })
         .unwrap();
 
-    // Should get a DisplayListReady (hover state change triggers re-render).
+    // Should get a picture (hover state change triggers re-render).
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -210,9 +210,9 @@ fn content_thread_click() {
         }))
         .unwrap();
 
-    // Should get a DisplayListReady.
+    // Should get a picture.
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -261,7 +261,7 @@ fn content_thread_mouse_release_clears_active() {
         .send(BrowserToContent::MouseRelease { button: 0 })
         .unwrap();
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -320,7 +320,7 @@ fn content_thread_with_script() {
 
     // Should get updated display list.
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -370,7 +370,7 @@ fn content_thread_keyboard() {
         .unwrap();
 
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -404,9 +404,9 @@ fn content_thread_mouse_wheel_scrolls_viewport() {
         })
         .unwrap();
 
-    // Should get a DisplayListReady from the re-render triggered by scroll.
+    // Should get a picture from the re-render triggered by scroll.
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -436,7 +436,7 @@ fn content_thread_mouse_wheel_no_scroll_overflow_hidden() {
         })
         .unwrap();
 
-    // Should timeout (no DisplayListReady because scroll was blocked).
+    // Should timeout (no picture because scroll was blocked).
     let result = browser.recv_timeout(Duration::from_millis(200));
     assert!(result.is_err());
 
@@ -506,7 +506,7 @@ fn content_thread_viewport_resize_updates_scroll() {
         .unwrap();
 
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     // Now scroll should work with the new dimensions. The wheel is mapped against the
     // post-resize placement (seq 1, set by the SetViewport above), so it carries
@@ -520,7 +520,7 @@ fn content_thread_viewport_resize_updates_scroll() {
         .unwrap();
 
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
+    assert!(matches!(msg, ContentToBrowser::Picture(_)));
 
     browser.send(BrowserToContent::Shutdown).unwrap();
     handle.join().unwrap();
@@ -986,5 +986,5 @@ fn hidden_repaint_keeps_page_timer_script_and_ipc_running() {
         probe_attr(&state.pipeline, "probe", "data-fired").as_deref(),
         Some("yes")
     );
-    assert!(super::test_support::count_display_lists(&browser) > 0);
+    assert!(super::test_support::count_pictures(&browser) > 0);
 }

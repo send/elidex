@@ -220,7 +220,7 @@ fn grouping_media_matches_and_repaint_link() {
 }
 
 fn check_grouping_repaint(link: bool) {
-    use super::test_support::{count_display_lists, drain_browser, eval};
+    use super::test_support::{count_pictures, drain_browser, eval};
     use elidex_css::media::ColorScheme;
     use elidex_plugin::{ComputedStyle, CssColor};
     use elidex_script_session::HostDriver;
@@ -304,7 +304,7 @@ fn check_grouping_repaint(link: bool) {
                 break;
             }
         }
-        assert!(count_display_lists(&browser) > 0, "{link} {edit}");
+        assert!(count_pictures(&browser) > 0, "{link} {edit}");
         check(&mut state.pipeline, expected, color);
     }
 }

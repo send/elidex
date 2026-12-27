@@ -3,7 +3,7 @@
 
 use super::super::{pump_turn_within, ContentState};
 use super::PRE_VERSION_RENDER;
-use crate::content::test_support::{build_test_content_state, count_display_lists};
+use crate::content::test_support::{build_test_content_state, take_sends};
 use elidex_plugin::{ComputedStyle, CssColor};
 use elidex_script_session::HostDriver;
 use std::time::Duration;
@@ -147,8 +147,8 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
             .item:not(:last-of-type) > #inner {{ background-color: red }}
         "
         );
-        let (mut state, browser) = build_test_content_state(HTML, &css);
-        count_display_lists(&browser);
+        let (mut state, _browser) = build_test_content_state(HTML, &css);
+        take_sends(&mut state);
         script(
             &mut state,
             "for (const id of ['p','q','a','b','c','d','e']) window[id] = document.getElementById(id);",
@@ -197,7 +197,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 PRE_VERSION_RENDER.with(|sample| sample.set(None));
                 assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
                 assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
-                assert_eq!(count_display_lists(&browser), 1);
+                assert_eq!(take_sends(&mut state), 1);
                 assert_eq!(state.last_render_dom_version, after);
             }
             check_styles(
@@ -208,7 +208,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 results[1].contains('c'),
             );
             assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
-            assert_eq!(count_display_lists(&browser), 0);
+            assert_eq!(take_sends(&mut state), 0);
         }
     }
 }

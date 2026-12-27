@@ -25,8 +25,8 @@ use elidex_navigation::{DrainCoordinator, DrainHost};
 use elidex_script_session::HostDriver;
 
 use super::test_support::{
-    base, build_test_content_state_with_url, count_display_lists, drain_browser,
-    seed_same_document_pair,
+    base, build_test_content_state_with_url, count_pictures, drain_browser,
+    seed_same_document_pair, take_sends,
 };
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
@@ -135,7 +135,7 @@ fn nav_vs_traversal_supersede_lands_on_back_target() {
             "{script}: the in-range back() supersedes the same-turn nav (queued for Phase 2)"
         );
         assert_eq!(
-            count_display_lists(&browser),
+            count_pictures(&browser),
             0,
             "{script}: the /b nav was discarded — no pre-send display list"
         );
@@ -199,7 +199,7 @@ fn noop_traversal_peek_classify_does_not_defer_trailing_intents() {
     // pending) → it drained and shipped its pre-send display list and that of the
     // error document.
     assert_eq!(
-        count_display_lists(&browser),
+        count_pictures(&browser),
         2,
         "the /y nav was NOT suppressed by the no-op traversal (it drained + committed)"
     );
@@ -211,7 +211,7 @@ fn noop_traversal_peek_classify_does_not_defer_trailing_intents() {
 /// a Turn-2 `<a href>` click's default is suppressed and the Turn-2 nav discarded.
 #[test]
 fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
-    let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
+    let (mut state, _browser) = build_test_content_state_with_url("<p>doc</p>", base());
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a
 
     // Turn 1: back() enqueued, Phase 2 NOT pumped (the traversal stays queued).
@@ -221,7 +221,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
         state.traversal_queue().has_pending_traversal(),
         "Turn-1 back() left queued (no Phase-2 pump)"
     );
-    drain_browser(&browser);
+    take_sends(&mut state);
 
     // Turn 2: a link handler runs location.assign('/c') while the Turn-1 traversal
     // is still queued. Phase 1c drains-and-discards /c; the suppression predicate
@@ -236,7 +236,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
         "the still-pending cross-turn traversal suppresses the Turn-2 link default (E1)"
     );
     assert_eq!(
-        count_display_lists(&browser),
+        take_sends(&mut state),
         0,
         "the Turn-2 /c nav was drain-and-discarded (no pre-send display list)"
     );
@@ -357,7 +357,7 @@ fn stacked_back_back_second_traversal_is_a_noop() {
         Some("https://example.com/a"),
         "Phase 1 only enqueued (cursor unmoved on /a)"
     );
-    drain_browser(&browser);
+    take_sends(&mut state);
 
     // Phase 2: the 1st back applies (same-document, /a → base, ships ONE frame); the
     // 2nd back re-peeks from base, finds no prior entry → a NO-OP that ships nothing.
@@ -372,7 +372,7 @@ fn stacked_back_back_second_traversal_is_a_noop() {
         "landed on base — the 1st back applied, the 2nd was absorbed as a no-op"
     );
     assert_eq!(
-        count_display_lists(&browser),
+        take_sends(&mut state),
         1,
         "exactly ONE frame ships: the 1st same-document apply; the 2nd no-op ships nothing"
     );
@@ -383,7 +383,7 @@ fn stacked_back_back_second_traversal_is_a_noop() {
 /// traversal. The traversal defers to Phase 2, so `own_context_action == false`
 /// and the drain ships nothing; `suppress_default` is true (a traversal is
 /// pending), which suppresses the `<a href>` default. The bug: the click handler's
-/// early `return` on `suppress_default` SKIPPED `send_display_list()`, stranding
+/// early `return` on `suppress_default` SKIPPED `send_picture()`, stranding
 /// the DOM-mutating `re_render()`'d frame until Phase 2 (never sent if Phase 2's
 /// apply fails). The fix ships the frame keyed on `!drained.shipped`, decoupled
 /// from default-suppression — so a display list IS sent this turn.
@@ -414,7 +414,7 @@ fn click_ships_mutated_frame_when_default_suppressed_by_pending_traversal() {
         "the handler's history.back() queued an in-range traversal (the default is suppressed)"
     );
     assert!(
-        count_display_lists(&browser) >= 1,
+        count_pictures(&browser) >= 1,
         "the DOM-mutating re_render'd frame ships THIS turn (not stranded by suppress_default) — F3"
     );
 }

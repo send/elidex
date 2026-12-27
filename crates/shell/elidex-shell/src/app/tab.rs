@@ -1,12 +1,12 @@
 //! Tab management for multi-tab browsing.
 //!
-//! Each tab owns a dedicated content thread, display list, and chrome state.
+//! Each tab owns a dedicated content thread, picture, and chrome state.
 
 use std::thread::JoinHandle;
 use std::time::Instant;
 
 use elidex_net::broker::NetworkFamily;
-use elidex_render::DisplayList;
+use elidex_render::Picture;
 
 use crate::chrome::ChromeState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -43,7 +43,8 @@ pub(super) struct Tab {
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
     pub(super) chrome: ChromeState,
-    pub(super) display_list: DisplayList,
+    /// The page's display list and those of its frames, as the thread sent them last.
+    pub(super) picture: Picture,
     pub(super) window_title: String,
     /// The serialized origin of the tab's current URL (e.g. `"https://example.com"`).
     /// Used for same-origin filtering of `StorageEvent` broadcasts (WHATWG HTML §12.2.1).
@@ -70,7 +71,7 @@ impl Tab {
             can_go_back: false,
             can_go_forward: false,
             chrome,
-            display_list: DisplayList::default(),
+            picture: Picture::default(),
             window_title,
             current_origin: None,
         }

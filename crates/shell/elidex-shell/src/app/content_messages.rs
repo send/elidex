@@ -49,9 +49,9 @@ impl App {
                 };
                 drained += 1;
                 match msg {
-                    ContentToBrowser::DisplayListReady(dl) => {
+                    ContentToBrowser::Picture(update) => {
                         redraw = true;
-                        tab.display_list = dl;
+                        tab.picture.apply(update);
                     }
                     ContentToBrowser::TitleChanged(title) => {
                         redraw = true;
