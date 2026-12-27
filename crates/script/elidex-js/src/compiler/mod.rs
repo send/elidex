@@ -15,6 +15,7 @@ mod expr_member;
 mod expr_object;
 mod expr_ops;
 pub mod function;
+mod legacy;
 mod pattern_node;
 pub mod resolve;
 mod stmt;
@@ -30,6 +31,7 @@ use crate::vm::CompileOptions;
 
 use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
+use legacy::Lowering;
 use resolve::build_function_scopes;
 
 /// Compilation error.
@@ -89,13 +91,13 @@ pub(crate) fn compile(
     program: &Program,
     analysis: &ScopeAnalysis,
     source: &str,
-    _options: CompileOptions,
+    options: CompileOptions,
 ) -> Result<CompiledScript, CompileError> {
     let mut func_scopes = build_function_scopes(analysis)?;
 
     let is_strict = analysis.scopes.first().is_some_and(|s| s.is_strict);
 
-    let mut fc = FunctionCompiler::new(0, 0, is_strict);
+    let mut fc = FunctionCompiler::new(0, 0, is_strict, Lowering::new(options));
 
     initialize_var_slots(&mut fc, &func_scopes, 0);
     compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;

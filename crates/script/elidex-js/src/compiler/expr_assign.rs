@@ -13,6 +13,7 @@ use super::expr::compile_expr;
 use super::expr_member::{compile_member_ref, peel_paren, MemberRef};
 use super::expr_ops::compound_op_to_opcode;
 use super::function::FunctionCompiler;
+use super::legacy::Lowered;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::stmt_destructure::compile_assignment_pattern;
 use super::{CompileError, CompileErrorKind};
@@ -151,7 +152,19 @@ pub(super) enum StoreVia {
     /// [`compile_identifier_store`].
     Name,
     /// The reference that `Op::ResolveGlobal` pushed.
-    Reference { name: u32, span: Span },
+    Reference {
+        name: u32,
+        span: Span,
+        form: WriteForm,
+    },
+}
+
+/// Which form writes through a held reference: LegacySemantics gives only the
+/// plain `=` an instruction of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WriteForm {
+    PlainAssignment,
+    Other,
 }
 
 /// Whether [`emit_reference_for_store`] pushes a reference for `atom`.
@@ -189,7 +202,11 @@ pub(super) fn emit_reference_for_store(
     let ic = fc.alloc_ic_slot()?;
     fc.source_map.add(fc.pc(), span);
     fc.emit_u32_u32(Op::ResolveGlobal, name, ic);
-    Ok(StoreVia::Reference { name, span })
+    Ok(StoreVia::Reference {
+        name,
+        span,
+        form: WriteForm::Other,
+    })
 }
 
 /// The store of `atom` by what [`emit_reference_for_store`] returned for it:
@@ -208,10 +225,12 @@ pub(super) fn compile_store_via(
         StoreVia::Name => {
             compile_identifier_store(fc, prog, analysis, func_scopes, atom, store)?;
         }
-        StoreVia::Reference { name, span } => {
+        StoreVia::Reference { name, span, form } => {
             let ic = fc.alloc_ic_slot()?;
             fc.source_map.add(fc.pc(), span);
-            fc.emit_u32_u32(Op::SetGlobalRef, name, ic);
+            if fc.lowering.store_global_name(fc, analysis, name, ic, form) == Lowered::Declined {
+                fc.emit_u32_u32(Op::SetGlobalRef, name, ic);
+            }
         }
     }
     Ok(())
@@ -259,6 +278,18 @@ impl AssignRef {
             } => 1,
             Self::Member(member) => member.ref_slots(),
         }
+    }
+
+    /// The same place, for the write of a plain `=`.
+    fn plain_assignment(mut self) -> Self {
+        if let Self::Name {
+            via: StoreVia::Reference { form, .. },
+            ..
+        } = &mut self
+        {
+            *form = WriteForm::PlainAssignment;
+        }
+        self
     }
 
     /// `[ref... -- ref... value]`: the old value, with the reference kept.
@@ -425,9 +456,12 @@ pub(super) fn compile_assignment(
         place.load_keep(fc, prog, analysis, func_scopes)?;
     }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
-    if op != AssignOp::Assign {
+    let place = if op == AssignOp::Assign {
+        place.plain_assignment()
+    } else {
         fc.emit(compound_op_to_opcode(op));
-    }
+        place
+    };
     place.store(fc, prog, analysis, func_scopes)
 }
 
@@ -542,7 +576,12 @@ mod tests {
         let name = program.interner.lookup("x");
         for owner in [1, 2] {
             let index = analysis.function_roots[owner];
-            let mut fc = FunctionCompiler::new(owner, index, true);
+            let mut fc = FunctionCompiler::new(
+                owner,
+                index,
+                true,
+                crate::compiler::legacy::Lowering::declines(),
+            );
             let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis).unwrap();
             assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 2);
             assert!(!rejects_write(

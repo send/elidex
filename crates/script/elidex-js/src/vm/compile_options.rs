@@ -11,13 +11,18 @@ use super::VmInner;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CompileOptions {
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    #[allow(dead_code)] // The compiler does not read it yet.
     legacy_semantics: bool,
     /// Keeps the literal private where there is no other field.
     _private: (),
 }
 
 impl CompileOptions {
+    /// Whether the compiler may emit the instructions of LegacySemantics.
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    pub(crate) fn installs_legacy_semantics(self) -> bool {
+        self.legacy_semantics
+    }
+
     /// The options of an event handler's function: nothing is installed,
     /// whatever the realm's policy is.
     #[cfg(feature = "engine")]
@@ -35,6 +40,16 @@ impl CompileOptions {
         Self {
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             legacy_semantics: false,
+            _private: (),
+        }
+    }
+
+    /// Options with LegacySemantics installed, for tests that compile without a
+    /// VM.
+    #[cfg(all(test, feature = "engine", feature = "compat-webapi"))]
+    pub(crate) fn installed() -> Self {
+        Self {
+            legacy_semantics: true,
             _private: (),
         }
     }

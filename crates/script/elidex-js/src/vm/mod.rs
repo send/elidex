@@ -50,6 +50,8 @@ mod inner;
 mod instance_elements;
 pub mod interpreter;
 mod interpreter_call;
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+mod legacy;
 mod lifecycle;
 mod native_context;
 mod natives;

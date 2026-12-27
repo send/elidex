@@ -207,6 +207,13 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                Op::LegacySetGlobalRef => {
+                    let store = self.read_global_store()?;
+                    if let Err(e) = self.legacy_set_global_ref(func_id, store) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::InitializeGlobalBinding => {
                     let name_idx = self.read_u32_op();
                     let name = self.constant_to_string_id(func_id, name_idx)?;

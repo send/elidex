@@ -6,6 +6,10 @@
 //! without the directive, and the `nested/` sources, in which a directive
 //! makes one function of the source strict and not the others.
 //!
+//! `non_strict_legacy.txt` holds, of the sources of `non_strict.txt`, the
+//! entries that differ when LegacySemantics is installed (`legacy.rs`); the
+//! other two files are the code with nothing installed.
+//!
 //! `non_strict.txt` has strict code too: the functions that a `nested/`
 //! directive covers, and the code of the `class/` sources (§11.2.2).
 //!
@@ -15,7 +19,7 @@
 //!
 //! # Renewal
 //!
-//! `ELIDEX_RENEW_BYTECODE_PINS=1` writes both files, and the tests then fail.
+//! `ELIDEX_RENEW_BYTECODE_PINS=1` writes the files of the build, and the tests then fail.
 //! Who may renew what (`docs/plans/2026-12-vm-legacy-semantics.md` §6): a core
 //! PR outside the LegacySemantics program that changes what the compiler emits
 //! renews both files, with the diff in its review. A PR of that program never
@@ -25,11 +29,13 @@
 //! CI runs the tests with all features. The rows without `compat-webapi` are
 //! run by hand for each PR of the program.
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+mod legacy;
 mod sources;
 
 use std::fmt::Write as _;
 
-use crate::bytecode::compiled::{CompiledFunction, Constant, FunctionName};
+use crate::bytecode::compiled::{CompiledFunction, CompiledScript, Constant, FunctionName};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
 use crate::vm::CompileOptions;
@@ -57,9 +63,13 @@ fn bytes_of(func: &CompiledFunction, place: &str, out: &mut String) {
     }
 }
 
-fn entry(source: &Source) -> String {
-    let script = compile_script(&source.text, CompileOptions::not_installed())
-        .unwrap_or_else(|e| panic!("{} does not compile: {e}", source.name));
+fn compiled(source: &Source, options: CompileOptions) -> CompiledScript {
+    compile_script(&source.text, options)
+        .unwrap_or_else(|e| panic!("{} does not compile: {e}", source.name))
+}
+
+fn entry(source: &Source, options: CompileOptions) -> String {
+    let script = compiled(source, options);
     let mut out = format!(
         "{ENTRY}{}\n----- source\n{}\n----- disassembly\n{}----- bytes\n",
         source.name,
@@ -102,20 +112,30 @@ fn first_difference(pinned: &str, actual: &str) -> String {
     }
 }
 
-fn check(file: &str, pinned: &str, sources: &[Source]) {
-    let actual: Vec<_> = sources.iter().map(|s| (&s.name, entry(s))).collect();
-    let whole: String = actual.iter().map(|(_, text)| text.as_str()).collect();
+/// The entries of `sources` compiled with nothing installed.
+fn core_entries(sources: &[Source]) -> Vec<(&String, String)> {
+    let core = |s| entry(s, CompileOptions::not_installed());
+    sources.iter().map(|s| (&s.name, core(s))).collect()
+}
 
+/// Write `file` anew if the renewal asks for it, else compare.
+fn check(file: &str, pinned: &str, actual: &[(&String, String)]) {
     if std::env::var(RENEW).is_ok_and(|v| v == "1") {
         let crate_dir = std::env::var_os("CARGO_MANIFEST_DIR")
             .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time");
         let path = std::path::Path::new(&crate_dir)
             .join("src/compiler/bytecode_pins")
             .join(file);
-        std::fs::write(&path, &whole).expect("write the pinned text");
+        let whole: String = actual.iter().map(|(_, text)| text.as_str()).collect();
+        std::fs::write(&path, whole).expect("write the pinned text");
         panic!("{RENEW}=1 renewed {file}: run again without it");
     }
+    compare(file, pinned, actual);
+}
 
+/// Fail unless the entries of `pinned` are those of `actual`.
+fn compare(file: &str, pinned: &str, actual: &[(&String, String)]) {
+    let whole: String = actual.iter().map(|(_, text)| text.as_str()).collect();
     // A checkout may convert the line endings.
     let pinned = pinned.replace("\r\n", "\n");
     if pinned == whole {
@@ -123,7 +143,7 @@ fn check(file: &str, pinned: &str, sources: &[Source]) {
     }
     let old = entries(&pinned);
     let mut report = String::new();
-    for (name, text) in &actual {
+    for (name, text) in actual {
         match old.iter().find(|(n, _)| n == name) {
             None => {
                 let _ = writeln!(report, "{name}: not in the file");
@@ -136,7 +156,7 @@ fn check(file: &str, pinned: &str, sources: &[Source]) {
     }
     for (name, _) in &old {
         if !actual.iter().any(|(n, _)| n.as_str() == *name) {
-            let _ = writeln!(report, "{name}: no longer in the list of sources");
+            let _ = writeln!(report, "{name}: pinned, but not among the compiled entries");
         }
     }
     panic!("{file} differs from what the compiler emits:\n{report}");
@@ -144,7 +164,12 @@ fn check(file: &str, pinned: &str, sources: &[Source]) {
 
 #[test]
 fn strict_bytecode_is_as_pinned() {
-    check("strict.txt", include_str!("strict.txt"), &strict_sources());
+    let sources = strict_sources();
+    check(
+        "strict.txt",
+        include_str!("strict.txt"),
+        &core_entries(&sources),
+    );
 }
 
 #[test]
@@ -152,7 +177,7 @@ fn non_strict_bytecode_is_as_pinned() {
     check(
         "non_strict.txt",
         include_str!("non_strict.txt"),
-        &non_strict_sources(),
+        &core_entries(&non_strict_sources()),
     );
 }
 

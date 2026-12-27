@@ -478,7 +478,7 @@ mod tests {
             let func_scopes = build_function_scopes(&analysis).unwrap();
             (output.program, analysis, func_scopes)
         };
-        let mut fc = FunctionCompiler::new(0, 0, true);
+        let mut fc = FunctionCompiler::new(0, 0, true, super::super::legacy::Lowering::declines());
         super::super::initialize_var_slots(&mut fc, &func_scopes, 0);
         super::super::compile_body(
             &mut fc,

@@ -203,7 +203,7 @@ impl VmInner {
 
     /// The property of the object record that `name` refers to, own or
     /// inherited.
-    fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
+    pub(super) fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
         coerce::locate_property(self, self.global_object, PropertyKey::String(name))
     }
 
@@ -214,7 +214,7 @@ impl VmInner {
     }
 
     /// SetMutableBinding of the declarative record.
-    fn set_declarative_value(
+    pub(super) fn set_declarative_value(
         &mut self,
         position: usize,
         name: StringId,
