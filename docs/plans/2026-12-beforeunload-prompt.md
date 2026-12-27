@@ -185,7 +185,7 @@ This is the only change in `crates/script/elidex-js`, one commit of its own.
 |---|---|---|---|
 | canvas drawing (its drain runs queued tasks), focus of the frames, render of the in-process frames | yes | no | `ContentState::re_render`, before the paint |
 | a scroll that script asked for | no | no | the same place |
-| `pipeline.scroll_offset` and `caret_visible` take the values of `ContentState` | no | no | `ContentState::paint` (NEW), at its start. A wheel scroll changes only `viewport_scroll` and the list, so without this a paint would go back to the offset of the last render |
+| `pipeline.scroll_offset` and `caret_visible` take the values of `ContentState` | no | no | `ContentState::paint` (NEW), at its start: the one place where they are copied, for the turn's render and for the prompt |
 | `crate::re_render` (`lib.rs`): mutation records, custom elements, `prune_unused_keyframes`, focus fixup | yes | no | `crate::settle_before_paint` (NEW) |
 | `crate::re_render`: style, layout, display list | no | no | `crate::paint` (NEW) |
 | the clamp of the scroll offset to the new layout | no | no | `ContentState::paint`, after `crate::paint` |
@@ -355,7 +355,8 @@ Each row is one of two kinds. *Allowed*: the spec leaves it open, with the place
 | C8 | asks; Stay, for each of: address bar, link, form GET, form POST, `location.href`, `replace`, `location.reload()`, `history.back()`, reload, back and forward messages | no request; same document and script state; same entries and cursor; no `unload`; the next navigation asks again | red | `may_unload` ignored at one of the two arms of `handle_navigate`; the entry is pushed before the ask |
 | C8b | the same with Leave | the new document, `beforeunload,unload` | red (no prompt) | the answer is inverted |
 | C8c | the listener changes the background of the body | the browser gets the new display list before the prompt | red | no paint; the prompt is sent first |
-| C8d | a page that asks is scrolled by the wheel; reload, Stay; one turn | the list before the prompt and the list after it have the offset of the wheel | red | `paint` does not take the offset of `ContentState` |
+| C8d | a page that asks is scrolled by the wheel; reload, Stay; one turn | the list before the prompt and the list after it have the offset of the wheel | red | `crate::paint` builds the list without the scroll offset |
+| C8f | a page at the top; a script calls `scrollTo`; one turn | the list that is sent has that offset | green | `ContentState::paint` does not take the offset of `ContentState`: the list is built at the top, and the clamp finds no offset in it to patch |
 | C8e | the listener only moves the focus to a field of the page, from a frame; Stay; one turn; a key | the key goes to the field | red | no `render_owed` |
 | C9 | N1 (reload, Leave) waits for the service worker; N2 is an address-bar URL, Stay | N1 sends no request | red | `begin` after the ask for `Push` |
 | C10 | N1 (address bar, Leave) waits; N2 is a reload, Stay | N1 commits | red | `begin` before the ask for `Keep` |
@@ -395,7 +396,7 @@ Each row is one of two kinds. *Allowed*: the spec leaves it open, with the place
 | C30b | (3c) a page of a link does `pushState` (E1, E2); to another page and back to E2; E2 is reloaded and redirected through another origin; to another page, touched, and back to E1 | no prompt | guard; red if the facts go by `document_sequence` | (d2) is written by `document_sequence`; only on the reloaded entry |
 | C31 | (3c) a frame in a thread, touched, gets a `src` of its own origin, not that of the page; and an in-process frame of the page's origin | not carried (d1); carried | red for the second | the frame's own origin is used as initiator |
 
-**One mutant for each decision of §0:** 1: C11. 2: C16. 3: C1, C14. 4: C6, C21. 5: the umbrella's cell A12 stays green. 6: C7c, C26. 7: C24. 8: C8, C13, C23. 9: C20, C21. The held frame of §5.3: C12, C12b, C12c. The paint: C8c to C8e. I-8: C12d, C12e. The end of the loop: C6 to C6d.
+**One mutant for each decision of §0:** 1: C11. 2: C16. 3: C1, C14. 4: C6, C21. 5: the umbrella's cell A12 stays green. 6: C7c, C26. 7: C24. 8: C8, C13, C23. 9: C20, C21. The held frame of §5.3: C12, C12b, C12c. The paint: C8c to C8f. I-8: C12d, C12e. The end of the loop: C6 to C6d.
 
 Cells that change: `a_canceled_beforeunload_does_not_stop_the_document_from_ending` (`content_unload_tests.rs`) stays, because its page is not touched; its doc comment says so. The two cells of `app/tab.rs` that call `close_tab` move to `request_close`. The stubs in `content/iframe/unload_tests.rs` answer with a value. `sibling_handles_have_independent_unregistered_state` (elidex-net) stays: `unregister_renderer` still ends one client.
 
