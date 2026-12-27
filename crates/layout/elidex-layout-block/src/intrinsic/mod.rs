@@ -271,8 +271,8 @@ fn content_sizes_of(
 fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
     let mut children = composed_children_flat(dom, entity);
     children.retain(|&child| {
-        crate::try_get_style(dom, child).map_or_else(
-            || dom.world().get::<&elidex_ecs::TextContent>(child).is_ok(),
+        dom.world().get::<&ComputedStyle>(child).map_or_else(
+            |_| dom.world().get::<&elidex_ecs::TextContent>(child).is_ok(),
             |style| {
                 style.display != Display::None
                     && !crate::positioned::is_absolutely_positioned(&style)
