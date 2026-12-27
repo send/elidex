@@ -22,11 +22,27 @@ fn arm(ctx: &mut NativeContext<'_>, _: JsValue, _: &[JsValue]) -> Result<JsValue
     Ok(JsValue::Undefined)
 }
 
-/// Evaluate `source` with the natives `gc` and `arm`, drain microtasks, and
+/// The number of frames that own a list of arguments.
+fn owners(ctx: &mut NativeContext<'_>, _: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
+    let owning = ctx
+        .vm
+        .frames
+        .iter()
+        .filter(|f| f.actual_args.is_some())
+        .count();
+    #[allow(clippy::cast_precision_loss)]
+    Ok(JsValue::Number(owning as f64))
+}
+
+/// Evaluate `source` with the natives `gc`, `arm` and `owners`, drain microtasks, and
 /// read the global `out`.
 fn run(source: &str) -> String {
     let mut vm = Vm::new();
-    for (name, native) in [("gc", collect as _), ("arm", arm as _)] {
+    for (name, native) in [
+        ("gc", collect as _),
+        ("arm", arm as _),
+        ("owners", owners as _),
+    ] {
         let function = vm.inner.create_native_function(name, native);
         vm.set_global(name, JsValue::Object(function));
     }
@@ -300,4 +316,92 @@ fn create_arguments_precedes_the_parameter_prologue() {
     let at = |name| ops.iter().position(|op| *op == name);
     let (create, prologue) = (at("CreateArguments"), at("GetLocal"));
     assert!(create.is_some() && create < prologue, "{ops:?}");
+}
+
+/// §10.2.2 [[Construct]] step 6.b defines the fields before step 8 makes the
+/// `arguments` object.  Script cannot see the exchange, so the object is made
+/// first and no frame owns the list while script runs.
+#[test]
+fn a_base_constructor_makes_arguments_before_its_fields() {
+    let script =
+        compile_script("class C { x = 1; constructor(a = 2) { var v; arguments } }").unwrap();
+    let text = disassemble_script(&script);
+    let listing = text
+        .split("---\n")
+        .find(|section| section.contains("CreateArguments"))
+        .unwrap_or_default();
+    let ops: Vec<&str> = listing
+        .lines()
+        .filter_map(|line| line.trim().split_once(": ")?.1.split(' ').next())
+        .collect();
+    let at = |name| ops.iter().position(|op| *op == name);
+    let (create, fields, read) = (
+        at("CreateArguments"),
+        at("InitializeFields"),
+        at("GetLocal"),
+    );
+    assert!(
+        create.is_some() && create < fields && fields < read,
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn no_frame_owns_a_list_of_arguments() {
+    check(&[
+        (
+            "class C { x = owners(); constructor() { arguments } }
+             var out = String(new C(1).x);",
+            "0",
+        ),
+        (
+            "class B { y = owners(); constructor() { arguments } }
+             class A { x = new B(1); constructor() { arguments } }
+             var out = String(new A(1).x.y);",
+            "0",
+        ),
+        (
+            "class C { x = owners(); constructor() { arguments } }
+             class D extends C { y = owners(); constructor() { super(1); arguments } }
+             var d = new D(1); var out = [d.x, d.y].join();",
+            "0,0",
+        ),
+        (
+            "function f(a = owners()) { arguments; return a } var out = String(f());",
+            "0",
+        ),
+        (
+            "function* g() { arguments; yield owners() } var out = String(g(1).next().value);",
+            "0",
+        ),
+        (
+            "var out; async function h() { arguments; out = String(owners()) } h(1);",
+            "0",
+        ),
+    ]);
+}
+
+#[test]
+fn the_values_of_a_base_constructor_with_fields() {
+    check(&[(
+        "class C { a = 1; b = this.a + 1;
+             constructor(p, q = arguments.length, ...r) {
+                 var v;
+                 this.out = [arguments.length, arguments[0], q, r.length, v, this.b].join()
+             } }
+         var out = new C(7, undefined, 8, 9).out;",
+        "4,7,4,2,,2",
+    )]);
+}
+
+#[test]
+fn a_field_initializer_runs_before_a_default() {
+    check(&[(
+        "var log = [];
+         function fail() { throw 5 }
+         class C { x = (log.push('field'), fail()); constructor(a = log.push('default')) { arguments } }
+         var out;
+         try { new C() } catch (e) { out = [e, log].join() }",
+        "5,field",
+    )]);
 }
