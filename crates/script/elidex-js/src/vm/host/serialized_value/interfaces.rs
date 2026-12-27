@@ -13,7 +13,7 @@ use super::classify::data_clone_error;
 
 type NamedField = (StringId, Field<StringId>);
 
-pub(super) struct Interface {
+pub(in crate::vm) struct Interface {
     /// The identifier of the interface, `[[Type]]` of HTML §2.7.4 step 20.3.
     pub(super) name: &'static str,
     /// The fields that the serialization steps set. They run no script.

@@ -42,11 +42,11 @@ fn each_value_is_read_back_with_and_without_an_index() {
                      r.onsuccess = () => __log.push('shared ' + (r.result.a === r.result.b));
                      const all = store.count();
                      all.onsuccess = () =>
-                         __log.push('records ' + (all.result === 3 * values.length));
+                         __log.push('records ' + (all.result === 3 * (values.length - 1)));
                      for (const i of {indexes}) {{
                          const indexed = store.index(i).count();
                          indexed.onsuccess = () =>
-                             __log.push('indexed ' + (indexed.result === values.length));
+                             __log.push('indexed ' + (indexed.result === values.length - 1));
                      }}
                  }};
              }};
@@ -60,10 +60,12 @@ fn each_value_is_read_back_with_and_without_an_index() {
         let lines: Vec<_> = got.split("; ").collect();
         assert_eq!(lines.len(), 42 * 3 + want.len(), "{indexes}: {got}");
         let (rows, checks) = lines.split_at(42 * 3);
-        assert!(
-            rows.iter().all(|line| line.ends_with(":same")),
-            "{indexes}: {got}"
-        );
+        // `ImageData` is value 29.
+        let want_row = |line: &str| match line.strip_prefix("29 ") {
+            Some(refused) => refused.ends_with(":DataCloneError"),
+            None => line.ends_with(":same"),
+        };
+        assert!(rows.iter().all(|line| want_row(line)), "{indexes}: {got}");
         assert_eq!(checks, want, "{indexes}");
     }
 }

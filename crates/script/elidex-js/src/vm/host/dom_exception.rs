@@ -4,7 +4,7 @@
 //! ## Shape
 //!
 //! ```text
-//! DOMException instance (ObjectKind::Ordinary, no own data props)
+//! DOMException instance (ObjectKind::PlatformObject, no own data props)
 //!   → DOMException.prototype            (name / message / code accessors)
 //!     → Error.prototype
 //!       → Object.prototype
@@ -33,6 +33,7 @@ use super::super::value::{
     StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::platform_object::generic_interface;
 
 // ---------------------------------------------------------------------------
 // Shared DOMException factories for DOM-method call sites
@@ -225,13 +226,18 @@ fn native_dom_exception_constructor(
             "DOMException constructor: receiver allocation did not yield an object",
         ));
     };
-    ctx.vm.dom_exception_states.insert(
-        id,
-        DomExceptionState {
-            name: name_sid,
-            message: message_sid,
-        },
-    );
+    if ctx
+        .vm
+        .promote_to_platform(id, generic_interface!(DOMException))
+    {
+        ctx.vm.dom_exception_states.insert(
+            id,
+            DomExceptionState {
+                name: name_sid,
+                message: message_sid,
+            },
+        );
+    }
     Ok(JsValue::Object(id))
 }
 
@@ -326,12 +332,7 @@ impl VmInner {
     /// message string).
     pub(crate) fn build_dom_exception(&mut self, name: StringId, message: &str) -> JsValue {
         let proto = self.dom_exception_prototype;
-        let id = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: proto,
-            extensible: true,
-        });
+        let id = self.alloc_platform_object(generic_interface!(DOMException), proto);
         let msg_sid = self.strings.intern(message);
         self.dom_exception_states.insert(
             id,

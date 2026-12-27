@@ -37,6 +37,7 @@ use super::super::value::{
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{coerce, shape, NativeFn, VmInner};
 use super::event_target::entity_from_this;
+use super::platform_object::generic_interface;
 
 mod image_data;
 
@@ -572,9 +573,21 @@ fn rect_args(
     ))
 }
 
-/// `measureText(text)` (HTML §4.12.5.1.12) — returns a `TextMetrics`-shaped
-/// object carrying `width` only (full glyph metrics are deferred with text
-/// rendering, slot `#11-canvas-2d-extended-ops`).
+/// A `TextMetrics` (HTML §4.12.5.1.12) with `width` only (full glyph metrics are
+/// deferred with text rendering, slot `#11-canvas-2d-extended-ops`).
+pub(super) fn create_text_metrics(vm: &mut VmInner, width: f32) -> ObjectId {
+    let metrics = vm.alloc_platform_object(generic_interface!(TextMetrics), vm.object_prototype);
+    let width_sid = vm.well_known.width;
+    vm.define_shaped_property(
+        metrics,
+        PropertyKey::String(width_sid),
+        PropertyValue::Data(JsValue::Number(f64::from(width))),
+        shape::PropertyAttrs::WEBIDL_RO,
+    );
+    metrics
+}
+
+/// `measureText(text)` (HTML §4.12.5.1.12).
 fn native_measure_text(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -588,21 +601,7 @@ fn native_measure_text(
         None => String::new(),
     };
     let width = dispatch_context(ctx, this, "measureText", false, |c| c.measure_text(&text))?;
-    let object_proto = ctx.vm.object_prototype;
-    let metrics = ctx.vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: object_proto,
-        extensible: true,
-    });
-    let width_sid = ctx.vm.well_known.width;
-    ctx.vm.define_shaped_property(
-        metrics,
-        PropertyKey::String(width_sid),
-        PropertyValue::Data(JsValue::Number(f64::from(width))),
-        shape::PropertyAttrs::WEBIDL_RO,
-    );
-    Ok(JsValue::Object(metrics))
+    Ok(JsValue::Object(create_text_metrics(ctx.vm, width)))
 }
 
 // ---------------------------------------------------------------------------

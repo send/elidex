@@ -5,6 +5,7 @@
 //! The objects are on one stack scope, whose slots are the memory map of step 24:
 //! an allocation of the first loop can collect.
 
+use elidex_plugin::PlatformInterface;
 use elidex_serialized_value::{ErrorName, Node, NodeId, Value, ViewKind};
 
 use super::super::super::array_length::LengthWrite;
@@ -18,6 +19,7 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::super::array_buffer::create_array_buffer_from_bytes;
+use super::super::platform_object::platform_body;
 use super::super::typed_array_methods::subclass_prototype_for;
 use super::classify::data_clone_error;
 use super::interfaces::{Interface, INTERFACES};
@@ -369,10 +371,15 @@ fn regexp(vm: &mut VmInner, source: StringId, flags: StringId) -> Result<ObjectI
 
 fn interface_named(vm: &VmInner, name: StringId) -> Option<&'static Interface> {
     let name = vm.strings.get(name);
-    INTERFACES
+    let is_name = |identifier: &str| identifier.encode_utf16().eq(name.iter().copied());
+    PlatformInterface::ALL
         .iter()
-        .find(|interface| interface.name.encode_utf16().eq(name.iter().copied()))
-        .copied()
+        .find(|interface| is_name(interface.name()))
+        .and_then(|interface| platform_body(*interface).steps())
+        .or_else(|| {
+            let mut steps = INTERFACES.iter().copied();
+            steps.find(|interface| is_name(interface.name))
+        })
 }
 
 /// The attributes that the bits of an Error node's `extra` say.

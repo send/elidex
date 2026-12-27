@@ -221,19 +221,19 @@ fn platform_objects_and_refused_values() {
                 "DOMException",
                 "var v = new DOMException('m', 'DataError');",
                 shape,
-                "plain object",
+                "throws DataCloneError",
             ),
             row(
                 "DOMRect",
                 "var v = new DOMRect(1, 2, 3, 4);",
                 shape,
-                "plain object",
+                "throws DataCloneError",
             ),
             row(
                 "ImageData",
                 "var v = new ImageData(2, 2);",
                 shape,
-                "plain object",
+                "throws DataCloneError",
             ),
             row(
                 "File",

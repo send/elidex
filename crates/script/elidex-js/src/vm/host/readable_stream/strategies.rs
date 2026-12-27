@@ -1,8 +1,8 @@
 //! `CountQueuingStrategy` + `ByteLengthQueuingStrategy`
 //! (WHATWG Streams §6.1 / §6.2).
 //!
-//! Each is a regular constructor that produces an Ordinary
-//! instance with a `highWaterMark` own property and a `size`
+//! Each is a regular constructor that produces a platform object
+//! with a `highWaterMark` own property and a `size`
 //! method on the prototype.  The stream constructor then reads
 //! them via the same path it uses for ad-hoc `{highWaterMark,
 //! size}` objects.
@@ -13,6 +13,7 @@ use super::super::super::value::{
     PropertyValue, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
+use super::super::platform_object::generic_interface;
 
 /// Shared body for `new CountQueuingStrategy({highWaterMark})` and
 /// `new ByteLengthQueuingStrategy({highWaterMark})`.  Spec §6.1.2 /
@@ -100,7 +101,12 @@ fn native_count_queuing_strategy_constructor(
     };
     let init = args.first().copied().unwrap_or(JsValue::Undefined);
     let hwm = extract_strategy_high_water_mark(ctx, init, "CountQueuingStrategy")?;
-    install_high_water_mark_own(ctx.vm, inst_id, hwm);
+    if ctx
+        .vm
+        .promote_to_platform(inst_id, generic_interface!(CountQueuingStrategy))
+    {
+        install_high_water_mark_own(ctx.vm, inst_id, hwm);
+    }
     Ok(JsValue::Object(inst_id))
 }
 
@@ -114,7 +120,12 @@ fn native_byte_length_queuing_strategy_constructor(
     };
     let init = args.first().copied().unwrap_or(JsValue::Undefined);
     let hwm = extract_strategy_high_water_mark(ctx, init, "ByteLengthQueuingStrategy")?;
-    install_high_water_mark_own(ctx.vm, inst_id, hwm);
+    if ctx
+        .vm
+        .promote_to_platform(inst_id, generic_interface!(ByteLengthQueuingStrategy))
+    {
+        install_high_water_mark_own(ctx.vm, inst_id, hwm);
+    }
     Ok(JsValue::Object(inst_id))
 }
 
@@ -149,7 +160,7 @@ fn native_byte_length_queuing_strategy_size(
 impl VmInner {
     /// Register `CountQueuingStrategy` + `ByteLengthQueuingStrategy`
     /// (WHATWG Streams §6.1 / §6.2).  Each is a regular constructor
-    /// that produces an Ordinary instance with a `highWaterMark`
+    /// that produces a platform object with a `highWaterMark`
     /// own property and a `size` method on the prototype.  The
     /// stream constructor then reads them via the same path it
     /// uses for ad-hoc `{highWaterMark, size}` objects.

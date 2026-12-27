@@ -228,6 +228,7 @@ mod tests_operand_stack;
 mod tests_parent_node_mixin;
 mod tests_performance;
 mod tests_phase_runner;
+mod tests_platform_object_census;
 mod tests_post_message;
 mod tests_promise;
 mod tests_promise_capability;

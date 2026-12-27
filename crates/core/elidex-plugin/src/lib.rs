@@ -29,6 +29,7 @@ mod logical;
 mod navigable;
 mod numeric_interpolation;
 pub mod origin;
+mod platform_interface;
 pub mod process_sandbox;
 mod registry;
 pub mod sandbox;
@@ -81,6 +82,7 @@ pub use origin::{
     parse_iframe_allow_attribute, AllowList, FrameAncestorSource, FrameAncestorsPolicy,
     PermissionsPolicy, SecurityOrigin, MAX_IFRAME_DEPTH,
 };
+pub use platform_interface::PlatformInterface;
 pub use process_sandbox::{PlatformSandbox, SandboxError, SandboxPolicy};
 pub use registry::PluginRegistry;
 pub use sandbox::{parse_sandboxing_directive, SandboxingFlagSet};

@@ -17,6 +17,7 @@ use super::super::super::value::{
 };
 use super::super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::super::{NativeFn, VmInner};
+use super::super::platform_object::generic_interface;
 use super::install_interface;
 
 // ---------------------------------------------------------------------------
@@ -53,12 +54,7 @@ pub(crate) fn register_client_interface(vm: &mut VmInner) {
 /// reach a `Clients`.
 pub(crate) fn install_clients_singleton(vm: &mut VmInner) {
     let proto = vm.clients_prototype;
-    let singleton = vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
+    let singleton = vm.alloc_platform_object(generic_interface!(Clients), proto);
     let sid = vm.strings.intern("clients");
     // Read-only accessor in Web IDL §3.7.6; a writable data property until
     // `#11-webidl-global-interface-members-own`.

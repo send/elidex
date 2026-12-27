@@ -181,6 +181,7 @@ impl<'a> Serializer<'a> {
             CloneKind::TypedArray | CloneKind::DataView => self.view(id)?,
             CloneKind::Blob => self.platform(id, &BLOB)?,
             CloneKind::CryptoKey => self.platform(id, &CRYPTO_KEY)?,
+            CloneKind::Platform(steps) => self.platform(id, steps)?,
             CloneKind::Unclonable(label) => return Err(data_clone_error(&self.vm, label)),
         };
         let slot = self.reserve(id)?;

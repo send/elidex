@@ -1308,12 +1308,10 @@ pub(crate) struct VmInner {
     pub(crate) dom_rect_prototype: Option<ObjectId>,
     /// Per-`DOMRectReadOnly` / `DOMRect` out-of-band state, keyed by the
     /// instance's own `ObjectId` (same value-type pattern as
-    /// [`Self::dom_exception_states`]).  `mutable` distinguishes the
-    /// DOMRect brand (read-write) from DOMRectReadOnly (read-only): the
-    /// `x`/`y`/`width`/`height` setters require `mutable == true`, so a
-    /// cross-called setter on a DOMRectReadOnly receiver throws.
+    /// [`Self::dom_exception_states`]).  Which of the two interfaces the
+    /// instance implements is in its kind.
     ///
-    /// GC contract: the payload is `Copy` (4×`f64` + `bool`) with no
+    /// GC contract: the payload is `Copy` (4×`f64`) with no
     /// `ObjectId` fan-out, so no trace pass is needed; the sweep tail
     /// (`collect_garbage`) prunes entries whose key was collected,
     /// matching `dom_exception_states` / `abort_signal_states`.

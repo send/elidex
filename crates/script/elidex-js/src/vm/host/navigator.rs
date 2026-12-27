@@ -40,9 +40,10 @@
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, PropertyKey, PropertyValue, VmError};
 use super::super::VmInner;
+use super::platform_object::{generic_interface, GenericInterface};
 
 impl VmInner {
-    /// Install `globalThis.navigator` — a plain object with the
+    /// Install `globalThis.navigator` — a platform object with the
     /// `Navigator` fields listed in [`self`] module docs (mostly static
     /// data props; `cookieEnabled` is a value-derived RO accessor).
     ///
@@ -51,9 +52,8 @@ impl VmInner {
     /// so that the prototype chain (`navigator → Object.prototype`)
     /// is well-formed.
     pub(in crate::vm) fn register_navigator_global(&mut self) {
-        // Navigator has no methods — an empty method slice gives us the
-        // ordinary plain-object allocation + prototype wiring for free.
-        let obj_id = self.create_object_with_methods(&[]);
+        let obj_id =
+            self.alloc_platform_object(generic_interface!(Navigator), self.object_prototype);
 
         // --- String-valued fields ---
         //
@@ -113,7 +113,10 @@ impl VmInner {
         // steps "are to return false" — installing it as a bool data property
         // (the historical mistake) made `navigator.javaEnabled()` a TypeError.
         self.install_methods(obj_id, NAVIGATOR_PLUGINS_METHODS);
-        let plugins = self.create_empty_navigator_collection(PLUGIN_ARRAY_METHODS);
+        let plugins = self.create_empty_navigator_collection(
+            generic_interface!(PluginArray),
+            PLUGIN_ARRAY_METHODS,
+        );
         let key = PropertyKey::String(self.strings.intern("plugins"));
         self.define_shaped_property(
             obj_id,
@@ -121,7 +124,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(plugins)),
             PropertyAttrs::WEBIDL_RO,
         );
-        let mime_types = self.create_empty_navigator_collection(MIME_TYPE_ARRAY_METHODS);
+        let mime_types = self.create_empty_navigator_collection(
+            generic_interface!(MimeTypeArray),
+            MIME_TYPE_ARRAY_METHODS,
+        );
         let key = PropertyKey::String(self.strings.intern("mimeTypes"));
         self.define_shaped_property(
             obj_id,
@@ -192,13 +198,15 @@ impl VmInner {
     /// exist only so feature-detection probes (`navigator.plugins.length`,
     /// `…item(0)`) see the member shape rather than `undefined`. Installed as
     /// `[SameObject]` readonly attributes — a stable data property is SameObject for
-    /// free. (Interface-object branding — `instanceof PluginArray`, receiver
-    /// brand-checks — is deferred to slot `#11-navigator-interface-object-branding`.)
+    /// free. (An interface object — `instanceof PluginArray` — and receiver
+    /// brand-checks are deferred to slot `#11-navigator-interface-object-branding`.)
     fn create_empty_navigator_collection(
         &mut self,
+        interface: GenericInterface,
         methods: &[(&str, super::super::NativeFn)],
     ) -> super::super::value::ObjectId {
-        let obj_id = self.create_object_with_methods(methods);
+        let obj_id = self.alloc_platform_object(interface, self.object_prototype);
+        self.install_methods(obj_id, methods);
         let key = PropertyKey::String(self.strings.intern("length"));
         self.define_shaped_property(
             obj_id,

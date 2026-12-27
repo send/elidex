@@ -13,11 +13,11 @@
 use elidex_web_canvas::Canvas2dContext;
 
 use super::super::super::value::{
-    ElementKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, PropertyValue, VmError,
+    ElementKind, JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError,
 };
 use super::super::super::{coerce, shape, VmInner};
 use super::super::array_buffer;
+use super::super::platform_object::generic_interface;
 use super::{arg_i32, dispatch_context, require_canvas_2d_context};
 
 /// `getImageData(sx, sy, sw, sh)` — returns a fresh `ImageData` whose `data`
@@ -106,7 +106,7 @@ pub(super) fn native_image_data_constructor(
         unreachable!("constructor `this` is always an Object after `do_new`")
     };
     let first = args.first().copied().unwrap_or(JsValue::Undefined);
-    match first {
+    let (width, height, data_id) = match first {
         // new ImageData(Uint8ClampedArray, width[, height]) — HTML §4.12.5.1.16.
         // The data overload requires a `Uint8ClampedArray` specifically; any
         // other TypedArray fails WebIDL overload resolution → TypeError. The
@@ -175,7 +175,7 @@ pub(super) fn native_image_data_constructor(
                 let h = (len_pixels / width_px) as u32;
                 h
             };
-            set_image_data_props(ctx, inst_id, width, height, id)?;
+            (width, height, id)
         }
         // A non-`Uint8ClampedArray` TypedArray fails the data-overload's WebIDL
         // type check (and must not silently fall through to the (sw, sh) form).
@@ -205,8 +205,14 @@ pub(super) fn native_image_data_constructor(
             checked_image_bytes(width, height)?;
             let bytes = Canvas2dContext::create_image_data(width, height);
             let data_id = make_uint8_clamped_array(ctx, bytes)?;
-            set_image_data_props(ctx, inst_id, width, height, data_id)?;
+            (width, height, data_id)
         }
+    };
+    if ctx
+        .vm
+        .promote_to_platform(inst_id, generic_interface!(ImageData))
+    {
+        set_image_data_props(ctx, inst_id, width, height, data_id)?;
     }
     Ok(JsValue::Object(inst_id))
 }
@@ -290,12 +296,9 @@ fn build_image_data(
     pixels: Vec<u8>,
 ) -> Result<JsValue, VmError> {
     let proto = ctx.vm.image_data_prototype;
-    let inst = ctx.vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: proto,
-        extensible: true,
-    });
+    let inst = ctx
+        .vm
+        .alloc_platform_object(generic_interface!(ImageData), proto);
     let mut g = ctx.vm.push_temp_root(JsValue::Object(inst));
     let mut ctx2 = NativeContext::new_call(&mut g);
     let data_id = make_uint8_clamped_array(&mut ctx2, pixels)?;
@@ -400,8 +403,7 @@ fn prototype_chain_has_image_data(vm: &VmInner, id: ObjectId) -> bool {
 /// Read + validate an `ImageData` argument (`putImageData` / `createImageData`):
 /// its `width` / `height` and the bytes of its `data` `Uint8ClampedArray`.
 ///
-/// Branding (no new `ObjectKind` — `ImageData` is an entity-less value object,
-/// so lesson #276's ECS-component brand does not apply): `ImageData.prototype`
+/// Branding (the kind is not asked): `ImageData.prototype`
 /// must be on the receiver's prototype *chain* (rejects plain spoofed objects,
 /// accepts `class X extends ImageData {}` subclasses), AND `data` must be a
 /// `Uint8ClampedArray` whose length equals `width*height*4` with positive
