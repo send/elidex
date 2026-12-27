@@ -21,7 +21,16 @@ use super::FetchId;
 /// stays unresolved).  Pairing with `client_id` mirrors the
 /// `ws_handles` / `sse_handles` ownership convention (Copilot
 /// R1).
-pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), crate::CancelHandle>>>;
+pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), Running>>>;
+
+pub(super) type Blocking = crossbeam_channel::Sender<Result<crate::Response, String>>;
+
+/// Only the owner of the cancellation entry can settle a blocking call.
+/// No sender survives removal, even when a worker is still unwinding.
+pub(super) struct Running {
+    pub token: crate::CancelHandle,
+    pub blocking: Option<Blocking>,
+}
 
 pub(super) enum Reply {
     Subscriber(std::sync::Weak<crossbeam_channel::Sender<super::FetchEvent>>),
@@ -47,25 +56,29 @@ impl Drop for CancelMapEntryGuard {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Enqueue before releasing the lock so teardown cannot put the
-        // retirement marker ahead of a committed result. Both queues are unbounded.
+        // retirement marker ahead of a committed result. The private slot has a single writer.
         if entries
             .get(&self.key)
-            .is_some_and(|current| current.same_signal(&self.token))
+            .is_some_and(|current| current.token.same_signal(&self.token))
         {
-            entries.remove(&self.key);
+            let running = entries.remove(&self.key).expect("matched entry");
             let id = self.key.1;
             let result = self
                 .result
                 .take()
                 .unwrap_or_else(|| Err("fetch worker stopped".into()));
-            match &self.reply {
-                Reply::Subscriber(weak) => {
-                    if let Some(events) = weak.upgrade() {
-                        let _ = events.send(super::FetchEvent::Response(id, result));
+            if let Some(tx) = running.blocking {
+                let _ = tx.try_send(result);
+            } else {
+                match &self.reply {
+                    Reply::Subscriber(weak) => {
+                        if let Some(events) = weak.upgrade() {
+                            let _ = events.send(super::FetchEvent::Response(id, result));
+                        }
                     }
-                }
-                Reply::Renderer(tx) => {
-                    let _ = tx.send(super::NetworkToRenderer::FetchResponse(id, result));
+                    Reply::Renderer(tx) => {
+                        let _ = tx.send(super::NetworkToRenderer::FetchResponse(id, result));
+                    }
                 }
             }
         }
@@ -98,7 +111,13 @@ mod tests {
         let map: CancelMap = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let key = (42_u64, FetchId::next());
         let token = crate::CancelHandle::new();
-        map.lock().unwrap().insert(key, token.clone());
+        map.lock().unwrap().insert(
+            key,
+            Running {
+                token: token.clone(),
+                blocking: None,
+            },
+        );
         assert_eq!(map.lock().unwrap().len(), 1);
 
         let map_for_worker = Arc::clone(&map);
@@ -130,7 +149,13 @@ mod tests {
         let map: CancelMap = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let key = (7_u64, FetchId::next());
         let token = crate::CancelHandle::new();
-        map.lock().unwrap().insert(key, token.clone());
+        map.lock().unwrap().insert(
+            key,
+            Running {
+                token: token.clone(),
+                blocking: None,
+            },
+        );
         {
             let _entry = CancelMapEntryGuard {
                 body: None,
@@ -153,7 +178,13 @@ mod tests {
         let key = (7, FetchId::next());
         let old = crate::CancelHandle::new();
         let replacement = crate::CancelHandle::new();
-        map.lock().unwrap().insert(key, old.clone());
+        map.lock().unwrap().insert(
+            key,
+            Running {
+                token: old.clone(),
+                blocking: None,
+            },
+        );
         let guard = CancelMapEntryGuard {
             body: None,
             slot: None,
@@ -164,8 +195,14 @@ mod tests {
             key,
             map: Arc::clone(&map),
         };
-        map.lock().unwrap().insert(key, replacement.clone());
+        map.lock().unwrap().insert(
+            key,
+            Running {
+                token: replacement.clone(),
+                blocking: None,
+            },
+        );
         drop(guard);
-        assert!(map.lock().unwrap()[&key].same_signal(&replacement));
+        assert!(map.lock().unwrap()[&key].token.same_signal(&replacement));
     }
 }

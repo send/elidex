@@ -78,14 +78,9 @@ fn bridge_after_text_change_clamps_boundary() {
 
 #[test]
 fn bridge_after_replace_data_with_overflow_count_uses_clamped_span() {
-    // PR186 R3 #1 regression: `replace_text_data` must pass the
-    // CLAMPED count to `after_replace_data` so the bridge
-    // boundary-adjustment math operates on the actual spliced
-    // span. With offset=1, count=99 (clamped to 4), replacement=""
-    // on "hello": a boundary at off=5 (the OLD end) should shift
-    // by `replacement_len - clamped_count = 0 - 4 = -4` →
-    // off=1, NOT collapse to offset=1 via the "inside splice"
-    // rule that would fire if the unclamped count=99 were passed.
+    // DOM §4.10 replace data steps 8–9 include the end of the removed
+    // interval. Offset 5 is inside (1, 5] and collapses to 1. The same
+    // result with a raw count of 99 cannot establish which count was sent.
     let mut dom = EcsDom::new();
     let (mut reg, bridge) = LiveRangeRegistry::new_pair();
     dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
@@ -98,9 +93,7 @@ fn bridge_after_replace_data_with_overflow_count_uses_clamped_span() {
     r.set_end(t, 5);
     let id = reg.register(r);
 
-    // count=99 past end → clamped to 4 ("ello"). Result: "h" +
-    // "" + "" = "h" (length 1). Boundary at 5 was past the
-    // splice end; spec rule shifts it by `0 - 4 = -4` → 1.
+    // Removing the suffix "ello" leaves "h".
     assert_eq!(
         dom.replace_text_data(t, 1, 99, &elidex_plugin::DomString::default()),
         Some(1)
@@ -367,11 +360,9 @@ fn finalize_pending_idempotent_on_empty_queue() {
 
 #[test]
 fn destroy_entity_collapses_boundary_on_live_descendant() {
-    // PR186 R2 #3 regression: `destroy_entity` fires the
-    // `after_remove` hook BEFORE orphaning children, so a Range
-    // boundary on a still-live descendant of the destroyed subtree
-    // is reached via `is_ancestor_or_self` and collapsed to
-    // `(parent, removed_index)` per DOM §5.6 live range pre-remove steps 4–5.
+    // The removal event supplies an inclusive descendant snapshot before
+    // orphaning children. DOM §5.6 live range pre-remove steps 4–5 move
+    // a boundary in that snapshot to (parent, removed_index).
     let (mut reg, bridge) = LiveRangeRegistry::new_pair();
     let mut dom = EcsDom::new();
     dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));

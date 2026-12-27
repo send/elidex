@@ -231,13 +231,13 @@ impl Fx {
         let mut s = st(Display::InlineBlock);
         edit(&mut s);
         let e = self.el(Some(parent), "img", s);
-        self.dom.world_mut().insert_one(
+        self.dom.set_image_fixture(
             e,
-            ImageData {
+            Some(ImageData {
                 pixels: vec![0u8; 60 * 30 * 4].into(),
                 width: 60,
                 height: 30,
-            },
+            }),
         );
         e
     }

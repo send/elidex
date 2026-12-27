@@ -6,6 +6,7 @@
 
 pub mod algo;
 mod fill;
+mod intrinsic;
 
 use elidex_ecs::{EcsDom, Entity, InColumn, InlineFlow, InlineFragment, Placement};
 use elidex_layout_block::block::{
@@ -20,6 +21,8 @@ use elidex_plugin::{
     Position, Rect, Size, WritingModeContext,
 };
 use std::collections::HashMap;
+
+pub use intrinsic::compute_multicol_intrinsic;
 
 use algo::compute_column_geometry;
 use fill::{fill_columns_balanced, fill_columns_sequential, ColumnFillEnv};

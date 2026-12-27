@@ -233,25 +233,19 @@ fn blocking_timeout_withdraws_a_queued_post() {
         .unwrap_err()
         .contains("timeout"));
     assert!(root.cancel_fetch(gate));
-    // The timed-out POST and the gate share this response channel.
-    assert_eq!(
-        root.wait_for_fetch(gate, Instant::now() + WAIT)
-            .unwrap_err(),
-        "aborted"
+    // Only the asynchronous gate can post to the renderer FIFO.
+    let mut gate_ready = crossbeam_channel::Select::new();
+    gate_ready.recv(&root.response_rx);
+    gate_ready.ready_timeout(WAIT).unwrap();
+    assert!(
+        matches!(root.drain_fetch_responses_only().as_slice(),[(actual, Err(e))] if *actual==gate && e=="aborted")
     );
     let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
     let mut select = crossbeam_channel::Select::new();
     select.recv(&root.response_rx);
     select.ready_timeout(WAIT).unwrap();
-    // A late cancellation reply may arrive before the barrier. The public
-    // drain must only deliver the barrier, never another result for id.
-    let deadline = Instant::now() + WAIT;
-    let mut replies = root.drain_fetch_responses_only();
-    while replies.is_empty() {
-        select.ready_deadline(deadline).unwrap();
-        replies.extend(root.drain_fetch_responses_only());
-    }
+    let replies = root.drain_fetch_responses_only();
     assert!(matches!(replies.as_slice(), [(actual,_)] if *actual == barrier));
     assert_eq!(
         listener.accept().unwrap_err().kind(),
@@ -301,16 +295,29 @@ fn running_timeout_has_no_second_terminal_event() {
         url: "http://127.0.0.1:1/gate".parse().unwrap(),
         ..Default::default()
     };
-    let id = root.fetch_async(request);
+    let id = FetchId::next();
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    root.request_tx
+        .send(crate::broker::BrokerRequest::Scheduled(
+            id,
+            request,
+            None,
+            Some(tx),
+        ))
+        .unwrap();
     entered.recv_timeout(WAIT).unwrap();
     assert!(root
-        .wait_for_fetch(id, Instant::now())
+        .wait_for_fetch(id, Instant::now(), rx)
         .unwrap_err()
         .contains("timeout"));
-    let mut select = crossbeam_channel::Select::new();
-    select.recv(&root.response_rx);
-    select.ready_timeout(WAIT).unwrap();
+    let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
+    let event = root.response_rx.recv_timeout(WAIT).unwrap();
+    let mut replies = Vec::new();
+    root.process_response(event, &mut |e| replies.push(e));
+    assert!(
+        matches!(replies.as_slice(), [NetworkToRenderer::FetchResponse(actual,_)] if *actual==barrier)
+    );
     broker.shutdown();
     assert!(root.drain_events().is_empty());
 }

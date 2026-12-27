@@ -354,16 +354,25 @@ impl NetworkProcessState {
             .filter(|(cid, _)| *cid == client_id)
             .map(|(_, id)| *id)
             .collect();
-        for &id in &running {
-            if let Some(token) = tokens.remove(&(client_id, id)) {
-                token.cancel();
+        let mut ordinary = Vec::new();
+        for id in running {
+            if let Some(entry) = tokens.remove(&(client_id, id)) {
+                entry.token.cancel();
+                if let Some(tx) = entry.blocking {
+                    let _ = tx.try_send(Err("aborted".into()));
+                } else {
+                    ordinary.push(id);
+                }
             }
         }
         drop(tokens);
         // Subscription disconnect settles all remaining IDs on that stream.
         if !self.subscribers.contains_key(&client_id) {
             if let Some(client) = self.clients.get(&client_id) {
-                for id in running.into_iter().chain(self.waiting.ids(client_id)) {
+                for id in ordinary
+                    .into_iter()
+                    .chain(self.waiting.abort_waiters(client_id))
+                {
                     let _ = client
                         .response_tx
                         .send(NetworkToRenderer::FetchResponse(id, Err("aborted".into())));

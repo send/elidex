@@ -92,7 +92,7 @@ impl FetchSubscription {
         }
         self.handle
             .request_tx
-            .send(BrokerRequest::Scheduled(id, request, start_by))
+            .send(BrokerRequest::Scheduled(id, request, start_by, None))
             .map_err(|()| SendFailed(id))?;
         Ok(id)
     }

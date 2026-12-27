@@ -13,7 +13,8 @@ use super::containment::{
 use super::{LiveRangeRef, Range};
 
 impl Range {
-    /// Concatenate text content within the range.
+    /// DOM §5.6 Range stringifier. Resolve both exposed boundary paths
+    /// before collecting partial and fully contained text in tree order.
     #[must_use]
     pub fn to_string(&self, dom: &EcsDom) -> DomString {
         let Some(resolved) = resolve(self.into(), dom) else {
@@ -160,6 +161,8 @@ impl LiveRangeRef {
 
     /// DOM §5.6 extract. Partially contained elements still contribute
     /// their contents without wrappers (RC-2b, `#11-range-full-impl`).
+    /// A same-container Comment retains its data and the range collapses
+    /// at its start (`#11-range-comment-extract-clone`).
     ///
     /// # Errors
     /// Returns InvalidStateError before allocation for an invalid interval.
@@ -283,6 +286,7 @@ impl LiveRangeRef {
             return Err(invalid_insertion());
         }
         records.extend(inserted);
+        // Step 13 tests the live range after insertion.
         if self.read(dom).is_some_and(|r| r.collapsed()) {
             self.set_end(parent, index + width);
         }
