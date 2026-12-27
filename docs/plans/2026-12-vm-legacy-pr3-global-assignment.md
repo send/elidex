@@ -418,10 +418,28 @@ The accessors of a Window's global object without a setter are then `window`, `d
 `localStorage` and `sessionStorage`. Each is `readonly` in the HTML IDL without `[Replaceable]`, so a non-strict write to
 it is silent by the specification too. L checks each of the seven names.
 
-**Names that the specification binds and the VM lacks**, such as `onerror` in a service worker or `status`: the VM sees a
-name that nothing binds, so the first row applies and a plain property appears. The defect is the missing member, not the
-write: `self.onerror = f` does the same on main, and no realm can tell such a name from any other. The missing handler
-attributes have slots (`#11-event-handler-attrs-mixin-coverage`, `#11-sw-rejection-handler-attributes`).
+**Names that the specification binds and the VM lacks.** The VM sees a name that nothing binds, so the first row applies
+and a plain property appears. The defect is the missing member, not the write: `self.onerror = f` does the same on main,
+and no realm can tell such a name from any other. For a `[Replaceable]` attribute the property is even the right result.
+What stays wrong is an attribute with a setter of its own: a handler is stored and never called, `status` does not turn
+its value into a string. A `readonly` attribute takes the value where the specification ignores it.
+
+The assignable ones, from every IDL file of webref (357 specifications), asked with `in` in a VM of each kind on
+2026-12-27 at `7ad6db726`:
+
+| Realm | Missing, with a setter of its own | Owner |
+|---|---|---|
+| Window | 28 of `GlobalEventHandlers` (`oncommand`, `oncopy`, `oncut`, `onpaste`, four `onwebkit…`, the animation, touch, selection, overscroll and snap handlers, `onpointerrawupdate`, `onbeforexrselect`, `onfencedtreeclick`, `oninstallresult`) and 3 of `WindowEventHandlers` (`ongamepadconnected`, `ongamepaddisconnected`, `onportalactivate`) | `#11-event-handler-attrs-mixin-coverage` |
+| Window | `status` | `#11-window-html-attributes-missing` (NEW, proposed) |
+| Window | `onorientationchange`, `ondeviceorientation`, `ondeviceorientationabsolute`, `ondevicemotion`, `onappinstalled`, `onbeforeinstallprompt`, `browser` | the feature itself, which elidex does not have |
+| Service worker | `onrejectionhandled`, `onunhandledrejection`, `onerror`, `onlanguagechange`, `onoffline`, `ononline`, `onmessageerror` | `#11-sw-rejection-handler-attributes` (the last five proposed as an addition) |
+| Service worker | the handlers of push, notifications, sync, periodic sync, background fetch, cookie store, content index and payments; `browser` | the feature itself |
+| Dedicated worker | `onrtctransform` | the feature itself |
+
+| Realm | Missing and `[Replaceable]`: the result is right |
+|---|---|
+| Window | `origin`, `navigation`, `locationbar`, `menubar`, `personalbar`, `scrollbars`, `statusbar`, `toolbar`, `clientInformation`, `external`, `event`, `screenX`, `screenLeft`, `screenY`, `screenTop`, `outerWidth`, `outerHeight`, `viewport`, `scheduler` |
+| Workers | `origin`, `scheduler` |
 
 Without the error, a `catch` around the assignment does not run and nothing is reported on the Window.
 
@@ -580,6 +598,7 @@ checks of CLAUDE.md "Push 前" for `elidex-js` and `elidex-shell`, and `wc -l` o
 | The scope chain of handler attributes, and with it the gate | `#11-event-handler-attribute-edge-cases`, facet 1 |
 | A function on the right side gets the name of the target | `#11-vm-named-evaluation-and-method-names` |
 | The other arms of `vm/dispatch.rs` | `#11-d17b-dispatch-expr-file-growth` |
+| Attributes of a global that the VM lacks (§4.10) | the owners named there |
 | Every other row of the umbrella's §5 | its slot there |
 
 ## §7. Not verified
