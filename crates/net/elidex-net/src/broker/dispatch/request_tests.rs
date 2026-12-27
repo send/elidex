@@ -337,6 +337,7 @@ fn blocking_deadline_and_cancel_follow_broker_order() {
 
 #[test]
 fn first_broker_action_settles_a_waiting_subscription() {
+    let unread = FetchId::next();
     let id = FetchId::next();
     for retire in [false, true] {
         for cancel_first in [false, true] {
@@ -344,6 +345,11 @@ fn first_broker_action_settles_a_waiting_subscription() {
             let (_sender, _ordinary) = register(&mut state, 1);
             let (tx, rx) = crate::broker::delivery::channel();
             state.subscribers.insert(1, Arc::new(tx));
+            // The smaller ID would arrive first if retirement relied
+            // entirely on the disconnected receiver's ordered fallback.
+            if retire {
+                rx.reserve(unread);
+            }
             rx.reserve(id);
             let now = Instant::now();
             state.waiting.push(Pending {
@@ -373,6 +379,9 @@ fn first_broker_action_settles_a_waiting_subscription() {
                 );
             }
             if retire {
+                assert!(
+                    matches!(rx.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==unread && e=="aborted")
+                );
                 assert!(matches!(
                     rx.try_recv(),
                     Err(crossbeam_channel::TryRecvError::Disconnected)

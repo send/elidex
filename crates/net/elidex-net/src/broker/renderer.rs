@@ -85,12 +85,35 @@ impl Pending {
     }
 
     #[cfg(test)]
+    pub(super) fn ready(&self, id: FetchId) -> bool {
+        matches!(self.lock().get(&id.0), Some(Some(_)))
+    }
+
+    #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.lock().is_empty()
     }
 
     fn take(&self, id: FetchId) -> Option<Value> {
         self.lock().remove(&id.0).flatten()
+    }
+}
+
+/// A callback can unwind after consuming its own result. Restore only
+/// unvisited notices ahead of any arrivals collected by the callback.
+struct FetchBatch<'a> {
+    handle: &'a NetworkHandle,
+    remaining: std::vec::IntoIter<FetchId>,
+}
+
+impl Drop for FetchBatch<'_> {
+    fn drop(&mut self) {
+        if self.remaining.len() != 0 {
+            let mut queue = self.handle.buffered.borrow_mut();
+            for id in self.remaining.by_ref().rev() {
+                queue.push_front(Notice::Fetch(id));
+            }
+        }
     }
 }
 
@@ -148,6 +171,7 @@ impl NetworkHandle {
     /// Process the fetches present on entry. Returning false abandons the
     /// rest of this batch. No queue borrow crosses a callback. Returns
     /// the count of realtime events collected before the first callback.
+    /// If a callback unwinds, the next drain receives the unvisited replies.
     pub fn visit_fetches(
         &self,
         mut visit: impl FnMut(FetchId, Result<Response, String>) -> bool,
@@ -163,8 +187,12 @@ impl NetworkHandle {
             }
         });
         let realtime = self.buffered_len();
+        let mut guard = FetchBatch {
+            handle: self,
+            remaining: batch.into_iter(),
+        };
         let mut active = true;
-        for id in batch {
+        for id in guard.remaining.by_ref() {
             if let Some(value) = self.pending.take(id) {
                 if active {
                     active = visit(id, value);
@@ -188,5 +216,38 @@ impl NetworkHandle {
             };
             buffer.push_front(notice);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_preserves_unvisited_replies_in_order() {
+        let handle = NetworkHandle::disconnected();
+        let [a, b, c, later] = std::array::from_fn(|_| FetchId::next());
+        for id in [a, b, c] {
+            handle.local_reply(id, Err("queued".into()));
+        }
+        let mut seen = Vec::new();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle.visit_fetches(|id, _| {
+                seen.push(id);
+                handle.local_reply(later, Err("new".into()));
+                panic!("visitor stopped");
+            });
+        }));
+        assert!(outcome.is_err());
+        assert_eq!(seen, [a]);
+        assert!(handle.has_events());
+        handle.visit_fetches(|id, _| {
+            seen.push(id);
+            true
+        });
+        assert_eq!(seen, [a, b, c, later]);
+        assert!(handle.pending.is_empty());
+        assert!(!handle.has_events());
+        assert!(handle.drain_events().is_empty());
     }
 }

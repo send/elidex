@@ -273,21 +273,10 @@ impl VmInner {
                     }
                 }
             }
-            // A `FetchResponse` can reach the realtime path only if a GC-time
-            // `has_pending_event_for_conn` keepalive settle dragged it into
-            // `buffered` (that peek routes the whole `response_rx`, incl. fetch
-            // replies). Two windows: step-3 dispatch (past the `batch` boundary —
-            // the count bound leaves it for the next tick) and step-1 fetch
-            // settlement (in-batch, before the `buffered_len()` snapshot — latent
-            // today since that allocation runs `gc_enabled = false`, real under a
-            // future runtime relaxation). SETTLE it here rather than drop: the drop
-            // leaked the JS Promise permanently (Codex R4-F2 / R5-F1). This is
-            // window-agnostic — correctness no longer depends on the count bound
-            // keeping fetch replies out of the batch — and `settle_fetch` is
-            // idempotent on an already-settled id (`pending_fetches.remove` →
-            // `else return`), so a benign double-arrival is a no-op. The reply is a
-            // task like any other, so its microtask checkpoint runs before the next
-            // event.
+            // visit_fetches counts realtime events before settling fetches.
+            // GC appends later notices beyond that count for the next tick.
+            // Reentry can consume earlier events and shift the boundary.
+            // Settle any reply reached here so its Promise still resolves.
             NetworkToRenderer::FetchResponse(id, result) => {
                 self.settle_fetch(id, result);
                 self.drain_microtasks();

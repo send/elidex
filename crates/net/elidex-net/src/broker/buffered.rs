@@ -594,6 +594,7 @@ mod snapshot_tests {
         let mut seen = Vec::new();
         let count = handle.visit_fetches(|id, _| {
             seen.push(id);
+            assert!(handle.pending.ready(second));
             reply(later);
             assert!(!handle.has_pending_event_for_conn(5));
             false
