@@ -295,7 +295,7 @@ fn console_table(
             ctx.to_string_val(name).map(drop)
         })?;
     }
-    log_args(ctx, "table", &args[..args.len().min(1)])
+    log_args(ctx, "log", &args[..args.len().min(1)])
 }
 
 /// §1.1.8. VM-defined: the representation of the call stack is only its label.

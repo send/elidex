@@ -251,6 +251,15 @@ fn logging_without_arguments_prints_nothing() {
     .is_empty());
 }
 
+/// §1.1.7: the fallback logs the argument with a logLevel of "log".
+#[test]
+fn table_logs_its_argument_at_level_log() {
+    assert_eq!(
+        printed("console.table([1]); console.log([1]);"),
+        ["log|1", "log|1"]
+    );
+}
+
 /// §2.2 Formatter.
 #[test]
 fn format_specifiers_convert_their_arguments() {
