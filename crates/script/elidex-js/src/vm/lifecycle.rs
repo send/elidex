@@ -681,10 +681,9 @@ impl super::VmInner {
     pub(super) fn discard_document_tasks(&mut self) {
         // HTML "destroy a document" step 6: remove its tasks without running
         // them.  The promises that wait for a report go with them.
-        self.pending_tasks.clear();
+        self.discard_tasks();
         self.pending_rejections.clear();
         self.outstanding_rejections.clear();
-        self.deferred_tasks.clear();
         self.task_turn.cancel();
         if let Some(host) = self.host_data.as_deref_mut() {
             host.selectionchange_pending = None;

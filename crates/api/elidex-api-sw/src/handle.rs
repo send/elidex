@@ -5,7 +5,7 @@
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use elidex_plugin::LocalChannel;
+use elidex_plugin::{ClosingFlag, LocalChannel};
 
 use crate::registration::SwState;
 use crate::types::{ContentToSw, SwToContent};
@@ -21,6 +21,8 @@ pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Sends `Shutdown` on drop if the thread is still running.
 pub struct SwHandle {
     channel: LocalChannel<ContentToSw, SwToContent>,
+    /// Shared with the worker's realm.
+    closing: ClosingFlag,
     thread: Option<JoinHandle<()>>,
     scope: url::Url,
     script_url: url::Url,
@@ -33,10 +35,12 @@ impl SwHandle {
         scope: url::Url,
         script_url: url::Url,
         channel: LocalChannel<ContentToSw, SwToContent>,
+        closing: ClosingFlag,
         thread: JoinHandle<()>,
     ) -> Self {
         Self {
             channel,
+            closing,
             thread: Some(thread),
             scope,
             script_url,
@@ -85,9 +89,12 @@ impl SwHandle {
 
     /// Shut down the SW thread.
     ///
-    /// Sends Shutdown and detaches (drops JoinHandle without join)
-    /// to avoid blocking the browser thread.
+    /// Sets the closing flag (Service Workers, Terminate Service Worker, step 1.2),
+    /// which the thread reads before each task, sends Shutdown, which wakes an idle
+    /// thread, and detaches (drops JoinHandle without join) to avoid blocking the
+    /// browser thread.
     pub fn shutdown(&mut self) {
+        self.closing.set();
         let _ = self.channel.send(ContentToSw::Shutdown);
         // Detach — don't join, which could block the browser thread indefinitely.
         self.thread.take();
@@ -144,6 +151,7 @@ mod tests {
             url("https://example.com/"),
             url("https://example.com/sw.js"),
             ch1,
+            ClosingFlag::default(),
             thread,
         );
 
