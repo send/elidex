@@ -166,7 +166,14 @@ impl Vm {
                 // starts from a clean Selection.
                 hd.selection_state = None;
                 hd.selection_instance = None;
-                hd.selectionchange_pending = false;
+                if std::mem::take(&mut hd.selectionchange_pending) {
+                    self.inner.pending_tasks.retain(|task| {
+                        !matches!(
+                            task,
+                            super::host::pending_tasks::PendingTask::SelectionChange
+                        )
+                    });
+                }
                 debug_assert_eq!(
                     std::sync::Arc::strong_count(&hd.node_iterator_states_shared),
                     1,
@@ -629,13 +636,7 @@ impl Vm {
         self.inner.sw_message_buffer.clear();
         self.inner.sw_client_outgoing.clear();
 
-        // HTML "destroy a document" step 5: remove its tasks without running
-        // them.  The promises that wait for a report go with them.
-        self.inner.pending_tasks.clear();
-        self.inner.pending_rejections.clear();
-        self.inner.outstanding_rejections.clear();
-        self.inner.deferred_tasks.clear();
-        self.inner.task_turn.cancel();
+        self.inner.discard_document_tasks();
         if let Some(host) = self.host_data() {
             host.window_inbox = None;
         }
@@ -676,5 +677,21 @@ impl Vm {
     pub fn teardown_document(&mut self) {
         self.release_document_state();
         self.unbind();
+    }
+}
+
+#[cfg(feature = "engine")]
+impl super::VmInner {
+    pub(super) fn discard_document_tasks(&mut self) {
+        // HTML "destroy a document" step 5: remove its tasks without running
+        // them.  The promises that wait for a report go with them.
+        self.pending_tasks.clear();
+        self.pending_rejections.clear();
+        self.outstanding_rejections.clear();
+        self.deferred_tasks.clear();
+        self.task_turn.cancel();
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.selectionchange_pending = false;
+        }
     }
 }

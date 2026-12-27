@@ -66,6 +66,9 @@ use elidex_script_session::{TargetOrigin, WindowMessage};
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
+    /// Selection API §6.2.1 document task.
+    #[cfg(feature = "engine")]
+    SelectionChange,
     /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
         target_origin: TargetOrigin,
@@ -306,6 +309,8 @@ impl VmInner {
     /// Run the first task and the microtask checkpoint after it (HTML
     /// §8.1.7.3).  False when there is no task.
     fn run_first_task(&mut self) -> bool {
+        #[cfg(feature = "engine")]
+        super::dom_selection_proto::check_selection_boundaries(self);
         let Some(task) = self.pending_tasks.pop_front() else {
             return false;
         };
@@ -321,7 +326,7 @@ impl VmInner {
 
     /// A turn of one task, for tests that look between tasks.  False when there
     /// was none.  What [`Self::drain_tasks`] does once the queue is empty
-    /// (`selectionchange`, custom element reactions) is not part of it, and a
+    /// (custom element reactions) is not part of it, and a
     /// message deferred by this task is ahead of the others in the next call.
     #[cfg(test)]
     pub(crate) fn run_next_task(&mut self) -> bool {
@@ -336,16 +341,6 @@ impl VmInner {
     fn drain_tasks(&mut self) {
         loop {
             while self.task_turn != TaskTurn::Cancelled && self.run_first_task() {}
-            if self.task_turn == TaskTurn::Cancelled {
-                return;
-            }
-            // Dispatch a pending document selectionchange inside the drain-depth
-            // bracket so listeners cannot re-enter the drain. See
-            // dispatch_selectionchange_if_pending for the scheduling difference.
-            #[cfg(feature = "engine")]
-            {
-                super::dom_selection_proto::dispatch_selectionchange_if_pending(self);
-            }
             // W3C IndexedDB §2.7.1 transaction auto-commit / deactivation
             // (`idb_cleanup_transactions`) is NOT run here — it runs at the END of
             // every microtask checkpoint (`drain_microtasks`), the exact HTML
@@ -364,6 +359,10 @@ impl VmInner {
             }
             if self.pending_tasks.is_empty() {
                 self.flush_ce_reactions();
+                #[cfg(feature = "engine")]
+                if self.task_turn != TaskTurn::Cancelled {
+                    super::dom_selection_proto::check_selection_boundaries(self);
+                }
                 if self.task_turn == TaskTurn::Cancelled || self.pending_tasks.is_empty() {
                     return;
                 }
@@ -460,6 +459,10 @@ impl VmInner {
                 outcome,
             } => {
                 super::cache::dispatch_cache_deliver(self, promise_id, outcome);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::SelectionChange => {
+                super::dom_selection_proto::dispatch_selectionchange(self);
             }
             PendingTask::HashChange {
                 old_url_sid,

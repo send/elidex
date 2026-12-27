@@ -144,6 +144,7 @@ pub enum SelectionError {
 #[derive(Debug, Clone, Default)]
 pub struct SelectionState {
     active_range_id: Option<RangeId>,
+    observed_version: u64,
     direction: SelectionDirection,
 }
 
@@ -152,6 +153,29 @@ impl SelectionState {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn associate(&mut self, id: RangeId, registry: &LiveRangeRegistry) {
+        self.active_range_id = Some(id);
+        self.observe_boundaries(registry);
+    }
+
+    /// Selection API §6.2. Compare at a task checkpoint without scanning other ranges.
+    #[must_use]
+    pub fn boundaries_changed(&self, registry: &LiveRangeRegistry) -> bool {
+        self.active_range_id
+            .and_then(|id| registry.boundary_version(id))
+            .is_some_and(|version| version != self.observed_version)
+    }
+
+    /// Coalesce changes up to dispatch, leaving listener edits for the next task.
+    pub fn observe_boundaries(&mut self, registry: &LiveRangeRegistry) {
+        if let Some(version) = self
+            .active_range_id
+            .and_then(|id| registry.boundary_version(id))
+        {
+            self.observed_version = version;
+        }
     }
 
     /// Currently-set `RangeId`, if any.
@@ -348,7 +372,7 @@ impl SelectionState {
         range.set_start_to_boundary(node, offset, dom);
         range.set_end_to_boundary(node, offset, dom);
         let id = registry.register(range);
-        self.active_range_id = Some(id);
+        self.associate(id, registry);
         self.direction = SelectionDirection::Directionless;
         Ok(true)
     }
@@ -382,7 +406,8 @@ impl SelectionState {
             .with_range(id, dom, |range, _| range.clone())
             .ok_or(SelectionError::InvalidState)?;
         range.collapse(start);
-        self.active_range_id = Some(registry.register(range));
+        let id = registry.register(range);
+        self.associate(id, registry);
         self.direction = SelectionDirection::Directionless;
         Ok(true)
     }
@@ -447,7 +472,7 @@ impl SelectionState {
         // Old RangeId is left in the registry — `mutate_selection`
         // unregisters it when no wrapper holds it.
         let id = registry.register(range);
-        self.active_range_id = Some(id);
+        self.associate(id, registry);
         self.direction = new_direction;
         Ok(true)
     }
@@ -502,7 +527,7 @@ impl SelectionState {
             range.set_end_to_boundary(focus_node, focus_offset, dom);
         }
         let id = registry.register(range);
-        self.active_range_id = Some(id);
+        self.associate(id, registry);
         self.direction = new_direction;
         Ok(true)
     }
@@ -533,7 +558,7 @@ impl SelectionState {
         range.set_start(parent, 0);
         range.set_end(parent, len);
         let id = registry.register(range);
-        self.active_range_id = Some(id);
+        self.associate(id, registry);
         self.direction = SelectionDirection::Forward;
         Ok(true)
     }
@@ -568,7 +593,7 @@ impl SelectionState {
         {
             return false;
         }
-        self.active_range_id = Some(range_id);
+        self.associate(range_id, registry);
         self.direction = SelectionDirection::Directionless;
         true
     }
@@ -590,20 +615,13 @@ impl SelectionState {
     /// current range. Old RangeId is left in the registry;
     /// `mutate_selection` unregisters it when no wrapper holds it.
     ///
-    /// Returns `true` unconditionally, also on an empty selection where
-    /// nothing is dissociated; that is the slot
-    /// `#11-selection-change-on-noop-range-mutation`'s (facet (a)), whose
-    /// fix is one edit here.
+    /// Returns whether a range was dissociated (Selection API §6.2).
     pub fn remove_all_ranges(&mut self) -> bool {
-        self.active_range_id = None;
         self.direction = SelectionDirection::Directionless;
-        true
+        self.active_range_id.take().is_some()
     }
 
-    /// `Selection.empty()` per Selection API §3 — alias of
-    /// [`Self::remove_all_ranges`], with the same unconditional return
-    /// value (slot `#11-selection-change-on-noop-range-mutation`,
-    /// facet (a)).
+    /// Selection API §3 alias of [`Self::remove_all_ranges`].
     pub fn empty(&mut self) -> bool {
         self.remove_all_ranges()
     }
