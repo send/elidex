@@ -367,3 +367,26 @@ fn a_dropped_engine_cancels_its_fetches() {
         "{outgoing:?}"
     );
 }
+
+#[test]
+fn failed_submission_rejects_once_and_releases_the_pending_fetch() {
+    let mut vm = mock_vm(vec![]);
+    vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
+    vm.eval(
+        "globalThis.rejections = 0;
+         globalThis.controller = new AbortController();
+         fetch('http://example.com/disconnected', {signal: controller.signal})
+             .catch(e => { if (e instanceof TypeError) rejections++; });",
+    )
+    .unwrap();
+    assert_eq!(vm.inner.pending_fetches.len(), 1);
+    vm.tick_network();
+    assert!(vm.inner.pending_fetches.is_empty());
+    assert!(vm.inner.pending_fetch_cors.is_empty());
+    assert!(vm.inner.fetch_abort_observers.is_empty());
+    assert!(vm.inner.fetch_signal_back_refs.is_empty());
+    assert_eq!(vm.eval("rejections").unwrap(), JsValue::Number(1.0));
+    vm.eval("controller.abort()").unwrap();
+    vm.tick_network();
+    assert_eq!(vm.eval("rejections").unwrap(), JsValue::Number(1.0));
+}

@@ -269,6 +269,9 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     tx.send(FetchEvent::Response(id, response(page(), 404, png()).1))
         .unwrap();
     drop(tx);
+    let reply = driver.receive(true).unwrap();
+    assert!(matches!(reply, Notice::Fetch(FetchEvent::Response(received, _)) if received == id));
+    driver.apply(reply);
     driver.drain();
     assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);

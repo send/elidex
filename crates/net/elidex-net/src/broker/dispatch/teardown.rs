@@ -1,6 +1,6 @@
 //! Renderer-teardown methods for [`super::NetworkProcessState`] —
 //! the WS/SSE close-with-grace fan-out (`close_all_for_client`),
-//! the synthesised `Err("aborted")` reply path
+//! the private blocking reply path
 //! (`cancel_inflight_fetches_for`), the post-teardown
 //! `RendererUnregistered` ack (`emit_renderer_unregistered`), and
 //! the in-flight fetch cancel sweep (`cancel_inflight_fetches_for`).
@@ -312,28 +312,8 @@ impl NetworkProcessState {
         }
     }
 
-    /// Send the [`NetworkToRenderer::RendererUnregistered`]
-    /// back-edge so the renderer-side `NetworkHandle` flips its
-    /// `unregistered` flag and synthesises terminal `Err` replies
-    /// for any fetches still tracked in `outstanding_fetches`
-    /// (slot #10.6b).
-    ///
-    /// **Order contract**: callers must invoke this AFTER
-    /// `cancel_inflight_fetches_for` /
-    /// `close_all_for_client`
-    /// and BEFORE `clients.remove(&client_id)`.  Putting it last
-    /// in the broker-thread sequence ensures the renderer's
-    /// drain processes the synthesised aborted replies (which
-    /// remove ids from `outstanding_fetches`) before the marker
-    /// runs the residual-synthesis pass — without that order
-    /// the marker's pass would re-synthesise replies for ids
-    /// the broker already covered, which the renderer would
-    /// dedupe but would still cost a wasted Promise resolution
-    /// path.
-    ///
-    /// No-op if `client_id` is not in `self.clients` (the marker
-    /// has nowhere to go) — matches the same defensive check
-    /// in `cancel_inflight_fetches_for`.
+    /// After cancellation and before retiring the inbox, signal the
+    /// renderer to complete only rows without a committed result.
     pub(super) fn emit_renderer_unregistered(&self, client_id: u64) {
         if let Some(client) = self.clients.get(&client_id) {
             let _ = client
@@ -354,31 +334,21 @@ impl NetworkProcessState {
             .filter(|(cid, _)| *cid == client_id)
             .map(|(_, id)| *id)
             .collect();
-        let mut ordinary = Vec::new();
+        let mut aborted = Vec::new();
         for id in running {
             if let Some(entry) = tokens.remove(&(client_id, id)) {
                 entry.token.cancel();
                 if let Some(tx) = entry.blocking {
                     let _ = tx.try_send(Err("aborted".into()));
                 } else {
-                    ordinary.push(id);
+                    aborted.push(id);
                 }
             }
         }
         drop(tokens);
-        // Subscription disconnect settles all remaining IDs on that stream.
-        if !self.subscribers.contains_key(&client_id) {
-            if let Some(client) = self.clients.get(&client_id) {
-                for id in ordinary
-                    .into_iter()
-                    .chain(self.waiting.abort_waiters(client_id))
-                {
-                    let _ = client
-                        .response_tx
-                        .send(NetworkToRenderer::FetchResponse(id, Err("aborted".into())));
-                }
-            }
+        // Use the same row and notification path as an explicit cancellation.
+        for id in aborted.into_iter().chain(self.waiting.discard(client_id)) {
+            self.fail_fetch(client_id, id, "aborted", None);
         }
-        self.waiting.discard(client_id);
     }
 }
