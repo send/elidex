@@ -58,6 +58,7 @@ type WorkerChannel = LocalChannel<WorkerToParent, ParentToWorker>;
 ///
 /// This is the production consumer of [`run_worker_with_source`] +
 /// `elidex_api_workers` (it is what the main-side ctor passes to `spawn_worker`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_worker(
     script_url: &url::Url,
     name: String,
