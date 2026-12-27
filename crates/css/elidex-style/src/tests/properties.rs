@@ -282,3 +282,87 @@ fn automatic_minimum_is_initial_and_not_inherited() {
         }
     }
 }
+
+#[test]
+fn blink_declaration_and_computed_readback() {
+    let name = "text-decoration-line";
+    for registry in [None, Some(default_css_property_registry())] {
+        for prop in [name, "text-decoration"] {
+            for (value, expected) in [
+                ("blink", "blink"),
+                ("underline blink", "underline blink"),
+                ("BLINK overline line-through", "overline line-through blink"), // [spec] CSS Text Decoration 3 §2.1
+            ] {
+                assert!(
+                    elidex_css::supports_condition(&format!("({prop}: {value})"), registry),
+                    "{prop}: {value}"
+                );
+                let inline = elidex_css::parse_inline_style(
+                    &format!("{prop}:{value} !important; color:red"),
+                    registry,
+                );
+                let reload = elidex_css::parse_inline_style(&inline.css_text(), registry);
+                assert_eq!(reload.get(name), Some(expected));
+                assert!(reload.is_important(name));
+                assert_eq!(reload.get("color"), Some("#ff0000"));
+            }
+            for value in [
+                "none blink",
+                "blink none",
+                "blink BLINK", // [spec] CSS Text Decoration 3 §2.1
+                "underline underline",
+                "none none",
+            ] {
+                assert!(
+                    !elidex_css::supports_condition(&format!("({prop}: {value})"), registry),
+                    "{prop}: {value}"
+                );
+            }
+        }
+    }
+    for (css, expected) in [
+        ("text-decoration-line:blink", "blink"),
+        (
+            "text-decoration:red dashed blink underline",
+            "underline blink",
+        ),
+        (
+            "--lines:blink overline; text-decoration-line:var(--lines)",
+            "overline blink",
+        ),
+        (
+            "text-decoration-line:underline; text-decoration:blink blink",
+            "underline",
+        ),
+    ] {
+        let (_, _, style) = resolve_single(&format!("div {{ {css} }}"));
+        assert_eq!(serialize_resolved_value(name, &style), expected, "{css}");
+    }
+}
+
+#[test]
+fn text_decoration_shorthand_leaves_only_priority() {
+    let line = "text-decoration-line";
+    for (value, valid) in [
+        ("blink red blink", false),
+        ("underline solid red none", false),
+        ("underline red !important", true),
+    ] {
+        let declaration = format!("text-decoration: {value}");
+        let expected = if valid { "underline" } else { "overline" };
+        let css = format!("{line}: overline; {declaration}");
+        let (_, _, style) = resolve_single(&format!("div {{ {css} }}"));
+        assert_eq!(serialize_resolved_value(line, &style), expected, "{value}");
+        assert_eq!(style.text_decoration_color.is_some(), valid, "{value}");
+        for registry in [None, Some(default_css_property_registry())] {
+            let inline = elidex_css::parse_inline_style(&declaration, registry);
+            assert_eq!(inline.get(line), valid.then_some("underline"), "{value}");
+            assert_eq!(inline.is_important(line), valid, "{value}");
+            assert_eq!(
+                elidex_css::supports_condition(&format!("({declaration})"), registry),
+                valid,
+                "{value}"
+            );
+        }
+    }
+}

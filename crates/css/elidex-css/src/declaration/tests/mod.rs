@@ -201,20 +201,18 @@ fn value_for_property_rejects_trailing_input() {
 
 #[test]
 fn storage_serialization_roundtrips_space_separated_list() {
-    // `text-decoration-line: underline overline` parses to a
-    // `CssValue::List`; `to_css_string` comma-joins it, and the comma form
-    // does NOT re-parse (the declaration would vanish from the cascade).
-    // The storage serializer must fall back to the space-joined,
-    // round-trip-safe form.
-    let decls =
-        parse_value_for_property("text-decoration-line", "underline overline", None).unwrap();
-    assert_eq!(decls.len(), 1);
-    let stored =
-        serialize_declaration_value_for_storage("text-decoration-line", &decls[0].value, None);
-    assert_eq!(stored, "underline overline");
-    // Round-trips: re-parsing the stored string yields the same value.
-    let reparsed = parse_value_for_property("text-decoration-line", &stored, None).unwrap();
-    assert_eq!(reparsed[0].value, decls[0].value);
+    // Exercise both explicit spacing and the fallback for generic lists.
+    for (property, source) in [
+        ("text-decoration-line", "underline overline"),
+        ("grid-row-start", "2 header"),
+    ] {
+        let decls = parse_value_for_property(property, source, None).unwrap();
+        assert_eq!(decls.len(), 1);
+        let stored = serialize_declaration_value_for_storage(property, &decls[0].value, None);
+        assert_eq!(stored, source);
+        let reparsed = parse_value_for_property(property, &stored, None).unwrap();
+        assert_eq!(reparsed[0].value, decls[0].value);
+    }
 }
 
 #[test]
