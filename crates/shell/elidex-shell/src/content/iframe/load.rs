@@ -38,9 +38,9 @@ impl FrameNetwork {
     /// document, or one of its own for a `credentialless` frame.
     fn choose(iframe_data: &elidex_ecs::IframeData, ctx: &IframeLoadContext<'_>) -> Self {
         if iframe_data.credentialless {
-            return Self::own(try_spawn_network_process(
-                elidex_net::NetClient::new_credentialless(),
-            ));
+            return Self::own(ctx.network_handle, || {
+                try_spawn_network_process(elidex_net::NetClient::new_credentialless())
+            });
         }
         Self {
             handle: Rc::clone(ctx.network_handle),
@@ -52,14 +52,19 @@ impl FrameNetwork {
 
     /// A network on a broker of its own, without a cookie jar or a web storage. If the
     /// broker could not be started, the handle is a disconnected one.
-    pub(super) fn own(broker: std::io::Result<NetworkProcessHandle>) -> Self {
-        let broker = broker
+    pub(super) fn own(
+        parent: &NetworkHandle,
+        spawn: impl FnOnce() -> std::io::Result<NetworkProcessHandle>,
+    ) -> Self {
+        let (handle, broker) = parent
+            .create_frame_network(spawn)
             .inspect_err(|error| eprintln!("no network process for a frame: {error}"))
-            .ok();
-        let handle = broker.as_ref().map_or_else(
-            NetworkHandle::disconnected,
-            NetworkProcessHandle::create_renderer_handle,
-        );
+            .ok()
+            .flatten()
+            .map_or_else(
+                || (NetworkHandle::disconnected(), None),
+                |(handle, broker)| (handle, Some(broker)),
+            );
         Self {
             handle: Rc::new(handle),
             cookie_jar: None,

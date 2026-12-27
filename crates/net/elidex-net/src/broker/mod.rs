@@ -36,7 +36,7 @@
 //!   [`NetworkHandle::drain_fetch_responses_only`] /
 //!   [`NetworkHandle::rebuffer_events`] partial-drain helpers.
 //! - `register` — slot #10.6c `RegisterRenderer` ack handshake
-//!   (`REGISTER_ACK_TIMEOUT` + `register_with_ack`).  Split out
+//!   (`REGISTER_ACK_TIMEOUT` + `register_with_timeout`).  Split out
 //!   of `handle` once the helper + its unit tests pushed the
 //!   parent file past the project's ~1000-line file-split
 //!   convention (slot #10.5).
@@ -52,6 +52,7 @@ mod buffered;
 mod cancel;
 mod dispatch;
 mod handle;
+mod issuer;
 mod register;
 mod requests;
 
@@ -59,6 +60,7 @@ pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
+pub use issuer::NetworkFamily;
 
 // ---------------------------------------------------------------------------
 // ID types
@@ -78,17 +80,9 @@ pub use handle::{
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FetchId(u64);
 
-/// The handles that end together: the one that
-/// [`NetworkProcessHandle::create_renderer_handle`] made, its siblings, and
-/// theirs. [`NetworkProcessHandle::end_family`] ends all of them.
+/// Broker-local lookup key for all the clients that end together.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct NetworkFamily(
-    /// The client ID of the handle that started the family.
-    u64,
-);
-
-/// Monotonic counter for renderer client IDs.
-pub(super) static CLIENT_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+struct FamilyId(u64);
 
 /// Monotonic counter for fetch request IDs.
 static FETCH_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -200,7 +194,8 @@ enum NetworkProcessControl {
         client_id: u64,
         /// The family of the handle. The broker registers no client of a family
         /// that has ended: it drops `ack_tx` instead.
-        family: NetworkFamily,
+        family: FamilyId,
+        ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
         /// Channel to send responses/events to this renderer.
         response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
         /// One-shot registration reply. Its sender can submit requests
@@ -213,7 +208,7 @@ enum NetworkProcessControl {
         client_id: u64,
     },
     /// End every client of a family, and each one that registers later.
-    EndFamily(NetworkFamily),
+    EndFamily(FamilyId),
     /// Shutdown the Network Process.
     Shutdown,
 }

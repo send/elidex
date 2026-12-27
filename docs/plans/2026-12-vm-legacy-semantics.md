@@ -191,11 +191,11 @@ without the feature; and its first slice **returns to the structure review**.
 | Environments | 13, 17 | an object environment inside a function, and a variable environment that eval code extends. Facet 1 of `#11-event-handler-attribute-edge-cases` brings the first object environment, as core |
 | The state of the mapped-`arguments` kind | 11 | whether the map points to live parameter slots or to cells, who writes it, who traces it |
 
-**Which rule decides about this form.** Three standing texts, read alone, reject any instruction with a legacy motive:
+**Which rule decides about this form.** Three standing texts, read alone, rejected any instruction with a legacy motive:
 CLAUDE.md "Core vs compat split" ("core slot 化しない"), `.claude/skills/elidex-review/axes.md` lines 56, 57 and 58, and
 `docs/plans/2026-07-vm-p4-design-invariants.md` lines 223–225. Ruling r2 is later and decides this case. After it each
 of them must say: code of LegacySemantics is allowed under `vm/legacy/`, behind the feature and chosen at compile time;
-a legacy branch in a core body, a `FrameKind` for legacy code and a run-time strictness test stay rejected. PR-R changes
+a legacy branch in a core body, a `FrameKind` for legacy code and a run-time strictness test stay rejected. PR-R changed
 the first two, PR-D the third (§6).
 
 ### D-2 How the internal reference crosses the right-hand side
@@ -644,8 +644,8 @@ In the VM-P4 family (`docs/plans/2026-07-vm-p4-*.md`):
 9. Then the family's checker: `python3 .claude/tools/plan-memo-umbrella-check.py
    docs/plans/2026-07-vm-p4-es-language-completeness.md`, expected exit 0.
 
-CLAUDE.md carries the first mistake too, in "Core vs compat split": "legacy semantics (sloppy mode (型変換 / this
-auto-boxing) / …". PR-R changes that file and `axes.md`; the PM takes the wording to the user. The driver writes PR-R.
+CLAUDE.md carried the first mistake too, in "Core vs compat split": "legacy semantics (sloppy mode (型変換 / this
+auto-boxing) / …". PR-R changed that file and `axes.md` with the wording the user approved.
 
 ## §9. Slots (listed, not registered here)
 

@@ -117,18 +117,18 @@ impl App {
     /// tab and its network. It cannot be trusted to write `localStorage` to the
     /// disk, and the application may end next, so that happens here.
     fn leave_behind(&mut self, id: TabId) {
-        let Some(tab) = self.remove_tab(id) else {
+        let Some(_tab) = self.remove_tab(id) else {
             return;
         };
-        if let Some(process) = &self.network_process {
-            process.end_family(tab.network_family);
-        }
         self.web_storage.flush_dirty();
     }
 
     /// Take the tab `id` out. If it was active, its neighbour becomes active.
     fn remove_tab(&mut self, id: TabId) -> Option<Tab> {
         let (tab, successor) = self.tab_manager.as_mut()?.remove(id)?;
+        if let Some(process) = &self.network_process {
+            process.end_family(tab.network_family.clone());
+        }
         if let Some(successor) = successor {
             self.activate_tab(successor);
         }
