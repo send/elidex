@@ -174,6 +174,8 @@ pub(super) mod history;
 #[cfg(feature = "engine")]
 pub(super) mod history_events;
 #[cfg(feature = "engine")]
+pub(super) mod host_brand;
+#[cfg(feature = "engine")]
 pub(super) mod html_anchor_proto;
 #[cfg(feature = "engine")]
 pub(super) mod html_area_proto;
@@ -318,6 +320,8 @@ pub(super) mod parentnode;
 #[cfg(feature = "engine")]
 pub(crate) mod pending_tasks;
 pub(super) mod performance;
+#[cfg(feature = "engine")]
+pub(super) mod platform_object;
 #[cfg(feature = "engine")]
 pub(super) mod range_proto;
 #[cfg(feature = "engine")]

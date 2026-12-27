@@ -1,76 +1,234 @@
-//! The serializable platform objects: the interface identifier a record holds, and
-//! the steps of the interface (HTML §2.7.1 Serializable objects).
+//! The steps of the serializable platform objects (HTML §2.7.1 Serializable
+//! objects).
 
 use std::sync::Arc;
 
 use elidex_indexeddb::key_path::{BLOB_BYTES_FIELD, BLOB_INTERFACE, BLOB_TYPE_FIELD};
-use elidex_serialized_value::{Field, Value};
+use elidex_serialized_value::{Field, Num, Value};
 
 use super::super::super::value::{ObjectId, StringId, VmError};
 use super::super::super::VmInner;
 use super::super::blob::{blob_bytes, blob_type, create_blob_from_bytes};
+use super::super::canvas::image_data::{image_data_from_state, image_data_state};
+use super::super::dom_rect::DomRectState;
+use super::super::platform_object::{generic_interface, GenericInterface};
 use super::classify::data_clone_error;
+use super::deserialize::Targets;
+use super::serialize::Serializer;
 
 type NamedField = (StringId, Field<StringId>);
 
-pub(super) struct Interface {
-    /// The identifier of the interface, `[[Type]]` of HTML §2.7.4 step 20.3.
-    pub(super) name: &'static str,
-    /// The fields that the serialization steps set. They run no script.
-    pub(super) serialize: fn(&mut VmInner, ObjectId) -> Result<Vec<NamedField>, VmError>,
+/// The steps of one interface. They run no script. A record is stored, so
+/// `deserialize` must accept every list of fields that `serialize` ever wrote.
+pub(in crate::vm) struct Steps {
+    /// The fields that the serialization steps set.
+    pub(super) serialize: fn(&mut Serializer<'_>, ObjectId) -> Result<Vec<NamedField>, VmError>,
     /// A new object with the state that the fields give, or `None` where they are
     /// not what `serialize` writes.
-    pub(super) deserialize: fn(&mut VmInner, &[NamedField]) -> Option<ObjectId>,
+    pub(super) deserialize: fn(&mut Targets<'_>, &[NamedField]) -> Option<ObjectId>,
+}
+
+fn named<const N: usize>(
+    vm: &mut VmInner,
+    fields: [(&str, Field<StringId>); N],
+) -> Vec<NamedField> {
+    let fields = fields.map(|(name, field)| (vm.strings.intern(name), field));
+    fields.into()
+}
+
+/// Whether the code units of `id` are those of `text`.
+pub(super) fn is_text(vm: &VmInner, id: StringId, text: &str) -> bool {
+    text.encode_utf16().eq(vm.strings.get(id).iter().copied())
+}
+
+/// What the fields hold, where they are those of `names` and in that order.
+fn contents<'f, const N: usize>(
+    vm: &VmInner,
+    fields: &'f [NamedField],
+    names: [&str; N],
+) -> Option<[&'f Field<StringId>; N]> {
+    let fields: &[NamedField; N] = fields.try_into().ok()?;
+    let mut pairs = fields.iter().zip(names);
+    pairs
+        .all(|((name, _), wanted)| is_text(vm, *name, wanted))
+        .then(|| fields.each_ref().map(|(_, field)| field))
+}
+
+fn number(n: f64) -> Field<StringId> {
+    Field::Value(Value::Number(Num::new(n)))
 }
 
 /// File API §3, the serialization and deserialization steps of Blob. A Blob's bytes
 /// are in memory and never change, so there is no snapshot state, and the clone
 /// shares them.
-pub(super) static BLOB: Interface = Interface {
-    name: BLOB_INTERFACE,
-    serialize: |vm, id| {
-        let bytes = Field::Bytes(blob_bytes(vm, id));
-        let blob_type = Field::Value(Value::String(blob_type(vm, id)));
-        Ok(vec![
-            (vm.strings.intern(BLOB_BYTES_FIELD), bytes),
-            (vm.strings.intern(BLOB_TYPE_FIELD), blob_type),
-        ])
+pub(super) static BLOB: Steps = Steps {
+    serialize: |s, id| {
+        let bytes = Field::Bytes(blob_bytes(&s.vm, id));
+        let blob_type = Field::Value(Value::String(blob_type(&s.vm, id)));
+        Ok(named(
+            &mut s.vm,
+            [(BLOB_BYTES_FIELD, bytes), (BLOB_TYPE_FIELD, blob_type)],
+        ))
     },
-    deserialize: |vm, fields| {
-        let [(bytes_name, Field::Bytes(bytes)), (type_name, Field::Value(Value::String(blob_type)))] =
-            fields
+    deserialize: |t, fields| {
+        let [Field::Bytes(bytes), Field::Value(Value::String(blob_type))] =
+            contents(&t.vm, fields, [BLOB_BYTES_FIELD, BLOB_TYPE_FIELD])?
         else {
             return None;
         };
-        if *bytes_name != vm.strings.intern(BLOB_BYTES_FIELD)
-            || *type_name != vm.strings.intern(BLOB_TYPE_FIELD)
-        {
-            return None;
-        }
-        Some(create_blob_from_bytes(vm, Arc::clone(bytes), *blob_type))
+        Some(create_blob_from_bytes(
+            &mut t.vm,
+            Arc::clone(bytes),
+            *blob_type,
+        ))
     },
 };
 
+pub(super) const CRYPTO_KEY_INTERFACE: &str = "CryptoKey";
+
 /// WebCrypto §13.5. The record keeps `[[extractable]]`, so the clone of a key that
 /// is not extractable is not either.
-pub(super) static CRYPTO_KEY: Interface = Interface {
-    name: "CryptoKey",
-    serialize: |vm, id| {
+pub(super) static CRYPTO_KEY: Steps = Steps {
+    serialize: |s, id| {
+        let vm = &mut *s.vm;
         // A wrapper can outlive its key, which `Vm::unbind` clears.
         let Some(key) = vm.crypto_key_states.get(&id) else {
-            return Err(data_clone_error(vm, "CryptoKey"));
+            return Err(data_clone_error(vm, CRYPTO_KEY_INTERFACE));
         };
         let strings = &mut vm.strings;
         Ok(elidex_api_crypto::serialized::to_fields(key, |text| {
             strings.intern(text)
         }))
     },
-    deserialize: |vm, fields| {
+    deserialize: |t, fields| {
+        let vm = &mut *t.vm;
         let key =
             elidex_api_crypto::serialized::from_fields(fields, |&id| vm.strings.get_utf8(id))?;
         Some(vm.alloc_crypto_key(key))
     },
 };
 
-/// Every interface a record can hold an object of.
-pub(super) static INTERFACES: [&Interface; 2] = [&BLOB, &CRYPTO_KEY];
+const DOM_EXCEPTION_FIELDS: [&str; 2] = ["name", "message"];
+
+/// Web IDL §4.4. The VM's exceptions have no `[[Stack]]`, so step 3 of the
+/// serialization steps writes nothing (VM-defined).
+pub(in crate::vm::host) static DOM_EXCEPTION: Steps = Steps {
+    serialize: |s, id| {
+        let Some(state) = s.vm.dom_exception_state(id) else {
+            return Err(data_clone_error(&s.vm, "DOMException"));
+        };
+        let [name, message] = DOM_EXCEPTION_FIELDS;
+        let text = |text| Field::Value(Value::String(text));
+        Ok(named(
+            &mut s.vm,
+            [(name, text(state.name)), (message, text(state.message))],
+        ))
+    },
+    deserialize: |t, fields| {
+        let [Field::Value(Value::String(name)), Field::Value(Value::String(message))] =
+            contents(&t.vm, fields, DOM_EXCEPTION_FIELDS)?
+        else {
+            return None;
+        };
+        Some(t.vm.alloc_dom_exception(*name, *message))
+    },
+};
+
+const DOM_RECT_FIELDS: [&str; 4] = ["x", "y", "width", "height"];
+
+/// Geometry Interfaces §7, for both interfaces.
+fn serialize_rect(s: &mut Serializer<'_>, id: ObjectId) -> Result<Vec<NamedField>, VmError> {
+    let Some(rect) = s.vm.dom_rect_state(id) else {
+        return Err(data_clone_error(&s.vm, "DOMRect"));
+    };
+    let [x, y, width, height] = DOM_RECT_FIELDS;
+    Ok(named(
+        &mut s.vm,
+        [
+            (x, number(rect.x)),
+            (y, number(rect.y)),
+            (width, number(rect.width)),
+            (height, number(rect.height)),
+        ],
+    ))
+}
+
+fn deserialize_rect(
+    t: &mut Targets<'_>,
+    interface: GenericInterface,
+    fields: &[NamedField],
+) -> Option<ObjectId> {
+    let [Field::Value(Value::Number(x)), Field::Value(Value::Number(y)), Field::Value(Value::Number(width)), Field::Value(Value::Number(height))] =
+        contents(&t.vm, fields, DOM_RECT_FIELDS)?
+    else {
+        return None;
+    };
+    let state = DomRectState {
+        x: x.get(),
+        y: y.get(),
+        width: width.get(),
+        height: height.get(),
+    };
+    Some(t.vm.alloc_dom_rect(interface, state))
+}
+
+pub(in crate::vm::host) static DOM_RECT: Steps = Steps {
+    serialize: serialize_rect,
+    deserialize: |t, fields| deserialize_rect(t, generic_interface!(DOMRect), fields),
+};
+
+pub(in crate::vm::host) static DOM_RECT_READ_ONLY: Steps = Steps {
+    serialize: serialize_rect,
+    deserialize: |t, fields| deserialize_rect(t, generic_interface!(DOMRectReadOnly), fields),
+};
+
+const IMAGE_DATA_FIELDS: [&str; 3] = ["data", "width", "height"];
+
+/// HTML §8.11.1. The VM's `ImageData` has no `colorSpace` and no `pixelFormat`, so
+/// steps 4 and 5 write nothing (VM-defined).
+pub(in crate::vm::host) static IMAGE_DATA: Steps = Steps {
+    serialize: |s, id| {
+        let Some((array, width, height)) = image_data_state(&s.vm, id) else {
+            return Err(data_clone_error(&s.vm, "ImageData"));
+        };
+        let array = Field::Value(s.leaf(array)?);
+        let [data_name, width_name, height_name] = IMAGE_DATA_FIELDS;
+        Ok(named(
+            &mut s.vm,
+            [
+                (data_name, array),
+                (width_name, number(width)),
+                (height_name, number(height)),
+            ],
+        ))
+    },
+    deserialize: |t, fields| {
+        let [Field::Value(Value::Node(array)), Field::Value(Value::Number(width)), Field::Value(Value::Number(height))] =
+            contents(&t.vm, fields, IMAGE_DATA_FIELDS)?
+        else {
+            return None;
+        };
+        let array = t.made(*array)?;
+        image_data_from_state(&mut t.vm, array, width.get(), height.get())
+    },
+};
+
+/// The identifier and the steps of the serializable interfaces that
+/// `PlatformInterface` does not have.
+pub(super) static INTERFACES: [(&str, &Steps); 2] =
+    [(BLOB_INTERFACE, &BLOB), (CRYPTO_KEY_INTERFACE, &CRYPTO_KEY)];
+
+#[cfg(test)]
+mod tests {
+    use elidex_plugin::PlatformInterface;
+
+    #[test]
+    fn an_interface_has_its_steps_in_one_place() {
+        for (name, _) in super::INTERFACES {
+            assert!(
+                PlatformInterface::ALL.iter().all(|i| i.name() != name),
+                "{name}"
+            );
+        }
+    }
+}

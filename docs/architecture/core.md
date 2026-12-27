@@ -8,6 +8,7 @@
 - **Error types**: `define_error_type!` macro for DRY error boilerplate (`ParseError`, `HtmlParseError`, `NetworkError`).
 - **JsValue**: `#[non_exhaustive]` enum (Undefined/Null/Bool/Number/String/ObjectRef) — cross-engine JS value type.
 - **Network types**: `HttpRequest` (method/url/headers), `HttpResponse` (status/headers), `NetworkError` (kind/message), `NetworkErrorKind` enum.
+- **PlatformInterface** (`platform_interface.rs`): the identity of a Web IDL interface whose instances are platform objects, with its identifier and its parent interface.
 - **ProcessModel**: `SiteIsolation`/`PerTab`/`Shared{max_renderers}`/`SingleProcess` — `#[non_exhaustive]`, Phase 3.5 implements `SingleProcess` only.
 - **Sandbox types** (`sandbox.rs`): `FilesystemAccess` (None/ReadOnly/ReadWrite), `NetworkAccess` (None/SameOrigin/Full), `SandboxPolicy` (filesystem/network/ipc/gpu) with `strict()`/`permissive()`/`web_content()` constructors, `PlatformSandbox` (LinuxSeccomp/MacOSAppSandbox/WindowsRestricted/Unsandboxed). Type-only — enforcement deferred to OS process isolation phase.
 - **Built-in handlers** (`handlers/`): Demo trait implementations for HTML and layout plugins. `create_html_element_registry()` (div/a/img/script/button), `create_layout_registry()` (block/flex/grid/table). Layout models use stub layout (actual dispatch remains in elidex-layout). CSS property handlers moved to dedicated plugin crates (elidex-css-{box,text,flex,grid,table,float}).
@@ -23,6 +24,6 @@
 
 ## elidex-serialized-value
 
-- **The record** (`SerializedValue`): what a structured clone (HTML §2.7) holds between serialization and deserialization. A root `Value` and a flat table of `Node`s that name each other by `NodeId`, so no operation recurses with the depth of the graph. No dependency and no knowledge of the VM. The VM's serializer does not use the record yet.
+- **The record** (`SerializedValue`): what a structured clone (HTML §2.7) holds between serialization and deserialization. A root `Value` and a flat table of `Node`s that name each other by `NodeId`, so no operation recurses with the depth of the graph. No dependency and no knowledge of the VM. The VM's serializer (`vm/host/serialized_value`) makes it in the handle form and uses it up in `structuredClone`, and takes it to the string-table form for a stored value (IndexedDB).
 - **Two forms**: the string-table form (the default parameter) is self-contained and `Send`; the handle form names strings by a `StringHandle` of the VM's pool and is neither `Send` nor `Sync`. `into_table` / `into_handles` convert, consuming the record.
 - **Makers**: `Builder` makes the handle form. One validation (`Invalid` has a variant per rule) checks either form; `into_table` always runs it.

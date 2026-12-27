@@ -16,7 +16,7 @@ use super::super::error::VmErrorKind;
 use super::super::host::array_buffer::array_buffer_detach;
 use super::super::host::serialized_value::structured_clone;
 use super::super::host::serialized_value::test_seam::{
-    clone_with, deserialize_node, deserialize_platform,
+    clone_with, deserialize_nodes, deserialize_platform,
 };
 use super::super::value::{JsValue, ObjectId, VmError};
 use super::super::{Vm, VmInner};
@@ -26,7 +26,7 @@ use super::tests_serialize_results::{clone_script, row, run_rows, Path};
 use super::tests_stack_guard::on_thread;
 
 /// What script sees of an exception of the clone.
-fn assert_data_clone_error(vm: &VmInner, result: Result<JsValue, VmError>, what: &str) {
+pub(super) fn assert_data_clone_error(vm: &VmInner, result: Result<JsValue, VmError>, what: &str) {
     match result {
         Err(VmError {
             kind: VmErrorKind::DomException { name },
@@ -122,6 +122,11 @@ fn the_order_of_the_transfer_checks() {
         // The view's buffer is in the memo, with nothing copied of it.
         ("transfer(throwing({v: new Uint8Array(b, 4)}), b)", GETTER),
         ("transfer(throwing({v: new DataView(b)}), a, b)", GETTER),
+        // So is the buffer under the `data` of an ImageData.
+        (
+            "transfer(throwing({v: new ImageData(new Uint8ClampedArray(b), 1)}), a, b)",
+            GETTER,
+        ),
         // The view is refused in its turn, before the getter after it.
         (
             "var v = new Uint8Array(b); detach(b); transfer(throwing({v}), b)",
@@ -151,7 +156,10 @@ var v = {
     map: new Map([[shared, [2]]]), set: new Set([shared, 3n]),
     error: Object.assign(new RangeError('m'), {cause: shared, more: [4]}),
     blob: new Blob(['hi'], {type: 'a/b'}),
+    image: new ImageData(new Uint8ClampedArray([5, 6, 7, 8]), 1), rect: new DOMRect(1, 2, 3, 4),
+    fixed: new DOMRectReadOnly(5, 6, 7, 8), exception: new DOMException('m', 'AbortError'),
 };
+v.pixels = v.image.data;
 v.view = new DataView(v.bytes.buffer, 1, 2);
 v.self = v;
 function check(c) {
@@ -172,6 +180,11 @@ function check(c) {
         error: c.error instanceof RangeError && c.error.name === 'RangeError'
             && c.error.message === 'm' && c.error.more[0] === 4,
         blob: c.blob instanceof Blob && c.blob.size === 2 && c.blob.type === 'a/b',
+        image: c.image instanceof ImageData && c.image.data === c.pixels
+            && c.pixels !== v.pixels && c.pixels.join() === '5,6,7,8',
+        rect: c.rect instanceof DOMRect && c.rect.width === 3 && !(c.fixed instanceof DOMRect)
+            && c.fixed.width === 7,
+        exception: c.exception instanceof DOMException && c.exception.name === 'AbortError',
         key: c.key instanceof CryptoKey && c.key !== v.key && c.key.type === 'secret'
             && c.key.algorithm.name === 'HMAC' && c.key.usages.join() === 'sign,verify',
     };
@@ -289,7 +302,7 @@ fn a_regexp_that_does_not_compile_again() {
             source: vm.inner.strings.intern(&source),
             flags: vm.inner.strings.intern("g"),
         };
-        match deserialize_node(&mut vm.inner, node) {
+        match deserialize_nodes(&mut vm.inner, 0, |_, [_]| [node]) {
             Ok(regexp) => {
                 vm.set_global("r", regexp);
                 Ok(eval_bool(
@@ -431,7 +444,8 @@ fn identity_of_the_root_and_of_buffers() {
 #[test]
 fn an_invalid_date() {
     let ok = with_vm(|vm| {
-        let date = deserialize_node(&mut vm.inner, Node::Date(Num::new(f64::NAN))).unwrap();
+        let date = Node::Date(Num::new(f64::NAN));
+        let date = deserialize_nodes(&mut vm.inner, 0, |_, [_]| [date]).unwrap();
         vm.set_global("d", date);
         eval_bool(vm, "d instanceof Date && Number.isNaN(d.getTime())")
     });

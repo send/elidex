@@ -67,6 +67,7 @@ use super::super::value::{
     VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::platform_object::generic_interface;
 
 use elidex_api_observers::mutation::MutationObserverId;
 
@@ -353,12 +354,8 @@ fn mutation_record_to_js(
     let type_val = JsValue::String(type_sid);
 
     let object_proto = removed_guard.object_prototype;
-    let record_obj = removed_guard.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
-        prototype: object_proto,
-        extensible: true,
-    });
+    let record_obj =
+        removed_guard.alloc_platform_object(generic_interface!(MutationRecord), object_proto);
 
     let wk_type = removed_guard.well_known.event_type;
     let wk_target = removed_guard.well_known.target;
