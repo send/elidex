@@ -104,7 +104,10 @@ fn has_doctype_following(_parent: Entity, child: Option<Entity>, dom: &EcsDom) -
 fn has_element_preceding(parent: Entity, child: Option<Entity>, dom: &EcsDom) -> bool {
     let Some(ref_child) = child else {
         // No reference child — check if any element exists among parent's children.
-        return dom.children_iter(parent).any(|c| dom.is_element(c));
+        return dom
+            .child_list_uncapped(parent)
+            .into_iter()
+            .any(|c| dom.is_element(c));
     };
     let mut cursor = dom.get_prev_sibling(ref_child);
     while let Some(sib) = cursor {
@@ -178,7 +181,8 @@ fn validate_document_element_constraint(
     match node_kind {
         NodeKind::Element | NodeKind::DocumentFragment => {
             if dom
-                .children_iter(parent)
+                .child_list_uncapped(parent)
+                .into_iter()
                 .any(|c| Some(c) != excluded && dom.is_element(c))
             {
                 return Err(hierarchy_error("Document already has an element child"));
@@ -193,7 +197,8 @@ fn validate_document_element_constraint(
         }
         NodeKind::DocumentType => {
             if dom
-                .children_iter(parent)
+                .child_list_uncapped(parent)
+                .into_iter()
                 .any(|c| Some(c) != excluded && dom.is_document_type(c))
             {
                 return Err(hierarchy_error("Document already has a DocumentType child"));
