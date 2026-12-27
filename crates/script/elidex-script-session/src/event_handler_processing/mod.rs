@@ -352,7 +352,8 @@ pub(crate) fn event_handler_content_attribute_row(
     element: Entity,
     name: &str,
 ) -> Option<(&'static str, HandlerScope)> {
-    if !dom.is_element(element) {
+    // Every row's name starts with `on`; most attributes stop here.
+    if !name.starts_with("on") || !dom.is_element(element) {
         return None;
     }
     let &(attr, scope) = EVENT_HANDLER_ATTRS.iter().find(|(attr, _)| *attr == name)?;
