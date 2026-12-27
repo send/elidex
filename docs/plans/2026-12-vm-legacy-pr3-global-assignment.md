@@ -247,8 +247,9 @@ Forms that need a look:
 
 - **Position**: after `Op::ToNumeric` (151), under the `cfg` of the feature, so its byte is 152. Operands and stack
   effect are those of `Op::SetGlobalRef`: name constant, cache slot, `[reference value -- value]`.
-- **`Op::from_byte`**: the bound becomes `Self::LAST` (NEW), a private constant with one definition per row (`ToNumeric`
-  or `LegacySetGlobalRef`). There is no gap, so the argument of the safety comment holds.
+- **`Op::from_byte`**: the bound becomes `Self::LAST` (NEW), a private constant: `LegacySetGlobalRef` under the feature
+  and `Self::LAST_CORE` (NEW, `ToNumeric`, named in every row) without it. A compile-time assertion under the feature puts
+  the byte of `LegacySetGlobalRef` at `LAST_CORE` + 1. There is no gap, so the argument of the safety comment holds.
 - **`operand_size`**: 8. **`reads_this_environment`**: `No`. Both matches are exhaustive, so a missing arm does not
   compile.
 - **Everything else that looks at `Op`**, verified 2026-12-27 via

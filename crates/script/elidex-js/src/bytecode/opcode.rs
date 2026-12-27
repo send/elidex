@@ -465,12 +465,19 @@ pub enum ThisEnvRead {
     ByChildConstant,
 }
 
+// The first instruction of LegacySemantics follows the last core one, so a core
+// instruction added without moving [`Op::LAST_CORE`] does not compile.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
+
 impl Op {
+    /// The core instruction with the largest number, named here for every build.
+    const LAST_CORE: Self = Self::ToNumeric;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
     #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
-    const LAST: Self = Self::ToNumeric;
+    const LAST: Self = Self::LAST_CORE;
 
     /// Decode a byte into an opcode, if valid.
     #[must_use]
