@@ -30,9 +30,18 @@ fn treewalker_next_node_walks_elements() {
     let (dom, root, span, _text1, p, _text2, _comment) = build_tree();
     let mut tw = TreeWalker::new(root, SHOW_ELEMENT);
 
-    assert_eq!(tw.next_node(&dom), Some(span));
-    assert_eq!(tw.next_node(&dom), Some(p));
-    assert_eq!(tw.next_node(&dom), None);
+    assert_eq!(
+        step_with_filter(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(span)
+    );
+    assert_eq!(
+        step_with_filter(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(p)
+    );
+    assert_eq!(
+        step_with_filter(&mut tw, &dom, &mut NullFilter).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -40,9 +49,18 @@ fn treewalker_show_text_filters() {
     let (dom, root, _span, text1, _p, text2, _comment) = build_tree();
     let mut tw = TreeWalker::new(root, SHOW_TEXT);
 
-    assert_eq!(tw.next_node(&dom), Some(text1));
-    assert_eq!(tw.next_node(&dom), Some(text2));
-    assert_eq!(tw.next_node(&dom), None);
+    assert_eq!(
+        step_with_filter(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(text1)
+    );
+    assert_eq!(
+        step_with_filter(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(text2)
+    );
+    assert_eq!(
+        step_with_filter(&mut tw, &dom, &mut NullFilter).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -51,10 +69,19 @@ fn treewalker_parent_node_stops_at_root() {
     let mut tw = TreeWalker::new(root, SHOW_ALL);
     tw.current_node = text2;
 
-    assert_eq!(tw.parent_node(&dom), Some(p));
-    assert_eq!(tw.parent_node(&dom), Some(root));
+    assert_eq!(
+        step_with_filter_parent_node(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(p)
+    );
+    assert_eq!(
+        step_with_filter_parent_node(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(root)
+    );
     // At root, should not go further.
-    assert_eq!(tw.parent_node(&dom), None);
+    assert_eq!(
+        step_with_filter_parent_node(&mut tw, &dom, &mut NullFilter).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -62,9 +89,15 @@ fn treewalker_first_child_last_child() {
     let (dom, root, span, _text1, _p, _text2, comment) = build_tree();
     let mut tw = TreeWalker::new(root, SHOW_ALL);
 
-    assert_eq!(tw.first_child(&dom), Some(span));
+    assert_eq!(
+        step_with_filter_first_child(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(span)
+    );
     tw.current_node = root;
-    assert_eq!(tw.last_child(&dom), Some(comment));
+    assert_eq!(
+        step_with_filter_last_child(&mut tw, &dom, &mut NullFilter).unwrap(),
+        Some(comment)
+    );
 }
 
 // --- NodeIterator tests ---
@@ -132,6 +165,7 @@ fn nodeiterator_validate_reference_resets_on_removal() {
 /// Mock FilterAction that records visited nodes + returns a
 /// fixed sequence of results indexed by visit count.
 struct RecordingFilter {
+    activity: FilterActivity,
     results: Vec<NodeFilterResult>,
     visited: Vec<Entity>,
     cursor: usize,
@@ -140,6 +174,7 @@ struct RecordingFilter {
 impl RecordingFilter {
     fn new(results: Vec<NodeFilterResult>) -> Self {
         Self {
+            activity: FilterActivity::default(),
             results,
             visited: Vec::new(),
             cursor: 0,
@@ -147,7 +182,20 @@ impl RecordingFilter {
     }
 }
 
+struct NullFilter;
+impl FilterAction for NullFilter {
+    fn activity(&self) -> Option<&FilterActivity> {
+        None
+    }
+    fn accept(&mut self, _: Entity) -> Result<NodeFilterResult, FilterError> {
+        unreachable!("null filter has no callback")
+    }
+}
+
 impl FilterAction for RecordingFilter {
+    fn activity(&self) -> Option<&FilterActivity> {
+        Some(&self.activity)
+    }
     fn accept(&mut self, node: Entity) -> Result<NodeFilterResult, FilterError> {
         self.visited.push(node);
         let r = self.results[self.cursor];
@@ -250,4 +298,51 @@ fn normalize_merges_adjacent_text_full_tree() {
     assert_eq!(children.len(), 1);
     let text = dom.world().get::<&TextContent>(children[0]).unwrap();
     assert_eq!(text.0, "hello world");
+}
+
+#[test]
+fn traversal_activity_precedes_mask_and_clears_after_failure() {
+    struct Reenter<'a> {
+        dom: &'a EcsDom,
+        activity: FilterActivity,
+        first: bool,
+    }
+    impl FilterAction for Reenter<'_> {
+        fn activity(&self) -> Option<&FilterActivity> {
+            Some(&self.activity)
+        }
+
+        fn accept(&mut self, node: Entity) -> Result<NodeFilterResult, FilterError> {
+            let mut nested = RecordingFilter::new(Vec::new());
+            nested.activity = self.activity.clone();
+            assert!(matches!(
+                classify(node, 0, self.dom, &mut nested),
+                Err(FilterError::AlreadyActive)
+            ));
+            if std::mem::take(&mut self.first) {
+                return Err(FilterError::Script(elidex_script_session::ScriptFailure));
+            }
+            Ok(NodeFilterResult::Accept)
+        }
+    }
+    let (dom, root, ..) = build_tree();
+    let mut filter = Reenter {
+        dom: &dom,
+        activity: FilterActivity::default(),
+        first: true,
+    };
+    assert_eq!(
+        classify(root, 0, &dom, &mut filter).unwrap(),
+        NodeFilterResult::Skip
+    );
+    assert!(matches!(
+        classify(root, SHOW_ALL, &dom, &mut filter),
+        Err(FilterError::Script(_))
+    ));
+    for _ in 0..2 {
+        assert_eq!(
+            classify(root, SHOW_ALL, &dom, &mut filter).unwrap(),
+            NodeFilterResult::Accept
+        );
+    }
 }

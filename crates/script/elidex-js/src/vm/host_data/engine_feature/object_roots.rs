@@ -153,7 +153,7 @@ impl HostData {
             .chain(self.selected_range_wrapper())
     }
 
-    /// GC trace fan-out accessor for `TreeWalker.filter_object_id`
+    /// GC trace fan-out accessor for `TreeWalker.filter.callback_bits`
     /// lookup.  Copilot R8 — filter is reached only when the
     /// wrapper itself is reachable via this state table.
     pub(crate) fn tree_walker_states_ref(&self) -> &HashMap<u64, TreeWalkerState> {

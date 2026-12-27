@@ -8,6 +8,7 @@ use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::Vm;
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 /// `it` logs `iter`, `next` and `ret`. `g` also logs each read of `done` and
 /// `value`. `named` logs with a prefix. `odd` has its own `next`. `closing`
@@ -317,7 +318,8 @@ fn p7_values_held_only_by_the_pattern_survive_collections() {
 
 /// The instruction names of the innermost listing.
 fn ops(source: &str) -> String {
-    let text = disassemble_script(&compile_script(source).unwrap());
+    let text =
+        disassemble_script(&compile_script(source, CompileOptions::not_installed()).unwrap());
     let listing = text.rsplit("---\n").next().unwrap_or_default();
     listing
         .lines()

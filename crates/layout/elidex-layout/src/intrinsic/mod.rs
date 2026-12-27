@@ -7,6 +7,7 @@ use elidex_layout_block::intrinsic::{
 };
 use elidex_layout_block::{IntrinsicSizes, LayoutEnv};
 use elidex_layout_grid::compute_grid_intrinsic;
+use elidex_layout_multicol::compute_multicol_intrinsic;
 
 /// The content sizes of a box by its formatting context: the measure half of
 /// [`DISPATCH`](crate::formatting::DISPATCH).
@@ -19,13 +20,12 @@ pub(crate) fn content_sizes_by_context(
         FormattingContext::Flex => compute_flex_intrinsic(dom, question, env),
         FormattingContext::Grid => compute_grid_intrinsic(dom, question, env),
         FormattingContext::Table => compute_table_intrinsic(dom, question, env),
-        // Layout places columns and the measure adds none, so the sizes are those of a block
-        // container without columns: a defect, `#11-multicol-intrinsic-size-as-block`.
-        FormattingContext::Multicol
+        FormattingContext::Multicol => compute_multicol_intrinsic(dom, question, env),
         // Layout makes no box. Nothing asks this: child lists hold the element's children in
         // its place, and the fit asks for inline-level displays only.
-        | FormattingContext::Contents
-        | FormattingContext::Block => compute_block_intrinsic(dom, question, env),
+        FormattingContext::Contents | FormattingContext::Block => {
+            compute_block_intrinsic(dom, question, env)
+        }
     }
 }
 

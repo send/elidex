@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
+    pub blocking: Option<super::super::cancel::Blocking>,
     pub charge: Option<(
         crate::runtime::budget::Count<'static>,
         crate::runtime::budget::Body<'static>,
@@ -124,6 +125,22 @@ impl Waiting {
         }
     }
 
+    pub fn abort_waiters(&self, cid: u64) -> impl Iterator<Item = FetchId> + '_ {
+        self.clients
+            .get(&cid)
+            .into_iter()
+            .flat_map(|q| q.order.values())
+            .filter_map(|item| {
+                if let Some(tx) = &item.blocking {
+                    let _ = tx.try_send(Err("aborted".into()));
+                    None
+                } else {
+                    Some(item.id)
+                }
+            })
+    }
+
+    #[cfg(test)]
     pub fn ids(&self, cid: u64) -> impl Iterator<Item = FetchId> + '_ {
         self.clients
             .get(&cid)

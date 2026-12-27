@@ -28,7 +28,7 @@ fn page(html: &str, css: &str, pictures: &[(&str, u32, u32)]) -> PipelineResult 
             width,
             height,
         };
-        p.dom.world_mut().insert_one(image, picture).unwrap();
+        p.dom.set_image_fixture(image, Some(picture));
     }
     re_render(&mut p);
     p

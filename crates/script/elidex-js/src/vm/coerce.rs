@@ -893,7 +893,18 @@ pub(super) struct FoundProperty {
 /// acyclicity guard, since prototype chains are acyclic in normal operation.
 /// All prototype walks reference this single constant so the bound stays
 /// consistent across the engine.
+///
+/// The walks of a write and of an index read throw
+/// ([`prototype_chain_too_deep`]) when the limit stops them. The others still
+/// answer as at the end of a chain: the slot `#11-vm-prototype-walk-limit`.
 pub(crate) const PROTO_CHAIN_LIMIT: usize = 10_000;
+
+/// The error of a walk that [`PROTO_CHAIN_LIMIT`] stopped while a prototype was
+/// left. The limit and the message are VM-defined; the walks without this error
+/// are the slot `#11-vm-prototype-walk-limit`.
+pub(super) fn prototype_chain_too_deep() -> VmError {
+    VmError::range_error("Prototype chain depth exceeded")
+}
 
 /// Read stored data for initialization, diagnostics and generator prototypes.
 /// Script property reads use GetV, which also sees getters and host names.
@@ -997,8 +1008,12 @@ pub(crate) fn find_inherited_property(
             }
             current = obj.prototype;
         } else {
+            current = None;
             break;
         }
+    }
+    if current.is_some() {
+        return Err(prototype_chain_too_deep());
     }
     Ok(InheritedProperty::None)
 }

@@ -159,21 +159,18 @@ fn intrinsic_inputs_are_compared_even_without_a_tree_edit() {
     assert!(!screen.current(&p.dom, FrameDuties::Open));
     read(&mut p);
     assert!(screen.current(&p.dom, FrameDuties::Open));
-    p.dom
-        .world_mut()
-        .insert_one(
-            image,
-            ImageData {
-                width: 1,
-                height: 1,
-                pixels: vec![0; 4].into(),
-            },
-        )
-        .unwrap();
+    p.dom.set_image_fixture(
+        image,
+        Some(ImageData {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4].into(),
+        }),
+    );
     assert!(!screen.current(&p.dom, FrameDuties::Open));
     read(&mut p);
     assert!(screen.current(&p.dom, FrameDuties::Open));
-    p.dom.world_mut().remove_one::<ImageData>(image).unwrap();
+    p.dom.set_image_fixture(image, None);
     assert!(!screen.current(&p.dom, FrameDuties::Open));
     assert_eq!(revision, p.dom.authored_revision());
 }

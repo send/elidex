@@ -127,7 +127,8 @@ pub struct CompiledFunction {
     pub observes_this_environment: bool,
     /// Inline cache slots for property access (GetProp/SetProp) and the
     /// global names
-    /// (GetGlobal/SetGlobal/ResolveGlobal/SetGlobalRef/IncGlobal/DecGlobal).
+    /// (GetGlobal/SetGlobal/ResolveGlobal/SetGlobalRef/LegacySetGlobalRef/
+    /// IncGlobal/DecGlobal).
     /// Allocated by the compiler; populated at runtime.
     pub(crate) ic_slots: Vec<Option<crate::vm::ic::PropertyIC>>,
     /// Inline cache slots for call sites (Call/CallMethod).

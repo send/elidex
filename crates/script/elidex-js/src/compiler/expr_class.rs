@@ -536,7 +536,14 @@ fn compile_class_in_scope(
                 // Stack: [ctor]
                 fc.emit(Op::Dup); // [ctor ctor] — keep ctor, use copy as this
 
-                let child = compile_static_block(prog, analysis, func_scopes, stmts, member.span)?;
+                let child = compile_static_block(
+                    prog,
+                    analysis,
+                    func_scopes,
+                    stmts,
+                    member.span,
+                    fc.lowering,
+                )?;
                 let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
                 fc.emit_u32(Op::Closure, const_idx); // [ctor ctor closure]
                 {

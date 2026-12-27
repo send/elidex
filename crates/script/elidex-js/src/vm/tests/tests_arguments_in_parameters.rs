@@ -10,6 +10,7 @@ use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::Vm;
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 fn collect(ctx: &mut NativeContext<'_>, _: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
     ctx.vm.collect_garbage();
@@ -290,7 +291,11 @@ fn the_arguments_object_survives_collections() {
 
 #[test]
 fn create_arguments_precedes_the_parameter_prologue() {
-    let script = compile_script("(function (a, b = arguments[0]) {})").unwrap();
+    let script = compile_script(
+        "(function (a, b = arguments[0]) {})",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let text = disassemble_script(&script);
     let listing = text.rsplit("---\n").next().unwrap_or_default();
     let ops: Vec<&str> = listing

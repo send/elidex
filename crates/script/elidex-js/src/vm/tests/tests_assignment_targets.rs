@@ -8,6 +8,7 @@ use super::{eval_global_string, eval_number, eval_string};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
 use crate::parse_script;
+use crate::vm::CompileOptions;
 
 /// `it` logs `iter`, `next` and `ret`, `t(name)` logs `name` and returns an
 /// object whose setter `x` logs `name=value`, and `k` logs `K` and keys `x`.
@@ -190,7 +191,8 @@ fn a_throw_from_a_for_await_member_head_awaits_the_close() {
 
 /// The instruction names of the innermost listing, `PopUnder` with its count.
 fn ops(source: &str) -> Vec<String> {
-    let text = disassemble_script(&compile_script(source).unwrap());
+    let text =
+        disassemble_script(&compile_script(source, CompileOptions::not_installed()).unwrap());
     let listing = text.rsplit("---\n").next().unwrap_or_default();
     listing
         .lines()

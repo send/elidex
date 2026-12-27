@@ -1,9 +1,6 @@
 //! Pre-order tree walk for display list building.
 
-use elidex_ecs::{
-    BackgroundImages, EcsDom, Entity, FragmentContent, ImageData, ListItemMarker,
-    MAX_ANCESTOR_DEPTH,
-};
+use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects, InColumns};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
@@ -297,7 +294,7 @@ pub(crate) fn walk(
             || has_transform_push
             || (!single_box
                 && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
-        let bg_images = ctx.dom.world().get::<&BackgroundImages>(entity).ok();
+        let bg_images = ctx.dom.background_source(entity);
 
         let mut clip = None;
         let mut has_children = true;
@@ -359,7 +356,7 @@ pub(crate) fn walk(
                         paint_box,
                         style.background_color,
                         radii,
-                        bg_images.as_deref(),
+                        Some(bg_images),
                         style,
                         bg_offset,
                         ctx.dl,
@@ -375,11 +372,11 @@ pub(crate) fn walk(
                     if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {
                         super::paint::emit_column_rules(lb, style, &info, ctx.dl);
                     }
-                    if let Ok(image_data) = ctx.dom.world().get::<&ImageData>(entity) {
+                    if let Some(image_data) = ctx.dom.image_for_paint(entity) {
                         if image_data.width > 0 && image_data.height > 0 {
                             ctx.dl.push(DisplayItem::Image {
                                 painting_area: lb.content,
-                                pixels: image_data.pixels.clone(),
+                                pixels: image_data.pixels,
                                 image_width: image_data.width,
                                 image_height: image_data.height,
                                 pattern: crate::TilePattern::new(lb.content, Size::ZERO, [0.; 4]),
@@ -578,8 +575,8 @@ fn emit_track(ctx: &mut PaintContext, track: Entity, cell_box: &LayoutBox) {
         return;
     };
     if ctx.canvas_source != Some(track) && style.visibility == Visibility::Visible {
-        let images = world.get::<&BackgroundImages>(track).ok();
-        emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
+        let images = ctx.dom.background_source(track);
+        emit_track_background(&*track_box, cell_box, Some(images), &style, ctx.dl);
     }
 }
 

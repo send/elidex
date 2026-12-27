@@ -198,7 +198,7 @@ impl DomApiHandler for Normalize {
 // 5. IsConnected
 // ---------------------------------------------------------------------------
 
-/// `node.isConnected` getter — true if root is a Document node.
+/// DOM §4.4 `node.isConnected` tests whether the shadow-including root is a Document.
 pub struct IsConnected;
 
 impl DomApiHandler for IsConnected {

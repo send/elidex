@@ -8,6 +8,7 @@
 
 use super::{eval_bool, eval_global_string};
 use crate::vm::value::JsValue;
+use crate::vm::CompileOptions;
 use crate::vm::Vm;
 
 /// Each source ends in an expression that is `true`.
@@ -136,7 +137,13 @@ fn name_binds_in_a_module() {
     let parsed = crate::parse_module(source);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let analysis = crate::scope::analyze(&parsed.program);
-    let script = crate::compiler::compile(&parsed.program, &analysis, source).unwrap();
+    let script = crate::compiler::compile(
+        &parsed.program,
+        &analysis,
+        source,
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let mut vm = Vm::new();
     vm.run_script(script).unwrap();
     assert!(matches!(vm.get_global("out"), Some(JsValue::Boolean(true))));
@@ -247,7 +254,13 @@ fn disasm(source: &str) -> String {
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let analysis = crate::scope::analyze(&parsed.program);
     assert!(analysis.errors.is_empty(), "{:?}", analysis.errors);
-    let script = crate::compiler::compile(&parsed.program, &analysis, source).unwrap();
+    let script = crate::compiler::compile(
+        &parsed.program,
+        &analysis,
+        source,
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     crate::bytecode::disasm::disassemble_script(&script)
 }
 
