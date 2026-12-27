@@ -86,7 +86,7 @@ fn partition_children(
     bounds: &mut Bounds,
     common: Entity,
     first: Option<Entity>,
-    last: Option<Entity>,
+    last_partial: Option<Entity>,
     dom: &EcsDom,
 ) -> Option<(ChildPartition, Point)> {
     let list = dom.child_list_uncapped(common);
@@ -94,7 +94,7 @@ fn partition_children(
         Some(child) => index(&list, child)? + 1,
         None => bounds.start.1,
     };
-    let hi = match last {
+    let hi = match last_partial {
         Some(child) => index(&list, child)?,
         None => bounds.end.1,
     };
@@ -106,14 +106,14 @@ fn partition_children(
     if first.is_none() {
         bounds.start.1 = lo;
     }
-    if last.is_none() {
+    if last_partial.is_none() {
         bounds.end.1 = hi;
     }
     Some((
         ChildPartition {
             first_partial: first,
             contained: list[lo..hi].to_vec(),
-            last_partial: last,
+            last_partial: last_partial,
         },
         (common, lo),
     ))

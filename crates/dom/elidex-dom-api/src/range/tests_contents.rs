@@ -162,15 +162,15 @@ fn check_partial(extract: bool, mirror: bool) {
     text(&mut dom, b, "X");
     let i = element(&mut dom, s, "i");
     text(&mut dom, i, "Y");
-    let (r, removed, kept, expected) = if mirror {
+    let (range, removed, kept, expected) = if mirror {
         (span(s, 1, ab, 1), i, b, "Ya")
     } else {
         (span(ab, 1, s, 1), b, i, "bX")
     };
-    let r = super::registered(&mut dom, r);
-    let original = r.read(&dom).unwrap().to_string(&dom);
+    let range = super::registered(&mut dom, range);
+    let original = range.read(&dom).unwrap().to_string(&dom);
     if extract {
-        let (frag, _) = r.extract_contents(&mut dom).unwrap();
+        let (frag, _) = range.extract_contents(&mut dom).unwrap();
         let children = dom.child_list_uncapped(frag);
         assert_eq!(children.len(), 2);
         assert_eq!(children[usize::from(!mirror)], removed);
@@ -180,7 +180,7 @@ fn check_partial(extract: bool, mirror: bool) {
             if mirror { "a" } else { "b" }
         );
     } else {
-        let records = r.delete_contents(&mut dom);
+        let records = range.delete_contents(&mut dom);
         assert_eq!(records.len(), 2);
         assert_eq!(records[usize::from(!mirror)].removed_nodes, [removed]);
         assert_eq!(records[usize::from(mirror)].target, ab);
@@ -377,9 +377,9 @@ fn a12_move() {
     let a = text(&mut dom, p, "a");
     let x = text(&mut dom, p, "x");
     let b = text(&mut dom, p, "b");
-    let mut r = Range::new(p);
-    r.select_node(x, &dom);
-    let live = super::registered(&mut dom, r);
+    let mut range = Range::new(p);
+    range.select_node(x, &dom);
+    let live = super::registered(&mut dom, range);
     let records = live.insert_node(&mut dom, x).unwrap();
     assert_eq!(points(&live.read(&dom).unwrap()), (p, 1, p, 2));
     assert_eq!(dom.child_list_uncapped(p), [a, x, b]);
