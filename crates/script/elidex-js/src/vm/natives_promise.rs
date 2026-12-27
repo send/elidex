@@ -690,8 +690,11 @@ pub(super) fn then_impl(
 #[test]
 fn a_thenable_that_resolves_to_itself_keeps_scheduling_jobs() {
     let mut vm = super::Vm::new();
-    let script =
-        crate::compiler::compile_script("const t={then(r){r(t)}}; Promise.resolve(t)").unwrap();
+    let script = crate::compiler::compile_script(
+        "const t={then(r){r(t)}}; Promise.resolve(t)",
+        super::CompileOptions::not_installed(),
+    )
+    .unwrap();
     vm.run_script(script).unwrap();
     // A checkpoint would never terminate. Bound only this test's dequeue.
     for _ in 0..16 {

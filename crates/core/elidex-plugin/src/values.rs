@@ -47,6 +47,12 @@ pub enum CssValue {
     Inherit,
     /// The `unset` keyword.
     Unset,
+    /// CSS Lists 3 §4.1, with an empty vector for none.
+    CounterReset(Vec<crate::CounterResetEntry>),
+    /// CSS Lists 3 §4.2, with a default step of one.
+    CounterIncrement(Vec<(String, i32)>),
+    /// CSS Lists 3 §4.2, with a default value of zero.
+    CounterSet(Vec<(String, i32)>),
     /// A list of CSS values (e.g. `font-family: Arial, sans-serif`).
     List(Vec<CssValue>),
     /// Space-separated components of one value, e.g. a background position.

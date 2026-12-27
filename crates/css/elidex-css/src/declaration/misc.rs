@@ -373,7 +373,10 @@ pub(super) fn parse_content(input: &mut Parser) -> Vec<Declaration> {
                     Token::Function(ref name) if name.eq_ignore_ascii_case("counter") => {
                         i.parse_nested_block(
                             |block| -> Result<(), cssparser::ParseError<'_, ()>> {
-                                let counter_name = block.expect_ident()?.as_ref().to_string();
+                                let counter_name = super::counter::parse_counter_name(
+                                    block,
+                                    super::counter::NameUse::Content,
+                                )?;
                                 // Optional list-style-type after comma.
                                 let style = if block.try_parse(Parser::expect_comma).is_ok() {
                                     block.expect_ident()?.as_ref().to_ascii_lowercase()
@@ -392,7 +395,10 @@ pub(super) fn parse_content(input: &mut Parser) -> Vec<Declaration> {
                     Token::Function(ref name) if name.eq_ignore_ascii_case("counters") => {
                         i.parse_nested_block(
                             |block| -> Result<(), cssparser::ParseError<'_, ()>> {
-                                let counter_name = block.expect_ident()?.as_ref().to_string();
+                                let counter_name = super::counter::parse_counter_name(
+                                    block,
+                                    super::counter::NameUse::Content,
+                                )?;
                                 block.expect_comma()?;
                                 let separator = block.expect_string()?.as_ref().to_string();
                                 // Optional list-style-type after comma.
@@ -601,86 +607,4 @@ fn parse_color_or_currentcolor(input: &mut Parser) -> Result<CssValue, ()> {
     }
     let c = elidex_plugin::parse_color(input)?;
     Ok(CssValue::Color(c))
-}
-
-// --- Counter properties ---
-
-/// Parse `counter-reset`, `counter-increment`, or `counter-set`.
-///
-/// Syntax: `none` | `[<custom-ident> <integer>? | reversed(<custom-ident>) <integer>?]+`
-/// `default_value` is 0 for counter-reset/counter-set, 1 for counter-increment.
-/// Returns a `CssValue::List` with alternating `Keyword(name)` and `Number(value)` entries.
-/// `reversed(name)` is encoded as `Keyword("reversed:name")` per CSS Lists L3 §5.1.
-pub(super) fn parse_counter_list(
-    input: &mut Parser,
-    name: &str,
-    default_value: i32,
-) -> Vec<Declaration> {
-    // `none` produces an empty list.
-    if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-        return single_decl(name, CssValue::Keyword("none".to_string()));
-    }
-
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let mut items: Vec<CssValue> = Vec::new();
-            // Parse one or more `<custom-ident> <integer>?` or
-            // `reversed(<custom-ident>) <integer>?` entries.
-            loop {
-                // Try `reversed(<custom-ident>)` function syntax.
-                let reversed = i.try_parse(|i2| -> Result<String, ()> {
-                    let name_tok = i2.next().map_err(|_| ())?;
-                    match name_tok {
-                        Token::Function(ref fn_name)
-                            if fn_name.eq_ignore_ascii_case("reversed") =>
-                        {
-                            i2.parse_nested_block(
-                                |block| -> Result<String, cssparser::ParseError<'_, ()>> {
-                                    let ident = block.expect_ident()?;
-                                    Ok(ident.as_ref().to_ascii_lowercase())
-                                },
-                            )
-                            .map_err(|_: cssparser::ParseError<'_, ()>| ())
-                        }
-                        _ => Err(()),
-                    }
-                });
-
-                if let Ok(counter_name) = reversed {
-                    items.push(CssValue::Keyword(format!("reversed:{counter_name}")));
-                    let val = i
-                        .try_parse(|i2| i2.expect_integer().map_err(|_| ()))
-                        .unwrap_or(default_value);
-                    #[allow(clippy::cast_precision_loss)]
-                    items.push(CssValue::Number(val as f32));
-                    continue;
-                }
-
-                // Try plain `<custom-ident>`.
-                let Ok(ident) = i.try_parse(|i2| {
-                    let tok = i2.expect_ident().map_err(|_| ())?;
-                    Ok::<_, ()>(tok.as_ref().to_ascii_lowercase())
-                }) else {
-                    break;
-                };
-                // Preserve existing exclusions until #11-css-wide-revert-keyword.
-                if elidex_plugin::is_css_wide_keyword(&ident)
-                    && !matches!(ident.as_str(), "revert-layer" | "revert-rule")
-                {
-                    return Err(());
-                }
-                items.push(CssValue::Keyword(ident));
-                // Optional integer value.
-                let val = i
-                    .try_parse(|i2| i2.expect_integer().map_err(|_| ()))
-                    .unwrap_or(default_value);
-                #[allow(clippy::cast_precision_loss)]
-                items.push(CssValue::Number(val as f32));
-            }
-            if items.is_empty() {
-                return Err(());
-            }
-            Ok(single_decl(name, CssValue::List(items)))
-        })
-        .unwrap_or_default()
 }

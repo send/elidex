@@ -15,7 +15,7 @@
 
 use hashbrown::HashMap;
 
-use super::coerce::{self, FoundProperty, PropertyResult};
+use super::coerce::{self, FoundProperty};
 use super::shape::PropertyAttrs;
 use super::value::{
     FuncId, JsValue, ObjectId, Property, PropertyKey, PropertyValue, StringId, VmError,
@@ -50,8 +50,8 @@ impl DeclarativeBinding {
         self.value.ok_or(BindingRefusal::Uninitialized)
     }
 
-    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) steps 3 to 5, in strict code,
-    /// where step 5 always throws.
+    /// SetMutableBinding (ECMA-262 §9.1.1.1.5) steps 3 to 5, in both kinds of
+    /// code: a `const` is a strict binding, so step 2 makes step 5 throw.
     #[inline]
     pub(super) fn set_mutable(&mut self, value: JsValue) -> Result<(), BindingRefusal> {
         if self.value.is_none() {
@@ -212,7 +212,7 @@ impl VmInner {
 
     /// The property of the object record that `name` refers to, own or
     /// inherited.
-    fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
+    pub(super) fn locate_in_object_record(&self, name: StringId) -> Option<FoundProperty> {
         coerce::locate_property(self, self.global_object, PropertyKey::String(name))
     }
 
@@ -223,7 +223,7 @@ impl VmInner {
     }
 
     /// SetMutableBinding of the declarative record.
-    fn set_declarative_value(
+    pub(super) fn set_declarative_value(
         &mut self,
         position: usize,
         name: StringId,
@@ -305,11 +305,24 @@ impl VmInner {
                 let found = self
                     .locate_in_object_record(name)
                     .ok_or_else(|| self.global_not_assignable(name))?;
-                if found.hops == 0 && matches!(found.result, PropertyResult::Data(_)) {
-                    self.fill_get_prop_ic(global, &found, cache.0, cache.1);
-                }
+                self.cache_own_global_data(&found, cache);
                 self.set_property_val(JsValue::Object(global), name, value)
             }
+        }
+    }
+
+    /// Record in the inline cache the place of a property of the global object
+    /// that was found, if it is an own data property. The descriptor that is
+    /// stored there is asked, not the result of the walk:
+    /// `PropertyResult::Data` stands for an accessor without a getter too.
+    pub(super) fn cache_own_global_data(&mut self, found: &FoundProperty, cache: (FuncId, usize)) {
+        let (0, Some(Ok(slot))) = (found.hops, found.position.map(u16::try_from)) else {
+            return;
+        };
+        let global = self.global_object;
+        let stored = self.get_object(global).storage.value_at(slot);
+        if matches!(stored, PropertyValue::Data(_)) {
+            self.fill_get_prop_ic(global, found, cache.0, cache.1);
         }
     }
 

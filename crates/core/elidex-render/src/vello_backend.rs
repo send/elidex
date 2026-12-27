@@ -1,6 +1,6 @@
 //! Vello GPU rendering backend.
 //!
-//! Converts a [`DisplayList`] into a Vello [`Scene`] and renders it to
+//! Converts a [`Picture`] into a Vello [`Scene`] and renders it to
 //! a `wgpu::Texture` using Vello's GPU compute pipeline.
 
 use std::num::NonZeroUsize;
@@ -14,10 +14,11 @@ use wgpu::{Device, Queue, Texture, TextureDescriptor, TextureFormat, TextureUsag
 
 #[cfg(test)]
 use elidex_plugin::Vector;
-use elidex_plugin::{CssColor, Point, Rect, Size};
+use elidex_plugin::{CssColor, Point, Rect, Size, MAX_IFRAME_DEPTH};
 use vello::peniko::{Brush, ImageBrush};
 
 use crate::display_list::{DisplayItem, DisplayList};
+use crate::picture::Picture;
 
 /// Convert an elidex [`Rect`] to a Vello [`kurbo::Rect`](VelloRect).
 #[must_use]
@@ -100,7 +101,7 @@ impl VelloRenderer {
         })
     }
 
-    /// Render a display list to a newly created `Rgba8Unorm` texture.
+    /// Render a picture to a newly created `Rgba8Unorm` texture.
     ///
     /// The returned texture has `STORAGE_BINDING | TEXTURE_BINDING` usage
     /// flags, suitable for blitting to a surface via [`wgpu::util::TextureBlitter`].
@@ -110,7 +111,7 @@ impl VelloRenderer {
         &mut self,
         device: &Device,
         queue: &Queue,
-        display_list: &DisplayList,
+        picture: &Picture,
         width: u32,
         height: u32,
         content: Option<ContentPlacement>,
@@ -119,7 +120,7 @@ impl VelloRenderer {
         let width = width.max(1);
         let height = height.max(1);
 
-        // Build the Vello scene from the display list. With a `ContentPlacement`,
+        // Build the Vello scene from the picture. With a `ContentPlacement`,
         // the content is painted under `translate(offset) ∘ scale` and clipped to
         // the content-area physical rect — the offset/scale live in the scene
         // transform, not the blit (which stays full-surface). The chrome-reserved
@@ -139,21 +140,16 @@ impl VelloRenderer {
                     Affine::IDENTITY,
                     &cp.clip_rect(),
                 );
-                build_scene_with_transform(
+                build_picture(
                     &mut self.scene,
-                    display_list,
+                    picture,
                     cp.base_transform(),
                     surface.intersect(cp.clip_rect()),
                 );
                 self.scene.pop_layer();
             }
             None => {
-                build_scene_with_transform(
-                    &mut self.scene,
-                    display_list,
-                    Affine::IDENTITY,
-                    surface,
-                );
+                build_picture(&mut self.scene, picture, Affine::IDENTITY, surface);
             }
         }
 
@@ -275,19 +271,26 @@ pub(crate) fn build_scene(scene: &mut Scene, display_list: &DisplayList) {
     build_scene_with_transform(
         scene,
         display_list,
+        &Picture::default(),
         Affine::IDENTITY,
         VelloRect::new(-1e9, -1e9, 1e9, 1e9),
+        0,
     );
 }
 
-/// Sub-transform for an iframe `SubDisplayList`: compose the iframe `offset`
+/// Build a Vello scene from a picture, the page's list first.
+fn build_picture(scene: &mut Scene, picture: &Picture, transform: Affine, viewport: VelloRect) {
+    build_scene_with_transform(scene, picture.page(), picture, transform, viewport, 0);
+}
+
+/// Transform for the list of a `Frame`: compose the iframe `offset`
 /// (parent CSS px) **inside** the parent transform via `pre_translate`, so the
 /// offset inherits the parent's scale. `then_translate` would add the offset in
 /// physical-surface space *after* the parent scale, leaving the iframe at raw
 /// CSS-px coordinates under a scaled content root — at scale 2 an iframe at
 /// `x = 100` CSS px would paint at `x = 100` physical px instead of `x = 200`,
 /// while normal items (`parent × local`) scale correctly. Both the clip layer and
-/// the recursive sub-list use this single transform, keeping them aligned.
+/// the frame's list use this single transform, keeping them aligned.
 fn iframe_sub_transform(current: Affine, offset: Point) -> Affine {
     current.pre_translate(vello::kurbo::Vec2::new(
         f64::from(offset.x),
@@ -295,16 +298,18 @@ fn iframe_sub_transform(current: Affine, offset: Point) -> Affine {
     ))
 }
 
-/// Build a Vello scene from a display list with an initial base transform.
+/// Build a Vello scene from one display list with an initial base transform.
 ///
-/// Used by `SubDisplayList` rendering to apply the iframe offset transform
-/// so that all items in the sub-list are drawn at the correct position.
+/// `picture` has the lists of the frames that `display_list` refers to. `depth` is the
+/// number of frames around this list, 0 for the page.
 #[allow(clippy::too_many_lines)]
 fn build_scene_with_transform(
     scene: &mut Scene,
     display_list: &DisplayList,
+    picture: &Picture,
     base_transform: Affine,
     viewport: VelloRect,
+    depth: usize,
 ) {
     debug_assert_eq!(
         display_list
@@ -662,16 +667,27 @@ fn build_scene_with_transform(
                     transform_stack.pop();
                 }
             }
-            DisplayItem::SubDisplayList { offset, clip, list } => {
+            DisplayItem::Frame {
+                navigable,
+                offset,
+                clip,
+            } => {
+                // A frame without a list shows nothing. The loader puts an error document,
+                // which has no frames, at depth `MAX_IFRAME_DEPTH`, so a deeper reference
+                // is only in a table whose lists refer to each other.
+                let list = picture
+                    .frame(navigable)
+                    .filter(|_| depth < MAX_IFRAME_DEPTH);
+                let Some(list) = list else { continue };
                 // Render iframe content: compose the iframe sub-transform
                 // (`current_transform ∘ translate(offset)`, see
                 // `iframe_sub_transform`), clip to the iframe box, then render the
-                // sub-list under it.
+                // frame's list under it.
                 //
                 // `push_layer` transforms the clip shape by the given transform, so
                 // an iframe-local clip rect (0,0 to size) under the *sub-transform*
                 // lands exactly at the iframe box without double-offsetting — the
-                // clip and the sub-list share one transform, so they stay aligned
+                // clip and the frame's list share one transform, so they stay aligned
                 // at every scale.
                 let sub_transform = iframe_sub_transform(current_transform, *offset);
                 let local_clip = vello::kurbo::Rect::new(
@@ -684,8 +700,10 @@ fn build_scene_with_transform(
                 build_scene_with_transform(
                     scene,
                     list,
+                    picture,
                     sub_transform,
                     viewport.intersect(sub_transform.transform_rect_bbox(local_clip)),
+                    depth + 1,
                 );
                 scene.pop_layer();
             }
@@ -748,7 +766,7 @@ fn opacity_bounds(items: &[DisplayItem], transform: Affine, viewport: VelloRect)
                 painting_area: rect,
                 ..
             }
-            | DisplayItem::SubDisplayList { clip: rect, .. } => to_vello_rect(rect),
+            | DisplayItem::Frame { clip: rect, .. } => to_vello_rect(rect),
             DisplayItem::PushClip { .. } | DisplayItem::PopClip => continue,
             DisplayItem::PopOpacity => {
                 // Fractional layer edges would apply edge coverage twice.
@@ -776,3 +794,7 @@ fn opacity_bounds(items: &[DisplayItem], transform: Affine, viewport: VelloRect)
 #[cfg(test)]
 #[path = "vello_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "vello_frame_tests.rs"]
+mod frame_tests;

@@ -9,6 +9,7 @@ use crate::bytecode::compiled::{Constant, FunctionName, GlobalDeclarations};
 use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
+use super::legacy::Lowering;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::{CompileError, CompileErrorKind};
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
@@ -286,7 +287,7 @@ fn expected_argument_count(params: &[Param]) -> Result<u16, CompileError> {
 /// `creation` names the spec creation path and sets
 /// `CompiledFunction::has_construct` (see [`FunctionCreation`]).
 pub(super) fn compile_nested_function(
-    _parent_fc: &mut FunctionCompiler,
+    parent_fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
@@ -303,7 +304,12 @@ pub(super) fn compile_nested_function(
     let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    let mut child_fc = FunctionCompiler::new(
+        child_func_idx,
+        root_scope_idx,
+        is_strict,
+        parent_fc.lowering,
+    );
     if let Some(name) = func.name {
         child_fc.name = FunctionName::Source(prog.interner.get(name).to_vec());
     }
@@ -368,7 +374,7 @@ pub(super) fn compile_nested_function(
 
 /// Compile an arrow function expression into a `CompiledFunction`.
 pub(super) fn compile_arrow_function(
-    _parent_fc: &mut FunctionCompiler,
+    parent_fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
@@ -384,7 +390,12 @@ pub(super) fn compile_arrow_function(
     let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    let mut child_fc = FunctionCompiler::new(
+        child_func_idx,
+        root_scope_idx,
+        is_strict,
+        parent_fc.lowering,
+    );
     child_fc.is_arrow = true;
     child_fc.is_async = arrow.is_async;
 
@@ -420,6 +431,7 @@ pub(super) fn compile_static_block(
     func_scopes: &mut [FunctionScope],
     statements: &[NodeId<Stmt>],
     span: Span,
+    lowering: Lowering,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::StaticBlock, span)
         .ok_or_else(|| CompileError {
@@ -430,7 +442,7 @@ pub(super) fn compile_static_block(
     let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict, lowering);
     initialize_var_slots(&mut child_fc, func_scopes, 0);
     compile_body(&mut child_fc, prog, analysis, func_scopes, statements)?;
     child_fc.finish(&func_scopes[child_func_idx])

@@ -16,6 +16,7 @@ use elidex_plugin::css_resolve::strict::{
 };
 
 mod box_model;
+mod counter;
 mod flex;
 mod font;
 mod grid;
@@ -632,8 +633,9 @@ builtin_properties! {
     "content" => |_, input| misc::parse_content(input),
 
     // --- Counter properties ---
-    "counter-reset" | "counter-set" => |name, input| misc::parse_counter_list(input, name, 0),
-    "counter-increment" => |name, input| misc::parse_counter_list(input, name, 1),
+    "counter-reset" => |_, input| counter::parse_counter_reset(input),
+    "counter-increment" => |_, input| counter::parse_counter_increment(input),
+    "counter-set" => |_, input| counter::parse_counter_set(input),
 }
 
 /// Create a single-declaration `Vec`.

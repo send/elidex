@@ -12,8 +12,8 @@ use super::iframe::{
     self, BrowserToIframe, IframeEntry, IframeHandle, IframeToBrowser, OutOfProcessIframe,
 };
 use super::test_support::{
-    base, build_test_content_state_with_url, capture_routes, count_display_lists, entity, eval,
-    fire_frame_loads, probe_body_attr, serve_page, url,
+    base, build_test_content_state_with_url, capture_routes, entity, eval, fire_frame_loads,
+    probe_body_attr, serve_page, take_sends, url,
 };
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -91,7 +91,6 @@ fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGenerat
             generation,
             needs_animation_frame: false,
             channel: parent,
-            display_list: elidex_render::DisplayList::default(),
             thread: None,
         }),
         navigable: state.pipeline.dom.iframe_navigable(element),
@@ -278,7 +277,7 @@ fn a_load_listener_that_removes_a_frame_suppresses_its_load() {
 #[test]
 fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
     for (value, painted) in [("changed", 1), ("", 0)] {
-        let (mut state, browser) = page();
+        let (mut state, _browser) = page();
         // `record` writes an attribute, so this listener does not use it.
         eval(
             &mut state.pipeline,
@@ -293,10 +292,10 @@ fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
         assert!(iframe::rescan_iframes_by_diff(&mut state));
         state.re_render();
         clear_child_render(&mut state);
-        count_display_lists(&browser);
+        take_sends(&mut state);
         turn(&mut state);
         assert_eq!(state.pipeline.runtime.eval_string("String(loads)"), "1");
-        assert_eq!(count_display_lists(&browser), painted, "{value:?}");
+        assert_eq!(take_sends(&mut state), painted, "{value:?}");
     }
 }
 
