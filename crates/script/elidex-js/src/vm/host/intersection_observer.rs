@@ -79,6 +79,7 @@ use elidex_api_observers::intersection::{IntersectionObserverId, IntersectionObs
 
 use super::super::webidl_sequence::webidl_iter_to_vec;
 use super::observer_common::{build_marshalled_array, deliver_to_observer_callbacks};
+use super::platform_object::generic_interface;
 
 impl VmInner {
     /// Allocate `IntersectionObserver.prototype` chained to
@@ -551,12 +552,8 @@ fn intersection_entry_to_js(
     let mut rb_guard = irect_guard.push_temp_root(root_bounds);
 
     let object_proto = rb_guard.object_prototype;
-    let entry_obj = rb_guard.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
-        prototype: object_proto,
-        extensible: true,
-    });
+    let entry_obj =
+        rb_guard.alloc_platform_object(generic_interface!(IntersectionObserverEntry), object_proto);
 
     let wk_target = rb_guard.well_known.target;
     let wk_time = rb_guard.well_known.time;

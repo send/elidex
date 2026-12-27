@@ -547,7 +547,7 @@ fn what_a_delivered_callback_causes_arrives_in_the_same_turn() {
     for (listen, run) in [
         ("", "indexedDB.open('db').onsuccess = () => note('caused');"),
         (
-            "document.addEventListener('selectionchange', () => note('caused'));",
+            "document.addEventListener('selectionchange', () => note(getSelection().rangeCount === 1 ? 'caused' : 'empty'));",
             "getSelection().collapse(document.body, 0);",
         ),
         (

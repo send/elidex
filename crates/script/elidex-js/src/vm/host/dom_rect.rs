@@ -5,7 +5,7 @@
 //! ## Shape
 //!
 //! ```text
-//! DOMRect instance (ObjectKind::Ordinary, no own data props)
+//! DOMRect instance (ObjectKind::PlatformObject, no own data props)
 //!   → DOMRect.prototype             (x/y/width/height read-write accessors)
 //!     → DOMRectReadOnly.prototype   (x/y/width/height + top/right/bottom/left
 //!                                      read-only accessors, toJSON)
@@ -13,9 +13,8 @@
 //! ```
 //!
 //! Both interfaces are pure value-type objects with **no associated DOM
-//! entity** — their `{x, y, width, height}` (plus a `mutable` brand bit)
-//! live in the per-`ObjectId` side table [`VmInner::dom_rect_states`],
-//! exactly like [`super::dom_exception::DomExceptionState`].  Because the
+//! entity** — their `{x, y, width, height}` live in the per-`ObjectId` side
+//! table [`VmInner::dom_rect_states`], exactly like [`super::dom_exception::DomExceptionState`].  Because the
 //! state is not per-entity, the side-store→component rule does not apply
 //! (there is no entity on which to place a component).
 //!
@@ -33,12 +32,19 @@
 
 #![cfg(feature = "engine")]
 
+use elidex_plugin::PlatformInterface;
+
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
+use super::platform_object::{generic_interface, GenericInterface};
+
+const READ_ONLY: GenericInterface = generic_interface!(DOMRectReadOnly);
+/// The interface with setters.
+const MUTABLE: GenericInterface = generic_interface!(DOMRect);
 
 // ---------------------------------------------------------------------------
 // Side-table state
@@ -47,18 +53,15 @@ use super::super::{NativeFn, VmInner};
 /// Per-`DOMRectReadOnly` / `DOMRect` out-of-band state, keyed by the
 /// instance's own `ObjectId` on [`VmInner::dom_rect_states`].
 ///
-/// `mutable` is the DOMRect-vs-DOMRectReadOnly brand: the `x`/`y`/
-/// `width`/`height` setters (installed only on `DOMRect.prototype`)
-/// require `mutable == true`, so cross-calling a DOMRect setter against a
-/// DOMRectReadOnly receiver throws.  All fields are `Copy`, so GC needs
-/// no trace pass — the sweep tail prunes collected keys.
+/// The two interfaces share this state; which one an instance implements is in
+/// its kind.  All fields are `Copy`, so GC needs no trace pass — the sweep tail
+/// prunes collected keys.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DomRectState {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    mutable: bool,
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) width: f64,
+    pub(super) height: f64,
 }
 
 /// Computed edges (W3C Geometry §3): NaN-safe min/max of a coordinate and
@@ -113,9 +116,7 @@ fn require_dom_rect(
     match this {
         JsValue::Object(id) => ctx
             .vm
-            .dom_rect_states
-            .get(&id)
-            .copied()
+            .dom_rect_state(id)
             .ok_or_else(|| read_wrong_brand(attr)),
         _ => Err(read_wrong_brand(attr)),
     }
@@ -216,13 +217,12 @@ fn set_rect_coord(
     coord: RectCoord,
 ) -> Result<JsValue, VmError> {
     // Brand check before value conversion (WebIDL attribute-setter order):
-    // receiver must be a *mutable* rect, else throw.
+    // the setters are of `DOMRect`, not of the read-only interface.
     let JsValue::Object(id) = this else {
         return Err(set_wrong_brand(coord.name()));
     };
-    match ctx.vm.dom_rect_states.get(&id) {
-        Some(state) if state.mutable => {}
-        _ => return Err(set_wrong_brand(coord.name())),
+    if ctx.vm.platform_interface(id) != Some(PlatformInterface::DOMRect) {
+        return Err(set_wrong_brand(coord.name()));
     }
     // Setter parameter is a (non-optional) `unrestricted double`, so it
     // goes through ES `ToNumber` — `r.x = undefined` yields NaN, not 0
@@ -373,17 +373,13 @@ fn construct_rect(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
-    mutable: bool,
+    interface: GenericInterface,
 ) -> Result<JsValue, VmError> {
     let x = coerce_coord_arg(ctx, args, 0)?;
     let y = coerce_coord_arg(ctx, args, 1)?;
     let width = coerce_coord_arg(ctx, args, 2)?;
     let height = coerce_coord_arg(ctx, args, 3)?;
-    let proto = if mutable {
-        ctx.vm.dom_rect_prototype
-    } else {
-        ctx.vm.dom_rect_readonly_prototype
-    };
+    let proto = ctx.vm.dom_rect_prototype_of(interface);
     // Reuse the `new`-allocated receiver so a subclass `this` keeps its
     // prototype (mirrors the DOMException constructor).
     let receiver = ctx.vm.ensure_instance_or_alloc(this, proto, ctx.mode);
@@ -392,16 +388,15 @@ fn construct_rect(
             "DOMRect constructor: receiver allocation did not yield an object",
         ));
     };
-    ctx.vm.dom_rect_states.insert(
-        id,
-        DomRectState {
+    if ctx.vm.promote_to_platform(id, interface) {
+        let state = DomRectState {
             x,
             y,
             width,
             height,
-            mutable,
-        },
-    );
+        };
+        ctx.vm.dom_rect_states.insert(id, state);
+    }
     Ok(JsValue::Object(id))
 }
 
@@ -410,38 +405,33 @@ fn native_dom_rect_readonly_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    construct_rect(ctx, this, args, false)
+    construct_rect(ctx, this, args, READ_ONLY)
 }
 fn native_dom_rect_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    construct_rect(ctx, this, args, true)
+    construct_rect(ctx, this, args, MUTABLE)
 }
 
 fn from_rect_impl(
     ctx: &mut NativeContext<'_>,
     args: &[JsValue],
-    mutable: bool,
+    interface: GenericInterface,
 ) -> Result<JsValue, VmError> {
-    let interface = if mutable {
-        "DOMRect"
-    } else {
-        "DOMRectReadOnly"
-    };
     let (x, y, width, height) = read_rect_init(
         ctx,
         args.first().copied().unwrap_or(JsValue::Undefined),
-        interface,
+        interface.name(),
     )?;
-    Ok(ctx.vm.alloc_dom_rect(DomRectState {
+    let state = DomRectState {
         x,
         y,
         width,
         height,
-        mutable,
-    }))
+    };
+    Ok(JsValue::Object(ctx.vm.alloc_dom_rect(interface, state)))
 }
 
 fn native_dom_rect_readonly_from_rect(
@@ -449,14 +439,14 @@ fn native_dom_rect_readonly_from_rect(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    from_rect_impl(ctx, args, false)
+    from_rect_impl(ctx, args, READ_ONLY)
 }
 fn native_dom_rect_from_rect(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    from_rect_impl(ctx, args, true)
+    from_rect_impl(ctx, args, MUTABLE)
 }
 
 // ---------------------------------------------------------------------------
@@ -464,24 +454,33 @@ fn native_dom_rect_from_rect(
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Allocate a fresh `DOMRectReadOnly` / `DOMRect` instance and record
-    /// its side-table state.  Chokepoint for non-constructor allocation
-    /// (`fromRect` + [`Self::build_dom_rect_readonly`]).  The constructor
-    /// path instead reuses its `new` receiver.
-    fn alloc_dom_rect(&mut self, state: DomRectState) -> JsValue {
-        let proto = if state.mutable {
+    /// The prototype of `interface`, one of [`MUTABLE`] and [`READ_ONLY`].
+    fn dom_rect_prototype_of(&self, interface: GenericInterface) -> Option<ObjectId> {
+        if interface == MUTABLE {
             self.dom_rect_prototype
         } else {
             self.dom_rect_readonly_prototype
-        };
-        let id = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: proto,
-            extensible: true,
-        });
+        }
+    }
+
+    /// Allocate a fresh `DOMRectReadOnly` / `DOMRect` instance and record
+    /// its side-table state.  Chokepoint for non-constructor allocation
+    /// (`fromRect`, [`Self::build_dom_rect_readonly`] and the deserialization
+    /// steps).  The constructor path instead reuses its `new` receiver.
+    pub(super) fn alloc_dom_rect(
+        &mut self,
+        interface: GenericInterface,
+        state: DomRectState,
+    ) -> ObjectId {
+        let proto = self.dom_rect_prototype_of(interface);
+        let id = self.alloc_platform_object(interface, proto);
         self.dom_rect_states.insert(id, state);
-        JsValue::Object(id)
+        id
+    }
+
+    /// The coordinates of `id`, where it is a `DOMRectReadOnly` or a `DOMRect`.
+    pub(super) fn dom_rect_state(&self, id: ObjectId) -> Option<DomRectState> {
+        self.dom_rect_states.get(&id).copied()
     }
 
     /// Mint a fresh read-only `DOMRectReadOnly` from four `f64` coordinates
@@ -500,13 +499,13 @@ impl VmInner {
         width: f64,
         height: f64,
     ) -> JsValue {
-        self.alloc_dom_rect(DomRectState {
+        let state = DomRectState {
             x,
             y,
             width,
             height,
-            mutable: false,
-        })
+        };
+        JsValue::Object(self.alloc_dom_rect(READ_ONLY, state))
     }
 
     /// Install `DOMRectReadOnly` + `DOMRect` (prototypes + constructors +

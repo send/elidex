@@ -12,7 +12,7 @@ const MAX_IDENTIFIER_LENGTH: usize = 256;
 ///
 /// Calls `parse_one` for each item. If `parse_one` returns `Err`, propagates
 /// the error. Stops when a comma is not found after an item.
-fn parse_comma_list<T>(
+pub(crate) fn parse_comma_list<T>(
     input: &mut cssparser::Parser<'_, '_>,
     mut parse_one: impl FnMut(&mut cssparser::Parser<'_, '_>) -> Result<T, ParseError>,
 ) -> Result<Vec<T>, ParseError> {
@@ -141,24 +141,35 @@ pub fn parse_timing_function(
 pub fn parse_transition_property(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<Vec<PropertyDeclaration>, ParseError> {
-    let mut props = parse_comma_list(input, |i| {
-        let ident = i
-            .expect_ident()
-            .map_err(|_| parse_err("transition-property", "expected identifier"))?;
-        Ok(ident.to_ascii_lowercase())
-    })?;
-    // CSS Transitions Level 1: `none` is a standalone value.  If it appears
-    // anywhere in a multi-value list, treat the whole list as `none`.
-    if props.len() > 1 && props.iter().any(|p| p == "none") {
-        props = vec!["none".into()];
-    }
-    // Serialize as a verbatim keyword list via `CssValue::RawTokens`
-    // (NOT `CssValue::String`, which `to_css_string` quotes as a CSS
-    // string — `transition-property: "opacity"` would not re-parse).
+    let props = parse_comma_list(input, transition_property)?;
     Ok(vec![PropertyDeclaration::new(
         "transition-property",
-        crate::identifier_list_value(props.iter().map(String::as_str)),
+        transition_value(&props)?,
     )])
+}
+
+fn transition_property(input: &mut cssparser::Parser<'_, '_>) -> Result<String, ParseError> {
+    let id = input
+        .expect_ident()
+        .map_err(|_| parse_err("transition-property", "expected identifier"))?;
+    if elidex_plugin::is_excluded_custom_ident(id) {
+        return Err(parse_err("transition-property", "reserved identifier"));
+    }
+    Ok(if id.starts_with("--") {
+        id.to_string()
+    } else {
+        id.to_ascii_lowercase()
+    })
+}
+
+// CSS Transitions 1 §2.1: none is only valid as the entire list.
+fn transition_value(props: &[String]) -> Result<CssValue, ParseError> {
+    if props.len() > 1 && props.iter().any(|p| p == "none") {
+        return Err(parse_err("transition-property", "none must stand alone"));
+    }
+    Ok(crate::identifier_list_value(
+        props.iter().map(String::as_str),
+    ))
 }
 
 /// Parse a comma-separated `<time>` list for duration or delay properties.
@@ -202,23 +213,36 @@ pub fn parse_timing_function_list(
     )])
 }
 
-/// Parse `animation-name` (comma-separated identifiers or `none`).
+/// CSS Animations 1 §4.1: preserve inactive slots for longhand list matching.
 pub fn parse_animation_name(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<Vec<PropertyDeclaration>, ParseError> {
-    let names = parse_comma_list(input, |i| {
-        let ident = i
-            .expect_ident()
-            .map_err(|_| parse_err("animation-name", "expected identifier"))?;
-        if ident.len() > MAX_IDENTIFIER_LENGTH {
-            return Err(parse_err("animation-name", "identifier too long"));
-        }
-        Ok(ident.to_string())
-    })?;
+    let names = parse_comma_list(input, animation_name)?;
     Ok(vec![PropertyDeclaration::new(
         "animation-name",
-        crate::identifier_list_value(names.iter().map(String::as_str)),
+        crate::animation_names_value(names.iter().map(Option::as_deref)),
     )])
+}
+
+pub(crate) fn animation_name(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<Option<String>, ParseError> {
+    use cssparser::Token;
+    let name = match input.next() {
+        Ok(Token::Ident(id)) if id.eq_ignore_ascii_case("none") => return Ok(None),
+        Ok(Token::Ident(id)) if !elidex_plugin::is_excluded_custom_ident(id) => id,
+        Ok(Token::QuotedString(string)) if !string.is_empty() => string,
+        _ => {
+            return Err(parse_err(
+                "animation-name",
+                "expected keyframes name or none",
+            ))
+        }
+    };
+    if name.len() > MAX_IDENTIFIER_LENGTH {
+        return Err(parse_err("animation-name", "name too long"));
+    }
+    Ok(Some(name.to_string()))
 }
 
 /// Parse `animation-iteration-count`.
@@ -644,6 +668,8 @@ pub(crate) struct TimeAndTiming {
     pub timing_function: TimingFunction,
     /// Whether `duration` has been set (first `<time>` = duration, second = delay).
     found_duration: bool,
+    found_delay: bool,
+    found_timing: bool,
 }
 
 impl TimeAndTiming {
@@ -654,6 +680,8 @@ impl TimeAndTiming {
             delay: 0.0,
             timing_function: TimingFunction::EASE,
             found_duration: false,
+            found_delay: false,
+            found_timing: false,
         }
     }
 
@@ -671,13 +699,20 @@ impl TimeAndTiming {
         input: &mut cssparser::Parser<'_, '_>,
         reject_negative_duration: bool,
     ) -> Result<bool, ParseError> {
-        if let Ok(tf) = input.try_parse(parse_timing_function) {
-            self.timing_function = tf;
-            return Ok(true);
+        if !self.found_timing {
+            if let Ok(tf) = input.try_parse(parse_timing_function) {
+                self.timing_function = tf;
+                self.found_timing = true;
+                return Ok(true);
+            }
+        }
+        if self.found_delay {
+            return Ok(false);
         }
         if let Ok(t) = input.try_parse(|i| parse_seconds(i, !self.found_duration)) {
             if self.found_duration {
                 self.delay = crate::time::delay(t);
+                self.found_delay = true;
             } else {
                 if reject_negative_duration && t < 0.0 {
                     return Err(parse_err("duration", "negative duration is invalid"));
@@ -726,7 +761,7 @@ pub fn parse_transition_shorthand(
     }
 
     let values = [
-        crate::identifier_list_value(properties.iter().map(String::as_str)),
+        transition_value(&properties)?,
         crate::time_list_value(&durations),
         crate::display_list_value(&timing_fns),
         crate::time_list_value(&delays),
@@ -743,31 +778,45 @@ pub fn parse_transition_shorthand(
 fn parse_single_transition(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<(String, f32, TimingFunction, f32), ParseError> {
-    let mut property = "all".to_string();
+    let mut property = None;
     let mut tnt = TimeAndTiming::new();
 
     // Up to 4 components in any order:
     // <property> || <duration> || <timing-function> || <delay>
-    for _ in 0..4 {
+    for index in 0..4 {
+        if index > 0 && at_list_boundary(input) {
+            break;
+        }
         // Try timing function and time values via shared helper.
         // Reject negative duration per CSS Transitions §2.1.
         if tnt.try_consume(input, true)? {
             continue;
         }
-        // Try property ident
-        if let Ok(ident) = input.try_parse(|i| -> Result<String, ParseError> {
-            let id = i
-                .expect_ident()
-                .map_err(|_| parse_err("transition", "expected ident"))?;
-            Ok(id.to_ascii_lowercase())
-        }) {
-            property = ident;
-            continue;
+        if property.is_some() {
+            return Err(parse_err("transition", "duplicate property"));
         }
-        break;
+        property = Some(transition_property(input)?);
     }
+    Ok((
+        property.unwrap_or_else(|| "all".into()),
+        tnt.duration,
+        tnt.timing_function,
+        tnt.delay,
+    ))
+}
 
-    Ok((property, tnt.duration, tnt.timing_function, tnt.delay))
+// Leave list separators, !important and inline declaration boundaries to the caller.
+pub(crate) fn at_list_boundary(input: &mut cssparser::Parser<'_, '_>) -> bool {
+    let state = input.state();
+    let end = matches!(
+        input.next(),
+        Err(_)
+            | Ok(cssparser::Token::Comma
+                | cssparser::Token::Semicolon
+                | cssparser::Token::Delim('!'))
+    );
+    input.reset(&state);
+    end
 }
 
 #[cfg(test)]

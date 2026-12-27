@@ -610,7 +610,10 @@ fn document_drains_keep_each_producers_full_batch_and_instance_ids() {
         {
             let style = pipeline.dom.world().get::<&AnimStyle>(target).unwrap();
             for i in 0..style.animation_name.len() {
-                let mut anim = AnimationInstance::new(&style.animation_spec(i), 0.0);
+                let Some(spec) = style.animation_spec(i) else {
+                    continue;
+                };
+                let mut anim = AnimationInstance::new(&spec, 0.0);
                 anim.list_position = i;
                 effects.add_animation(target.to_bits().get(), anim);
             }
@@ -901,4 +904,33 @@ fn detached_animation_cancels_before_rule_free_adoption_and_starts_fresh_in_dest
     pipeline.document = original_doc;
     pipeline.advance_animation_frame(origin + Duration::from_secs(5));
     assert!(frames(&pipeline).is_empty());
+}
+
+#[test]
+fn authored_name_forms_select_rules_and_preserve_event_names() {
+    let mut pipeline = build_pipeline_interactive(
+        "<div id='target'></div>",
+        r#"@keyframes "none" { to { opacity: 0 } }
+           @keyframes "a,b" { to { color: red } }
+           @keyframes Fade { to { color: green } }
+           @keyframes "Spin" { to { color: blue } }
+           div { animation-name: NoNe, "none", "a,b", "Fade", Spin, fade;
+                 animation-duration: 20s, 1s, 2s, 3s, 4s, 5s }"#,
+    );
+    let origin = clock(&mut pipeline);
+    let target = pipeline.dom.query_by_tag("div")[0];
+    eval(&mut pipeline,"var t=document.getElementById('target');t.setAttribute('ends','');t.addEventListener('animationend',e=>t.setAttribute('ends',t.getAttribute('ends')+e.animationName+';'));");
+    for (seconds, expected) in [
+        (1, "none;"),
+        (2, "none;a,b;"),
+        (3, "none;a,b;Fade;"),
+        (4, "none;a,b;Fade;Spin;"),
+        (21, "none;a,b;Fade;Spin;"),
+    ] {
+        pipeline.advance_animation_frame(origin + Duration::from_secs(seconds));
+        assert_eq!(
+            pipeline.dom.get_attribute(target, "ends"),
+            Some(expected.into())
+        );
+    }
 }

@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn parse_grid_line_integer() {
         let result = parse_prop("grid-column-start", "3");
-        assert_eq!(result[0].value, CssValue::Number(3.0));
+        assert_eq!(result[0].value, CssValue::Integer(3));
     }
 
     #[test]
@@ -270,9 +270,9 @@ mod tests {
         let result = parse_prop("grid-row-end", "span 2");
         assert_eq!(
             result[0].value,
-            CssValue::List(vec![
+            CssValue::SpaceList(vec![
                 CssValue::Keyword("span".to_string()),
-                CssValue::Number(2.0),
+                CssValue::Integer(2),
             ])
         );
     }
@@ -333,7 +333,7 @@ mod tests {
         let mut style = ComputedStyle::default();
         handler.resolve(
             "grid-column-start",
-            &CssValue::Number(99999.0),
+            &CssValue::Integer(99999),
             &ctx,
             &mut style,
         );
@@ -345,7 +345,7 @@ mod tests {
         let handler = GridHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
-        handler.resolve("grid-row-start", &CssValue::Number(0.0), &ctx, &mut style);
+        handler.resolve("grid-row-start", &CssValue::Integer(0), &ctx, &mut style);
         assert_eq!(style.grid_row_start, GridLine::Auto);
     }
 
@@ -422,15 +422,15 @@ mod tests {
         // span
         assert_eq!(
             handler.get_computed("grid-column-start", &style),
-            CssValue::List(vec![
+            CssValue::SpaceList(vec![
                 CssValue::Keyword("span".to_string()),
-                CssValue::Number(3.0),
+                CssValue::Integer(3),
             ])
         );
         // negative line
         assert_eq!(
             handler.get_computed("grid-row-end", &style),
-            CssValue::Number(-2.0)
+            CssValue::Integer(-2)
         );
     }
 

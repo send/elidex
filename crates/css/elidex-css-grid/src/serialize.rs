@@ -116,23 +116,19 @@ pub(crate) fn auto_track_list_to_css(tracks: &[TrackSize]) -> CssValue {
 pub(crate) fn grid_line_to_css(gl: &GridLine) -> CssValue {
     match gl {
         GridLine::Auto => CssValue::Auto,
-        #[allow(clippy::cast_precision_loss)]
-        GridLine::Line(n) => CssValue::Number(*n as f32),
-        #[allow(clippy::cast_precision_loss)]
-        GridLine::Span(n) => CssValue::List(vec![
+        GridLine::Line(n) => CssValue::Integer(*n),
+        GridLine::Span(n) => CssValue::SpaceList(vec![
             CssValue::Keyword("span".to_string()),
-            CssValue::Number(*n as f32),
+            CssValue::Integer(i32::try_from(*n).unwrap_or(i32::MAX)),
         ]),
         GridLine::Named(ident) => CssValue::Keyword(ident.clone()),
-        #[allow(clippy::cast_precision_loss)]
-        GridLine::NamedWithIndex(ident, n) => CssValue::List(vec![
+        GridLine::NamedWithIndex(ident, n) => CssValue::SpaceList(vec![
             CssValue::Keyword(ident.clone()),
-            CssValue::Number(*n as f32),
+            CssValue::Integer(*n),
         ]),
-        #[allow(clippy::cast_precision_loss)]
-        GridLine::SpanNamed(ident, n) => CssValue::List(vec![
-            CssValue::Keyword("span-named".to_string()),
-            CssValue::Number(*n as f32),
+        GridLine::SpanNamed(ident, n) => CssValue::SpaceList(vec![
+            CssValue::Keyword("span".to_string()),
+            CssValue::Integer(i32::try_from(*n).unwrap_or(i32::MAX)),
             CssValue::Keyword(ident.clone()),
         ]),
     }

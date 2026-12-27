@@ -79,7 +79,7 @@ fn element_easing_selection_uses_the_base_property_length() {
             [START, TimingFunction::Linear]
         );
         let animations: Vec<_> = (0..style.animation_name.len())
-            .map(|i| style.animation_spec(i).timing_function)
+            .map(|i| style.animation_spec(i).unwrap().timing_function)
             .collect();
         let transitions: Vec<_> = detect_transitions(&style, &changed)
             .into_iter()
@@ -97,7 +97,7 @@ fn mixed_function_arguments_survive_longhand_and_shorthand_resolution() {
         "animation-name:a,b,c;transition-property:opacity,width,height;animation-timing-function:steps(2,jump-start),cubic-bezier(.25,0,.75,0),linear;transition-timing-function:steps(2,jump-start),cubic-bezier(.25,0,.75,0),linear",
     ] {
     let style = resolve(declarations);
-    assert_eq!(style.animation_name, ["a", "b", "c"]);
+    assert_eq!(style.animation_name, ["a", "b", "c"].map(|s|Some(s.to_owned())));
     assert_eq!(
         style.transition_property,
         ["opacity", "width", "height"].map(|p| TransitionProperty::Property(p.to_owned()))
@@ -121,7 +121,7 @@ fn escaped_identifiers_keep_the_following_transition_index() {
             format!("animation:1s {escaped},2s b; transition:1s {escaped},2s opacity"),
         ] {
             let style = resolve(&css);
-            assert_eq!(style.animation_name, [decoded, "b"], "{css}");
+            assert_eq!(style.animation_name, [decoded, "b"].map(|s|Some(s.to_owned())), "{css}");
             assert_eq!(style.transition_property, [decoded, "opacity"].map(|s| TransitionProperty::Property(s.to_owned())));
             let changed = [("opacity".to_owned(), CssValue::Number(0.0), CssValue::Number(1.0))];
             let transitions = detect_transitions(&style, &changed);
@@ -130,4 +130,78 @@ fn escaped_identifiers_keep_the_following_transition_index() {
             assert_eq!(transitions[0].duration, 2.0);
         }
     }
+}
+
+#[test]
+fn authored_name_forms_reject_invalid_lists_as_a_unit() {
+    for invalid in [
+        "animation-name:x, default",
+        "animation-name:x, initial",
+        "animation-name:x, REVERT-RULE",
+        "animation-name:x, \"\"",
+        "animation:1s initial",
+        "animation:1s x y",
+        "animation:1s x,",
+        "animation:1s default",
+    ] {
+        let style = resolve(&format!("animation-name:old; {invalid}"));
+        assert_eq!(
+            style.animation_name,
+            resolve("animation-name:old").animation_name,
+            "{invalid}"
+        );
+    }
+    for invalid in [
+        "transition-property:x, none",
+        "transition-property:x, default",
+        "transition-property:x, Revert",
+        "transition:1s none, 2s x",
+        "transition:1s initial",
+        "transition:1s x y",
+    ] {
+        let style = resolve(&format!("transition-property:opacity; {invalid}"));
+        assert_eq!(
+            style.transition_property,
+            [TransitionProperty::Property("opacity".into())],
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn quoted_names_keep_reserved_words_and_slots_through_resolution() {
+    let expected = [
+        None,
+        Some("none"),
+        Some("default"),
+        Some("initial"),
+        Some("a,b"),
+        Some("a b"),
+        Some("Fade"),
+    ]
+    .map(|x| x.map(str::to_owned));
+    for css in [
+        r#"animation-name: NoNe,"none","default","initial","a,b","a b",Fade"#,
+        r#"animation: 1s,1s "none",1s "default",1s "initial",1s a\,b,1s "a b",1s "Fade""#,
+    ] {
+        let style = resolve(css);
+        assert_eq!(style.animation_name, expected, "{css}");
+        assert!(style.animation_spec(0).is_none());
+        assert_eq!(style.animation_spec(1).unwrap().name, "none");
+    }
+    assert_eq!(
+        resolve("animation:3s none backwards").animation_name,
+        [Some("backwards".into())]
+    );
+    assert_eq!(
+        resolve("transition:1s NoNe").transition_property,
+        [TransitionProperty::None]
+    );
+    assert_eq!(
+        resolve("transition-property:all,--Mixed").transition_property,
+        [
+            TransitionProperty::All,
+            TransitionProperty::Property("--Mixed".into())
+        ]
+    );
 }

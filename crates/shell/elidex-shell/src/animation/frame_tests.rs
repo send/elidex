@@ -588,7 +588,8 @@ fn running_and_paused_documents() -> (PipelineResult, Instant, Entity, Entity, E
         .world()
         .get::<&AnimStyle>(a)
         .unwrap()
-        .animation_spec(0);
+        .animation_spec(0)
+        .unwrap();
     spec.play_state = elidex_css_anim::style::PlayState::Paused;
     b_effects.add_animation(
         b.to_bits().get(),
@@ -897,7 +898,7 @@ fn unresolved_activation_and_pause_exclude_inactive_and_paused_time() {
     target.sample_at(2, 4.5, &mut events);
     target.update_animation_properties(
         &AnimStyle {
-            animation_name: vec![spec.name],
+            animation_name: vec![Some(spec.name)],
             animation_duration: vec![spec.duration],
             animation_delay: vec![spec.delay],
             animation_play_state: vec![elidex_css_anim::style::PlayState::Paused],
