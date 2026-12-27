@@ -24,7 +24,9 @@ enum Origin {
 
 struct Slot {
     origin: Origin,
-    /// Filled on first use. A failed read is kept too, so it is not retried every frame.
+    /// Filled when a face of the file is selected. A failed read is kept too, of a candidate
+    /// as well, so the file is not tried again and the database gives the same answer for its
+    /// whole life.
     blob: OnceLock<Option<Blob<u8>>>,
 }
 
@@ -74,7 +76,13 @@ impl FontFiles {
         let (slot, index) = self.slot(db, id)?;
         match slot.blob.get() {
             Some(blob) => Some(f(blob.as_ref()?.data(), index)),
-            None => db.with_face_data(id, f),
+            None => {
+                let read = db.with_face_data(id, f);
+                if read.is_none() {
+                    let _ = slot.blob.set(None);
+                }
+                read
+            }
         }
     }
 
