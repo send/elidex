@@ -140,6 +140,20 @@ impl VmInner {
     ) -> Result<Option<FoundProperty>, VmError> {
         #[cfg(feature = "engine")]
         {
+            // §10.4.5.5 step 1.b. An invalid canonical index masks the
+            // prototype. A valid one has no cacheable named storage slot.
+            if let Some(index) = self.typed_index(id, key) {
+                let super::ops_element::TypedIndex::Valid(i) = index else {
+                    return Ok(None);
+                };
+                let value = self.get_element(JsValue::Object(id), JsValue::Number(f64::from(i)))?;
+                return Ok(Some(FoundProperty {
+                    result: PropertyResult::Data(value),
+                    holder: id,
+                    hops: 0,
+                    position: None,
+                }));
+            }
             walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
         }
         #[cfg(not(feature = "engine"))]
@@ -668,6 +682,13 @@ impl VmInner {
         };
         #[cfg(feature = "engine")]
         self.check_window_write(target_id)?;
+        // §10.4.5.6 step 1.b.i. Only this direct receiver converts the RHS.
+        // Inherited invalid indices follow step 1.b.ii in ordinary_set.
+        #[cfg(feature = "engine")]
+        if let Some(result) = self.try_typed_array_element_set(target_id, JsValue::String(key), val)
+        {
+            return result;
+        }
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Set]] — `dataset.fooBar = x` writes the
         // `data-foo-bar` attribute via the `dataset.set` handler.

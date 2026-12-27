@@ -5,6 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
+    pub charge: Option<(
+        crate::runtime::budget::Count<'static>,
+        crate::runtime::budget::Body<'static>,
+    )>,
     pub client: u64,
     pub id: FetchId,
     pub request: Request,
@@ -13,7 +17,7 @@ pub(super) struct Pending {
 
 #[derive(Default)]
 struct ClientQueue {
-    turn: u64,
+    turn: Option<u64>,
     body_bytes: u64,
     order: BTreeMap<u64, Pending>,
     by_id: HashMap<FetchId, u64>,
@@ -52,7 +56,7 @@ impl Waiting {
         self.next += 1;
         let q = self.clients.entry(item.client).or_default();
         if q.order.is_empty() {
-            q.turn = seq;
+            q.turn = Some(seq);
             self.turns.insert(seq, item.client);
         }
         if let Some(at) = item.deadline {
@@ -72,7 +76,9 @@ impl Waiting {
             self.deadlines.remove(&(at, seq));
         }
         if q.order.is_empty() {
-            self.turns.remove(&q.turn);
+            if let Some(turn) = q.turn {
+                self.turns.remove(&turn);
+            }
             self.clients.remove(&cid);
         }
         Some(item)
@@ -84,16 +90,32 @@ impl Waiting {
         let item = self.remove(cid, id)?;
         if let Some(q) = self.clients.get_mut(&cid) {
             self.turns.remove(&turn);
-            q.turn = self.next;
+            q.turn = Some(self.next);
+            self.turns.insert(self.next, cid);
             self.next += 1;
-            self.turns.insert(q.turn, cid);
         }
         Some(item)
     }
 
+    pub fn pause(&mut self, cid: u64) {
+        if let Some(turn) = self.clients.get_mut(&cid).and_then(|q| q.turn.take()) {
+            self.turns.remove(&turn);
+        }
+    }
+
+    pub fn resume(&mut self, cid: u64) {
+        if let Some(q) = self.clients.get_mut(&cid).filter(|q| q.turn.is_none()) {
+            q.turn = Some(self.next);
+            self.turns.insert(self.next, cid);
+            self.next += 1;
+        }
+    }
+
     pub fn discard(&mut self, cid: u64) {
         if let Some(q) = self.clients.remove(&cid) {
-            self.turns.remove(&q.turn);
+            if let Some(turn) = q.turn {
+                self.turns.remove(&turn);
+            }
             for (seq, item) in q.order {
                 if let Some(at) = item.deadline {
                     self.deadlines.remove(&(at, seq));

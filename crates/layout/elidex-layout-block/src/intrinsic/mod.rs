@@ -6,6 +6,7 @@
 //! border-box form of the contribution on the box's own inline axis.
 
 mod block;
+mod floats;
 mod own;
 mod table;
 
@@ -47,6 +48,7 @@ pub struct ContentQuestion<'a> {
     entity: Entity,
     style: &'a ComputedStyle,
     children: &'a [Entity],
+    beside_blocks: bool,
     reference: Size<Option<f32>>,
 }
 
@@ -66,6 +68,24 @@ impl<'a> ContentQuestion<'a> {
     #[must_use]
     pub fn children(&self) -> &'a [Entity] {
         self.children
+    }
+
+    /// The same question about some of the box's children. `beside_blocks`: the box has a
+    /// block-level child, which may be outside `children`.
+    #[must_use]
+    pub fn for_children<'b>(
+        &self,
+        children: &'b [Entity],
+        beside_blocks: bool,
+    ) -> ContentQuestion<'b>
+    where
+        'a: 'b,
+    {
+        ContentQuestion {
+            children,
+            beside_blocks,
+            ..*self
+        }
     }
 
     /// The box's percentage reference, the asked axis already `None`.
@@ -199,6 +219,7 @@ fn content_sizes_of(
         entity,
         style,
         children: &children,
+        beside_blocks: false,
         reference,
     };
     env.dispatch.content_sizes(dom, &question, env)

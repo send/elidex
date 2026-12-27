@@ -148,12 +148,7 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         "column-width" => apply_dimension(&mut style.column_width, value),
         "column-count" => match value {
             CssValue::Auto => style.column_count = None,
-            CssValue::Number(n) if n.is_finite() => {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                {
-                    style.column_count = Some(n.max(1.) as u32);
-                }
-            }
+            CssValue::Integer(n) => style.column_count = Some((*n).max(1).unsigned_abs()),
             _ => {}
         },
         "column-rule-color" => apply_color(&mut style.column_rule_color, value),

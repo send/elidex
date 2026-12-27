@@ -132,10 +132,7 @@ fn fill_float64_pattern_propagates_to_every_element() {
 
 #[test]
 fn fill_empty_range_is_a_noop() {
-    // `start >= end` after relative-index normalisation must leave
-    // the array unmodified.  Exercises the early-return guard
-    // before the coerce step (skipping coercion when no element
-    // would be written matches the spec's vacuous loop).
+    // After conversion an empty range leaves the array unmodified.
     let mut vm = Vm::new();
     assert_eq!(
         eval_number(
@@ -868,4 +865,48 @@ fn to_locale_string_throws_on_non_callable_method() {
         .unwrap_err()
         .message
         .contains("not callable"));
+}
+
+#[test]
+fn conversion_set_reads_length_before_positive_offset_overflow() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "var a = new Uint8Array(1), log = '';
+         var src = {get length() { log += 'L'; return 0; }};
+         for (var offset of [-1, Infinity, 4294967296]) {
+             try { a.set(src, offset); } catch (e) { if (e instanceof RangeError) log += 'R'; }
+         }
+         try { a.set(null, Infinity); } catch (e) { if (e instanceof TypeError) log += 'T'; }
+         log === 'RLRLRT';"
+    ));
+}
+
+#[test]
+fn conversion_fill_converts_once_before_bounds_even_on_empty_ranges() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "
+        var log = '', a = new Uint8Array([1]);
+        function arg(label, n) { return {valueOf(){log += label; return n;}}; }
+        a.fill(arg('V', 2), arg('S', 1), arg('E', 0));
+        try { new BigInt64Array(0).fill(1, arg('X', 0)); }
+        catch(e) { if (e instanceof TypeError) log += 'T'; }
+        log === 'VSET' && a[0] === 1;
+    "
+    ));
+}
+
+#[test]
+fn conversion_set_snapshots_overlapping_views_in_both_directions() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "
+        var a = new Uint8Array([1,2,3,4]), b = new Uint8Array([1,2,3,4]);
+        a.set(a.subarray(0,3), 1);
+        b.set(b.subarray(1,4), 0);
+        var bytes = new Uint8Array([1,2,3,4]), wide = new Uint16Array(bytes.buffer);
+        wide.set(bytes.subarray(0,2));
+        a.join() === '1,1,2,3' && b.join() === '2,3,4,4' && wide[0] === 1 && wide[1] === 2;
+    "
+    ));
 }

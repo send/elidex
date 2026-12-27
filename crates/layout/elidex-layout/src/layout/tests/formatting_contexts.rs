@@ -2,7 +2,7 @@
 //! replaced one: the layout of `dispatch_layout_child` and the size of the measure
 //! (`docs/plans/2026-12-intrinsic-entry-pr.md`, §4.2 and §6). The values are a record of what
 //! the engine does, taken before layout and the measure shared one classification. The rows
-//! where the two sides differ (columns, `contents`, a replaced flex, grid or table) are
+//! where the two sides differ (`contents`, a replaced flex, grid or table) are
 //! defects or unreachable, as that section says; a change of one of them is a change of
 //! behaviour, not a repair of this file.
 
@@ -42,6 +42,8 @@ const MULTICOL: Outcome = Outcome {
     size: (200., 20.),
     step: Some((103.5, 0.)),
     columns: true,
+    // The two columns of 50 and their gap of 7.
+    measure: (107., 107.),
     ..BLOCK
 };
 const FLEX: Outcome = Outcome {
@@ -113,7 +115,7 @@ const EXPECTED: [(Display, [Outcome; 4]); 20] = [
         Display::InlineBlock,
         [
             fitted(BLOCK, 50.),
-            stepped(fitted(MULTICOL, 50.), 28.5),
+            stepped(fitted(MULTICOL, 107.), 57.),
             PICTURE,
             stepped(fitted(picture(MULTICOL), 60.), 33.5),
         ],

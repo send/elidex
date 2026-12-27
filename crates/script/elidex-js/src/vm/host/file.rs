@@ -31,7 +31,7 @@
 //! - `.lastModified` IDL readonly attr (long long, epoch ms; default
 //!   `Date.now()` at construction time per FileAPI §4.1 step 3).
 //! - File API §4.1 step 1 delegates to blob-part processing (§3.1.1).
-//!   With native endings, this VM normalizes string parts to LF.
+//!   With native endings, string parts use CRLF on Windows and LF elsewhere.
 //!   BufferSource and Blob parts retain their bytes.
 
 #![cfg(feature = "engine")]

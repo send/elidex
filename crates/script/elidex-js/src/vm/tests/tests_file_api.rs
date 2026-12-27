@@ -212,7 +212,11 @@ fn file_converts_bits_then_name_then_inherited_options() {
         log.join(",");
     "#
         ),
-        "bits,name,endings,type,last,3"
+        if cfg!(windows) {
+            "bits,name,endings,type,last,4"
+        } else {
+            "bits,name,endings,type,last,3"
+        }
     );
 }
 
@@ -526,39 +530,15 @@ fn endings_transparent_default_no_normalize() {
 }
 
 #[test]
-fn endings_native_normalizes_crlf_to_lf() {
+fn endings_native_uses_platform_newlines() {
     let mut vm = Vm::new();
-    assert_eq!(
-        eval_number(
-            &mut vm,
-            "new File(['a\\r\\nb'], 'g', {endings: 'native'}).size;"
-        ),
-        3.0 // 'a' + '\n' + 'b' = 3 bytes ('\r\n' → '\n')
-    );
-}
-
-#[test]
-fn endings_native_normalizes_lone_cr_to_lf() {
-    let mut vm = Vm::new();
-    assert_eq!(
-        eval_number(
-            &mut vm,
-            "new File(['a\\rb'], 'g', {endings: 'native'}).size;"
-        ),
-        3.0 // 'a' + '\n' + 'b' = 3 bytes (lone '\r' → '\n')
-    );
-}
-
-#[test]
-fn endings_native_leaves_lf_unchanged() {
-    let mut vm = Vm::new();
-    assert_eq!(
-        eval_number(
-            &mut vm,
-            "new File(['a\\nb'], 'g', {endings: 'native'}).size;"
-        ),
-        3.0
-    );
+    for input in [r"\r\n", r"\r", r"\n"] {
+        let script = format!("new File(['a{input}b'], 'g', {{endings: 'native'}}).size;");
+        assert_eq!(
+            eval_number(&mut vm, &script),
+            if cfg!(windows) { 4.0 } else { 3.0 }
+        );
+    }
 }
 
 #[test]
