@@ -779,3 +779,24 @@ fn borrowed_array_typed_iterator_checks_detachment_before_each_step() {
         "TypeError"
     );
 }
+
+#[test]
+fn conversion_set_validates_buffers_between_offset_checks() {
+    let mut vm = Vm::new();
+    let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
+    let _ = vm.eval("globalThis.u8 = new Uint8Array(buf);").unwrap();
+    array_buffer_detach(&mut vm.inner, buf_id);
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "
+            var errors = [], dst = new Uint8Array(0);
+            try { u8.set([], -1); } catch (e) { errors.push(e.name); }
+            try { dst.set(u8, Infinity); } catch (e) { errors.push(e.name); }
+            try { dst.set(new BigInt64Array(1)); } catch (e) { errors.push(e.name); }
+            errors.join(',');
+        "
+        ),
+        "RangeError,TypeError,RangeError"
+    );
+}

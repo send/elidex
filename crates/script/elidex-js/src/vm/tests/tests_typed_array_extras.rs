@@ -395,9 +395,7 @@ fn last_index_of_too_negative_from_index_returns_minus_one() {
 fn set_non_finite_offset_throws_range_error() {
     let mut vm = Vm::new();
     // ECMA-262 §23.2.3.26.1 steps 5–6 reject +Infinity and a source range
-    // exceeding the target. These arrays have ordinary length properties,
-    // so the cases do not exercise the VM P4 offset-check ordering defect.
-    // #11-vm-typed-array-set-offset-check-order
+    // exceeding the target.
     assert!(eval_bool(
         &mut vm,
         "var ok = false; \

@@ -320,6 +320,18 @@ fn create_typed_array_iterator(
 // set(source, offset?)
 // ---------------------------------------------------------------------------
 
+/// ECMA-262 §23.2.3.26.1 steps 5–6 and §23.2.3.26.2 steps 13–14.
+/// Narrow the non-negative integer or +∞ only after obtaining sourceLength.
+fn checked_set_offset(offset: f64, src_len: u32, dst_len: u32) -> Result<u32, VmError> {
+    if offset + f64::from(src_len) > f64::from(dst_len) {
+        return Err(VmError::range_error(
+            "Failed to execute 'set' on 'TypedArray': offset + length out of range",
+        ));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(offset as u32)
+}
+
 /// `%TypedArray%.prototype.set(source, offset?)` (ECMA-262 §23.2.3.26).
 ///
 /// Two branches:
@@ -338,7 +350,16 @@ pub(crate) fn native_typed_array_set(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let parts = require_typed_array_parts(ctx, this, "set")?;
+    let parts = super::typed_array_parts::typed_array_slots(ctx, this, "set")?;
+    // ECMA-262 §23.2.3.26 steps 4–5 reject only negative offsets here.
+    let offset = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    let target_offset = coerce::to_integer_or_infinity(ctx.to_number(offset)?);
+    if target_offset < 0.0 {
+        return Err(VmError::range_error(
+            "Failed to execute 'set' on 'TypedArray': offset is out of bounds",
+        ));
+    }
+    parts.validate_bounds(ctx, "set")?;
     let dst_len = parts.len_elem();
     let TypedArrayParts {
         buffer_id,
@@ -346,49 +367,27 @@ pub(crate) fn native_typed_array_set(
         element_kind: dst_ek,
         ..
     } = parts;
-    // ECMA-262 §23.2.3.26 steps 4–5 convert the offset and reject negatives.
-    // Known VM P4 defect: +Infinity and offsets above u32::MAX throw here,
-    // before source validation or an array-like source's length getter.
-    // §§23.2.3.26.1 steps 3–6 and 23.2.3.26.2 steps 5–14 check them later.
-    let target_offset: u32 = match args.get(1).copied().unwrap_or(JsValue::Undefined) {
-        JsValue::Undefined => 0,
-        other => {
-            let n = ctx.to_number(other)?;
-            let i = coerce::to_integer_or_infinity(n);
-            if i < 0.0 || !i.is_finite() || i > f64::from(u32::MAX) {
-                return Err(VmError::range_error(
-                    "Failed to execute 'set' on 'TypedArray': offset is out of bounds",
-                ));
-            }
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            {
-                i as u32
-            }
-        }
-    };
-
     let source = args.first().copied().unwrap_or(JsValue::Undefined);
     if let JsValue::Object(src_id) = source {
-        if let ObjectKind::TypedArray {
-            buffer_id: src_buf,
-            byte_offset: src_off,
-            byte_length: src_bytelen,
-            element_kind: src_ek,
-        } = ctx.vm.get_object(src_id).kind
-        {
+        if matches!(
+            ctx.vm.get_object(src_id).kind,
+            ObjectKind::TypedArray { .. }
+        ) {
+            let src = require_typed_array_parts(ctx, source, "set")?;
+            let src_len = src.len_elem();
+            let target_offset = checked_set_offset(target_offset, src_len, dst_len)?;
+            let src_bpe = src.bpe();
+            let TypedArrayParts {
+                buffer_id: src_buf,
+                byte_offset: src_off,
+                byte_length: src_bytelen,
+                element_kind: src_ek,
+                ..
+            } = src;
+            // §23.2.3.26.2 step 15 follows both range checks.
             if src_ek.is_bigint() != dst_ek.is_bigint() {
                 return Err(VmError::type_error(
                     "Failed to execute 'set' on 'TypedArray': Cannot mix BigInt and other types",
-                ));
-            }
-            let src_bpe = u32::from(src_ek.bytes_per_element());
-            let src_len = src_bytelen / src_bpe;
-            if target_offset
-                .checked_add(src_len)
-                .is_none_or(|end| end > dst_len)
-            {
-                return Err(VmError::range_error(
-                    "Failed to execute 'set' on 'TypedArray': offset + length out of range",
                 ));
             }
             if src_ek == dst_ek {
@@ -443,73 +442,41 @@ pub(crate) fn native_typed_array_set(
     // SetTypedArrayFromArrayLike (§23.2.3.26.1) step 3 calls ToObject (§7.1.20).
     // It preserves an object source, throws for null or undefined, and boxes other primitives.
     let src_id = super::super::coerce::to_object(ctx.vm, source)?;
-    let src_obj = JsValue::Object(src_id);
-    let src_root = ctx.vm.stack.len();
-    ctx.vm.stack.push(src_obj);
-    let outcome = set_array_like_body(
-        ctx,
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(src_id));
+    set_array_like_body(
+        &mut NativeContext::new_call(&mut roots),
         src_id,
-        src_obj,
-        buffer_id,
-        byte_offset,
         target_offset,
-        dst_len,
-        dst_ek,
-    );
-    ctx.vm.stack.truncate(src_root);
-    outcome
+        parts,
+    )
 }
 
-/// Inner body of `TypedArray.prototype.set` array-like branch,
-/// extracted so the caller can truncate the GC-rooting stack entry
-/// on every exit (success + every fallible `?` propagation).
-#[allow(clippy::too_many_arguments)]
 fn set_array_like_body(
     ctx: &mut NativeContext<'_>,
     src_id: ObjectId,
-    src_obj: JsValue,
-    buffer_id: ObjectId,
-    byte_offset: u32,
-    target_offset: u32,
-    dst_len: u32,
-    dst_ek: ElementKind,
+    target_offset: f64,
+    dst: TypedArrayParts,
 ) -> Result<JsValue, VmError> {
-    let length_sid = ctx.vm.well_known.length;
-    let len_val =
-        ctx.get_property_value(src_id, super::super::value::PropertyKey::String(length_sid))?;
-    let len_f = ctx.to_number(len_val)?;
-    // SetTypedArrayFromArrayLike step 4 obtains LengthOfArrayLike. The VM additionally rejects
-    // a truncated source count above u32::MAX. (SetTypedArrayFromArrayLike §23.2.3.26.1.)
-    let src_len = {
-        let clamped = if len_f.is_nan() || len_f <= 0.0 {
-            0.0
-        } else {
-            len_f.trunc()
-        };
-        if clamped > f64::from(u32::MAX) {
-            return Err(VmError::range_error(
-                "Failed to execute 'set' on 'TypedArray': source length exceeds the supported maximum",
-            ));
-        }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let l = clamped as u32;
-        l
-    };
-    if target_offset
-        .checked_add(src_len)
-        .is_none_or(|end| end > dst_len)
-    {
-        return Err(VmError::range_error(
-            "Failed to execute 'set' on 'TypedArray': offset + length out of range",
-        ));
-    }
+    let src_len =
+        u32::try_from(super::super::array_like::length(ctx.vm, src_id)?).map_err(|_| {
+            VmError::range_error("TypedArray.set: source length exceeds target capacity")
+        })?;
+    let target_offset = checked_set_offset(target_offset, src_len, dst.len_elem())?;
     // SetTypedArrayFromArrayLike (§23.2.3.26.1) step 8.b gets the indexed property
     // of the object returned by ToObject in step 3.
     for i in 0..src_len {
         #[allow(clippy::cast_precision_loss)]
         let key = JsValue::Number(f64::from(i));
-        let val = ctx.vm.get_element(src_obj, key)?;
-        write_element_raw(ctx, buffer_id, byte_offset, target_offset + i, dst_ek, val)?;
+        let val = ctx.vm.get_element(JsValue::Object(src_id), key)?;
+        write_element_raw(
+            ctx,
+            dst.buffer_id,
+            dst.byte_offset,
+            target_offset + i,
+            dst.element_kind,
+            val,
+        )?;
     }
     Ok(JsValue::Undefined)
 }

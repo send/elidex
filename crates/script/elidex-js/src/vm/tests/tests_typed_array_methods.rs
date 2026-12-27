@@ -869,3 +869,17 @@ fn to_locale_string_throws_on_non_callable_method() {
         .message
         .contains("not callable"));
 }
+
+#[test]
+fn conversion_set_reads_length_before_positive_offset_overflow() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "var a = new Uint8Array(1), log = '';
+         var src = {get length() { log += 'L'; return 0; }};
+         for (var offset of [-1, Infinity, 4294967296]) {
+             try { a.set(src, offset); } catch (e) { if (e instanceof RangeError) log += 'R'; }
+         }
+         try { a.set(null, Infinity); } catch (e) { if (e instanceof TypeError) log += 'T'; }
+         log === 'RLRLRT';"
+    ));
+}
