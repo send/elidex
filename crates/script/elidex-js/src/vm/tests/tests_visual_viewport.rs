@@ -188,17 +188,15 @@ fn onresize_handler_roundtrips() {
 // --- platform-object rigor (T3 / T4) ---------------------------------------
 
 #[test]
-fn visual_viewport_assignment_leaves_singleton_intact() {
-    // T3: `window.visualViewport` is a no-setter RO accessor (not a writable
-    // global). The directive makes the script strict, so `visualViewport
-    // = null` throws a TypeError (inherited-no-setter branch) and must NOT
-    // replace the cached singleton.
+fn visual_viewport_assignment_replaces_until_deleted_with_the_same_singleton() {
+    // T3: `visualViewport` is `[Replaceable]`: the assigned value is an own
+    // property of the global object, and deleting it shows the same singleton.
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
-        "'use strict'; var before = window.visualViewport; var threw = false; \
-         try { visualViewport = null; } catch (e) { threw = e instanceof TypeError; } \
-         threw && window.visualViewport === before \
+        "'use strict'; var before = window.visualViewport; visualViewport = null; \
+         var replaced = visualViewport === null; delete globalThis.visualViewport; \
+         replaced && window.visualViewport === before \
          && (window.visualViewport instanceof VisualViewport)"
     ));
 }
