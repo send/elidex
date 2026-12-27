@@ -11,15 +11,13 @@
 //! "aborted" from "set outside the document tree" reads what has no clause:
 //! `isCollapsed`, `toString()`, and `collapseToStart()`, which throws
 //! "InvalidStateError" exactly when the selection is empty. Those cells call
-//! it last, since on a non-empty selection it collapses the existing range
-//! in place (the Selection API creates a new range and leaves the old
-//! `Range` unchanged; that deviation is slot
-//! `#11-selection-api-algorithm-conformance`).
+//! it last because the call replaces the associated range.
 
 #![cfg(feature = "engine")]
 #![allow(unsafe_code)]
 
 use super::super::test_helpers::{bind_vm, eval_num, eval_str, with_bound_vm};
+use super::super::value::JsValue;
 use super::super::Vm;
 
 /// The tree: `L` (the document element) > (`pre` text "pre", `H`, `post`
@@ -179,6 +177,7 @@ fn cross_root_extend_collapses_at_focus() {
             run(vm, script);
             assert_eq!(val(vm, "s.isCollapsed"), "true", "{script}");
             assert_eq!(val(vm, "s.toString()"), "", "{script}");
+            assert_eq!(val(vm, "s.direction"), "forward", "{script}");
             // The caret is at (st, 3), inside the shadow tree.
             assert_attributes_outside(vm, script);
         });
@@ -516,4 +515,293 @@ fn add_range_displacing_held_wrapper_keeps_it_live() {
             assert_eq!(val(vm, "r0.collapsed"), "true", "{dest}");
         });
     }
+}
+
+#[test]
+fn selection_collapse_replaces_the_range() {
+    for method in ["collapseToStart", "collapseToEnd"] {
+        with_tree(|vm| {
+            run(vm, "s.selectAllChildren(L); globalThis.r = s.getRangeAt(0)");
+            run(vm, &format!("s.{method}()"));
+            assert_eq!(val(vm, "r === s.getRangeAt(0)"), "false");
+            assert_eq!(val(vm, "r.startOffset + ',' + r.endOffset"), "0,3");
+            assert_eq!(thrown(vm, "s.removeRange(r)"), "NotFoundError");
+            assert_eq!(count(vm), 2.0);
+        });
+    }
+}
+
+#[test]
+fn selection_children_and_direction() {
+    with_tree(|vm| {
+        run(vm, "s.selectAllChildren(pre)");
+        assert_eq!(val(vm, "s.getRangeAt(0).endOffset"), "0");
+        assert_eq!(val(vm, "s.direction"), "forward");
+        run(vm, "s.removeAllRanges(); globalThis.r = document.createRange(); r.selectNodeContents(pre); s.addRange(r)");
+        assert_eq!(val(vm, "s.direction"), "none");
+        assert_eq!(val(vm, "s.anchorOffset + ',' + s.focusOffset"), "3,0");
+        run(vm, "s.extend(pre, 1)");
+        assert_eq!(val(vm, "s.direction"), "backward");
+        assert_eq!(val(vm, "s.toString()"), "re");
+    });
+}
+
+// Selection API §3 extend step 9 and setBaseAndExtent step 7.
+#[test]
+fn selection_equal_endpoints_are_forward_after_extend_and_set_base() {
+    with_tree(|vm| {
+        run(vm, "s.setBaseAndExtent(pre, 2, pre, 0)");
+        assert_eq!(val(vm, "s.direction"), "backward");
+        run(vm, "s.extend(pre, 2)");
+        assert_eq!(val(vm, "s.direction"), "forward");
+        assert_eq!(val(vm, "s.isCollapsed"), "true");
+        run(vm, "s.setBaseAndExtent(post, 1, post, 1)");
+        assert_eq!(val(vm, "s.direction"), "forward");
+    });
+}
+
+// Selection API §3 removeRange checks identity even for equal endpoints.
+#[test]
+fn selection_remove_range_mismatch_preserves_the_association() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "globalThis.r = document.createRange(); r.selectNodeContents(pre)",
+        );
+        assert_eq!(thrown(vm, "s.removeRange(r)"), "NotFoundError");
+        assert_eq!(count(vm), 0.0);
+        run(vm, "s.addRange(r)");
+        assert_eq!(thrown(vm, "s.removeRange(r.cloneRange())"), "NotFoundError");
+        assert_eq!(val(vm, "s.getRangeAt(0) === r"), "true");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "s.removeRange(r)");
+        assert_eq!(val(vm, "s.rangeCount"), "0");
+        assert_eq!(count(vm), 2.0);
+    });
+}
+
+// Selection API §3 containsNode, full containment of the document.
+#[test]
+fn selection_document_containment_checks_both_offsets() {
+    with_tree(|vm| {
+        run(vm, "s.selectAllChildren(document)");
+        assert_eq!(val(vm, "s.containsNode(document, false)"), "true");
+        for offset in [0, 1] {
+            run(vm, &format!("s.collapse(document, {offset})"));
+            assert_eq!(val(vm, "s.containsNode(document, false)"), "false");
+        }
+    });
+}
+
+#[test]
+fn selection_delete_preserves_direction() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "s.setBaseAndExtent(pre, 2, pre, 0); s.deleteFromDocument()",
+        );
+        assert_eq!(val(vm, "pre.data"), "e");
+        assert_eq!(val(vm, "s.direction"), "backward");
+    });
+}
+
+#[test]
+fn selection_contains_checks_text_endpoints() {
+    with_tree(|vm| {
+        run(vm, "s.setBaseAndExtent(pre, 0, pre, 3)");
+        assert_eq!(val(vm, "s.containsNode(pre)"), "true");
+        run(vm, "s.setBaseAndExtent(pre, 1, pre, 3)");
+        assert_eq!(val(vm, "s.containsNode(pre)"), "false");
+        assert_eq!(val(vm, "s.containsNode(pre, true)"), "true");
+    });
+}
+// Selection API §§3, 6.2. Each eval drains pending events.
+#[test]
+fn selection_change_requires_a_dissociation() {
+    for call in ["s.removeAllRanges()", "s.empty()", "s.collapse(null)"] {
+        with_tree(|vm| {
+            run(vm, call);
+            assert_eq!(count(vm), 0.0, "{call}");
+            run(vm, "s.collapse(pre, 1)");
+            run(vm, call);
+            assert_eq!(count(vm), 2.0, "{call}");
+            run(vm, call);
+            assert_eq!(count(vm), 2.0, "{call}");
+        });
+    }
+}
+
+#[test]
+fn selection_change_skips_collapsed_deletion() {
+    with_tree(|vm| {
+        run(vm, "s.collapse(pre, 1)");
+        run(vm, "s.deleteFromDocument()");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "s.setBaseAndExtent(pre, 2, pre, 0)");
+        run(vm, "s.deleteFromDocument()");
+        assert_eq!(count(vm), 3.0);
+        assert_eq!(val(vm, "pre.data"), "e");
+        assert_eq!(val(vm, "s.direction"), "backward");
+    });
+}
+
+#[test]
+fn selection_change_tracks_the_associated_range() {
+    with_tree(|vm| {
+        run(vm, "s.selectAllChildren(L); globalThis.r = s.getRangeAt(0)");
+        run(vm, "r.setStart(L, 1); r.setStart(L, 0)");
+        assert_eq!(count(vm), 2.0, "coalesce even when the change is reversed");
+        run(vm, "r.setStart(L, 0); r.cloneRange().collapse(true)");
+        assert_eq!(count(vm), 2.0, "unchanged or unrelated");
+        run(vm, "r.collapse(true)");
+        assert_eq!(count(vm), 3.0);
+        run(vm, "s.removeAllRanges()");
+        run(vm, "r.selectNode(pre)");
+        assert_eq!(count(vm), 4.0, "displaced range");
+        run(vm, "s.addRange(r)");
+        run(vm, "r.selectNodeContents(post)");
+        assert_eq!(count(vm), 6.0, "range passed to addRange");
+    });
+}
+
+#[test]
+fn selection_change_tracks_live_boundary_adjustments() {
+    with_tree(|vm| {
+        run(vm, "s.collapse(pre, 2)");
+        run(vm, "post.deleteData(0, 1)");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "pre.deleteData(0, 1)");
+        assert_eq!(val(vm, "s.anchorOffset"), "1");
+        assert_eq!(count(vm), 2.0);
+        run(vm, "L.removeChild(pre)");
+        assert_eq!(val(vm, "s.anchorNode === L"), "true");
+        assert_eq!(count(vm), 3.0);
+    });
+}
+
+#[test]
+fn selection_change_reentry_runs_after_a_microtask_checkpoint() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "globalThis.order = ''; document.addEventListener('selectionchange', e => {
+            order += 'E';
+            if (n === 1) {
+                s.getRangeAt(0).setEnd(pre, 2);
+                Promise.resolve().then(() => { order += 'M'; });
+                throw Error('listener failed');
+            }
+        });
+        s.collapse(pre, 1);
+        Promise.resolve().then(() => { order += 'P'; });",
+        );
+        assert_eq!(vm.get_global("n"), Some(JsValue::Number(2.0)));
+        assert!(vm.inner.deferred_tasks.is_empty());
+        assert_eq!(val(vm, "order"), "PEME");
+        assert_eq!(count(vm), 2.0);
+    });
+}
+
+#[test]
+fn selection_change_coalesces_until_dispatch() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "s.setBaseAndExtent(pre, 0, pre, 0); globalThis.r = s.getRangeAt(0)",
+        );
+        let JsValue::Object(f) = vm.eval("() => r.setEnd(pre, r.endOffset + 1)").unwrap() else {
+            panic!("expected callback");
+        };
+        vm.call(f, JsValue::Undefined, &[]).unwrap();
+        super::super::host::dom_selection_proto::check_selection_boundaries(&mut vm.inner);
+        assert_eq!(vm.inner.pending_tasks.len(), 1);
+        vm.call(f, JsValue::Undefined, &[]).unwrap();
+        assert!(vm.inner.run_next_task());
+        assert!(!vm.inner.run_next_task());
+        assert_eq!(count(vm), 2.0);
+        assert_eq!(val(vm, "s.focusOffset"), "2");
+    });
+}
+
+#[test]
+fn selection_change_does_not_cross_documents() {
+    for (replace, select_next) in [(false, false), (false, true), (true, false)] {
+        let mut vm = Vm::new();
+        let mut session = elidex_script_session::SessionCore::new();
+        let mut dom = elidex_ecs::EcsDom::new();
+        let root = dom.create_document_root();
+        // SAFETY: both host objects outlive each bind bracket.
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+        vm.eval(SETUP).unwrap();
+        if replace {
+            // Host replacement cancels the current task turn inside the
+            // listener. The host closes the bracket once JS returns.
+            let replace = vm.inner.create_native_function("replace", |ctx, _, _| {
+                ctx.vm.discard_document_tasks();
+                Ok(JsValue::Undefined)
+            });
+            vm.set_global("replace", JsValue::Object(replace));
+            run(
+                &mut vm,
+                "document.addEventListener('selectionchange', () => {
+                if (n === 1) { s.collapse(pre, 2); replace(); }
+            }); s.collapse(pre, 1)",
+            );
+            assert!(vm.inner.pending_tasks.is_empty());
+            assert!(vm.inner.deferred_tasks.is_empty());
+            vm.teardown_document();
+        } else {
+            let JsValue::Object(f) = vm.eval("() => s.collapse(pre, 1)").unwrap() else {
+                panic!("expected callback");
+            };
+            vm.call(f, JsValue::Undefined, &[]).unwrap();
+            assert_eq!(vm.inner.pending_tasks.len(), 1);
+            vm.unbind();
+        }
+        let next = dom.create_document_root();
+        // SAFETY: the first bracket is closed, both objects remain live.
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom, next) };
+        run(
+            &mut vm,
+            if select_next {
+                "document.addEventListener('selectionchange', () => { n += 10; }); document.getSelection().collapse(document, 0)"
+            } else {
+                "document.addEventListener('selectionchange', () => { n += 10; })"
+            },
+        );
+        let expected = if select_next {
+            10.0
+        } else if replace {
+            1.0
+        } else {
+            0.0
+        };
+        assert_eq!(count(&mut vm), expected);
+        vm.unbind();
+    }
+}
+
+#[test]
+fn selection_change_observes_a_call_before_unbind() {
+    let mut vm = Vm::new();
+    let mut session = elidex_script_session::SessionCore::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    let root = dom.create_document_root();
+    // SAFETY: both objects remain live throughout both brackets.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+    run(&mut vm, SETUP);
+    let JsValue::Object(f) = vm
+        .eval("s.collapse(pre, 0); () => s.getRangeAt(0).setEnd(pre, 1)")
+        .unwrap()
+    else {
+        panic!("expected callback");
+    };
+    assert_eq!(vm.get_global("n"), Some(JsValue::Number(1.0)));
+    vm.call(f, JsValue::Undefined, &[]).unwrap();
+    vm.unbind();
+    // SAFETY: the first bracket has closed over the same host objects.
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, root) };
+    run(&mut vm, "0");
+    assert_eq!(count(&mut vm), 2.0);
+    vm.unbind();
 }

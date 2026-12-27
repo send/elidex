@@ -197,6 +197,7 @@ impl NetworkProcessState {
     pub(super) fn close_all_for_client(&mut self, client_id: u64) {
         let mut pending: Vec<(std::thread::JoinHandle<()>, crate::CancelHandle)> = Vec::new();
 
+        self.remove_sources(client_id);
         // Phase 1 (WS): fan-out close commands + drop senders.
         let ws_keys: Vec<_> = self
             .ws_handles

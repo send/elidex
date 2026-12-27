@@ -13,6 +13,12 @@ impl Vm {
     /// Clear host pointers after JS execution.  No-op if unbound.
     #[allow(clippy::too_many_lines)] // bookkeeping over many side tables — splitting would just add forwarding noise
     pub fn unbind(&mut self) {
+        // Vm::call can edit the live range without a task checkpoint.
+        // Compare while the bracket still owns the registration.
+        #[cfg(feature = "engine")]
+        if self.inner.is_bound() {
+            super::host::dom_selection_proto::check_selection_boundaries(&mut self.inner);
+        }
         // No bind reaches another World (`WorldBinding`, claimed at
         // `HostData::bind`), so a reason below that names another DOM no longer
         // holds. Each clear stays until its owner moves it
@@ -160,13 +166,10 @@ impl Vm {
                     .clear();
                 hd.range_instances.clear();
                 hd.node_iterator_instances.clear();
-                // Selection singleton state + cached wrapper + pending
-                // dispatch flag are all bound to the per-DOM session
-                // lifetime; reset on unbind so the next bind cycle
-                // starts from a clean Selection.
+                // The wrapper and live registry end with the bracket.
+                // Queued selectionchange tasks belong to the document.
                 hd.selection_state = None;
                 hd.selection_instance = None;
-                hd.selectionchange_pending = false;
                 debug_assert_eq!(
                     std::sync::Arc::strong_count(&hd.node_iterator_states_shared),
                     1,
@@ -629,13 +632,7 @@ impl Vm {
         self.inner.sw_message_buffer.clear();
         self.inner.sw_client_outgoing.clear();
 
-        // HTML "destroy a document" step 5: remove its tasks without running
-        // them.  The promises that wait for a report go with them.
-        self.inner.pending_tasks.clear();
-        self.inner.pending_rejections.clear();
-        self.inner.outstanding_rejections.clear();
-        self.inner.deferred_tasks.clear();
-        self.inner.task_turn.cancel();
+        self.inner.discard_document_tasks();
         if let Some(host) = self.host_data() {
             host.window_inbox = None;
         }
@@ -676,5 +673,23 @@ impl Vm {
     pub fn teardown_document(&mut self) {
         self.release_document_state();
         self.unbind();
+    }
+}
+
+#[cfg(feature = "engine")]
+impl super::VmInner {
+    pub(super) fn discard_document_tasks(&mut self) {
+        // HTML "destroy a document" step 6: remove its tasks without running
+        // them.  The promises that wait for a report go with them.
+        self.pending_tasks.clear();
+        self.pending_rejections.clear();
+        self.outstanding_rejections.clear();
+        self.deferred_tasks.clear();
+        self.task_turn.cancel();
+        if let Some(host) = self.host_data.as_deref_mut() {
+            host.selectionchange_pending = None;
+            // The closing bracket must not requeue a discarded boundary edit.
+            host.selection_state = None;
+        }
     }
 }

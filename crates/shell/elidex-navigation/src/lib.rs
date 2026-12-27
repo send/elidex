@@ -13,6 +13,8 @@
 //! - [`prepare_inline_scripts`] — the scripts of a document built without a network.
 
 pub mod document_scheme;
+mod image_decode;
+mod image_requests;
 pub mod loader;
 pub mod navigation;
 pub mod resource;

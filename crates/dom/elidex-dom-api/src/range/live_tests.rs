@@ -52,6 +52,7 @@ fn bridge_after_insert_increments_parent_offset() {
         assert_eq!(range.end_offset, 3);
     })
     .expect("range present");
+    assert_eq!(reg.boundary_version(id), Some(1));
 }
 
 #[test]
@@ -72,6 +73,7 @@ fn bridge_after_text_change_clamps_boundary() {
         assert_eq!(range.end_offset, 3);
     })
     .expect("range present");
+    assert_eq!(reg.boundary_version(id), Some(1));
 }
 
 #[test]
@@ -158,6 +160,7 @@ fn bridge_after_split_text_migrates_to_new_node() {
         assert_eq!(range.end_offset, 3);
     })
     .expect("range present");
+    assert_eq!(reg.boundary_version(id), Some(1));
 }
 
 #[test]
@@ -233,6 +236,7 @@ fn bridge_after_split_text_node_side_equality_stays_on_original() {
         assert_eq!(range.end_offset, 5);
     })
     .expect("range present");
+    assert_eq!(reg.boundary_version(id), Some(0));
 }
 
 #[test]
@@ -257,6 +261,7 @@ fn bridge_after_normalize_merge_migrates_to_prev() {
         assert_eq!(range.end_offset, 9);
     })
     .expect("range present");
+    assert_eq!(reg.boundary_version(id), Some(1));
 }
 
 #[test]
@@ -442,6 +447,7 @@ fn dangling_collapse_redirects_to_owner_document() {
         assert_eq!(range.end_offset, 0);
     })
     .expect("range present");
+    assert_eq!(reg.boundary_version(id), Some(1));
 }
 
 #[test]

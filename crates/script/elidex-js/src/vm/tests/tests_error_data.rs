@@ -13,7 +13,7 @@ use elidex_script_session::SessionCore;
 
 use super::super::globals_errors::{serialized_error_name, ErrorName};
 use super::super::test_helpers::bind_vm;
-use super::super::value::JsValue;
+use super::super::value::{JsValue, ObjectKind};
 use super::super::Vm;
 use super::{eval_global_string, eval_string};
 
@@ -111,6 +111,15 @@ fn is_error_is_a_method_of_the_error_constructor_only() {
         row('no own on TypeError', () => !own(TypeError, 'isError'));
         ",
     );
+}
+
+/// An interface prototype object is not an instance of the interface.
+#[test]
+fn the_prototype_of_dom_exception_is_an_ordinary_object() {
+    let vm = Vm::new();
+    let prototype = vm.inner.dom_exception_prototype.unwrap();
+    let kind = &vm.inner.get_object(prototype).kind;
+    assert!(matches!(kind, ObjectKind::Ordinary));
 }
 
 /// `Object.prototype.toString` (§20.1.3.6 step 8) asks the same question. A
@@ -234,15 +243,49 @@ fn wasm_errors_have_error_data() {
 }
 
 /// T-PROMO-UPGRADE. Pins a known deviation: HTML §4.13.5 *upgrade an element*
-/// step 11.3 constructs C, whose `super()` reaches %TypeError% and creates a
-/// fresh object, so step 11.4's SameValue test fails, the element is not
-/// upgraded and `el.name` is `undefined`. The VM passes the element itself to
-/// the constructor, which must not take its kind away: `tagName` is
-/// brand-checked. The PR that gives a derived constructor its own receiver
+/// step 11.3 constructs C, whose `super()` reaches a native constructor and creates
+/// a fresh object, so step 11.4's SameValue test fails, the element is not upgraded
+/// and has no member of the other interface. The VM passes the element itself to
+/// the constructor, which must not take its kind away (`tagName` is brand-checked)
+/// nor give it the state of a second interface. The PR that gives a derived
+/// constructor its own receiver
 /// (R-JS, `docs/plans/2026-11-vm-native-construct-contract.md` §4.2) turns this
 /// test to the spec outcome.
 #[test]
-fn an_error_constructor_leaves_an_element_receiver_an_element() {
+fn a_native_constructor_leaves_an_element_receiver_an_element() {
+    for (superclass, probe, expected) in [
+        ("TypeError", "el.name", "TypeError"),
+        ("DOMException", "Error.isError(el)", "false"),
+        (
+            "DOMException",
+            "refused(DOMException.prototype, 'name', 'get')",
+            "TypeError",
+        ),
+        ("DOMRect", "Error.isError(el)", "false"),
+        (
+            "DOMRect",
+            "refused(DOMRect.prototype, 'x', 'get')",
+            "TypeError",
+        ),
+        (
+            "DOMRect",
+            "refused(DOMRect.prototype, 'x', 'set')",
+            "TypeError",
+        ),
+        ("ImageData", "'width' in el", "false"),
+        ("CountQueuingStrategy", "'highWaterMark' in el", "false"),
+    ] {
+        assert_eq!(
+            upgraded_with(superclass, probe),
+            format!("X-E {expected}"),
+            "{superclass}: {probe}"
+        );
+    }
+}
+
+/// Upgrade an element whose class has `superclass` as its parent, and give its
+/// `tagName` and `probe`.
+fn upgraded_with(superclass: &str, probe: &str) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -256,21 +299,32 @@ fn an_error_constructor_leaves_an_element_receiver_an_element() {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
     let result = vm
-        .eval(
+        .eval(&format!(
             "var el = document.createElement('x-e');
-             class X extends HTMLElement {}
+             var reached = 0;
+             class X extends HTMLElement {{
+                 constructor() {{
+                     super(...({superclass} === CountQueuingStrategy ? [{{ highWaterMark: 1 }}]
+                         : {superclass} === ImageData ? [1, 1] : []));
+                     reached += this === el ? 1 : 0;
+                 }}
+             }}
+             var refused = (proto, name, accessor) => {{
+                 const d = Object.getOwnPropertyDescriptor(proto, name);
+                 try {{ d[accessor].call(el, 1); return 'nothing'; }} catch (e) {{ return e.name; }}
+             }};
              customElements.define('x-e', X);
-             Object.setPrototypeOf(X, TypeError);
+             Object.setPrototypeOf(X, {superclass});
              customElements.upgrade(el);
-             el.tagName + ' ' + el.name;",
-        )
+             reached === 1 ? el.tagName + ' ' + ({probe}) : 'the constructor did not get the element';"
+        ))
         .unwrap();
     let JsValue::String(sid) = result else {
         panic!("expected string, got {result:?}")
     };
     let out = vm.inner.strings.get_utf8(sid);
     vm.unbind();
-    assert_eq!(out, "X-E TypeError");
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -353,11 +407,12 @@ fn every_kind_of_error_takes_definitions_alike() {
 
 /// T-GROUP-UNIT. The membership has no effect a script can see.
 #[test]
-fn plain_own_properties_are_those_of_ordinary_and_error() {
+fn plain_own_properties_are_those_of_ordinary_error_and_platform_object() {
     let mut vm = Vm::new();
     for (source, plain) in [
         ("({})", true),
         ("new Error('m')", true),
+        ("new DOMRect()", true),
         ("[]", false),
         ("Object('s')", false),
         ("(function () { return arguments; })()", false),

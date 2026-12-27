@@ -15,12 +15,9 @@
 
 use elidex_web_canvas::Canvas2dContext;
 
-use super::super::super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
-    VmError,
-};
-use super::super::super::{coerce, shape};
-use super::super::canvas::dispatch_2d_method;
+use super::super::super::coerce;
+use super::super::super::value::{JsValue, NativeContext, VmError};
+use super::super::canvas::{create_text_metrics, dispatch_2d_method};
 use super::require_offscreen_canvas_2d_context;
 
 // ---------------------------------------------------------------------------
@@ -356,8 +353,6 @@ pub(super) fn native_oc_scale(
 }
 
 /// `measureText(text)` (HTML §4.12.5.1.12 — measure text width).
-/// Returns a `TextMetrics`-shaped object carrying `width` only (full glyph
-/// metrics deferred with text rendering, `#11-canvas-2d-extended-ops`).
 pub(super) fn native_oc_measure_text(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -378,21 +373,7 @@ pub(super) fn native_oc_measure_text(
         require_offscreen_canvas_2d_context,
         |c| c.measure_text(&text),
     )?;
-    let object_proto = ctx.vm.object_prototype;
-    let metrics = ctx.vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: object_proto,
-        extensible: true,
-    });
-    let width_sid = ctx.vm.well_known.width;
-    ctx.vm.define_shaped_property(
-        metrics,
-        PropertyKey::String(width_sid),
-        PropertyValue::Data(JsValue::Number(f64::from(width))),
-        shape::PropertyAttrs::WEBIDL_RO,
-    );
-    Ok(JsValue::Object(metrics))
+    Ok(JsValue::Object(create_text_metrics(ctx.vm, width)))
 }
 
 // ---------------------------------------------------------------------------

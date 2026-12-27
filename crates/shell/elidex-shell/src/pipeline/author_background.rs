@@ -81,7 +81,7 @@ fn loaded_author_backgrounds() {
         .world()
         .get::<&elidex_css_anim::style::AnimStyle>(inline)
         .unwrap();
-    assert_eq!(anim.animation_name, ["pulse"]);
+    assert_eq!(anim.animation_name, [Some("pulse".into())]);
     assert_eq!(anim.animation_duration, [3.0]);
     assert_eq!(anim.transition_duration, [2.0]);
     assert_eq!(
@@ -115,12 +115,9 @@ fn loaded_author_backgrounds() {
     assert!(failed.is_empty(), "{}", failed.join(", "));
 }
 
-// Exercise the existing explicit fetch helper independently of pipeline wiring.
-// The asynchronous resource owner and stylesheet-relative URLs belong to B3.
 #[test]
-fn loaded_author_backgrounds_share_a_decode_and_survive_failure() {
-    use elidex_ecs::BackgroundImages;
-    use std::sync::Arc;
+fn parsed_images_share_a_decode_and_survive_failure() {
+    use elidex_ecs::ImageData;
 
     let url = Url::parse("https://example.test/page/index.html").unwrap();
     let image = url.join("shared.png").unwrap();
@@ -135,36 +132,22 @@ fn loaded_author_backgrounds_share_a_decode_and_survive_failure() {
             &url,
             "text/html",
             r#"<!doctype html>
-        <style>div {background-image:url(shared.png)} #failed {background-image:url(missing.png)}</style>
-        <div id="a"></div><div id="failed"></div><div id="b"></div>"#,
+        <img id="a" src="shared.png"><img id="failed" src="missing.png"><img id="b" src="./shared.png">"#,
         ),
         ok,
     ]);
-    let mut page = load(&url, &handle);
-    let registry = std::sync::Arc::new(crate::create_css_property_registry());
-    let parsed = crate::screen_sheets(&mut page.dom, page.document, &registry);
-    let sheets: Vec<_> = parsed.iter().map(AsRef::as_ref).collect();
-    elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
-    let _ = handle.drain_recorded_requests();
-    let mut cache = std::collections::HashMap::new();
-    elidex_navigation::loader::fetch_background_images(
-        &mut page.dom,
-        &page.url,
-        &handle,
-        &mut cache,
-    );
+    let page = load(&url, &handle);
     let requests = handle.drain_recorded_requests();
     assert_eq!(requests.iter().filter(|req| req.url == image).count(), 1);
-    assert_eq!(requests.len(), 2);
-    let layer = |id: &str| {
+    assert_eq!(requests.len(), 3);
+    let pixels = |id: &str| {
         let node = page.dom.find_by_id(page.document, id).unwrap();
         page.dom
             .world()
-            .get::<&BackgroundImages>(node)
-            .unwrap()
-            .layers[0]
-            .clone()
+            .get::<&ImageData>(node)
+            .ok()
+            .map(|image| image.pixels.clone())
     };
-    assert!(layer("failed").is_none());
-    assert!(Arc::ptr_eq(&layer("a").unwrap(), &layer("b").unwrap()));
+    assert!(pixels("failed").is_none());
+    assert_eq!(pixels("a").unwrap().id(), pixels("b").unwrap().id());
 }

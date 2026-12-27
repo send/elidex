@@ -25,9 +25,9 @@ pub use super::error::{VmError, VmErrorKind};
 // `ObjectKind` lives in `vm/object_kind.rs` (split out for the same
 // 1000-line reason).  Re-exported so `value::ObjectKind` keeps
 // resolving for the dozens of host modules and tests that import it.
-pub use super::object_kind::ObjectKind;
+pub use super::object_kind::{HostBrand, ObjectKind};
 #[cfg(feature = "engine")]
-pub use super::object_kind::ObserverKind;
+pub use super::object_kind::{ObserverKind, PlatformSlots};
 
 // ---------------------------------------------------------------------------
 // Handle types (u32 indices into Vm tables)

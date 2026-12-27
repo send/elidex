@@ -74,7 +74,9 @@ fn find<'r>(
         .map(|(_, value)| Evaluated::Value(value))
 }
 
-/// The own property `name` of a node, as deserializing the record gives it.
+/// The own property `name` of a node's object, as the specification makes it. A
+/// platform object has none: its attributes are accessors of a prototype (Web IDL
+/// §3.7.6), also where the clone that the VM makes has them as own properties.
 #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
 fn own_property<'r>(
     record: &'r SerializedValue,

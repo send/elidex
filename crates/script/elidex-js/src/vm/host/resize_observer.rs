@@ -63,6 +63,7 @@ use super::super::value::{
 };
 use super::super::{NativeFn, VmInner};
 use super::observer_common::{build_marshalled_array, deliver_to_observer_callbacks};
+use super::platform_object::generic_interface;
 
 use elidex_api_observers::resize::{
     ResizeObserverBoxOptions, ResizeObserverId, ResizeObserverOptions,
@@ -326,12 +327,8 @@ fn resize_entry_to_js(
     let mut border_box_guard = content_box_guard.push_temp_root(border_box_arr);
 
     let object_proto = border_box_guard.object_prototype;
-    let entry_obj = border_box_guard.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
-        prototype: object_proto,
-        extensible: true,
-    });
+    let entry_obj = border_box_guard
+        .alloc_platform_object(generic_interface!(ResizeObserverEntry), object_proto);
 
     let wk_target = border_box_guard.well_known.target;
     let wk_content_rect = border_box_guard.well_known.content_rect;
@@ -445,12 +442,7 @@ fn build_resize_size_sequence(vm: &mut VmInner, width: f32, height: f32) -> JsVa
     use super::super::shape::PropertyAttrs;
 
     let object_proto = vm.object_prototype;
-    let size_obj = vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
-        prototype: object_proto,
-        extensible: true,
-    });
+    let size_obj = vm.alloc_platform_object(generic_interface!(ResizeObserverSize), object_proto);
     // Root the size object across the trailing `create_array_object`
     // allocation; the per-property writes themselves cannot trigger GC.
     let mut size_guard = vm.push_temp_root(JsValue::Object(size_obj));

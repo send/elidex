@@ -13,8 +13,8 @@ use crate::{FormControlKind, FormControlState};
 /// This predicate drives willValidate and the checks in §§4.10.21.2–3.
 /// It excludes submit buttons and misses the datalist ancestor rule
 /// (§§4.10.2, 4.10.6, 4.10.8, #11-constraint-validation-candidate-coverage).
-/// A disabled control can still have a custom error. Using this gate for
-/// ValidityState getters hides it (#11-validity-state-barred-controls-report-defaults).
+/// A disabled control can still have a custom error. ValidityState getters
+/// therefore read the constraints independently of this predicate.
 #[must_use]
 pub fn is_constraint_validation_candidate(
     state: &FormControlState,
@@ -95,11 +95,44 @@ impl ValidityState {
             && !self.bad_input
             && !self.custom_error
     }
+
+    /// HTML §4.10.21.3 validationMessage step 2 for validation candidates.
+    /// VM-defined priority for simultaneous failures, with the custom message first.
+    #[must_use]
+    pub fn message(&self, kind: FormControlKind) -> &str {
+        if self.custom_error {
+            &self.custom_error_message
+        } else if self.bad_input {
+            "Enter a value in the requested format."
+        } else if self.value_missing {
+            "Fill in this field or make a selection."
+        } else if self.type_mismatch {
+            match kind {
+                FormControlKind::Email => "Enter a valid email address.",
+                FormControlKind::Url => "Enter a valid URL.",
+                _ => "Enter a value of the requested type.",
+            }
+        } else if self.pattern_mismatch {
+            "Match the requested pattern."
+        } else if self.too_short {
+            "Lengthen this value to meet the minimum length."
+        } else if self.too_long {
+            "Shorten this value to meet the maximum length."
+        } else if self.range_underflow {
+            "Enter a value at or above the minimum."
+        } else if self.range_overflow {
+            "Enter a value at or below the maximum."
+        } else if self.step_mismatch {
+            "Choose a value that matches the allowed step."
+        } else {
+            ""
+        }
+    }
 }
 
 /// Validate a form control and return its validity state.
 #[must_use]
-pub fn validate_control(state: &FormControlState) -> ValidityState {
+pub fn validate_control(state: &FormControlState, entity: Entity, dom: &EcsDom) -> ValidityState {
     let mut validity = ValidityState::default();
 
     // Check kind-specific constraints before the shared custom error check.
@@ -109,17 +142,17 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
         | FormControlKind::TextArea
         | FormControlKind::Tel
         | FormControlKind::Search => {
-            check_text_constraints(&mut validity, state);
+            check_text_constraints(&mut validity, state, entity, dom);
         }
         FormControlKind::Select => {
             check_required_select(&mut validity, state);
         }
         FormControlKind::Email => {
-            check_text_constraints(&mut validity, state);
+            check_text_constraints(&mut validity, state, entity, dom);
             check_email_type(&mut validity, state);
         }
         FormControlKind::Url => {
-            check_text_constraints(&mut validity, state);
+            check_text_constraints(&mut validity, state, entity, dom);
             check_url_type(&mut validity, state);
         }
         // Number and the five date/time states use the same checks with
@@ -133,7 +166,7 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
         | FormControlKind::Time
         | FormControlKind::Week
         | FormControlKind::Month => {
-            check_required(&mut validity, state);
+            check_required(&mut validity, state, entity, dom);
             check_bad_input(&mut validity, state);
             check_range(&mut validity, state);
             check_step(&mut validity, state);
@@ -175,8 +208,13 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
 }
 
 /// Common validation for text-like controls: required + length + pattern.
-fn check_text_constraints(validity: &mut ValidityState, state: &FormControlState) {
-    check_required(validity, state);
+fn check_text_constraints(
+    validity: &mut ValidityState,
+    state: &FormControlState,
+    entity: Entity,
+    dom: &EcsDom,
+) {
+    check_required(validity, state, entity, dom);
     check_length(validity, state);
     // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     if state.kind != FormControlKind::TextArea {
@@ -184,11 +222,20 @@ fn check_text_constraints(validity: &mut ValidityState, state: &FormControlState
     }
 }
 
-fn check_required(validity: &mut ValidityState, state: &FormControlState) {
-    // For inputs in value mode, HTML §4.10.5.3.4 also requires mutability.
-    // Disabled inputs are immutable (§4.10.5). This check alone would report
-    // them missing (#11-validity-state-barred-controls-report-defaults).
-    if state.required && state.value.is_empty() {
+fn check_required(
+    validity: &mut ValidityState,
+    state: &FormControlState,
+    entity: Entity,
+    dom: &EcsDom,
+) {
+    // HTML §§4.10.5.3.4 and 4.10.11 require mutability for value-mode
+    // inputs and textarea. Other control kinds have their own missing rules.
+    if state.required
+        && state.value.is_empty()
+        && !state.disabled
+        && !(state.readonly && state.kind.readonly_applies())
+        && !crate::is_fieldset_disabled(entity, dom)
+    {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;
     }
@@ -392,6 +439,14 @@ fn check_required_checked(validity: &mut ValidityState, state: &FormControlState
     if state.required && !state.checked {
         validity.value_missing = true;
     }
+}
+
+/// Fixture for validation tests with no ancestor fieldset.
+#[cfg(test)]
+pub(crate) fn validate_detached(state: &FormControlState) -> ValidityState {
+    let mut dom = EcsDom::new();
+    let entity = dom.create_element_ownerless_fixture("input", elidex_ecs::Attributes::default());
+    validate_control(state, entity, &dom)
 }
 
 #[cfg(test)]

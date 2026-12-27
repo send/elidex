@@ -567,3 +567,71 @@ fn replacing_document_discards_deferred_posts() {
     engine.vm().teardown_document();
     assert!(!engine.has_queued_tasks());
 }
+
+#[test]
+fn selection_change_listener_observes_its_range_edit_before_unbind() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let result = engine.eval(
+            "globalThis.hits = 0;
+             const p = document.createElement('p');
+             document.appendChild(p);
+             const text = document.createTextNode('abc');
+             p.appendChild(text);
+             const s = document.getSelection();
+             s.collapse(text, 0);
+             const r = s.getRangeAt(0);
+             document.addEventListener('selectionchange', () => {
+                 if (++hits === 1) {
+                     r.setEnd(text, 2);
+                 } else {
+                     const current = document.getSelection();
+                     globalThis.sawEdit = current.rangeCount === 1 &&
+                         current.getRangeAt(0) === r && r.endOffset === 2;
+                 }
+             });",
+            ctx,
+        );
+        assert!(result.outcome.is_ok());
+        assert_eq!(engine.vm().get_global("hits"), Some(JsValue::Number(2.0)));
+        assert!(global_true(engine, "sawEdit"));
+    });
+    assert!(!engine.has_queued_tasks());
+}
+
+#[test]
+fn selection_change_yields_and_wakes_the_next_document_turn() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+    bind_engine(&mut engine, &mut ctx);
+    let result = ScriptEngine::eval(
+        &mut engine,
+        "globalThis.hits = 0;
+         document.appendChild(document.createElement('p'));
+         document.addEventListener('selectionchange', () => {
+             hits++;
+             if (hits < 33) document.getSelection().setBaseAndExtent(document, hits % 2, document, hits % 2);
+         });
+         document.getSelection().collapse(document, 0);",
+        &mut ctx,
+    );
+    assert!(result.outcome.is_ok());
+    assert_eq!(engine.vm().get_global("hits"), Some(JsValue::Number(16.0)));
+    engine.unbind();
+    for expected in [32, 33] {
+        assert!(engine.has_queued_tasks());
+        assert!(!engine.has_only_window_messages());
+        assert!(engine
+            .next_timer_deadline()
+            .is_some_and(|d| d <= std::time::Instant::now()));
+        bind_engine(&mut engine, &mut ctx);
+        assert!(engine.drain_timers(&mut ctx).is_empty());
+        assert_eq!(
+            engine.vm().get_global("hits"),
+            Some(JsValue::Number(f64::from(expected)))
+        );
+        engine.unbind();
+    }
+    assert!(!engine.has_queued_tasks());
+    assert!(engine.next_timer_deadline().is_none());
+}
