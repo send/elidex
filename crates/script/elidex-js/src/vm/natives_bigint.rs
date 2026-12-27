@@ -119,31 +119,8 @@ fn to_index(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<u64, VmError> {
     super::coerce::to_index_u64(ctx, val, "BigInt", "bits")
 }
 
-/// Uses the `BigInt()` function (§21.2.1.1), which accepts integral Numbers.
-/// #11-vm-bigint-asintn-asuintn-tobigint
-/// VM defect: `asIntN` and `asUintN` call this helper even though step 2 of
-/// §§21.2.2.1–2 requires `ToBigInt` (§7.1.15), which rejects Numbers.
-fn to_bigint(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<JsValue, VmError> {
-    match val {
-        JsValue::BigInt(_) => Ok(val),
-        other => native_bigint_constructor(ctx, JsValue::Undefined, &[other]),
-    }
-}
-
-/// ECMA-262 §7.1.15 `ToBigInt` — strict variant that rejects `Number`
-/// input with TypeError (vs the inner `to_bigint` helper above
-/// which mirrors the `BigInt()` constructor and coerces integer
-/// numbers).  Required by TypedArray / DataView BigInt setter
-/// paths: `bi64[0] = 1` must throw TypeError per spec §10.4.5.18
-/// step 1 (ToBigInt rejects the Number argument), even though
-/// `BigInt(1) === 1n` succeeds.
-///
-/// Step 1 of the abstract operation runs `ToPrimitive(argument,
-/// number)` — so `BigInt64Array`-style writes accept a
-/// `BigIntWrapper` (whose `@@toPrimitive` / `valueOf` returns the
-/// primitive BigInt) and any custom object whose hook returns a
-/// BigInt.
-#[cfg(feature = "engine")]
+/// ECMA-262 §7.1.15 steps 1–2. After ToPrimitive, reject Numbers
+/// before sharing the remaining primitive conversions with BigInt().
 fn to_bigint_strict(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<JsValue, VmError> {
     let prim = if matches!(val, JsValue::Object(_)) {
         ctx.vm.to_primitive(val, "number")?
@@ -153,7 +130,7 @@ fn to_bigint_strict(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<JsValue
     match prim {
         JsValue::BigInt(_) => Ok(prim),
         JsValue::Number(_) => Err(VmError::type_error("Cannot convert a Number to a BigInt")),
-        other => to_bigint(ctx, other),
+        other => native_bigint_constructor(ctx, JsValue::Undefined, &[other]),
     }
 }
 
@@ -241,10 +218,11 @@ pub(super) fn native_bigint_as_int_n(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let bits = to_index(ctx, args.first().copied().unwrap_or(JsValue::Undefined))?;
+    // ECMA-262 §§21.2.2.1–2 step 2 precedes the implementation width limit.
+    let bi_val = to_bigint_strict(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
     if bits > MAX_AS_INT_BITS {
         return Err(VmError::range_error("bit width too large"));
     }
-    let bi_val = to_bigint(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
     let JsValue::BigInt(bi_id) = bi_val else {
         unreachable!()
     };
@@ -272,10 +250,11 @@ pub(super) fn native_bigint_as_uint_n(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let bits = to_index(ctx, args.first().copied().unwrap_or(JsValue::Undefined))?;
+    // ECMA-262 §§21.2.2.1–2 step 2 precedes the implementation width limit.
+    let bi_val = to_bigint_strict(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
     if bits > MAX_AS_INT_BITS {
         return Err(VmError::range_error("bit width too large"));
     }
-    let bi_val = to_bigint(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
     let JsValue::BigInt(bi_id) = bi_val else {
         unreachable!()
     };

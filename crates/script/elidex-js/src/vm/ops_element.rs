@@ -24,15 +24,13 @@
 //!   In-range writes go through
 //!   `super::host::typed_array::write_element_raw` (engine-only); reads through
 //!   `super::host::typed_array::read_element_raw` (engine-only).  Out-of-range
-//!   reads return undefined and writes leave storage unchanged. Known VM P4
-//!   conversion-order defect: indices beyond the stored count return before
-//!   RHS conversion (§10.4.5.18 steps 1–2). For an index within that count,
-//!   the raw writer converts the RHS before checking for a detached buffer.
+//!   reads return undefined and writes convert the RHS without storing it.
+//!   The raw writer checks for detachment after conversion.
 //! - **`CanonicalNonInteger`** — canonical numeric string that ISN'T a
 //!   valid integer index (`"-0"` / `"NaN"` / `"Infinity"` /
 //!   `"-Infinity"` / negative integer / fractional / exponential with
 //!   canonical round-trip). Reads return `undefined`. Writes skip the store
-//!   and create no own property. The VM also skips the required RHS conversion.
+//!   and create no own property. They still convert the RHS.
 //! - **`NotNumeric`** — falls through to ordinary property storage.
 //!
 //! The classification helpers (`classify_typed_array_number_key` /
@@ -63,13 +61,13 @@ enum TypedArrayStringKey {
     /// Non-negative integer in [0, u32::MAX].  Dispatches to
     /// `read_element_raw` / `write_element_raw`.  If the caller's
     /// stored-count check fails, Get returns `undefined` and Set skips the
-    /// store. See the module’s conversion-order defect.
+    /// store after converting the RHS.
     IntegerIndex(u32),
     /// Canonical numeric string that is NOT a valid integer index
     /// (`"-0"`, `"Infinity"`, `"-Infinity"`, `"NaN"`, negative
     /// integer, fractional, exponential with canonical round-trip).
     /// Get returns `undefined` (§10.4.5.17 step 1). Set skips the store
-    /// (§10.4.5.18 step 3). The VM returns before steps 1–2 convert the RHS.
+    /// (§10.4.5.18 step 3). Steps 1–2 still convert the RHS.
     CanonicalNonInteger,
     /// Not a canonical numeric string — falls through to ordinary
     /// property storage.
@@ -236,6 +234,11 @@ impl VmInner {
         use super::host;
         match self.get_object(id).kind {
             ObjectKind::HtmlCollection | ObjectKind::NodeList | ObjectKind::NamedNodeMap => {
+                // Non-index numbers use the ordinary name probe below.
+                // NodeList has no named getter.
+                if matches!(key, JsValue::Number(n) if try_as_array_index(n).is_none()) {
+                    return None;
+                }
                 // Visibility can query other host objects. Finish it before
                 // borrowing the DOM for the indexed or named lookup.
                 if let JsValue::String(sid) = key {
@@ -435,16 +438,26 @@ impl VmInner {
                 JsValue::Number(n) if n.is_finite() => {
                     let mut name = String::with_capacity(24);
                     super::coerce_format::write_number_es(n, &mut name);
-                    let Some(sid) = self.strings.lookup(&name) else {
-                        if let Some(i) = try_as_array_index(n) {
-                            if let Some(p) = super::array_index::lookup_for_get(self, id, i, None)?
-                            {
-                                return self.resolve_slot(p.slot, obj);
-                            }
+                    if let Some(sid) = self.strings.lookup(&name) {
+                        sid
+                    } else if let Some(i) = try_as_array_index(n) {
+                        if let Some(p) = super::array_index::lookup_for_get(self, id, i, None)? {
+                            return self.resolve_slot(p.slot, obj);
                         }
                         return Ok(missing);
-                    };
-                    sid
+                    } else {
+                        // §7.1.21 step 3. Only a supported name needs an ID
+                        // for Web IDL visibility and the normal property walk.
+                        #[cfg(feature = "engine")]
+                        let supported =
+                            super::host::legacy_own::supports_uninterned_name(self, id, &name)?;
+                        #[cfg(not(feature = "engine"))]
+                        let supported = false;
+                        if !supported {
+                            return Ok(missing);
+                        }
+                        self.strings.intern(&name)
+                    }
                 }
                 _ => to_string(self, key)?,
             };
@@ -565,6 +578,22 @@ impl VmInner {
         }
     }
 
+    #[cfg(feature = "engine")]
+    pub(super) fn is_canonical_numeric_name(&mut self, sid: StringId) -> bool {
+        // Only numeric spellings, NaN and Infinity can be canonical.
+        // Avoid a number round trip for ordinary prototype method names.
+        matches!(
+            self.strings
+                .get(sid)
+                .first()
+                .and_then(|&c| u8::try_from(c).ok()),
+            Some(b'-' | b'0'..=b'9' | b'I' | b'N')
+        ) && !matches!(
+            classify_typed_array_string_key(self, sid),
+            TypedArrayStringKey::NotNumeric
+        )
+    }
+
     // §§10.4.5.6–7. None for non-numeric names, otherwise whether the index is invalid.
     #[cfg(feature = "engine")]
     pub(super) fn invalid_typed_index(
@@ -585,12 +614,13 @@ impl VmInner {
         let PropertyKey::String(sid) = key else {
             return None;
         };
+        // As in walk_property, an absent heap slot ends the lookup.
         let ObjectKind::TypedArray {
             buffer_id,
             byte_length,
             element_kind,
             ..
-        } = self.get_object(id).kind
+        } = self.objects.get(id.0 as usize)?.as_ref()?.kind
         else {
             return None;
         };
@@ -664,21 +694,16 @@ impl VmInner {
         self.set_receiver_index(id, idx, val)
     }
 
-    /// TypedArray integer-indexed-write fast path (ECMA-262 §10.4.5.18
-    /// `TypedArraySetElement`).  Returns `Some(Ok(()))` when the
-    /// receiver handles the indexed assignment successfully, including the
-    /// early returns described above. Returns `Some(Err(…))` on conversion
-    /// failure and `None` to defer to the
-    /// ordinary property path.  Keeps `set_element` under the
-    /// 100-line clippy limit while preserving the required
-    /// precedence ahead of Array / Arguments dispatch.
+    /// ECMA-262 §10.4.5.18 TypedArraySetElement. Only non-numeric keys
+    /// fall through to ordinary property assignment.
     #[cfg(feature = "engine")]
-    fn try_typed_array_element_set(
+    pub(super) fn try_typed_array_element_set(
         &mut self,
         id: super::value::ObjectId,
         key: JsValue,
         val: JsValue,
     ) -> Option<Result<(), VmError>> {
+        use super::host::typed_array::{coerce_element_to_le_bytes, write_element_raw};
         let ObjectKind::TypedArray {
             buffer_id,
             byte_offset,
@@ -688,42 +713,29 @@ impl VmInner {
         else {
             return None;
         };
-        // Resolve a canonical integer index.  Non-canonical strings
-        // (`"01"`, `"1.5e2"`) fall through to ordinary property
-        // storage; canonical forms that are NOT valid integer
-        // indices — `NaN` / ±`Infinity` / negative / fractional /
-        // out-of-u32-range — fail IsValidIntegerIndex (§10.4.5.16 steps
-        // 2–3 or 8). These returns skip RHS conversion (known VM P4 defect).
-        let idx: u32 = match key {
-            JsValue::Number(n) => match classify_typed_array_number_key(n) {
-                TypedArrayStringKey::IntegerIndex(i) => i,
-                TypedArrayStringKey::CanonicalNonInteger => return Some(Ok(())),
-                TypedArrayStringKey::NotNumeric => return None,
-            },
-            JsValue::String(sid) => match classify_typed_array_string_key(self, sid) {
-                TypedArrayStringKey::IntegerIndex(i) => i,
-                TypedArrayStringKey::CanonicalNonInteger => return Some(Ok(())),
-                TypedArrayStringKey::NotNumeric => return None,
-            },
+        let index = match key {
+            JsValue::Number(n) => classify_typed_array_number_key(n),
+            JsValue::String(sid) => classify_typed_array_string_key(self, sid),
             _ => return None,
         };
-        let len_elem = byte_length / u32::from(element_kind.bytes_per_element());
-        if idx >= len_elem {
-            // IsValidIntegerIndex (§10.4.5.16 step 8) rejects this index.
-            // Known VM P4 defect: this return bypasses RHS conversion.
-            return Some(Ok(()));
-        }
-        // In-range: coerce through `write_element_raw` (handles
-        // ToBigInt / ToInt* / float encoding per `element_kind`).
         let mut ctx = super::value::NativeContext::new_call(self);
-        Some(super::host::typed_array::write_element_raw(
-            &mut ctx,
-            buffer_id,
-            byte_offset,
-            idx,
-            element_kind,
-            val,
-        ))
+        let len = byte_length / u32::from(element_kind.bytes_per_element());
+        match index {
+            TypedArrayStringKey::NotNumeric => None,
+            TypedArrayStringKey::IntegerIndex(i) if i < len => Some(write_element_raw(
+                &mut ctx,
+                buffer_id,
+                byte_offset,
+                i,
+                element_kind,
+                val,
+            )),
+            // Steps 1–2 can run user code or throw even if step 3 cannot
+            // write. Never compute a byte offset for an invalid index.
+            _ => Some(
+                coerce_element_to_le_bytes(&mut ctx, element_kind, val, &mut [0; 8]).map(|_| ()),
+            ),
+        }
     }
 
     pub(crate) fn set_element(

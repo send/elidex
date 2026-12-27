@@ -170,6 +170,39 @@ pub(in crate::vm) fn list_item(vm: &mut VmInner, id: ObjectId, index: u32) -> Op
     Some(JsValue::Object(item))
 }
 
+/// A finite numeric key can name a DOM item even before JS interns
+/// its spelling. Probe just that name, without interning any misses.
+pub(in crate::vm) fn supports_uninterned_name(
+    vm: &mut VmInner,
+    id: ObjectId,
+    name: &str,
+) -> Result<bool, VmError> {
+    match vm.get_object(id).kind {
+        ObjectKind::HtmlCollection => {
+            let units: Vec<_> = name.encode_utf16().collect();
+            super::dom_collection::with_collection(vm, id, false, |dom, _, coll| {
+                coll.named_item(dom, &units).is_some()
+            })
+        }
+        ObjectKind::NamedNodeMap => {
+            let Some(&owner) = vm.named_node_map_states.get(&id) else {
+                return Ok(false);
+            };
+            let Some(host) = vm.host_data.as_deref().filter(|h| h.is_bound()) else {
+                return Ok(false);
+            };
+            let dom = host.dom_shared();
+            Ok(dom.has_attribute(owner, name)
+                && elidex_dom_api::live_collection::supports_attribute_name(
+                    dom,
+                    owner,
+                    &name.into(),
+                ))
+        }
+        _ => Ok(false),
+    }
+}
+
 pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Result<bool, VmError> {
     let index = parse_array_index_u32(vm.strings.get(sid));
     let kind = &vm.get_object(id).kind;

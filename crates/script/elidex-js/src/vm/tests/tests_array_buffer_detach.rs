@@ -779,3 +779,53 @@ fn borrowed_array_typed_iterator_checks_detachment_before_each_step() {
         "TypeError"
     );
 }
+
+#[test]
+fn conversion_set_validates_buffers_between_offset_checks() {
+    let mut vm = Vm::new();
+    let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
+    let _ = vm.eval("globalThis.u8 = new Uint8Array(buf);").unwrap();
+    array_buffer_detach(&mut vm.inner, buf_id);
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "
+            var errors = [], dst = new Uint8Array(0);
+            try { u8.set([], -1); } catch (e) { errors.push(e.name); }
+            try { dst.set(u8, Infinity); } catch (e) { errors.push(e.name); }
+            try { dst.set(new BigInt64Array(1)); } catch (e) { errors.push(e.name); }
+            errors.join(',');
+        "
+        ),
+        "RangeError,TypeError,RangeError"
+    );
+}
+
+#[test]
+fn conversion_set_and_fill_recheck_after_detach() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            unreachable!()
+        };
+        array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "
+        var a = new Uint8Array(1), b = new Uint8Array(1), c = new Uint8Array(1), log = [];
+        try { a.set([], {valueOf(){detach(a.buffer); return 0;}}); }
+        catch(e) { log.push(e.name); }
+        try { b.set({length:1, get 0(){detach(b.buffer); return 1n;}}); }
+        catch(e) { log.push(e.name); }
+        try { c.fill({valueOf(){detach(c.buffer); return 1;}}, 1); }
+        catch(e) { log.push(e.name); }
+        log.join(',');
+    "
+        ),
+        "TypeError,TypeError,TypeError"
+    );
+}
