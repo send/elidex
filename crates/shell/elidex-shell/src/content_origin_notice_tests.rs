@@ -101,8 +101,13 @@ fn a_document_of_the_origin_gets_the_notices() {
     assert_eq!(recorded(&mut state, "versionchange"), None);
 }
 
-/// The comparison is with the document that is there when the notice arrives: the next
-/// page of the origin gets it too.
+/// The comparison is with the document that is there when the notice arrives, so the next
+/// page of the origin gets it too. That is a defect against HTML §12.2.1 *broadcast*, which
+/// takes the `Storage` objects of the moment of the change
+/// (`#11-storage-broadcast-per-document-recipient`).
+///
+/// The rows for `versionchange` test nothing until a page's connections outlive its turn
+/// (see [`a_document_of_the_origin_gets_the_notices`]).
 #[test]
 fn the_notices_are_for_the_documents_that_receive_them() {
     for (next, storage) in [

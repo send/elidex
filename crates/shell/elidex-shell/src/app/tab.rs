@@ -48,7 +48,7 @@ pub(super) struct Tab {
     pub(super) picture: Picture,
     pub(super) window_title: String,
     /// The origin of the tab's document, as the tab reported it last; `None` for an error
-    /// document. What is broadcast to an origin goes to the tabs that have it (HTML
+    /// document, before the first report, and once the thread is gone. What is broadcast to an origin goes to the tabs that have it (HTML
     /// §12.2.1).
     pub(super) current_origin: Option<SecurityOrigin>,
 }

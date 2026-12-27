@@ -13,8 +13,10 @@ use super::sw_coordinator;
 use super::tab::{TabId, TabManager};
 use super::App;
 
-/// Send a message to every tab but `source` that has a document of `origin`, the
-/// storage key of the sender. `message` gets the documents that it is for.
+/// Send a message to every tab but `source` whose top document is of `origin`, the
+/// storage key of the sender. Frames get nothing
+/// (`#11-storage-broadcast-per-document-recipient`). `message` gets the documents that it
+/// is for.
 fn send_to_origin(
     tabs: &mut TabManager,
     source: TabId,
@@ -275,7 +277,8 @@ impl App {
             });
         }
 
-        // Broadcast IDB versionchange to other same-origin tabs (W3C IndexedDB §2.4).
+        // Broadcast IDB versionchange to other same-origin tabs (W3C IndexedDB §5.1
+        // step 10.2, §5.3 step 6).
         for (source_tab_id, request_id, origin, db_name, old_version, new_version) in
             &idb_version_change_requests
         {
@@ -290,7 +293,7 @@ impl App {
             });
             // After broadcasting, immediately send IdbUpgradeReady to the requester.
             // TODO(M4-10): Wait for IdbConnectionsClosed from all tabs or timeout,
-            // then send IdbUpgradeReady or IdbBlocked (W3C IndexedDB §2.4).
+            // then send IdbUpgradeReady or IdbBlocked (W3C IndexedDB §5.1 steps 10.3–10.5).
             for tab in mgr.tabs_mut() {
                 if tab.id == *source_tab_id {
                     let _ = tab.channel.send(BrowserToContent::IdbUpgradeReady {
