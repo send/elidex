@@ -1,0 +1,311 @@
+//! Each arrival keeps its place until it checks out a sender or a dial slot.
+//! Only the oldest normal request for each credentials flag and the oldest
+//! fresh request compete. A request waiting only for a stream cannot block
+//! a dial for another key.
+use super::{
+    ConnectionPool, Driver, OriginKey, OriginPool, PooledConnection, SpeculativeSlotGuard,
+};
+use crate::error::{NetError, NetErrorKind};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use tokio::sync::{Notify, SemaphorePermit};
+
+const FRESH: usize = 2;
+
+#[derive(Default)]
+pub(super) struct Queue {
+    next: u64,
+    #[cfg(test)]
+    pub(super) examined: std::cell::Cell<usize>,
+    order: BTreeMap<u64, Arc<Notify>>,
+    index: [BTreeSet<u64>; 3],
+}
+
+impl Queue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn insert(&mut self, kind: usize, wake: Arc<Notify>) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.order.insert(id, wake);
+        self.index[kind].insert(id);
+        id
+    }
+
+    fn remove(&mut self, kind: usize, id: u64) {
+        self.index[kind].remove(&id);
+        self.order.remove(&id);
+    }
+
+    pub(super) fn changed(&self) {
+        for id in self.index.iter().filter_map(BTreeSet::first) {
+            self.order[id].notify_one();
+        }
+    }
+}
+
+impl OriginPool {
+    // Fetch §2.6: new connections skip reuse. A full HTTP/2 sender
+    // can still be bypassed by an idle, matching HTTP/1 connection.
+    fn oldest_h1(&self) -> Option<u64> {
+        self.wait
+            .index
+            .iter()
+            .enumerate()
+            .filter_map(|(kind, ids)| {
+                let id = *ids.first()?;
+                #[cfg(test)]
+                self.wait.examined.set(self.wait.examined.get() + 1);
+                if kind == FRESH
+                    || (self.h2_sender[kind].is_none() && self.opening[kind].is_empty())
+                    || self
+                        .idle_h1
+                        .iter()
+                        .any(|c| usize::from(c.credentials) == kind)
+                {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .min()
+    }
+}
+
+struct Ticket<'a> {
+    pool: &'a ConnectionPool,
+    key: &'a OriginKey,
+    kind: usize,
+    id: u64,
+    queued: bool,
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        if self.queued {
+            self.pool
+                .update(self.key, |origin| origin.wait.remove(self.kind, self.id));
+        }
+    }
+}
+
+enum Choice {
+    Reuse(PooledConnection),
+    Dial,
+    Wait,
+    Permit,
+}
+
+impl Ticket<'_> {
+    fn choose(&self, origin: &mut OriginPool, permit: bool) -> Choice {
+        if origin.wait.index[self.kind].first() != Some(&self.id) {
+            return Choice::Wait;
+        }
+        if self.kind != FRESH {
+            if let Some(h2) = &origin.h2_sender[self.kind] {
+                if h2.flow.reserve() {
+                    return Choice::Reuse(PooledConnection::H2(h2.clone()));
+                }
+            }
+        }
+        let first = origin.oldest_h1() == Some(self.id);
+        // Reserve the last slot for the oldest dial, even if it is
+        // waiting for a global permit. A spare idle sender is independent.
+        if !first && origin.active_h1 + 1 >= self.pool.max_per_origin {
+            return Choice::Wait;
+        }
+        if self.kind != FRESH {
+            if let Some(i) = origin
+                .idle_h1
+                .iter()
+                .rposition(|c| usize::from(c.credentials) == self.kind)
+            {
+                origin.active_h1 += 1;
+                return Choice::Reuse(PooledConnection::H1(origin.idle_h1.remove(i).connection));
+            }
+        }
+        if !first {
+            return Choice::Wait;
+        }
+        if self.pool.global_semaphore.is_closed() {
+            return Choice::Permit;
+        }
+        if origin.active_h1 >= self.pool.max_per_origin {
+            return Choice::Wait;
+        }
+        if !permit {
+            return Choice::Permit;
+        }
+        if origin.active_h1 + origin.idle_h1.len() >= self.pool.max_per_origin {
+            origin.idle_h1.remove(0);
+        }
+        origin.active_h1 += 1;
+        Choice::Dial
+    }
+}
+
+impl ConnectionPool {
+    pub(super) fn update(&self, key: &OriginKey, change: impl FnOnce(&mut OriginPool)) {
+        let mut pools = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(origin) = pools.get_mut(key) {
+            change(origin);
+            origin.wait.changed();
+            if origin.unused() {
+                pools.remove(key);
+            }
+        }
+    }
+
+    pub(super) async fn checkout(
+        &self,
+        key: &OriginKey,
+        credentials: bool,
+        fresh: bool,
+    ) -> Result<(PooledConnection, bool), NetError> {
+        let kind = if fresh {
+            FRESH
+        } else {
+            usize::from(credentials)
+        };
+        let wake = Arc::new(Notify::new());
+        let id = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key.clone())
+            .or_insert_with(OriginPool::new)
+            .wait
+            .insert(kind, wake.clone());
+        let mut ticket = Ticket {
+            pool: self,
+            key,
+            kind,
+            id,
+            queued: true,
+        };
+        let mut permit = None;
+        let mut acquiring = None;
+        loop {
+            let notified = wake.notified();
+            let (choice, mut changes) = {
+                let mut pools = self
+                    .pools
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let origin = pools.get_mut(key).expect("queued origin");
+                let changes = if kind != FRESH && origin.wait.index[kind].first() == Some(&id) {
+                    origin.h2_sender[kind].as_ref().map(|h| h.flow.subscribe())
+                } else {
+                    None
+                };
+                origin.evict_stale();
+                let choice = ticket.choose(origin, permit.is_some());
+                if matches!(choice, Choice::Reuse(_) | Choice::Dial) {
+                    origin.wait.remove(kind, id);
+                    ticket.queued = false;
+                    origin.wait.changed();
+                }
+                (choice, changes)
+            };
+            match choice {
+                Choice::Reuse(conn) => return Ok((conn, true)),
+                Choice::Dial => {
+                    let slot = SpeculativeSlotGuard::new(self, key.clone());
+                    return self
+                        .create_connection(
+                            key,
+                            credentials,
+                            slot,
+                            permit.take().expect("dial permit"),
+                        )
+                        .await
+                        .map(|conn| (conn, false));
+                }
+                Choice::Wait => {
+                    drop(permit.take());
+                    acquiring = None;
+                    tokio::select! {
+                        () = notified => {},
+                        () = async {
+                            if let Some(rx) = &mut changes {
+                                let _ = rx.changed().await;
+                            }
+                        }, if changes.is_some() => {}
+                    }
+                }
+                Choice::Permit => {
+                    let request =
+                        acquiring.get_or_insert_with(|| Box::pin(self.global_semaphore.acquire()));
+                    tokio::select! {
+                        () = notified => {},
+                        result = request => {
+                            permit = Some(result.map_err(|_| {
+                                NetError::new(NetErrorKind::Other, "new connections disabled")
+                            })?);
+                            acquiring = None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A newly negotiated HTTP/2 connection owns neither dial permit while
+/// waiting for its first stream. Only its own entry is removed on drop.
+pub(super) struct Opening<'a> {
+    pool: &'a ConnectionPool,
+    key: &'a OriginKey,
+    kind: usize,
+    id: Arc<Driver>,
+}
+
+impl<'a> Opening<'a> {
+    pub(super) fn begin(
+        pool: &'a ConnectionPool,
+        key: &'a OriginKey,
+        credentials: bool,
+        id: Arc<Driver>,
+        slot: &mut SpeculativeSlotGuard<'_>,
+        permit: SemaphorePermit<'_>,
+    ) -> Self {
+        let kind = usize::from(credentials);
+        pool.update(key, |origin| {
+            origin.opening[kind].push(id.clone());
+            origin.release_slot();
+            slot.disarm();
+        });
+        drop(permit);
+        Self {
+            pool,
+            key,
+            kind,
+            id,
+        }
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.pool.update(self.key, |origin| {
+            origin.opening[self.kind].retain(|id| !Arc::ptr_eq(id, &self.id));
+        });
+    }
+}
+
+#[cfg(test)]
+impl ConnectionPool {
+    pub(crate) fn waiting(&self) -> usize {
+        self.pools
+            .lock()
+            .unwrap()
+            .values()
+            .map(|o| o.wait.order.len())
+            .sum()
+    }
+}

@@ -60,6 +60,10 @@ impl Default for TransportConfig {
 
 /// HTTP transport that sends requests through a connection pool.
 pub struct HttpTransport {
+    #[cfg(test)]
+    pub(crate) reuse_override: std::sync::OnceLock<Duration>,
+    #[cfg(test)]
+    pub(crate) deadline_override: std::sync::OnceLock<(url::Url, Duration)>,
     pool: Arc<ConnectionPool>,
     config: TransportConfig,
     reuse_wait: Duration,
@@ -101,6 +105,10 @@ impl HttpTransport {
             pool,
             config,
             reuse_wait: Duration::from_millis(10),
+            #[cfg(test)]
+            reuse_override: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            deadline_override: std::sync::OnceLock::new(),
         }
     }
 
@@ -166,7 +174,10 @@ impl HttpTransport {
         // socket as "broken" (closed) so the next checkout can't
         // accidentally read a stale response.
         let url = request.url.clone();
-        let deadline = tokio::time::Instant::now().checked_add(self.config.request_timeout);
+        let timeout = self.config.request_timeout;
+        #[cfg(test)]
+        let timeout = self.timeout_for(&url, timeout);
+        let deadline = tokio::time::Instant::now().checked_add(timeout);
         let send_future = async {
             let mut fresh = false;
             let (hyper_resp, version, mut guard) = loop {
@@ -217,7 +228,10 @@ impl HttpTransport {
 
             // Read body with size limit
             let body = self.read_body(hyper_resp.into_body(), version).await?;
-            guard.finish(deadline, self.reuse_wait).await;
+            let wait = self.reuse_wait;
+            #[cfg(test)]
+            let wait = self.reuse_override.get().copied().unwrap_or(wait);
+            guard.finish(deadline, wait).await;
 
             Ok(Response {
                 status,
@@ -262,6 +276,14 @@ impl HttpTransport {
                     format!("request to {} timed out", crate::display_url(&url)),
                 )
             })?
+    }
+
+    #[cfg(test)]
+    fn timeout_for(&self, url: &url::Url, default: Duration) -> Duration {
+        self.deadline_override
+            .get()
+            .filter(|(target, _)| target == url)
+            .map_or(default, |(_, value)| *value)
     }
 
     fn build_request(&self, request: &Request) -> Result<HyperRequest<Bytes>, NetError> {
@@ -578,6 +600,10 @@ impl Drop for SendGuard {
 
 #[cfg(test)]
 impl HttpTransport {
+    pub(crate) fn waiting(&self) -> usize {
+        self.pool.waiting()
+    }
+
     /// Supply one HTTP/1 connection below request serialization. With no
     /// connection permits, an unscripted origin cannot fall back to TCP.
     pub(crate) async fn script_http1(
@@ -637,80 +663,53 @@ mod tests {
     /// future left `self.conn = None` and `Drop` was a no-op,
     /// permanently leaking one slot of the per-origin cap.
     ///
-    /// Test shape: cap a transport at `max_connections_per_origin
-    /// = 1`, fire and cancel a request against a never-replying
-    /// server, then fire a second request at the same origin.
-    /// Pre-fix the second request fails immediately with
-    /// `"connection limit reached"`; post-fix it proceeds (the
-    /// listener never `accept`s the second connect, so we
-    /// short-circuit via a small connect_timeout once we've
-    /// observed the slot was actually released — proving the
-    /// pre-fix early-error path is gone).
     #[tokio::test]
     async fn send_drop_releases_h1_slot_on_cancel() {
-        // Stalling listener: accept once, never reply.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let addr = listener.local_addr().unwrap();
-        // Hold the listener so additional connects queue at the
-        // OS rather than ECONNREFUSED.
-        let _stall = listener;
-
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let transport = HttpTransport::with_config(TransportConfig {
             allow_private_ips: true,
             max_connections_per_origin: 1,
-            connect_timeout: Duration::from_millis(200),
-            // Keep the second request short — it goes to the
-            // same stalling listener so the 200 OK never arrives,
-            // but we only need to observe the *kind* of error
-            // (Timeout, not connection-limit) to prove the slot
-            // was released.
-            request_timeout: Duration::from_millis(800),
             ..Default::default()
         });
-
         let request = Request {
-            method: "GET".to_string(),
-            url: url::Url::parse(&format!("http://127.0.0.1:{}/", addr.port())).unwrap(),
-            headers: Vec::new(),
-            body: Bytes::new(),
+            method: "GET".into(),
+            url: format!("http://{}/", listener.local_addr().unwrap())
+                .parse()
+                .unwrap(),
             ..Default::default()
         };
-
-        // First request: cancel after a brief delay so the
-        // worker reaches `send_request().await` (the borrow path
-        // that pre-fix mishandled).
         let cancel = crate::CancelHandle::new();
-        let cancel_for_trigger = cancel.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            cancel_for_trigger.cancel();
-        });
-        let err = transport
-            .send(&request, Some(&cancel))
-            .await
-            .expect_err("cancelled request must not return Ok");
-        assert_eq!(err.kind, NetErrorKind::Cancelled);
-
-        // Second request: must NOT immediately fail with
-        // "connection limit reached".  Pre-fix this fired right
-        // away because the pool's `active_h1` was still 1.
-        // Post-fix the slot is released by SendGuard::Drop, so
-        // we proceed to a fresh connect attempt against the
-        // listener — which we short-circuit via the small
-        // connect_timeout to keep the test fast.
-        let err2 = transport
-            .send(&request, None)
-            .await
-            .expect_err("stalling listener never replies; expect timeout, not pool exhaustion");
-        assert!(
-            !format!("{err2:#}").contains("connection limit reached"),
-            "per-origin slot leaked across cancellation (pre-fix bug): {err2}"
-        );
-        // Belt-and-suspenders: the only acceptable error here is
-        // a timeout (the listener never replies).  If we get any
-        // other kind, something else regressed.
-        assert_eq!(err2.kind, NetErrorKind::Timeout, "unexpected: {err2:#}");
+        let client = async {
+            assert_eq!(
+                transport
+                    .send(&request, Some(&cancel))
+                    .await
+                    .unwrap_err()
+                    .kind,
+                NetErrorKind::Cancelled
+            );
+            assert_eq!(transport.send(&request, None).await.unwrap().status, 200);
+        };
+        let server = async {
+            let (mut first, _) = listener.accept().await.unwrap();
+            assert_eq!(first.read_u8().await.unwrap(), b'G');
+            cancel.cancel();
+            let (mut second, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\r\n\r\n") {
+                bytes.push(second.read_u8().await.unwrap());
+            }
+            second
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
     }
 
     /// The text of a timeout reaches the console through the failed navigation; it
