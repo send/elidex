@@ -26,6 +26,11 @@ type Targets = Vec<Target>;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
+pub(super) fn test_client_id() -> u64 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// A tab's network lifetime, shared across documents and dedicated brokers.
 /// Dropping a single renderer only unregisters that client.
 #[derive(Clone, Debug)]

@@ -19,10 +19,14 @@ pub(super) enum Pair<'a> {
     // A valid transition whose intermediate value still needs calc() or
     // component-wise list sampling. Keep timing and events until then.
     UnsupportedSample,
+    Layers(usize),
     Discrete,
 }
 
 pub(super) fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue) -> Pair<'a> {
+    if matches!(property, "background-position" | "background-size") {
+        return super::layers::compatible_period(from, to).map_or(Pair::Discrete, Pair::Layers);
+    }
     if let Some(range) = crate::apply::dimension_range(property) {
         let scalar = |v: &CssValue| match v {
             CssValue::Length(px, LengthUnit::Px) => Some(Dimension::Length(f64::from(*px))),
@@ -59,15 +63,13 @@ pub(super) fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue)
                 Pair::Discrete
             }
         }
-        // Layered backgrounds and paired radii may carry several numeric
+        // Paired radii may carry several numeric
         // components. A changed keyword or auto component still blocks them.
         (CssValue::List(_) | CssValue::SpaceList(_), _)
         | (_, CssValue::List(_) | CssValue::SpaceList(_))
             if matches!(
                 property,
-                "background-position"
-                    | "background-size"
-                    | "border-radius"
+                "border-radius"
                     | "border-top-left-radius"
                     | "border-top-right-radius"
                     | "border-bottom-left-radius"
@@ -91,7 +93,7 @@ pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue
     }
 }
 
-fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
+pub(super) fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
     use CssValue::{Calc, ComputedLength, Length, List, Percentage, SpaceList};
     // Computed axes include percentage-plus-length offsets (right/bottom)
     // and comparisons deferred until the image size is known.
@@ -128,10 +130,7 @@ fn compatible_repeated_layers(left: &[CssValue], right: &[CssValue]) -> bool {
     if left.is_empty() || right.is_empty() {
         return false;
     }
-    let (mut period, mut remainder) = (left.len(), right.len());
-    while remainder != 0 {
-        (period, remainder) = (remainder, period % remainder);
-    }
+    let period = gcd(left.len(), right.len());
     left.iter()
         .zip(right.iter().take(period).cycle())
         .all(|(a, b)| compatible_components(a, b))
@@ -140,4 +139,11 @@ fn compatible_repeated_layers(left: &[CssValue], right: &[CssValue]) -> bool {
             .zip(left.iter().take(period).cycle())
             .skip(period)
             .all(|(b, a)| compatible_components(a, b))
+}
+
+pub(super) fn gcd(mut a: usize, mut b: usize) -> usize {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }

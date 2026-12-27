@@ -41,11 +41,13 @@ pub struct TransportConfig {
     pub allow_private_ips: bool,
 }
 
+pub(crate) const DEFAULT_CONNECTION_LIMIT: usize = 256;
+
 impl Default for TransportConfig {
     fn default() -> Self {
         Self {
             max_connections_per_origin: 6,
-            max_total_connections: 256,
+            max_total_connections: DEFAULT_CONNECTION_LIMIT,
             connect_timeout: Duration::from_secs(10),
             request_timeout: Duration::from_secs(30),
             max_response_bytes: 50 * 1024 * 1024,

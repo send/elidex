@@ -657,7 +657,7 @@ fn columns_both() {
     assert_eq!(decls[0].property, "column-width");
     assert_eq!(decls[0].value, CssValue::Length(200.0, LengthUnit::Px));
     assert_eq!(decls[1].property, "column-count");
-    assert_eq!(decls[1].value, CssValue::Number(3.0));
+    assert_eq!(decls[1].value, CssValue::Integer(3));
 }
 
 #[test]
@@ -679,7 +679,7 @@ fn columns_count_only() {
     assert_eq!(decls[0].property, "column-width");
     assert_eq!(decls[0].value, CssValue::Auto);
     assert_eq!(decls[1].property, "column-count");
-    assert_eq!(decls[1].value, CssValue::Number(3.0));
+    assert_eq!(decls[1].value, CssValue::Integer(3));
 }
 
 #[test]

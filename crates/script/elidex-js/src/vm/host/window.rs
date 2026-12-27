@@ -40,8 +40,8 @@ use elidex_script_session::web_storage_spec_level;
 use super::super::coerce;
 use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage,
+    PropertyValue, StringId, VmError,
 };
 use super::super::VmInner;
 
@@ -378,15 +378,15 @@ pub(super) fn native_window_get_device_pixel_ratio(
 // operation on the WindowProxy (§7.2.3), not a change to the `frames`
 // attribute getter itself.
 //
-// `opener` is included in this group **mechanically** (same null stub) but
-// its correctness is tracked under a separate slot:
+// The `opener` getter is the same null stub, but its correctness is tracked
+// under a separate slot:
 //   `#11-auxiliary-browsing-context-opener`
 //   Why: `window.open()` auxiliary browsing-context creation is not yet
 //     implemented; the opener WindowProxy depends on that mechanism.
 //   Trigger: window.open() / auxiliary browsing-context program (post-S5).
 //   Revisit: when window.open() is tackled.
 // C1+ may close `#11-windowproxy-browsing-context` (sub-frame accessors)
-// while leaving `opener` as a null stub under its own slot.
+// while leaving the `opener` getter a null stub under its own slot.
 //
 // HTML §7.2.2. self and frames name the current Window. The parent and
 // top accessors share a restricted wrapper when they name the same navigable.
@@ -559,6 +559,55 @@ pub(super) fn native_window_set_name(
     Ok(JsValue::Undefined)
 }
 
+/// The setter of every `[Replaceable]` attribute, whose name is the bound key:
+/// Web IDL §3.7.6, attribute setter, step 4.5.5 does CreateDataPropertyOrThrow
+/// on the Window, without converting the value.
+fn native_window_set_replaceable(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let name = ctx
+        .bound_key()
+        .expect("replaceable setter missing bound_key");
+    let attribute = ctx.vm.strings.get_utf8(name);
+    require_window_receiver(ctx, this, &attribute)?;
+    create_window_data_property(ctx, name, args)
+}
+
+/// The `opener` setter steps (HTML `#dom-opener`).
+fn native_window_set_opener(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "opener")?;
+    if args.first() == Some(&JsValue::Null) {
+        // Step 1 sets the opener browsing context to null, and the engine keeps
+        // none to clear (`#11-auxiliary-browsing-context-opener`).
+        return Ok(JsValue::Undefined);
+    }
+    let name = ctx.vm.strings.intern("opener");
+    create_window_data_property(ctx, name, args)
+}
+
+/// Define `name` on the global object as a writable, enumerable, configurable
+/// data property holding the setter's value, or throw.
+fn create_window_data_property(
+    ctx: &mut NativeContext<'_>,
+    name: StringId,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let value = args.first().copied().unwrap_or(JsValue::Undefined);
+    let global = ctx.vm.global_object;
+    ctx.vm.define_own_property_or_throw(
+        global,
+        PropertyKey::String(name),
+        Property::data(value),
+    )?;
+    Ok(JsValue::Undefined)
+}
+
 impl VmInner {
     /// Populate `self.window_prototype` with the window-specific
     /// own-property suite (viewport accessors + scrollTo/scrollBy)
@@ -588,20 +637,7 @@ impl VmInner {
         // browser pattern where `Window` methods live on the prototype
         // rather than each instance.
         self.install_methods(proto_id, WINDOW_METHODS);
-        // `pageXOffset` / `pageYOffset` map to the same semantics as
-        // `scrollX` / `scrollY`; the native bodies all read the shared
-        // `ViewportState` so any pair points at the same slot.
-        self.install_ro_accessors(proto_id, WINDOW_RO_ACCESSORS);
-        // `window.screen` / `window.visualViewport` (CSSOM-View §4
-        // Extensions to the Window Interface) — `[SameObject, Replaceable]`
-        // readonly attributes installed as no-setter RO accessors returning the
-        // cached singleton, NOT a
-        // writable data property. This normalizes them onto the same
-        // treatment their sibling `[Replaceable]` Window attrs above
-        // (`innerWidth` / `scrollX` / `devicePixelRatio`) already use; assigning
-        // `screen = …` hits the inherited-no-setter branch (a silent no-op in
-        // sloppy mode / throws in strict). S5-2.
-        self.install_ro_accessors(proto_id, WINDOW_PARITY_ACCESSORS);
+        self.install_window_accessors(proto_id);
         // `localStorage` / `sessionStorage` accessor pair (WHATWG HTML
         // §12.2.3 localStorage getter / §12.2.2 sessionStorage getter).
         // The getter caches are documented at `VmInner::storage_local_instance`.
@@ -619,6 +655,46 @@ impl VmInner {
             self.install_ro_accessors(proto_id, WINDOW_STORAGE_ACCESSORS);
         }
         self.window_prototype = Some(proto_id);
+    }
+
+    /// Install [`WINDOW_ACCESSORS`] on `Window.prototype`.
+    fn install_window_accessors(&mut self, proto_id: ObjectId) {
+        for &(name, getter, ref setter) in WINDOW_ACCESSORS {
+            let name_sid = self.strings.intern(name);
+            let getter = self.create_native_function(&format!("get {name}"), getter);
+            let set_name = format!("set {name}");
+            let setter = match *setter {
+                WindowSetter::NoSetter => None,
+                WindowSetter::Replaceable => Some(self.create_native_function_bound(
+                    &set_name,
+                    native_window_set_replaceable,
+                    name_sid,
+                )),
+                WindowSetter::Native(f) => Some(self.create_native_function(&set_name, f)),
+            };
+            if let Some(setter) = setter {
+                self.define_shaped_property(
+                    setter,
+                    PropertyKey::String(self.well_known.length),
+                    PropertyValue::Data(JsValue::Number(1.0)),
+                    shape::PropertyAttrs {
+                        writable: false,
+                        enumerable: false,
+                        configurable: true,
+                        is_accessor: false,
+                    },
+                );
+            }
+            self.define_shaped_property(
+                proto_id,
+                PropertyKey::String(name_sid),
+                PropertyValue::Accessor {
+                    getter: Some(getter),
+                    setter,
+                },
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+        }
     }
 
     /// Define the own accessor properties of a Window's global object:
@@ -744,47 +820,69 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
     ("open", super::window_dialogs::native_window_open),
 ];
 
-// `pageXOffset` / `pageYOffset` are spec aliases for `scrollX` /
-// `scrollY`; they share the same underlying native fn.
+/// What a Window accessor's setter is.
+enum WindowSetter {
+    NoSetter,
+    /// `[Replaceable]`: the assigned value becomes an own property of the
+    /// global object ([`native_window_set_replaceable`]).
+    Replaceable,
+    /// Setter steps of the attribute's own.
+    Native(super::super::NativeFn),
+}
+
+// The accessors on `Window.prototype`, apart from Web Storage's gated pair.
+// `pageXOffset` / `pageYOffset` are spec aliases for `scrollX` / `scrollY`;
+// they share the same getter.  `screen` / `visualViewport` answer a cached
+// `[SameObject]` singleton.
 //
-// The iframe WindowProxy accessors of WHATWG HTML §7.2.2, on
-// `Window.prototype` except `top`, which is an own accessor of the global
-// object.  Slot ownership per getter:
+// The WindowProxy accessors of WHATWG HTML §7.2.2 are here except `top`,
+// which is an own accessor of the global object.  Slot ownership per getter:
 //   `parent`/`top`/`frameElement`/`length`/`closed` — deferred stubs,
 //     `#11-windowproxy-browsing-context` (see comment block above
 //     `native_window_get_self` for why/trigger/date).
 //   `self`/`frames` — getter bodies already spec-correct (return `this`);
 //     only `frames[i]` exotic indexed access is deferred under the same slot.
-//   `opener` — deferred stub, `#11-auxiliary-browsing-context-opener`
-//     (window.open() scope; see comment block above for why/trigger/date).
-const WINDOW_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
-    ("innerWidth", native_window_get_inner_width),
-    ("innerHeight", native_window_get_inner_height),
-    ("scrollX", native_window_get_scroll_x),
-    ("scrollY", native_window_get_scroll_y),
-    ("pageXOffset", native_window_get_scroll_x),
-    ("pageYOffset", native_window_get_scroll_y),
-    ("devicePixelRatio", native_window_get_device_pixel_ratio),
-    ("self", native_window_get_self),
-    ("parent", native_window_get_parent),
-    ("frames", native_window_get_frames),
-    ("frameElement", native_window_get_frame_element),
-    ("opener", native_window_get_opener),
-    ("length", native_window_get_length),
-    ("closed", native_window_get_closed),
-];
+//   `opener` — the getter is a deferred stub,
+//     `#11-auxiliary-browsing-context-opener` (window.open() scope; see
+//     comment block above for why/trigger/date).
+const WINDOW_ACCESSORS: &[(&str, super::super::NativeFn, WindowSetter)] = {
+    use WindowSetter::{Native, NoSetter, Replaceable};
+    &[
+        ("innerWidth", native_window_get_inner_width, Replaceable),
+        ("innerHeight", native_window_get_inner_height, Replaceable),
+        ("scrollX", native_window_get_scroll_x, Replaceable),
+        ("scrollY", native_window_get_scroll_y, Replaceable),
+        ("pageXOffset", native_window_get_scroll_x, Replaceable),
+        ("pageYOffset", native_window_get_scroll_y, Replaceable),
+        (
+            "devicePixelRatio",
+            native_window_get_device_pixel_ratio,
+            Replaceable,
+        ),
+        ("self", native_window_get_self, Replaceable),
+        ("parent", native_window_get_parent, Replaceable),
+        ("frames", native_window_get_frames, Replaceable),
+        ("frameElement", native_window_get_frame_element, NoSetter),
+        (
+            "opener",
+            native_window_get_opener,
+            Native(native_window_set_opener),
+        ),
+        ("length", native_window_get_length, Replaceable),
+        ("closed", native_window_get_closed, NoSetter),
+        ("screen", native_window_get_screen, Replaceable),
+        (
+            "visualViewport",
+            native_window_get_visual_viewport,
+            Replaceable,
+        ),
+    ]
+};
 
 #[cfg(feature = "compat-webapi")]
 const WINDOW_STORAGE_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     ("localStorage", native_window_get_local_storage),
     ("sessionStorage", native_window_get_session_storage),
-];
-
-// `window.screen` / `window.visualViewport` (CSSOM-View §4) — no-setter RO
-// accessors returning the cached singleton (`[SameObject]`). S5-2.
-const WINDOW_PARITY_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
-    ("screen", native_window_get_screen),
-    ("visualViewport", native_window_get_visual_viewport),
 ];
 
 /// `window.screen` getter (CSSOM-View §4) — `[SameObject]`: returns the same

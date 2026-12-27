@@ -69,8 +69,8 @@ use crate::create_form_control_state;
 /// (`elidex_js::vm::consumer_dispatcher`) for the inert build. One event is not
 /// silenced but deferred: the build's `MutationEvent::SubtreeCreated` with the cause
 /// `FragmentParse` is queued in the window and dispatched at its close (T3-pre memo
-/// §4.4). No consumer acts on it yet (the window, and what ends it:
-/// T3-pre memo DoD item 7), so the build still runs no reaction. Those consumers
+/// §4.4), after the build. The event-handler consumer processes the build's
+/// elements then (below); that runs no script. Those consumers
 /// split into two classes, and only one class must be re-run document-scoped
 /// here — this is the engine-indep home for that DOM-semantics decision (it
 /// closes the "host owns the reconciler list" trap):
@@ -84,10 +84,14 @@ use crate::create_form_control_state;
 ///   * **SCRIPT-ACTIVATION reconcilers** — these run scripts / compile handlers
 ///     and MUST STAY suppressed for an inert document (no browsing context,
 ///     scripting disabled): `CustomElementReactionConsumer` (constructor +
-///     connectedCallback upgrade) and `EventHandlerAttributeConsumer` (`on*`
-///     content-attr handler processing — HTML §8.1.3.4 does NOT process
-///     event-handler attrs when scripting is disabled, which a DOMParser
-///     document is). Leaving both off is the CORRECT inert behavior, not a gap.
+///     connectedCallback upgrade). `EventHandlerAttributeConsumer` stays off
+///     during the build and processes the created elements' `on*` content
+///     attributes when the window closes: HTML §8.1.8.1 *synchronize event
+///     handlers* has no scripting test, so the raw handler is set at creation.
+///     Nothing compiles: the document has no browsing context (HTML §8.5.1
+///     `parseFromString` step 4's note: "Since document does not have a browsing
+///     context, scripting is disabled."), so *get the current value of the event
+///     handler* step 3.2 returns null.
 ///
 /// The remaining three consumers need NO init here: `LiveRangeBridge` /
 /// `NodeIteratorAdjuster` track JS-allocated handles that can only exist

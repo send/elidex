@@ -515,3 +515,15 @@ pub(super) fn is_html_body_element(
 ) -> bool {
     host.tag_matches_ascii_case(entity, "body") && host.dom_shared().is_html_namespace(entity)
 }
+
+/// Whether `entity` is an `SVGSVGElement`: the namespace and local name that
+/// wrapper allocation gives that prototype.
+#[cfg(feature = "engine")]
+pub(super) fn is_svg_svg_element(
+    host: &super::super::host_data::HostData,
+    entity: elidex_ecs::Entity,
+) -> bool {
+    let dom = host.dom_shared();
+    dom.namespace_of(entity) == elidex_ecs::Namespace::Svg
+        && dom.with_tag_name(entity, |tag| tag == Some("svg"))
+}

@@ -509,7 +509,7 @@ impl VmInner {
                 // collect behind a severed `Screen` / `VisualViewport` global).
                 // The two cached singleton instances are rooted here rather than
                 // through the global object because `window.screen` /
-                // `window.visualViewport` are no-setter RO accessors returning
+                // `window.visualViewport` are accessors whose getters return
                 // the cached singleton: no property holds the instances, so
                 // they need an explicit root.
                 // Both SURVIVE `Vm::unbind` (the BATCH-BIND model — `unbind`
@@ -1221,6 +1221,10 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.file_list_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.dom_string_list_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]

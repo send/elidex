@@ -18,6 +18,7 @@ use super::super::super::value::{
     PropertyValue, VmError,
 };
 use super::super::super::VmInner;
+use super::super::idl_coerce::require_arg;
 use super::conn_queue::{IdbConnQueueEntry, OpenRequestKind};
 use super::{
     fire_version_change_event, request, value, DeferredOutcome, IdbTransactionState, IdbTxnState,
@@ -53,7 +54,7 @@ fn arg_name(
     args: &[JsValue],
     method: &str,
 ) -> Result<String, VmError> {
-    let value = value::require_arg(args, 0, "IDBFactory", method, 1)?;
+    let value = require_arg(args, 0, "IDBFactory", method, 1)?;
     let sid = ctx.to_string_val(value)?;
     Ok(ctx.get_utf8(sid))
 }
@@ -203,8 +204,8 @@ pub(crate) fn native_idb_cmp(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     require_idb_factory_this(ctx, this, "cmp")?;
-    let first = value::require_arg(args, 0, "IDBFactory", "cmp", 2)?;
-    let second = value::require_arg(args, 1, "IDBFactory", "cmp", 2)?;
+    let first = require_arg(args, 0, "IDBFactory", "cmp", 2)?;
+    let second = require_arg(args, 1, "IDBFactory", "cmp", 2)?;
     let a = value::js_to_idb_key(ctx, first)?;
     let b = value::js_to_idb_key(ctx, second)?;
     let n = match a.cmp(&b) {
