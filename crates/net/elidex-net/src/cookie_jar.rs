@@ -942,6 +942,61 @@ mod tests {
         assert!(!path_matches("/abc", "/a/b"));
     }
 
+    fn restored_row(name: &str, site: &str, secure: bool) -> CookieSnapshot {
+        let mut row = stored_to_snapshot(&parse_set_cookie("k=v", "example.com", "/").unwrap());
+        name.clone_into(&mut row.name);
+        site.clone_into(&mut row.same_site);
+        row.secure = secure;
+        row
+    }
+
+    #[test]
+    fn restore_requires_secure_for_same_site_none() {
+        let jar = make_jar();
+        let generation = jar.generation();
+        jar.load(vec![
+            restored_row("invalid", "None", false),
+            restored_row("mixed", "nOnE", false),
+            restored_row("secure", "NoNe", true),
+            restored_row("unknown", "other", false),
+            restored_row("missing", "", false),
+            restored_row("strict", "Strict", false),
+        ]);
+        assert_eq!(jar.generation(), generation);
+        let rows = jar.snapshot();
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.same_site.as_str()))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("secure", "none"),
+                ("unknown", "lax"),
+                ("missing", "lax"),
+                ("strict", "strict")
+            ]
+        );
+        assert!(rows[0].secure);
+    }
+
+    #[test]
+    fn restore_rejected_row_does_not_displace_oldest_cookie() {
+        let jar = make_jar();
+        let mut rows: Vec<_> = (0..MAX_COOKIES_PER_DOMAIN - 1)
+            .map(|i| restored_row(&format!("key{i}"), "lax", false))
+            .collect();
+        rows.push(restored_row("invalid", "none", false));
+        jar.load(rows);
+        let url = url::Url::parse("https://example.com/").unwrap();
+        jar.store_from_response(&url, &[("Set-Cookie".into(), "new=v".into())]);
+        let saved = jar.snapshot();
+        assert_eq!(saved.len(), MAX_COOKIES_PER_DOMAIN);
+        assert_eq!(saved[0].name, "key0");
+        assert_eq!(saved.last().unwrap().name, "new");
+        assert!(!saved.iter().any(|c| c.name == "invalid"));
+    }
+
     #[test]
     fn per_domain_cookie_limit() {
         let jar = make_jar();
