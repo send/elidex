@@ -34,7 +34,6 @@ pub use pipeline::{build_pipeline_interactive, PreEvalFrameState};
 pub(crate) use pipeline::{
     build_pipeline_interactive_shared, build_pipeline_interactive_with_network,
 };
-pub mod quota;
 
 #[cfg(test)]
 mod forced_break_tests;
@@ -189,7 +188,8 @@ fn no_hints(_entity: Entity, _dom: &EcsDom) -> Vec<elidex_css::Declaration> {
 pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoop::<WakeEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    let mut app = App::new_threaded(html.to_string(), css.to_string(), proxy);
+    let profile = elidex_storage_core::ProfileRoot::resolve()?;
+    let mut app = App::new_threaded(html.to_string(), css.to_string(), proxy, &profile);
     event_loop.run_app(&mut app)?;
 
     Ok(())
@@ -864,7 +864,8 @@ pub fn run_url(url_str: &str) -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoop::<WakeEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    let mut app = App::new_threaded_url(url, proxy);
+    let profile = elidex_storage_core::ProfileRoot::resolve()?;
+    let mut app = App::new_threaded_url(url, proxy, &profile);
     event_loop.run_app(&mut app)?;
 
     Ok(())

@@ -50,6 +50,11 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// The bytes that the spans of the tokens point into.
+    pub(crate) fn source(&self) -> &'a [u8] {
+        self.source
+    }
+
     /// B7: Reset lexer position and rescan `/` or `/=` as a regexp literal.
     /// Returns `None` if `target_pos` is out of bounds.
     pub(crate) fn rescan_as_regexp(&mut self, target_pos: usize) -> Option<TokenKind> {

@@ -2051,6 +2051,9 @@ pub(crate) struct VmInner {
     /// `Object.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) file_list_prototype: Option<ObjectId>,
+    /// `DOMStringList.prototype` (HTML §2.6.5).
+    #[cfg(feature = "engine")]
+    pub(crate) dom_string_list_prototype: Option<ObjectId>,
     /// Per-`File` out-of-band state, keyed by the File instance's
     /// `ObjectId`.  Holds the link to the backing Blob wrapper
     /// (`blob_id`), the file `name`, and `lastModified` epoch ms.

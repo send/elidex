@@ -416,11 +416,7 @@ pub(in crate::content) fn make_out_of_process_entry(
             network_handle,
             font_db,
             None,
-            // OOP (cross-origin) iframe runs on its own thread with no handle to
-            // the process-wide manager; its localStorage falls back to per-VM
-            // in-memory, mirroring the `None` cookie jar isolation on this path.
-            // Cross-tab-shared persistence for OOP frames is a separate concern
-            // (not the flagged top-level regression).
+            // A frame on its own thread keeps Web Storage in its document's VM.
             None,
             elidex_plugin::Size::new(
                 crate::DEFAULT_VIEWPORT_WIDTH,

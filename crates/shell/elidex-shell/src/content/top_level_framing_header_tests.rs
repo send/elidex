@@ -88,6 +88,7 @@ fn standalone_document_loads() {
         UrlLoadTarget::TopLevel,
         Rc::clone(&network),
         std::sync::Arc::default(),
+        Some(crate::content::test_support::test_web_storage()),
     )
     .expect("the page loads")
     .expect("the answer makes a document");

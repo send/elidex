@@ -15,11 +15,7 @@ use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
 /// polluting (or reading) the shared platform profile. Tests that do not touch
 /// `localStorage` simply never write to it.
 pub(super) fn test_web_storage() -> std::sync::Arc<elidex_storage_core::WebStorageManager> {
-    let dir = std::env::temp_dir().join(format!(
-        "elidex-test-webstorage-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
+    let dir = elidex_storage_core::ProfileRoot::temporary().unwrap();
     std::sync::Arc::new(elidex_storage_core::WebStorageManager::new(dir))
 }
 

@@ -176,14 +176,14 @@ pub fn parse_flex_basis(input: &mut Parser) -> Result<CssValue, ()> {
 /// Maximum nesting depth for `calc()` parenthesized sub-expressions.
 ///
 /// Prevents stack overflow from deeply nested input like `calc(((((...)))))`.
-const MAX_CALC_DEPTH: u32 = 32;
+pub(super) const MAX_CALC_DEPTH: u32 = 32;
 
 /// Maximum number of AST nodes in a `calc()` expression.
 ///
 /// Prevents stack overflow in recursive resolvers (`resolve_calc_typed`,
 /// `infer_calc_type`) from deeply left-recursive trees built by long flat
 /// expressions like `calc(1px + 1px + 1px + ...)`.
-const MAX_CALC_NODES: u32 = 256;
+pub(super) const MAX_CALC_NODES: u32 = 256;
 
 /// Parse a `calc()` function into a `CssValue::Calc`.
 ///

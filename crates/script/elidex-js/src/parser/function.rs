@@ -120,7 +120,7 @@ impl Parser<'_> {
         };
 
         let params = self.parse_formal_params(is_async, is_generator);
-        let body = self.with_function_context(is_async, is_generator, Self::parse_block_body);
+        let body = self.with_function_context(is_async, is_generator, Self::parse_function_body);
 
         Function {
             name,

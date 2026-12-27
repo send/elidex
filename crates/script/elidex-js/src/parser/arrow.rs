@@ -128,7 +128,7 @@ impl Parser<'_> {
             this.context.in_static_block = saved_in_static_block;
             this.context.in_derived_constructor = saved_in_derived_constructor;
             if matches!(this.at(), TokenKind::LBrace) {
-                ArrowBody::Block(this.parse_block_body())
+                ArrowBody::Block(this.parse_function_body())
             } else {
                 ArrowBody::Expression(this.parse_assignment_expression())
             }
@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn arrow_duplicate_param_error() {
-        // E9/§15.3.1: arrow functions always strict — no duplicate params
+        // E9: an arrow function's parameters are UniqueFormalParameters (§15.3).
         let out = parse_script("(a, a) => {};");
         assert!(
             out.errors.iter().any(|e| e.message.contains("Duplicate")),

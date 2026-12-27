@@ -727,9 +727,8 @@ fn error_constructors_callable_without_new() {
          e instanceof Error && e.message === 'r';"
     ));
     // Call-mode doesn't leak properties onto globalThis (regression
-    // for the bug Copilot flagged where `this` was globalThis in
-    // non-strict and the init block wrote `.name` / `.message` onto
-    // it).  Strict mode is the top-level default (PR1.5).
+    // where `this` was globalThis and the init block wrote `.name` /
+    // `.message` onto it).  Core runs all code with the strict instructions.
     assert!(eval_bool(
         "Error('leak-check'); \
          (globalThis.name ?? '') === '' && !globalThis.hasOwnProperty('message');"

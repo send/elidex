@@ -5,6 +5,9 @@ use elidex_plugin::{PointerEvents, TransformFunction};
 
 #[test]
 fn advertised_samples_reach_their_style_fields() {
+    use elidex_plugin::background::{
+        BackgroundList, BackgroundLists, BgPosition, BgPositionAxis, BgSize,
+    };
     let keyword = |s: &str| CssValue::Keyword(s.into());
     let number = (CssValue::Number(6.), CssValue::Number(10.));
     let integer = (CssValue::Integer(6), CssValue::Integer(10));
@@ -65,11 +68,25 @@ fn advertised_samples_reach_their_style_fields() {
         &(keyword("disc"), keyword("decimal")),
         |s| s.list_style_type = ListStyleType::Decimal,
     );
-    // Repeatable layers still need component-wise sampling and application.
-    assert_eq!(
-        remaining,
-        std::collections::BTreeSet::from(["background-position", "background-size"])
-    );
+    let layer = |v| CssValue::SpaceList(vec![CssValue::Percentage(v); 2]);
+    let endpoints = (layer(10.), layer(30.));
+    check("background-position", &endpoints, |s| {
+        s.background_lists = Some(std::sync::Arc::new(BackgroundLists {
+            positions: BackgroundList::single(BgPosition {
+                x: BgPositionAxis::Percentage(20.),
+                y: BgPositionAxis::Percentage(20.),
+            }),
+            ..BackgroundLists::initial().clone()
+        }));
+    });
+    check("background-size", &endpoints, |s| {
+        let axis = Some(BgPositionAxis::Percentage(20.));
+        s.background_lists = Some(std::sync::Arc::new(BackgroundLists {
+            sizes: BackgroundList::single(BgSize::Explicit(axis.clone(), axis)),
+            ..BackgroundLists::initial().clone()
+        }));
+    });
+    assert!(remaining.is_empty(), "uncovered properties: {remaining:?}");
 }
 
 #[test]

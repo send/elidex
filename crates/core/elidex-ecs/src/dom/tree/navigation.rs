@@ -429,17 +429,27 @@ impl EcsDom {
     /// dropping children is a correctness bug, not a safe approximation: e.g.
     /// complete-subtree teardown ([`Self::despawn_subtree`]) and the WHATWG HTML
     /// §13.4 *HTML fragment parsing algorithm* step 7 (return fragment), where a dropped child would be
-    /// orphaned as a live, unreachable remnant. A `visited` set still bounds a
-    /// malformed/cyclic sibling chain (the walk stops at the first repeat),
+    /// orphaned as a live, unreachable remnant. A malformed/cyclic sibling
+    /// chain is still bounded (the list ends before the first repeat),
     /// preserving the caps' termination guarantee without their silent
     /// truncation. Internal `ShadowRoot` entities are skipped, as in `children`.
     pub fn child_list_uncapped(&self, parent: Entity) -> Vec<Entity> {
         let mut result = Vec::new();
-        let mut seen = HashSet::new();
         let mut current = self.read_rel(parent, |rel| rel.first_child);
+        // Termination: `mark` moves to the current child at each power of two
+        // steps, so once a gap is longer than a malformed sibling cycle the walk
+        // comes back to `mark`. A well-formed list needs no set.
+        let (mut mark, mut steps) = (None, 0_usize);
         while let Some(entity) = current {
-            if !seen.insert(entity) {
+            if mark == Some(entity) {
+                let mut seen = HashSet::new();
+                let distinct = result.iter().take_while(|&&e| seen.insert(e)).count();
+                result.truncate(distinct);
                 break;
+            }
+            steps += 1;
+            if steps.is_power_of_two() {
+                mark = Some(entity);
             }
             if self.world.get::<&ShadowRoot>(entity).is_err() {
                 result.push(entity);

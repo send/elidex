@@ -4,7 +4,8 @@
 //! - `var` hoisting to function/global scope
 //! - `let`/`const`/`class` block scoping
 //! - Function declaration hoisting
-//! - Strict mode detection (`"use strict"` directive, modules always strict)
+//! - The strictness of each scope (ECMA-262 §11.2.2), from the marks the parser
+//!   put on the bodies with a Use Strict Directive
 //! - Duplicate `let`/`const` declarations
 
 mod visitor;
@@ -167,7 +168,8 @@ pub enum BindingKind {
     Class,
     Import,
     /// A1: Implicit binding (e.g., `arguments` in non-arrow functions).
-    /// Not subject to strict-mode `eval`/`arguments` restriction.
+    /// Not subject to the restriction on `eval`/`arguments` as binding names,
+    /// which holds in all code.
     Implicit,
 }
 
@@ -253,12 +255,15 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
         ProgramKind::Module => ScopeKind::Module,
         ProgramKind::Script => ScopeKind::Global,
     };
-    // §10.2.1: all code is strict.  `has_use_strict` is still invoked on
-    // nested function bodies so `"use strict"` parses and triggers
-    // §14.1.2 non-simple-parameter validation.
-    state.push_scope(root_kind, true, Span::new(0, u32::MAX));
+    // §11.2.2: module code is always strict; global code is strict if its
+    // Directive Prologue has a Use Strict Directive.
+    let is_strict = match program.kind {
+        ProgramKind::Module => true,
+        ProgramKind::Script => program.body.contains_use_strict(),
+    };
+    state.push_scope(root_kind, is_strict, Span::new(0, u32::MAX));
 
-    for &stmt_id in &program.body {
+    for &stmt_id in program.body.iter() {
         visitor::visit_stmt(program, &mut state, stmt_id);
     }
 
@@ -448,7 +453,9 @@ impl ScopeState {
         if self.at_error_limit() {
             return;
         }
-        // B17/B2: `eval` and `arguments` cannot be bound with let/const/class/param/function in strict mode
+        // `eval` and `arguments` are refused as the name of a let, const, class,
+        // parameter or function in all code, until
+        // `#11-vm-legacy-identifier-forms`.
         if matches!(
             kind,
             BindingKind::Let
@@ -457,7 +464,6 @@ impl ScopeState {
                 | BindingKind::Param
                 | BindingKind::Function
         ) && (name == prog.atoms.eval || name == prog.atoms.arguments)
-            && self.is_strict()
         {
             let name_str = prog.interner.get_utf8(name);
             self.errors.push(JsParseError {
@@ -501,10 +507,10 @@ impl ScopeState {
                     }
                     _ => false,
                 },
-                // Param conflicts with existing import, or with another Param in strict mode
+                // A parameter conflicts with an import, and with another parameter
+                // in all code, until `#11-vm-legacy-identifier-forms`.
                 BindingKind::Param => {
-                    existing.kind == BindingKind::Import
-                        || (self.scopes[scope_idx].is_strict && existing.kind == BindingKind::Param)
+                    matches!(existing.kind, BindingKind::Import | BindingKind::Param)
                 }
                 // CatchParam only conflicts with existing import
                 BindingKind::CatchParam => existing.kind == BindingKind::Import,
@@ -549,8 +555,8 @@ impl ScopeState {
     ///
     /// The placeholder is pushed directly (bypassing `add_binding`): it is
     /// never referenced by name and `Atom::EMPTY` is not a valid identifier,
-    /// so it must not enter `binding_index` (where, under all-strict code,
-    /// two placeholders would otherwise collide as duplicate params).
+    /// so it must not enter `binding_index` (where two placeholders would
+    /// otherwise collide as duplicate parameters).
     pub(super) fn add_param_placeholder(&mut self, scope_idx: usize, span: Span) {
         if self.at_error_limit() {
             return;
@@ -613,37 +619,7 @@ impl ScopeState {
     }
 }
 
-/// Check for "use strict" directive prologue.
-pub(super) fn has_use_strict(prog: &Program, body: &[NodeId<Stmt>]) -> bool {
-    // "use strict" is pure ASCII — use a const UTF-16 array to avoid
-    // allocating inside the loop.
-    const USE_STRICT_U16: &[u16] = &[
-        b'u' as u16,
-        b's' as u16,
-        b'e' as u16,
-        b' ' as u16,
-        b's' as u16,
-        b't' as u16,
-        b'r' as u16,
-        b'i' as u16,
-        b'c' as u16,
-        b't' as u16,
-    ];
-    for &stmt_id in body {
-        let stmt = prog.stmts.get(stmt_id);
-        if let StmtKind::Expression(expr_id) = &stmt.kind {
-            let expr = prog.exprs.get(*expr_id);
-            if let ExprKind::Literal(Literal::String(s)) = expr.kind {
-                if prog.interner.get(s) == USE_STRICT_U16 {
-                    return true;
-                }
-                continue; // other string directives
-            }
-        }
-        break; // non-directive statement
-    }
-    false
-}
-
+#[cfg(test)]
+mod strictness_tests;
 #[cfg(test)]
 mod tests;

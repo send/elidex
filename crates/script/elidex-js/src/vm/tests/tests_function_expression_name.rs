@@ -180,8 +180,9 @@ fn known_deviation_parameter_default_sees_body_var() {
 }
 
 /// §15.2.5 step 5 creates an immutable binding with `false` for strictness;
-/// §9.1.1.1.5 step 5.b throws a TypeError for a write in strict code, and all
-/// code here is strict.
+/// §9.1.1.1.5 step 5.b throws a TypeError for a write in strict code.  Core
+/// runs all code with the strict store; a write from code that is not strict is
+/// `#11-vm-legacy-function-name-binding-write`.
 #[test]
 fn writes_to_the_name_throw_type_error() {
     for write in [

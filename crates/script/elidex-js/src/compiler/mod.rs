@@ -124,7 +124,7 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
 #[cfg(feature = "engine")]
 pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript, CompileError> {
     compile_script_if(source, |program| {
-        let expr = match program.body.as_slice() {
+        let expr = match &*program.body {
             [only] => match program.stmts.get(*only).kind {
                 StmtKind::Expression(expr) => Some(expr),
                 _ => None,
