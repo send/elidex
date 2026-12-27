@@ -356,6 +356,8 @@ fn canvas_image_is_confined_to_its_frame() {
         "iframe",
         "display:block;width:80px;height:50px;margin:15px;opacity:.25",
     );
+    let data = elidex_ecs::IframeData::default();
+    dom.world_mut().insert_one(frame, data).unwrap();
     let doc = dom.get_parent(dom.get_parent(body).unwrap()).unwrap();
     dom.activate_iframe_containers(doc);
     let outer = screen(&mut dom, Size::new(320., 240.), Vector::<f32>::ZERO);

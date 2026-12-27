@@ -208,7 +208,7 @@ pub enum DisplayItem {
     /// The navigable's list is in the [`Picture`](crate::Picture). It is translated by
     /// `offset` and clipped to `clip`. With no list there, nothing is drawn.
     Frame {
-        /// The content navigable (HTML §7.3.1).
+        /// The content navigable (HTML §7.3.1.3).
         navigable: NavigableId,
         /// Position of the content box in the coordinates of this list.
         offset: Point,

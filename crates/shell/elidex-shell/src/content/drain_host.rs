@@ -140,8 +140,9 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
 /// ONLY through these `DrainHost` methods, guarding every **pipeline-mutating** seam
 /// at ENTRY, and [`ContentState::send_picture`] itself, makes post-teardown pipeline
 /// work impossible BY CONSTRUCTION — the completeness a post-drain `pump_turn` check
-/// cannot give (a check placed AFTER a compound drain always leaves a "the next seam ran before the check" hole; this
-/// generalizes the per-seam R8 guards into a provably-complete boundary). The
+/// cannot give (a check placed AFTER a compound drain always leaves a "the next seam
+/// ran before the check" hole; this generalizes the per-seam R8 guards into a
+/// provably-complete boundary). The
 /// pipeline-mutating seams and their disposition:
 /// - [`handle_history_action`](Self::handle_history_action) — fails closed at entry.
 /// - [`apply_traversal`](Self::apply_traversal) — fails closed at entry.

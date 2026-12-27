@@ -1,6 +1,6 @@
 //! Tab management for multi-tab browsing.
 //!
-//! Each tab owns a dedicated content thread, display list, and chrome state.
+//! Each tab owns a dedicated content thread, picture, and chrome state.
 
 use std::thread::JoinHandle;
 use std::time::Instant;

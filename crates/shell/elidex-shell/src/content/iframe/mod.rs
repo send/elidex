@@ -101,10 +101,8 @@ impl IframeRegistry {
         visible: bool,
         routes: WindowRoutes,
     ) {
-        if let Some(replaced) = self.entries.insert(entity, entry) {
-            Self::record_end(&mut self.changes, &replaced);
-        }
-        let entry = self.entries.get_mut(&entity).expect("inserted above");
+        drop(self.remove(entity));
+        let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
         match &mut entry.handle {
             IframeHandle::OutOfProcess(oop) => {
                 let _ = oop
@@ -118,15 +116,15 @@ impl IframeRegistry {
     /// Remove an iframe entry, returning it if present.
     pub fn remove(&mut self, entity: Entity) -> Option<IframeEntry> {
         let entry = self.entries.remove(&entity)?;
-        Self::record_end(&mut self.changes, &entry);
+        self.record_end(&entry);
         Some(entry)
     }
 
     /// Record that the document of `entry` is shown no more, under the id that the entry
     /// was registered with. Its element can have another one by now, or none.
-    fn record_end(changes: &mut Vec<(NavigableId, FrameChange)>, entry: &IframeEntry) {
+    fn record_end(&mut self, entry: &IframeEntry) {
         if let Some(navigable) = &entry.navigable {
-            changes.push((navigable.clone(), FrameChange::Ended));
+            self.changes.push((navigable.clone(), FrameChange::Ended));
         }
     }
 
@@ -210,7 +208,9 @@ impl IframeRegistry {
                                     frame_admitted |= admitted;
                                 }
                             }
-                            // The page does not paint a frame that has its own thread.
+                            // The page does not paint a frame that has its own thread, and
+                            // does not render for it
+                            // (`#11-oop-iframe-parent-rerender-on-child-frame`).
                             IframeToBrowser::Picture(update) => drop(update),
                             IframeToBrowser::WantsAnimationFrame(wanted) => {
                                 oop.needs_animation_frame = wanted;
@@ -235,7 +235,7 @@ impl IframeRegistry {
         self.finished_documents.clear();
         let entries = std::mem::take(&mut self.entries);
         for entry in entries.values() {
-            Self::record_end(&mut self.changes, entry);
+            self.record_end(entry);
         }
         entries
     }

@@ -202,7 +202,7 @@ mod tests {
             content
                 .send(ContentToBrowser::Picture(elidex_render::PictureUpdate {
                     page: Some(frame),
-                    frames: Vec::new(),
+                    ..elidex_render::PictureUpdate::default()
                 }))
                 .unwrap();
             app.drain_content_messages();

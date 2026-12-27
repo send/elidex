@@ -386,8 +386,9 @@ pub(crate) fn walk(
                             });
                         }
                     }
-                    // A connected `<iframe>` is a replaced element (HTML §15.4.1): it shows
-                    // its content navigable, and its children are not painted.
+                    // An `<iframe>` is a replaced element (HTML §15.4.1): its children are not
+                    // painted. While connected it has a content navigable (HTML §7.3.1.3),
+                    // which its box shows.
                     if let Some(navigable) = ctx.dom.iframe_navigable(entity) {
                         ctx.dl.push(DisplayItem::Frame {
                             navigable,

@@ -290,7 +290,7 @@ fn build_picture(scene: &mut Scene, picture: &Picture, transform: Affine, viewpo
 /// CSS-px coordinates under a scaled content root — at scale 2 an iframe at
 /// `x = 100` CSS px would paint at `x = 100` physical px instead of `x = 200`,
 /// while normal items (`parent × local`) scale correctly. Both the clip layer and
-/// the recursive sub-list use this single transform, keeping them aligned.
+/// the frame's list use this single transform, keeping them aligned.
 fn iframe_sub_transform(current: Affine, offset: Point) -> Affine {
     current.pre_translate(vello::kurbo::Vec2::new(
         f64::from(offset.x),
@@ -672,21 +672,22 @@ fn build_scene_with_transform(
                 offset,
                 clip,
             } => {
-                // A frame without a list shows nothing. A load at this depth is refused
-                // too, so the limit ends only a table whose lists refer to each other.
+                // A frame without a list shows nothing. The loader puts an error document,
+                // which has no frames, at depth `MAX_IFRAME_DEPTH`, so a deeper reference
+                // is only in a table whose lists refer to each other.
                 let list = picture
                     .frame(navigable)
-                    .filter(|_| depth + 1 < MAX_IFRAME_DEPTH);
+                    .filter(|_| depth < MAX_IFRAME_DEPTH);
                 let Some(list) = list else { continue };
                 // Render iframe content: compose the iframe sub-transform
                 // (`current_transform ∘ translate(offset)`, see
                 // `iframe_sub_transform`), clip to the iframe box, then render the
-                // sub-list under it.
+                // frame's list under it.
                 //
                 // `push_layer` transforms the clip shape by the given transform, so
                 // an iframe-local clip rect (0,0 to size) under the *sub-transform*
                 // lands exactly at the iframe box without double-offsetting — the
-                // clip and the sub-list share one transform, so they stay aligned
+                // clip and the frame's list share one transform, so they stay aligned
                 // at every scale.
                 let sub_transform = iframe_sub_transform(current_transform, *offset);
                 let local_clip = vello::kurbo::Rect::new(

@@ -271,13 +271,27 @@ pub(super) fn drain_browser(browser: &LocalChannel<BrowserToContent, ContentToBr
 /// none, so where the page's list was sent before the measured step, this cannot tell a
 /// redundant send from none: [`take_sends`] can.
 pub(super) fn count_pictures(browser: &LocalChannel<BrowserToContent, ContentToBrowser>) -> usize {
-    let mut n = 0;
-    while let Ok(msg) = browser.try_recv() {
-        if matches!(msg, ContentToBrowser::Picture(_)) {
-            n += 1;
-        }
-    }
-    n
+    sent(browser).len()
+}
+
+/// The pictures queued on the browser channel. Every queued message is taken.
+pub(super) fn sent(browser: &Browser) -> Vec<elidex_render::PictureUpdate> {
+    std::iter::from_fn(|| browser.try_recv().ok())
+        .filter_map(|message| match message {
+            ContentToBrowser::Picture(update) => Some(update),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The number of glyphs that a list paints.
+pub(crate) fn glyphs(list: &elidex_render::DisplayList) -> usize {
+    list.iter()
+        .map(|item| match item {
+            elidex_render::DisplayItem::Text { glyphs, .. } => glyphs.len(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The calls of `send_picture` since the last take, with or without a message. A call for

@@ -29,8 +29,8 @@ use super::IframeRegistry;
 ///   attributes"; both `src` and `srcdoc` trigger, `srcdoc` taking precedence in
 ///   `load_iframe`).
 ///
-/// Returns `true` iff a load/unload/re-nav happened (a parent display-list rebuild
-/// is needed). Only runs when the caller has already observed a document-tree
+/// Returns `true` iff a load/unload/re-nav happened (the caller then builds the page's
+/// list again). Only runs when the caller has already observed a document-tree
 /// change this turn, so a full walk is acceptable. `connected_iframes` walks
 /// from the document root, so it yields exactly the CONNECTED iframe entities —
 /// connectedness (the old `is_connected` gate) is structural here: a detached

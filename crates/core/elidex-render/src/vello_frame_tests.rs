@@ -2,8 +2,9 @@
 //! `<iframe>`, and what is drawn for it.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_ecs::{Attributes, EcsDom, Entity, IframeData};
 use elidex_plugin::NavigableId;
 use elidex_text::FontDatabase;
 
@@ -37,6 +38,8 @@ fn page(frame_style: &str) -> (EcsDom, Entity) {
     );
     add(frame, "div", "height:10px;background:lime");
     add(body, "div", "height:10px;background:blue");
+    let data = IframeData::default();
+    dom.world_mut().insert_one(frame, data).unwrap();
     elidex_style::resolve_styles(&mut dom, &[], VIEWPORT);
     elidex_layout::layout_tree(&mut dom, VIEWPORT, &FontDatabase::new());
     (dom, frame)
@@ -214,7 +217,7 @@ fn a_table_that_refers_to_itself_is_drawn_to_the_depth_limit() {
         Affine::IDENTITY,
         VelloRect::new(0., 0., 300., 200.),
     );
-    let layers = u32::try_from(MAX_IFRAME_DEPTH).unwrap() - 1;
+    let layers = u32::try_from(MAX_IFRAME_DEPTH).unwrap();
     // A layer has a begin and an end.
     assert_eq!(scene.encoding().n_clips, 2 * layers);
     assert_eq!(scene.encoding().n_open_clips, 0);
@@ -232,4 +235,67 @@ fn the_opacity_of_an_iframe_is_around_its_reference() {
         panic!("{list:?}");
     };
     assert_eq!(*navigable, id);
+}
+
+const BLOCKS: usize = 2_000;
+const BUILDS: usize = 60;
+
+/// The list of a laid-out document of [`BLOCKS`] blocks.
+fn blocks() -> DisplayList {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut add = |parent, tag: &str, style: &str| {
+        let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        assert!(dom.append_child(parent, node));
+        dom.set_attribute(node, "style", style);
+        node
+    };
+    let html = add(doc, "html", "");
+    let body = add(html, "body", "margin:0");
+    let style = "margin:1px;padding:2px;border:1px solid black;background:silver";
+    let blocks: Vec<_> = (0..BLOCKS).map(|_| add(body, "div", style)).collect();
+    for block in blocks {
+        let text = dom.create_text_ownerless_fixture("x");
+        assert!(dom.append_child(block, text));
+    }
+    elidex_style::resolve_styles(&mut dom, &[], VIEWPORT);
+    elidex_layout::layout_tree(&mut dom, VIEWPORT, &FontDatabase::new());
+    list_of(&dom)
+}
+
+fn median(mut times: Vec<Duration>) -> f64 {
+    times.sort_unstable();
+    times[times.len() / 2].as_secs_f64() * 1e3
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn build_picture_timing() {
+    let block_list = blocks();
+    let window = Size::new(1024., 768.);
+    for frames in [0, 1, 5] {
+        let ids: Vec<_> = (0..frames).map(|_| NavigableId::fresh()).collect();
+        let mut page = block_list.clone();
+        page.0.extend(ids.iter().map(|id| DisplayItem::Frame {
+            navigable: id.clone(),
+            offset: Point::ZERO,
+            clip: Rect::from_origin_size(Point::ZERO, window),
+        }));
+        let lists: Vec<_> = ids.iter().map(|id| (id, &block_list)).collect();
+        let shown = picture(page, &lists);
+        let times = (0..BUILDS)
+            .map(|_| {
+                let mut scene = Scene::new();
+                let start = Instant::now();
+                build_picture(
+                    &mut scene,
+                    &shown,
+                    Affine::IDENTITY,
+                    VelloRect::new(0., 0., 1024., 768.),
+                );
+                start.elapsed()
+            })
+            .collect();
+        eprintln!("build_picture, {frames} frames: {:.3} ms", median(times));
+    }
 }

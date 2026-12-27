@@ -186,7 +186,7 @@ fn send_list(
 ) {
     let _ = channel.send(IframeToBrowser::Picture(elidex_render::PictureUpdate {
         page: Some(pipeline.display_list.clone()),
-        frames: Vec::new(),
+        ..elidex_render::PictureUpdate::default()
     }));
 }
 

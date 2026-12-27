@@ -1,10 +1,9 @@
 //! What a content state still does in a frame that reuses the published style and layout.
 use super::iframe::{re_render_all_iframes, IframeHandle};
 use super::test_support::{
-    build_test_content_state, eval, iframe_entity, in_process_entry, Browser,
+    build_test_content_state, eval, iframe_entity, in_process_entry, sent, Browser,
 };
 use super::ContentState;
-use crate::ipc::ContentToBrowser;
 use crate::screen::check::{check_off_and_on, rerun_frame, SCREEN_PASSES};
 use crate::screen::{FrameDuties, Screen};
 use elidex_render::{DisplayItem, Picture};
@@ -31,10 +30,8 @@ fn reused_frame(state: &mut ContentState) {
 /// The lists of child documents in what the browser thread shows after the next send.
 fn child_lists(state: &mut ContentState, browser: &Browser, shown: &mut Picture) -> Vec<String> {
     state.send_picture();
-    while let Ok(message) = browser.try_recv() {
-        if let ContentToBrowser::Picture(update) = message {
-            shown.apply(update);
-        }
+    for update in sent(browser) {
+        shown.apply(update);
     }
     let page = shown.page().iter();
     page.filter_map(|item| match item {

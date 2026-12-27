@@ -144,9 +144,9 @@ struct ContentState {
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
     /// flush-record stream + `needs_render` bool.
     last_render_dom_version: u64,
-    /// The page's display list sent last. Holding it keeps its address from being used
-    /// again, and makes `Arc::make_mut` patch a copy.
-    sent_list: Option<Arc<elidex_render::DisplayList>>,
+    /// The page's display list sent last, an empty one before the first send. Holding it
+    /// keeps its address from being used again, and makes `Arc::make_mut` patch a copy.
+    sent_list: Arc<elidex_render::DisplayList>,
     /// Calls of [`Self::send_picture`] for a document that is not destroyed, with or
     /// without a message.
     #[cfg(test)]
@@ -162,6 +162,9 @@ impl ContentState {
     /// list if it is not the one sent last, and the changes of its frames. If nothing is
     /// new, there is no message. A destroyed document sends nothing: the ends of its
     /// frames would take them out of the last picture, which the tab goes on showing.
+    ///
+    /// HTML §8.1.7.3 "update the rendering" step 22: the user interface reflects the
+    /// current state of each document.
     fn send_picture(&mut self) {
         if self.pipeline.is_destroyed() {
             return;
@@ -171,11 +174,12 @@ impl ContentState {
             self.picture_sends += 1;
         }
         let list = &self.pipeline.display_list;
-        let sent = self.sent_list.as_ref();
-        let page = (!sent.is_some_and(|sent| Arc::ptr_eq(sent, list))).then(|| Arc::clone(list));
-        if page.is_some() {
-            self.sent_list.clone_from(&page);
-        }
+        let page = if Arc::ptr_eq(&self.sent_list, list) {
+            None
+        } else {
+            self.sent_list = Arc::clone(list);
+            Some(Arc::clone(list))
+        };
         let frames = self.iframes.take_changes();
         let update = PictureUpdate { page, frames };
         if !update.is_empty() {
@@ -277,7 +281,7 @@ impl ContentState {
             // invalidates the fresh (`None`) focusable cache + walks iframes
             // (`scan_initial_iframes` still owns the initial load).
             last_render_dom_version: 0,
-            sent_list: None,
+            sent_list: Arc::default(),
             #[cfg(test)]
             picture_sends: 0,
         }
@@ -461,6 +465,7 @@ impl ContentState {
         // A second list, of what script changed after the first one was built: the
         // observer callbacks above, and a frame's `load` listener that ran in the rescan.
         // The message that has a frame's end must show the page as that script left it.
+        // `docs/plans/2026-12-frame-display-lists.md` §6.2 removes this build.
         if iframes_changed || lazy_loaded {
             self.pipeline.display_list = crate::display_list(&self.pipeline);
         }
@@ -818,7 +823,7 @@ pub(crate) mod render_constructs_content;
 
 #[cfg(test)]
 #[path = "../content_test_support.rs"]
-mod test_support;
+pub(crate) mod test_support;
 
 #[cfg(test)]
 #[path = "../content_tests.rs"]

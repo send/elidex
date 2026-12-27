@@ -11,13 +11,13 @@ use super::event_loop::{idle_wait_timeout, pump_turn};
 use super::iframe::{BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcessIframe};
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, entity, eval, iframe_entity, serve_page, take_sends,
-    url, Browser,
+    base, build_test_content_state_with_url, entity, eval, glyphs, iframe_entity, sent, serve_page,
+    take_sends, url, Browser,
 };
 use super::{
     iframe, message_dispatch, scroll, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL,
 };
-use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::ipc::BrowserToContent;
 
 /// A frame that shows a red box.
 const RED_FRAME: &str =
@@ -25,16 +25,6 @@ const RED_FRAME: &str =
 const RED: CssColor = CssColor::RED;
 const LIME: CssColor = CssColor::rgb(0, 255, 0);
 const BLUE: CssColor = CssColor::BLUE;
-
-/// The pictures sent since the last call.
-fn sent(browser: &Browser) -> Vec<PictureUpdate> {
-    std::iter::from_fn(|| browser.try_recv().ok())
-        .filter_map(|message| match message {
-            ContentToBrowser::Picture(update) => Some(update),
-            _ => None,
-        })
-        .collect()
-}
 
 /// The one picture sent since the last call.
 #[track_caller]
@@ -75,15 +65,6 @@ fn references(list: &DisplayList) -> Vec<NavigableId> {
 fn paints(list: &DisplayList, wanted: CssColor) -> bool {
     list.iter()
         .any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == wanted))
-}
-
-fn glyphs(list: &DisplayList) -> usize {
-    list.iter()
-        .map(|item| match item {
-            DisplayItem::Text { glyphs, .. } => glyphs.len(),
-            _ => 0,
-        })
-        .sum()
 }
 
 /// The changes of one navigable: `None` for its end, else the list that it shows.
@@ -233,7 +214,8 @@ fn a_wheel_scroll_sends_the_page_and_leaves_the_frame() {
     }
 }
 
-/// R10: inline mode loads no frame. Its picture has the reference and an empty table.
+/// R10: inline mode loads no frame. Its picture has the reference and an empty table. R2
+/// has the drawing half.
 #[test]
 fn the_picture_of_inline_mode_has_no_list_for_a_frame() {
     let page = crate::build_pipeline_interactive(RED_FRAME, "");
