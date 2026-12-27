@@ -367,11 +367,13 @@ pub fn layout_block_inner(
             float_ctx: input.float_ctx.map(|floats| {
                 // From the physical start, the side `content_x` and `content_y` are
                 // measured from, also in vertical-rl.
-                floats.moved_by(if is_horizontal {
-                    margin.top + border.top + padding.top
+                let left = margin.left + border.left + padding.left;
+                let top = margin.top + border.top + padding.top;
+                if is_horizontal {
+                    floats.moved_by(left, top)
                 } else {
-                    margin.left + border.left + padding.left
-                })
+                    floats.moved_by(top, left)
+                }
             }),
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
