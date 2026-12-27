@@ -125,8 +125,8 @@ fn the_notices_are_for_the_documents_that_receive_them() {
     }
 }
 
-/// The browser thread counts the answers, so a document that the notice is not for
-/// answers as well.
+/// Each notice is answered once, also by a document that it is not for: whoever waits for
+/// the connections to close must not wait for a document that has none.
 #[test]
 fn every_receiver_answers_a_version_change() {
     for origin in [
