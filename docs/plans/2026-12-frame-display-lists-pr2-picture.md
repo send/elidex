@@ -50,7 +50,7 @@ It runs when the rescan or the lazy check changed the frames. The umbrella plann
 - a frame that a callback removed would send `Ended` with a page list that still has the element's box, for up to the poll interval of 100 ms, and
 - a callback that sets only the `value` of an `<input>`, in an update whose rescan only retired a frame, would not be painted until something else renders: no version moves, no frame is owed a render, and callbacks have no baseline.
 
-"Who asks for the next update" is PR 3's question. Its `update_due` rule 1 (umbrella §6.2) covers script in observers' callbacks and in the rescan, so PR 3 deletes the build and joins `render_owed` of `docs/plans/2026-12-beforeunload-prompt.md` §5.4. Until then the build runs as today, and its comment says what it is for. It makes a new `Arc`; the one send after it carries that list only. Cells T2 and T2c hold what PR 3 must keep.
+"Who asks for the next update" is PR 3's question. Its `update_due` rule 1 (umbrella §6.2) covers script in observers' callbacks and in the rescan, so PR 3 deletes the build and joins `render_owed` of `docs/plans/2026-12-beforeunload-prompt.md` §5.4. Until then the build runs as today, and its comment says what it is for. It makes a new `Arc`; the one send after it carries that list only. What PR 3 must keep is that such a change is always painted. Which message carries it changes there to the next update's (umbrella §6.2, "The wait"), and PR 3 rewrites the expected results of T2 and T2c to say so.
 
 ### §2.4 The wish for an animation frame
 
