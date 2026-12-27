@@ -83,9 +83,10 @@ pub fn compute_block_intrinsic(
         .iter()
         .map(|&child| crate::block::flow_child(crate::try_get_style(dom, child).as_ref()))
         .collect();
-    let has_block_child = kinds
-        .iter()
-        .any(|kind| matches!(kind, FlowChild::InFlow | FlowChild::Float));
+    let has_block_child = question.beside_blocks
+        || kinds
+            .iter()
+            .any(|kind| matches!(kind, FlowChild::InFlow | FlowChild::Float));
     let walk = BlockWalk {
         parent: question.entity(),
         style,
