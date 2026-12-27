@@ -40,9 +40,7 @@ use super::dom_selection_proto::{
 /// `SelectionState` method's own "did something" value; this function
 /// sets `selectionchange_pending` only on `Ok(true)` (Selection API §6.2:
 /// the event is scheduled when the selection is dissociated with its
-/// range, associated with a new range, or the associated range's boundary
-/// point is mutated — the last covers `collapse_to_start` /
-/// `collapse_to_end` mutating in place; a spec abort does none of them).
+/// range, associated with a new range, or its range boundaries change).
 /// Engine-indep errors returned by the closure
 /// (as [`SelectionError`]) are mapped to the corresponding
 /// `DOMException` here so the engine-indep crate stays free of
