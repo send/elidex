@@ -146,6 +146,9 @@ pub(crate) fn emit_inline_run(
         }
     }
 
+    if ctx.uses.is_some() {
+        return;
+    }
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
         Ok(s) => s.clone(),

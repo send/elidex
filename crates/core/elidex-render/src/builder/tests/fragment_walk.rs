@@ -376,6 +376,7 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
         scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
+        uses: None,
         canvas_source: None,
         screen_root: None,
         expected_generation: None,
@@ -394,4 +395,34 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
     assert_eq!(parts, [(0.0, 100.0), (150.0, 250.0)]);
     let texts = count(&dl, |item| matches!(item, DisplayItem::Text { .. }));
     assert_eq!(texts, 2, "each line once");
+}
+
+#[test]
+fn page_selection_visits_each_matching_fragment_of_one_source() {
+    use crate::{background_uses, BackgroundOutput, BackgroundSite, BackgroundUse};
+    use elidex_plugin::background::{BackgroundImage, BackgroundList, BackgroundLists};
+    let (mut dom, div) = make_consumable_midbreak(true, true);
+    dom.world_mut()
+        .get::<&mut ComputedStyle>(div)
+        .unwrap()
+        .background_lists = Some(std::sync::Arc::new(BackgroundLists {
+        images: BackgroundList::single(BackgroundImage::Url("tile".into())),
+        ..BackgroundLists::initial().clone()
+    }));
+    let fonts = FontDatabase::new();
+    let generation = dom
+        .world()
+        .get::<&LayoutBox>(div)
+        .unwrap()
+        .layout_generation;
+    let selected = |page| background_uses(&dom, &fonts, BackgroundOutput::Page(page)).unwrap();
+    assert!(selected(generation.wrapping_add(1)).is_empty());
+    assert_eq!(
+        selected(generation),
+        [0, 1].map(|i| BackgroundUse {
+            site: BackgroundSite::Fragment(i),
+            source: div,
+            index: 0
+        })
+    );
 }

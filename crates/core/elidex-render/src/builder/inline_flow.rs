@@ -143,6 +143,9 @@ pub(super) fn emit_inline_flow(
                     InlineFlowRun::AtomicBox { entity, .. } => atomics.push(*entity),
                 }
             }
+            if ctx.uses.is_some() {
+                continue;
+            }
             let order = visual_order(&text_runs, direction);
             let mut emit = |entity, text: &str, cursor: &mut f32| {
                 groups.path_to(dom, parent, Some(entity), &mut ctx.inline_parents);

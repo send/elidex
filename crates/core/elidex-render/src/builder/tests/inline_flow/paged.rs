@@ -71,6 +71,7 @@ fn paged_consume_paints_only_matching_generation() {
         scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
+        uses: None,
         canvas_source: None,
         screen_root: None,
         expected_generation: Some(2),
