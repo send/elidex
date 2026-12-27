@@ -533,8 +533,8 @@ fn missing_reversed_start_does_not_consume_another_name() {
         style.counter_reset,
         [Reset::reversed_without_start("a"), Reset::new("b", 2)]
     );
-    assert_eq!(style.counter_increment, [("A".to_owned(), 16777217)]);
-    assert_eq!(style.counter_set, [("B".to_owned(), -16777217)]);
+    assert_eq!(style.counter_increment, [("A".to_owned(), 16_777_217)]);
+    assert_eq!(style.counter_set, [("B".to_owned(), -16_777_217)]);
     let mut state = crate::counter::CounterState::new();
     state.process_element(&style, false);
     assert_eq!(state.evaluate_counter("b", ListStyleType::Decimal), "2");
