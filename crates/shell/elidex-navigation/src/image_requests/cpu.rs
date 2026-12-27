@@ -14,6 +14,8 @@ pub(super) enum Input {
     Body(bytes::Bytes),
     #[cfg(test)]
     Panic,
+    #[cfg(test)]
+    Block(Receiver<()>),
 }
 
 impl Input {
@@ -21,6 +23,13 @@ impl Input {
         let bytes = match self {
             Self::Local(url) => elidex_net::data_url::parse_data_url(&url).ok()?.body,
             Self::Body(body) => body,
+            #[cfg(test)]
+            Self::Block(release) => {
+                release
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                return None;
+            }
             #[cfg(test)]
             Self::Panic => panic!("injected failure"),
         };

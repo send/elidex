@@ -431,7 +431,7 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
 }
 
 /// Fetch §2.2.3, ok status.
-fn is_ok_status(status: u16) -> bool {
+pub(super) fn is_ok_status(status: u16) -> bool {
     (200..=299).contains(&status)
 }
 
@@ -466,7 +466,7 @@ fn resolve_and_fetch(
 /// The URL that `reference` names, in the form for a log (`elidex_net::display_url`).
 /// A reference that does not parse is not repeated: a username and password in it
 /// could not be removed.
-fn display_reference(base: &url::Url, reference: &str) -> String {
+pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
     base.join(reference).map_or_else(
         |_| "an invalid URL".to_owned(),
         |url| elidex_net::display_url(&url).to_string(),

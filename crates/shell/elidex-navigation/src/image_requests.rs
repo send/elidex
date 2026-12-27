@@ -15,6 +15,7 @@ use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_net::broker::{FetchEvent, NetworkHandle};
 use url::Url;
 
+use crate::loader::{display_reference, is_ok_status};
 use crate::resource::{extract_image_sources, ImageSource};
 use cpu::{Event, Input, Task};
 use transport::Transport;
@@ -25,6 +26,8 @@ struct Row {
     representative: usize,
     targets: Vec<Entity>,
     image: Option<ImageData>,
+    decoding: bool,
+    http_error: Option<u16>,
 }
 
 #[derive(Default)]
@@ -69,6 +72,8 @@ impl Index {
             representative: i,
             targets: vec![sources[i].entity],
             image: None,
+            decoding: false,
+            http_error: None,
         });
         Some(row)
     }
@@ -83,6 +88,8 @@ struct Driver {
     tasks: HashMap<usize, Arc<Task>>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
+    #[cfg(test)]
+    events: Option<Receiver<FetchEvent>>,
 }
 
 enum Notice {
@@ -105,6 +112,8 @@ impl Driver {
             tasks: HashMap::new(),
             tx,
             rx,
+            #[cfg(test)]
+            events: None,
         }
     }
 
@@ -124,6 +133,8 @@ impl Driver {
             .subscription
             .as_ref()
             .map(elidex_net::broker::FetchSubscription::events);
+        #[cfg(test)]
+        let net = self.events.as_ref().filter(|_| net.is_some()).or(net);
         if !block {
             if let Some(net) = net {
                 match net.try_recv() {
@@ -160,8 +171,12 @@ impl Driver {
             Notice::Disconnected => self.positions -= self.transport.disconnect().len(),
             Notice::Fetch(event) => {
                 if let Some((row, body)) = self.transport.apply(event) {
-                    if let Some(body) = body {
-                        self.enqueue(row, Input::Body(body));
+                    if let Some(response) = body {
+                        self.index.rows[row].decoding = true;
+                        if !is_ok_status(response.status) {
+                            self.index.rows[row].http_error = Some(response.status);
+                        }
+                        self.enqueue(row, Input::Body(response.body));
                     } else {
                         self.positions -= 1;
                     }
@@ -177,29 +192,55 @@ impl Driver {
                 self.index.rows[row].image = image;
             }
             Notice::Inline(permit) => {
-                if let Some(task) = self.tasks.values().next() {
+                if let Some(row) = self.tasks.keys().next().copied() {
+                    let task = self.tasks.remove(&row).expect("selected task");
                     task.run(permit);
                 }
             }
         }
     }
 
+    fn drain(&mut self) -> Instant {
+        loop {
+            // The owner may be descheduled immediately after the empty poll.
+            let before_poll = Instant::now();
+            let Some(event) = self.receive(false) else {
+                return before_poll;
+            };
+            self.apply(event);
+        }
+    }
+
     fn drive(mut self, base: &Url, main: &NetworkHandle, sources: &[ImageSource]) -> Vec<Row> {
         self.parallel = sources.len() > 1;
         let mut next = 0;
+        let mut invalid = std::collections::HashSet::new();
         loop {
-            while let Some(event) = self.receive(false) {
-                self.apply(event);
-            }
-            let expired = self.transport.expire(Instant::now());
+            let now = self.drain();
+            let expired = self.transport.expire(now);
             if !expired.is_empty() {
                 self.positions -= expired.len();
                 continue;
             }
-            if next < sources.len() && self.positions < WINDOW && !self.transport.paused {
+            if let Some(row) = self.transport.retry() {
+                let url = base
+                    .join(&sources[self.index.rows[row].representative].src)
+                    .expect("previously resolved");
+                if !self.transport.submit(main, row, url) {
+                    self.positions -= 1;
+                }
+                continue;
+            }
+            if next < sources.len() && self.positions < WINDOW && self.transport.can_fill() {
                 let i = next;
                 next += 1;
                 let Ok(url) = base.join(&sources[i].src) else {
+                    if invalid.insert(&sources[i].src) {
+                        tracing::warn!(
+                            "Failed to fetch image {}",
+                            display_reference(base, &sources[i].src)
+                        );
+                    }
                     continue;
                 };
                 let Some(row) = self.index.insert(base, sources, i, &url) else {
@@ -207,6 +248,7 @@ impl Driver {
                 };
                 self.positions += 1;
                 if url.scheme() == "data" {
+                    self.index.rows[row].decoding = true;
                     self.enqueue(row, Input::Local(url));
                 } else if !self.transport.submit(main, row, url) {
                     self.positions -= 1;
@@ -231,6 +273,18 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
         return;
     }
     for row in Driver::new().drive(base, main, &sources) {
+        let reference = || display_reference(base, &sources[row.representative].src);
+        if let Some(status) = row.http_error {
+            let outcome = if row.image.is_none() {
+                "Failed to decode image"
+            } else {
+                "Image"
+            };
+            tracing::warn!("{outcome} {} (HTTP {status})", reference());
+        } else if row.image.is_none() {
+            let stage = if row.decoding { "decode" } else { "fetch" };
+            tracing::warn!("Failed to {stage} image {}", reference());
+        }
         if let Some(image) = row.image {
             for target in row.targets {
                 let _ = dom.world_mut().insert_one(target, image.clone());

@@ -1,6 +1,6 @@
 //! The broker assigns starts. Navigation owns only the response timeout
 //! and one document-wide fallback for a broker that stops making progress.
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::loader::make_get_request;
@@ -25,14 +25,15 @@ impl Deadline {
     }
 }
 
-pub(super) type Delivery = (usize, Option<bytes::Bytes>);
+pub(super) type Delivery = (usize, Option<elidex_net::Response>);
 
 #[derive(Default)]
 pub(super) struct Transport {
     pub(super) subscription: Option<FetchSubscription>,
     waits: HashMap<FetchId, (usize, Deadline)>,
     closed: bool,
-    pub(super) paused: bool,
+    deferred: BTreeSet<usize>,
+    peer_settled: bool,
 }
 
 impl Transport {
@@ -46,6 +47,24 @@ impl Transport {
 
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.waits.values().map(|(_, d)| d.at()).min()
+    }
+
+    // Keep the position but release the id. Only a terminal outcome
+    // releases a deferred row. Another refusal cannot wake a peer.
+    fn defer(&mut self, row: usize) -> bool {
+        !self.waits.is_empty() && self.deferred.insert(row)
+    }
+
+    pub(super) fn retry(&mut self) -> Option<usize> {
+        if self.waits.is_empty() || self.peer_settled {
+            self.peer_settled = false;
+            return self.deferred.pop_first();
+        }
+        None
+    }
+
+    pub(super) fn can_fill(&self) -> bool {
+        self.deferred.is_empty()
     }
 
     pub(super) fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) -> bool {
@@ -72,8 +91,7 @@ impl Transport {
         }
         let sub = self.subscription.as_ref().expect("registered");
         let Ok(id) = sub.submit(make_get_request(url), Some(start_by)) else {
-            self.paused = !self.waits.is_empty();
-            return false;
+            return self.defer(row);
         };
         self.waits
             .insert(id, (row, Deadline::Silent(start_by + TIMEOUT)));
@@ -91,19 +109,25 @@ impl Transport {
             FetchEvent::NotStarted(id) => (id, None, false),
             FetchEvent::Response(id, reply) => {
                 let refused = reply.is_err();
-                (id, reply.ok().map(|r| r.body), refused)
+                (id, reply.ok(), refused)
             }
         };
         let (row, deadline) = self.waits.remove(&id)?;
-        self.paused = refusal && matches!(deadline, Deadline::Silent(_)) && !self.waits.is_empty();
+        if refusal && matches!(deadline, Deadline::Silent(_)) && self.defer(row) {
+            return None;
+        }
+        self.peer_settled = !self.deferred.is_empty();
         Some((row, body))
     }
 
     pub(super) fn disconnect(&mut self) -> Vec<usize> {
         self.closed = true;
-        self.paused = false;
         self.subscription = None;
-        self.waits.drain().map(|(_, (row, _))| row).collect()
+        self.waits
+            .drain()
+            .map(|(_, (row, _))| row)
+            .chain(std::mem::take(&mut self.deferred))
+            .collect()
     }
 
     // Called only after an empty poll. Freeze the entire set before cancelling.
@@ -123,8 +147,8 @@ impl Transport {
             expired.push((*id, *row));
             false
         });
-        if !expired.is_empty() {
-            self.paused = false;
+        if !expired.is_empty() && !self.deferred.is_empty() {
+            self.peer_settled = true;
         }
         if let Some(sub) = &self.subscription {
             for (id, _) in &expired {

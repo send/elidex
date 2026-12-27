@@ -6,8 +6,12 @@ fn page() -> Url {
 }
 
 fn png() -> bytes::Bytes {
+    sized_png(2)
+}
+
+fn sized_png(width: u32) -> bytes::Bytes {
     let mut data = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::new(2, 3)
+    image::RgbaImage::new(width, 3)
         .write_to(&mut data, image::ImageFormat::Png)
         .unwrap();
     data.into_inner().into()
@@ -36,20 +40,40 @@ fn collision_does_not_alias_distinct_urls() {
 }
 
 #[test]
-fn a_refusal_pauses_only_while_a_peer_can_settle() {
+fn one_slot_with_delayed_refusals_still_delivers_all_six() {
     let main = NetworkHandle::mock_with_responses(vec![]);
     let mut t = Transport::default();
-    for i in 0..2 {
-        assert!(t.submit(&main, i, page()));
+    for row in 0..WINDOW {
+        assert!(t.submit(&main, row, page()));
     }
-    let ids = [t.id_for(0), t.id_for(1)];
     let fail = |id| FetchEvent::Response(id, Err(String::new()));
-    assert_eq!(t.apply(fail(ids[1])), Some((1, None)));
-    assert!(t.paused);
-    assert!(t.apply(fail(ids[1])).is_none());
-    assert!(t.paused);
-    assert_eq!(t.apply(fail(ids[0])), Some((0, None)));
-    assert!(!t.paused);
+    for row in (1..WINDOW).rev() {
+        let id = t.id_for(row);
+        assert!(t.apply(fail(id)).is_none());
+        assert!(t.apply(fail(id)).is_none());
+        assert!(!t.can_fill());
+        assert!(t.retry().is_none());
+    }
+    for row in 0..WINDOW {
+        if row != 0 {
+            assert_eq!(t.retry(), Some(row));
+            assert!(t.submit(&main, row, page()));
+        }
+        assert!(t.retry().is_none());
+        let id = t.id_for(row);
+        t.apply(FetchEvent::Started(id, Instant::now()));
+        let (delivered, reply) = t
+            .apply(FetchEvent::Response(id, response(page(), 200, png()).1))
+            .unwrap();
+        assert_eq!(delivered, row);
+        assert_eq!(reply.unwrap().body, png());
+    }
+    assert!(t.submit(&main, WINDOW, page()));
+    assert!(matches!(
+        t.apply(fail(t.id_for(WINDOW))),
+        Some((WINDOW, None))
+    ));
+    assert!(t.retry().is_none());
 }
 
 #[test]
@@ -133,7 +157,7 @@ fn successful_pixels_depend_on_the_body_and_a_failed_row_stays_shared() {
     let main = NetworkHandle::mock_with_responses(vec![
         response(base.join("ok").unwrap(), 200, png()),
         response(base.join("bad").unwrap(), 200, bytes::Bytes::new()),
-        response(base.join("missing").unwrap(), 404, png()),
+        response(base.join("missing").unwrap(), 404, sized_png(7)),
         response(
             base.join("broken").unwrap(),
             404,
@@ -147,7 +171,7 @@ fn successful_pixels_depend_on_the_body_and_a_failed_row_stays_shared() {
         assert_eq!(row.targets.len(), if i < 2 { 2 } else { 1 });
         assert_eq!(
             row.image.as_ref().map(|img| (img.width, img.height)),
-            (i % 2 == 0).then_some((2, 3))
+            [Some((2, 3)), None, Some((7, 3)), None][i]
         );
     }
 }
@@ -201,32 +225,62 @@ fn disconnect_keeps_local_images_and_received_bodies() {
         [false, true, false]
     );
     let mut driver = Driver::new();
-
-    driver.positions = 1;
-    driver.enqueue(0, Input::Body(png()));
-    driver.apply(Notice::Disconnected);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    for i in 0..2 {
+        let url = page().join(&inputs[i].src).unwrap();
+        driver.index.insert(&page(), &inputs, i, &url);
+        assert!(driver.transport.submit(&main, i, url));
+    }
+    driver.positions = 2;
+    let id = driver.transport.id_for(0);
+    tx.send(FetchEvent::Response(id, response(page(), 404, png()).1))
+        .unwrap();
+    drop(tx);
+    driver.drain();
+    assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);
     assert!(driver.tasks.contains_key(&0));
+    assert_eq!(driver.index.rows[0].http_error, Some(404));
 }
 
 #[test]
 fn a_worker_start_releases_a_position_before_completion() {
     let mut driver = Driver::new();
 
+    let (release, blocked) = crossbeam_channel::bounded(1);
     for row in 0..WINDOW {
         driver.positions += 1;
-        driver.enqueue(row, Input::Body(png()));
+        driver.enqueue(
+            row,
+            if row == 0 {
+                Input::Block(blocked.clone())
+            } else {
+                Input::Body(png())
+            },
+        );
     }
     assert_eq!(driver.positions, WINDOW);
-    // Inject a start while the worker still owns the job.
     let task = driver.tasks[&0].clone();
-    driver.apply(Notice::Cpu(Event::Started(0)));
+    rayon::spawn(move || {
+        cpu::available().recv().unwrap();
+        task.run(cpu::Permit);
+    });
+    let started = driver.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(started, Event::Started(0)));
+    driver.apply(Notice::Cpu(started));
     assert_eq!(driver.positions, WINDOW - 1);
     assert_eq!(driver.active, 1);
     driver.positions += 1;
     driver.enqueue(WINDOW, Input::Body(png()));
     assert_eq!(driver.tasks.len(), WINDOW);
-    drop(task);
+    assert!(driver.rx.is_empty());
+    release.send(()).unwrap();
+    assert!(matches!(
+        driver.rx.recv_timeout(Duration::from_secs(5)),
+        Ok(Event::Finished(0, None))
+    ));
 }
 
 #[test]
@@ -235,6 +289,7 @@ fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
     let main = NetworkHandle::mock_with_responses(vec![response(base.clone(), 200, png())]);
     let mut driver = Driver::new();
 
+    driver.index.insert(&base, &sources(&[""]), 0, &base);
     assert!(driver.transport.submit(&main, 0, base));
     driver.positions = 1;
     let Some(Notice::Fetch(FetchEvent::Started(id, at))) = driver.receive(false) else {
@@ -296,4 +351,33 @@ fn a_wait_for_connection_uses_the_original_response_deadline() {
         6
     );
     assert!(t.deadline().is_none());
+}
+
+#[test]
+fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
+    for started in [true, false] {
+        let mut driver = Driver::new();
+        let main = NetworkHandle::mock_with_responses(vec![]);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        driver.events = Some(rx);
+        driver.index.insert(&page(), &sources(&[""]), 0, &page());
+        assert!(driver.transport.submit(&main, 0, page()));
+        driver.positions = 1;
+        let id = driver.transport.id_for(0);
+        if started {
+            tx.send(FetchEvent::Started(id, Instant::now())).unwrap();
+        }
+        let snapshot = driver.drain();
+        let deadline = driver.transport.deadline().unwrap();
+        assert!(snapshot < deadline);
+        tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
+            .unwrap();
+        assert!(driver.transport.expire(snapshot).is_empty());
+        driver.drain();
+        assert!(driver
+            .transport
+            .expire(deadline + Duration::from_millis(100))
+            .is_empty());
+        assert!(driver.tasks.contains_key(&0));
+    }
 }
