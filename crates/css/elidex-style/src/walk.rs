@@ -149,7 +149,7 @@ fn resolve_and_attach_style(
     crate::counter::apply_implicit_list_counters_from_dom(dom, entity, &mut style);
 
     // Attach ComputedStyle to the entity.
-    let _ = dom.world_mut().insert_one(entity, style.clone());
+    dom.put_style_output(entity, style.clone());
 
     // Attach AnimStyle if any animation/transition properties are set,
     // or remove stale AnimStyle so transition detection stops running.
@@ -544,10 +544,10 @@ pub(crate) fn propagate_root_overflow(dom: &mut EcsDom, document: Entity) -> Vie
     // If html has non-visible overflow on either axis, propagate from html.
     if html_over_x != Overflow::Visible || html_over_y != Overflow::Visible {
         // Reset html's overflow to visible.
-        if let Ok(mut s) = dom.world_mut().get::<&mut ComputedStyle>(html) {
+        dom.edit_style_output(html, |s: &mut ComputedStyle| {
             s.overflow_x = Overflow::Visible;
             s.overflow_y = Overflow::Visible;
-        }
+        });
         return ViewportOverflow::from_propagated(html_over_x, html_over_y);
     }
 
@@ -568,10 +568,10 @@ pub(crate) fn propagate_root_overflow(dom: &mut EcsDom, document: Entity) -> Vie
 
     if body_over_x != Overflow::Visible || body_over_y != Overflow::Visible {
         // Reset body's overflow to visible.
-        if let Ok(mut s) = dom.world_mut().get::<&mut ComputedStyle>(body) {
+        dom.edit_style_output(body, |s: &mut ComputedStyle| {
             s.overflow_x = Overflow::Visible;
             s.overflow_y = Overflow::Visible;
-        }
+        });
         return ViewportOverflow::from_propagated(body_over_x, body_over_y);
     }
 

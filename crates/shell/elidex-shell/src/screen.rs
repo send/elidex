@@ -223,6 +223,7 @@ impl Pass {
     pub fn finish(self, dom: &mut EcsDom) {
         let screen = self.screen;
         elidex_layout::layout_tree(dom, screen.viewport, &screen.fonts);
+        dom.settle_style_outputs();
         let Some(inputs) = self.before else { return };
         let Some(generation) = dom.published_screen_generation() else {
             return;

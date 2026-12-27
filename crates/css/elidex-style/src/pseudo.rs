@@ -69,7 +69,7 @@ pub(crate) fn generate_pseudo_entity(
     // `destroy_entity`) and the originating element's node document.
     let owner = dom.node_document_for_new_nodes(entity);
     let pe_entity = dom.create_text_with_owner(String::new(), owner);
-    let _ = dom.world_mut().insert_one(pe_entity, pe_style);
+    dom.put_style_output(pe_entity, pe_style);
     let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);
 
     // Insert as first child (::before) or last child (::after).

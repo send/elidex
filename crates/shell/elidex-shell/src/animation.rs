@@ -671,11 +671,11 @@ pub(crate) fn apply_samples(
     }
     // All reference fonts and underlying endpoints come from this frame's cascade.
     for (entity, animated_values) in samples {
-        if let Ok(mut style) = dom.world_mut().get::<&mut ComputedStyle>(entity) {
+        dom.edit_style_output(entity, |style: &mut ComputedStyle| {
             for (property, value) in &animated_values {
-                apply_animated_value(&mut style, property, value);
+                apply_animated_value(style, property, value);
             }
-        }
+        });
     }
 }
 
@@ -686,3 +686,5 @@ mod grammar_tests;
 mod frame_tests;
 #[cfg(test)]
 mod list_tests;
+#[cfg(test)]
+mod style_output_tests;
