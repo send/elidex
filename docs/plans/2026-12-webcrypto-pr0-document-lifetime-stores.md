@@ -230,7 +230,7 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
   | `crypto_key_states` | `CryptoKeyData::retained_bytes` (NEW) (`crates/api/elidex-api-crypto/src/key.rs`): 素材の byte 数 | `alloc_crypto_key` |
   | 残り (Global、export 関数、逆引き、cached の 2 つ、IDB の 6 つ、Cache) | 足さない | 行は固定の大きさと名前・key だけ。IDB の結果の値は heap の object で、既に数えられている |
 
-- **store の増加は store が数える。** wasmtime は store に付けた `ResourceLimiter` に、linear memory と table の作成 (`current` = 0) と増加を大きさつきで知らせる。export していないもの、start 関数や wasm の中の `memory.grow` による増加も通る (通らないのは shared memory だけ)。`HostState` に数えるだけの limiter (NEW。常に許す。table は要素数 × pointer の大きさ) を 1 つ持たせ、`WasmRuntime` の `Store::new` の 4 か所 (`git grep -n 'Store::new(' -- crates/script/elidex-wasm-runtime/src` の 5 行のうち `engine_conv.rs` の試験を除く) を、limiter を付ける 1 つの関数にまとめる。`take_grown_bytes` (NEW) が前に取った後の増加を返して 0 に戻し、host は上の 5 種類の所でそれを `gc_bytes_since_last` に足す。同じ store を複数の wrapper が持っても 2 重に数えない。許した後に確保が失敗した増加も数えるが、collect が早まるだけ。上限は置かない (`#11-vm-memory-limit` が受ける)。 **[設計原則: One issue, one way (memory を作る / 増やす経路ごとに大きさを足さない)。測定: wasmtime 51.0.2 の `runtime/limits.rs` の doc と、`runtime/vm/memory.rs`・`table.rs` の `limit_new` / 増加の呼び出し]**
+- **store の増加は store が数える。** wasmtime は store に付けた `ResourceLimiter` に、linear memory と table の作成 (`current` = 0) と増加を大きさつきで知らせる。export していないもの、start 関数や wasm の中の `memory.grow` による増加も通る (通らないのは shared memory だけ)。`HostState` に数えるだけの limiter (NEW。常に許す。table は要素数 × pointer の大きさ) を 1 つ持たせ、`WasmRuntime` の `Store::new` の 4 か所 (`git grep -n 'Store::new(' -- crates/script/elidex-wasm-runtime/src` の 5 行のうち `engine_conv.rs` の試験を除く) を、limiter を付ける 1 つの関数にまとめる。`take_grown_bytes` (NEW) が前に取った後の増加を返して 0 に戻し、host は上の所でそれを `gc_bytes_since_last` に足す。export 関数の呼び出しと `grow` では、成功でも trap や例外でも足す (trap の前に増えた memory は残る)。構築が失敗した時は store ごと落ちるので足す物が無い。同じ store を複数の wrapper が持っても 2 重に数えない。許した後に確保が失敗した増加も数えるが、collect が早まるだけ。上限は置かない (`#11-vm-memory-limit` が受ける)。 **[設計原則: One issue, one way (memory を作る / 増やす経路ごとに大きさを足さない)。測定: wasmtime 51.0.2 の `runtime/limits.rs` の doc と、`runtime/vm/memory.rs`・`table.rs` の `limit_new` / 増加の呼び出し]**
 - **検査の場所は足さない**: C2 が `Vm::unbind` に置いた `collect_if_over_threshold(0)` がそのまま働く。16 の clear が無くなるので、その検査の後に `unbind` が手放す物の一覧から IDB の行が外れる (C2 の計画の文を直す — §6.4)。
 - **上限**: bracket の終わりの後、前の GC から後に作られた到達できない行の量は `gc_threshold` を超えない (超えた turn の終わりで collect する)。1 つの長い bracket の中では main と同じ (native の中で GC が始まらないことは `#11-vm-native-call-blocks-gc` のまま)。§7 L2。
 - IDB の cursor が持つ key と範囲の copy は足さない: script が作った値と同じ大きさで、量が string を数えないのと同じ扱い。
@@ -240,6 +240,7 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 - **事実**: microtask checkpoint ごとに `idb_cleanup_transactions` が `idb_transaction_states` の全行を見て、続く `idb_schedule` の `reserve_backend` がもう一度全行を見る。終わった取引の行は、script が wrapper を持っている間と次の GC まで残るようになる。
 - **測り方**: 既存の `crates/script/elidex-js/benches/idb_put_get.rs` に group を 1 つ足す。前の bracket で作って配列に持った終わった取引を K 個 (K = 0 / 1,000 / 10,000) 置き、(a) 1 つの bracket で microtask checkpoint を 1,000 回、(b) 1 つの bracket で取引 1 つと `put` 1 つ、を 1 sample にする。main は bracket の終わりに行を落とすので、main の値は K に依らない。既存の group も測る。
 - **線**: main に対する時間の比 ≤ 1.05。走るたびの散らばりが線までの距離より大きい時は命令数で決め、比 ≤ 1.02 (`docs/plans/2026-12-serialized-value-and-idb-storage.md` §4.7 と同じ規則)。toolchain の版は同じ command の中で出す。
+- **wasm の limiter は測らない**: repo に wasm の bench は無い (`git grep -l -i 'wasm\|WebAssembly' -- '*/benches/*'` = 0 行、対照: `crates/script/elidex-js/benches/` に 3 file)。limiter が呼ばれるのは memory と table の作成と増加の時だけで、足し算 1 回。この理由を PR の説明に 1 行書く (PM 12-28)。
 - **超えた時の直し方** (順に。直した後に同じ group で測り直す): (1) `idb_cleanup_transactions` の flag の走査を、`create_transaction` が積む一覧に替える (§2.7.1 の「transactions with cleanup event loop matching the current event loop」そのもの)。(2) 終わっていない取引の数の上限を持ち、0 の時は `reserve_backend` を走査せずに戻る (既存の `idb_conn_queue_bound` と同じ形)。(3) それでも超えるなら止めて PM に上げる (C2 の先例、PM 3596)。(1)(2) は `VmInner` に field を足すので、その時は `#11-vm-inner-substruct-decomposition` の判定を PR の説明に書く。 **[測定で決める。設計原則: 設計優先 (既存の形を使う)]**
 
 ### D13. backend の差し替え (`Vm::install_idb_backend`)
@@ -363,7 +364,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 ### L. GC (VM)
 
 - **L1**: 鍵・instance・database・Cache を作って global に置き、後の bracket で global を消し、GC の後に行が無い。続けて作った新しい鍵の `type` は新しい鍵のもの (`ObjectId` の再利用で古い行に当たらない)。
-- **L2 (D11)**: timer の turn ごとに `new WebAssembly.Memory({initial: 16})` を作って捨てる。turn を重ねても `wasm_memory_storage` の行数は `gc_threshold` を 1 つの Memory の大きさで割った数を超えない。同じ形を、export していない memory を持つ `Instance` と、wasm の中の `memory.grow` で増やす `Instance` と、長い raw の HMAC の鍵の import で 1 本ずつ。加えて `elidex-wasm-runtime` の unit: 作成・table・start 関数の中の増加・`grow` が `take_grown_bytes` に 1 回ずつ現れ、2 度目は 0。
+- **L2 (D11)**: timer の turn ごとに `new WebAssembly.Memory({initial: 16})` を作って捨てる。turn を重ねても `wasm_memory_storage` の行数は `gc_threshold` を 1 つの Memory の大きさで割った数を超えない。同じ形を、export していない memory を持つ `Instance` と、wasm の中の `memory.grow` で増やす `Instance` と、`memory.grow` の後に trap する export 関数 (例外を受けた後も量に足されている) と、長い raw の HMAC の鍵の import で 1 本ずつ。加えて `elidex-wasm-runtime` の unit: 作成・table・start 関数の中の増加・`grow` が `take_grown_bytes` に 1 回ずつ現れ、2 度目は 0。
 
 ### S. shell (文書を替える試験)
 
