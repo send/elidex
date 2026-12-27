@@ -361,7 +361,7 @@ async fn reused_h2_disconnect_before_response_retries_only_idempotent_requests()
     retry_h2("GET", &[], true).await;
 }
 #[tokio::test]
-async fn full_connection_is_skipped() {
+async fn full_connection_waits_for_the_next_stream() {
     let (mut transport, peer, req) = setup().await;
     Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -377,22 +377,41 @@ async fn full_connection_is_skipped() {
                 s
             } => s
         };
-        let (second, mut tcp) = tokio::join!(transport.send(&req, None), handshake(&peer));
-        second.unwrap();
+        let mut short = req.clone();
+        short.url.set_path("/short");
+        transport
+            .deadline_override
+            .set((short.url.clone(), Duration::from_millis(100)))
+            .unwrap();
+        let cancel = crate::CancelHandle::new();
+        let mut cancelled = Box::pin(transport.send(&req, Some(&cancel)));
+        let mut expired = Box::pin(transport.send(&short, None));
+        assert!(cancelled.as_mut().now_or_never().is_none());
+        assert!(expired.as_mut().now_or_never().is_none());
+        assert_eq!(transport.waiting(), 2);
+        cancel.cancel();
+        assert_eq!(cancelled.await.unwrap_err().kind, NetErrorKind::Cancelled);
+        assert_eq!(expired.await.unwrap_err().kind, NetErrorKind::Timeout);
+        assert_eq!(transport.waiting(), 0);
+        // Stream 3 still belongs to the first surviving request.
+        let mut second = Box::pin(transport.send(&req, None));
+        assert!(second.as_mut().now_or_never().is_none());
+        assert_eq!(transport.pool.waiting(), 1);
         stream
             .write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 1, 0x88])
             .await
             .unwrap();
         first.await.unwrap();
-        // An old completion must leave the replacement available.
         let next = async {
-            headers(&mut tcp, 3).await;
-            tcp.write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 3, 0x88])
+            headers(&mut stream, 3).await;
+            stream
+                .write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 3, 0x88])
                 .await
                 .unwrap();
         };
-        let (third, ()) = tokio::join!(transport.send(&req, None), next);
-        third.unwrap();
+        let (result, ()) = tokio::join!(second, next);
+        result.unwrap();
+        assert!(peer.accept().now_or_never().is_none());
     })
     .await
     .unwrap();
@@ -713,4 +732,68 @@ async fn split_h1_delimiter_counts_only_body_bytes_and_requires_flush() {
     assert!(!progress.complete());
     stream.flush().await.unwrap();
     assert!(progress.complete());
+}
+
+#[tokio::test]
+async fn fresh_retry_waits_behind_an_earlier_dial_after_eof() {
+    for outcome in [
+        NetErrorKind::Cancelled,
+        NetErrorKind::Timeout,
+        NetErrorKind::Other,
+    ] {
+        let (_, peer, request) = setup().await;
+        let transport = HttpTransport::with_config(TransportConfig {
+            allow_private_ips: true,
+            max_connections_per_origin: 1,
+            request_timeout: Duration::from_secs(2),
+            ..Default::default()
+        });
+        let cancel = crate::CancelHandle::new();
+        let client = async {
+            transport.send(&request, None).await.unwrap();
+            transport
+                .send(&request, Some(&cancel))
+                .await
+                .unwrap_err()
+                .kind
+        };
+        let server = async {
+            let (mut first, _) = peer.accept().await.unwrap();
+            head(&mut first).await;
+            first.write_all(OK).await.unwrap();
+            assert!(head(&mut first).await.starts_with(b"GET "));
+            // Queue the competing dial before EOF releases the only slot.
+            let mut dial = Box::pin(transport.pool.acquire(&request.url, false, true));
+            assert!(dial.as_mut().now_or_never().is_none());
+            drop(first);
+            let held = dial.await.unwrap();
+            let (_competitor, _) = peer.accept().await.unwrap();
+            while transport.waiting() != 1 {
+                tokio::task::yield_now().await;
+            }
+            if outcome == NetErrorKind::Cancelled {
+                cancel.cancel();
+            }
+            if outcome != NetErrorKind::Other {
+                while transport.waiting() != 0 {
+                    tokio::task::yield_now().await;
+                }
+            }
+            drop(held);
+            transport.pool.release_h1(&request.url);
+            if outcome == NetErrorKind::Other {
+                let (mut retry, _) = peer.accept().await.unwrap();
+                assert!(head(&mut retry).await.starts_with(b"GET "));
+                drop(retry);
+            }
+        };
+        let (kind, ()) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
+        assert_eq!(kind, outcome);
+        assert_eq!(transport.waiting(), 0);
+        assert!(peer.accept().now_or_never().is_none());
+    }
 }

@@ -8,7 +8,7 @@ use std::sync::{
 };
 use tokio::sync::watch;
 
-struct State {
+pub(super) struct State {
     limit: usize,
     active: usize,
     ended: bool,
@@ -52,6 +52,10 @@ impl Flow {
 
     pub(crate) fn ended(&self) -> bool {
         self.state.borrow().ended
+    }
+
+    pub(super) fn subscribe(&self) -> watch::Receiver<State> {
+        self.state.subscribe()
     }
 
     pub(super) fn reserve(&self) -> bool {
