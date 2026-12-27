@@ -208,7 +208,7 @@ impl<'a> Walk<'a> {
             CharacterEscaping::HtmlFragment if in_raw_text => html.extend(text.units()),
             CharacterEscaping::HtmlFragment => escape_html(text, html),
             CharacterEscaping::XmlSerialization => {
-                crate::xml_serialization::push_xml_text(html, text.units())
+                crate::xml_serialization::push_xml_text(html, text.units());
             }
         }
     }
@@ -217,7 +217,7 @@ impl<'a> Walk<'a> {
         match self.escaping {
             CharacterEscaping::HtmlFragment => escape_attr(html, units),
             CharacterEscaping::XmlSerialization => {
-                crate::xml_serialization::push_xml_attribute_value(html, units)
+                crate::xml_serialization::push_xml_attribute_value(html, units);
             }
         }
     }
