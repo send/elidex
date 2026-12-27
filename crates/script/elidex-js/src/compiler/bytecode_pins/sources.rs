@@ -64,6 +64,26 @@ const STORES: &[(&str, &str, bool)] = &[
     ("assign-right-compound", "x += y = 1;", false),
 ];
 
+/// The place where every one of [`STORES`] stands: each store to a global name
+/// that nothing in the source declares.
+const EVERY_STORE: &str = "global-top";
+
+/// The stores of the other places, one for each way to emit a store.
+const FEW_STORES: &[&str] = &[
+    "assign",
+    "assign-value",
+    "add",
+    "logical-or",
+    "pre-inc",
+    "post-dec",
+    "var-init",
+    "for-of",
+    "for-in",
+    "array-default",
+    "object-rest",
+    "var-object-pattern",
+];
+
 /// Where the statement of a store stands: name, the text before and after it,
 /// and whether a `var x` is allowed there.
 const PLACES: &[(&str, &str, &str, bool)] = &[
@@ -221,7 +241,8 @@ const OTHERS: &[(&str, &str)] = &[
     ("typeof/property", "typeof o.x;"),
 ];
 
-/// Constructs that exist only in a class.
+/// Global stores in the code of a class, which is strict in any script
+/// (ECMA-262 §11.2.2).
 const CLASSES: &[(&str, &str)] = &[
     ("class/constructor", "class C { constructor() { x = 1; } }"),
     (
@@ -266,12 +287,13 @@ const NESTED: &[(&str, &str)] = &[
     ),
 ];
 
-/// The constructs that are valid with and without a directive.
+/// The sources of both corpora, without a directive.
 fn shared() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for &(place, before, after, var_allowed) in PLACES {
         for &(store, statement, is_var) in STORES {
-            if var_allowed || !is_var {
+            let wanted = place == EVERY_STORE || FEW_STORES.contains(&store);
+            if wanted && (var_allowed || !is_var) {
                 out.push((
                     format!("{place}/{store}"),
                     format!("{before}{statement}{after}"),
@@ -284,6 +306,7 @@ fn shared() -> Vec<(String, String)> {
         .map(|&(name, text)| (format!("suspend/{name}"), text.to_string()));
     out.extend(suspending);
     out.extend(owned(OTHERS));
+    out.extend(owned(CLASSES));
     out
 }
 
@@ -295,7 +318,6 @@ fn owned(list: &'static [(&str, &str)]) -> impl Iterator<Item = (String, String)
 pub(super) fn strict_sources() -> Vec<Source> {
     shared()
         .into_iter()
-        .chain(owned(CLASSES))
         .map(|(name, text)| Source {
             name,
             text: format!("{DIRECTIVE}{text}"),

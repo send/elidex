@@ -4,8 +4,10 @@
 //! starts with a Use Strict Directive (ECMA-262 §11.2.1), so every function
 //! in its dump is strict code. `non_strict.txt` holds the same constructs
 //! without the directive, and the `nested/` sources, in which a directive
-//! makes one function of the source strict and not the others. Constructs that
-//! exist only in a class are in `strict.txt` alone.
+//! makes one function of the source strict and not the others.
+//!
+//! `non_strict.txt` has strict code too: the functions that a `nested/`
+//! directive covers, and the code of the `class/` sources (§11.2.2).
 //!
 //! Each entry is the source, the text of `disassemble_script` and the bytes of
 //! every function, in the order the disassembler prints them. A function is
@@ -18,7 +20,10 @@
 //! PR outside the LegacySemantics program that changes what the compiler emits
 //! renews both files, with the diff in its review. A PR of that program never
 //! renews `strict.txt`; in `non_strict.txt` it changes only the sites it
-//! switches on.
+//! switches on, and none in strict code.
+//!
+//! CI runs the tests with all features. The rows without `compat-webapi` are
+//! run by hand for each PR of the program.
 
 mod sources;
 
@@ -101,7 +106,9 @@ fn check(file: &str, pinned: &str, sources: &[Source]) {
     let whole: String = actual.iter().map(|(_, text)| text.as_str()).collect();
 
     if std::env::var(RENEW).is_ok_and(|v| v == "1") {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let crate_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+            .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time");
+        let path = std::path::Path::new(&crate_dir)
             .join("src/compiler/bytecode_pins")
             .join(file);
         std::fs::write(&path, &whole).expect("write the pinned text");
