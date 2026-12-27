@@ -4,7 +4,7 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{BoxSizing, ComputedStyle, Dimension};
 
 use crate::IntrinsicSizes;
-use crate::{get_style, resolve_margins, sanitize, sanitize_border, sanitize_padding};
+use crate::{get_style, resolve_margins, resolve_padding, sanitize, sanitize_border};
 
 /// A preferred or maximum size as the contribution reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,7 +23,7 @@ pub enum Stated {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OwnSizing {
     pub preferred: Stated,
-    /// The minimum size; a percentage is zero (CSS Sizing 3 §5.2.1 rule 4).
+    /// The minimum size; a cyclic percentage is zero (CSS Sizing 3 §5.2.1 rule 4).
     pub min: f32,
     /// The maximum size; `Auto` is no maximum.
     pub max: Stated,
@@ -36,9 +36,9 @@ pub struct OwnSizing {
     /// The other axis's minimum size, if it is a length, taken through the natural ratio. Only
     /// rule 3 reads it (§5.2.1 resolves a percentage minimum of the other axis against zero).
     pub transferred_min: Option<f32>,
-    /// Padding plus border on the axis, percentages as zero (§5.2.1 rule 4).
+    /// Padding plus border on the axis, cyclic percentages as zero (§5.2.1 rule 4).
     pub edges: f32,
-    /// Margins on the axis; `auto` and percentages as zero (§5.2.1 rule 4).
+    /// Margins on the axis; `auto` and cyclic percentages as zero (§5.2.1 rule 4).
     pub margins: f32,
 }
 
@@ -103,23 +103,55 @@ impl OwnSizing {
     }
 }
 
+impl OwnSizing {
+    /// The content size where it does not depend on the contents: a length, or what the box
+    /// leaves of `available`, the size of its containing block.
+    pub(super) fn content_size_in(&self, available: Option<f32>) -> Option<f32> {
+        let size = match self.preferred {
+            Stated::Length(size) => size,
+            Stated::Auto | Stated::Cyclic(_) => available? - self.margins - self.edges,
+        };
+        Some(
+            self.maximum()
+                .map_or(size, |max| size.min(max))
+                .max(self.min),
+        )
+    }
+
+    /// The most that the content size can be, in a containing block of at most `available`.
+    pub(super) fn content_limit_in(&self, available: Option<f32>) -> Option<f32> {
+        self.content_size_in(available)
+            .or_else(|| self.maximum().map(|max| max.max(self.min)))
+    }
+
+    fn maximum(&self) -> Option<f32> {
+        match self.max {
+            Stated::Length(max) => Some(max),
+            Stated::Auto | Stated::Cyclic(_) => None,
+        }
+    }
+}
+
 /// A box's own sizing on the horizontal or vertical axis (CSS Sizing 3 §5.2). Reads the style
 /// and the natural size; walks nothing.
 #[must_use]
 pub fn own_sizing(dom: &EcsDom, entity: Entity, horizontal: bool) -> OwnSizing {
     let style = get_style(dom, entity);
-    own_sizing_of(dom, entity, &style, horizontal)
+    own_sizing_of(dom, entity, &style, horizontal, None)
 }
 
+/// `reference`: what percentages on the axis resolve against, or `None` where they are cyclic.
 pub(super) fn own_sizing_of(
     dom: &EcsDom,
     entity: Entity,
     style: &ComputedStyle,
     horizontal: bool,
+    reference: Option<f32>,
 ) -> OwnSizing {
-    let padding = sanitize_padding(style);
+    let basis = reference.unwrap_or(0.0);
+    let padding = resolve_padding(style, basis);
     let border = sanitize_border(style);
-    let margin = resolve_margins(style, 0.0);
+    let margin = resolve_margins(style, basis);
     let (edges, margins, other_edges) = if horizontal {
         (
             padding.horizontal() + border.horizontal(),
@@ -157,17 +189,17 @@ pub(super) fn own_sizing_of(
         }
     };
     let stated = |dim: &Dimension| {
-        if dim.depends_on_percentage() {
+        if reference.is_none() && dim.depends_on_percentage() {
             Stated::Cyclic(content_box(
                 dim.used_value(Some(0.)).unwrap_or_default(),
                 edges,
             ))
         } else {
-            dim.used_value(None)
+            dim.used_value(reference)
                 .map_or(Stated::Auto, |px| Stated::Length(content_box(px, edges)))
         }
     };
-    let min = content_box(min.used_value(Some(0.)).unwrap_or_default(), edges);
+    let min = content_box(min.used_value(Some(basis)).unwrap_or_default(), edges);
     let natural = crate::helpers::replaced_size(dom, entity, None);
     let transferred_min = natural.and_then(|natural| natural.ratio).and_then(|ratio| {
         other_min.used_value(Some(0.)).map(|px| {

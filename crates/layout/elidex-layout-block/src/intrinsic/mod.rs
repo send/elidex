@@ -22,6 +22,8 @@ pub use block::{compute_block_intrinsic, compute_flex_intrinsic};
 pub use own::{own_sizing, OwnSizing, Stated};
 pub use table::compute_table_intrinsic;
 
+use floats::{Floats, Room};
+
 #[cfg(test)]
 thread_local! {
     /// The entity whose measures are counted, and the calls of a measure entry
@@ -117,8 +119,8 @@ pub fn compute_intrinsic_sizes(
         width: None,
         height: None,
     };
-    own::own_sizing_of(dom, entity, &style, horizontal)
-        .border_box(|| content_sizes_of(dom, entity, &style, indefinite, env))
+    own::own_sizing_of(dom, entity, &style, horizontal, None)
+        .border_box(|| content_sizes_of(dom, entity, &style, indefinite, env, None))
 }
 
 /// Min-content and max-content sizes of `entity`'s content box on its own inline axis (CSS
@@ -138,20 +140,33 @@ pub fn content_sizes(
     #[cfg(test)]
     count_measure(entity);
     let style = get_style(dom, entity);
-    content_sizes_of(dom, entity, &style, reference, env)
+    content_sizes_of(dom, entity, &style, reference, env, None)
 }
 
 /// Outer contribution of `child` on its container's inline axis: the box rule over the content
-/// sizes, with padding, border and the margins on that axis (CSS Sizing 3 §2.2, §5.2.1). A
-/// child in the orthogonal flow gives its block extent, from a probe layout at its max-content
-/// inline size. `reference` as for [`content_sizes`]: the container's content box, where
-/// definite.
+/// sizes, with padding, border and the margins on that axis (CSS Sizing 3 §2.2, §5.2.1).
+/// `reference` as for [`content_sizes`]: the container's content box, where definite.
 pub fn intrinsic_contribution(
     dom: &mut EcsDom,
     child: Entity,
     container_flow: WritingModeContext,
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
+) -> IntrinsicSizes {
+    let room = Room::default();
+    contribution(dom, child, container_flow, reference, env, room, None)
+}
+
+/// [`intrinsic_contribution`] in a container with the inline size `room`. `floats` are those
+/// that the child shares with its container, if it does; it leaves them as they are after it.
+fn contribution(
+    dom: &mut EcsDom,
+    child: Entity,
+    container_flow: WritingModeContext,
+    reference: Size<Option<f32>>,
+    env: &LayoutEnv<'_>,
+    room: Room,
+    floats: Option<&mut Floats>,
 ) -> IntrinsicSizes {
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
@@ -160,25 +175,49 @@ pub fn intrinsic_contribution(
     count_measure(child);
     let style = get_style(dom, child);
     let horizontal = container_flow.is_horizontal();
-    let own = own::own_sizing_of(dom, child, &style, horizontal);
-    if style.writing_mode.is_horizontal() == horizontal {
-        return own.contribution(|| content_sizes_of(dom, child, &style, reference, env));
+    let own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
+    if style.writing_mode.is_horizontal() != horizontal {
+        // The child's block size: a length, or else that of a probe layout at its max-content
+        // inline size. The rows of a table can make it larger than its length (CSS Tables 3
+        // §3.10.1), so a table is probed too; without probes its length can be too little.
+        let table = matches!(style.display, Display::Table | Display::InlineTable);
+        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe) {
+            return own.contribution(IntrinsicSizes::default);
+        }
+        let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
+        return IntrinsicSizes {
+            min_content: extent,
+            max_content: extent,
+        };
     }
-    let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
-    IntrinsicSizes {
-        min_content: extent,
-        max_content: extent,
+    if let Some(floats) = floats {
+        // Asked also where the child's size is a length: its floats can count outside it.
+        let mut inside = floats.inside(&style, &own, container_flow);
+        let content = content_sizes_of(dom, child, &style, reference, env, Some(&mut inside));
+        floats.leave(&inside);
+        return own.contribution(|| content);
     }
+    own.contribution(|| {
+        let mut content = content_sizes_of(dom, child, &style, reference, env, None);
+        // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
+        if let Some(limit) = room.limit {
+            let available = limit - own.margins - own.edges;
+            content.max_content = content.max_content.min(available.max(content.min_content));
+        }
+        content
+    })
 }
 
 /// The content measure of `entity`, with `style` its style, on its own inline axis: a replaced
-/// box answers with its natural size, any other through the environment's dispatch.
+/// box answers with its natural size, any other through the environment's dispatch, or beside
+/// `floats` if it is a block that shares them with its container.
 fn content_sizes_of(
     dom: &mut EcsDom,
     entity: Entity,
     style: &ComputedStyle,
     mut reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
+    floats: Option<&mut Floats>,
 ) -> IntrinsicSizes {
     let horizontal = style.writing_mode.is_horizontal();
     if horizontal {
@@ -222,7 +261,10 @@ fn content_sizes_of(
         beside_blocks: false,
         reference,
     };
-    env.dispatch.content_sizes(dom, &question, env)
+    match floats {
+        Some(floats) => block::block_sizes(dom, &question, env, floats),
+        None => env.dispatch.content_sizes(dom, &question, env),
+    }
 }
 
 /// Composed children that can contribute in-flow boxes or inline text.
