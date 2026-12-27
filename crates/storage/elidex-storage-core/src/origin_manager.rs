@@ -110,8 +110,8 @@ type ConnectionMap = HashMap<(OriginKey, StorageType), Arc<Mutex<SqliteConnectio
 /// directory under `profile_dir/origins/`. Web Storage keeps its JSON files
 /// under `profile_dir/localStorage/` by default.
 ///
-/// Uses per-connection locking (`Arc<Mutex<SqliteConnection>>`) so that
-/// operations on unrelated origins do not serialize against each other.
+/// SQLite connections have separate locks (`Arc<Mutex<SqliteConnection>>`)
+/// so SQLite operations on unrelated origins do not serialize against each other.
 /// The global `connections` mutex is held only briefly for map lookups/inserts.
 pub struct OriginStorageManager {
     profile_dir: PathBuf,

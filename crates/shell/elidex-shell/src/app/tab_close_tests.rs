@@ -124,6 +124,59 @@ fn a_close_does_not_wait_and_the_tab_goes_when_its_thread_has_ended() {
 }
 
 #[test]
+fn new_tabs_share_local_storage_before_persistence() {
+    use std::io::{BufRead, BufReader, Write};
+
+    // A file in place of the profile directory keeps the per-turn flush from
+    // reaching disk. The second page can only get the value from the live registry.
+    let profile = std::env::temp_dir().join(format!("elidex-tabs-{}", uuid::Uuid::new_v4()));
+    std::fs::File::create_new(&profile).unwrap();
+    let mut app = threaded_app();
+    app.origin_storage = elidex_storage_core::OriginStorageManager::new(profile.clone());
+    app.network_process = Some(spawn_network_process(client(true)));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let html =
+            "<script>localStorage.setItem('k', (localStorage.getItem('k') || '') + 'x')</script>";
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.unwrap();
+            stream.set_read_timeout(Some(LIMIT)).unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                html.len()
+            )
+            .unwrap();
+        }
+    });
+    for expected in ["x", "xx"] {
+        app.handle_chrome_action_threaded(ChromeAction::NewTab);
+        app.handle_chrome_action_threaded(ChromeAction::Navigate(format!("{origin}/{expected}")));
+        let tab = app.tab_manager.as_ref().unwrap().active_tab().unwrap();
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "waiting for the page's storage change");
+            if let ContentToBrowser::StorageChanged { new_value, .. } =
+                tab.channel.recv_timeout(left).unwrap()
+            {
+                assert_eq!(new_value.as_deref(), Some(expected));
+                break;
+            }
+        }
+    }
+    app.tab_manager.as_mut().unwrap().shutdown_all();
+    server.join().unwrap();
+    std::fs::remove_file(profile).unwrap();
+}
+
+#[test]
 fn a_repeated_close_removes_a_tab_that_does_not_end_only_after_the_grace() {
     let profile = std::env::temp_dir().join(format!("elidex-close-{}", uuid::Uuid::new_v4()));
     let mut app = threaded_app();
