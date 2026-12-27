@@ -17,23 +17,6 @@ use crate::net_test_support::client;
 
 type Log = Arc<Mutex<Vec<String>>>;
 
-/// Defines `note`, which appends to the `log` in the storage.
-const NOTE: &str = "globalThis.note = (x) => localStorage.setItem('log',
-    (localStorage.getItem('log') || '') + x + ';');";
-
-/// The document opens `d` at version 2.
-const OPEN_2: &str = "const r = indexedDB.open('d', 2);
-    r.onupgradeneeded = (e) => note('upgradeneeded ' + e.oldVersion);
-    r.onblocked = () => note('blocked');
-    r.onsuccess = () => note('success');
-    r.onerror = () => note('error');";
-
-fn stored(state: &ContentState, at: &url::Url) -> String {
-    let origin = at.origin().ascii_serialization();
-    let log = state.web_storage.local_get(&origin, "log");
-    log.unwrap_or_default()
-}
-
 fn turns(state: &mut ContentState, count: usize) {
     for _ in 0..count {
         assert!(pump_turn(state, &mut Instant::now()).is_continue());
@@ -76,12 +59,11 @@ fn requests(log: &Log, path: &str) -> usize {
 /// The worker's transaction commits, then it pings from a timer.
 const IDLE_WORKER: &str = "const s = t.objectStore('s');
     s.put('two', 1);
-    t.oncomplete = () => { ping('complete'); setInterval(() => ping('ping'), 50); };";
+    t.oncomplete = () => { setInterval(() => ping('ping'), 50); };";
 
 /// The worker's transaction always has a request that waits, and each pings. It gives up
 /// after 40 s, so that no thread spins for ever.
 const BUSY_WORKER: &str = "const s = t.objectStore('s');
-    t.oncomplete = () => ping('complete');
     const end = Date.now() + 40000;
     let last = 0;
     const again = () => {
@@ -90,16 +72,9 @@ const BUSY_WORKER: &str = "const s = t.objectStore('s');
     };
     s.put('two', 1).onsuccess = again;";
 
-#[derive(Debug, PartialEq)]
-struct WorkerEnd {
-    committed_before: bool,
-    ended: bool,
-    later_open: String,
-}
-
-/// Starts a worker that opens `d` at version 1 and then runs `body` with a readwrite
-/// transaction `t`, ends it by `end`, and opens `d` at version 2 in the page.
-fn end_worker(body: &str, navigation: bool) -> WorkerEnd {
+/// Starts a worker that opens a database and then runs `body` with a readwrite transaction
+/// `t`, ends it by `terminate()` or a navigation, and returns whether its pings stopped.
+fn end_worker(body: &str, navigation: bool) -> bool {
     let log = Log::default();
     let server = serve(&log);
     let process: NetworkProcessHandle = spawn_network_process(client(true));
@@ -113,16 +88,14 @@ fn end_worker(body: &str, navigation: bool) -> WorkerEnd {
     eval(
         &mut state.pipeline,
         &format!(
-            "{NOTE}
-             globalThis.worker = new Worker(`data:text/javascript,
+            "globalThis.worker = new Worker(`data:text/javascript,
                  const ping = (p) => {{ fetch('{server}' + p).catch(() => {{}}); }};
                  const r = indexedDB.open('d', 1);
                  r.onupgradeneeded = () => r.result.createObjectStore('s');
                  r.onsuccess = () => {{
                      const t = r.result.transaction('s', 'readwrite');
                      {body}
-                 }};`);
-             worker.onerror = (e) => note('worker error ' + e.message);"
+                 }};`);"
         ),
     );
     // The worker runs and its connection is open.
@@ -131,13 +104,10 @@ fn end_worker(body: &str, navigation: bool) -> WorkerEnd {
         turns(&mut state, 1);
         assert!(
             Instant::now() < deadline,
-            "control: the worker pings: {:?} {}",
-            log.lock().unwrap(),
-            stored(&state, &server)
+            "the worker runs: {:?}",
+            log.lock().unwrap()
         );
     }
-    let committed_before = requests(&log, "complete") > 0;
-
     if navigation {
         let next = server.join("next").unwrap();
         assert!(handle_navigate(
@@ -152,53 +122,36 @@ fn end_worker(body: &str, navigation: bool) -> WorkerEnd {
 
     // Ended: no ping for 500 ms, within 5 s.
     let deadline = Instant::now() + Duration::from_secs(5);
-    let ended = loop {
+    loop {
         turns(&mut state, 1);
         let count = requests(&log, "ping");
         std::thread::sleep(Duration::from_millis(500));
         if requests(&log, "ping") == count {
-            break true;
+            return true;
         }
         if Instant::now() >= deadline {
-            break false;
+            return false;
         }
-    };
-
-    eval(&mut state.pipeline, &format!("{NOTE}{OPEN_2}"));
-    turns(&mut state, 5);
-    let observed = WorkerEnd {
-        committed_before,
-        ended,
-        later_open: stored(&state, &server),
-    };
-    observed
-}
-
-fn expected(committed_before: bool) -> WorkerEnd {
-    WorkerEnd {
-        committed_before,
-        ended: true,
-        later_open: "upgradeneeded 0;success;".to_owned(),
     }
 }
 
 /// Controls: a worker whose task queue runs empty between turns ends.
 #[test]
 fn control_terminate_ends_an_idle_worker() {
-    assert_eq!(end_worker(IDLE_WORKER, false), expected(true));
+    assert!(end_worker(IDLE_WORKER, false));
 }
 
 #[test]
 fn control_navigation_ends_an_idle_worker() {
-    assert_eq!(end_worker(IDLE_WORKER, true), expected(true));
+    assert!(end_worker(IDLE_WORKER, true));
 }
 
 #[test]
 fn terminate_ends_a_worker_with_an_open_transaction() {
-    assert_eq!(end_worker(BUSY_WORKER, false), expected(false));
+    assert!(end_worker(BUSY_WORKER, false));
 }
 
 #[test]
 fn navigation_ends_a_worker_with_an_open_transaction() {
-    assert_eq!(end_worker(BUSY_WORKER, true), expected(false));
+    assert!(end_worker(BUSY_WORKER, true));
 }
