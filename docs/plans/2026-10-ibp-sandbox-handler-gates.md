@@ -41,6 +41,14 @@ implemented is N4's (edge n3; O1); (iii) the slot `#11-unhandledrejection-dispat
 (owner core VM, reachability unconfirmed, re-eval 2026-11-30); (iv) the node memo's "§13.4 step 10" is N9's to correct
 (§0.3).
 
+**With T3** of the EH-attrs umbrella (its T3 memo `docs/plans/2026-10-eh-attrs-t3-target-determination.md` §5.2 and
+§8.3 item 2, "the T3 memo"; PM decision 3772): C8g inverts at T3, not at slice b's S-5, because T3 processes and marks a
+DOMParser build's elements at their creation, so the insertion writes nothing over the callback. T3 closes NR8 (a) for
+every element that a clone, a fragment parse, a DOMParser build or the pre-bind parse created; elements created while
+unbound stay (`#11-unbound-attribute-writes-bypass-consumers`). Edited in place: the open-items paragraph above, §0.3
+P-N5, §2, §3.1, §5.4 NR8's pins, §6's preamble and C8g's row, §7's NR8 (a) row and own-deferral count, §8 x4 and records
+item 9, §9, §10 O8. The entries below keep their text.
+
 **Rev 4.5** (2026-10-31, draft) — Step 4.5 on rev 4.4 (`dc2e6faf`; CRIT 0 / IMP 1 / MIN 5; disposition §10.5) and PM
 decisions 105, 108 and 109 (108: no further plan-review; the next gate is the external reviewer on the PR). IMP-1 (PM
 decision 109): the node memo's counting rule (§5.2, in place) separates the effective-node-document proxy's windows
@@ -165,7 +173,7 @@ its exception to the node memo's `:12-14` / A114 idiom; §8 records the post-app
 No item is open for plan-review (§10): O1, O2, O5 and O8 are decided by the PM, O3, O4, O6, O7 by the arguments in
 §10. **O8** (the EH-attrs umbrella's O5) is decided by PM decision 90 (the user's choice B1, 2026-10-31): the umbrella's
 §L lens classifies NR8 (a) (§5.4) as worse, §L's order-only verdict stands, and N1 lands after slice a with NR8 (a) as
-a defect that slice b's S-5 closes. Whether N1 may land is governed by the node memo's §5.1 interim-window claim
+a defect that T3 closes. Whether N1 may land is governed by the node memo's §5.1 interim-window claim
 (`:540-541`), not by §L's lens (§9).
 
 ## §0. Frame, premises, decisions
@@ -331,12 +339,12 @@ Paths are abbreviated after first use: `elidex-js/src/…` = `crates/script/elid
   `removeAttribute`) and K-3 (IDL) hold for ordinary pairs of an element with at most one deliverable ordinary handler
   attribute (D-8); H-P16 measures this at `3cd84a04`. So the pending-source bit is exact for every C8-family cell
   (each uses `onclick` on a `div` or `button` that is marked at its first handler write, or carries no content
-  attribute at all; §6), and not exact in two classes slice a leaves to slice b (S-5): Window-delegating pairs, and an
+  attribute at all; §6), and not exact in two classes slice a leaves to T3: Window-delegating pairs, and an
   element given two or more deliverable ordinary attributes by a silent writer and written before its first
   processing. §5.4 NR8 derives N1's outcome in both: in the first it is HEAD's or the spec's; the second is a defect —
 dispatch runs nothing, as at HEAD, where the spec runs the written callback, and the getter reads null where HEAD reads
 a function compiled from the attribute and the spec the callback (the EH-attrs umbrella's §L lens classifies it as
-worse; N1 lands with it as a defect that slice b's S-5 closes: §10 O8, PM decision 90). Everything in
+worse; N1 lands with it as a defect that T3 closes: §10 O8, PM decision 90). Everything in
   this memo that depends on "a move does not re-raw" cites K-1 to K-3 with these qualifiers (§2 H3 × H4, §4.2, §6
   C8b(iv), C8c, C8d).
 
@@ -532,7 +540,7 @@ Pairs:
   pairs only (X-W), and K-2 / K-3 only on an element with at most one deliverable ordinary handler attribute (D-8).
   Every C8-family cell (C8, C8b–C8e, C30, C31) is inside that form (§6 preamble); C8g (NR8 (a)'s window pin) and C8h
   (NR8 (b)'s spec pin) are outside it by design. Outside it — Window-delegating pairs, and the multi-attribute case — the
-  insertion can still set the bit over a callback; those are slice b's (S-5), and N1's outcome there is NR8. At
+  insertion can still set the bit over a callback; those are T3's, and N1's outcome there is NR8. At
   `fd6955e8` every insertion set the bit again (H-P16, P-N5), so N1's implementation PR is based on slice a (§9).
 - **H3 × H5** — arm 3 is the only position in which the composition is consulted, so "the compile gate is the only
   scripting-disabled reader on handler paths" (H5) and "the gate runs at most once per reconcile, for a raw value only" (H3) are
@@ -857,10 +865,10 @@ are written there. G4 checks both files.
     and the spec's getter is null as well (the event handler IDL attribute's getter steps 1–2: *determine the target of
     an event handler* step 3 returns null for an element whose node document is not an active document; `webref body
     html event-handler-idl-attributes`, 2026-10-28). N1 moves to the spec there.
-  Pins: **C8g** (window pin for (a), §6); **C8h** (spec pin for (b)'s element-targeted half, §6; rev 4.1 A3 MIN). Slice b's S-5 is the closer the EH-attrs umbrella declares for both classes
-  (its §1.5); C8g is the window pin that flips to C8b's expectation then. The umbrella's §L lens reaches (a) as a
+  Pins: **C8g** (window pin for (a), §6); **C8h** (spec pin for (b)'s element-targeted half, §6; rev 4.1 A3 MIN). T3 closes both classes
+  (the T3 memo §5.2, D-T7); C8g is the window pin that flips to C8b's expectation then. The umbrella's §L lens reaches (a) as a
   classification (worse); N1 lands with (a) as a defect, recorded under `#11-eh-attrs-creation-time-call-sites` defect
-  (1) and closed by S-5 (§10 O8, PM decision 90; §7; §8 records item 9).
+  (1) and closed by T3 (§10 O8, PM decision 90; §7; §8 records item 9).
 
 ## §6. Test and coverage plan
 
@@ -875,8 +883,8 @@ wins) and K-3 (an IDL write wins), each in its slice-a form — ordinary pairs o
 element with at most one deliverable ordinary handler attribute (D-8). Every C8-family cell (C8, C8b–C8e, C30, C31)
 uses `onclick` on a `div` or `button` — an ordinary pair — on an element that either carries no content attribute
 (IDL-set arms) or gets its one handler attribute by `setAttribute`, which marks it at that write (T-a3, H-P16); so
-each is inside that form, and a later move never re-raws it. The multi-attribute and Window-delegating cases are slice
-b's (S-5); both change an N1 outcome (rev 4.1 A3 MIN): NR8 (a) away from the spec, pinned by the window pin C8g, and
+each is inside that form, and a later move never re-raws it. The multi-attribute and Window-delegating cases are
+T3's; both change an N1 outcome (rev 4.1 A3 MIN): NR8 (a) away from the spec, pinned by the window pin C8g, and
 NR8 (b)'s element-targeted half toward it (the getter reads null where HEAD compiled), pinned by C8h. **Check, not edit** (EH-attrs
 umbrella §8.4 item 9): no N1 cell builds initial HTML through a shell pipeline — the VM cells build every
 handler-carrying element by script after bind (`with_el`), and `tests_call_listener.rs` seeds `EventListeners`
@@ -899,7 +907,7 @@ fails under an arm 3 that takes the source.
 | C8f (NEW) | the decision without a VM (H6): an `EcsDom` entity with an `EventListeners` component and a gate spy (a closure that records its calls and returns a fixed verdict): (i) `set_uncompiled` then `mark_cleared`, spy → true: `Deactivated`, spy not called; (ii) a fresh `add_event_handler` entry (no source), spy → true: `Unchanged`, spy not called; (iii) `set_uncompiled(src)`, spy → true: `Suppressed`, spy called once, `uncompiled_source(id) == Some(src)` after, and a second call returns `Suppressed` again; (iv) `set_uncompiled(src)`, spy → false: `Compile(src)`, `uncompiled_source(id) == None` after; (v) an entity without `EventListeners`: `Unchanged`, spy not called | `elidex-script-session/src/event_handler_reconcile.rs` `#[cfg(test)]` |
 | C28b | C28's sandboxed twin: a detached owner-`None` element with a raw handler in a no-`allow-scripts` realm → never compiled, never runs (the settings clause first) | `tests_call_listener.rs:188` (survives; renamed or annotated as C28b) |
 | C30 | reverse case, production form: `b = document.createElement('button'); b.setAttribute('onclick', …); dp.body.append(b); b.dispatchEvent(new Event('click'))` → getter null, handler does not run | `tests_event_handler_scripting_gates.rs` (ADDED) |
-| C8g (NEW; window pin, NR8 (a)) | the slice-a multi-attribute residual: `dd = new DOMParser().parseFromString('<div id=d onclick="A" onmouseover="M"></div>', 'text/html'); d = dd.getElementById('d'); d.onclick = fn` (two deliverable ordinary attributes: the write processes nothing, D-8 (a)), then `dd2.body.append(d)` for a second DOMParser document `dd2` (its first insertion: processed, `A` raw over `fn`, T-a2) → `d.onclick === null`, dispatch runs neither `fn` nor `A`, the source oracle reads `A`. HEAD: a function compiled from `A`, nothing runs; spec: `fn`, which runs. The comment names it a window pin that slice b (S-5; slot `#11-eh-attrs-creation-time-call-sites`) inverts to C8b's expectation | `tests_event_handler_scripting_gates.rs` |
+| C8g (NEW; window pin, NR8 (a)) | the slice-a multi-attribute residual: `dd = new DOMParser().parseFromString('<div id=d onclick="A" onmouseover="M"></div>', 'text/html'); d = dd.getElementById('d'); d.onclick = fn` (two deliverable ordinary attributes: the write processes nothing, D-8 (a)), then `dd2.body.append(d)` for a second DOMParser document `dd2` (its first insertion: processed, `A` raw over `fn`, T-a2) → `d.onclick === null`, dispatch runs neither `fn` nor `A`, the source oracle reads `A`. HEAD: a function compiled from `A`, nothing runs; spec: `fn`, which runs. **Inverted by T3** to C8b's expectation: the build marks `d` at its creation, so the insertion writes nothing; `d.onclick === fn`, dispatch runs `fn`, and the entry has no source | `tests_event_handler_scripting_gates.rs` |
 | C8h (NEW, rev 4.2; spec pin, NR8 (b)) | a Window-reflecting body name in a DOMParser document, element-targeted at HEAD (X-W; the name is `HandlerScope::Global`, e.g. `onfocus`, so the AttributeChange arm targets the body element and `body.onfocus` is `HTMLElement.prototype`'s ordinary accessor): `dd = new DOMParser().parseFromString('<body></body>', 'text/html'); dd.body.setAttribute('onfocus', 'A')` → `dd.body.onfocus === null` (arm 3: the node clause fires), and `dd.body.dispatchEvent(new Event('focus'))` runs nothing. HEAD: the getter returns a function compiled from `A`, nothing runs (invoke gate); spec: null and nothing runs (the getter's steps 1–2: *determine the target of an event handler* step 3 returns null, the node document not being active). One representative of (b)'s element-targeted half; the `<frameset>` variants take the same path | `tests_event_handler_scripting_gates.rs` |
 | C31 | mirror case, production form: a DOMParser node appended into the live document, then `setAttribute('onclick', …)` and `dispatchEvent(new MouseEvent('click'))` → the handler runs (C29's oracle at N1; `:641` rewritten to it under O6). Re-derived from input §E C31, which names `click()` (H-P14) | `tests_event_handler_scripting_gates.rs` |
 | C8e (NEW) | one form on the value readers that can hold a handler value (H1, D-N4; H-P19): the same raw handler on a DOMParser node read through (i) the VM dispatch walk (`resolve_callable`), (ii) `ScriptEngine::call_listener`, (iii) the IDL getter (`read_event_handler`) → null on all three; and an IDL-set handler there runs on (i) and (ii). (iv) (ADDED, rev 4.2; O3's fail direction) the plan side of the UA path, through `PipelineResult::dispatch_event` (session `dispatch_event` → `call_listener` with the plan's `is_handler`, `event_dispatch/mod.rs:325` → `:510`): a live `<button>` given `setAttribute('onclick', …)` by script and never read or dispatched before, then UA-dispatched → it runs (the plan's `is_handler` reached the reconcile; a wrong `false` never compiles it); then `removeAttribute('onclick')` and a second UA dispatch → nothing runs (a wrong `false` would skip arm 1 and run the removed callable), with that file's non-vacuity control. These are three of H-P19's four value readers. The fourth, the rejection loop (`natives_promise.rs:548` / `:552`), is not pinned: its target is the Document entity (NR5), and no handler entry for `unhandledrejection` reaches it — no raw value (H-P6) and no IDL attribute (`onunhandledrejection` is `HandlerScope::Window`, `event_handler_consumer.rs:184`; the Document installs `Global` / `DocumentElement` / `DocumentOnly`, `vm/host/document.rs:1048-1050`) — so that path sees only `Normal` listeners, and a gate or reconcile change there is unobservable until `#11-unhandledrejection-dispatch-target` moves the target | `tests_event_handler_scripting_gates.rs`, `tests_call_listener.rs`, `content_eh_attrs_bind_tests.rs` ((iv)) |
@@ -928,10 +936,10 @@ elidex-shell --all-features`; `mise run ci` before push.
 | the composition's move into `EcsDom` over `ScriptingSubject`; `NodeDocumentOf` / `Window` subjects; the step-3.2 reading question (§0.3 P-N1) | N4 (edge n3) | N4 | N4's plan |
 | the node clause's final representation | `#11-domparser-full-document-parse-fidelity` (the parent's) | that slot | its |
 | insertion adoption (the effective-node-document proxy) | `#11-cross-document-adopt-on-insert`; N1's compile gate becomes a consumer of the proxy (D-N2), and its getter facet (NR3: a DOMParser node moved into a detached subtree owned by the bound document reads null where the spec adopts and compiles; NR8 (a)'s detached-owner variant is its re-raw case) is one of its facets (§8 records item 2) | that slot | 2027-01-31 (ledger; re-evaluated 2026-10-31 by the Layout lane, recorded by the PM: still open, and "re-list the consumers when N1 lands") |
-| NR8 (a)'s getter outcome (§5.4): an element given two or more deliverable ordinary handler attributes by a silent writer, whose value is a callback before its first processing (an IDL write, or a `setAttribute` value compiled by a read or a dispatch; D-8 (a)), then first inserted into a DOMParser document (or, its detached-owner variant, a DOMParser document's element first inserted into a detached subtree of the bound document) — HEAD's getter compiles the attribute, N1's reads null (arm 3); dispatch runs nothing at both; the spec returns the callback and runs it (pin C8g) | the re-raw that causes it is the content-attribute consumer's (slice a's D-8 restriction, removed by slice b's S-5), not N1's gates; arm 3 only reads it. **Why deferred**: removing it is S-5's mechanism, and slice b needs N1 first (the EH-attrs umbrella's x4), so N1 cannot wait for it. The node memo's §5.1 claim (`:540-541`) governs N1's landing (PM decision 90); that the window is inside it (dispatch equal, a null getter more restrictive than HEAD's function, no restriction escape) is this memo's derivation under that criterion, not part of the decision's text | slot `#11-eh-attrs-creation-time-call-sites` (Layout lane), defect (1)'s N1 qualifier (§8 records item 9); **closes** with slice b's S-5; **trigger**: the slot's ("T3 and N1 landed, and C1's handling decided"; N1's side met at its landing) | the slot's (2026-12-31) |
+| NR8 (a)'s getter outcome (§5.4): an element given two or more deliverable ordinary handler attributes by a silent writer, whose value is a callback before its first processing (an IDL write, or a `setAttribute` value compiled by a read or a dispatch; D-8 (a)), then first inserted into a DOMParser document (or, its detached-owner variant, a DOMParser document's element first inserted into a detached subtree of the bound document) — HEAD's getter compiles the attribute, N1's reads null (arm 3); dispatch runs nothing at both; the spec returns the callback and runs it (pin C8g) | the re-raw that causes it is the content-attribute consumer's (slice a's D-8 restriction, removed by slice b's S-5), not N1's gates; arm 3 only reads it. **Why deferred**: removing it is S-5's mechanism, and slice b needs N1 first (the EH-attrs umbrella's x4), so N1 cannot wait for it. The node memo's §5.1 claim (`:540-541`) governs N1's landing (PM decision 90); that the window is inside it (dispatch equal, a null getter more restrictive than HEAD's function, no restriction escape) is this memo's derivation under that criterion, not part of the decision's text | slot `#11-eh-attrs-creation-time-call-sites` (Layout lane), defect (1)'s N1 qualifier (§8 records item 9); **closes** with T3 (the T3 memo §8.3 item 2 (a)); **trigger**: the slot's ("T3 and N1 landed, and C1's handling decided"; N1's side met at its landing) | the slot's (2026-12-31) |
 
 Own deferrals: **1** — NR8 (a)'s getter outcome (the row above): an outcome N1 changes (HEAD's compiled function →
-null) and leaves to slice b's S-5. Its underlying defect (the written callback lost at the first insertion) is
+null) and leaves to T3. Its underlying defect (the written callback lost at the first insertion) is
 pre-existing and already in `#11-eh-attrs-creation-time-call-sites` defect (1); N1 opens no slot and adds a qualifier
 to that defect (§8 records item 9). The node memo's §5.2 count for N1 (`:599-601`) read 0, written before NR8, which
 rev 4 found after slice a's D-8 had landed; this PR corrects it in place (PM decision 101): N1 — 1, node total 2, and
@@ -954,7 +962,7 @@ for pre-existing gaps (A96).
   worse but does not gate the landing (§L's question is order-only; §9).
 - **x4** (N1 → EH-attrs slice b, the EH-attrs umbrella's edge): raw values that slice b writes at a DOMParser node's
   creation read null only under N1's compile-gate node clause (that umbrella's §9 N-4 (a)). N1 hands slice b D-N2 and
-  D-N3 as they are; NR8's window pin C8g is the cell slice b's S-5 inverts, and NR8 (a) is the defect it leaves open
+  D-N3 as they are; NR8's window pin C8g is the cell T3 inverts, and NR8 (a) is the defect it leaves open
   until then (§5.4), recorded under `#11-eh-attrs-creation-time-call-sites` defect (1) (§7; records item 9). Nothing
   else is owed: O8 is decided (PM decision 90).
 - **n3** (N1 → N4): N4 routes the compile gate, now the only handler reader, through `settings_route.rs` with
@@ -1023,7 +1031,7 @@ for pre-existing gaps (A96).
      `setAttribute` value compiled by a read or a dispatch before it), when the insertion is into a DOMParser document
      or puts a DOMParser document's element into a detached subtree of the bound document, reads `null`, where HEAD's
      getter compiles the attribute; dispatch runs nothing at both; spec: the callback runs; N1 memo NR8 (a), pin C8g,
-     closed by S-5);".
+     closed by S-5);". (Since T3: "inverted by T3", the umbrella's §8.2.)
      (ii) **Classification**: "Each exists at HEAD with the same outcome or a wider population; slice a narrows (1)" →
      "Each exists at HEAD with the same outcome or a wider population, except that once N1 lands its compile gate
      changes the getter outcome, with dispatch equal, of three DOMParser subsets: (1)'s subset whose value is a
@@ -1048,7 +1056,7 @@ for pre-existing gaps (A96).
      `docs/plans/2026-09-inline-box-predicate.md` counted own deferrals per PR as `IBP-sandbox` 1 and said "No sub-PR
      opens any other own deferral" (`:1703-1705`, `:1707`), both written before NR8 (a). This PR rewrites those lines
      in place, with no line added: `IBP-sandbox` 2 — its `content-visibility` pin (the 1 it had) and, by PM decision
-     90 (user, 2026-10-31), N1's one own deferral, NR8 (a)'s getter outcome, left to slice b's S-5 and recorded under
+     90 (user, 2026-10-31), N1's one own deferral, NR8 (a)'s getter outcome, left to slice b's S-5 (closed by T3) and recorded under
      `#11-eh-attrs-creation-time-call-sites` — with a correction note in the node memo's idiom; the promise keeps its
      shape otherwise. Its revision 30 entry (`:375-376`) counts `content-visibility` pins per PR, still true, and is
      not edited. The ledger records no node-level own-deferral count for IBP-sandbox (`/usr/bin/grep -n -c 'N9'` on it
@@ -1064,7 +1072,7 @@ escape") governs whether N1 may land. NR8 (a) is inside it by this memo's deriva
 equal to HEAD's; the getter more restrictive; no restriction escape; §7), which is not part of the decision's text.
 The EH-attrs umbrella's §L lens classifies NR8 (a) as
 worse but does not gate the landing: §L's question is order-only, and its verdict (slice a first) is met. NR8 (a) stays
-a defect until slice b's S-5 (§8 records item 9). **Re-measure obligation** (R2 G4): this memo's code coordinates, line pointers and
+a defect until T3 (§8 records item 9). **Re-measure obligation** (R2 G4): this memo's code coordinates, line pointers and
 population claims are measured at `3cd84a04` (rev 4, §0.1, each with its command). Before the first commit, the
 implementation PR runs `git diff --stat 3cd84a04 <its base> -- crates/script crates/core/elidex-ecs/src/dom/tree/mutation.rs crates/dom/elidex-form/src/inert_document.rs crates/shell/elidex-shell/src/pipeline.rs`
 and, for every cited file that changed, re-runs the rows that cite it — at least the split coordinates (§5.3: the seam
@@ -1156,8 +1164,8 @@ present and green, and slice a's C15 rewritten (§5.1); the three `cargo test -p
   spec or stays HEAD's. The multi-attribute class (an IDL write before the first processing of an element with two or
   more silent deliverable ordinary attributes, then a first insertion into a DOMParser document) is a **defect**: N1
   and HEAD both run nothing on dispatch, while the spec returns the written callback and runs it; the getter reads null
-  at N1, a function compiled from the attribute at HEAD, the callback in the spec. C8g pins it as a window pin; slice
-  b's S-5 is the closer the EH-attrs umbrella declares. (3) *The question* (open in rev 4.1–4.2, PM decision 74):
+  at N1, a function compiled from the attribute at HEAD, the callback in the spec. C8g pins it as a window pin, which
+  T3 inverts (the T3 memo §5.2). (3) *The question* (open in rev 4.1–4.2, PM decision 74):
   whether the EH-attrs umbrella's §L "worse" verdict — its L6.1 getter shape, judged when it decided that no order may
   put N1 before slice a — reaches this residual, and with what consequence for N1's landing. It is a reading of the
   ratified EH-attrs umbrella (#551), so it was not this memo's to decide. Inputs: for landing — N1's dispatch equals
@@ -1173,7 +1181,7 @@ present and green, and slice a's C15 rewritten (§5.1); the three `cargo test -p
   slice a, the umbrella's O5) is not determined by §L's text. (5) *Decision* (PM decision 90): (A) §L's lens reaches
   NR8 (a) as a classification; §L's verdict (order-only: no order puts N1 before slice a) stands. (B1) N1 lands after
   slice a. NR8 (a) is a defect, recorded under `#11-eh-attrs-creation-time-call-sites` defect (1) (§7; §8 records item
-  9) and closed by slice b's S-5. The criterion for N1's landing is the node memo's §5.1 claim (`:540-541`). That NR8
+  9) and closed by T3 (the decision's text names slice b's S-5). The criterion for N1's landing is the node memo's §5.1 claim (`:540-541`). That NR8
   (a) meets it is this memo's derivation under that criterion (dispatch equal to HEAD's; the getter more restrictive;
   no restriction escape; §7), not part of the decision's text; §L's fidelity lens classifies NR8 (a) as worse but does not gate the landing (§9). PM decision 93:
   the umbrella's edits that follow (its rev 8.1: §L's closing sentence, x1, §1.4, §1.5, §8.2, §8.4 items 3 and 7, O5)

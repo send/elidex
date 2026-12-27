@@ -140,8 +140,9 @@ fn compile_gate_does_not_gate_bound_document_targets() {
         // A detached main-document element: the node document is the bound
         // document — its raw handler compiles and runs.
         assert!(eval_bool(vm, "globalThis.detachedRan"));
-        // The Window entity: settings clause only (enabled here); HEAD's
-        // outcome under X-W — the raw value lands on the Window and runs.
+        // The Window entity: settings clause only (enabled here). The node
+        // document of `b2` is active, so its target is the Window (HTML
+        // §8.1.8.1 *determine the target of an event handler* step 4).
         assert!(eval_bool(vm, "globalThis.windowRan"));
     });
 }
@@ -331,16 +332,13 @@ fn c30_raw_handler_on_node_appended_into_domparser_doc_stays_suppressed() {
     });
 }
 
-// ---- C8g (window pin, NR8 (a)): an element with two deliverable ordinary
-// handler attributes whose value is a callback before its first processing
-// (the IDL write processes nothing, D-8 (a)), then first inserted into another
-// DOMParser document (processed, T-a2: `A` raw over `fn`). N1: the getter reads
-// null and dispatch runs neither `fn` nor `A`, the source reads `A`. HEAD: a
-// function compiled from `A`, nothing runs. Spec: `fn`, which runs. Slice b's
-// S-5 (slot `#11-eh-attrs-creation-time-call-sites`) inverts this to C8b's
-// expectation ----
+// ---- C8g (NR8 (a)): an element with two deliverable ordinary handler
+// attributes, created by DOMParser (processed and marked at its creation), whose
+// value is then set to a callback and which is first inserted into another
+// DOMParser document: the insertion does not write `A` over `fn`, so `fn` runs
+// (C8b's expectation) and the entry has no uncompiled source ----
 #[test]
-fn c8g_window_pin_multi_attribute_callback_lost_at_first_insertion() {
+fn c8g_multi_attribute_callback_survives_first_insertion() {
     with_page(|vm| {
         let got = run(
             vm,
@@ -352,22 +350,20 @@ fn c8g_window_pin_multi_attribute_callback_lost_at_first_insertion() {
              d.dispatchEvent(new Event('click')); \
              r.push(fnRan === 0, a === 0, d.onclick === null);",
         );
-        assert_eq!(got, "true,true,true", "C8g (window pin)");
+        assert_eq!(got, "false,true,false", "C8g: fn runs and is read back");
         let d_val = vm.eval("globalThis.d").unwrap();
         let d = entity_of(vm, d_val);
         assert_eq!(
             click_source(vm, d).as_deref(),
-            Some("globalThis.a++"),
-            "the source oracle reads A"
+            None,
+            "C8g: the click entry has no uncompiled source"
         );
     });
 }
 
 // ---- C8h (spec pin, NR8 (b)): a Window-reflecting body name in a DOMParser
-// document is element-targeted at HEAD (X-W); N1's getter reads null (arm 3:
-// the node clause fires) where HEAD compiled the attribute, and dispatch runs
-// nothing. Spec: null and nothing runs (the event handler IDL attribute's
-// getter: *determine the target of an event handler* step 3 returns null for a
+// document has no target: the getter reads null and dispatch runs nothing
+// (HTML §8.1.8.1 *determine the target of an event handler* step 3: null for a
 // node document that is not active) ----
 #[test]
 fn c8h_spec_pin_window_reflecting_body_name_in_domparser_doc() {
