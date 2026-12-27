@@ -1,19 +1,42 @@
-//! Web IDL §3.9.1, §3.9.6 and §3.9.7. Snapshot keys, never live values.
+//! Web IDL §3.9.1, §3.9.4, §3.9.6 and §3.9.7. Snapshot keys, never live values.
 use super::super::array_index::OwnKey;
 use super::super::coerce_format::parse_array_index_u32;
 use super::super::exotic_define::Definition;
+use super::super::shape::PropertyAttrs;
 use super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, PropertyValue, StringId,
+    VmError,
 };
 use super::super::VmInner;
 use super::dom_collection::released_error;
+use super::events_modern::{data_transfer::item_list, touch};
 use super::html_options_collection::{options_list, OptionsList};
 use super::named_property_exotic::visible_for_get;
 use elidex_ecs::Entity;
 
+impl VmInner {
+    /// Web IDL §3.7.9 step 1.1. Install %Array.prototype.values%
+    /// during realm setup, before script can replace the Array iterator.
+    pub(super) fn install_indexed_list_iterator(&mut self, proto: ObjectId) {
+        let key = PropertyKey::Symbol(self.well_known_symbols.iterator);
+        let values = self
+            .get_property_value(self.array_prototype.expect("Array.prototype"), key)
+            .expect("pristine Array iterator");
+        self.define_shaped_property(
+            proto,
+            key,
+            PropertyValue::Data(values),
+            PropertyAttrs::METHOD,
+        );
+    }
+}
+
 pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
     match kind {
         ObjectKind::HtmlCollection
+        | ObjectKind::FileList
+        | ObjectKind::TouchList
+        | ObjectKind::DataTransferItemList { .. }
         | ObjectKind::NodeList
         | ObjectKind::NamedNodeMap
         | ObjectKind::DOMTokenList { .. }
@@ -107,6 +130,9 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
                     .collect(),
             ));
         }
+        ObjectKind::FileList => super::file_list::native_file_list_get_length,
+        ObjectKind::TouchList => touch::native_touch_list_get_length,
+        ObjectKind::DataTransferItemList { .. } => item_list::native_dt_item_list_get_length,
         ObjectKind::DOMTokenList { .. } => super::class_list::native_class_list_length_get,
         ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
             super::css_style_declaration::native_style_length_get
@@ -121,6 +147,22 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
     };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok((n as usize, Vec::new()))
+}
+
+/// Web IDL §3.9.1 step 1. A missing index falls through to ordinary lookup.
+/// The IDL item methods map the same absence to null.
+pub(in crate::vm) fn list_item(vm: &mut VmInner, id: ObjectId, index: u32) -> Option<JsValue> {
+    let i = index as usize;
+    let item = match vm.get_object(id).kind {
+        ObjectKind::FileList => *vm.file_list_data.get(&id)?.file_ids.get(i)?,
+        ObjectKind::TouchList => *vm.touch_list_states.get(&id)?.items.get(i)?,
+        ObjectKind::DataTransferItemList { parent_dt_id } => {
+            vm.data_transfer_states.get(&parent_dt_id)?.items.get(i)?;
+            item_list::item_wrapper_for(vm, parent_dt_id, index)
+        }
+        _ => return None,
+    };
+    Some(JsValue::Object(item))
 }
 
 pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Result<bool, VmError> {
@@ -140,6 +182,42 @@ pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Res
         }
     }
     Ok(names.contains(&sid))
+}
+
+/// Web IDL §3.9.4. None delegates to OrdinaryDelete (step 3).
+pub(in crate::vm) fn try_delete(
+    vm: &mut VmInner,
+    id: ObjectId,
+    key: PropertyKey,
+) -> Result<Option<bool>, VmError> {
+    let PropertyKey::String(sid) = key else {
+        return Ok(None);
+    };
+    let kind = &vm.get_object(id).kind;
+    if !supports(kind) {
+        return Ok(None);
+    }
+    // The two named-only interfaces have deleters, including for numeric names.
+    match kind {
+        ObjectKind::DOMStringMap { .. } => {
+            return super::dataset::try_delete(vm, id, sid).transpose()
+        }
+        #[cfg(feature = "compat-webapi")]
+        ObjectKind::Storage { .. } => {
+            return super::storage::try_delete(vm, id, JsValue::String(sid)).transpose()
+        }
+        _ => {}
+    }
+    if parse_array_index_u32(vm.strings.get(sid)).is_some() {
+        return Ok(Some(!supports_key(vm, id, sid)?));
+    }
+    if matches!(kind, ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap)
+        && supports_key(vm, id, sid)?
+        && visible_for_get(vm, id, sid)?
+    {
+        return Ok(Some(false));
+    }
+    Ok(None)
 }
 
 pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>, VmError> {
@@ -287,12 +365,13 @@ pub(in crate::vm) fn try_define(
             return Ok(Definition::Accepted);
         }
     }
-    let raw = JsValue::String(sid);
     let result = match obj.kind {
-        ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, raw, data()?),
+        ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, sid, data()?),
         _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(Definition::Ordinary),
         #[cfg(feature = "compat-webapi")]
-        ObjectKind::Storage { .. } => super::storage::try_set(vm, id, raw, data()?),
+        ObjectKind::Storage { .. } => {
+            super::storage::try_set(vm, id, JsValue::String(sid), data()?)
+        }
         ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap => {
             if supports_key(vm, id, sid)? {
                 return Ok(Definition::Refused(

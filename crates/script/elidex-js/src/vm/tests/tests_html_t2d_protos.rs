@@ -923,7 +923,7 @@ fn output_form_reset_reverts_to_default_mode() {
 }
 
 // =====================================================================
-// <output> labels stub + ConstraintValidation mixin smoke
+// <output> labels + ConstraintValidation mixin smoke
 // =====================================================================
 
 #[test]

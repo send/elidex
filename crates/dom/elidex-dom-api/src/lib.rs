@@ -36,6 +36,7 @@ pub mod node_methods;
 pub mod range;
 pub mod registry;
 pub mod selection;
+pub mod shadow;
 pub mod style;
 pub(crate) mod subtree_walk;
 pub mod traversal;

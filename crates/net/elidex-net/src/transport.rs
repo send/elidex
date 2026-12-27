@@ -121,6 +121,22 @@ impl HttpTransport {
         request: &Request,
         cancel: Option<&crate::CancelHandle>,
     ) -> Result<Response, NetError> {
+        let credentials = crate::include_credentials(
+            request.credentials,
+            request.origin.as_ref(),
+            &request.url,
+            false,
+        );
+        self.send_with_credentials(request, cancel, credentials)
+            .await
+    }
+
+    pub(crate) async fn send_with_credentials(
+        &self,
+        request: &Request,
+        cancel: Option<&crate::CancelHandle>,
+        credentials: bool,
+    ) -> Result<Response, NetError> {
         // Fast-path: caller already cancelled before we even
         // entered the transport.  Skip the connection checkout
         // entirely so cancel-spam workloads don't consume pool
@@ -144,7 +160,7 @@ impl HttpTransport {
         // accidentally read a stale response.
         let url = request.url.clone();
         let send_future = async {
-            let conn = self.pool.checkout(&request.url).await?;
+            let conn = self.pool.checkout(&request.url, credentials).await?;
 
             // Build hyper request
             let authority = build_authority(&request.url)?;
@@ -178,7 +194,10 @@ impl HttpTransport {
                 NetError::with_source(NetErrorKind::Other, "failed to build request", e)
             })?;
 
-            let (hyper_resp, version) = self.send_guard(conn, &request.url).send(hyper_req).await?;
+            let (hyper_resp, version) = self
+                .send_guard(conn, &request.url, credentials)
+                .send(hyper_req)
+                .await?;
 
             // Collect response
             let status = hyper_resp.status().as_u16();
@@ -257,8 +276,9 @@ impl HttpTransport {
 
     /// Prepare a connection for sending, returning a `SendGuard` that handles
     /// H1 connection return to the pool on drop.
-    fn send_guard(&self, conn: PooledConnection, url: &url::Url) -> SendGuard {
+    fn send_guard(&self, conn: PooledConnection, url: &url::Url, credentials: bool) -> SendGuard {
         SendGuard {
+            credentials,
             conn: Some(conn),
             pool: self.pool.clone(),
             url: url.clone(),
@@ -343,6 +363,7 @@ fn build_authority(url: &url::Url) -> Result<String, NetError> {
 /// If the sender is consumed without sending (e.g. on error), the `active_h1`
 /// counter is decremented on drop.
 struct SendGuard {
+    credentials: bool,
     conn: Option<PooledConnection>,
     pool: Arc<ConnectionPool>,
     url: url::Url,
@@ -390,7 +411,7 @@ impl SendGuard {
         // `None` — that's the signal the request completed cleanly.
         match self.conn.take() {
             Some(PooledConnection::H1(sender)) => {
-                self.pool.checkin(&self.url, sender);
+                self.pool.checkin(&self.url, sender, self.credentials);
                 Ok((resp, HttpVersion::H1))
             }
             Some(PooledConnection::H2(_)) => Ok((resp, HttpVersion::H2)),
@@ -415,7 +436,11 @@ impl Drop for SendGuard {
 impl HttpTransport {
     /// Supply one HTTP/1 connection below request serialization. With no
     /// connection permits, an unscripted origin cannot fall back to TCP.
-    pub(crate) async fn script_http1(&self, url: &url::Url) -> tokio::io::DuplexStream {
+    pub(crate) async fn script_http1(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+    ) -> tokio::io::DuplexStream {
         assert_eq!(self.config.max_total_connections, 0);
         let (client, server) = tokio::io::duplex(4096);
         let (mut sender, driver) =
@@ -424,7 +449,7 @@ impl HttpTransport {
                 .unwrap();
         tokio::spawn(driver);
         sender.ready().await.unwrap();
-        self.pool.checkin(url, sender);
+        self.pool.checkin(url, sender, credentials);
         server
     }
 }

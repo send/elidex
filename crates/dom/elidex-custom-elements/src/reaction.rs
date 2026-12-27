@@ -66,13 +66,21 @@ impl CustomElementReaction {
 ///
 /// A caller that runs its own element queue reads [`Self::length`] when it
 /// starts. The elements above that mark are its queue; the elements below
-/// every mark are the backup element queue. An element is listed once for each
+/// every mark wait for the checkpoint. Operations without a reaction scope
+/// transfer their elements to the separately scheduled backup queue. An element is listed once for each
 /// reaction queued on it, so it can be listed after its reactions have run.
 #[derive(Debug, Default)]
 pub struct ElementQueues {
     elements: Mutex<Vec<Entity>>,
     /// `elements.len()`, readable without the lock.
     length: AtomicUsize,
+    backup: Mutex<Backup>,
+}
+
+#[derive(Debug, Default)]
+struct Backup {
+    elements: Vec<Entity>,
+    processing: bool,
 }
 
 impl ElementQueues {
@@ -97,6 +105,39 @@ impl ElementQueues {
         let taken = elements.split_off(start);
         self.length.store(elements.len(), Ordering::Relaxed);
         taken
+    }
+
+    /// HTML §4.13.7, enqueue an element on the appropriate element queue,
+    /// step 2. Returns true if the caller must queue the backup microtask.
+    #[must_use]
+    pub fn defer_above(&self, mark: usize) -> bool {
+        if self.length() <= mark {
+            return false;
+        }
+        let elements = self.take_above(mark);
+        let mut backup = self.backup.lock().unwrap_or_else(PoisonError::into_inner);
+        backup.elements.extend(elements);
+        !std::mem::replace(&mut backup.processing, true)
+    }
+
+    /// Take the next batch. A callback may add another batch before the
+    /// microtask finishes, so only clear the flag on an empty read.
+    #[must_use]
+    pub fn take_backup(&self) -> Vec<Entity> {
+        let mut backup = self.backup.lock().unwrap_or_else(PoisonError::into_inner);
+        if backup.elements.is_empty() {
+            backup.processing = false;
+        }
+        std::mem::take(&mut backup.elements)
+    }
+
+    /// Whether a backup microtask is queued or running.
+    #[must_use]
+    pub fn processing_backup(&self) -> bool {
+        self.backup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .processing
     }
 
     /// The list is whole after every operation, so a poisoned lock is usable.
@@ -144,7 +185,8 @@ pub fn take_next_reaction(dom: &EcsDom, entity: Entity) -> Option<CustomElementR
 
 /// Empty `queues` and drop the reactions of every element on them.
 pub fn discard_reactions(dom: &EcsDom, queues: &ElementQueues) {
-    for entity in queues.take_above(0) {
+    let backup = std::mem::take(&mut *queues.backup.lock().unwrap_or_else(PoisonError::into_inner));
+    for entity in queues.take_above(0).into_iter().chain(backup.elements) {
         if let Ok(mut state) = dom.world().get::<&mut CustomElementState>(entity) {
             state.reactions.clear();
         }

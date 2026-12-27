@@ -1,5 +1,6 @@
 //! Tests for Object.prototype methods and Object static methods (ECMA-262 §20.1).
 
+mod own_static;
 mod proto_setter;
 
 use super::{eval_bool, eval_number, eval_string, eval_throws};
@@ -935,4 +936,38 @@ fn a_refused_write_names_the_property() {
             "{write}"
         );
     }
+}
+
+// ECMA-262 §§20.1.3.2 and 20.1.3.4, steps 1–2.
+fn key_before_receiver(method: &str) {
+    assert_eq!(
+        eval_string(&format!(
+            "var k={{toString(){{throw 'key'}}}};
+             (function(){{try{{Object.prototype.{method}.call(null,k);return 'ok'}}
+             catch(e){{return String(e)}}}})()"
+        )),
+        "key"
+    );
+}
+
+#[test]
+fn property_key_before_has_own_receiver() {
+    key_before_receiver("hasOwnProperty");
+}
+
+#[test]
+fn property_key_before_enumerable_receiver() {
+    key_before_receiver("propertyIsEnumerable");
+}
+
+#[test]
+fn property_key_enumerable_boxes_strings_and_rejects_null() {
+    assert!(eval_bool("'ab'.propertyIsEnumerable(0)"));
+    assert_eq!(
+        eval_string(
+            "(function(){try{Object.prototype.propertyIsEnumerable.call(null,0);
+                     return 'ok'}catch(e){return e.name}})()"
+        ),
+        "TypeError"
+    );
 }

@@ -191,6 +191,12 @@ fn both_backends_attach_declarative_shadow_roots_in_documents() {
         let dom = &parsed.dom;
         let div = crate::test_helpers::find_tag(dom, parsed.document, "div").expect("div");
         let root = dom.get_shadow_root(div).expect("attached");
+        assert!(
+            dom.world()
+                .get::<&elidex_ecs::ShadowRoot>(root)
+                .unwrap()
+                .declarative
+        );
         assert_eq!(dom.children(root), parsed.scripts[..1]);
         // A host takes one; the second stays a template.
         let [template] = dom.children(div)[..] else {
@@ -221,5 +227,43 @@ fn fallback_after_a_recorded_script_lists_each_script_once() {
     assert_eq!(dom.query_by_tag("script").len(), 2);
     for node in nodes {
         assert_eq!(state(&dom, node), ScriptState::parsed_in_fragment());
+    }
+}
+
+#[test]
+fn both_backends_keep_declarative_shadow_template_under_svg_host() {
+    use crate::test_helpers::find_tag;
+    for parsed in
+        both("<svg><my-el><template shadowrootmode=open><circle/></template></my-el></svg>")
+    {
+        let dom = &parsed.dom;
+        let host = find_tag(dom, parsed.document, "my-el").expect("host");
+        assert_eq!(dom.namespace_of(host), elidex_ecs::Namespace::Svg);
+        assert!(dom.get_shadow_root(host).is_none());
+        let template = find_tag(dom, host, "template").expect("template");
+        assert_eq!(dom.children(host), [template]);
+    }
+}
+
+#[test]
+fn both_backends_read_declarative_shadow_attributes() {
+    use elidex_ecs::{ShadowRoot, ShadowRootMode, SlotAssignmentMode};
+    for parsed in both("<div><template shadowrootmode=ClOsEd shadowrootslotassignment=MaNuAl \
+        shadowrootdelegatesfocus shadowrootclonable shadowrootserializable \
+        shadowrootcustomelementregistry='false'></template></div>\
+        <section><template shadowrootmode=open shadowrootslotassignment=invalid></template></section>") {
+        let dom=&parsed.dom;
+        let root = |tag| {
+            let host=crate::test_helpers::find_tag(dom,parsed.document,tag).unwrap();
+            dom.get_shadow_root(host).unwrap()
+        };
+        let closed=dom.world().get::<&ShadowRoot>(root("div")).unwrap();
+        assert_eq!(closed.mode,ShadowRootMode::Closed);
+        assert_eq!(closed.slot_assignment,SlotAssignmentMode::Manual);
+        assert!(closed.delegates_focus && closed.clonable && closed.serializable && closed.null_registry);
+        let open=dom.world().get::<&ShadowRoot>(root("section")).unwrap();
+        assert_eq!(open.mode,ShadowRootMode::Open);
+        assert_eq!(open.slot_assignment,SlotAssignmentMode::Named);
+        assert!(!open.delegates_focus && !open.clonable && !open.serializable && !open.null_registry);
     }
 }

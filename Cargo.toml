@@ -88,6 +88,7 @@ encoding_rs = "0.8"
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 hecs = "0.11"
+once_cell = { version = "1", default-features = false, features = ["alloc"] }
 num-bigint = "0.4"
 num-traits = "0.2"
 html5ever = "0.40"

@@ -7,6 +7,7 @@
 //! the 1000-line limit (the priority-carrying declaration model grew it
 //! over).
 
+use elidex_plugin::css_serialization::{push_declaration, retains_authored_tokens};
 use indexmap::IndexMap;
 
 /// A single inline-style declaration: value text plus its `!important`
@@ -16,6 +17,8 @@ use indexmap::IndexMap;
 struct InlineDeclaration {
     value: String,
     important: bool,
+    /// Authored tokens may have been closed implicitly at EOF.
+    authored: bool,
 }
 
 /// Inline style declarations on an element.
@@ -64,6 +67,27 @@ impl InlineStyle {
             InlineDeclaration {
                 value: value.into(),
                 important,
+                authored: true,
+            },
+        );
+    }
+
+    /// Store the serialization of a parsed value. Only custom and pending
+    /// values retain the author's token stream (CSS Variables 1 §2, §3.2).
+    pub fn set_parsed(
+        &mut self,
+        name: String,
+        value: String,
+        parsed: &elidex_plugin::CssValue,
+        important: bool,
+    ) {
+        let authored = retains_authored_tokens(parsed);
+        self.properties.insert(
+            name,
+            InlineDeclaration {
+                value,
+                important,
+                authored,
             },
         );
     }
@@ -105,17 +129,14 @@ impl InlineStyle {
     /// through `parse_declaration_block`.
     #[must_use]
     pub fn css_text(&self) -> String {
-        self.properties
-            .iter()
-            .map(|(k, d)| {
-                if d.important {
-                    format!("{k}: {} !important", d.value)
-                } else {
-                    format!("{k}: {}", d.value)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("; ")
+        let mut out = String::new();
+        for (name, decl) in &self.properties {
+            if !out.is_empty() {
+                out.push_str("; ");
+            }
+            push_declaration(&mut out, name, &decl.value, decl.authored, decl.important);
+        }
+        out
     }
 
     /// Get the property name at the given index (insertion order).

@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use elidex_net::broker::NetworkHandle;
+use elidex_net::{NetClient, NetClientConfig, TransportConfig};
 
 /// Records the initial script's view of `location.href` on `#x`.
 pub(crate) const HREF_PAGE: &str = r#"<div id="x"></div><script>document.getElementById('x').setAttribute('boot', location.href);</script>"#;
@@ -132,4 +133,15 @@ pub(crate) fn pages_handle(chains: &[&[url::Url]], html: &'static str) -> Rc<Net
         })
         .collect();
     Rc::new(NetworkHandle::mock_with_responses(responses))
+}
+
+/// A client for a real network process, which may reach local addresses or not.
+pub(crate) fn client(allow_private_ips: bool) -> NetClient {
+    NetClient::with_config(NetClientConfig {
+        transport: TransportConfig {
+            allow_private_ips,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
 }

@@ -1,7 +1,7 @@
 //! Tests for CSS Backgrounds Level 3 property handler.
 
 use elidex_plugin::{
-    background::*, ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit, Point,
+    background::*, ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit,
     PropertyDeclaration, ResolveContext, Size,
 };
 
@@ -158,6 +158,24 @@ fn parse_bg_attachment_local() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn background_position_edge_pairs_are_consumed_in_either_order() {
+    for (css, expected) in [
+        ("bottom 2px right 1em", "right 1em bottom 2px"),
+        ("top left", "left top"),
+        ("center left", "left center"),
+        ("right 2px", "right 2px"),
+        ("bottom 2px right", "right bottom 2px"),
+        ("left 10% center", "left 10% center"),
+    ] {
+        assert_eq!(
+            parse_value("background-position", css).to_css_string(),
+            expected,
+            "{css}"
+        );
+    }
+}
+
+#[test]
 fn parse_bg_position_keyword() {
     let decls = parse("background-position", "center");
     assert_eq!(decls.len(), 1);
@@ -242,6 +260,7 @@ fn resolve_bg_color() {
         em_base: 16.0,
         root_font_size: 16.0,
         viewport: elidex_plugin::Size::new(800.0, 600.0),
+        resolution_dppx: 1.,
     };
     BackgroundHandler.resolve(
         "background-color",
@@ -303,13 +322,16 @@ fn does_not_affect_layout() {
 
 #[test]
 fn resolve_bg_image_none() {
-    let img = crate::resolve_bg_image(&CssValue::Keyword("none".into()));
+    let img = crate::resolve_bg_image(
+        &CssValue::Keyword("none".into()),
+        &ResolveContext::default(),
+    );
     assert_eq!(img, BackgroundImage::None);
 }
 
 #[test]
 fn resolve_bg_image_url() {
-    let img = crate::resolve_bg_image(&CssValue::Url("bg.png".into()));
+    let img = crate::resolve_bg_image(&CssValue::Url("bg.png".into()), &ResolveContext::default());
     assert_eq!(img, BackgroundImage::Url("bg.png".to_string()));
 }
 
@@ -348,6 +370,7 @@ fn resolve_bg_size_cover() {
             em_base: 16.,
             root_font_size: 16.,
             viewport: Size::new(800., 600.),
+            resolution_dppx: 1.,
         },
     );
     assert_eq!(s, BgSize::Cover);
@@ -361,6 +384,7 @@ fn resolve_bg_size_auto() {
             em_base: 16.,
             root_font_size: 16.,
             viewport: Size::new(800., 600.),
+            resolution_dppx: 1.,
         },
     );
     assert_eq!(s, BgSize::default());
@@ -425,7 +449,10 @@ fn gradient_currentcolor_survives_a_change_of_color() {
             assert!(specified.to_css_string().contains("currentcolor"), "{css}");
             let mut style = ComputedStyle {
                 background_lists: Some(std::sync::Arc::new(BackgroundLists {
-                    images: BackgroundList::single(crate::resolve_bg_image(&specified)),
+                    images: BackgroundList::single(crate::resolve_bg_image(
+                        &specified,
+                        &ResolveContext::default(),
+                    )),
                     ..BackgroundLists::initial().clone()
                 })),
                 ..Default::default()
@@ -634,7 +661,10 @@ fn resolve_linear_gradient() {
         ],
         repeating: false,
     };
-    let img = crate::resolve_bg_image(&CssValue::Gradient(Box::new(gradient)));
+    let img = crate::resolve_bg_image(
+        &CssValue::Gradient(Box::new(gradient)),
+        &ResolveContext::default(),
+    );
     match img {
         BackgroundImage::LinearGradient(lg) => {
             assert_eq!(lg.angle, 90.0);
@@ -786,7 +816,7 @@ fn get_computed_radial_gradient_serialization() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::RadialGradient(RadialGradient {
-                center: Point::new(50.0, 50.0), // default center
+                center: BgPosition::CENTER, // default center
                 radii: Size::new(100.0, 100.0),
                 stops: vec![
                     ColorStop {
@@ -816,7 +846,10 @@ fn get_computed_radial_gradient_custom_center() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::RadialGradient(RadialGradient {
-                center: Point::new(25.0, 75.0),
+                center: BgPosition {
+                    x: BgPositionAxis::Percentage(25.0),
+                    y: BgPositionAxis::Percentage(75.0),
+                },
                 radii: Size::new(100.0, 100.0),
                 stops: vec![
                     ColorStop {
@@ -844,7 +877,7 @@ fn get_computed_conic_gradient_serialization() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::ConicGradient(ConicGradient {
-                center: Point::new(50.0, 50.0),
+                center: BgPosition::CENTER,
                 start_angle: 45.0,
                 end_angle: 405.0,
                 stops: vec![
@@ -878,7 +911,10 @@ fn get_computed_conic_gradient_default_angle_custom_center() {
     let style = ComputedStyle {
         background_lists: Some(std::sync::Arc::new(BackgroundLists {
             images: BackgroundList::single(BackgroundImage::ConicGradient(ConicGradient {
-                center: Point::new(30.0, 70.0),
+                center: BgPosition {
+                    x: BgPositionAxis::Percentage(30.0),
+                    y: BgPositionAxis::Percentage(70.0),
+                },
                 start_angle: 0.0,
                 end_angle: 360.0,
                 stops: vec![

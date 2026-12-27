@@ -9,7 +9,10 @@ mod parse;
 mod tests;
 
 use elidex_plugin::{
-    css_resolve::{resolve_length, resolve_to_px, resolve_transform_func},
+    css_resolve::{
+        position::{parse_position, position_offset},
+        resolve_length, resolve_to_px, resolve_transform_func,
+    },
     BackfaceVisibility, ComputedStyle, CssPropertyHandler, CssValue, Dimension, LengthUnit,
     ParseError, PropertyDeclaration, ResolveContext, TransformStyle,
 };
@@ -46,7 +49,7 @@ impl CssPropertyHandler for TransformHandler {
         let value = match name {
             "transform" => parse::parse_transform(input)?,
             "transform-origin" => parse::parse_transform_origin(input)?,
-            "perspective-origin" => parse::parse_origin(input)?,
+            "perspective-origin" => CssValue::SpaceList(parse_position(input)?),
             "perspective" => parse::parse_perspective_property(input)?,
             // CSS Conditional 3 §6.1. The renderer only flattens descendants.
             "transform-style" => parse::parse_keyword(input, &["flat"])?,
@@ -108,12 +111,13 @@ impl CssPropertyHandler for TransformHandler {
                 _ => {}
             },
             "perspective-origin" => {
-                if let CssValue::List(parts) = value {
-                    if let Some(x) = parts.first() {
-                        style.perspective_origin.0 = resolve_origin_value(x, ctx);
-                    }
-                    if let Some(y) = parts.get(1) {
-                        style.perspective_origin.1 = resolve_origin_value(y, ctx);
+                // CSS Transforms 2 §9: offsets use the reference box.
+                if let CssValue::SpaceList(parts) = value {
+                    if let [x, y] = parts.as_slice() {
+                        style.perspective_origin = (
+                            resolve_origin_value(&position_offset(x), ctx),
+                            resolve_origin_value(&position_offset(y), ctx),
+                        );
                     }
                 }
             }
@@ -168,7 +172,7 @@ impl CssPropertyHandler for TransformHandler {
                 CssValue::Length(0.0, LengthUnit::Px),
             ]),
             "perspective-origin" => {
-                CssValue::List(vec![CssValue::Percentage(50.0), CssValue::Percentage(50.0)])
+                CssValue::SpaceList(vec![CssValue::Percentage(50.0), CssValue::Percentage(50.0)])
             }
             "transform-style" => CssValue::Keyword("flat".to_string()),
             "backface-visibility" => CssValue::Keyword("visible".to_string()),
@@ -209,7 +213,7 @@ impl CssPropertyHandler for TransformHandler {
                 Some(px) => CssValue::Length(px, LengthUnit::Px),
                 None => CssValue::Keyword("none".to_string()),
             },
-            "perspective-origin" => CssValue::List(vec![
+            "perspective-origin" => CssValue::SpaceList(vec![
                 dim_to_css(&style.perspective_origin.0),
                 dim_to_css(&style.perspective_origin.1),
             ]),
@@ -249,11 +253,6 @@ fn dim_to_css(d: &Dimension) -> CssValue {
 
 fn resolve_origin_value(value: &CssValue, ctx: &ResolveContext) -> Dimension {
     match value {
-        CssValue::Keyword(k) => match k.as_str() {
-            "left" | "top" => Dimension::Percentage(0.0),
-            "right" | "bottom" => Dimension::Percentage(100.0),
-            _ => Dimension::Percentage(50.0),
-        },
         CssValue::Length(..)
         | CssValue::Percentage(_)
         | CssValue::ComputedLength(_)

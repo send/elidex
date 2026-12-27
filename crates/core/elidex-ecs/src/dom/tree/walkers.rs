@@ -304,21 +304,18 @@ impl EcsDom {
         chain
     }
 
-    /// Compare sibling order: walk from `first_child` of their parent.
     /// Returns `Less` if `a` appears before `b`, `Greater` otherwise.
     fn sibling_order(&self, a: Entity, b: Entity) -> std::cmp::Ordering {
-        // Walk from `a` forward; if we find `b`, then a < b.
-        let mut cursor = self.get_next_sibling(a);
-        let mut steps = 0;
-        while let Some(sib) = cursor {
-            if sib == b {
+        // Bound corrupt cycles without cutting off a valid sibling chain.
+        let mut current = a;
+        for _ in 0..self.world.len() {
+            let Some(next) = self.get_next_sibling(current) else {
+                break;
+            };
+            if next == b {
                 return std::cmp::Ordering::Less;
             }
-            cursor = self.get_next_sibling(sib);
-            steps += 1;
-            if steps > 100_000 {
-                break;
-            }
+            current = next;
         }
         // `b` was not found after `a`, so `b` must come before `a`.
         std::cmp::Ordering::Greater
@@ -436,21 +433,17 @@ impl EcsDom {
     /// If `entity` itself is a `ShadowRoot`, returns `entity`.
     #[must_use]
     pub fn find_tree_root(&self, entity: Entity) -> Entity {
-        // L7: If entity itself is a ShadowRoot, it IS the tree root.
-        if self.world.get::<&ShadowRoot>(entity).is_ok() {
-            return entity;
-        }
+        // A valid parent chain has fewer edges than the world has
+        // entities. Bound corrupt cycles without truncating deep trees.
         let mut current = entity;
-        let mut depth = 0;
-        while let Some(parent) = self.get_parent(current) {
-            if self.world.get::<&ShadowRoot>(parent).is_ok() {
-                return parent;
-            }
-            current = parent;
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
+        for _ in 0..self.world.len() {
+            if self.world.get::<&ShadowRoot>(current).is_ok() {
                 break;
             }
+            let Some(parent) = self.get_parent(current) else {
+                break;
+            };
+            current = parent;
         }
         current
     }

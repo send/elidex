@@ -4,7 +4,7 @@
 //! These two natives are the JS-facing entry points for the Shadow
 //! DOM surface; the wrapper / state-cache / prototype install lives
 //! in [`super::shadow_root_proto`], and the validated engine-indep
-//! mutation lives in [`elidex_ecs::EcsDom::attach_shadow_with_init`].
+//! mutation lives in [`elidex_dom_api::shadow::attach_shadow`].
 //!
 //! ## Brand check
 //!
@@ -24,10 +24,10 @@ use super::super::value::{JsValue, NativeContext, PropertyKey, VmError};
 /// clonable?, serializable?, customElementRegistry?})` (WHATWG DOM
 /// §4.9).
 ///
-/// Returns the freshly-allocated `ShadowRoot` wrapper on success;
+/// Returns the new or reused `ShadowRoot` wrapper on success;
 /// throws `TypeError` on missing/invalid `mode`, or
 /// `NotSupportedError` (DOMException) when the host is not a valid
-/// shadow host or already has a shadow root.
+/// shadow host or its existing root cannot be reused.
 ///
 /// `customElementRegistry` (nullable member) is validated per
 /// attachShadow steps 2-3: the document's global registry passes, a
@@ -59,10 +59,27 @@ pub(super) fn native_element_attach_shadow(
     };
     let init_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let init = parse_shadow_init(ctx, init_arg)?;
-    let shadow_root_entity = match ctx.host().dom().attach_shadow_with_init(host, init) {
-        Ok(entity) => entity,
-        Err(err) => return Err(attach_shadow_error_to_dom_exception(ctx, err)),
-    };
+    // DOM §4.9 attachShadow has no [CEReactions]. Until the VM tracks
+    // that attribute per native, even a call inside a [CEReactions] scope
+    // uses the backup queue (#11-ce-reactions-attribute-per-native).
+    let queues = std::sync::Arc::clone(&ctx.host().ce_element_queues);
+    let mark = queues.length();
+    let mut records = Vec::new();
+    let shadow_root_entity =
+        elidex_dom_api::shadow::attach_shadow(ctx.host().dom(), host, init, |record| {
+            // DOM remove steps 12–16: a reaction precedes its own record
+            // but a previous sibling's removal may have scheduled observers.
+            records.push((record, queues.length() > mark));
+        })
+        .map_err(|err| attach_shadow_error_to_dom_exception(ctx, err))?;
+    let mut deferred = false;
+    for (record, has_reactions) in records {
+        if has_reactions && !deferred {
+            ctx.vm.defer_ce_reactions(mark);
+            deferred = true;
+        }
+        ctx.vm.queue_mutation_record(&record);
+    }
     // Even closed shadow roots return a wrapper from `attachShadow`
     // (the wrapper is what JS uses to populate the shadow tree); the
     // `Element.shadowRoot` getter is where the closed-mode hide

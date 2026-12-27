@@ -240,3 +240,19 @@ fn child_nodes_ends_track_removal_through_saved_and_fresh_lists() {
     ");
     assert_eq!(result, "3021:undefined:null");
 }
+
+#[test]
+fn html_collection_dot_and_computed_reads_share_named_visibility() {
+    let out = run(r"
+        var p=document.createElement('div'), a=document.createElement('input'),
+            b=document.createElement('b'), key='shared', list=p.children;
+        a.setAttribute('name',key); b.id=key; p.append(a,b);
+        var first=list.shared===a && list[key]===a;
+        a.remove();
+        var second=list.shared===b && list[key]===b;
+        b.id='item';
+        (first && second && list.shared===undefined && list[key]===undefined &&
+            typeof list.item==='function' && list.namedItem('item')===b) ? 'ok' : 'fail';
+    ");
+    assert_eq!(out, "ok");
+}

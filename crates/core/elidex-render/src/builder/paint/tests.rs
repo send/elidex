@@ -638,6 +638,13 @@ fn layer_geometry_gradients_size_and_position_one_tile() {
             position: 1.,
         },
     ];
+    let center = BgPosition {
+        x: BgPositionAxis::Mixed {
+            percent: 100.,
+            px: -3.,
+        },
+        y: BgPositionAxis::Length(2.),
+    };
     for image in [
         BackgroundImage::LinearGradient(LinearGradient {
             angle: 90.,
@@ -645,13 +652,13 @@ fn layer_geometry_gradients_size_and_position_one_tile() {
             repeating: false,
         }),
         BackgroundImage::RadialGradient(RadialGradient {
-            center: Point::new(50., 50.),
+            center: center.clone(),
             radii: Size::ZERO,
             stops: stops.clone(),
             repeating: false,
         }),
         BackgroundImage::ConicGradient(ConicGradient {
-            center: Point::new(50., 50.),
+            center,
             start_angle: 0.,
             end_angle: 360.,
             stops,
@@ -662,9 +669,16 @@ fn layer_geometry_gradients_size_and_position_one_tile() {
         let tiles: Vec<_> = dl
             .iter()
             .filter_map(|item| match item {
-                DisplayItem::LinearGradient { pattern, .. }
-                | DisplayItem::RadialGradient { pattern, .. }
-                | DisplayItem::ConicGradient { pattern, .. } => Some(pattern.tile),
+                DisplayItem::LinearGradient { pattern, .. } => Some(pattern.tile),
+                DisplayItem::RadialGradient {
+                    pattern, center, ..
+                }
+                | DisplayItem::ConicGradient {
+                    pattern, center, ..
+                } => {
+                    assert_eq!(*center, Point::new(107., 52.));
+                    Some(pattern.tile)
+                }
                 _ => None,
             })
             .collect();
@@ -719,4 +733,27 @@ fn layer_geometry_full_page_pattern_is_one_command() {
     assert_eq!(*painting_area, lb.content);
     assert_eq!(pattern.tile, area(4., 4.));
     assert_eq!(pattern.step, Size::new(4., 4.));
+}
+
+#[test]
+fn column_rule_width_paints_computed_pixels_once() {
+    for width in [0.5, 1., 4. / 1.5, 5. / 1.5] {
+        for kind in [BorderStyle::Solid, BorderStyle::None, BorderStyle::Hidden] {
+            let (lb, style, mut info) =
+                make_column_rule_fixtures(kind, width, CssColor::BLACK, vec![(2, 0., 200.)]);
+            info.column_gap = 8.;
+            info.column_width = 296.;
+            let mut dl = DisplayList::default();
+            emit_column_rules(&lb, &style, &info, &mut dl);
+            if kind == BorderStyle::Solid {
+                let DisplayItem::SolidRect { rect, .. } = dl.iter().next().unwrap() else {
+                    panic!("missing solid rule")
+                };
+                assert_eq!(rect.size.width, width);
+                assert_eq!(rect.origin.x, 310. - width / 2.);
+            } else {
+                assert!(dl.is_empty());
+            }
+        }
+    }
 }

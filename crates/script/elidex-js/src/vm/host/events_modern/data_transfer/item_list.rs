@@ -25,6 +25,7 @@ pub(in crate::vm) fn register_data_transfer_item_list_global(vm: &mut VmInner) {
         extensible: true,
     });
     vm.data_transfer_item_list_prototype = Some(proto_id);
+    vm.install_indexed_list_iterator(proto_id);
     install_ctor(
         vm,
         proto_id,
@@ -85,7 +86,7 @@ fn require_dt_item_list_receiver(
     }
 }
 
-fn native_dt_item_list_get_length(
+pub(in crate::vm::host) fn native_dt_item_list_get_length(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -257,7 +258,11 @@ fn native_dt_item_list_clear(
 
 /// Materialise or look up an identity-cached
 /// [`ObjectKind::DataTransferItem`] wrapper for `(parent_dt_id, index)`.
-fn item_wrapper_for(vm: &mut VmInner, parent_dt_id: ObjectId, index: u32) -> ObjectId {
+pub(in crate::vm::host) fn item_wrapper_for(
+    vm: &mut VmInner,
+    parent_dt_id: ObjectId,
+    index: u32,
+) -> ObjectId {
     vm.intern_wrapper(
         WrapperKey::object_indexed(parent_dt_id, WrapperKind::DataTransferItem, index),
         |vm| {

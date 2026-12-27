@@ -152,8 +152,6 @@ fn native_label_get_control(
         return Ok(JsValue::Null);
     };
     // HTML §4.10.4 permits descendant lookup only when for is absent.
-    // The helper also falls back after a failed explicit lookup
-    // (#11-label-for-unresolved-fallback).
     let target = elidex_form::find_label_target(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, target))
 }

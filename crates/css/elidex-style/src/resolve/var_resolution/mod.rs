@@ -53,10 +53,10 @@ pub(crate) fn resolve_in_context<'a>(
 ) -> Resolved<'a> {
     let mut locals = HashMap::new();
     for &entry in candidates {
-        if let CssValue::Custom(components) = entry.value {
+        if let CssValue::Custom(components) = &entry.declaration.value {
             insert(
                 &mut locals,
-                Cow::Borrowed(entry.property),
+                Cow::Borrowed(entry.declaration.property.as_str()),
                 entry,
                 components.clone(),
             );
@@ -76,20 +76,21 @@ pub(crate) fn resolve_in_context<'a>(
     let mut ordinary = HashMap::new();
     let mut env = Environment::new(&custom, HashMap::new());
     for &entry in candidates {
-        if entry.property.starts_with("--") {
+        let property = entry.declaration.property.as_str();
+        if property.starts_with("--") {
             continue;
         }
-        if let CssValue::Pending(seq) = entry.value {
+        if let CssValue::Pending(seq) = &entry.declaration.value {
             let expanded = env.ordinary(seq).and_then(|v| {
-                if page_descriptors && entry.property == "size" {
+                if page_descriptors && property == "size" {
                     elidex_css::parse_page_size(v.source())
                         .map(|value| vec![elidex_css::Declaration::new("size", value)])
                 } else {
                     #[cfg(test)]
                     if page_descriptors {
-                        page_receivers::observe(entry.property, entry.registry);
+                        page_receivers::observe(property, entry.registry);
                     }
-                    elidex_css::parse_value_for_property(entry.property, v.source(), entry.registry)
+                    elidex_css::parse_value_for_property(property, v.source(), entry.registry)
                 }
             });
             if let Some(declarations) = expanded {
@@ -102,10 +103,10 @@ pub(crate) fn resolve_in_context<'a>(
                     );
                 }
             } else {
-                let members = if page_descriptors && entry.property == "size" {
+                let members = if page_descriptors && property == "size" {
                     vec!["size".into()]
                 } else {
-                    elidex_css::declaration_members(entry.property, entry.registry)
+                    elidex_css::declaration_members(property, entry.registry)
                 };
                 for member in members {
                     insert(
@@ -119,13 +120,77 @@ pub(crate) fn resolve_in_context<'a>(
         } else {
             insert(
                 &mut ordinary,
-                Cow::Borrowed(entry.property),
+                Cow::Borrowed(property),
                 entry,
-                Cow::Borrowed(entry.value),
+                Cow::Borrowed(&entry.declaration.value),
             );
         }
     }
+    if let Some((entry, value)) = ordinary.get_mut("background-image") {
+        resolve_winning_images(*entry, value);
+    }
     Resolved { custom, ordinary }
+}
+
+// CSS Variables 1 §2.1: the winning consumer supplies the location even
+// after shorthand replay. Only static declarations share a computed result.
+fn resolve_winning_images<'a>(entry: CascadeEntry<'a>, value: &mut Cow<'a, CssValue>) {
+    let Some((sheet, block)) = entry.location else {
+        return;
+    };
+    let location = sheet.url();
+    let Some(cell) = sheet.image(block, entry.position) else {
+        resolve_images(value, location);
+        return;
+    };
+    let changed = cell.get_or_init(|| {
+        let mut result = Cow::Borrowed(&entry.declaration.value);
+        resolve_images(&mut result, location);
+        match result {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(resolved) => Some(Box::new(resolved)),
+        }
+    });
+    if let Some(resolved) = changed {
+        *value = Cow::Borrowed(resolved.as_ref());
+    }
+}
+
+// CSS Values 4 §§4.5.1–2, 4.5.4: preserve local, empty and failed URLs.
+fn resolved_url(value: &CssValue, location: &url::Url) -> Option<CssValue> {
+    let CssValue::Url(raw) = value else {
+        return None;
+    };
+    if raw.is_empty() || raw.starts_with('#') {
+        return None;
+    }
+    let absolute = location.join(raw).ok()?;
+    (absolute.as_str() != raw).then(|| CssValue::Url(absolute.into()))
+}
+
+fn resolve_images(value: &mut Cow<'_, CssValue>, location: &url::Url) {
+    let CssValue::List(items) = value.as_ref() else {
+        if let Some(absolute) = resolved_url(value, location) {
+            *value = Cow::Owned(absolute);
+        }
+        return;
+    };
+    // Clone the list only on the first actual change. A substituted list
+    // is already owned and can be updated in place.
+    let first = items
+        .iter()
+        .enumerate()
+        .find_map(|(i, item)| resolved_url(item, location).map(|url| (i, url)));
+    if let Some((i, url)) = first {
+        if let CssValue::List(items) = value.to_mut() {
+            items[i] = url;
+            for item in &mut items[i + 1..] {
+                if let Some(url) = resolved_url(item, location) {
+                    *item = url;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

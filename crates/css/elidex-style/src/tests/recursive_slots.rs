@@ -209,8 +209,8 @@ fn assert_competing_display_rules(
         );
         let display: Vec<_> = entries
             .iter()
-            .filter(|e| e.property == "display")
-            .map(|e| e.value)
+            .filter(|e| e.declaration.property == "display")
+            .map(|e| &e.declaration.value)
             .collect();
         assert_eq!(display.len(), 2);
         for key in ["list-item", "none"] {

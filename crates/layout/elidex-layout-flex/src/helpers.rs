@@ -232,6 +232,7 @@ pub(crate) fn collect_flex_items(
                 child_style.writing_mode,
                 child_style.direction,
             ),
+            writing_mode: child_style.writing_mode,
             cross_is_own_inline: child_style.writing_mode.is_horizontal() != ctx.horizontal,
             cross_size_auto,
             preferred_cross,
@@ -243,6 +244,7 @@ pub(crate) fn collect_flex_items(
             margin_cross_end_auto,
             collapsed,
             first_baseline: None,
+            asked_main: None,
             margin_cross_start,
         };
         if ctx.needs_content_height {

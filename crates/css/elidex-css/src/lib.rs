@@ -10,6 +10,8 @@ pub use font_family::read_font_family_item;
 mod declaration;
 pub mod escape;
 mod groups;
+mod linked;
+pub use linked::{ImageBlock, ImageResult, SheetLocation};
 pub mod media;
 pub mod page;
 pub use groups::{AtRule, GroupId, RuleEditError, RuleKind, RuleTree};

@@ -92,7 +92,14 @@ pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue
 }
 
 fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
-    use CssValue::{Length, List, Percentage, SpaceList};
+    use CssValue::{Calc, ComputedLength, Length, List, Percentage, SpaceList};
+    // Computed axes include percentage-plus-length offsets (right/bottom)
+    // and comparisons deferred until the image size is known.
+    let numeric = |value: &CssValue| match value {
+        Length(..) | Percentage(_) | Calc(_) => true,
+        ComputedLength(d) => !d.is_auto(),
+        _ => false,
+    };
     match (a, b) {
         (List(left), List(right)) if left.len() != right.len() => {
             compatible_repeated_layers(left, right)
@@ -108,7 +115,7 @@ fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
         (List(values), value) | (value, List(values)) => {
             values.iter().all(|item| compatible_components(item, value))
         }
-        (Length(..) | Percentage(_), Length(..) | Percentage(_)) => true,
+        _ if numeric(a) && numeric(b) => true,
         _ => a == b,
     }
 }

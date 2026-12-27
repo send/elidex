@@ -169,3 +169,56 @@ fn textcontent_on_text_node_emits_no_childlist_record() {
     assert_eq!(string_global(&mut vm, "t.textContent"), "new");
     vm.unbind();
 }
+
+#[test]
+fn output_form_reset_delivers_one_replace_all_record_per_output() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+    vm.eval(
+        "
+        var form = document.createElement('form');
+        root.appendChild(form);
+        var output = document.createElement('output');
+        var other = document.createElement('output');
+        form.appendChild(output);
+        form.appendChild(other);
+        var a = document.createTextNode('a');
+        var b = document.createElement('b');
+        b.textContent = 'b';
+        output.appendChild(a);
+        output.appendChild(b);
+        other.value = 'shown';
+        var shown = other.firstChild;
+        var records = [];
+        var observer = new MutationObserver(batch => records.push(...batch));
+        observer.observe(form, {subtree:true, childList:true});
+        form.reset();
+        var synchronous = records.length;
+    ",
+    )
+    .unwrap();
+    assert_eq!(
+        string_global(
+            &mut vm,
+            "[synchronous, records.length, output.textContent, other.textContent].join()"
+        ),
+        "0,2,ab,"
+    );
+    assert_eq!(
+        vm.eval(
+            "
+        records[0].type === 'childList' && records[0].target === output &&
+        records[0].removedNodes.length === 2 && records[0].removedNodes[0] === a &&
+        records[0].removedNodes[1] === b && records[0].addedNodes.length === 1 &&
+        records[0].addedNodes[0] === output.firstChild &&
+        records[1].target === other && records[1].removedNodes[0] === shown &&
+        records[1].addedNodes.length === 0
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
+}

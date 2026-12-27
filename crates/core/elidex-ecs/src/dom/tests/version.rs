@@ -157,6 +157,21 @@ fn tree_order_cmp_siblings() {
 }
 
 #[test]
+fn tree_order_cmp_reaches_distant_siblings_in_both_directions() {
+    use std::cmp::Ordering;
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let first = elem(&mut dom, "a");
+    let last = elem(&mut dom, "b");
+    let mut children = vec![first];
+    children.extend((0..100_001).map(|_| dom.create_text_ownerless_fixture(" ")));
+    children.push(last);
+    assert!(dom.insert_children_before(parent, &children, None));
+    assert_eq!(dom.tree_order_cmp(first, last), Ordering::Less);
+    assert_eq!(dom.tree_order_cmp(last, first), Ordering::Greater);
+}
+
+#[test]
 fn tree_order_cmp_ancestor_descendant() {
     let mut dom = EcsDom::new();
     let parent = elem(&mut dom, "div");

@@ -1,13 +1,14 @@
 //! Flexbox algorithm phases: line splitting, cross-size resolution, and positioning.
 
 use elidex_ecs::EcsDom;
-use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput, SizeOrigin};
+use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput, LayoutOutcome, SizeOrigin};
 use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
 use super::align::compute_justify_offsets;
 use super::main_size::ContainerSizing;
 use elidex_layout_block::content_alignment::ContentAlignment;
 
+use super::baseline::{self, read_at_measuring, BaselineGroup};
 use super::{rounds::Strut, FlexContext, FlexItem};
 
 /// Re-export shared layout environment from block crate.
@@ -19,8 +20,8 @@ pub(crate) struct LineGeometry {
     /// With the extra size of `align-content: stretch`.
     pub(crate) line_cross_sizes: Vec<f32>,
     pub(crate) line_offsets: Vec<f32>,
-    /// Distance from the physical top of each line to its shared baseline.
-    pub(crate) line_baselines: Vec<Option<f32>>,
+    /// The groups of each line, with the distance from the physical top of the line.
+    pub(crate) line_baselines: Vec<Vec<BaselineGroup>>,
     pub(crate) container_main: f32,
     pub(crate) container_cross: f32,
 }
@@ -115,10 +116,11 @@ fn main_origin(item: &FlexItem, ctx: &FlexContext) -> SizeOrigin {
 }
 
 // Each flex item is laid out up to 3 times (collect_flex_items for content
-// sizing, layout_items_cross for cross-size, position_items for final
+// sizing, layout_items_cross for cross-size, place_items for final
 // placement), and once more for the cross size if the container has a collapsed item.
 // Items with explicit cross sizes skip the layout call here, reducing redundant work for
-// deep subtrees, unless their baseline is used.
+// deep subtrees, unless their baseline is used. Under a probe this layout is the only one of
+// such an item: `place_items` leaves the same request out.
 pub(crate) fn layout_items_cross(
     dom: &mut EcsDom,
     items: &mut [FlexItem],
@@ -131,14 +133,18 @@ pub(crate) fn layout_items_cross(
             // CSS Flexbox 1 §9.4. A definite size does not determine the
             // baseline. Probe at the resolved dimensions before the line
             // reads its participants, just as for auto-sized items.
-            if item.aligns_by_baseline(ctx.horizontal) {
+            // In the second round only another main size makes another request.
+            if read_at_measuring(item, ctx) && item.asked_main != Some(item.final_main) {
                 let probe = LayoutEnv {
                     is_probe: true,
                     ..*env
                 };
                 let placement = ItemPlacement::new(item, ctx, Point::ZERO, EdgeSizes::default());
                 let input = placing_input(item, &placement, ctx, &probe);
-                probe.dispatch.layout(dom, item.entity, &input);
+                let outcome = probe.dispatch.layout(dom, item.entity, &input);
+                item.first_baseline =
+                    baseline::answered_baseline(item.margin_cross_start, &outcome);
+                item.asked_main = Some(item.final_main);
             }
             continue;
         }
@@ -187,46 +193,19 @@ pub(crate) fn layout_items_cross(
             viewport: env.viewport,
             ..LayoutInput::probe(env, ctx.item_basis(), child_containing)
         };
-        let child_lb = env
-            .dispatch
-            .layout(dom, item.entity, &child_input)
-            .layout_box;
+        let outcome = env.dispatch.layout(dom, item.entity, &child_input);
+        if read_at_measuring(item, ctx) {
+            item.first_baseline = baseline::answered_baseline(item.margin_cross_start, &outcome);
+        }
+        let child_lb = outcome.layout_box;
         item.final_cross = if ctx.horizontal {
             child_lb.content.size.height + item.pb_cross
         } else {
             child_lb.content.size.width + item.pb_cross
         };
         // child_lb is used only for cross-size computation above; descendants
-        // will be re-laid out at the final position in position_items.
+        // will be re-laid out at the final position in place_items.
     }
-}
-
-/// CSS Flexbox 1 §§8.3, 9.4 step 2. Size the line for both sides of the shared baseline: the
-/// distances have a sign, and only their sum is limited to zero. Keep the distance from
-/// cross-start until stretch is known.
-pub(crate) fn line_metrics(items: &[FlexItem], ctx: &FlexContext) -> (f32, Option<f32>) {
-    let mut size = 0.0_f32;
-    // The largest distances above and below the shared baseline.
-    let mut distances: Option<(f32, f32)> = None;
-    for item in items {
-        let outer = item.final_cross + item.margin_cross;
-        if item.aligns_by_baseline(ctx.horizontal) {
-            let above = item.baseline_or_synthesized();
-            let below = outer - above;
-            distances = Some(
-                distances.map_or((above, below), |(most_above, most_below)| {
-                    (most_above.max(above), most_below.max(below))
-                }),
-            );
-        } else {
-            size = size.max(outer);
-        }
-    }
-    let Some((above, below)) = distances else {
-        return (size, None);
-    };
-    let distance = if ctx.reversed_cross() { below } else { above };
-    (size.max(above + below), Some(distance))
 }
 
 fn stretched_cross(item: &FlexItem, line_cross: f32) -> f32 {
@@ -245,6 +224,10 @@ pub(crate) fn stretch_items(
             if item.stretches() {
                 item.final_cross = stretched_cross(item, line_cross);
             }
+            debug_assert!(
+                item.asked_main.is_none() || !item.stretches(),
+                "an item that was asked for its baseline keeps the sizes it was asked with"
+            );
         }
     }
 }
@@ -256,14 +239,14 @@ pub(crate) fn stretch_items(
 /// Compute the cross-axis alignment offset for a single flex item.
 ///
 /// Based on the item's `align-self` (resolved to `AlignItems`), returns the
-/// offset within the line's cross space. For baseline alignment, `line_baseline`
-/// is the shared baseline from the physical top of the line.
+/// offset within the line's cross space. For baseline alignment, `groups` has the
+/// shared baselines from the physical top of the line.
 /// CSS Align 3 §4.1 distinguishes logical start, flow-start and the item's own start.
 fn cross_align_offset(
     item: &FlexItem,
     ctx: &FlexContext,
     line_cross: f32,
-    line_baseline: Option<f32>,
+    groups: &[BaselineGroup],
 ) -> f32 {
     debug_assert!(
         line_cross >= 0.0,
@@ -271,9 +254,11 @@ fn cross_align_offset(
     );
     let free = line_cross - (item.final_cross + item.margin_cross);
     let flow_start = ctx.reversed_cross();
-    // CSS Flexbox §9.4: keep the shared first baseline on horizontal lines.
-    if let Some(baseline) = line_baseline.filter(|_| item.aligns_by_baseline(ctx.horizontal)) {
-        return baseline - item.baseline_or_synthesized();
+    // CSS Flexbox §8.3, CSS Align 3 §9.2: an item is aligned with those of its group.
+    if read_at_measuring(item, ctx) {
+        if let Some(shared) = baseline::group_baseline(groups, item.writing_mode) {
+            return shared - item.baseline_or_synthesized();
+        }
     }
     // CSS Align 3 §4.4: safe overflow falls back to flow-start.
     let at_far_edge = if free < 0.0
@@ -404,28 +389,26 @@ fn placing_input<'a>(
     }
 }
 
-/// Lay out each item at its final place, so that its descendants get their coordinates.
-pub(crate) fn position_items(
-    dom: &mut EcsDom,
-    items: &[FlexItem],
-    lines: &LineGeometry,
-    ctx: &FlexContext,
-    env: &LayoutEnv<'_>,
-) {
-    place_items(dom, items, &item_placements(items, lines, ctx), ctx, env);
-}
-
-fn place_items(
+/// Lay out each item at its final place, so that its descendants get their coordinates. Under a
+/// probe nothing reads those, and an item that was asked for its baseline with these sizes is not
+/// asked again: it has no outcome.
+pub(crate) fn place_items(
     dom: &mut EcsDom,
     items: &[FlexItem],
     placements: &[ItemPlacement],
     ctx: &FlexContext,
     env: &LayoutEnv<'_>,
-) {
-    for (item, placement) in items.iter().zip(placements) {
-        let input = placing_input(item, placement, ctx, env);
-        env.dispatch.layout(dom, item.entity, &input);
-    }
+) -> Vec<Option<LayoutOutcome>> {
+    items
+        .iter()
+        .zip(placements)
+        .map(|(item, placement)| {
+            (!env.is_probe || item.asked_main.is_none()).then(|| {
+                let input = placing_input(item, placement, ctx, env);
+                env.dispatch.layout(dom, item.entity, &input)
+            })
+        })
+        .collect()
 }
 
 /// The place of each item, in the order of `items`: Flexbox §8.1 to §8.3 on every line.
@@ -446,7 +429,7 @@ pub(crate) fn item_placements(
     for (line_idx, &(start, end)) in line_ranges.iter().enumerate() {
         let line_items = &items[start..end];
         let line_cross = line_cross_sizes[line_idx];
-        let line_bl = lines.line_baselines[line_idx];
+        let groups = &lines.line_baselines[line_idx];
         let cross_offset = lines.line_offsets[line_idx];
 
         let total_main_used: f32 = line_items
@@ -530,7 +513,7 @@ pub(crate) fn item_placements(
             let align_offset = if has_cross_auto {
                 0.0
             } else {
-                cross_align_offset(item, ctx, line_cross, line_bl)
+                cross_align_offset(item, ctx, line_cross, groups)
             };
 
             let (main_low, main_high) = if reversed_main {

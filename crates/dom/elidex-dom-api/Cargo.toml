@@ -13,6 +13,7 @@ categories = ["web-programming"]
 [dependencies]
 elidex-plugin.workspace = true
 elidex-ecs.workspace = true
+elidex-form-core.workspace = true
 elidex-script-session.workspace = true
 elidex-css.workspace = true
 elidex-custom-elements.workspace = true
