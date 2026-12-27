@@ -15,6 +15,7 @@ mod channel;
 mod color;
 pub mod component_values;
 mod computed_style;
+mod css_keywords;
 pub mod css_resolve;
 pub mod css_serialization;
 mod dom_string;
@@ -57,6 +58,7 @@ pub use computed_style::{
     TrackBreadth, TrackRepeat, TrackSection, TrackSize, UnicodeBidi, VerticalAlign,
     ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
+pub use css_keywords::{is_css_wide_keyword, is_excluded_custom_ident};
 pub use dom_string::DomString;
 pub use error::ParseError;
 pub use event_types::{

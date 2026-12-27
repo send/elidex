@@ -950,3 +950,20 @@ fn content_alignment_cssom_round_trip() {
         assert!(parse_value_for_property("align-content", input, None).is_none());
     }
 }
+
+#[test]
+fn plain_counter_names_keep_existing_css_wide_exclusions() {
+    for name in ["Initial", "INHERIT", "unset", "ReVeRt"] {
+        assert!(
+            parse_single("counter-reset", &format!("index 1 {name} 2")).is_empty(),
+            "{name}"
+        );
+    }
+    for name in ["revert-layer", "Revert-Rule"] {
+        assert_eq!(
+            parse_single("counter-reset", &format!("index 1 {name} 2")).len(),
+            1,
+            "{name}"
+        );
+    }
+}
