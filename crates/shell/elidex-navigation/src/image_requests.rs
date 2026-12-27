@@ -59,7 +59,7 @@ impl<'a> Parsed<'a> {
 struct Driver {
     rows: Vec<Row>,
     transport: Transport,
-    pending: Option<(usize, Url)>,
+    can_claim: bool,
     failures: Vec<(usize, String)>,
     #[cfg(test)]
     manual: bool,
@@ -86,7 +86,7 @@ impl Driver {
         Self {
             rows: Vec::new(),
             transport: Transport::default(),
-            pending: None,
+            can_claim: false,
             failures: Vec::new(),
             #[cfg(test)]
             manual: false,
@@ -107,6 +107,7 @@ impl Driver {
         if self.manual {
             return;
         }
+        self.can_claim = true;
         task.schedule();
     }
 
@@ -140,7 +141,8 @@ impl Driver {
             sub.register(&mut select)
         });
         let cpu_event = select.recv(&self.rx);
-        let permit = (!self.tasks.is_empty()).then(|| select.recv(cpu::available()));
+        let permit =
+            (self.can_claim && !self.tasks.is_empty()).then(|| select.recv(cpu::available()));
         let deadline = self.transport.deadline();
         // Readiness reserves nothing. Another owner can take a permit
         // first, so retry against the same absolute deadline.
@@ -206,11 +208,20 @@ impl Driver {
                 self.active -= 1;
                 dom.complete_image(&self.rows[row].attempt, image);
             }
-            Notice::Inline(permit) => cpu::run_next(permit),
+            Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
     }
 
-    fn inspect(&mut self, dom: &mut EcsDom, parsed: &mut Parsed<'_>) {
+    fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
+        if url.scheme() == "data" {
+            self.enqueue(row, Input::Local(url));
+        } else if !self.transport.submit(main, row, url) {
+            self.failures
+                .push((row, self.transport.submission_error().into()));
+        }
+    }
+
+    fn inspect(&mut self, dom: &mut EcsDom, main: &NetworkHandle, parsed: &mut Parsed<'_>) {
         let i = parsed.next;
         parsed.next += 1;
         let source = &parsed.sources[i];
@@ -233,13 +244,14 @@ impl Driver {
                 http_error: None,
             });
             self.positions += 1;
-            self.pending = Some((row, url));
+            self.submit(main, row, url);
         }
     }
 
-    // Each iteration consumes one notice, settles one failure, inspects
-    // one source, prepares one retry or submits one job. Only the blocking
-    // adapter below can wait for a permit or run a conversion inline.
+    // Charge a notice, one failure, freezing an expired set, an empty
+    // check, or one inspection/retry including submission. Do not poll
+    // between resolution and submission: the new peer may allow a retry.
+    // Only the blocking adapter waits for a permit or converts inline.
     fn step(
         &mut self,
         dom: &mut EcsDom,
@@ -268,28 +280,19 @@ impl Driver {
                 );
                 continue;
             }
-            if let Some((row, url)) = self.pending.take() {
-                if url.scheme() == "data" {
-                    self.enqueue(row, Input::Local(url));
-                } else if !self.transport.submit(main, row, url) {
-                    self.failures
-                        .push((row, self.transport.submission_error().into()));
-                }
-                continue;
-            }
             if let Some(row) = self.transport.retry() {
                 let url = parsed
                     .base
                     .join(&parsed.sources[self.rows[row].representative].src)
                     .expect("previously resolved");
-                self.pending = Some((row, url));
+                self.submit(main, row, url);
                 continue;
             }
             if parsed.next < parsed.sources.len()
                 && self.positions < WINDOW
                 && self.transport.can_fill()
             {
-                self.inspect(dom, parsed);
+                self.inspect(dom, main, parsed);
                 continue;
             }
             return if self.positions == 0 && self.active == 0 {

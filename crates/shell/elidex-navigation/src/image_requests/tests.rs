@@ -83,6 +83,7 @@ fn drain(driver: &mut Driver, dom: &mut EcsDom) -> Instant {
 
 #[test]
 fn one_slot_with_delayed_refusals_still_delivers_all_six() {
+    let _serial = cpu::serial();
     let main = NetworkHandle::mock_with_responses(vec![]);
     let mut t = Transport::default();
     for row in 0..WINDOW {
@@ -120,6 +121,7 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
 
 #[test]
 fn silence_guard_and_late_start_are_distinct() {
+    let _serial = cpu::serial();
     let main = NetworkHandle::mock_with_responses(vec![]);
     let mut t = Transport::default();
     assert!(t.submit(&main, 0, page()));
@@ -142,6 +144,7 @@ fn silence_guard_and_late_start_are_distinct() {
 
 #[test]
 fn panicking_job_does_not_take_the_next_image_with_it() {
+    let _serial = cpu::serial();
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -153,19 +156,19 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
             if inline {
                 pool.install(|| {
                     cpu::available()
-                        .recv_timeout(Duration::from_secs(10))
+                        .recv_timeout(Duration::from_secs(60))
                         .unwrap();
                     task.run(cpu::Permit);
                 });
             } else {
                 pool.spawn(move || {
                     cpu::available()
-                        .recv_timeout(Duration::from_secs(10))
+                        .recv_timeout(Duration::from_secs(60))
                         .unwrap();
                     task.run(cpu::Permit);
                 });
             }
-            let event = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let event = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
             assert!(matches!(event(),Event::Started(i) if i==row));
             assert!(matches!(event(),Event::Finished(i,img) if i==row && img.is_some()==(row==1)));
         }
@@ -194,6 +197,7 @@ fn response(
 
 #[test]
 fn successful_pixels_depend_on_the_body_and_a_failed_row_stays_shared() {
+    let _serial = cpu::serial();
     let base = page();
     let mut inputs = sources(&["ok", "bad", "missing", "broken", "./ok", "./bad"]);
     let main = NetworkHandle::mock_with_responses(vec![
@@ -219,6 +223,7 @@ fn successful_pixels_depend_on_the_body_and_a_failed_row_stays_shared() {
 
 #[test]
 fn a_full_single_thread_pool_can_publish_many_images() {
+    let _serial = cpu::serial();
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -253,6 +258,7 @@ fn a_full_single_thread_pool_can_publish_many_images() {
 
 #[test]
 fn disconnect_keeps_local_images_and_received_bodies() {
+    let _serial = cpu::serial();
     use std::fmt::Write;
     let mut local = String::from("data:image/png,");
     for byte in png() {
@@ -286,7 +292,12 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     let reply = driver.receive(true).unwrap();
     assert!(matches!(reply, Notice::Fetch(FetchEvent::Response(received, _)) if received == id));
     driver.apply(&mut world, reply);
-    drain(&mut driver, &mut world);
+    driver.step(
+        &mut world,
+        &main,
+        &mut Parsed::new(Entity::DANGLING, &page(), &[]),
+        BUDGET,
+    );
     assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);
     assert!(driver.tasks.contains_key(&0));
@@ -299,6 +310,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
 
 #[test]
 fn a_worker_start_releases_a_position_before_completion() {
+    let _serial = cpu::serial();
     let mut world = EcsDom::new();
     let mut driver = test_driver(&mut world, &[""]);
 
@@ -320,7 +332,7 @@ fn a_worker_start_releases_a_position_before_completion() {
         cpu::available().recv().unwrap();
         task.run(cpu::Permit);
     });
-    let started = driver.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let started = driver.rx.recv_timeout(Duration::from_secs(60)).unwrap();
     assert!(matches!(started, Event::Started(0)));
     driver.apply(&mut world, Notice::Cpu(started));
     assert_eq!(driver.positions, WINDOW - 1);
@@ -331,13 +343,14 @@ fn a_worker_start_releases_a_position_before_completion() {
     assert!(driver.rx.is_empty());
     release.send(()).unwrap();
     assert!(matches!(
-        driver.rx.recv_timeout(Duration::from_secs(5)),
+        driver.rx.recv_timeout(Duration::from_secs(60)),
         Ok(Event::Finished(0, None))
     ));
 }
 
 #[test]
 fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
+    let _serial = cpu::serial();
     let base = page();
     let main = NetworkHandle::mock_with_responses(vec![response(base.clone(), 200, png())]);
     let mut world = EcsDom::new();
@@ -366,6 +379,7 @@ fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
 
 #[test]
 fn a_wait_for_connection_uses_the_original_response_deadline() {
+    let _serial = cpu::serial();
     // Six HTTP/1.1 connections. A peer holds one for 20 s, the five
     // others return at 16 s. The sixth 16 s image cannot finish by 30 s.
     let main = NetworkHandle::mock_with_responses(vec![]);
@@ -408,6 +422,7 @@ fn a_wait_for_connection_uses_the_original_response_deadline() {
 
 #[test]
 fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
+    let _serial = cpu::serial();
     for started in [true, false] {
         let mut world = EcsDom::new();
         let mut driver = test_driver(&mut world, &[""]);
@@ -426,7 +441,12 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
         tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
             .unwrap();
         assert!(driver.transport.expire(snapshot).is_empty());
-        drain(&mut driver, &mut world);
+        driver.step(
+            &mut world,
+            &main,
+            &mut Parsed::new(Entity::DANGLING, &page(), &[]),
+            BUDGET,
+        );
         assert!(driver
             .transport
             .expire(deadline + Duration::from_millis(100))
@@ -437,6 +457,7 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
 
 #[test]
 fn failures_preserve_the_broker_reason_and_start_timeout() {
+    let _serial = cpu::serial();
     let main =
         NetworkHandle::mock_with_responses(vec![(page(), Err("connection refused".to_owned()))]);
     let (_, rows) = publish(&main, &mut sources(&[""]));
@@ -450,6 +471,7 @@ fn failures_preserve_the_broker_reason_and_start_timeout() {
 
 #[test]
 fn local_image_at_the_raw_payload_limit_and_one_byte_over() {
+    let _serial = cpu::serial();
     use std::fmt::Write;
     let mut payload = String::new();
     for byte in png() {
@@ -470,6 +492,7 @@ fn local_image_at_the_raw_payload_limit_and_one_byte_over() {
 
 #[test]
 fn budget_cut_after_start_preserves_the_queued_response() {
+    let _serial = cpu::serial();
     let mut dom = EcsDom::new();
     let mut driver = test_driver(&mut dom, &["a", "b"]);
     let main = NetworkHandle::mock_with_responses(vec![]);
@@ -517,6 +540,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
 
 #[test]
 fn disconnected_submissions_yield_even_between_rejection_and_publication() {
+    let _serial = cpu::serial();
     let mut dom = EcsDom::new();
     let mut inputs: Vec<_> = (0..2048)
         .map(|i| ImageSource {
@@ -529,7 +553,7 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
     let mut parsed = Parsed::new(document, &base, &inputs);
     let main = NetworkHandle::disconnected();
     let mut driver = Driver::new();
-    driver.step(&mut dom, &main, &mut parsed, 2);
+    driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.positions, 1);
     assert_eq!(driver.failures.len(), 1);
     assert!(driver.rows[0].fetch_error.is_none());
@@ -539,14 +563,14 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
         Progress::Runnable
     ) {
         turns += 1;
-        assert!(turns <= 96);
+        assert!(turns <= 64);
         assert!(driver.positions <= 1);
         if turns == 1 {
             let (_, other) = publish(&main, &mut sources(&["data:,short"]));
             assert_eq!(other.len(), 1);
         }
     }
-    assert_eq!(turns, 95);
+    assert_eq!(turns, 63);
     assert_eq!(driver.positions, 0);
     assert_eq!(driver.rows.len(), inputs.len());
     assert!(driver.rows.iter().all(|r| r.fetch_error.is_some()));
@@ -554,6 +578,7 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
 
 #[test]
 fn late_events_drain_before_a_deferred_retry() {
+    let _serial = cpu::serial();
     let mut dom = EcsDom::new();
     let mut driver = test_driver(&mut dom, &["a", "b"]);
     let base = page();
@@ -584,4 +609,104 @@ fn late_events_drain_before_a_deferred_retry() {
     ));
     assert_ne!(driver.transport.id_for(1), refused);
     assert_eq!(driver.positions, 1);
+}
+
+#[test]
+fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
+    let _serial = cpu::serial();
+    let mut dom = EcsDom::new();
+    let mut inputs = sources(&["a", "b"]);
+    let document = register(&mut dom, &mut inputs);
+    let base = page();
+    let mut parsed = Parsed::new(document, &base, &inputs);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut driver = Driver::new();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    driver.step(&mut dom, &main, &mut parsed, 1);
+    let first = driver.transport.id_for(0);
+    // The owner already observed Empty. The refusal is waiting by
+    // the time the second URL has been resolved.
+    tx.send(FetchEvent::Response(first, Err(String::new())))
+        .unwrap();
+    driver.inspect(&mut dom, &main, &mut parsed);
+    driver.step(&mut dom, &main, &mut parsed, BUDGET);
+    assert!(driver.rows[0].fetch_error.is_none());
+    assert!(!driver.transport.can_fill());
+    for row in [1, 0] {
+        let id = driver.transport.id_for(row);
+        assert_ne!(id, first);
+        tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
+            .unwrap();
+        driver.step(&mut dom, &main, &mut parsed, BUDGET);
+    }
+    driver.drive(&mut dom, &main, parsed);
+    for input in inputs {
+        assert_eq!(dom.image_dimensions(input.entity), Some((2, 3)));
+    }
+}
+
+#[test]
+fn expiry_snapshot_settles_one_row_per_operation() {
+    let _serial = cpu::serial();
+    let mut dom = EcsDom::new();
+    let mut driver = test_driver(&mut dom, &["a", "b", "c"]);
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let (_tx, rx) = crossbeam_channel::unbounded();
+    driver.events = Some(rx);
+    let base = page();
+    let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+    let at = Instant::now() - Duration::from_secs(31);
+    for row in 0..3 {
+        assert!(driver.transport.submit(&main, row, page()));
+        driver.positions += 1;
+        driver
+            .transport
+            .apply(FetchEvent::Started(driver.transport.id_for(row), at));
+    }
+    for n in (0..=3).rev() {
+        driver.step(&mut dom, &main, &mut parsed, 1);
+        assert!(driver.transport.deadline().is_none());
+        assert_eq!(driver.positions, n);
+        assert_eq!(driver.failures.len(), n);
+        assert_eq!(
+            driver
+                .rows
+                .iter()
+                .filter(|row| row.fetch_error.is_some())
+                .count(),
+            3 - n
+        );
+    }
+}
+
+#[test]
+fn owner_stops_taking_permits_between_claim_and_start() {
+    let _serial = cpu::serial();
+    let mut dom = EcsDom::new();
+    let mut driver = test_driver(&mut dom, &["a"]);
+    driver.manual = false;
+    let take = || {
+        cpu::available()
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap();
+        cpu::Permit
+    };
+    let callback = take();
+    let spare = take();
+    driver.positions = 1;
+    driver.enqueue(0, Input::Body(png()));
+    let claimed = cpu::claim().unwrap();
+    drop(spare);
+    let event = driver.receive(true).unwrap();
+    assert!(matches!(event, Notice::Inline(_)));
+    driver.apply(&mut dom, event);
+    assert!(!driver.can_claim);
+    assert!(!cpu::available().is_empty());
+    assert!(driver.rx.is_empty());
+    claimed.run(callback);
+    assert!(matches!(
+        driver.receive(true),
+        Some(Notice::Cpu(Event::Started(0)))
+    ));
 }

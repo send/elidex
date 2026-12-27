@@ -28,7 +28,7 @@ impl Input {
             #[cfg(test)]
             Self::Block(release) => {
                 release
-                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .recv_timeout(std::time::Duration::from_secs(60))
                     .unwrap();
                 return None;
             }
@@ -102,13 +102,17 @@ fn queue() -> std::sync::MutexGuard<'static, Queue> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-pub(super) fn run_next(permit: Permit) {
-    let task = {
-        let mut q = queue();
-        std::iter::from_fn(|| q.jobs.pop_front()).find_map(|job| job.upgrade())
-    };
-    if let Some(task) = task {
+pub(super) fn claim() -> Option<Arc<Task>> {
+    let mut q = queue();
+    std::iter::from_fn(|| q.jobs.pop_front()).find_map(|job| job.upgrade())
+}
+
+pub(super) fn run_next(permit: Permit) -> bool {
+    if let Some(task) = claim() {
         task.run(permit);
+        true
+    } else {
+        false
     }
 }
 
@@ -198,15 +202,23 @@ impl Drop for Task {
 }
 
 #[cfg(test)]
+pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static TEST: Mutex<()> = Mutex::new(());
+    TEST.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
 
     #[test]
     fn both_permits_busy_then_inline_and_callbacks_share_the_queue() {
+        let _serial = serial();
         let (tx, rx) = crossbeam_channel::unbounded();
         let take = || {
-            available().recv_timeout(Duration::from_secs(10)).unwrap();
+            available().recv_timeout(Duration::from_secs(60)).unwrap();
             Permit
         };
         let first = take();
@@ -219,22 +231,23 @@ mod tests {
         }
         let cancelled = Task::new(Input::Panic, 4, tx);
         cancelled.schedule();
+        let weak = Arc::downgrade(&cancelled);
         drop(cancelled);
+        assert!(!queue().jobs.iter().any(|job| job.ptr_eq(&weak)));
         assert!(matches!(rx.try_recv(), Ok(Event::Started(4))));
         assert!(matches!(rx.try_recv(), Ok(Event::Finished(4, None))));
         assert!(rx.is_empty());
-        run_next(first);
-        drop(second);
-        let mut started = [false; 4];
-        for _ in 0..8 {
-            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
-                Event::Started(i) => assert!(!std::mem::replace(&mut started[i], true)),
-                Event::Finished(i, None) => assert!(started[i]),
-                Event::Finished(_, Some(_)) => panic!("empty input"),
-            }
+        // Keep one permit throughout so start order also reflects claim order.
+        assert!(run_next(first));
+        for i in 0..4 {
+            let next = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
+            assert!(matches!(next(), Event::Started(row) if row == i));
+            assert!(matches!(next(), Event::Finished(row, None) if row == i));
         }
         drop(jobs);
-        assert_eq!(started, [true; 4]);
+        drop(second);
+        let returned = [take(), take()];
         assert!(rx.is_empty());
+        drop(returned);
     }
 }

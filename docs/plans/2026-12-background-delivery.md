@@ -42,8 +42,9 @@ Each change before ④b must pass on its own with pictures unchanged.
 ### §1.1 Step ②. Finite work and CPU progress
 
 Keep the six body positions and two process permits. A step accepts a
-budget of 64 operations per document turn. Charge every consumed event,
-source inspected, submission, retry, immediate failure and expiry. Save
+budget of 64 operations per document turn. Charge one operation per consumed event,
+inspection or retry including submission, immediate failure, expiry
+snapshot or expired row. Never poll between resolution and submission. Save
 the next operation when the budget runs out, including a failure ready
 to publish. Parsed publication runs another step immediately while
 runnable and blocks only when no progress is possible. Keep its current
@@ -80,6 +81,8 @@ lines 104–117 and 162–166), and queued callbacks hold no permit
 | Callback × inline | One-worker nested publication, two occupied permits, dropped task and racing claims. No starvation or double release |
 
 ### §1.2 Step ③. Demand, URL inputs and the writer
+
+Supply the step with the next attempt and URL and a lookup of the original URL for retries.
 
 For [Computed background URLs §4](2026-12-computed-background-urls.md)
 use the existing PipelineResult::api_base_url at each read, including
