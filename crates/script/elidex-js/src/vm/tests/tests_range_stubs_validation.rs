@@ -579,3 +579,59 @@ fn held_range_survives_rebind() {
     assert_eq!(eval_str(&mut vm, "held.toString()"), "el");
     vm.unbind();
 }
+
+fn call_result(vm: &mut Vm, call: &str) -> String {
+    let script = format!(
+        "(function() {{ try {{ {call}; return 'ok'; }} catch (e) {{ return e.name; }} }})()"
+    );
+    eval_str(vm, &script)
+}
+
+fn assert_name(vm: &mut Vm, call: &str, expected: &str) {
+    assert_eq!(call_result(vm, call), expected, "{call}");
+}
+
+#[test]
+fn registration_precedes_range_steps_after_conversion() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let dt = dom.create_document_type(
+        "html",
+        "",
+        "",
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(doc, dt));
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("globalThis.r = new Range(); globalThis.empty = document.createTextNode('');")
+        .unwrap();
+    let cases = [
+        ("r.compareBoundaryPoints(999, r)", "NotSupportedError"),
+        ("r.setStart(document.doctype, 1)", "InvalidNodeTypeError"),
+        ("r.selectNode(empty)", "InvalidNodeTypeError"),
+        ("r.setEnd(empty, 1)", "IndexSizeError"),
+    ];
+    for (call, name) in cases {
+        assert_name(&mut vm, call, name);
+    }
+    let registry = &mut vm.inner.host_data.as_mut().unwrap().live_range_registry;
+    assert_eq!(registry.len(), 1);
+    registry.clear();
+    assert_name(&mut vm, "r.compareBoundaryPoints(999, {})", "TypeError");
+    let results = cases.map(|(call, _)| call_result(&mut vm, call));
+    vm.unbind();
+    assert_eq!(results, ["InvalidStateError"; 4]);
+}
+
+#[test]
+fn unbound_range_precedes_invalid_comparison_mode() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("globalThis.r = new Range();").unwrap();
+    vm.unbind();
+    assert_name(&mut vm, "r.compareBoundaryPoints(999, {})", "TypeError");
+    assert_name(
+        &mut vm,
+        "r.compareBoundaryPoints(999, r)",
+        "InvalidStateError",
+    );
+}
