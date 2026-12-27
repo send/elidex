@@ -213,7 +213,7 @@ fn build(display: Display, columns: bool, replaced: bool) -> (EcsDom, Entity, [E
             height: 30,
             pixels: vec![0; 60 * 30 * 4].into(),
         };
-        dom.world_mut().insert_one(owner, image).unwrap();
+        dom.set_image_fixture(owner, Some(image));
     }
     (dom, owner, children)
 }

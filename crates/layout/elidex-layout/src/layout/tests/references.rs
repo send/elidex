@@ -126,16 +126,14 @@ fn limited_parent_height_is_the_image_reference() {
             ..block()
         },
     );
-    dom.world_mut()
-        .insert_one(
-            img,
-            elidex_ecs::ImageData {
-                width: 60,
-                height: 30,
-                pixels: vec![0; 7200].into(),
-            },
-        )
-        .unwrap();
+    dom.set_image_fixture(
+        img,
+        Some(elidex_ecs::ImageData {
+            width: 60,
+            height: 30,
+            pixels: vec![0; 7200].into(),
+        }),
+    );
     run(&mut dom);
     assert_eq!(get_layout(&dom, img).content.size, Size::new(40., 20.));
 }

@@ -27,16 +27,44 @@ fn sources(names: &[&str]) -> Vec<ImageSource> {
         .collect()
 }
 
-#[test]
-fn collision_does_not_alias_distinct_urls() {
-    let base = page();
-    let inputs = sources(&["a", "b", "./a", "a#fragment"]);
-    let mut index = Index::default();
-    for (i, expected) in [Some(0), Some(1), None, Some(2)].into_iter().enumerate() {
-        let url = base.join(&inputs[i].src).unwrap();
-        assert_eq!(index.insert_at(0, &base, &inputs, i, &url), expected);
+fn register(dom: &mut EcsDom, inputs: &mut [ImageSource]) -> Entity {
+    let document = dom.create_document_root();
+    let root = dom.create_element_ownerless_fixture("html", elidex_ecs::Attributes::default());
+    let _ = dom.append_child(document, root);
+    for source in inputs {
+        source.entity =
+            dom.create_element_ownerless_fixture("img", elidex_ecs::Attributes::default());
+        let _ = dom.append_child(root, source.entity);
     }
-    assert_eq!(index.rows[0].targets.len(), 2);
+    document
+}
+
+fn publish(main: &NetworkHandle, inputs: &mut [ImageSource]) -> (EcsDom, Vec<Row>) {
+    let mut dom = EcsDom::new();
+    let document = register(&mut dom, inputs);
+    let rows = Driver::new(&mut dom, document).drive(&page(), main, inputs);
+    (dom, rows)
+}
+
+fn test_driver<'a>(dom: &'a mut EcsDom, names: &[&str]) -> Driver<'a> {
+    let mut inputs = sources(names);
+    let document = register(dom, &mut inputs);
+    let mut driver = Driver::new(dom, document);
+    let batch = ParsedImageBatch::new(document, &page());
+    for (representative, input) in inputs.iter().enumerate() {
+        let (attempt, _) = driver
+            .dom
+            .bind_parsed_image(&batch, input.entity, &input.src)
+            .unwrap()
+            .unwrap();
+        driver.rows.push(Row {
+            representative,
+            attempt,
+            http_error: None,
+            fetch_error: None,
+        });
+    }
+    driver
 }
 
 #[test]
@@ -153,7 +181,7 @@ fn response(
 #[test]
 fn successful_pixels_depend_on_the_body_and_a_failed_row_stays_shared() {
     let base = page();
-    let inputs = sources(&["ok", "bad", "missing", "broken", "./ok", "./bad"]);
+    let mut inputs = sources(&["ok", "bad", "missing", "broken", "./ok", "./bad"]);
     let main = NetworkHandle::mock_with_responses(vec![
         response(base.join("ok").unwrap(), 200, png()),
         response(base.join("bad").unwrap(), 200, bytes::Bytes::new()),
@@ -164,14 +192,13 @@ fn successful_pixels_depend_on_the_body_and_a_failed_row_stays_shared() {
             bytes::Bytes::from_static(b"bad"),
         ),
     ]);
-    let rows = Driver::new().drive(&base, &main, &inputs);
+    let (dom, rows) = publish(&main, &mut inputs);
     assert_eq!(main.drain_recorded_requests().len(), 4);
     assert_eq!(rows.len(), 4);
-    for (i, row) in rows.iter().enumerate() {
-        assert_eq!(row.targets.len(), if i < 2 { 2 } else { 1 });
+    for (i, source) in inputs.iter().enumerate() {
         assert_eq!(
-            row.image.as_ref().map(|img| (img.width, img.height)),
-            [Some((2, 3)), None, Some((7, 3)), None][i]
+            dom.image_dimensions(source.entity),
+            [Some((2, 3)), None, Some((7, 3)), None, Some((2, 3)), None][i]
         );
     }
 }
@@ -186,7 +213,7 @@ fn a_full_single_thread_pool_can_publish_many_images() {
         let base = page();
         let fixture = png();
         let mut replies = Vec::new();
-        let inputs: Vec<_> = (0..257)
+        let mut inputs: Vec<_> = (0..257)
             .map(|i| {
                 let src = i.to_string();
                 replies.push(response(base.join(&src).unwrap(), 200, fixture.clone()));
@@ -197,9 +224,11 @@ fn a_full_single_thread_pool_can_publish_many_images() {
             })
             .collect();
         let main = NetworkHandle::mock_with_responses(replies);
-        let rows = Driver::new().drive(&base, &main, &inputs);
+        let (dom, rows) = publish(&main, &mut inputs);
         assert_eq!(rows.len(), 257);
-        assert!(rows.iter().all(|row| row.image.is_some()));
+        assert!(rows.iter().all(|row| dom
+            .image_for_paint(inputs[row.representative].entity)
+            .is_some()));
         assert!(main
             .drain_recorded_requests()
             .iter()
@@ -216,21 +245,23 @@ fn disconnect_keeps_local_images_and_received_bodies() {
         write!(local, "%{byte:02X}").unwrap();
     }
     let main = NetworkHandle::disconnected();
-    let inputs = sources(&["unavailable", &local, "unreachable"]);
-    let rows = Driver::new().drive(&page(), &main, &inputs);
+    let mut inputs = sources(&["unavailable", &local, "unreachable"]);
+    let (dom, rows) = publish(&main, &mut inputs);
     assert_eq!(
         rows.iter()
-            .map(|row| row.image.is_some())
+            .map(|row| dom
+                .image_for_paint(inputs[row.representative].entity)
+                .is_some())
             .collect::<Vec<_>>(),
         [false, true, false]
     );
-    let mut driver = Driver::new();
+    let mut world = EcsDom::new();
+    let mut driver = test_driver(&mut world, &["a", "b"]);
     let main = NetworkHandle::mock_with_responses(vec![]);
     let (tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
-    for i in 0..2 {
-        let url = page().join(&inputs[i].src).unwrap();
-        driver.index.insert(&page(), &inputs, i, &url);
+    for (i, src) in ["a", "b"].into_iter().enumerate() {
+        let url = page().join(src).unwrap();
         assert!(driver.transport.submit(&main, i, url));
     }
     driver.positions = 2;
@@ -242,16 +273,17 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);
     assert!(driver.tasks.contains_key(&0));
-    assert_eq!(driver.index.rows[0].http_error, Some(404));
+    assert_eq!(driver.rows[0].http_error, Some(404));
     assert_eq!(
-        driver.index.rows[1].fetch_error.as_deref(),
+        driver.rows[1].fetch_error.as_deref(),
         Some("broker disconnected")
     );
 }
 
 #[test]
 fn a_worker_start_releases_a_position_before_completion() {
-    let mut driver = Driver::new();
+    let mut world = EcsDom::new();
+    let mut driver = test_driver(&mut world, &[""]);
 
     let (release, blocked) = crossbeam_channel::bounded(1);
     for row in 0..WINDOW {
@@ -291,9 +323,9 @@ fn a_worker_start_releases_a_position_before_completion() {
 fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
     let base = page();
     let main = NetworkHandle::mock_with_responses(vec![response(base.clone(), 200, png())]);
-    let mut driver = Driver::new();
+    let mut world = EcsDom::new();
+    let mut driver = test_driver(&mut world, &[""]);
 
-    driver.index.insert(&base, &sources(&[""]), 0, &base);
     assert!(driver.transport.submit(&main, 0, base));
     driver.positions = 1;
     let Some(Notice::Fetch(FetchEvent::Started(id, at))) = driver.receive(false) else {
@@ -360,11 +392,11 @@ fn a_wait_for_connection_uses_the_original_response_deadline() {
 #[test]
 fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
     for started in [true, false] {
-        let mut driver = Driver::new();
+        let mut world = EcsDom::new();
+        let mut driver = test_driver(&mut world, &[""]);
         let main = NetworkHandle::mock_with_responses(vec![]);
         let (tx, rx) = crossbeam_channel::unbounded();
         driver.events = Some(rx);
-        driver.index.insert(&page(), &sources(&[""]), 0, &page());
         assert!(driver.transport.submit(&main, 0, page()));
         driver.positions = 1;
         let id = driver.transport.id_for(0);
@@ -390,11 +422,31 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
 fn failures_preserve_the_broker_reason_and_start_timeout() {
     let main =
         NetworkHandle::mock_with_responses(vec![(page(), Err("connection refused".to_owned()))]);
-    let rows = Driver::new().drive(&page(), &main, &sources(&[""]));
+    let (_, rows) = publish(&main, &mut sources(&[""]));
     assert_eq!(rows[0].fetch_error.as_deref(), Some("connection refused"));
     let mut transport = Transport::default();
     assert!(transport.submit(&main, 0, page()));
     let id = transport.id_for(0);
     let (_, result) = transport.apply(FetchEvent::NotStarted(id)).unwrap();
     assert_eq!(result.unwrap_err(), "start timed out");
+}
+
+#[test]
+fn local_image_at_the_raw_payload_limit_and_one_byte_over() {
+    use std::fmt::Write;
+    let mut payload = String::new();
+    for byte in png() {
+        write!(payload, "%{byte:02X}").unwrap();
+    }
+    // The PNG ends at IEND. Padding after it changes only the parser input size.
+    payload.extend(std::iter::repeat_n('x', 2 * 1024 * 1024 - payload.len()));
+    let exact = format!("data:image/png,{payload}");
+    let over = format!("{exact}x");
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut inputs = sources(&[&exact, &over]);
+    let (dom, rows) = publish(&main, &mut inputs);
+    assert_eq!(rows.len(), 2);
+    assert!(main.drain_recorded_requests().is_empty());
+    assert_eq!(dom.image_dimensions(inputs[0].entity), Some((2, 3)));
+    assert!(dom.image_for_paint(inputs[1].entity).is_none());
 }

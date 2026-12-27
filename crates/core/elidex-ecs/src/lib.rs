@@ -12,10 +12,10 @@ mod components;
 mod dom;
 mod fragment_tree;
 mod images;
-pub use images::BackgroundSource;
 mod script_state;
 
 pub use elidex_plugin::NavigableId;
+pub use images::{BackgroundSource, ImageAttempt, ImageRef, ParsedImageBatch};
 
 /// The placeholder `about:blank` base URL used while
 /// `#11-document-base-url` slot is pending (no real
@@ -43,12 +43,12 @@ pub fn about_srcdoc_url() -> url::Url {
 pub(crate) use components::ShadowHost;
 pub use components::{
     AboutBaseUrl, AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes,
-    BackgroundImages, BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData,
-    DocumentBaseUrl, ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine,
-    InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
-    LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
-    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode,
-    SrcdocReferrerSource, TagType, TextContent, TopLevelCreationUrl,
+    BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl,
+    ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun,
+    InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute,
+    Namespace, NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    TopLevelCreationUrl,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

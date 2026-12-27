@@ -589,14 +589,14 @@ fn background_layer_case(image: BackgroundImage) -> DisplayList {
     }));
     let mut dom = EcsDom::new();
     let source = dom.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
-    let images = elidex_ecs::BackgroundImages {
-        layers: vec![Some(Arc::new(elidex_ecs::ImageData {
+    dom.set_background_images_fixture(
+        source,
+        vec![Some(elidex_ecs::ImageData {
             pixels: vec![255; 4].into(),
             width: 1,
             height: 1,
-        }))],
-    };
-    dom.world_mut().insert_one(source, images).unwrap();
+        })],
+    );
     let mut dl = DisplayList::default();
     emit_background(
         &lb,
