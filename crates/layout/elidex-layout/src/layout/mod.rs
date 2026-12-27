@@ -600,8 +600,8 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // scratch each pass — clear it before the full-from-root relayout (the
     // rebuild is the reconcile; no incremental / staleness model). Z-1a's only
     // populator is multicol box fragments, and this screen pass is the only path
-    // the Z-1b render fragment-walk consumer reads; screen render always runs
-    // `layout_tree` first (shell pipeline), so it sees a freshly-rebuilt tree.
+    // the Z-1b render fragment-walk consumer reads. A screen render may use the
+    // tree of an earlier pass, but only where nothing that this pass reads has changed since.
     // `layout_pages_with_tokens` clears it for the pages. The output on nodes becomes old
     // with it, and what this pass does not place is removed at its end.
     // Provenance (terminal-Z C-3a §2): a stale `CompletedScreen` from a prior pass must

@@ -375,17 +375,28 @@ impl PipelineResult {
         flush_with_ce_reactions(runtime, session, dom, document);
 
         // Initial scripts can edit the live sheets before the first frame.
+        let run = self.initial_pass();
+        #[cfg(not(test))]
+        let _ = run;
+        #[cfg(test)]
+        if run == crate::LayoutRun::Kept && crate::screen::check::enabled() {
+            crate::screen::check::rerun_initial(self);
+        }
+        self.display_list = build_display_list(&self.dom, &self.font_db);
+        // Initial layout establishes the first frame baseline.
+        let _ = crate::animation::take_before_change(&mut self.dom, document);
+        initialize_document_animations(self);
+    }
+
+    /// The style and layout at the end of the load.
+    pub(crate) fn initial_pass(&mut self) -> crate::LayoutRun {
         let pass = crate::Screen::from(&*self).begin(
             &mut self.dom,
             &mut self.animation_engine,
             crate::FrameDuties::Done,
         );
         self.viewport_overflow = pass.overflow;
-        pass.finish(&mut self.dom);
-        self.display_list = build_display_list(&self.dom, &self.font_db);
-        // Initial layout establishes the first frame baseline.
-        let _ = crate::animation::take_before_change(&mut self.dom, document);
-        initialize_document_animations(self);
+        pass.finish(&mut self.dom)
     }
 }
 
