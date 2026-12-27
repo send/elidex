@@ -68,6 +68,15 @@ impl<'a> ContentQuestion<'a> {
         self.children
     }
 
+    /// The same question about some of the box's children.
+    #[must_use]
+    pub fn for_children<'b>(&self, children: &'b [Entity]) -> ContentQuestion<'b>
+    where
+        'a: 'b,
+    {
+        ContentQuestion { children, ..*self }
+    }
+
     /// The box's percentage reference, the asked axis already `None`.
     #[must_use]
     pub fn reference(&self) -> Size<Option<f32>> {
