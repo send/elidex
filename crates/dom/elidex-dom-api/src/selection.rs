@@ -34,11 +34,7 @@
 //!   attributes read "in the document tree" as: the root is the associated
 //!   document (tree-model `tsel` plan §0.5).
 //!
-//! - The engine treats collapsed ranges as directionless. Selection §3
-//!   setBaseAndExtent step 7 sets forwards for equal endpoints
-//!   (#11-selection-select-all-children-steps). For a genuinely directionless
-//!   selection the getter returns "directionless" where §3 requires "none"
-//!   (#11-selection-api-algorithm-conformance, facet c).
+//! - Direction belongs to the selection and survives changes to its range.
 //!
 //! # GC interaction
 //!
@@ -53,36 +49,35 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_script_session::MutationRecord;
 
 use crate::range::{
+    compare_points,
     live::{LiveRangeRegistry, RangeId},
-    node_length, Range, END_TO_END, START_TO_START,
+    node_length, Range,
 };
 
 // ---------------------------------------------------------------------------
 // SelectionDirection (Selection API §2 Definition)
 // ---------------------------------------------------------------------------
 
-/// Internal direction bias. The public directionless spelling differs from
-/// Selection API §3 (#11-selection-api-algorithm-conformance).
+/// Direction of a selection (Selection API §2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionDirection {
     /// Anchor precedes focus in tree order (range start = anchor).
     Forward,
     /// Focus precedes anchor in tree order (range start = focus).
     Backward,
-    /// Engine state also used for equal setBaseAndExtent endpoints. Selection
-    /// §3 step 7 sets forwards there (#11-selection-select-all-children-steps).
+    /// The selection has no direction.
     #[default]
     Directionless,
 }
 
 impl SelectionDirection {
-    /// Getter spelling used by the engine (#11-selection-api-algorithm-conformance, facet c).
+    /// Selection API §3 direction getter.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Forward => "forward",
             Self::Backward => "backward",
-            Self::Directionless => "directionless",
+            Self::Directionless => "none",
         }
     }
 }
@@ -123,16 +118,17 @@ impl SelectionType {
 // SelectionError
 // ---------------------------------------------------------------------------
 
-/// Errors returned by the selection engine. The different-Range case in
-/// removeRange uses InvalidState (#11-selection-api-algorithm-conformance).
+/// Errors returned by the selection engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionError {
     /// `node` is a `DocumentType` (DOM §5.6, setting a range boundary point).
     InvalidNodeType,
     /// `offset` exceeds `node`'s length per WHATWG DOM "length of a node".
     IndexSize,
-    /// This is empty (or the given range is not this's range).
+    /// This selection is empty.
     InvalidState,
+    /// The range passed to removeRange is not associated with this selection.
+    NotFound,
     /// `getRangeAt(index)` with `index >= rangeCount`.
     OutOfRange,
 }
@@ -222,17 +218,10 @@ impl SelectionState {
         }
     }
 
-    /// A collapsed range overrides the stored direction here, including the
-    /// forwards case for equal setBaseAndExtent endpoints (Selection §3,
-    /// step 7; #11-selection-select-all-children-steps).
-    pub fn current_direction(
-        &self,
-        registry: &mut LiveRangeRegistry,
-        dom: &EcsDom,
-    ) -> SelectionDirection {
-        if self.is_collapsed(registry, dom) {
-            return SelectionDirection::Directionless;
-        }
+    /// Selection API §§2–3. Collapsing the associated range by editing
+    /// its boundaries does not change the selection's direction.
+    #[must_use]
+    pub fn current_direction(&self) -> SelectionDirection {
         self.direction
     }
 
@@ -244,11 +233,7 @@ impl SelectionState {
     ///
     /// Per Selection API §2 Definition (anchor / focus):
     /// - `Forward` direction: anchor = range start, focus = range end.
-    /// - `Backward` direction: anchor = range end, focus = range start.
-    /// - `Directionless`: spec doesn't pin a side; Chrome / Firefox both
-    ///   return range start for anchor in this case, so we follow suit.
-    ///
-    /// Directionless anchor/focus: see `#11-selection-select-all-children-steps`.
+    /// - Otherwise, anchor = range end and focus = range start.
     pub fn anchor(
         &self,
         registry: &mut LiveRangeRegistry,
@@ -263,10 +248,10 @@ impl SelectionState {
     /// and [`Self::extend`] (which reads it together with the range's
     /// root in one registry lookup).
     fn anchor_of(&self, range: &Range) -> (Entity, usize) {
-        if matches!(self.direction, SelectionDirection::Backward) {
-            (range.end_container, range.end_offset)
-        } else {
+        if self.direction == SelectionDirection::Forward {
             (range.start_container, range.start_offset)
+        } else {
+            (range.end_container, range.end_offset)
         }
     }
 
@@ -276,10 +261,10 @@ impl SelectionState {
     pub fn focus(&self, registry: &mut LiveRangeRegistry, dom: &EcsDom) -> Option<(Entity, usize)> {
         let id = self.active_range_id?;
         registry.with_range(id, dom, |range, _| {
-            if matches!(self.direction, SelectionDirection::Backward) {
-                (range.start_container, range.start_offset)
-            } else {
+            if self.direction == SelectionDirection::Forward {
                 (range.end_container, range.end_offset)
+            } else {
+                (range.start_container, range.start_offset)
             }
         })
     }
@@ -368,47 +353,36 @@ impl SelectionState {
         Ok(true)
     }
 
-    /// `Selection.collapseToStart()` per Selection API §3 — collapses the
-    /// existing range to its start boundary. Throws `InvalidStateError`
-    /// when this is empty. Returns `Ok(true)` on every non-error path (the
-    /// existing range is collapsed in place), so the VM-side caller keeps
-    /// its unconditional `selectionchange`.
-    ///
-    /// Known deviation: the Selection API creates a new range and leaves
-    /// the old `Range` object unchanged; this mutates it in place. Slot
-    /// `#11-selection-api-algorithm-conformance`.
+    /// Selection API §3 collapseToStart replaces the associated range.
     pub fn collapse_to_start(
         &mut self,
         registry: &mut LiveRangeRegistry,
         dom: &EcsDom,
     ) -> Result<bool, SelectionError> {
-        let id = self.active_range_id.ok_or(SelectionError::InvalidState)?;
-        registry
-            .with_range_mut(id, dom, |range, _| {
-                range.collapse(true);
-            })
-            .ok_or(SelectionError::InvalidState)?;
-        self.direction = SelectionDirection::Directionless;
-        Ok(true)
+        self.collapse_to_boundary(registry, dom, true)
     }
 
-    /// `Selection.collapseToEnd()` per Selection API §3 — collapses the
-    /// existing range to its end boundary. Throws `InvalidStateError` when
-    /// this is empty. Returns `Ok(true)` on every non-error path, as
-    /// [`Self::collapse_to_start`] (including the in-place collapse and its
-    /// known deviation from the spec's new range, slot
-    /// `#11-selection-api-algorithm-conformance`).
+    /// Selection API §3 collapseToEnd replaces the associated range.
     pub fn collapse_to_end(
         &mut self,
         registry: &mut LiveRangeRegistry,
         dom: &EcsDom,
     ) -> Result<bool, SelectionError> {
+        self.collapse_to_boundary(registry, dom, false)
+    }
+
+    fn collapse_to_boundary(
+        &mut self,
+        registry: &mut LiveRangeRegistry,
+        dom: &EcsDom,
+        start: bool,
+    ) -> Result<bool, SelectionError> {
         let id = self.active_range_id.ok_or(SelectionError::InvalidState)?;
-        registry
-            .with_range_mut(id, dom, |range, _| {
-                range.collapse(false);
-            })
+        let mut range = registry
+            .with_range(id, dom, |range, _| range.clone())
             .ok_or(SelectionError::InvalidState)?;
+        range.collapse(start);
+        self.active_range_id = Some(registry.register(range));
         self.direction = SelectionDirection::Directionless;
         Ok(true)
     }
@@ -423,8 +397,7 @@ impl SelectionState {
     /// range's root → both points to `(node, offset)` (step 5); otherwise
     /// forward / backward through DOM *set the start* / *set the end*
     /// (steps 6-7). Step 9 sets backwards if the new focus precedes the old
-    /// anchor and forwards otherwise. On equality the engine stores Directionless
-    /// (#11-selection-select-all-children-steps).
+    /// anchor and forwards otherwise.
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 1 abort.
@@ -481,8 +454,7 @@ impl SelectionState {
 
     /// `Selection.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset)`
     /// sets both boundary points. Selection API §3 step 7 sets backwards
-    /// if focus precedes anchor and forwards otherwise. For equal endpoints
-    /// the engine stores Directionless (#11-selection-select-all-children-steps).
+    /// if focus precedes anchor and forwards otherwise.
     ///
     /// Per WebIDL §3.7.7 Operations, the VM-side wrapper coerces all four
     /// args in declared order (overload resolution converts left to right)
@@ -539,9 +511,7 @@ impl SelectionState {
     /// Steps: DocumentType → throw (step 1); `parentNode`'s root is not
     /// the associated document → abort (step 2). Step 3 counts the node's
     /// children. Steps 4–5 set the start and end offsets to zero and that count.
-    /// The engine uses `node_length` for the end offset, so a Text node
-    /// containing `abc` yields 3 where step 3 gives 0. The engine also clears
-    /// the direction where step 7 sets forwards (#11-selection-select-all-children-steps).
+    /// Step 7 sets the direction to forwards.
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 2 abort.
@@ -558,13 +528,13 @@ impl SelectionState {
         if !root_is_document(parent, owner_document, dom) {
             return Ok(false);
         }
-        let len = node_length(parent, dom);
+        let len = dom.exposed_child_count(parent);
         let mut range = Range::new_with_owner(parent, owner_document);
         range.set_start(parent, 0);
         range.set_end(parent, len);
         let id = registry.register(range);
         self.active_range_id = Some(id);
-        self.direction = SelectionDirection::Directionless;
+        self.direction = SelectionDirection::Forward;
         Ok(true)
     }
 
@@ -604,10 +574,7 @@ impl SelectionState {
     }
 
     /// `Selection.removeRange(range)` per Selection API §3.
-    /// `InvalidStateError` when `range` is not the current range. Known
-    /// deviation: the spec throws `NotFoundError` there; slot
-    /// `#11-selection-api-algorithm-conformance`. Returns
-    /// `Ok(true)` on every non-error path (the range is dissociated).
+    /// A different range throws `NotFoundError`.
     pub fn remove_range(&mut self, range_id: RangeId) -> Result<bool, SelectionError> {
         match self.active_range_id {
             Some(current) if current == range_id => {
@@ -615,7 +582,7 @@ impl SelectionState {
                 self.direction = SelectionDirection::Directionless;
                 Ok(true)
             }
-            _ => Err(SelectionError::InvalidState),
+            _ => Err(SelectionError::NotFound),
         }
     }
 
@@ -681,8 +648,7 @@ impl SelectionState {
                 reg_range.end_offset = range.start_offset;
             });
         }
-        // Direction reset: slot `#11-selection-api-algorithm-conformance`.
-        self.direction = SelectionDirection::Directionless;
+        // Selection API §2 preserves direction when the range is mutated.
         Some(records)
     }
 
@@ -725,11 +691,13 @@ impl SelectionState {
         }
         registry
             .with_range(id, dom, |range, dom| {
-                if allow_partial {
-                    range.intersects_node(node, dom)
-                } else {
-                    node_fully_contained(range, node, dom)
+                if !range_roots_are_document(range, owner_document, dom) {
+                    return false;
                 }
+                let end = node_length(node, dom);
+                let (first, last) = if allow_partial { (end, 0) } else { (0, end) };
+                compare_points(range.start_container, range.start_offset, node, first, dom) <= 0
+                    && compare_points(range.end_container, range.end_offset, node, last, dom) >= 0
             })
             .unwrap_or(false)
     }
@@ -768,10 +736,8 @@ fn root_is_document(node: Entity, owner_document: Entity, dom: &EcsDom) -> bool 
     dom.find_tree_root(node) == owner_document
 }
 
-/// Tree-order comparison wrapper around the private `compare_points`
-/// in [`crate::range`]. The engine maps equal points to Directionless. Selection
-/// §3 sets forwards on equality in setBaseAndExtent step 7 and extend step 9
-/// (#11-selection-select-all-children-steps).
+/// Selection API §3 extend step 9 and setBaseAndExtent step 7.
+/// DOM §5.2 orders boundary points only within a single root.
 fn direction_between(
     a_node: Entity,
     a_offset: usize,
@@ -779,16 +745,14 @@ fn direction_between(
     b_offset: usize,
     dom: &EcsDom,
 ) -> SelectionDirection {
-    let mut a = Range::new(a_node);
-    a.set_start(a_node, a_offset);
-    a.set_end(a_node, a_offset);
-    let mut b = Range::new(b_node);
-    b.set_start(b_node, b_offset);
-    b.set_end(b_node, b_offset);
-    match a.compare_boundary_points(START_TO_START, &b, dom) {
-        x if x < 0 => SelectionDirection::Forward,
-        x if x > 0 => SelectionDirection::Backward,
-        _ => SelectionDirection::Directionless,
+    if dom.find_tree_root(a_node) != dom.find_tree_root(b_node) {
+        // DOM §5.2 leaves cross-root order undefined. Boundary placement belongs to tidx.
+        return SelectionDirection::Forward;
+    }
+    if compare_points(a_node, a_offset, b_node, b_offset, dom) > 0 {
+        SelectionDirection::Backward
+    } else {
+        SelectionDirection::Forward
     }
 }
 
@@ -798,37 +762,6 @@ fn direction_between(
 fn range_roots_are_document(range: &Range, owner_document: Entity, dom: &EcsDom) -> bool {
     root_is_document(range.start_container, owner_document, dom)
         && root_is_document(range.end_container, owner_document, dom)
-}
-
-/// `true` when `node`'s `(parent, child_index)..(parent, child_index+1)`
-/// boundary points both lie within `range` — i.e. the entire node is
-/// covered. Used by `containsNode(node, allowPartialContainment=false)`.
-///
-/// A node with no parent (only the Document, after the root gate) is
-/// treated as contained iff both of the range's containers are that node.
-/// Only the containers are compared. Known gap, slot
-/// `#11-selection-api-algorithm-conformance`: containsNode compares boundary
-/// points, (node, 0) and (node, node's length).
-fn node_fully_contained(range: &Range, node: Entity, dom: &EcsDom) -> bool {
-    let Some(parent) = dom.get_parent(node) else {
-        // Parentless: after the root gate only the Document reaches
-        // here. Compares only the containers (both are `node`); it does
-        // not check that the range covers the whole root. Known gap, slot
-        // `#11-selection-api-algorithm-conformance`.
-        return range.start_container == node && range.end_container == node;
-    };
-    // Build a temporary range covering exactly `node` and compare both
-    // boundaries against `range`. node_range fully contained iff:
-    //   range.start ≤ node_range.start AND node_range.end ≤ range.end
-    let children = dom.child_list_uncapped(parent);
-    let Some(idx) = children.iter().position(|c| *c == node) else {
-        return false;
-    };
-    let mut node_range = Range::new(parent);
-    node_range.set_start(parent, idx);
-    node_range.set_end(parent, idx + 1);
-    range.compare_boundary_points(START_TO_START, &node_range, dom) <= 0
-        && range.compare_boundary_points(END_TO_END, &node_range, dom) >= 0
 }
 
 // ---------------------------------------------------------------------------

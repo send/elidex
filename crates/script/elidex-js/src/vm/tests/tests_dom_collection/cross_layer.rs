@@ -284,8 +284,13 @@ fn conversion_numeric_collection_misses_do_not_grow_the_string_pool() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    for expr in ["children", "childNodes", "attributes"] {
-        let list = vm.eval(&format!("document.body.{expr};")).unwrap();
+    for expr in [
+        "document.body.children",
+        "document.body.childNodes",
+        "document.body.attributes",
+        "Object.create(document.body.children)",
+    ] {
+        let list = vm.eval(expr).unwrap();
         vm.inner.get_element(list, JsValue::Number(-1.5)).unwrap();
         let before = vm.inner.strings.len();
         for i in 0..512 {
@@ -298,4 +303,24 @@ fn conversion_numeric_collection_misses_do_not_grow_the_string_pool() {
         assert_eq!(vm.inner.strings.len(), before, "{expr}");
     }
     vm.unbind();
+}
+
+#[test]
+fn conversion_inherited_collection_numeric_name() {
+    let result = run_with_setup(
+        "var list = document.body.children;
+         var barrier = Object.setPrototypeOf(new Uint8Array(0), list);
+         var blocked = Object.create(barrier);
+         var derived = Object.create(list);
+         var hidden = blocked[-1.5] === undefined;
+         String(hidden && derived[-1.5] === list[0]);",
+        |dom, doc| {
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+            dom.set_attribute(child, "id", "-1.5");
+            assert!(dom.append_child(body, child));
+        },
+    );
+    assert_eq!(result, "true");
 }

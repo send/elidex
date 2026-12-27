@@ -11,10 +11,7 @@
 //! "aborted" from "set outside the document tree" reads what has no clause:
 //! `isCollapsed`, `toString()`, and `collapseToStart()`, which throws
 //! "InvalidStateError" exactly when the selection is empty. Those cells call
-//! it last, since on a non-empty selection it collapses the existing range
-//! in place (the Selection API creates a new range and leaves the old
-//! `Range` unchanged; that deviation is slot
-//! `#11-selection-api-algorithm-conformance`).
+//! it last because the call replaces the associated range.
 
 #![cfg(feature = "engine")]
 #![allow(unsafe_code)]
@@ -179,6 +176,7 @@ fn cross_root_extend_collapses_at_focus() {
             run(vm, script);
             assert_eq!(val(vm, "s.isCollapsed"), "true", "{script}");
             assert_eq!(val(vm, "s.toString()"), "", "{script}");
+            assert_eq!(val(vm, "s.direction"), "forward", "{script}");
             // The caret is at (st, 3), inside the shadow tree.
             assert_attributes_outside(vm, script);
         });
@@ -516,4 +514,103 @@ fn add_range_displacing_held_wrapper_keeps_it_live() {
             assert_eq!(val(vm, "r0.collapsed"), "true", "{dest}");
         });
     }
+}
+
+#[test]
+fn selection_collapse_replaces_the_range() {
+    for method in ["collapseToStart", "collapseToEnd"] {
+        with_tree(|vm| {
+            run(vm, "s.selectAllChildren(L); globalThis.r = s.getRangeAt(0)");
+            run(vm, &format!("s.{method}()"));
+            assert_eq!(val(vm, "r === s.getRangeAt(0)"), "false");
+            assert_eq!(val(vm, "r.startOffset + ',' + r.endOffset"), "0,3");
+            assert_eq!(thrown(vm, "s.removeRange(r)"), "NotFoundError");
+            assert_eq!(count(vm), 2.0);
+        });
+    }
+}
+
+#[test]
+fn selection_children_and_direction() {
+    with_tree(|vm| {
+        run(vm, "s.selectAllChildren(pre)");
+        assert_eq!(val(vm, "s.getRangeAt(0).endOffset"), "0");
+        assert_eq!(val(vm, "s.direction"), "forward");
+        run(vm, "s.removeAllRanges(); globalThis.r = document.createRange(); r.selectNodeContents(pre); s.addRange(r)");
+        assert_eq!(val(vm, "s.direction"), "none");
+        assert_eq!(val(vm, "s.anchorOffset + ',' + s.focusOffset"), "3,0");
+        run(vm, "s.extend(pre, 1)");
+        assert_eq!(val(vm, "s.direction"), "backward");
+        assert_eq!(val(vm, "s.toString()"), "re");
+    });
+}
+
+// Selection API §3 extend step 9 and setBaseAndExtent step 7.
+#[test]
+fn selection_equal_endpoints_are_forward_after_extend_and_set_base() {
+    with_tree(|vm| {
+        run(vm, "s.setBaseAndExtent(pre, 2, pre, 0)");
+        assert_eq!(val(vm, "s.direction"), "backward");
+        run(vm, "s.extend(pre, 2)");
+        assert_eq!(val(vm, "s.direction"), "forward");
+        assert_eq!(val(vm, "s.isCollapsed"), "true");
+        run(vm, "s.setBaseAndExtent(post, 1, post, 1)");
+        assert_eq!(val(vm, "s.direction"), "forward");
+    });
+}
+
+// Selection API §3 removeRange checks identity even for equal endpoints.
+#[test]
+fn selection_remove_range_mismatch_preserves_the_association() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "globalThis.r = document.createRange(); r.selectNodeContents(pre)",
+        );
+        assert_eq!(thrown(vm, "s.removeRange(r)"), "NotFoundError");
+        assert_eq!(count(vm), 0.0);
+        run(vm, "s.addRange(r)");
+        assert_eq!(thrown(vm, "s.removeRange(r.cloneRange())"), "NotFoundError");
+        assert_eq!(val(vm, "s.getRangeAt(0) === r"), "true");
+        assert_eq!(count(vm), 1.0);
+        run(vm, "s.removeRange(r)");
+        assert_eq!(val(vm, "s.rangeCount"), "0");
+        assert_eq!(count(vm), 2.0);
+    });
+}
+
+// Selection API §3 containsNode, full containment of the document.
+#[test]
+fn selection_document_containment_checks_both_offsets() {
+    with_tree(|vm| {
+        run(vm, "s.selectAllChildren(document)");
+        assert_eq!(val(vm, "s.containsNode(document, false)"), "true");
+        for offset in [0, 1] {
+            run(vm, &format!("s.collapse(document, {offset})"));
+            assert_eq!(val(vm, "s.containsNode(document, false)"), "false");
+        }
+    });
+}
+
+#[test]
+fn selection_delete_preserves_direction() {
+    with_tree(|vm| {
+        run(
+            vm,
+            "s.setBaseAndExtent(pre, 2, pre, 0); s.deleteFromDocument()",
+        );
+        assert_eq!(val(vm, "pre.data"), "e");
+        assert_eq!(val(vm, "s.direction"), "backward");
+    });
+}
+
+#[test]
+fn selection_contains_checks_text_endpoints() {
+    with_tree(|vm| {
+        run(vm, "s.setBaseAndExtent(pre, 0, pre, 3)");
+        assert_eq!(val(vm, "s.containsNode(pre)"), "true");
+        run(vm, "s.setBaseAndExtent(pre, 1, pre, 3)");
+        assert_eq!(val(vm, "s.containsNode(pre)"), "false");
+        assert_eq!(val(vm, "s.containsNode(pre, true)"), "true");
+    });
 }
