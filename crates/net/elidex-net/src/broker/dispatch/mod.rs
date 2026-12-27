@@ -5,17 +5,20 @@
 //! OS thread spawned by [`super::handle::spawn_network_process`]
 //! and owns the [`NetworkProcessState`] for the broker's lifetime.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
 use std::time::Instant;
+mod events;
 mod waiting;
 use super::FetchEvent;
+use events::{Connection, Source};
 use waiting::{Pending, Waiting};
 
 use super::requests::{Requests, Turn};
-use crossbeam_channel::{self, TryRecvError};
+#[cfg(test)]
+use crossbeam_channel::TryRecvError;
 
 use crate::sse::{SseCommand, SseEvent, SseHandle};
 use crate::ws::{WsCommand, WsEvent, WsHandle};
@@ -32,6 +35,8 @@ mod request_tests;
 #[cfg(test)]
 mod sse_tests;
 mod teardown;
+#[cfg(test)]
+mod turn_tests;
 #[cfg(test)]
 mod ws_tests;
 
@@ -53,16 +58,24 @@ pub(super) fn network_process_main(
     {
         state.probe = client.probe.clone();
     }
+    run_broker(&mut state, &control_rx, &client);
+}
+
+fn run_broker(
+    state: &mut NetworkProcessState,
+    control_rx: &crossbeam_channel::Receiver<NetworkProcessControl>,
+    client: &Arc<NetClient>,
+) {
     loop {
         // Event-driven wait: block until ANY channel has data.
         // Uses crossbeam's dynamic `Select` to multiplex control, request,
         // and all WS/SSE event channels. Wakes on any event with near-zero
         // latency; 1-second timeout ensures periodic cleanup when idle.
-        if !state.requests.has_backlog() {
+        if !state.requests.has_backlog() && state.scan_left == 0 {
             let mut sel = crossbeam_channel::Select::new();
             sel.recv(&state.worker_done_rx);
             sel.recv(&state.released_rx);
-            sel.recv(&control_rx);
+            sel.recv(control_rx);
             state.requests.listen(&mut sel);
             for handle in state.ws_handles.values() {
                 sel.recv(&handle.event_rx);
@@ -90,35 +103,9 @@ pub(super) fn network_process_main(
             let _ = sel.ready_timeout(delay);
         }
 
-        // Drain all channels (non-blocking). We don't care which channel
-        // woke us — process everything that's available.
-
-        // 1. Control messages first (register/unregister/shutdown).
-        while let Ok(ctrl) = control_rx.try_recv() {
-            if !state.handle_control(ctrl) {
-                #[cfg(test)]
-                if let Some(probe) = &state.probe {
-                    let _ = probe.send(crate::runtime::Probe::Stopped);
-                }
-                return;
-            }
+        if !state.turn(control_rx, client) {
+            return;
         }
-
-        // 2. Renderer requests (up to 64 per iteration).
-        state.drain_requests(&client);
-
-        state.parents -= state.worker_done_rx.try_iter().count();
-        while let Ok(id) = state.released_rx.try_recv() {
-            state.release_start(id);
-        }
-        state.start_waiting_fetches(&client);
-
-        // 3. Forward WS/SSE events from I/O threads to renderers.
-        state.forward_ws_events();
-        state.forward_sse_events();
-
-        // 4. Clean up finished I/O threads.
-        state.cleanup_finished();
     }
 }
 
@@ -137,15 +124,20 @@ struct Client {
     response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
 }
 
+const TURN_LIMIT: usize = 64;
+
 /// Internal state of the Network Process.
 struct NetworkProcessState {
     requests: Requests,
     /// Registered renderer clients, by `client_id`.
     clients: HashMap<u64, Client>,
     /// Active WebSocket connections: `(client_id, conn_id)` → `WsHandle`.
-    ws_handles: HashMap<(u64, u64), WsHandle>,
+    ws_handles: HashMap<Connection, WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
-    sse_handles: HashMap<(u64, u64), SseHandle>,
+    sse_handles: HashMap<Connection, SseHandle>,
+    // One entry per live source, including when WS and SSE use the same ID.
+    sources: VecDeque<Source>,
+    scan_left: usize,
     runtime: &'static tokio::runtime::Handle,
     parents: usize,
     #[cfg(test)]
@@ -216,14 +208,49 @@ impl NetworkProcessState {
             clients: HashMap::new(),
             ws_handles: HashMap::new(),
             sse_handles: HashMap::new(),
+            sources: VecDeque::new(),
+            scan_left: 0,
             active_workers: 0,
             cancel_tokens: Arc::new(std::sync::Mutex::new(HashMap::new())),
             pending_teardowns: Vec::new(),
         }
     }
 
+    fn turn(
+        &mut self,
+        control_rx: &crossbeam_channel::Receiver<NetworkProcessControl>,
+        client: &Arc<NetClient>,
+    ) -> bool {
+        // 1. Control messages first (register/unregister/shutdown).
+        for ctrl in control_rx.try_iter().take(TURN_LIMIT) {
+            if !self.handle_control(ctrl) {
+                #[cfg(test)]
+                if let Some(probe) = &self.probe {
+                    let _ = probe.send(crate::runtime::Probe::Stopped);
+                }
+                return false;
+            }
+        }
+
+        // 2. Renderer requests (up to 64 per iteration).
+        self.drain_requests(client);
+
+        self.parents -= self.worker_done_rx.try_iter().count();
+        while let Ok(id) = self.released_rx.try_recv() {
+            self.release_start(id);
+        }
+        self.start_waiting_fetches(client);
+
+        // 3. Forward WS/SSE events from I/O threads to renderers.
+        self.forward_events();
+
+        // 4. Clean up finished I/O threads.
+        self.cleanup_finished();
+        true
+    }
+
     fn drain_requests(&mut self, client: &Arc<NetClient>) {
-        for _ in 0..64 {
+        for _ in 0..TURN_LIMIT {
             match self.requests.next() {
                 Some(Turn::Ready(inbox)) => {
                     let (cid, msg) = inbox.receive();
@@ -335,7 +362,7 @@ impl NetworkProcessState {
                     return;
                 }
                 let handle = crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands);
-                self.ws_handles.insert((cid, conn_id), handle);
+                self.add_ws((cid, conn_id), handle);
             }
             RendererToNetwork::WebSocketClose(conn_id) => {
                 // Close with code 1000 (normal). JS-level close() uses
@@ -384,7 +411,7 @@ impl NetworkProcessState {
                     origin,
                     with_credentials,
                 );
-                self.sse_handles.insert((cid, conn_id), handle);
+                self.add_sse((cid, conn_id), handle);
             }
             RendererToNetwork::EventSourceClose(conn_id) => {
                 if let Some(handle) = self.sse_handles.get(&(cid, conn_id)) {
@@ -687,56 +714,6 @@ impl NetworkProcessState {
         }
     }
 
-    fn forward_ws_events(&mut self) {
-        let mut remove = Vec::new();
-        for (&(cid, conn_id), handle) in &self.ws_handles {
-            loop {
-                match handle.event_rx.try_recv() {
-                    Ok(event) => {
-                        if let Some(client) = self.clients.get(&cid) {
-                            let _ = client
-                                .response_tx
-                                .send(NetworkToRenderer::WebSocketEvent(conn_id, event));
-                        }
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        remove.push((cid, conn_id));
-                        break;
-                    }
-                }
-            }
-        }
-        for key in remove {
-            self.ws_handles.remove(&key);
-        }
-    }
-
-    fn forward_sse_events(&mut self) {
-        let mut remove = Vec::new();
-        for (&(cid, conn_id), handle) in &self.sse_handles {
-            loop {
-                match handle.event_rx.try_recv() {
-                    Ok(event) => {
-                        if let Some(client) = self.clients.get(&cid) {
-                            let _ = client
-                                .response_tx
-                                .send(NetworkToRenderer::EventSourceEvent(conn_id, event));
-                        }
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        remove.push((cid, conn_id));
-                        break;
-                    }
-                }
-            }
-        }
-        for key in remove {
-            self.sse_handles.remove(&key);
-        }
-    }
-
     /// Reap teardown threads. The WS and SSE forwarders retire each handle
     /// when its feedback channel is disconnected and its queue is empty.
     fn cleanup_finished(&mut self) {
@@ -965,7 +942,7 @@ mod tests {
                 response_tx: resp_tx,
             },
         );
-        state.sse_handles.insert((cid, conn_id), handle);
+        state.add_sse((cid, conn_id), handle);
 
         let client = std::sync::Arc::new(crate::NetClient::default());
         state.handle_request(
