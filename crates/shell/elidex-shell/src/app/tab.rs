@@ -6,6 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use elidex_net::broker::NetworkFamily;
+use elidex_plugin::SecurityOrigin;
 use elidex_render::Picture;
 
 use crate::chrome::ChromeState;
@@ -46,9 +47,10 @@ pub(super) struct Tab {
     /// The page's display list and those of its frames, as the thread sent them last.
     pub(super) picture: Picture,
     pub(super) window_title: String,
-    /// The serialized origin of the tab's current URL (e.g. `"https://example.com"`).
-    /// Used for same-origin filtering of `StorageEvent` broadcasts (WHATWG HTML §12.2.1).
-    pub(super) current_origin: Option<String>,
+    /// The origin of the tab's document, as the tab reported it last; `None` for an error
+    /// document. What is broadcast to an origin goes to the tabs that have it (HTML
+    /// §12.2.1).
+    pub(super) current_origin: Option<SecurityOrigin>,
 }
 
 impl Tab {

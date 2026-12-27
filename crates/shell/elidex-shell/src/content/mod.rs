@@ -941,3 +941,7 @@ mod focus_fixup_tests;
 #[cfg(test)]
 #[path = "../pass_output_tests.rs"]
 mod pass_output_tests;
+
+#[cfg(test)]
+#[path = "../content_origin_notice_tests.rs"]
+mod origin_notice_tests;

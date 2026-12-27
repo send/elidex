@@ -4,11 +4,33 @@
 
 use std::sync::Arc;
 
+use elidex_plugin::SecurityOrigin;
+use elidex_script_session::DocumentTarget;
+
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
 use super::sw_coordinator;
-use super::tab::TabId;
+use super::tab::{TabId, TabManager};
 use super::App;
+
+/// Send a message to every tab but `source` that has a document of `origin`, the
+/// storage key of the sender. `message` gets the documents that it is for.
+fn send_to_origin(
+    tabs: &mut TabManager,
+    source: TabId,
+    origin: &str,
+    message: impl Fn(DocumentTarget) -> BrowserToContent,
+) {
+    for tab in tabs.tabs_mut() {
+        let Some(tab_origin) = &tab.current_origin else {
+            continue;
+        };
+        if tab.id != source && tab_origin.serialize() == origin {
+            let target = DocumentTarget::Origin(tab_origin.clone());
+            let _ = tab.channel.send(message(target));
+        }
+    }
+}
 
 impl App {
     /// Maximum messages to drain per tab per drain.
@@ -73,7 +95,7 @@ impl App {
                         tab.chrome.set_url(&url);
                         // The origin of an error document is opaque (HTML §7.5.7 step 1).
                         tab.current_origin =
-                            (!error_document).then(|| url.origin().ascii_serialization());
+                            (!error_document).then(|| SecurityOrigin::from_url(&url));
                         // Record visit in browser.sqlite history. A failed load is no visit.
                         if let Some(db) = self.browser_db.as_ref().filter(|_| !error_document) {
                             let title = &tab.window_title;
@@ -242,46 +264,30 @@ impl App {
 
         // Broadcast storage changes to other same-origin tabs (WHATWG HTML §12.2.1).
         for (source_tab_id, change) in &storage_changes {
-            for tab in mgr.tabs_mut() {
-                if tab.id == *source_tab_id {
-                    continue;
-                }
-                // Only send to tabs whose origin matches the storage change origin.
-                let tab_matches = tab
-                    .current_origin
-                    .as_ref()
-                    .is_some_and(|o| *o == change.origin);
-                if !tab_matches {
-                    continue;
-                }
-                let _ = tab.channel.send(BrowserToContent::StorageEvent {
+            send_to_origin(mgr, *source_tab_id, &change.origin, |target| {
+                BrowserToContent::StorageEvent {
+                    target,
                     key: change.key.clone(),
                     old_value: change.old_value.clone(),
                     new_value: change.new_value.clone(),
                     url: change.url.clone(),
-                });
-            }
+                }
+            });
         }
 
         // Broadcast IDB versionchange to other same-origin tabs (W3C IndexedDB §2.4).
         for (source_tab_id, request_id, origin, db_name, old_version, new_version) in
             &idb_version_change_requests
         {
-            for tab in mgr.tabs_mut() {
-                if tab.id == *source_tab_id {
-                    continue;
-                }
-                let tab_matches = tab.current_origin.as_ref().is_some_and(|o| o == origin);
-                if !tab_matches {
-                    continue;
-                }
-                let _ = tab.channel.send(BrowserToContent::IdbVersionChange {
+            send_to_origin(mgr, *source_tab_id, origin, |target| {
+                BrowserToContent::IdbVersionChange {
+                    target,
                     request_id: *request_id,
                     db_name: db_name.clone(),
                     old_version: *old_version,
                     new_version: *new_version,
-                });
-            }
+                }
+            });
             // After broadcasting, immediately send IdbUpgradeReady to the requester.
             // TODO(M4-10): Wait for IdbConnectionsClosed from all tabs or timeout,
             // then send IdbUpgradeReady or IdbBlocked (W3C IndexedDB §2.4).
@@ -312,7 +318,7 @@ impl App {
         // §3.1/§3.4, DR-B — drives navigator.serviceWorker state/controller).
         // `BrowserToContent` is not `Clone`, so reconstruct per recipient.
         for update in self.sw_coordinator.drain_client_broadcasts() {
-            let scope_origin = update.scope().origin().ascii_serialization();
+            let scope_origin = SecurityOrigin::from_url(update.scope());
             for tab in mgr.tabs_mut() {
                 let same_origin = tab
                     .current_origin

@@ -102,8 +102,9 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
         // R20, pinned-not-silent): a per-document delivery (`StorageEvent` /
         // `IdbVersionChange` / SW-lifecycle) consumed mid-apply is re-delivered into the
         // post-swap document on the next pump turn. `matches_scope` gates the SW-wait on
-        // the requested URL, so after a redirect that document can have another origin
-        // (`#11-tab-notice-without-document-identity`). The guard's own target (the
+        // the requested URL, so after a redirect that document can have another origin.
+        // `StorageEvent` and `IdbVersionChange` name their origin and are compared with it
+        // then; the SW answers are `#11-tab-notice-without-document-identity`. The guard's own target (the
         // `NavigationController` peek→commit) is unharmed. `SetViewport` and
         // `SetDeviceFacts` drop themselves by their seq guards. The alternatives are worse, not
         // cleaner: dispatching non-nav immediately runs its JS under the held peek (a

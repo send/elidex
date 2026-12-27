@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use elidex_css::media::ColorScheme;
 use elidex_plugin::{Point, Size, Vector};
 use elidex_render::PictureUpdate;
+use elidex_script_session::DocumentTarget;
 
 pub use elidex_plugin::{channel_pair, LocalChannel};
 
@@ -401,6 +402,8 @@ pub enum BrowserToContent {
     /// The browser thread broadcasts this to all same-origin tabs except
     /// the one that originated the change.
     StorageEvent {
+        /// The documents the event is for.
+        target: DocumentTarget,
         /// The key that changed (`None` for `clear()`).
         key: Option<String>,
         /// The old value (`None` if the key was newly set or cleared).
@@ -422,6 +425,8 @@ pub enum BrowserToContent {
     /// This tab should fire `versionchange` events on all open connections
     /// to the named database and close them.
     IdbVersionChange {
+        /// The documents whose connections get the event.
+        target: DocumentTarget,
         /// Correlation ID for matching responses to requests.
         request_id: u64,
         /// Database name.
