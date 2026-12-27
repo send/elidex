@@ -222,13 +222,24 @@ impl LiveRangeRef {
             return Err(invalid_insertion());
         }
         let text = is_text_node(start, dom);
-        let (parent, mut reference) = if text {
-            (
-                dom.get_parent(start).ok_or_else(invalid_insertion)?,
-                Some(start),
-            )
+        let parent = if text {
+            dom.get_parent(start).ok_or_else(invalid_insertion)?
         } else {
-            (start, dom.child_list_uncapped(start).get(offset).copied())
+            start
+        };
+        // Check the destination before splitting Text or removing a source
+        // node. The unchecked child snapshot also represents a missing
+        // relation as an empty list, which cannot prove a valid append gap.
+        let mut reference = {
+            let children = dom.admit_child_list(parent).ok_or_else(invalid_insertion)?;
+            if text {
+                if !children.contains(&start) {
+                    return Err(invalid_insertion());
+                }
+                Some(start)
+            } else {
+                children.get(offset).copied()
+            }
         };
         // Step 6 precedes splitting, including the session's shadow-root refusal.
         crate::child_node::ensure_pre_insertion_validity(parent, node, reference, dom)?;

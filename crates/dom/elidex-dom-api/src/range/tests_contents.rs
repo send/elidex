@@ -595,3 +595,41 @@ fn document_checks_precede_insert_even_after_ten_thousand_comments() {
         }
     }
 }
+
+#[test]
+fn missing_destination_relation_rejects_before_source_removal() {
+    let mut dom = EcsDom::new();
+    // The ownerless element fixture's components except the private TreeRelation.
+    let destination = dom.world_mut().spawn((
+        NodeKind::Element,
+        elidex_ecs::TagType("p".into()),
+        Attributes::default(),
+    ));
+    let source = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let child = element(&mut dom, source, "x");
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    let target_id = registry.register(Range::new(destination));
+    let other_id = registry.register(span(source, 1, source, 1));
+    let range = registry.range_ref(target_id).unwrap();
+    let events = Events::default();
+    dom.set_mutation_dispatcher(Box::new(Observer {
+        bridge,
+        range: range.clone(),
+        source,
+        events: events.clone(),
+    }));
+    assert_eq!(
+        range.insert_node(&mut dom, child).unwrap_err().kind,
+        elidex_script_session::DomApiErrorKind::HierarchyRequestError
+    );
+    assert_eq!(dom.child_list_uncapped(source), [child]);
+    assert_eq!(dom.get_parent(child), Some(source));
+    assert_eq!(
+        points(&range.read(&dom).unwrap()),
+        (destination, 0, destination, 0)
+    );
+    let other = registry.range_ref(other_id).unwrap().read(&dom).unwrap();
+    assert_eq!(points(&other), (source, 1, source, 1));
+    assert_eq!(registry.boundary_version(other_id), Some(0));
+    assert!(events.lock().unwrap().is_empty());
+}

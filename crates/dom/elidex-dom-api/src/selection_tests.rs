@@ -15,8 +15,9 @@ fn elem_in(dom: &mut EcsDom, tag: &str, doc: Entity) -> Entity {
 
 fn fresh() -> (EcsDom, LiveRangeRegistry, Entity) {
     let dom = EcsDom::new();
-    let (reg, _bridge) = LiveRangeRegistry::new_pair();
+    let (reg, bridge) = LiveRangeRegistry::new_pair();
     let mut dom = dom;
+    dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
     // Build a Document anchor entity that nodes can `owner_document` to.
     let doc = dom.create_document_root();
     (dom, reg, doc)
@@ -659,10 +660,22 @@ fn delete_from_document_outside_document_tree_does_nothing() {
         sel.set_base_and_extent(&mut t.reg, &t.dom, t.doc, t.pre, 0, t.pre, 2),
         Ok(true)
     );
+    let selected = sel.current_range_id().unwrap();
+    let version = t.reg.boundary_version(selected).unwrap();
     let records = sel
         .delete_from_document(&mut t.reg, &mut t.dom, t.doc)
         .expect("runs deleteContents()");
     assert_eq!(text_data(&t, t.pre), "e");
+    assert_eq!(t.reg.boundary_version(selected), Some(version + 1));
+    assert_eq!(
+        t.reg.with_range(selected, &t.dom, |r, _| (
+            r.start_container,
+            r.start_offset,
+            r.end_container,
+            r.end_offset
+        )),
+        Some((t.pre, 0, t.pre, 0))
+    );
     let cd = records
         .iter()
         .filter(|r| r.kind == elidex_script_session::MutationKind::CharacterData)
@@ -898,10 +911,13 @@ fn selection_observes_changed_live_boundaries_only() {
     assert!(sel.add_range(&mut reg, &dom, doc, id));
     let live = reg.range_ref(id).unwrap();
     let frag = dom.create_document_fragment_with_owner(dom.node_document_for_new_nodes(root));
+    assert_eq!(reg.boundary_version(id), Some(0));
     live.insert_node(&mut dom, frag).unwrap();
+    assert_eq!(reg.boundary_version(id), Some(0));
     assert!(!sel.boundaries_changed(&reg));
     let node = elem_in(&mut dom, "b", doc);
     live.insert_node(&mut dom, node).unwrap();
+    assert_eq!(reg.boundary_version(id), Some(1));
     assert!(sel.boundaries_changed(&reg));
     sel.observe_boundaries(&reg);
     assert!(!sel.boundaries_changed(&reg));

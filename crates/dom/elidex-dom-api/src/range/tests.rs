@@ -551,7 +551,9 @@ fn light_only_b() {
 }
 #[test]
 fn shadow_contents_c() {
-    let t = build_host_tree(LightShape::None);
+    let mut t = build_host_tree(LightShape::None);
+    let inside = t.dom.get_parent(t.sp_text).unwrap();
+    assert!(t.dom.set_text_data(t.sp_text, "in").is_some());
     let mut r = Range::new(t.sr);
     r.select_node_contents(t.sr, &t.dom);
     let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
@@ -563,6 +565,24 @@ fn shadow_contents_c() {
         containment::contained_text_nodes(&resolved, &t.dom),
         [t.sp_text]
     );
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    t.dom
+        .set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let id = registry.register(r);
+    let mut observer = Range::new(t.sp_text);
+    observer.set_start(t.sp_text, 1);
+    observer.set_end(t.sp_text, 1);
+    let other = registry.register(observer);
+    let live = registry.range_ref(id).unwrap();
+    assert_eq!(live.read(&t.dom).unwrap().to_string(&t.dom), "in");
+    let records = live.delete_contents(&mut t.dom);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].target, t.sr);
+    assert_eq!(records[0].removed_nodes, [inside]);
+    assert!(t.dom.child_list_uncapped(t.sr).is_empty());
+    let adjusted = registry.range_ref(other).unwrap().read(&t.dom).unwrap();
+    assert!(adjusted.collapsed());
+    assert_eq!((adjusted.start_container, adjusted.start_offset), (t.sr, 0));
 }
 #[test]
 fn light_only_d() {

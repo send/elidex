@@ -497,6 +497,8 @@ pub struct LiveRangeRef { ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
 Use the registered entry’s `edit` method for algorithm writes and for repairs by `finalize_pending` only. Never hold the guard across a DOM operation. The handle is local to
 one synchronous invocation. Keep the bridge and the existing GC traversal on the same storage.
 
+If both endpoints name the same destroyed Text and its owner document is also gone, the existing fallback retains that ID at offset zero and extract still creates an empty fragment.
+
 #### §4.2.1 C4 への影響 (VM P4)
 
 The new `range_ref(id)` lookup and handle do not change ownership of a registration. Unbind currently
