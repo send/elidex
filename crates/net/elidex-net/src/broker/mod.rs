@@ -50,6 +50,7 @@ use crate::{Request, Response};
 mod admission;
 mod buffered;
 mod cancel;
+mod delivery;
 mod dispatch;
 mod handle;
 mod issuer;
@@ -103,7 +104,7 @@ impl FetchId {
 #[derive(Debug)]
 enum BrokerRequest {
     Fetch(FetchId, Request),
-    Subscribe(crossbeam_channel::Sender<FetchEvent>),
+    Subscribe(delivery::Publisher),
     Scheduled(
         FetchId,
         Request,

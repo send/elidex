@@ -52,14 +52,17 @@ fn accept(listener: &TcpListener) -> TcpStream {
 
 fn start(sub: &FetchSubscription, request: &Request) -> FetchId {
     let id = sub.submit(request.clone(), None).unwrap();
-    assert!(matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==id));
+    assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==id));
     id
 }
 
 fn wait_for_pool(transport: &crate::HttpTransport, sub: &FetchSubscription, count: usize) {
     let end = Instant::now() + WAIT;
     while transport.waiting() != count {
-        assert!(Instant::now() < end && sub.events().is_empty());
+        assert!(
+            Instant::now() < end
+                && matches!(sub.try_recv(), Err(crossbeam_channel::TryRecvError::Empty))
+        );
         std::thread::yield_now();
     }
 }
@@ -111,16 +114,19 @@ fn full_origin_waits_until_reuse_or_its_own_deadline() {
         }
         let id = start(&b, &other);
         wait_for_pool(&transport, &b, 1);
-        assert!(a.events().is_empty() && listener.accept().is_err());
+        assert!(
+            matches!(a.try_recv(), Err(crossbeam_channel::TryRecvError::Empty))
+                && listener.accept().is_err()
+        );
         if expires {
             assert!(
-                matches!(b.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==id && e.contains("timed out"))
+                matches!(b.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==id && e.contains("timed out"))
             );
             assert_eq!(transport.waiting(), 0);
         }
         held[0].write_all(OK).unwrap();
         assert!(matches!(
-            a.events().recv_timeout(WAIT),
+            a.recv_timeout(WAIT),
             Ok(FetchEvent::Response(_, Ok(_)))
         ));
         if expires {
@@ -132,11 +138,12 @@ fn full_origin_waits_until_reuse_or_its_own_deadline() {
         } else {
             receive(&held[0]);
             held[0].write_all(OK).unwrap();
-            assert!(
-                matches!(b.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if key==id)
-            );
+            assert!(matches!(b.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if key==id));
         }
-        assert!(listener.accept().is_err() && b.events().is_empty());
+        assert!(
+            listener.accept().is_err()
+                && matches!(b.try_recv(), Err(crossbeam_channel::TryRecvError::Empty))
+        );
         broker.shutdown();
     }
 }
@@ -162,18 +169,19 @@ fn sixty_four_pool_waits_share_start_slots_across_origins() {
     let expired = b
         .submit(y, Some(Instant::now() + Duration::from_millis(100)))
         .unwrap();
-    assert!(
-        matches!(b.events().recv_timeout(WAIT),Ok(FetchEvent::NotStarted(key)) if key==expired)
-    );
+    assert!(matches!(b.recv_timeout(WAIT),Ok(FetchEvent::NotStarted(key)) if key==expired));
     assert!(other.accept().is_err());
     held[0].write_all(OK).unwrap();
     receive(&held[0]);
-    assert!(b.events().is_empty());
+    assert!(matches!(
+        b.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Empty)
+    ));
     held[0].write_all(OK).unwrap();
     assert!(
-        matches!(b.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if ids.contains(&key))
+        matches!(b.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if ids.contains(&key))
     );
-    assert!(matches!(b.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==waiting));
+    assert!(matches!(b.recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==waiting));
     let _socket = accept(&other);
     broker.shutdown();
 }
@@ -204,14 +212,20 @@ fn another_origin_uses_the_last_start_or_the_one_returned_by_timeout() {
         wait_for_pool(&transport, &waiter, if full { 64 } else { 63 });
         let waiting = waiter.submit(idle, None).unwrap();
         if let Some(id) = expired {
-            assert!(matches!(waiter.events().recv_timeout(WAIT),
+            assert!(matches!(waiter.recv_timeout(WAIT),
                 Ok(FetchEvent::Response(key,Err(e))) if key == id && e.contains("timed out")));
         }
-        assert!(matches!(waiter.events().recv_timeout(WAIT),
+        assert!(matches!(waiter.recv_timeout(WAIT),
             Ok(FetchEvent::Started(key,_)) if key == waiting));
         let _socket = accept(&other);
         assert_eq!(transport.waiting(), 63);
-        assert!(peer.accept().is_err() && holder.events().is_empty());
+        assert!(
+            peer.accept().is_err()
+                && matches!(
+                    holder.try_recv(),
+                    Err(crossbeam_channel::TryRecvError::Empty)
+                )
+        );
         broker.shutdown();
     }
 }
@@ -242,11 +256,11 @@ fn the_fifth_client_needs_a_broker_slot_even_for_an_idle_origin() {
     let expired = fifth
         .submit(idle, Some(Instant::now() + Duration::from_millis(100)))
         .unwrap();
-    assert!(matches!(fifth.events().recv_timeout(WAIT),
+    assert!(matches!(fifth.recv_timeout(WAIT),
         Ok(FetchEvent::NotStarted(key)) if key == expired));
     assert!(other.accept().is_err());
     held[0].write_all(OK).unwrap();
-    assert!(matches!(fifth.events().recv_timeout(WAIT),
+    assert!(matches!(fifth.recv_timeout(WAIT),
         Ok(FetchEvent::Started(key,_)) if key == id));
     let _socket = accept(&other);
     broker.shutdown();

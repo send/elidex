@@ -33,7 +33,7 @@ pub(super) struct Running {
 }
 
 pub(super) enum Reply {
-    Subscriber(std::sync::Weak<crossbeam_channel::Sender<super::FetchEvent>>),
+    Subscriber(std::sync::Weak<super::delivery::Publisher>),
     Renderer(crossbeam_channel::Sender<super::NetworkToRenderer>),
 }
 

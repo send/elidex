@@ -183,9 +183,10 @@ fn unregister_publishes_marker_before_retiring_inbox() {
 fn simultaneous_release_and_start_deadline_expire_exactly_once() {
     let mut state = NetworkProcessState::new(1);
     let (_sender, ordinary) = register(&mut state, 1);
-    let (tx, rx) = crossbeam_channel::unbounded();
+    let (tx, rx) = crate::broker::delivery::channel();
     state.subscribers.insert(1, Arc::new(tx));
     let id = FetchId::next();
+    rx.reserve(id);
     let now = Instant::now();
     state.waiting.push(Pending {
         blocking: None,
@@ -202,7 +203,7 @@ fn simultaneous_release_and_start_deadline_expire_exactly_once() {
     state.handle_cancel_fetch(1, id);
     assert_eq!(state.active_workers, 0);
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==id));
-    assert!(rx.is_empty() && ordinary.is_empty());
+    assert!(rx.try_recv().is_err() && ordinary.is_empty());
 }
 
 #[test]
@@ -244,7 +245,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     let (first, second) = (test_client_id(), test_client_id());
     let (_a, ordinary) = register(&mut state, first);
     let (_b, _) = register(&mut state, second);
-    let (tx, rx) = crossbeam_channel::unbounded();
+    let (tx, rx) = crate::broker::delivery::channel();
     state.subscribers.insert(second, Arc::new(tx));
     let client = Arc::new(NetClient::default());
     let pending = |cid, body| Pending {
@@ -273,11 +274,13 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     state.enqueue(big, &client);
     let mut late = pending(second, bytes::Bytes::new());
     let late_id = late.id;
+    rx.reserve(late_id);
     late.deadline = Some(Instant::now());
     state.enqueue(late, &client);
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id == late_id));
     let excess = pending(second, bytes::Bytes::new());
     let body_id = excess.id;
+    rx.reserve(body_id);
     state.enqueue(excess, &client);
     assert!(
         matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e=="too many concurrent fetches")
@@ -291,7 +294,7 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
         state.enqueue(pending(cid, bytes::Bytes::new()), &client);
     }
     assert_eq!(state.waiting.len(), 1025);
-    assert!(ordinary.is_empty() && rx.is_empty());
+    assert!(ordinary.is_empty() && rx.try_recv().is_err());
 }
 
 #[test]
@@ -339,8 +342,9 @@ fn first_broker_action_settles_a_waiting_subscription() {
         for cancel_first in [false, true] {
             let mut state = NetworkProcessState::new(1);
             let (_sender, _ordinary) = register(&mut state, 1);
-            let (tx, rx) = crossbeam_channel::unbounded();
+            let (tx, rx) = crate::broker::delivery::channel();
             state.subscribers.insert(1, Arc::new(tx));
+            rx.reserve(id);
             let now = Instant::now();
             state.waiting.push(Pending {
                 blocking: None,
@@ -359,11 +363,11 @@ fn first_broker_action_settles_a_waiting_subscription() {
                 state.expire_waiting(now);
             }
             state.handle_cancel_fetch(1, id);
-            if cancel_first {
+            if cancel_first || retire {
                 assert!(
                     matches!(rx.try_recv(), Ok(FetchEvent::Response(actual, Err(e))) if actual == id && e == "aborted")
                 );
-            } else if !retire {
+            } else {
                 assert!(
                     matches!(rx.try_recv(), Ok(FetchEvent::NotStarted(actual)) if actual == id)
                 );
@@ -374,7 +378,7 @@ fn first_broker_action_settles_a_waiting_subscription() {
                     Err(crossbeam_channel::TryRecvError::Disconnected)
                 ));
             }
-            assert!(rx.is_empty() && state.waiting.is_empty());
+            assert!(rx.try_recv().is_err() && state.waiting.is_empty());
         }
     }
 }
@@ -469,9 +473,10 @@ fn full_broker_resumes_in_client_order_after_retirement() {
         assert_eq!(state.clients[&id].started, 64);
     }
     assert_eq!(state.active_workers, 256);
-    let (tx, rx) = crossbeam_channel::unbounded();
+    let (tx, rx) = crate::broker::delivery::channel();
     state.subscribers.insert(ids[4], Arc::new(tx));
     let expired = FetchId::next();
+    rx.reserve(expired);
     let deadline = Instant::now() + Duration::from_secs(60);
     state.enqueue(
         Pending {
@@ -489,7 +494,11 @@ fn full_broker_resumes_in_client_order_after_retirement() {
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
     state.unregister_client(ids[0]);
     for &id in &ids[4..] {
-        state.handle_fetch(id, FetchId::next(), Request::default(), &client);
+        let fetch = FetchId::next();
+        if id == ids[4] {
+            rx.reserve(fetch);
+        }
+        state.handle_fetch(id, fetch, Request::default(), &client);
     }
     assert_eq!(state.waiting.len(), 2);
     for &id in &ids[4..] {
@@ -499,7 +508,6 @@ fn full_broker_resumes_in_client_order_after_retirement() {
         assert_eq!(state.active_workers, 256);
     }
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::Started(id,_)) if id!=expired));
-    assert!(rx
-        .try_iter()
+    assert!(std::iter::from_fn(|| rx.try_recv().ok())
         .all(|e| matches!(e,FetchEvent::Response(id,_) if id!=expired)));
 }

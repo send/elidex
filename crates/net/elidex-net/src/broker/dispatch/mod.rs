@@ -151,7 +151,7 @@ struct NetworkProcessState {
     worker_done_tx: crossbeam_channel::Sender<()>,
     worker_done_rx: crossbeam_channel::Receiver<()>,
     waiting: Waiting,
-    subscribers: HashMap<u64, Arc<crossbeam_channel::Sender<FetchEvent>>>,
+    subscribers: HashMap<u64, Arc<super::delivery::Publisher>>,
     /// In-flight fetch cancellation tokens, keyed by
     /// `(client_id, FetchId)` (see [`CancelMap`] for why the
     /// composite key is required for cross-client cancel
