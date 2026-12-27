@@ -38,6 +38,7 @@ mod positioned_root;
 mod provenance;
 mod references;
 mod row_flex_height;
+mod table_columns;
 mod table_fixup;
 mod table_measure;
 mod table_row_heights;

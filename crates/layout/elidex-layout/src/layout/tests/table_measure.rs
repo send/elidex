@@ -7,23 +7,23 @@ use std::fmt::Write as _;
 
 /// The content of a cell.
 #[derive(Clone, Copy)]
-enum Content {
+pub(super) enum Content {
     /// One block of this width and height.
     Block(u16, u16),
     /// Two inline-blocks of this width: min-content one of them, max-content both.
     Pair(u16),
 }
-use Content::{Block, Pair};
+pub(super) use Content::{Block, Pair};
 
 /// A cell of [`Part::Row`]: its content, `colspan`, `rowspan` and own declarations.
-type Cell = (Content, u16, u16, &'static str);
+pub(super) type Cell = (Content, u16, u16, &'static str);
 
-const fn cell(width: u16) -> Cell {
+pub(super) const fn cell(width: u16) -> Cell {
     (Block(width, 10), 1, 1, "")
 }
 
 #[derive(Clone, Copy)]
-enum Part<'a> {
+pub(super) enum Part<'a> {
     /// A column with these declarations and this `span`.
     Col(&'a str, u16),
     /// A column group with these declarations and this many columns.
@@ -32,11 +32,11 @@ enum Part<'a> {
     Caption(u16, u16),
     Row(&'a [Cell]),
 }
-use Part::{Caption, Col, Group, Row};
+pub(super) use Part::{Caption, Col, Group, Row};
 
 /// A table with the declarations `css` inside `holder`. Returns the table and the cells of
 /// each row.
-fn table(
+pub(super) fn table(
     page: &mut Page,
     holder: Entity,
     css: &str,
@@ -87,7 +87,7 @@ fn add_cell(page: &mut Page, row: Entity, &(content, colspan, rowspan, css): &Ce
     cell
 }
 
-fn near(a: f32, b: f32) -> bool {
+pub(super) fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.05
 }
 
@@ -196,8 +196,8 @@ fn measures_in(vertical: bool, css: &str, spacing: f32, parts: &[Part<'_>], want
     assert!(wrong.is_empty(), "{css}:{wrong}");
 }
 
-const NO_SPACING: &str = "border-spacing:0";
-const TWO: Part<'_> = Row(&[cell(40), cell(40)]);
+pub(super) const NO_SPACING: &str = "border-spacing:0";
+pub(super) const TWO: Part<'_> = Row(&[cell(40), cell(40)]);
 const THREE: Part<'_> = Row(&[cell(40), cell(40), cell(40)]);
 
 #[test]
@@ -306,7 +306,7 @@ fn columns(css: &str, parts: &[Part<'_>]) -> Vec<f32> {
 
 /// Each case is the declarations and parts of a table and the widths of its last row's cells.
 #[track_caller]
-fn check_columns(cases: &[(&str, &[Part<'_>], &[f32])]) {
+pub(super) fn check_columns(cases: &[(&str, &[Part<'_>], &[f32])]) {
     let mut wrong = String::new();
     for (index, &(css, parts, want)) in cases.iter().enumerate() {
         let got = columns(css, parts);
@@ -318,7 +318,7 @@ fn check_columns(cases: &[(&str, &[Part<'_>], &[f32])]) {
 }
 
 /// The second column has a min-content of 40px and a max-content of 80px.
-const ROOM: Part<'_> = Row(&[cell(40), (Pair(40), 1, 1, "")]);
+pub(super) const ROOM: Part<'_> = Row(&[cell(40), (Pair(40), 1, 1, "")]);
 
 /// CSS Tables 3 §3.9.3.2: non-constrained columns come first.
 #[test]
@@ -336,7 +336,7 @@ fn space_left_over_goes_to_every_column_when_all_have_a_width() {
     let (a, b) = (Col("width:100px", 1), Col("width:50px", 1));
     check_columns(&[
         ("width:300px", &[Col("width:100px", 2), TWO], &[150., 150.]),
-        ("width:300px", &[a, b, TWO], &[175., 125.]),
+        ("width:300px", &[a, b, TWO], &[200., 100.]),
     ]);
 }
 
@@ -379,15 +379,16 @@ fn fixed_layout_with_a_width_reads_no_content() {
     ]);
 }
 
-/// Without column widths, the columns below a spanning cell are equal.
+/// A spanning cell is shared in proportion to the columns as they stand when it comes, and
+/// what is left over in proportion to the maxima (CSS Tables 3 §3.9.3.2 rule 1).
 #[test]
 fn colspan_distribution_in_layout() {
     let span = Row(&[(Block(100, 10), 2, 1, "")]);
     let narrow = Row(&[cell(10), cell(30)]);
     check_columns(&[
         ("width:300px", &[span, narrow], &[150., 150.]),
-        ("width:300px", &[narrow, span, narrow], &[150., 150.]),
-        ("width:60px", &[narrow, span, narrow], &[30., 30.]),
+        ("width:300px", &[narrow, span, narrow], &[75., 225.]),
+        ("width:60px", &[narrow, span, narrow], &[25., 75.]),
     ]);
 }
 
@@ -415,10 +416,10 @@ fn layouts_of_a_cell(css: &'static str) -> usize {
     TRACK_TOTAL.get()
 }
 
-/// Table layout probes a cell for its minimum and its maximum, then lays it out for its height
-/// and at its place. The measure lays out an orthogonal cell once.
+/// Table layout lays a cell out for its height and at its place. An orthogonal cell is laid out
+/// once more each time its size is asked: by the box around the table and by the table.
 #[test]
 fn number_of_layouts_of_a_cell() {
     let orthogonal = layouts_of_a_cell("writing-mode:vertical-rl");
-    assert_eq!([layouts_of_a_cell(""), orthogonal], [4, 5]);
+    assert_eq!([layouts_of_a_cell(""), orthogonal], [2, 4]);
 }

@@ -9,6 +9,13 @@ use elidex_layout_block::{IntrinsicSizes, LayoutEnv};
 use elidex_layout_grid::compute_grid_intrinsic;
 use elidex_layout_multicol::compute_multicol_intrinsic;
 
+#[cfg(test)]
+thread_local! {
+    /// The box whose questions are counted, and how often its content sizes were asked.
+    pub(crate) static TRACK_MEASURES: std::cell::Cell<(Option<elidex_ecs::Entity>, usize)> =
+        const { std::cell::Cell::new((None, 0)) };
+}
+
 /// The content sizes of a box by its formatting context: the measure half of
 /// [`DISPATCH`](crate::formatting::DISPATCH).
 pub(crate) fn content_sizes_by_context(
@@ -16,6 +23,13 @@ pub(crate) fn content_sizes_by_context(
     question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
+    #[cfg(test)]
+    TRACK_MEASURES.with(|cell| {
+        let (tracked, count) = cell.get();
+        if tracked == Some(question.entity()) {
+            cell.set((tracked, count + 1));
+        }
+    });
     match formatting_context(question.style()) {
         FormattingContext::Flex => compute_flex_intrinsic(dom, question, env),
         FormattingContext::Grid => compute_grid_intrinsic(dom, question, env),

@@ -79,7 +79,7 @@ fn positioned(display: Display, position: Position) -> ComputedStyle {
 }
 
 /// Run `test` on a thread whose stack holds layout's recursion to `MAX_LAYOUT_DEPTH`.
-fn on_deep_stack(test: impl FnOnce() + Send + 'static) {
+pub(super) fn on_deep_stack(test: impl FnOnce() + Send + 'static) {
     let thread = std::thread::Builder::new()
         .stack_size(512 << 20)
         .spawn(test)

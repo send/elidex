@@ -59,11 +59,11 @@ const GRID: Outcome = Outcome {
     ..BLOCK
 };
 /// An auto-width table fills its container (`#11-auto-width-table-fills-container`). The
-/// children are not cells yet when the measure is asked, so it counts nothing.
+/// measure runs table fixup, so the children are in a cell when it is asked.
 const TABLE: Outcome = Outcome {
     size: (200., 30.),
     wrapped: true,
-    measure: (0., 0.),
+    measure: (50., 50.),
     ..BLOCK
 };
 const CONTENTS: Outcome = Outcome {
@@ -154,8 +154,8 @@ const EXPECTED: [(Display, [Outcome; 4]); 20] = [
     (
         Display::InlineTable,
         [
-            fitted(TABLE, 1.),
-            fitted(TABLE, 1.),
+            fitted(TABLE, 50.),
+            fitted(TABLE, 50.),
             fitted(picture(TABLE), 60.),
             fitted(picture(TABLE), 60.),
         ],
