@@ -27,6 +27,31 @@ pub fn escape_css_string(s: &str) -> String {
     out
 }
 
+// CSSOM §6.7.2. A missing reversed start has no numeric default.
+fn serialize_counters<'a>(items: impl Iterator<Item = (&'a str, bool, Option<i32>)>) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (name, reversed, value) in items {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if reversed {
+            out.push_str("reversed(");
+        }
+        cssparser::serialize_identifier(name, &mut out).expect("writing to a string");
+        if reversed {
+            out.push(')');
+        }
+        if let Some(n) = value {
+            write!(out, " {n}").expect("writing to a string");
+        }
+    }
+    if out.is_empty() {
+        out.push_str("none");
+    }
+    out
+}
+
 impl CssValue {
     /// Convert this value to its CSS string representation (CSSOM
     /// "serialize a CSS value").
@@ -41,6 +66,25 @@ impl CssValue {
     #[must_use]
     pub fn to_css_string(&self) -> String {
         match self {
+            Self::CounterReset(items) => serialize_counters(items.iter().map(|entry| {
+                use crate::CounterResetKind;
+                match entry.kind {
+                    CounterResetKind::Normal(n) => {
+                        (entry.name.as_str(), false, (n != 0).then_some(n))
+                    }
+                    CounterResetKind::Reversed(start) => (entry.name.as_str(), true, start),
+                }
+            })),
+            Self::CounterIncrement(items) => serialize_counters(
+                items
+                    .iter()
+                    .map(|(name, n)| (name.as_str(), false, (*n != 1).then_some(*n))),
+            ),
+            Self::CounterSet(items) => serialize_counters(
+                items
+                    .iter()
+                    .map(|(name, n)| (name.as_str(), false, (*n != 0).then_some(*n))),
+            ),
             Self::Keyword(s) | Self::RawTokens(s) => s.clone(),
             // CSSOM "serialize a string": quoted + escaped. Unquoted
             // output would let CSS-significant characters inside the
@@ -87,7 +131,7 @@ impl CssValue {
             Self::Unset => "unset".into(),
             // KNOWN GAP: `List` does not record its separator, so this
             // comma-join is wrong for space-separated lists (grid track
-            // lists, `text-decoration-line`, `counter-reset`) — those
+            // lists, `text-decoration-line`) — those
             // values don't re-parse. Needs separator semantics on the
             // type: slot `#11-cssvalue-list-separator-fidelity`.
             Self::ItemAlignment { safety, position } => format!(
