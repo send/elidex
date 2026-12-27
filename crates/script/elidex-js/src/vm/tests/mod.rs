@@ -105,6 +105,7 @@ mod tests_event_handler_attrs;
 mod tests_event_handler_attrs_once;
 mod tests_event_handler_attrs_window_delegating;
 mod tests_event_handler_scripting_gates;
+mod tests_event_handler_target;
 mod tests_event_object;
 mod tests_event_path_window;
 mod tests_event_shape_fold;

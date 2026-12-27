@@ -6,12 +6,12 @@
 
 use elidex_plugin::{
     background::{
-        BackgroundImage, BackgroundList, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BgSize,
-        BoxArea,
+        geometry::{position_to_css, size_to_css},
+        BackgroundImage, BackgroundList, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BoxArea,
     },
     css_resolve::{position, resolve_color},
-    ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit, ParseError,
-    PropertyDeclaration, ResolveContext,
+    ComputedStyle, CssColor, CssPropertyHandler, CssValue, ParseError, PropertyDeclaration,
+    ResolveContext,
 };
 
 mod gradient;
@@ -315,39 +315,6 @@ fn serialize_angular_stops(stops: &[elidex_plugin::background::ColorStop], s: &m
         s.push(' ');
         s.push_str(&fmt_f32(stop.position));
         s.push_str("deg");
-    }
-}
-
-fn axis_to_css(axis: &elidex_plugin::background::BgPositionAxis) -> CssValue {
-    use elidex_plugin::{background::BgPositionAxis, CalcExpr};
-    match *axis {
-        BgPositionAxis::Length(v) => CssValue::Length(v, LengthUnit::Px),
-        BgPositionAxis::Percentage(p) => CssValue::Percentage(p),
-        BgPositionAxis::Deferred(ref v) => elidex_plugin::Dimension::Calc(v.clone()).to_css_value(),
-        BgPositionAxis::Mixed { percent, px } => {
-            let a = Box::new(CalcExpr::Percentage(percent));
-            let b = Box::new(CalcExpr::Length(px.abs(), LengthUnit::Px));
-            CssValue::Calc(Box::new(if px < 0. {
-                CalcExpr::Sub(a, b)
-            } else {
-                CalcExpr::Add(a, b)
-            }))
-        }
-    }
-}
-
-fn position_to_css(pos: &BgPosition) -> CssValue {
-    CssValue::SpaceList(vec![axis_to_css(&pos.x), axis_to_css(&pos.y)])
-}
-
-fn size_to_css(size: &BgSize) -> CssValue {
-    match size {
-        BgSize::Cover => CssValue::Keyword("cover".into()),
-        BgSize::Contain => CssValue::Keyword("contain".into()),
-        BgSize::Explicit(w, h) => CssValue::SpaceList(vec![
-            w.as_ref().map_or(CssValue::Auto, axis_to_css),
-            h.as_ref().map_or(CssValue::Auto, axis_to_css),
-        ]),
     }
 }
 

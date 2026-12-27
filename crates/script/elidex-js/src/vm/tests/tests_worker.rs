@@ -237,6 +237,31 @@ fn service_worker_handler_attributes_are_own() {
     drop(dom);
 }
 
+/// T-37 (T3 memo §6.1): a service worker VM has no active document, and its
+/// global's handlers still have a target (HTML §8.1.8.1 *determine the target of an
+/// event handler* step 1 returns before step 3 asks for one).
+#[test]
+fn service_worker_global_handler_reads_back() {
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut vm = Vm::new_service_worker(
+        Url::parse("https://example.com/").unwrap(),
+        Url::parse("https://example.com/sw.js").unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        elidex_plugin::EngineMode::BrowserCompat,
+    );
+    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool_on(
+        &mut vm,
+        "var f = function () {}; self.onfetch = f; self.onfetch === f"
+    ));
+    drop(vm);
+    drop(session);
+    drop(dom);
+}
+
 #[test]
 fn worker_name_and_location_and_navigator() {
     with_worker_vm("my-worker", WORKER_URL, true, |vm| {

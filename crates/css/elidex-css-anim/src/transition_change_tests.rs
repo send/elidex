@@ -74,3 +74,76 @@ fn changed_completed_endpoint_without_positive_duration_clears_history() {
     assert!(!target.has_transition_history());
     assert!(events.is_empty());
 }
+
+#[test]
+fn background_change_to_current_mixed_value_only_cancels() {
+    use elidex_plugin::{CalcExpr, Comparison, ResolveContext};
+    let comparison = || {
+        CalcExpr::Compare(
+            Comparison::Min,
+            vec![CalcExpr::Percentage(10.), CalcExpr::Percentage(20.)],
+        )
+    };
+    for name in ["background-position", "background-size"] {
+        let layer = |x| {
+            crate::interpolate::layers::computed(
+                name,
+                &CssValue::SpaceList(vec![x, CssValue::Percentage(50.)]),
+                &ResolveContext::default(),
+            )
+        };
+        let style = AnimStyle {
+            transition_property: vec![TransitionProperty::Property(name.into())],
+            transition_duration: vec![1.],
+            ..AnimStyle::default()
+        };
+        let end = layer(CssValue::Percentage(50.));
+        for (start, midpoint) in [
+            (
+                CssValue::Length(10., LengthUnit::Px),
+                CalcExpr::Add(
+                    Box::new(CalcExpr::Percentage(25.)),
+                    Box::new(CalcExpr::Length(5., LengthUnit::Px)),
+                ),
+            ),
+            (
+                CssValue::Calc(Box::new(comparison())),
+                CalcExpr::Add(
+                    Box::new(CalcExpr::Mul(
+                        Box::new(comparison()),
+                        Box::new(CalcExpr::Number(0.5)),
+                    )),
+                    Box::new(CalcExpr::Percentage(25.)),
+                ),
+            ),
+        ] {
+            let mut target = ActiveAnimations::new(0);
+            let transition = TransitionInstance::new(
+                name.into(),
+                layer(start),
+                end.clone(),
+                1.,
+                0.,
+                TimingFunction::Linear,
+            );
+            assert!(target.add_transition(1, transition).is_empty());
+            tick(&mut target, 0.5);
+            let after = layer(CssValue::Calc(Box::new(midpoint)));
+            let mut events = Vec::new();
+            assert!(target
+                .transition_before_change(1, name, end.clone(), &after, &style, &mut events)
+                .is_none());
+            assert!(target.active_transitions().is_empty());
+            assert!(matches!(
+                &events[..],
+                [(
+                    _,
+                    AnimationEvent::Transition(TransitionEventData {
+                        kind: TransitionEventKind::Cancel,
+                        ..
+                    })
+                )]
+            ));
+        }
+    }
+}
