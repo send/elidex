@@ -9,6 +9,7 @@ use super::eval_string;
 use super::tests_destructuring_declaration::{check_bodies, run_in};
 use crate::compiler::{compile_script, CompileErrorKind};
 use crate::parse_script;
+use crate::vm::CompileOptions;
 
 /// `(body, expected log)`, with the helpers of the declaration cases.
 fn check_logs(cases: &[(&str, &str)]) {
@@ -237,7 +238,7 @@ fn e1_an_invalid_target_refuses_the_whole_script() {
             continue;
         }
         for source in [form.to_string(), format!("function g() {{ {form} }}")] {
-            match compile_script(&source) {
+            match compile_script(&source, CompileOptions::not_installed()) {
                 Err(error) if error.kind == CompileErrorKind::Syntax => {}
                 other => wrong.push(format!("{source}: {}", other.is_ok())),
             }

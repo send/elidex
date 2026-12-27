@@ -405,9 +405,8 @@ mod engine_feature {
         /// identity is preserved across both entry points.
         /// A GC root (`gc_root_object_ids`) until `Vm::unbind` clears it.
         pub(crate) selection_instance: Option<ObjectId>,
-        /// Coalesces document selection changes until the pending-task drain
-        /// calls `dispatch_selectionchange_if_pending` (Selection API §6.2.1).
-        pub(crate) selectionchange_pending: bool,
+        /// Document has a scheduled selectionchange task (Selection API §6.2.1).
+        pub(crate) selectionchange_pending: Option<Entity>,
         // -------------------------------------------------------------
         // D-12 #11-net-ws-sse: WebSocket / EventSource side-tables
         // -------------------------------------------------------------
@@ -535,12 +534,9 @@ mod engine_feature {
         pub what_to_show: u32,
         /// VM-side filter callback `ObjectId` bits.  `None` for
         /// "no filter" (every node ACCEPTed without callback).
-        pub filter_object_id: Option<u64>,
+        pub filter: Option<elidex_dom_api::traversal::TraversalFilter>,
         /// `currentNode` per spec §6.4.
         pub current: Entity,
-        /// Active flag for filter re-entrancy detection (DOM §6 *filter a
-        /// node* step 1).
-        pub active: bool,
     }
 
     impl HostData {
@@ -601,7 +597,7 @@ mod engine_feature {
                 range_instances: HashMap::new(),
                 selection_state: None,
                 selection_instance: None,
-                selectionchange_pending: false,
+                selectionchange_pending: None,
                 websocket_states: HashMap::new(),
                 ws_conn_to_object: HashMap::new(),
                 ws_next_conn_id: 0,

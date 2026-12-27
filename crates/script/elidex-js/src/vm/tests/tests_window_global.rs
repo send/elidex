@@ -648,9 +648,25 @@ fn assigning_window_document_or_top_throws() {
         for name in ["window", "document", "top"] {
             check(
                 vm,
-                &format!("try {{ {name} = 1; false }} catch (e) {{ e instanceof TypeError }}"),
+                &format!(
+                    "'use strict'; try {{ {name} = 1; false }} catch (e) {{ e instanceof TypeError }}"
+                ),
             );
         }
+    });
+}
+
+/// The twin without the directive: the refused write is silent.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn assigning_window_document_or_top_is_silent_without_the_directive() {
+    with_bound_window(|vm| {
+        check(
+            vm,
+            "var before = [window, document, top]; \
+             window = 1; document = 1; top = 1; \
+             window === before[0] && document === before[1] && top === before[2]",
+        );
     });
 }
 

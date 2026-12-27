@@ -801,7 +801,7 @@ no longer fails at the IsConstructor step. This does not depend on the installer
 ### §5.7 The other users of the identity
 
 Three plans share `PlatformInterface` (PM 3696). A PR that adds a variant writes the answer of every user that is on
-main by then: the row of this plan, the `match` of the brand check, and `serialization()`. What each of the other two
+main by then: the row of this plan, the `match` of the brand check, and `platform_body` of S2a-2. What each of the other two
 keeps and what this plan gives it:
 
 - **L3's brand check** (`docs/plans/2026-11-vm-host-receiver-brand-check.md` on the branch
@@ -818,7 +818,8 @@ keeps and what this plan gives it:
   only where (ii) reads, from the fields to the table, because some parents have no field (`CSSRule`,
   `CSSGroupingRule`, `CSSConditionRule`). So there is one function that follows parents from the first day.
 - **S2a-2** (`docs/plans/2026-12-serialized-value-and-idb-storage.md`). Its kind `ObjectKind::PlatformObject` (NEW)
-  holds a `PlatformInterface` of the shared enum, and its `serialization()` is a `match` of its own in the VM. Its
+  holds the interface as an opaque `HostBrand` (NEW), which one host conversion turns into the shared
+  `PlatformInterface`, and its answer per interface is `platform_body` (NEW), a `match` of its own in the VM. Its
   census walks the functions on the global object as test 5 of §9 does. The two ask different questions (is the kind
   of an instance stated; was the function made by the installer), so both stay, and PR 2 or S2a-2, whichever is
   second, makes them read the same list of ECMA-262 names.

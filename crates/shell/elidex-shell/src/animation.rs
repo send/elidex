@@ -282,15 +282,22 @@ pub(crate) fn sync_css_animations(
             continue;
         }
         let old_names_vec: Vec<&str> = previous.map_or_else(Vec::new, |style| {
-            style.animation_name.iter().map(String::as_str).collect()
+            style
+                .animation_name
+                .iter()
+                .filter_map(Option::as_deref)
+                .collect()
         });
         let new_names_vec: Vec<&str> = anim_style
             .animation_name
             .iter()
-            .map(String::as_str)
+            .filter_map(Option::as_deref)
             .collect();
 
-        if old_names_vec != new_names_vec {
+        // A moved inactive slot changes the indices of repeated names.
+        if previous.map_or(&[][..], |style| style.animation_name.as_slice())
+            != anim_style.animation_name
+        {
             let repeated = has_repeated_names(&new_names_vec) || has_repeated_names(&old_names_vec);
             if let Ok(mut target) = result.dom.world().get::<&mut ActiveAnimations>(entity) {
                 if repeated {
@@ -306,16 +313,18 @@ pub(crate) fn sync_css_animations(
             }
             // Start all new animations.
             for (i, name) in anim_style.animation_name.iter().enumerate() {
-                if !repeated && old_names_vec.contains(&name.as_str()) {
+                let Some(name) = name else {
                     continue;
-                }
-                if name == "none" {
+                };
+                if !repeated && old_names_vec.contains(&name.as_str()) {
                     continue;
                 }
                 if result.animation_engine.get_keyframes(name).is_none() {
                     continue;
                 }
-                let spec = anim_style.animation_spec(i);
+                let Some(spec) = anim_style.animation_spec(i) else {
+                    continue;
+                };
                 let mut instance = AnimationInstance::on_timeline(&spec, timeline_time);
                 instance.list_position = i;
                 ensure_target(&mut result.dom, entity, result.document);

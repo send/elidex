@@ -173,7 +173,7 @@ handoff/codex-lanes/l1/classify-3fb1140d.md (head 3fb1140d, or bcd12247 for row 
 | 2 | An empty `fr` track is unbounded as soon as another track holds an item. So is a flexible track with items: its growth limit stays infinite, and an `inline-grid` with the column `1fr` and a 50px item fills the 300px that are available (docs/plans/2026-12-grid-block-size.md §5, C-inline-grid-1fr) | `compute_grid_intrinsic` | 30px + 7px gap + empty 1fr: width 100, contributions 37/∞ (measured) | 37, 37/37. CSS Grid 2 §12.7, indefinite free space | the max-content half landed on its own before `#11-min-size-initial-value-auto`: a second call of `resolve_tracks` with an indefinite space; the min-content half: 4 |
 | 5 | A vertical grid's used width escapes `min-width` / `max-width` | `layout_grid` | 43×57, 43×57, 90×57 (measured) | 80×57, 25×57, 25×57. CSS2 §10.4. Not a measure defect; it is in the slot and in the same function | G2 of docs/plans/2026-12-grid-block-size.md |
 | G | Grid track sizing measures items by two layouts, at 1px and at the container width | `measure_item_content` (elidex-layout-grid/src/helpers.rs) | An auto-width block item reports the probe width as its max-content (read). With `grid-auto-flow: column; justify-content: start` each auto column is 1024px in a 1024px viewport (measured at a5b82ee75) | The item's minimum, min-content and max-content contributions, from the content sizes and `OwnSizing`. CSS Grid 2 §12.5, §6.6 (§8) | 4 |
-| 7 | In a vertical flex container the row gap and column gap are exchanged at placement | `layout_flex` (elidex-layout-flex/src/lib.rs) | Two 20px items: 19 / 7 (measured) | 7 / 19. CSS Gaps 1 §2.1. Not a measure defect; in the slot | 5 |
+| 7 | Not a defect (corrected 2026-12-27; the row said that a vertical flex container exchanges its two gaps) | `layout_flex` (elidex-layout-flex/src/lib.rs) | Two 20px items of a `row` container in a vertical writing mode: 19, the `column-gap`, between them (measured) | The same. CSS Gaps 1 §2.1: the `column-gap` lies between the items of a line in a `row` container, in every writing mode | 5 pins it |
 | F1 | Direct text in a flex container is no item: layout gives it no size and no place, the painter draws it at the container's content start, and the measure counts it | `collect_flex_items` (elidex-layout-flex/src/helpers.rs) skips a child without a style; `collect_child_intrinsic_sizes` counts it; `emit_inline_run` (crates/core/elidex-render/src/builder/inline.rs) paints it by its fallback | In a 300×100 `flex` centred both ways the text is at x 0, baseline 14.3. An `inline-flex` link with 4px padding that holds only text is 36.2 wide and 8 high, the padding only (measured at a5b82ee75, handoff/layout/direct-text-items.md) | An anonymous flex item, CSS Flexbox 1 §4 (§6.4) | text-item |
 | F | Flex measures items by layout: base size at 1e6 or the container width, automatic minimum at 1px | `collect_flex_items`, `compute_automatic_minimum` | Two auto-width links in a row with `gap: 20px`: 502px each in a 1024px viewport (measured at a5b82ee75) | Each link at its text's width. Base size, automatic minimum and contribution each from the content sizes and `OwnSizing`. CSS Flexbox 1 §9.2, §4.5, §9.9.3 (§8) | 5 |
 | 3, 4 | Content heights of a vertical grid differed from the expected values on both commits compared | `layout_grid` | Finding 4's height became 57 at the fix (handoff/codex-lanes/l1/pr-ga-pm1156-sites.md). The state on main is not measured | Re-measure before PR 4's plan (§10.2 D9) | 4 |
@@ -384,11 +384,17 @@ balancing. Each unit's plan lists the remaining call sites and says which of the
 | PR 0 | One solver for both axes of a replaced box, for layout and the measure (row R, §6.5). Landed as #1077 (b62a5e9c1) | PR 1's box rule reads a replaced box's content sizes from it | nothing |
 | PR 1 | Box rule and the two questions; atomic inlines count in the inline measure; the percentage reference of a replaced box in the measure (rows 10, B; §10.1 D33) | Every later unit calls it: a cell, an item or a float that holds an image or a button. Without it an item that holds only a button or an image would measure 0 once PR 5 stops probing | Nothing left: PR 0 (#1077), L1's first font PR (#1100, f794c9bd3), II-0 (#1071, 411d1642f), II-1 (#1157, dabc0feb6) and the line feed and `br` PR (#1073, bdd7481c2) are on main (facts 1 to 4 below) |
 | Entry PR | The measure entry handed down beside the layout entry, over one classification (§5.2). No change of behaviour | PR 5, PR 2 and PR 3 reach the measure through it | PR 1; L1's positioning PR (#1062) and first font PR (#1100), both landed (same functions, §6.2; §10.1 D16) |
-| PR 5 | Flex: items measured, not probed; one item list for layout and the measure; gaps (rows 7, F) | The 502px links (§1). Flex is on more pages than auto-width tables or shrink-to-fit floats | PR 1; the entry PR; L1's positioning PR; BF-2 (below; §10.1 D22) |
+| PR 5 | Flex: items measured, not probed; one item list for layout and the measure (row F; row 7 is pinned) | The 502px links (§1). Flex is on more pages than auto-width tables or shrink-to-fit floats | PR 1; the entry PR; L1's positioning PR; BF-2 (below; §10.1 D22) |
 | PR 4 | Grid: items measured, not probed; area tracks; empty `fr`; the block-extent question and orthogonal boxes below an atomic (rows 1, 2, G, 3/4; the vertical limits of row 5 are in G2 of docs/plans/2026-12-grid-block-size.md) | The 1024px columns (§1) | PR 1; the entry PR (by order, not by need: the grid crate reaches the measure today); L1's positioning PR; the writer-removal PR (PM 2755), in place of BX-2b (PM 2762); the measurement of §10.2 D9; BF-2 as for PR 5 |
 | PR 2 | One column measure; CSS Tables 3 §3.9.1 and §3.9.3; centring (rows 6, 11, T, T2) | After flex and grid by what pages show | the entry PR; `layout-table-track-boxes`, then BF-2, then BF-3 (§10.1 D10); L1's positioning PR |
 | PR 3 | Floats and absolutely positioned boxes fit with the one measure (row 9) | Last in the chain, but free to go earlier (§10.1 D17): it needs only the entry | the entry PR; L1's positioning PR, and the first of its follow-ups that touches the same function (§10.1 D13). Row 9's 57×43 for a grid whose tracks come from `grid-template-areas` also needs PR 4 (row 1) |
 | Text-item PR | A run of direct text in a flex or grid container is an item (rows 8, F1; §6.4) | Its own slot and plan (§10.1 D14). It adds no box and waits for no box work | II-1; L1's first font PR. Not BX-2c |
+
+**Rows taken ahead of their unit** (PM 4029, 4033, 4039, 4040). docs/plans/2026-12-flex-items-measured.md puts the measure right before PR 5 makes flex
+items as wide as it says. Its PR 5-0a takes from PR 2 the rows 11 and T2 and, of row T, the column widths by content: the measures of §3.8.2 and §3.8.3, and the
+distribution of §3.9.3 without percentage columns. Its PR 5-0b takes from PR 3 floats side by side in a block. Left for PR 2: row 6; the used width of an `auto` table
+(§3.9.1) and its centring; percentage columns; collapsed borders in the measure; and the minimum of a cell with a stated width, which is
+main's until then. Where the text below says that rows 11 and T2 are "still wrong" for PR 5, this paragraph replaces it.
 
 **What PR 5 and PR 4 get from their predecessors, and what they do without PR 2.** They run before the
 table work, so for a table inside a flex or grid item:
@@ -1158,7 +1164,7 @@ rule is that the specification and the principles decide what a problem is. Cons
   A multi-line column container's inline size is its cross size, §9.9.2, not the largest item:
   `compute_flex_intrinsic` gives 20 for two 20px columns.
 - *Tables and table parts inside an item*: §6.1.
-- Row 7 (gaps) is placement only.
+- Row 7 (gaps) is right on main; PR 5 pins it.
 
 **PR 4 (grid).** Items are measured, not probed; rows 1, 2 and 3/4. Constraints for the plan:
 
@@ -1201,7 +1207,7 @@ mode × border model × fit target (none, shrink, grid area). Constraints for th
 
 - *A cell needs its content sizes, not its contribution.* A cell with `width: 20px` that holds an 80px
   box that cannot break has an outer min-content width of 80; one with `width: 100px` and a content
-  minimum of 20 has 20 (§3.8.2: "max(min-width, min-content width)", with `width` entering only the
+  minimum of 20 has 20 (main's minimum of such a cell stays until this PR; §3.8.2: "max(min-width, min-content width)", with `width` entering only the
   max-content width). The contribution of §5.1 gives 20 and 100. So the column measure asks for content
   sizes and `OwnSizing`. In collapsed-borders mode the cell's border is half the winning border.
 - *A table's stated width does not skip its measure.* A table with `width: 20px` and a GRIDMIN of 80 is

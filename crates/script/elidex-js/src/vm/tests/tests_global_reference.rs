@@ -20,10 +20,19 @@ use super::tests_script_evaluation::{self as script_evaluation, run};
 use super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
-/// `script` as strict code: every script of this file is.
+/// `script` as strict code. The twins of the tests of strict code run their
+/// scripts without the directive: through [`not_strict`] or through
+/// `script_evaluation::check_after`.
 fn strict(script: &str) -> String {
     format!("'use strict'; {script}")
+}
+
+/// `script` with no directive, for the twins of the tests of strict code.
+#[cfg(feature = "compat-webapi")]
+fn not_strict(script: &str) -> String {
+    script.to_string()
 }
 
 fn assert_true(vm: &mut Vm, source: &str) {
@@ -45,6 +54,22 @@ fn check_after(scripts: &[&str], last: &str) {
     assert_true(&mut vm, last);
 }
 
+/// Run `f` in a dedicated worker that can load each of `helpers` once.
+pub(super) fn in_worker(helpers: &[(&str, &'static str)], f: impl FnOnce(&mut Vm)) {
+    let responses = helpers
+        .iter()
+        .map(|&(name, body)| {
+            let url = format!("https://example.com/app/{name}");
+            let response = js_response(&url, "text/javascript", body.as_bytes());
+            (Url::parse(&url).unwrap(), Ok(response))
+        })
+        .collect();
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
+        f(vm);
+    });
+}
+
 /// Run `scripts`, each one script, in a worker that can load `helpers` once
 /// each, then check `last`.
 fn worker_check(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str) {
@@ -53,20 +78,26 @@ fn worker_check(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str) 
 
 /// [`worker_check`] for a string: `last` evaluates to `expected`.
 fn worker_reads(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str, expected: &str) {
-    let responses = helpers
+    worker_reads_as(strict, helpers, scripts, last, expected);
+}
+
+/// [`worker_reads`] with each source made into a script by `script`.
+fn worker_reads_as(
+    script: fn(&str) -> String,
+    helpers: &[(&str, &'static str)],
+    scripts: &[&str],
+    last: &str,
+    expected: &str,
+) {
+    // Leaked: the response takes a `&'static` body.
+    let helpers: Vec<(&str, &'static str)> = helpers
         .iter()
-        .map(|&(name, body)| {
-            let url = format!("https://example.com/app/{name}");
-            // Leaked: the response takes a `&'static` body.
-            let body = strict(body).leak();
-            let response = js_response(&url, "text/javascript", body.as_bytes());
-            (Url::parse(&url).unwrap(), Ok(response))
-        })
+        .map(|&(name, body)| (name, &*script(body).leak()))
         .collect();
-    with_worker_vm("", WORKER_URL, true, |vm| {
-        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
-        run_strict(vm, scripts);
-        assert_eval_string(vm, &strict(last), expected);
+    in_worker(&helpers, |vm| {
+        let scripts: Vec<String> = scripts.iter().map(|source| script(source)).collect();
+        run(vm, &scripts.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eval_string(vm, &script(last), expected);
     });
 }
 
@@ -85,6 +116,16 @@ fn a_name_that_the_right_side_creates_stays_unresolvable() {
     assert_true(&mut vm, "m8 === 1");
 }
 
+/// The twin without the directive: the global object takes the value.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn a_name_that_the_right_side_creates_is_written_without_the_directive() {
+    script_evaluation::check_after(
+        &["globalThis.r = (m8 = (globalThis.m8 = 1, 2));"],
+        "r === 2 && globalThis.m8 === 2",
+    );
+}
+
 /// W9: the right side deletes the name, also with the cache of the write
 /// filled.
 #[test]
@@ -101,6 +142,23 @@ fn a_name_that_the_right_side_deletes_is_not_written() {
              try { f(() => { delete globalThis.g; return 2 }) } catch (e) { caught = e }",
         ],
         "caught instanceof ReferenceError && !('g' in globalThis)",
+    );
+}
+
+/// The twin without the directive: the property is made again.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn a_name_that_the_right_side_deletes_is_made_again_without_the_directive() {
+    script_evaluation::check_after(
+        &["globalThis.g9 = 1", "g9 = (delete globalThis.g9, 2)"],
+        "Object.getOwnPropertyDescriptor(globalThis, 'g9').value === 2",
+    );
+    script_evaluation::check_after(
+        &[
+            "globalThis.g = 0; function f(v) { g = v() } f(() => 1); f(() => 1);",
+            "f(() => { delete globalThis.g; return 2 })",
+        ],
+        "Object.getOwnPropertyDescriptor(globalThis, 'g').value === 2",
     );
 }
 
@@ -148,6 +206,29 @@ fn an_accessor_that_the_right_side_creates_is_not_called() {
     }
 }
 
+/// The twin without the directive: the setter gets the value.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn an_accessor_that_the_right_side_creates_is_called_without_the_directive() {
+    for warm in [
+        "",
+        "globalThis.a = 0; f(() => 1); f(() => 1); delete globalThis.a;",
+    ] {
+        script_evaluation::check_after(
+            &[
+                &format!("function f(v) {{ a = v() }} {warm}"),
+                "globalThis.got = [];
+                 f(() => {
+                     Object.defineProperty(globalThis, 'a', {
+                         configurable: true, set(v) { got.push(v) } });
+                     return 7;
+                 });",
+            ],
+            "got.join() === '7'",
+        );
+    }
+}
+
 /// A reference held by a suspended generator.
 #[test]
 fn a_generator_keeps_the_reference_across_a_yield() {
@@ -157,6 +238,17 @@ fn a_generator_keeps_the_reference_across_a_yield() {
              globalThis.caught = null;
              try { it.next(2) } catch (e) { caught = e }"],
         "caught instanceof ReferenceError && !('h' in globalThis)",
+    );
+}
+
+/// The twin without the directive: the property is made again.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn a_generator_makes_the_name_again_without_the_directive() {
+    script_evaluation::check_after(
+        &["globalThis.h = 0; function* gen() { h = yield 1 }
+             const it = gen(); it.next(); delete globalThis.h; it.next(2);"],
+        "globalThis.h === 2",
     );
 }
 
@@ -243,6 +335,20 @@ fn a_lexical_name_that_the_right_side_declares_takes_the_write() {
         &["globalThis.caught = null;
            try { m22 = (importScripts('m.js'), 2) } catch (e) { caught = e }"],
         "caught instanceof ReferenceError && m22 === 5 && !('m22' in globalThis)",
+    );
+}
+
+/// The twin of the second half: the unresolvable reference is written to the
+/// global object, and the binding keeps its value.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn a_lexical_name_that_the_right_side_declares_keeps_its_value_without_the_directive() {
+    worker_reads_as(
+        not_strict,
+        &[("m.js", "let m22 = 5")],
+        &["m22 = (importScripts('m.js'), 2)"],
+        "[globalThis.m22, m22].join()",
+        "2,5",
     );
 }
 
@@ -519,7 +625,7 @@ fn what_runs_before_a_name_is_resolved_is_seen_by_it() {
 
 /// The pc and the name of each op of the listing, nested functions included.
 fn ops(source: &str) -> Vec<(u32, String)> {
-    disassemble_script(&compile_script(&strict(source)).unwrap())
+    disassemble_script(&compile_script(&strict(source), CompileOptions::not_installed()).unwrap())
         .lines()
         .filter_map(|line| {
             let (pc, rest) = line.trim().split_once(": ")?;
@@ -580,7 +686,7 @@ fn the_reference_ops_have_the_line_of_the_name() {
         "0;\nvar [x\n=\n1] = [];",
         "0;\n[x\n=\n1] = [];",
     ] {
-        let script = compile_script(&strict(source)).unwrap();
+        let script = compile_script(&strict(source), CompileOptions::not_installed()).unwrap();
         let found: Vec<u32> = ops(source)
             .into_iter()
             .filter(|(_, op)| op == "ResolveGlobal" || op == "SetGlobalRef")

@@ -938,6 +938,17 @@ fn a_refused_write_names_the_property() {
     }
 }
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+#[test]
+fn a_refused_plain_write_to_a_global_is_silent_without_the_directive() {
+    assert_eq!(
+        eval_string(
+            "var m = 'none'; try { Infinity = 1 } catch (e) { m = e.message } m + ' ' + Infinity"
+        ),
+        "none Infinity"
+    );
+}
+
 // ECMA-262 §§20.1.3.2 and 20.1.3.4, steps 1–2.
 fn key_before_receiver(method: &str) {
     assert_eq!(

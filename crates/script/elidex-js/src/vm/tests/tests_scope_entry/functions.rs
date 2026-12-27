@@ -5,6 +5,7 @@ use super::{check_bodies, check_declarations, check_scripts, check_settled};
 use crate::bytecode::compiled::{CompiledFunction, Constant};
 use crate::bytecode::opcode::Op;
 use crate::compiler::compile_script;
+use crate::vm::CompileOptions;
 
 #[test]
 fn function_declarations_in_a_block() {
@@ -131,7 +132,7 @@ fn functions_of_one_name() {
 fn functions_of_one_name_make_one_closure() {
     for params in ["", "f"] {
         let source = format!("function g({params}) {{ function f() {{}} function f() {{}} }}");
-        let script = compile_script(&source).unwrap();
+        let script = compile_script(&source, CompileOptions::not_installed()).unwrap();
         let functions = first_function(&script.top_level).constants.iter();
         let functions = functions.filter(|constant| matches!(constant, Constant::Function(_)));
         assert_eq!(functions.count(), 1, "{source}");
@@ -189,7 +190,7 @@ fn entry_bytecode_of_scripts_and_functions() {
     let undefined = [Op::PushUndefined as u8];
     let closure = [Op::Closure as u8, 0, 0, 0, 0];
 
-    let script = compile_script("function g() {}").unwrap();
+    let script = compile_script("function g() {}", CompileOptions::not_installed()).unwrap();
     let expected = [
         &closure[..],
         &[Op::GlobalDeclarationInstantiation as u8, 1, 0, 0, 0],
@@ -199,7 +200,11 @@ fn entry_bytecode_of_scripts_and_functions() {
     assert_eq!(script.top_level.bytecode, expected);
 
     // Slots: the parameter, `arguments`, `v`, `g`.
-    let script = compile_script("function f(a) { var v; return g(); function g() {} }").unwrap();
+    let script = compile_script(
+        "function f(a) { var v; return g(); function g() {} }",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let expected = [
         &undefined[..],
         &set_and_pop(2),
@@ -220,7 +225,11 @@ fn entry_bytecode_of_scripts_and_functions() {
 
 #[test]
 fn source_map_of_the_declaration_ops() {
-    let script = compile_script("0;\nfunction undefined(){}").unwrap();
+    let script = compile_script(
+        "0;\nfunction undefined(){}",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let top = &script.top_level;
     assert_eq!(top.bytecode[0], Op::Closure as u8);
     assert_eq!(top.bytecode[5], Op::GlobalDeclarationInstantiation as u8);
@@ -232,10 +241,14 @@ fn source_map_of_the_declaration_ops() {
     assert_eq!(line(top, 5), 1);
 
     // With lexical declarations only, the op is the first one.
-    let lexical = compile_script("0;\nlet a = 1;").unwrap();
+    let lexical = compile_script("0;\nlet a = 1;", CompileOptions::not_installed()).unwrap();
     assert!(lexical.top_level.source_map.lookup(0).is_some());
 
-    let script = compile_script("function f() {\n0;\nfunction g() {} }").unwrap();
+    let script = compile_script(
+        "function f() {\n0;\nfunction g() {} }",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     let function = first_function(&script.top_level);
     // The slot of `g` is filled with undefined before the closure is made.
     let closure = function
@@ -252,7 +265,7 @@ fn source_map_of_the_declaration_ops() {
 
 #[test]
 fn bytecode_of_an_expression_bodied_arrow() {
-    let script = compile_script("(a) => a;").unwrap();
+    let script = compile_script("(a) => a;", CompileOptions::not_installed()).unwrap();
     assert_eq!(
         first_function(&script.top_level).bytecode,
         [Op::GetLocal as u8, 0, 0, Op::Return as u8]

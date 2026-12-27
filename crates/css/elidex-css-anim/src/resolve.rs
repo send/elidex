@@ -66,13 +66,20 @@ pub fn resolve_timing_function_list(value: &CssValue) -> Vec<TimingFunction> {
 
 /// Resolve a comma-separated string into animation name list.
 #[must_use]
-pub fn resolve_animation_names(value: &CssValue) -> Vec<String> {
+pub fn resolve_animation_names(value: &CssValue) -> Vec<Option<String>> {
     let s = match value {
         CssValue::String(s) | CssValue::RawTokens(s) => s.as_str(),
         CssValue::Keyword(k) => k.as_str(),
         _ => return Vec::new(),
     };
-    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, decode_identifier)
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
+        let mut input = cssparser::ParserInput::new(part);
+        let mut parser = cssparser::Parser::new(&mut input);
+        match crate::parse::animation_name(&mut parser) {
+            Ok(name) if parser.is_exhausted() => name,
+            _ => Some(part.trim().to_owned()),
+        }
+    })
 }
 
 fn decode_identifier(part: &str) -> String {
@@ -318,7 +325,7 @@ mod tests {
         let raw = |s: &str| CssValue::RawTokens(s.to_owned());
         assert_eq!(
             resolve_animation_names(&raw("a, f(1,2), b")),
-            ["a", "f(1,2)", "b"]
+            ["a", "f(1,2)", "b"].map(|s| Some(s.to_owned()))
         );
         assert_eq!(
             resolve_transition_property(&raw("f(1,2), opacity")).len(),
@@ -351,7 +358,7 @@ mod tests {
     #[test]
     fn resolve_animation_names_multiple() {
         let names = resolve_animation_names(&CssValue::String("fadeIn, slideUp".into()));
-        assert_eq!(names, vec!["fadeIn", "slideUp"]);
+        assert_eq!(names, ["fadeIn", "slideUp"].map(|s| Some(s.to_owned())));
     }
 
     #[test]
@@ -399,6 +406,6 @@ mod tests {
             &CssValue::String("fadeIn".into()),
             &mut style,
         );
-        assert_eq!(style.animation_name, vec!["fadeIn"]);
+        assert_eq!(style.animation_name, [Some("fadeIn".into())]);
     }
 }

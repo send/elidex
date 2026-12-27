@@ -4,6 +4,7 @@ mod rendered_text;
 mod resolved_geometry;
 mod script_this;
 mod static_range;
+mod undeclared_assignment;
 
 use super::*;
 use elidex_plugin::{EventPayload, MouseEventInit};

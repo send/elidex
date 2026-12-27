@@ -623,3 +623,15 @@ fn nested_functions_and_quoted_var_text_have_distinct_kinds() {
         crate::Kind::Physical
     ));
 }
+
+#[test]
+fn name_keyword_revert_rule_uses_css_wide_shorthand_gate() {
+    let mut overflow =
+        HashMap::from([("overflow-x", "Revert-Rule"), ("overflow-y", "revert-rule")]);
+    assert_eq!(
+        serialize("overflow", &overflow).as_deref(),
+        Some("revert-rule")
+    );
+    overflow.insert("overflow-y", "hidden");
+    assert_eq!(serialize("overflow", &overflow).as_deref(), Some(""));
+}

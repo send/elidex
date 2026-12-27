@@ -7,6 +7,7 @@ use super::super::Vm;
 use super::tests_worker::{eval_bool_on, eval_str_on};
 use elidex_api_workers::{spawn_worker, WorkerToParent};
 use elidex_ecs::{EcsDom, Entity};
+use elidex_plugin::EngineMode;
 use elidex_script_session::SessionCore;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -29,7 +30,15 @@ pub(super) fn with_main_vm<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Vm) -> R,
 {
-    let mut vm = Vm::new();
+    with_main_vm_in(EngineMode::BrowserCompat, f)
+}
+
+/// [`with_main_vm`] for a VM of `mode`.
+pub(super) fn with_main_vm_in<F, R>(mode: EngineMode, f: F) -> R
+where
+    F: FnOnce(&mut Vm) -> R,
+{
+    let mut vm = Vm::new_with_mode(mode);
     vm.inner.navigation.current_url = Url::parse(PAGE_URL).expect("valid base URL");
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -46,7 +55,7 @@ where
 /// Drive `vm.drain_worker_messages()` (the main event-loop step) until the JS
 /// `predicate` evaluates truthy or `timeout` elapses. Returns whether the
 /// predicate became true.
-fn pump_until(vm: &mut Vm, predicate: &str, timeout: Duration) -> bool {
+pub(super) fn pump_until(vm: &mut Vm, predicate: &str, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         vm.drain_worker_messages();

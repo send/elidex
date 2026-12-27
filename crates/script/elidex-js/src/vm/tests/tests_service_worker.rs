@@ -81,7 +81,28 @@ impl Harness {
         responses: Vec<(url::Url, Result<NetResponse, String>)>,
         pump_timeout: Option<Duration>,
     ) -> Self {
-        Self::spawn_shared(source, clients, responses, pump_timeout, shared_conn())
+        let mode = elidex_plugin::EngineMode::BrowserCompat;
+        Self::spawn_shared(
+            source,
+            clients,
+            responses,
+            pump_timeout,
+            shared_conn(),
+            mode,
+        )
+    }
+
+    /// A realm under `engine_mode`, which the shell does not select.
+    #[cfg(feature = "compat-webapi")]
+    fn spawn_in(source: &str, engine_mode: elidex_plugin::EngineMode) -> Self {
+        Self::spawn_shared(
+            source,
+            Vec::new(),
+            Vec::new(),
+            None,
+            shared_conn(),
+            engine_mode,
+        )
     }
 
     fn spawn_shared(
@@ -90,6 +111,7 @@ impl Harness {
         responses: Vec<(url::Url, Result<NetResponse, String>)>,
         pump_timeout: Option<Duration>,
         cache_conn: Arc<Mutex<SqliteConnection>>,
+        engine_mode: elidex_plugin::EngineMode,
     ) -> Self {
         let (sw_ch, content_ch) = channel_pair::<SwToContent, ContentToSw>();
         let source = source.to_string();
@@ -106,7 +128,7 @@ impl Harness {
                 cache_conn,
                 clients,
                 pump_timeout,
-                elidex_plugin::EngineMode::BrowserCompat,
+                engine_mode,
             );
         });
         Harness {
@@ -785,6 +807,7 @@ fn cache_shared_window_put_then_sw_match() {
         Vec::new(),
         None,
         conn,
+        elidex_plugin::EngineMode::BrowserCompat,
     );
     h.send(fetch_event("https://example.com/x", "c1"));
     match h.recv() {
@@ -844,4 +867,35 @@ fn handover_respond_with_cannot_resend_bytes() {
         }
         h.shutdown();
     }
+}
+
+// ---------------------------------------------------------------------------
+// A plain `=` to a name that nothing binds, in the first script
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "compat-webapi")]
+const UNDECLARED: &str = "swMade = 'made';
+    self.onfetch = e => e.respondWith(new Response(swMade));";
+
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn the_first_script_makes_the_property_of_an_undeclared_name() {
+    let h = Harness::spawn(UNDECLARED);
+    h.send(fetch_event("https://example.com/x", "c1"));
+    match h.recv() {
+        SwToContent::FetchResponse { response, .. } => assert_eq!(body_string(&response), "made"),
+        other => panic!("expected FetchResponse, got {other:?}"),
+    }
+    h.shutdown();
+}
+
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn the_first_script_of_a_core_realm_keeps_the_error() {
+    let h = Harness::spawn_in(UNDECLARED, elidex_plugin::EngineMode::BrowserCore);
+    match h.recv() {
+        SwToContent::Error { message, .. } => assert!(message.contains("swMade"), "{message}"),
+        other => panic!("expected Error, got {other:?}"),
+    }
+    h.shutdown();
 }

@@ -20,59 +20,59 @@ fn grid_line_named_ident() {
 
 #[test]
 fn grid_line_integer_ident() {
-    // "2 header" → List([Number(2), Keyword("header")])
+    // "2 header" → SpaceList([Integer(2), Keyword("header")])
     let decls = parse_line("2 header");
     assert_eq!(decls.len(), 1);
-    if let CssValue::List(items) = &decls[0].value {
+    if let CssValue::SpaceList(items) = &decls[0].value {
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0], CssValue::Number(2.0));
+        assert_eq!(items[0], CssValue::Integer(2));
         assert_eq!(items[1], CssValue::Keyword("header".into()));
     } else {
-        panic!("expected List, got {:?}", decls[0].value);
+        panic!("expected SpaceList, got {:?}", decls[0].value);
     }
 }
 
 #[test]
 fn grid_line_ident_integer() {
-    // "header 2" → List([Keyword("header"), Number(2)])
+    // "header 2" → SpaceList([Keyword("header"), Integer(2)])
     let decls = parse_line("header 2");
     assert_eq!(decls.len(), 1);
-    if let CssValue::List(items) = &decls[0].value {
+    if let CssValue::SpaceList(items) = &decls[0].value {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0], CssValue::Keyword("header".into()));
-        assert_eq!(items[1], CssValue::Number(2.0));
+        assert_eq!(items[1], CssValue::Integer(2));
     } else {
-        panic!("expected List, got {:?}", decls[0].value);
+        panic!("expected SpaceList, got {:?}", decls[0].value);
     }
 }
 
 #[test]
 fn grid_line_span_named() {
-    // "span header" → List([Keyword("span-named"), Number(1), Keyword("header")])
+    // "span header" → SpaceList([Keyword("span"), Integer(1), Keyword("header")])
     let decls = parse_line("span header");
     assert_eq!(decls.len(), 1);
-    if let CssValue::List(items) = &decls[0].value {
+    if let CssValue::SpaceList(items) = &decls[0].value {
         assert_eq!(items.len(), 3);
-        assert_eq!(items[0], CssValue::Keyword("span-named".into()));
-        assert_eq!(items[1], CssValue::Number(1.0));
+        assert_eq!(items[0], CssValue::Keyword("span".into()));
+        assert_eq!(items[1], CssValue::Integer(1));
         assert_eq!(items[2], CssValue::Keyword("header".into()));
     } else {
-        panic!("expected List, got {:?}", decls[0].value);
+        panic!("expected SpaceList, got {:?}", decls[0].value);
     }
 }
 
 #[test]
 fn grid_line_span_integer_named() {
-    // "span 2 header" → List([Keyword("span-named"), Number(2), Keyword("header")])
+    // "span 2 header" → SpaceList([Keyword("span"), Integer(2), Keyword("header")])
     let decls = parse_line("span 2 header");
     assert_eq!(decls.len(), 1);
-    if let CssValue::List(items) = &decls[0].value {
+    if let CssValue::SpaceList(items) = &decls[0].value {
         assert_eq!(items.len(), 3);
-        assert_eq!(items[0], CssValue::Keyword("span-named".into()));
-        assert_eq!(items[1], CssValue::Number(2.0));
+        assert_eq!(items[0], CssValue::Keyword("span".into()));
+        assert_eq!(items[1], CssValue::Integer(2));
         assert_eq!(items[2], CssValue::Keyword("header".into()));
     } else {
-        panic!("expected List, got {:?}", decls[0].value);
+        panic!("expected SpaceList, got {:?}", decls[0].value);
     }
 }
 
@@ -232,13 +232,13 @@ fn grid_area_named_two() {
 
 #[test]
 fn grid_area_numeric_defaults_auto() {
-    // "1" → row-start: Number(1), col-start: Auto, row-end: Auto, col-end: Auto
+    // "1" → row-start: Integer(1), col-start: Auto, row-end: Auto, col-end: Auto
     let decls = parse_area_shorthand("1");
     assert_eq!(decls.len(), 4);
     assert_eq!(
         decls[0].value,
-        CssValue::Number(1.0),
-        "row-start should be Number(1)"
+        CssValue::Integer(1),
+        "row-start should be Integer(1)"
     );
     assert_eq!(decls[1].value, CssValue::Auto, "col-start should be Auto");
     assert_eq!(decls[2].value, CssValue::Auto, "row-end should be Auto");
@@ -247,18 +247,18 @@ fn grid_area_numeric_defaults_auto() {
 
 #[test]
 fn grid_area_numeric_two() {
-    // "1 / 2" → row-start: Number(1), col-start: Number(2), row-end: Auto, col-end: Auto
+    // "1 / 2" → row-start: Integer(1), col-start: Integer(2), row-end: Auto, col-end: Auto
     let decls = parse_area_shorthand("1 / 2");
     assert_eq!(decls.len(), 4);
     assert_eq!(
         decls[0].value,
-        CssValue::Number(1.0),
-        "row-start should be Number(1)"
+        CssValue::Integer(1),
+        "row-start should be Integer(1)"
     );
     assert_eq!(
         decls[1].value,
-        CssValue::Number(2.0),
-        "col-start should be Number(2)"
+        CssValue::Integer(2),
+        "col-start should be Integer(2)"
     );
     assert_eq!(decls[2].value, CssValue::Auto, "row-end should be Auto");
     assert_eq!(decls[3].value, CssValue::Auto, "col-end should be Auto");

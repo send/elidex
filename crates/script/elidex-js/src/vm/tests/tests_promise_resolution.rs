@@ -1,6 +1,7 @@
 //! ECMA-262 §§27.5.4.7.1, 27.5.1.3, 27.5.2.2 and 27.10.5.3.
 use super::{eval_global_string, Vm};
 use crate::vm::value::JsValue;
+use crate::vm::CompileOptions;
 
 fn trace(script: &str, expected: &str) {
     let source = format!("globalThis.log = ''; {script}");
@@ -130,6 +131,7 @@ fn queued_job_traces_receiver_callback_and_destination() {
         Promise.resolve({n:7,get then(){return function(r){r(this.n)}}})
             .then(x=>{globalThis.out=x});
     ",
+        CompileOptions::not_installed(),
     )
     .unwrap();
     vm.run_script(script).unwrap();
@@ -232,8 +234,11 @@ fn retained_resolver_keeps_the_pending_destination_and_its_reactions_alive() {
     vm.eval("Promise.resolve({then(r){globalThis.saved=r}}).then(v=>globalThis.out=v)")
         .unwrap();
     vm.inner.collect_garbage();
-    let script =
-        crate::compiler::compile_script("saved(7); saved(8); globalThis.saved=null").unwrap();
+    let script = crate::compiler::compile_script(
+        "saved(7); saved(8); globalThis.saved=null",
+        CompileOptions::not_installed(),
+    )
+    .unwrap();
     vm.run_script(script).unwrap();
     vm.inner.collect_garbage();
     vm.inner.drain_microtasks();

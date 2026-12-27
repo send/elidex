@@ -3,7 +3,7 @@ use crate::broker::issuer::test_client_id;
 use crate::broker::requests::RequestSender;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-fn register(
+pub(super) fn register(
     state: &mut NetworkProcessState,
     client_id: u64,
 ) -> (

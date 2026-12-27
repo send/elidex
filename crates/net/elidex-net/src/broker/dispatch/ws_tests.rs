@@ -30,13 +30,13 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         port,
         crate::connector::TcpDial::LOOPBACK,
     );
-    broker.ws_handles.insert((cid, 0), worker);
+    broker.add_ws((cid, 0), worker);
     let (stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     assert!(stream.peek(&mut [0]).unwrap() > 0);
-    broker.forward_ws_events();
+    broker.forward_events();
     assert!(rx.is_empty());
     // Keep a broker request pending while the script closes its own connection.
     assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
@@ -55,7 +55,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     }
     broker.cleanup_finished();
     broker.drain_requests(&Arc::new(test_client()));
-    broker.forward_ws_events();
+    broker.forward_events();
     drop(peer);
     let first = rx.try_recv().expect("failed terminal must survive cleanup");
     assert!(

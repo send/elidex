@@ -202,7 +202,8 @@ fn native_node_iterator_get_filter(
     let id = require_node_iterator_receiver(ctx, this, "filter")?;
     // Copilot R10: detached state surfaces an error rather than
     // silently returning null.
-    let filter = read_state(ctx, id, |s| s.filter_object_id).ok_or_else(|| detached("filter"))?;
+    let filter = read_state(ctx, id, |s| s.filter.as_ref().map(|f| f.callback_bits))
+        .ok_or_else(|| detached("filter"))?;
     Ok(match filter {
         Some(bits) => JsValue::Object(ObjectId(bits as u32)),
         None => JsValue::Null,
@@ -259,46 +260,41 @@ where
     // borrow conflict for the InvalidStateError DOMException).
     let invalid_state_sid = ctx.vm.well_known.dom_exc_invalid_state_error;
 
-    // Snapshot + active-flag set inside a tight lock scope.
-    let (mut state_snapshot, filter_id) = {
+    // Snapshot inside a tight lock scope.
+    let mut state_snapshot = {
         let host = ctx.host();
-        let mut guard = host
+        let guard = host
             .node_iterator_states_shared
             .lock()
             .map_err(|_| VmError::type_error("NodeIterator state mutex poisoned"))?;
-        let state = guard
-            .get_mut(&iterator_id)
-            .ok_or_else(|| detached(method))?;
-        // DOM §6 *filter a node* step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
-        if state.active {
-            return Err(VmError::dom_exception(
-                invalid_state_sid,
-                format!(
-                    "Failed to execute '{method}' on 'NodeIterator': filter is already active."
-                ),
-            ));
-        }
-        state.active = true;
-        (state.clone(), state.filter_object_id)
+        guard
+            .get(&iterator_id)
+            .ok_or_else(|| detached(method))?
+            .clone()
     };
 
     let found: Option<Entity> = {
-        let mut filter = JsFilter::new(ctx, filter_id);
+        let mut filter = JsFilter::new(ctx, state_snapshot.filter.take());
         let dom_ptr: *const elidex_ecs::EcsDom = std::ptr::from_ref(filter.ctx.host().dom());
         // SAFETY: stable `&EcsDom` for the duration of this call.
         let dom = unsafe { &*dom_ptr };
         match step(&mut state_snapshot, dom, &mut filter) {
-            // DOM §6 *filter* step 6: unset the active flag and rethrow.
-            Err(FilterError::Script(ScriptFailure)) => {
-                let err = filter.take_script_error();
-                commit_state(filter.ctx, iterator_id, &state_snapshot, false);
-                return Err(err);
+            Err(FilterError::AlreadyActive) => {
+                return Err(VmError::dom_exception(
+                    invalid_state_sid,
+                    format!(
+                        "Failed to execute '{method}' on 'NodeIterator': filter is already active."
+                    ),
+                ))
             }
+            Err(FilterError::Script(ScriptFailure)) => return Err(filter.take_script_error()),
             Ok(found) => found,
         }
     };
 
-    commit_state(ctx, iterator_id, &state_snapshot, false);
+    if found.is_some() {
+        commit_state(ctx, iterator_id, &state_snapshot);
+    }
 
     match found {
         Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
@@ -306,18 +302,12 @@ where
     }
 }
 
-fn commit_state(
-    ctx: &mut NativeContext<'_>,
-    iterator_id: u64,
-    snapshot: &NodeIteratorState,
-    active: bool,
-) {
+fn commit_state(ctx: &mut NativeContext<'_>, iterator_id: u64, snapshot: &NodeIteratorState) {
     let host = ctx.host();
     if let Ok(mut guard) = host.node_iterator_states_shared.lock() {
         if let Some(state) = guard.get_mut(&iterator_id) {
             state.reference = snapshot.reference;
             state.pointer_before = snapshot.pointer_before;
-            state.active = active;
         }
     }
 }

@@ -547,8 +547,10 @@ fn review_1316_one_pixel_image_survives_a_distant_scroll_origin() {
     build_scene_with_transform(
         &mut scene,
         &dl,
+        &Picture::default(),
         Affine::translate((0., -f64::from(y))),
         VelloRect::new(0., 0., 100., 100.),
+        0,
     );
     assert_eq!(scene.encoding().draw_tags.len(), 1);
     for t in &scene.encoding().transforms {
@@ -619,7 +621,14 @@ pub(crate) fn readback(list: &DisplayList) -> Option<Vec<u8>> {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let mut renderer = VelloRenderer::new(&device).unwrap();
     let texture = renderer
-        .render(&device, &queue, list, 64, 16, None)
+        .render(
+            &device,
+            &queue,
+            &Picture::new(Arc::new(list.clone())),
+            64,
+            16,
+            None,
+        )
         .unwrap();
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

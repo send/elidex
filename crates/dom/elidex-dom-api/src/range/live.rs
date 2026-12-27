@@ -18,7 +18,7 @@
 //!   actual [`elidex_ecs::MutationDispatcher`] impl).  The bridge
 //!   matches on each [`elidex_ecs::MutationEvent`] variant and
 //!   forwards into the shared `ranges`
-//!   `Arc<Mutex<HashMap<RangeId, Range>>>`, applying boundary
+//!   `Arc<Mutex<HashMap<RangeId, RegisteredRange>>>`, applying boundary
 //!   adjustments SYNCHRONOUSLY. The engine pre-snapshots inclusive
 //!   descendants before any `destroy_entity` orphaning (PR186 R2 #3)
 //!   so no deferred / queue-drain phase is needed.
@@ -67,12 +67,62 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RangeId(pub u64);
 
+// Keep the stored Range private so even bridge callbacks have to use edit.
+mod registered {
+    use super::Range;
+
+    #[derive(Debug)]
+    pub(super) struct RegisteredRange {
+        range: Range,
+        version: u64,
+    }
+
+    impl RegisteredRange {
+        pub(super) fn new(range: Range) -> Self {
+            Self { range, version: 0 }
+        }
+
+        pub(super) fn get(&self) -> &Range {
+            &self.range
+        }
+        pub(super) fn into_range(self) -> Range {
+            self.range
+        }
+        pub(super) fn version(&self) -> u64 {
+            self.version
+        }
+
+        // Selection API §6.2 observes actual boundary changes, including
+        // moves reversed by a subsequent edit before the next checkpoint.
+        pub(super) fn edit<T>(&mut self, f: impl FnOnce(&mut Range) -> T) -> T {
+            let points = |r: &Range| {
+                (
+                    r.start_container,
+                    r.start_offset,
+                    r.end_container,
+                    r.end_offset,
+                )
+            };
+            let before = points(&self.range);
+            let result = f(&mut self.range);
+            if before != points(&self.range) {
+                self.version = self
+                    .version
+                    .checked_add(1)
+                    .expect("range version exhausted");
+            }
+            result
+        }
+    }
+}
+use registered::RegisteredRange;
+
 // ---------------------------------------------------------------------------
 // LiveRangeBridge
 // ---------------------------------------------------------------------------
 
 /// `EcsDom` dispatcher-side adapter. Forwards [`MutationEvent`]
-/// dispatches into the shared `Arc<Mutex<HashMap<RangeId, Range>>>`
+/// dispatches into the shared `Arc<Mutex<HashMap<RangeId, RegisteredRange>>>`
 /// owned jointly with the HostData-side [`LiveRangeRegistry`].
 ///
 /// Constructed only via [`LiveRangeRegistry::new_pair`]; the pair-shape
@@ -88,7 +138,7 @@ pub struct RangeId(pub u64);
 /// `Send + Sync` because the only field is `Arc<Mutex<HashMap<...>>>`
 /// over `Send` data — `Range` contains only `Entity` and `usize`.
 pub struct LiveRangeBridge {
-    ranges: Arc<Mutex<HashMap<RangeId, Range>>>,
+    ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
 }
 
 impl LiveRangeBridge {
@@ -172,27 +222,33 @@ impl LiveRangeBridge {
         // need to queue + walk dom later (which would miss orphaned
         // descendants whose parent links have already been cleared).
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        for range in guard.values_mut() {
-            adjust_ranges_for_removal_snapshot(
-                std::slice::from_mut(range),
-                descendants,
-                parent,
-                removed_index,
-            );
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_removal_snapshot(
+                    std::slice::from_mut(range),
+                    descendants,
+                    parent,
+                    removed_index,
+                );
+            });
         }
     }
 
     fn after_insert(&mut self, _node: Entity, parent: Entity, index: usize) {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        for range in guard.values_mut() {
-            adjust_ranges_for_insertion(std::slice::from_mut(range), parent, index);
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_insertion(std::slice::from_mut(range), parent, index);
+            });
         }
     }
 
     fn after_text_change(&mut self, node: Entity, new_utf16_len: usize) {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        for range in guard.values_mut() {
-            adjust_ranges_for_text_change(std::slice::from_mut(range), node, new_utf16_len);
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_text_change(std::slice::from_mut(range), node, new_utf16_len);
+            });
         }
     }
 
@@ -204,14 +260,16 @@ impl LiveRangeBridge {
         new_data_len_utf16: usize,
     ) {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        for range in guard.values_mut() {
-            adjust_ranges_for_replace_data(
-                std::slice::from_mut(range),
-                node,
-                offset_utf16,
-                count_utf16,
-                new_data_len_utf16,
-            );
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_replace_data(
+                    std::slice::from_mut(range),
+                    node,
+                    offset_utf16,
+                    count_utf16,
+                    new_data_len_utf16,
+                );
+            });
         }
     }
 
@@ -243,17 +301,26 @@ impl LiveRangeBridge {
         // `MutationEvent::SplitText` doc).
         if let Some(node_index) = node_index {
             let equal_slot = node_index + 1;
-            for range in guard.values_mut() {
-                if range.start_container == parent && range.start_offset == equal_slot {
-                    range.start_offset += 1;
-                }
-                if range.end_container == parent && range.end_offset == equal_slot {
-                    range.end_offset += 1;
-                }
+            for entry in guard.values_mut() {
+                entry.edit(|range| {
+                    if range.start_container == parent && range.start_offset == equal_slot {
+                        range.start_offset += 1;
+                    }
+                    if range.end_container == parent && range.end_offset == equal_slot {
+                        range.end_offset += 1;
+                    }
+                });
             }
         }
-        for range in guard.values_mut() {
-            adjust_ranges_for_split_text(std::slice::from_mut(range), node, new_node, offset_utf16);
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_split_text(
+                    std::slice::from_mut(range),
+                    node,
+                    new_node,
+                    offset_utf16,
+                );
+            });
         }
     }
 
@@ -282,26 +349,30 @@ impl LiveRangeBridge {
         // that this LiveRangeBridge inlines.
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
         if let (Some(parent), Some(idx)) = (parent, merged_child_index) {
-            for range in guard.values_mut() {
-                if range.start_container == parent && range.start_offset == idx {
-                    range.start_container = prev;
-                    range.start_offset = prev_old_len_utf16;
-                }
-                if range.end_container == parent && range.end_offset == idx {
-                    range.end_container = prev;
-                    range.end_offset = prev_old_len_utf16;
-                }
+            for entry in guard.values_mut() {
+                entry.edit(|range| {
+                    if range.start_container == parent && range.start_offset == idx {
+                        range.start_container = prev;
+                        range.start_offset = prev_old_len_utf16;
+                    }
+                    if range.end_container == parent && range.end_offset == idx {
+                        range.end_container = prev;
+                        range.end_offset = prev_old_len_utf16;
+                    }
+                });
             }
         }
-        for range in guard.values_mut() {
-            adjust_ranges_for_normalize_merge(
-                std::slice::from_mut(range),
-                merged_child,
-                prev,
-                prev_old_len_utf16,
-                None,
-                None,
-            );
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_normalize_merge(
+                    std::slice::from_mut(range),
+                    merged_child,
+                    prev,
+                    prev_old_len_utf16,
+                    None,
+                    None,
+                );
+            });
         }
     }
 }
@@ -322,7 +393,7 @@ impl LiveRangeBridge {
 /// [`Self::finalize_pending`] runs a dangling-collapse pass to catch
 /// those.
 pub struct LiveRangeRegistry {
-    ranges: Arc<Mutex<HashMap<RangeId, Range>>>,
+    ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
     next_id: u64,
 }
 
@@ -353,7 +424,7 @@ impl LiveRangeRegistry {
         self.ranges
             .lock()
             .expect("ranges mutex poisoned")
-            .insert(id, range);
+            .insert(id, RegisteredRange::new(range));
         id
     }
 
@@ -392,6 +463,7 @@ impl LiveRangeRegistry {
             .lock()
             .expect("ranges mutex poisoned")
             .remove(&id)
+            .map(RegisteredRange::into_range)
     }
 
     /// Clear all registered Ranges. Called from `Vm::unbind` to
@@ -415,20 +487,31 @@ impl LiveRangeRegistry {
     /// < 10).
     pub fn finalize_pending(&mut self, dom: &EcsDom) {
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        for range in guard.values_mut() {
-            if !dom.contains(range.start_container) {
-                if dom.contains(range.owner_document) {
-                    range.start_container = range.owner_document;
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                if !dom.contains(range.start_container) {
+                    if dom.contains(range.owner_document) {
+                        range.start_container = range.owner_document;
+                    }
+                    range.start_offset = 0;
                 }
-                range.start_offset = 0;
-            }
-            if !dom.contains(range.end_container) {
-                if dom.contains(range.owner_document) {
-                    range.end_container = range.owner_document;
+                if !dom.contains(range.end_container) {
+                    if dom.contains(range.owner_document) {
+                        range.end_container = range.owner_document;
+                    }
+                    range.end_offset = 0;
                 }
-                range.end_offset = 0;
-            }
+            });
         }
+    }
+
+    /// Read the associated range alone, without a finalize_pending scan.
+    pub(crate) fn boundary_version(&self, id: RangeId) -> Option<u64> {
+        self.ranges
+            .lock()
+            .expect("ranges mutex poisoned")
+            .get(&id)
+            .map(RegisteredRange::version)
     }
 
     /// Run `f` with a shared borrow of the Range identified by `id`,
@@ -440,7 +523,7 @@ impl LiveRangeRegistry {
     {
         self.finalize_pending(dom);
         let guard = self.ranges.lock().expect("ranges mutex poisoned");
-        guard.get(&id).map(|range| f(range, dom))
+        guard.get(&id).map(|entry| f(entry.get(), dom))
     }
 
     /// Run `f` with a mutable borrow of the Range identified by `id`,
@@ -452,7 +535,9 @@ impl LiveRangeRegistry {
     {
         self.finalize_pending(dom);
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        guard.get_mut(&id).map(|range| f(range, dom))
+        guard
+            .get_mut(&id)
+            .map(|entry| entry.edit(|range| f(range, dom)))
     }
 
     /// Visit every live Range's container Entities. Used by GC to root
@@ -460,7 +545,8 @@ impl LiveRangeRegistry {
     /// `owner_document`.
     pub fn for_each_entity<F: FnMut(Entity)>(&self, mut f: F) {
         let guard = self.ranges.lock().expect("ranges mutex poisoned");
-        for range in guard.values() {
+        for entry in guard.values() {
+            let range = entry.get();
             f(range.start_container);
             f(range.end_container);
             f(range.owner_document);

@@ -263,8 +263,6 @@ fn parse_number_properties() {
         ("flex-grow", "2", 2.0),
         ("flex-shrink", "0", 0.0),
         ("line-height", "1.5", 1.5),
-        ("grid-column-start", "2", 2.0),
-        ("grid-row-end", "3", 3.0),
     ] {
         let decls = parse_single(prop, input);
         assert_eq!(decls.len(), 1, "{prop}: {input}");
@@ -278,8 +276,15 @@ fn parse_number_properties() {
 
 #[test]
 fn integer_literals_keep_their_exact_payload_and_css_text() {
-    for property in ["order", "z-index"] {
-        for n in [i32::MIN, -16_777_217, -1, 16_777_217, i32::MAX] {
+    for property in [
+        "order",
+        "z-index",
+        "grid-column-start",
+        "grid-column-end",
+        "grid-row-start",
+        "grid-row-end",
+    ] {
+        for n in [i32::MIN, -16_777_217, -1, 2, 3, 16_777_217, i32::MAX] {
             let input = n.to_string();
             let decls = parse_single(property, &input);
             assert_eq!(decls[0].value, CssValue::Integer(n));
@@ -827,73 +832,6 @@ fn parse_overflow_shorthand_invalid() {
 // =============================================================================
 
 #[test]
-fn parse_counter_reset_with_value() {
-    let decls = parse_single("counter-reset", "chapter 0");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "counter-reset");
-    match &decls[0].value {
-        CssValue::List(items) => {
-            assert_eq!(items.len(), 2);
-            assert_eq!(items[0], CssValue::Keyword("chapter".into()));
-            assert_eq!(items[1], CssValue::Number(0.0));
-        }
-        other => panic!("expected List, got {other:?}"),
-    }
-}
-
-#[test]
-fn parse_counter_reset_none() {
-    let decls = parse_single("counter-reset", "none");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "counter-reset");
-    assert_eq!(decls[0].value, CssValue::Keyword("none".into()));
-}
-
-#[test]
-fn parse_counter_increment_default() {
-    // Default value for counter-increment is 1.
-    let decls = parse_single("counter-increment", "section");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "counter-increment");
-    match &decls[0].value {
-        CssValue::List(items) => {
-            assert_eq!(items.len(), 2);
-            assert_eq!(items[0], CssValue::Keyword("section".into()));
-            assert_eq!(items[1], CssValue::Number(1.0));
-        }
-        other => panic!("expected List, got {other:?}"),
-    }
-}
-
-#[test]
-fn parse_counter_increment_explicit_value() {
-    let decls = parse_single("counter-increment", "section 2");
-    assert_eq!(decls.len(), 1);
-    match &decls[0].value {
-        CssValue::List(items) => {
-            assert_eq!(items.len(), 2);
-            assert_eq!(items[0], CssValue::Keyword("section".into()));
-            assert_eq!(items[1], CssValue::Number(2.0));
-        }
-        other => panic!("expected List, got {other:?}"),
-    }
-}
-
-#[test]
-fn parse_counter_set_with_value() {
-    let decls = parse_single("counter-set", "page 5");
-    assert_eq!(decls.len(), 1);
-    match &decls[0].value {
-        CssValue::List(items) => {
-            assert_eq!(items.len(), 2);
-            assert_eq!(items[0], CssValue::Keyword("page".into()));
-            assert_eq!(items[1], CssValue::Number(5.0));
-        }
-        other => panic!("expected List, got {other:?}"),
-    }
-}
-
-#[test]
 fn parse_content_counter() {
     let decls = parse_single("content", "counter(page)");
     assert_eq!(decls.len(), 1);
@@ -943,5 +881,22 @@ fn content_alignment_cssom_round_trip() {
     }
     for input in ["safe stretch", "center end", "first", "unsafe space-around"] {
         assert!(parse_value_for_property("align-content", input, None).is_none());
+    }
+}
+
+#[test]
+fn plain_counter_names_keep_existing_css_wide_exclusions() {
+    for name in ["Initial", "INHERIT", "unset", "ReVeRt"] {
+        assert!(
+            parse_single("counter-reset", &format!("index 1 {name} 2")).is_empty(),
+            "{name}"
+        );
+    }
+    for name in ["revert-layer", "Revert-Rule"] {
+        assert_eq!(
+            parse_single("counter-reset", &format!("index 1 {name} 2")).len(),
+            1,
+            "{name}"
+        );
     }
 }

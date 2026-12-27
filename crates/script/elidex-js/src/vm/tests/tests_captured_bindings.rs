@@ -10,11 +10,13 @@ use crate::bytecode::compiled::{CompiledFunction, Constant};
 use crate::bytecode::opcode::Op;
 use crate::compiler::resolve::build_function_scopes;
 use crate::scope::ScopeKind;
+use crate::vm::CompileOptions;
 
 /// The slots that the `wanted` instructions of `source` name, in every function,
 /// outer ones first.
 fn slots_of(source: &str, wanted: Op) -> Vec<u16> {
-    let script = crate::compiler::compile_script(source).expect("compiles");
+    let script =
+        crate::compiler::compile_script(source, CompileOptions::not_installed()).expect("compiles");
     let mut slots = Vec::new();
     collect_slots(&script.top_level, wanted, &mut slots);
     slots

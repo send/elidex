@@ -198,9 +198,12 @@ mod tests {
         let mut repaint = Repaint::default();
         assert!(!repaint.set_occluded(true));
         let mut presented = Vec::new();
-        for frame in [elidex_render::DisplayList::default(), latest] {
+        for frame in [std::sync::Arc::default(), latest] {
             content
-                .send(ContentToBrowser::DisplayListReady(frame))
+                .send(ContentToBrowser::Picture(elidex_render::PictureUpdate {
+                    page: Some(frame),
+                    ..elidex_render::PictureUpdate::default()
+                }))
                 .unwrap();
             app.drain_content_messages();
             assert!(!repaint.begin_frame());
@@ -212,7 +215,8 @@ mod tests {
                     .unwrap()
                     .active_tab()
                     .unwrap()
-                    .display_list
+                    .picture
+                    .page()
                     .len(),
             );
         }

@@ -78,7 +78,6 @@ fn stub_frame(
             generation: crate::DocumentActivation::new(true).generation,
             needs_animation_frame: false,
             channel: parent,
-            display_list: elidex_render::DisplayList::default(),
             thread: Some(std::thread::spawn(move || run(child))),
         }),
         navigable: state.pipeline.dom.iframe_navigable(element),

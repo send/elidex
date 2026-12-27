@@ -212,45 +212,70 @@ fn values_that_are_equal_after_a_clone() {
     );
 }
 
+/// The state that the steps of an interface write is in the clone, and nothing else
+/// of the object. The rows of one interface's other values are in
+/// `tests_serialize_platform.rs`.
 #[test]
 fn platform_objects_and_refused_values() {
-    let shape = "(Object.getPrototypeOf(c) === Object.prototype ? 'plain object' : 'other')";
-    run_rows(
-        &[
-            row(
-                "DOMException",
-                "var v = new DOMException('m', 'DataError');",
-                shape,
-                "plain object",
-            ),
-            row(
-                "DOMRect",
-                "var v = new DOMRect(1, 2, 3, 4);",
-                shape,
-                "plain object",
-            ),
-            row(
-                "ImageData",
-                "var v = new ImageData(2, 2);",
-                shape,
-                "plain object",
-            ),
-            row(
-                "File",
-                "var v = new File(['a'], 'f');",
-                "'cloned'",
-                "throws DataCloneError",
-            ),
-            row(
-                "function",
-                "var v = function () {};",
-                "'cloned'",
-                "throws DataCloneError",
-            ),
-        ],
-        clone_script,
-        Path::ALL,
-    );
+    let mut rows = vec![
+        row(
+            "DOMException",
+            "var v = new DOMException('m', 'NotFoundError');",
+            "eq(c !== v && Object.getPrototypeOf(c) === DOMException.prototype \
+                && Error.isError(c) && c.name === 'NotFoundError' && c.message === 'm' \
+                && c.code === 8)",
+            "equal",
+        ),
+        row(
+            "DOMRect",
+            "var v = new DOMRect(1, 2, 3, 4);",
+            "eq(c !== v && Object.getPrototypeOf(c) === DOMRect.prototype \
+                && [c.x, c.y, c.width, c.height].join() === '1,2,3,4')",
+            "equal",
+        ),
+        row(
+            "DOMRectReadOnly",
+            "var v = new DOMRectReadOnly(1, 2, 3, 4);",
+            "eq(c !== v && Object.getPrototypeOf(c) === DOMRectReadOnly.prototype \
+                && [c.x, c.y, c.width, c.height].join() === '1,2,3,4')",
+            "equal",
+        ),
+        row(
+            "ImageData",
+            "var v = new ImageData(2, 1); v.data.set([1, 2, 3, 4, 5, 6, 7, 8]);",
+            "eq(c !== v && Object.getPrototypeOf(c) === ImageData.prototype \
+                && c.width === 2 && c.height === 1 && c.data !== v.data \
+                && c.data instanceof Uint8ClampedArray && c.data.join() === '1,2,3,4,5,6,7,8')",
+            "equal",
+        ),
+    ];
+    // The interfaces of `PlatformInterface` that are not serializable and that a page
+    // reaches at once; the census has the others.
+    for (name, make) in [
+        (
+            "ByteLengthQueuingStrategy",
+            "var v = new ByteLengthQueuingStrategy({highWaterMark: 1});",
+        ),
+        (
+            "CountQueuingStrategy",
+            "var v = new CountQueuingStrategy({highWaterMark: 1});",
+        ),
+        ("History", "var v = history;"),
+        ("Location", "var v = location;"),
+        ("MimeTypeArray", "var v = navigator.mimeTypes;"),
+        ("Navigator", "var v = navigator;"),
+        ("Performance", "var v = performance;"),
+        ("PluginArray", "var v = navigator.plugins;"),
+        (
+            "TextMetrics",
+            "var v = document.createElement('canvas').getContext('2d').measureText('x');",
+        ),
+        ("File", "var v = new File(['a'], 'f');"),
+        ("function", "var v = function () {};"),
+    ] {
+        rows.push(row(name, make, "'cloned'", "throws DataCloneError"));
+    }
+    run_rows(&rows, clone_script, Path::ALL);
 }
 
 /// The levels run on a thread of one size, so that the result does not depend

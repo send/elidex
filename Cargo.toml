@@ -119,6 +119,7 @@ rustybuzz = "0.20"
 bytes = "1"
 cookie = "0.18"
 crossbeam-channel = "0.5"
+rayon = "1.12"
 psl = "2"
 http = "1"
 http-body-util = "0.1"
@@ -256,7 +257,12 @@ winit = "0.30"
 pollster = "0.4"
 tiny-skia = "0.12"
 accesskit = "0.24"
-accesskit_winit = "0.33"
+# Default features are off: without `accesskit_unix` and `async-io` there is no
+# accessibility adapter on Linux, and no zbus. The normal start does not hand a
+# tree to any adapter yet; the work that does turns the two on again, with a zbus
+# that has no open advisory (`#11-a11y-tree-not-delivered-in-threaded-mode`). The
+# other defaults, `winit/x11` and `winit/wayland`, are defaults of winit too.
+accesskit_winit = { version = "0.33", default-features = false, features = ["rwh_06"] }
 # wasmtime 51 needs rustc 1.97 (`rust-toolchain.toml`).
 #
 # Default features are off: each feature below is one elidex-wasm-runtime uses,
