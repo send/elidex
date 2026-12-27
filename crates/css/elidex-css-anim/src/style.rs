@@ -19,8 +19,8 @@ pub struct AnimStyle {
     pub transition_delay: Vec<f32>,
 
     // --- Animation properties ---
-    /// `animation-name` — list of `@keyframes` names.
-    pub animation_name: Vec<String>,
+    /// `animation-name` — list of `@keyframes` names. `None` is the keyword, not a quoted name.
+    pub animation_name: Vec<Option<String>>,
     /// `animation-duration` — list of durations in seconds.
     pub animation_duration: Vec<f32>,
     /// `animation-timing-function` — list of timing functions.
@@ -40,17 +40,16 @@ pub struct AnimStyle {
 impl AnimStyle {
     /// Resolve the longhands for one entry in animation-name, cycling shorter lists.
     ///
-    /// # Panics
-    /// Panics if `position` is outside the animation-name list.
+    /// Returns `None` for absent or inactive slots.
     #[must_use]
-    pub fn animation_spec(&self, position: usize) -> crate::SingleAnimationSpec {
+    pub fn animation_spec(&self, position: usize) -> Option<crate::SingleAnimationSpec> {
         fn value_at<T: Clone>(list: &[T], position: usize, initial: T) -> T {
             list.get(position % list.len().max(1))
                 .cloned()
                 .unwrap_or(initial)
         }
-        crate::SingleAnimationSpec {
-            name: self.animation_name[position].clone(),
+        Some(crate::SingleAnimationSpec {
+            name: self.animation_name.get(position)?.clone()?,
             duration: crate::time::duration(value_at(&self.animation_duration, position, 0.0)),
             timing_function: value_at(
                 &self.animation_timing_function,
@@ -74,7 +73,7 @@ impl AnimStyle {
                 AnimationFillMode::default(),
             ),
             play_state: value_at(&self.animation_play_state, position, PlayState::default()),
-        }
+        })
     }
 }
 

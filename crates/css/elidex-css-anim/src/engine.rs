@@ -454,19 +454,21 @@ impl ActiveAnimations {
             let position = if style
                 .animation_name
                 .get(anim.list_position)
-                .is_some_and(|name| name == anim.name())
+                .is_some_and(|name| name.as_deref() == Some(anim.name()))
             {
                 anim.list_position
             } else if let Some(index) = style
                 .animation_name
                 .iter()
-                .position(|name| name == anim.name())
+                .position(|name| name.as_deref() == Some(anim.name()))
             {
                 index
             } else {
                 continue;
             };
-            let spec = style.animation_spec(position);
+            let Some(spec) = style.animation_spec(position) else {
+                continue;
+            };
             if spec != anim.spec {
                 anim.timing_edit = time;
             }

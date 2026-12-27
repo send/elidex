@@ -497,3 +497,46 @@ fn keyframes_preserve_pending_timing_and_value_spans() {
         );
     }
 }
+
+#[test]
+fn authored_name_forms_serialize_as_identifiers_except_reserved_words() {
+    use elidex_plugin::CssPropertyHandler;
+    for (property, source, expected) in [
+        (
+            "animation-name",
+            r#"NoNe, "none", "None", "a,b", "Fade", "default", "initial""#,
+            r#"none, "none", "None", a\,b, Fade, "default", "initial""#,
+        ),
+        (
+            "animation",
+            r#"1s "none", 2s "a,b", 3s "Fade""#,
+            r#""none", a\,b, Fade"#,
+        ),
+        (
+            "animation",
+            "1s linear linear, 2s both reverse running reverse",
+            "linear, reverse",
+        ),
+    ] {
+        let mut input = cssparser::ParserInput::new(source);
+        let mut parser = cssparser::Parser::new(&mut input);
+        let decls = crate::AnimHandler.parse(property, &mut parser).unwrap();
+        assert!(parser.is_exhausted());
+        assert_eq!(decls[0].value.to_css_string(), expected);
+    }
+}
+
+#[test]
+fn shorthand_names_stop_before_inline_declaration_boundaries() {
+    let mut registry = elidex_plugin::CssPropertyRegistry::new();
+    crate::AnimHandler::register(&mut registry);
+    let decls = elidex_css::parse_declaration_block_with_registry(
+        r#"animation:1s "none" !important; transition: 2s opacity; animation-name: Last"#,
+        Some(&registry),
+    );
+    assert_eq!(decls.len(), 13);
+    assert!(decls[..8].iter().all(|d| d.important));
+    assert_eq!(decls[0].value.to_css_string(), r#""none""#);
+    assert_eq!(decls[8].value.to_css_string(), "opacity");
+    assert_eq!(decls[12].value.to_css_string(), "Last");
+}

@@ -81,7 +81,7 @@ fn loaded_author_backgrounds() {
         .world()
         .get::<&elidex_css_anim::style::AnimStyle>(inline)
         .unwrap();
-    assert_eq!(anim.animation_name, ["pulse"]);
+    assert_eq!(anim.animation_name, [Some("pulse".into())]);
     assert_eq!(anim.animation_duration, [3.0]);
     assert_eq!(anim.transition_duration, [2.0]);
     assert_eq!(

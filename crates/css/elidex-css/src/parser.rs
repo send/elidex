@@ -242,13 +242,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 ident.to_string()
             } else {
                 let string = input.expect_string()?.to_string();
-                // Keep the previous keyword guard until #11-animation-transition-name-grammar
-                // distinguishes a quoted name from the none keyword at playback.
-                if string.is_empty()
-                    || string.eq_ignore_ascii_case("none")
-                    || (elidex_plugin::is_css_wide_keyword(&string)
-                        && !string.eq_ignore_ascii_case("revert-rule"))
-                {
+                if string.is_empty() {
                     return Err(input.new_custom_error(()));
                 }
                 string
@@ -746,6 +740,8 @@ mod tests {
             "revert-rules",
             r#""default""#,
             r#""revert-rule""#,
+            r#""none""#,
+            r#""INITIAL""#,
         ] {
             let css = format!("@keyframes {name} {{ from {{ opacity:0 }} }}");
             assert_eq!(
