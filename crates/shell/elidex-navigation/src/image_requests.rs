@@ -277,6 +277,11 @@ impl Driver {
     ) -> Progress {
         for _ in 0..budget {
             if self.family.retired() {
+                // Publication can still return its document after forced close.
+                // No worker remains responsible for settling these attempts.
+                for row in &self.rows {
+                    dom.complete_image(&row.attempt, None);
+                }
                 return Progress::Done;
             }
             if let Some((row, reason)) = self.failures.pop() {

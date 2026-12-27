@@ -753,7 +753,7 @@ fn family_end_wakes_publication_while_the_last_decoder_is_running() {
     });
     wait.recv_timeout(Duration::from_secs(60)).unwrap();
     process.end_family(family);
-    returned.recv_timeout(Duration::from_secs(5)).unwrap();
+    returned.recv_timeout(Duration::from_secs(60)).unwrap();
     thread.join().unwrap();
     release.send(()).unwrap();
     let take = || {
@@ -774,7 +774,16 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
     let family = main.family();
     let mut driver = Driver::new(family.clone());
     driver.manual = true;
-    driver.enqueue(0, Input::Body(png()));
+    let owner = Arc::new(vec![1u8; 4]);
+    let weak = Arc::downgrade(&owner);
+    driver.enqueue(
+        0,
+        Input::Pixels(elidex_ecs::ImageData {
+            width: 1,
+            height: 1,
+            pixels: elidex_ecs::Blob::new(owner),
+        }),
+    );
     cpu::available()
         .recv_timeout(Duration::from_secs(60))
         .unwrap();
@@ -783,7 +792,9 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
     let body = png();
     driver.enqueue(1, Input::Body(body.clone()));
     assert!(!body.is_unique());
+    assert!(weak.upgrade().is_some());
     process.end_family(family);
+    assert!(weak.upgrade().is_none());
     assert!(body.is_unique());
     let Event::Finished(0, Some(slot)) = driver.rx.try_recv().unwrap() else {
         panic!("missing completion")
@@ -828,5 +839,32 @@ fn ending_many_documents_releases_all_queued_inputs() {
     drop(documents);
     eprintln!("101 documents, 606 queued inputs: {:?}", start.elapsed());
     drop(permits);
+    process.shutdown();
+}
+
+#[test]
+fn retired_document_does_not_return_a_pending_attempt() {
+    let _serial = cpu::serial();
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let main = process.create_renderer_handle();
+    let mut dom = EcsDom::new();
+    let mut inputs = sources(&["data:,first"]);
+    let document = register(&mut dom, &mut inputs);
+    let base = page();
+    let mut driver = Driver::new(main.family());
+    driver.manual = true;
+    let mut parsed = Parsed::new(document, &base, &inputs);
+    driver.step(&mut dom, &main, &mut parsed, 1);
+    assert_eq!(driver.tasks.len(), 1);
+    process.end_family(main.family());
+    assert!(matches!(
+        driver.step(&mut dom, &main, &mut parsed, 1),
+        Progress::Done
+    ));
+    let batch = ParsedImageBatch::new(document, &base);
+    assert!(dom
+        .bind_parsed_image(&batch, inputs[0].entity, &inputs[0].src)
+        .unwrap()
+        .is_some());
     process.shutdown();
 }

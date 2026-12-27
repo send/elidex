@@ -9,7 +9,13 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Select, Sender, TryRecvError
 #[derive(Default)]
 struct Row {
     started: Option<Instant>,
-    terminal: Option<FamilySlot<FetchEvent>>,
+    terminal: Option<Terminal>,
+}
+
+enum Terminal {
+    NotStarted,
+    Failure(String),
+    Success(FamilySlot<super::Response>),
 }
 
 // Rows hold values only. The family and retirement marker determine liveness.
@@ -66,15 +72,26 @@ impl Publisher {
         if row.terminal.is_some() {
             return Err(());
         }
-        let notice = match event {
+        let terminal = match event {
             FetchEvent::Started(_, at) => {
                 row.started = Some(at);
-                Notice::Start(id)
+                None
             }
-            terminal => {
-                row.terminal = Some(self.family.hold(terminal).ok_or(())?);
-                Notice::Finish(id)
-            }
+            // A committed failure carries no body to revoke. If end
+            // raced a mock Start, finish its reserved row in place.
+            FetchEvent::NotStarted(_) => Some(Terminal::NotStarted),
+            FetchEvent::Response(_, Err(reason)) => Some(Terminal::Failure(reason)),
+            FetchEvent::Response(_, Ok(response)) => Some(
+                self.family
+                    .hold(response)
+                    .map_or_else(|| Terminal::Failure("aborted".into()), Terminal::Success),
+            ),
+        };
+        let notice = if terminal.is_some() {
+            row.terminal = terminal;
+            Notice::Finish(id)
+        } else {
+            Notice::Start(id)
         };
         // The nonblocking enqueue and value write have the same order.
         self.notices.try_send(notice).map_err(|_| {
@@ -112,11 +129,13 @@ impl Deliveries {
                 let at = rows.get_mut(&id.0)?.started.take()?;
                 Some(FetchEvent::Started(id, at))
             }
-            Some(Notice::Finish(id)) => rows
-                .remove(&id.0)?
-                .terminal?
-                .take()
-                .or_else(|| Some(FetchEvent::Response(id, Err("aborted".into())))),
+            Some(Notice::Finish(id)) => Some(match rows.remove(&id.0)?.terminal? {
+                Terminal::NotStarted => FetchEvent::NotStarted(id),
+                Terminal::Failure(reason) => FetchEvent::Response(id, Err(reason)),
+                Terminal::Success(slot) => {
+                    FetchEvent::Response(id, slot.take().ok_or_else(|| "aborted".into()))
+                }
+            }),
             // The FIFO is disconnected and empty. This also covers an
             // accepted request discarded before the broker read its inbox.
             None => rows

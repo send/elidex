@@ -297,7 +297,18 @@ mod tests {
     fn ending_the_family_revokes_a_subscription_body_before_consumption() {
         let family = NetworkFamily::new(Vec::new());
         let (publisher, events) = crate::broker::delivery::for_family(family.clone());
-        let id = crate::broker::FetchId::next();
+        use crate::broker::{FetchEvent, FetchId};
+        let a = FetchId::next();
+        let b = FetchId::next();
+        let id = FetchId::next();
+        let late = FetchId::next();
+        events.reserve(a);
+        events.reserve(b);
+        events.reserve(late);
+        publisher.send(FetchEvent::NotStarted(a)).unwrap();
+        publisher
+            .send(FetchEvent::Response(b, Err("refused".into())))
+            .unwrap();
         events.reserve(id);
         let body = bytes::Bytes::from(vec![1, 2, 3]);
         let response = crate::Response {
@@ -309,15 +320,35 @@ mod tests {
             url_list: vec![],
             is_redirect_tainted: false,
         };
+        let mut other = response.clone();
+        other.body = bytes::Bytes::new();
         publisher
-            .send(crate::broker::FetchEvent::Response(id, Ok(response)))
+            .send(FetchEvent::Response(id, Ok(response)))
             .unwrap();
         assert!(!body.is_unique());
+        publisher
+            .send(FetchEvent::Started(late, std::time::Instant::now()))
+            .unwrap();
         family.end();
         assert!(body.is_unique());
+        publisher
+            .send(FetchEvent::Response(late, Ok(other)))
+            .unwrap();
+        assert!(matches!(events.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==a));
         assert!(
-            matches!(events.try_recv(),Ok(crate::broker::FetchEvent::Response(actual,Err(_))) if actual==id)
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e=="refused")
         );
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+        );
+        assert!(matches!(events.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==late));
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e=="aborted")
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Empty)
+        ));
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub(super) enum Input {
     Panic,
     #[cfg(test)]
     Block(Receiver<()>),
+    #[cfg(test)]
+    Pixels(ImageData),
 }
 
 impl Input {
@@ -27,10 +29,11 @@ impl Input {
             Self::Local(url) => elidex_net::data_url::parse_data_url(&url).ok()?.body,
             Self::Body(body) => body,
             #[cfg(test)]
+            Self::Pixels(image) => return Some(image),
+            #[cfg(test)]
             Self::Block(release) => {
-                release
-                    .recv_timeout(std::time::Duration::from_secs(60))
-                    .unwrap();
+                // Test owners close the channel even on panic.
+                let _ = release.recv();
                 return None;
             }
             #[cfg(test)]
