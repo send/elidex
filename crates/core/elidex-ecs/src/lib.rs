@@ -11,6 +11,8 @@
 mod components;
 mod dom;
 mod fragment_tree;
+mod images;
+pub use images::BackgroundSource;
 mod script_state;
 
 pub use elidex_plugin::NavigableId;
