@@ -185,11 +185,11 @@ pub(super) fn native_node_is_equal_node(
 /// - A cloned `<input>` / `<textarea>` carries its source's live form
 ///   state (value / dirty value flag / checkedness / indeterminateness)
 ///   per the HTML §4.10.5 / §4.10.11 cloning steps, applied at clone
-///   time by `FormControlReconciler`'s `MutationEvent::CloneCreated` arm
+///   time by `FormControlReconciler`'s `MutationEvent::SubtreeCreated` arm
 ///   (dispatched inside the cloner, before `invoke_dom_api` returns).
 /// - A cloned custom element whose definition lookup is non-null has its
 ///   clone-time `Upgrade` reaction enqueued by the custom-element
-///   consumer's `CloneCreated` arm, likewise at clone time; this native
+///   consumer's `SubtreeCreated` arm, likewise at clone time; this native
 ///   runs no clone step of its own.
 /// - The returned wrapper's entity has no parent or siblings (the
 ///   clone-a-node `parent` argument defaults to null — the clone is

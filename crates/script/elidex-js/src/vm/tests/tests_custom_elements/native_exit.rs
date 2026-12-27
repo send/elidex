@@ -800,3 +800,36 @@ fn a_native_that_queues_nothing_leaves_the_queues_alone() {
         "0,x.a=1,s"
     );
 }
+
+#[test]
+fn declarative_reuse_unbind_discards_the_backup_queue_and_microtask() {
+    use super::super::super::natives_promise::Microtask;
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = super::build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    load_page(&mut vm);
+    let x = page_entity(&mut vm, "x");
+    let queues = std::sync::Arc::clone(&vm.inner.host_data.as_ref().unwrap().ce_element_queues);
+    write(&mut vm.inner, x, "a", "old");
+    vm.inner.defer_ce_reactions(0);
+    assert!(queues.processing_backup());
+    assert!(vm
+        .inner
+        .microtask_queue
+        .iter()
+        .any(|t| matches!(t, Microtask::InvokeBackupReactions)));
+    vm.unbind();
+    assert!(!queues.processing_backup());
+    assert!(queues.take_backup().is_empty());
+    assert!(take_next_reaction(&dom, x).is_none());
+    assert!(!vm
+        .inner
+        .microtask_queue
+        .iter()
+        .any(|t| matches!(t, Microtask::InvokeBackupReactions)));
+}

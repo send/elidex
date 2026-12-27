@@ -39,11 +39,13 @@
 
 mod error;
 mod result;
+mod shadow_attrs;
 mod tokenizer;
 mod tree_builder;
 
 pub use error::StrictParseError;
 pub use result::{ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts};
+pub use shadow_attrs::shadow_init_from_attrs;
 
 /// Borrow decoded markup without replacing isolated UTF-16 units.
 #[derive(Clone, Copy)]
@@ -115,6 +117,10 @@ pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, Stri
 /// error recovery) and the partial subtree is torn down, leaving `dom`
 /// pristine — so a strict-first dispatcher can fall back to the tolerant
 /// backend over an uncontaminated dom.
+///
+/// Fires no creation event. Production code parses fragments through
+/// `elidex_html_parser::parse_fragment_progressive_checked`, which fires
+/// `MutationEvent::SubtreeCreated` for each returned root (T3-pre memo §4.3).
 pub fn parse_fragment_strict<'a>(
     html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
@@ -137,6 +143,10 @@ pub enum FragmentBuildError {
 }
 
 /// Parse a fragment, preserving whether the throwaway tree could be retired.
+///
+/// Fires no creation event. Production code parses fragments through
+/// `elidex_html_parser::parse_fragment_progressive_checked`, which fires
+/// `MutationEvent::SubtreeCreated` for each returned root (T3-pre memo §4.3).
 pub fn parse_fragment_strict_checked<'a>(
     html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,

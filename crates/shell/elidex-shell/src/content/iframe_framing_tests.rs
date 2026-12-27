@@ -13,15 +13,15 @@ use elidex_script_session::HostDriver;
 
 use super::iframe::IframeHandle;
 use super::iframe_error_document_tests::{
-    assert_failed_navigation, client, error_document, load_frame, load_frame_with,
-    navigation_target, observed,
+    assert_failed_navigation, error_document, load_frame, load_frame_with, navigation_target,
+    observed,
 };
 use super::test_support::{
     base, build_test_content_state_with_url, iframe_entity, in_process_entry, url,
 };
 use super::ContentState;
 use crate::net_test_support::{
-    page_with_headers, requests_of_resource_page, sent_requests, RESOURCE_PAGE,
+    client, page_with_headers, requests_of_resource_page, sent_requests, RESOURCE_PAGE,
 };
 
 /// Loads a frame at `page`, served as a [`RESOURCE_PAGE`] with `headers`, in a

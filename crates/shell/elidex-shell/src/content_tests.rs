@@ -160,6 +160,30 @@ fn content_thread_mouse_move() {
 }
 
 #[test]
+fn label_click_uses_descendants_only_without_for() {
+    use super::form_input::handle_label_click;
+    use super::test_support::{entity, eval};
+
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><label id=l for=missing><input id=i type=checkbox></label>",
+        "",
+    );
+    let label = entity(&state, "l");
+    eval(
+        &mut state.pipeline,
+        "globalThis.clicks=0;document.getElementById('i').addEventListener('click',()=>clicks++);",
+    );
+    handle_label_click(&mut state, label, false);
+    eval(&mut state.pipeline,
+        "if(clicks!==0) throw Error('unresolved for');document.getElementById('l').removeAttribute('for');");
+    handle_label_click(&mut state, label, false);
+    eval(
+        &mut state.pipeline,
+        "if(clicks!==1) throw Error('implicit label');",
+    );
+}
+
+#[test]
 fn content_thread_click() {
     let (browser, content) = ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
     let (nh, jar, _np) = test_network();
@@ -813,7 +837,7 @@ fn iframe_inherits_parent_device_facts_at_build() {
     // Create + append an iframe, then load it (same path as `connected_iframe_append_loads`).
     let r = state.pipeline.eval_script(
         "globalThis.f = document.createElement('iframe');\
-         f.srcdoc = '<p>child</p>';\
+         f.srcdoc = '<p style=column-rule-width:0.5px>child</p>';\
          document.body.appendChild(f);",
     );
     assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
@@ -826,6 +850,15 @@ fn iframe_inherits_parent_device_facts_at_build() {
     let iframe::IframeHandle::InProcess(ip) = &mut entry.handle else {
         panic!("a same-origin srcdoc iframe loads in-process");
     };
+    let child = ip.pipeline.dom.query_by_tag("p")[0];
+    let width = ip
+        .pipeline
+        .dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(child)
+        .unwrap()
+        .column_rule_width;
+    assert_eq!(width, 0.5);
     let iframe_runtime = &mut ip.pipeline.runtime;
     assert_eq!(
         iframe_runtime.eval_f64("window.devicePixelRatio"),

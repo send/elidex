@@ -604,21 +604,6 @@ pub(crate) fn try_indexed_get(
     }
 }
 
-/// Web IDL §3.9.1 and §3.9.4: only supported indices are own
-/// read-only properties. CSSOM §6.6.1 item() returns "" otherwise.
-pub(crate) fn is_supported_index(
-    vm: &mut VmInner,
-    id: ObjectId,
-    key: super::super::value::PropertyKey,
-) -> Result<bool, VmError> {
-    let super::super::value::PropertyKey::String(sid) = key else {
-        return Ok(false);
-    };
-    Ok(try_indexed_get(vm, id, JsValue::String(sid))
-        .transpose()?
-        .is_some())
-}
-
 // ---------------------------------------------------------------------------
 // HTMLElement.prototype.style accessor
 // ---------------------------------------------------------------------------

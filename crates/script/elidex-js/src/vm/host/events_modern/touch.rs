@@ -76,6 +76,7 @@ pub(in crate::vm) fn register_touch_list_global(vm: &mut VmInner) {
         extensible: true,
     });
     vm.touch_list_prototype = Some(proto_id);
+    vm.install_indexed_list_iterator(proto_id);
     super::super::events::install_ctor(
         vm,
         proto_id,
@@ -401,7 +402,7 @@ fn require_touch_list_receiver(
     }
 }
 
-fn native_touch_list_get_length(
+pub(in crate::vm::host) fn native_touch_list_get_length(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -431,12 +432,7 @@ fn native_touch_list_item(
     let idx_raw = args.first().copied().unwrap_or(JsValue::Undefined);
     let idx_num = super::super::super::coerce::to_number(ctx.vm, idx_raw)?;
     let idx = super::super::super::coerce::f64_to_uint32(idx_num);
-    Ok(ctx
-        .vm
-        .touch_list_states
-        .get(&id)
-        .and_then(|s| s.items.get(idx as usize).copied())
-        .map_or(JsValue::Null, JsValue::Object))
+    Ok(super::super::legacy_own::list_item(ctx.vm, id, idx).unwrap_or(JsValue::Null))
 }
 
 /// Allocate a TouchList wrapper carrying the given items.  Used by

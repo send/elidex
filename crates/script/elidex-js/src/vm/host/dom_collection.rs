@@ -305,16 +305,30 @@ impl FormCollectionCache {
     }
 }
 
-/// HTML §4.10.4 gives each button, input, meter, output, progress,
-/// select and textarea a live NodeList of its associated labels in tree
-/// order. Repeated reads must return that same list, except that a Hidden
-/// input returns null. These getters allocate a fresh empty snapshot on
-/// every read (`#11-form-labels-walker`).
-pub(super) fn empty_labels_collection(vm: &mut VmInner) -> ObjectId {
-    vm.alloc_collection(LiveCollection::new_snapshot(
-        Vec::new(),
-        CollectionKind::NodeList,
-    ))
+/// HTML §4.10.4 gives each control a live NodeList. Hidden inputs
+/// return null without discarding the previously exposed list.
+pub(super) fn control_labels(ctx: &mut NativeContext<'_>, receiver: Option<Entity>) -> JsValue {
+    let Some(control) = receiver else {
+        return JsValue::Object(ctx.vm.alloc_collection(LiveCollection::new_snapshot(
+            Vec::new(),
+            CollectionKind::NodeList,
+        )));
+    };
+    let dom = ctx.host().dom();
+    if !elidex_form::is_labelable_element(dom, control) {
+        return JsValue::Null;
+    }
+    elidex_form::ensure_label_index(dom, control);
+    JsValue::Object(
+        ctx.vm
+            .intern_wrapper(WrapperKey::entity(control, WrapperKind::Labels), |vm| {
+                vm.alloc_collection(LiveCollection::new(
+                    control,
+                    CollectionFilter::Labels,
+                    CollectionKind::NodeList,
+                ))
+            }),
+    )
 }
 
 /// Reuse a bound receiver's wrapper for repeated reads of `form.elements`,

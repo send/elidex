@@ -11,7 +11,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::dom::{CloneScope, MutationDispatcher, MutationEvent};
+use crate::dom::{MutationDispatcher, MutationEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MockEvent {
@@ -49,9 +49,9 @@ pub(super) enum MockEvent {
         parent: Option<Entity>,
         merged_child_index: Option<usize>,
     },
-    CloneCreated {
+    SubtreeCreated {
         root: Entity,
-        scope: CloneScope,
+        cause: CreationCause,
     },
 }
 
@@ -150,11 +150,11 @@ impl MutationDispatcher for MockHook {
                 // Generic MockHook does not record attribute events, nor
                 // `Adopt` (`adopt_notification.rs`'s `AdoptLog` does).
             }
-            MutationEvent::CloneCreated { root, scope } => {
+            MutationEvent::SubtreeCreated { root, cause } => {
                 self.events
                     .lock()
                     .unwrap()
-                    .push(MockEvent::CloneCreated { root, scope });
+                    .push(MockEvent::SubtreeCreated { root, cause });
             }
         }
     }
@@ -456,7 +456,10 @@ fn dispatcher_take_round_trip() {
 
     // Take the hook out: subsequent mutations do NOT fire.
     let mut window = DispatcherTake::open(&mut dom);
-    assert!(matches!(window.dom().dispatcher, DispatcherSlot::Taken));
+    assert!(matches!(
+        window.dom().dispatcher,
+        DispatcherSlot::Taken { .. }
+    ));
     assert!(window.dom().append_child(parent, c1));
     assert_eq!(events.lock().unwrap().len(), 1);
 

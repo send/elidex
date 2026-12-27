@@ -230,19 +230,13 @@ pub(super) fn native_object_prototype_to_string(
         JsValue::Object(obj_id) => {
             // Check @@toStringTag (invoke getter if accessor).
             let tag_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.to_string_tag);
-            if let Some(result) = super::coerce::get_property(ctx.vm, obj_id, tag_key) {
-                let tag_val = match result {
-                    super::coerce::PropertyResult::Data(v) => v,
-                    super::coerce::PropertyResult::Getter(g) => ctx.call_function(g, this, &[])?,
-                };
-                if let JsValue::String(tag_id) = tag_val {
-                    // WTF-16 concat preserves lone surrogates in the tag.
-                    let mut units: Vec<u16> = "[object ".encode_utf16().collect();
-                    units.extend_from_slice(ctx.vm.strings.get(tag_id));
-                    units.push(u16::from(b']'));
-                    let id = ctx.vm.strings.intern_utf16(&units);
-                    return Ok(JsValue::String(id));
-                }
+            if let JsValue::String(tag_id) = ctx.vm.get_v(this, tag_key)? {
+                // WTF-16 concat preserves lone surrogates in the tag.
+                let mut units: Vec<u16> = "[object ".encode_utf16().collect();
+                units.extend_from_slice(ctx.vm.strings.get(tag_id));
+                units.push(u16::from(b']'));
+                let id = ctx.vm.strings.intern_utf16(&units);
+                return Ok(JsValue::String(id));
             }
             // Default builtinTag based on object kind — §20.1.3.6 steps 5-14, in
             // spec step order. `@@toStringTag` (checked above, steps 15-16) wins
@@ -282,40 +276,9 @@ pub(super) fn native_object_prototype_to_locale_string(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Invoke(V, "toString") = ? Call(? GetV(V, "toString"), V).  GetV boxes
-    // primitives via ToObject for property lookup but passes the original V
-    // as the receiver, so Number.prototype.toString etc. apply correctly.
-    let (obj_id, receiver) = match this {
-        JsValue::Object(obj_id) => (obj_id, this),
-        JsValue::Null | JsValue::Undefined | JsValue::Empty => {
-            return Err(VmError::type_error(
-                "Object.prototype.toLocaleString called on null or undefined",
-            ));
-        }
-        primitive => (super::coerce::to_object(ctx.vm, primitive)?, primitive),
-    };
-    let to_string_key = PropertyKey::String(ctx.intern("toString"));
-    // GetV(V, P) (§7.3.3): an accessor getter on `toString` must
-    // see the original primitive `receiver` as `this`, not the
-    // boxed wrapper used as the prototype-chain anchor for the
-    // lookup.  `try_get_property_value` resolves getters with
-    // `this = Object(obj_id)` — wrong for strict-mode user
-    // overrides (e.g. `Object.defineProperty(Number.prototype,
-    // 'toString', { get: function() { 'use strict'; … } })`).
-    // Same shape as `super::host::typed_array_static::lookup_iterator_method`
-    // and the SP8c-B Copilot R6 fix on
-    // `super::host::typed_array_methods::native_typed_array_to_locale_string`.
-    let method = match super::coerce::get_property(ctx.vm, obj_id, to_string_key) {
-        Some(prop) => ctx.vm.resolve_property(prop, receiver)?,
-        None => JsValue::Undefined,
-    };
-    let JsValue::Object(fn_id) = method else {
-        return Err(VmError::type_error("toString is not callable"));
-    };
-    if !ctx.get_object(fn_id).kind.is_callable() {
-        return Err(VmError::type_error("toString is not callable"));
-    }
-    ctx.call_function(fn_id, receiver, &[])
+    let key = PropertyKey::String(ctx.vm.well_known.to_string_method);
+    let method = ctx.vm.get_v(this, key)?;
+    ctx.vm.call_value(method, this, &[])
 }
 
 // -- String iterator (Symbol.iterator protocol) ------------------------------

@@ -56,12 +56,35 @@ fn sheet_size(value: Option<&&CssValue>, device: Size, ctx: &ResolveContext) -> 
 fn print_rules(
     sheet: &Stylesheet,
     media: MediaEnvironment,
-) -> impl Iterator<Item = &elidex_css::PageRule> {
+) -> impl Iterator<Item = (usize, &elidex_css::PageRule)> {
     sheet
         .page_rules
         .iter()
-        .filter(move |leaf| sheet.tree.active(leaf.parent, &media))
-        .map(|leaf| &leaf.value)
+        .enumerate()
+        .filter(move |(_, leaf)| sheet.tree.active(leaf.parent, &media))
+        .map(|(index, leaf)| (index, &leaf.value))
+}
+
+fn matching_specificity(
+    rule: &elidex_css::PageRule,
+    number: usize,
+    blank: bool,
+    matched_selectors: &mut Vec<elidex_plugin::PageSelector>,
+) -> Option<elidex_css::Specificity> {
+    let mut specificity = None;
+    for alternative in rule
+        .alternatives
+        .iter()
+        .filter(|a| a.matches(None, number, blank))
+    {
+        specificity = Some(alternative.specificity.max(specificity.unwrap_or_default()));
+        for pseudo in &alternative.pseudos {
+            if !matched_selectors.contains(pseudo) {
+                matched_selectors.push(*pseudo);
+            }
+        }
+    }
+    specificity
 }
 
 fn prepare_geometry(
@@ -75,6 +98,7 @@ fn prepare_geometry(
 ) -> (PreparedPage, f32) {
     let ctx = ResolveContext {
         viewport,
+        resolution_dppx: media.resolution_dppx,
         em_base: root.font_size,
         root_font_size: root.font_size,
     };
@@ -82,36 +106,31 @@ fn prepare_geometry(
     let mut candidates = Vec::new();
     let mut boxes: BTreeMap<&str, Vec<CascadeEntry>> = BTreeMap::new();
     for (sheet_index, sheet) in sheets.iter().enumerate() {
-        for (order, rule) in print_rules(sheet, media).enumerate() {
-            let mut specificity = None;
-            for alternative in rule
-                .alternatives
-                .iter()
-                .filter(|a| a.matches(None, number, blank))
-            {
-                specificity = Some(alternative.specificity.max(specificity.unwrap_or_default()));
-                for pseudo in &alternative.pseudos {
-                    if !matched_selectors.contains(pseudo) {
-                        matched_selectors.push(*pseudo);
-                    }
-                }
-            }
-            let Some(specificity) = specificity else {
+        let sheet_index = u32::try_from(sheet_index).unwrap_or(u32::MAX);
+        for (order, rule) in print_rules(sheet, media) {
+            let Some(specificity) =
+                matching_specificity(rule, number, blank, &mut matched_selectors)
+            else {
                 continue;
             };
-            let push = |entries: &mut Vec<_>, decls| {
+            let push = |entries: &mut Vec<_>, decls, margin| {
                 push_page_block(
                     entries,
                     decls,
                     sheet,
-                    u32::try_from(sheet_index).unwrap_or(u32::MAX),
-                    u32::try_from(order).unwrap_or(u32::MAX),
+                    sheet_index,
+                    order,
+                    margin,
                     specificity,
                 );
             };
-            push(&mut candidates, &rule.declarations);
-            for (position, decls) in &rule.boxes {
-                push(boxes.entry(position.as_str()).or_default(), decls);
+            push(&mut candidates, &rule.declarations, None);
+            for (index, (position, decls)) in rule.boxes.iter().enumerate() {
+                push(
+                    boxes.entry(position.as_str()).or_default(),
+                    decls,
+                    Some(index),
+                );
             }
         }
     }
@@ -261,12 +280,19 @@ pub fn margin_box_area(
     }
 }
 
-fn prepare_boxes(page: &mut PreparedPage, em_base: f32, root_font_size: f32, viewport: Size) {
+fn prepare_boxes(
+    page: &mut PreparedPage,
+    em_base: f32,
+    root_font_size: f32,
+    viewport: Size,
+    resolution_dppx: f64,
+) {
     let parent = ComputedStyle {
         font_size: em_base,
         ..ComputedStyle::default()
     };
     let page_ctx = ResolveContext {
+        resolution_dppx,
         em_base,
         root_font_size,
         viewport,
@@ -316,10 +342,25 @@ pub fn prepare_print_style(
     hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
     device: PageGeometry,
 ) -> PreparedPages {
+    prepare_print_style_at_scale(dom, authors, extra, hints, device, 1.)
+}
+
+/// Prepare print styles at the output density for both the preliminary and final walks.
+#[must_use]
+pub fn prepare_print_style_at_scale(
+    dom: &mut elidex_ecs::EcsDom,
+    authors: &[&Stylesheet],
+    extra: &[&Stylesheet],
+    hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
+    device: PageGeometry,
+    resolution_dppx: f64,
+) -> PreparedPages {
     let sheets = crate::style_sheets(dom, authors, extra);
-    let media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
+    let mut media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
+    media.resolution_dppx = resolution_dppx;
     let ctx = ResolveContext {
         viewport: device.area().size,
+        resolution_dppx,
         ..ResolveContext::default()
     };
     let root = crate::walk::preliminary_root(dom, &sheets, &ctx, &media, hints);
@@ -336,7 +377,7 @@ pub fn prepare_print_style(
                 .map(|style| style.font_size)
         })
         .unwrap_or(ctx.root_font_size);
-    prepare_boxes(&mut first, font, final_font, viewport);
+    prepare_boxes(&mut first, font, final_font, viewport, resolution_dppx);
     PreparedPages::from_first(first, |number, blank| {
         let geometry_viewport = if number == 1 { ctx.viewport } else { viewport };
         let (mut page, font) = prepare_geometry(
@@ -348,7 +389,7 @@ pub fn prepare_print_style(
             blank,
             geometry_viewport,
         );
-        prepare_boxes(&mut page, font, final_font, viewport);
+        prepare_boxes(&mut page, font, final_font, viewport, resolution_dppx);
         page
     })
 }

@@ -300,7 +300,10 @@ pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
     let prevented = state.pipeline.dispatch_event(&mut reset_event);
 
     if !prevented {
-        elidex_form::reset_form(&mut state.pipeline.dom, form_entity);
+        let records = elidex_form::reset_form(&mut state.pipeline.dom, form_entity);
+        if !records.is_empty() {
+            state.pipeline.deliver_records_and_drain(&records);
+        }
     }
 }
 
@@ -318,4 +321,28 @@ fn find_label_ancestor(dom: &elidex_ecs::EcsDom, entity: Entity) -> Option<Entit
         current = dom.get_parent(e);
     }
     None
+}
+
+#[test]
+fn reset_button_delivers_output_child_list_changes() {
+    use super::test_support::{build_test_content_state, entity, eval, event_log};
+
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><body><form><output id=o><b>old</b></output><input type=reset id=r></form></body>",
+        "",
+    );
+    eval(
+        &mut state.pipeline,
+        "
+        const output = document.getElementById('o');
+        const observer = new MutationObserver(records => {
+            document.body.setAttribute('data-log', [records.length, records[0].type,
+                records[0].removedNodes[0].nodeName, records[0].addedNodes[0].data].join());
+        });
+        observer.observe(output, {childList: true});
+    ",
+    );
+    let button = entity(&state, "r");
+    handle_form_reset(&mut state, button);
+    assert_eq!(event_log(&state.pipeline), "1,childList,B,old");
 }

@@ -412,8 +412,8 @@ fn dataset_set_visible_through_get_attribute() {
 
 // --- ToPropertyKey coercion (R1 #1) ------------------------------
 //
-// ECMA §7.1.19 ToPropertyKey turns every non-Symbol value into a
-// string before the named-property exotic dispatch.  Boolean / null /
+// ECMA-262 §7.1.21 ToPropertyKey preserves Symbol primitives and
+// stringifies the rest before named-property dispatch.  Boolean / null /
 // undefined / numeric keys must reflect the corresponding `data-*`
 // attribute (or fall through to ordinary [[Get]] when absent).
 
@@ -664,4 +664,67 @@ fn legacy_own_reentrant_prototype_and_symbol() {
 #[test]
 fn define_properties_writes_named_dataset_entries() {
     assert_eq!(run("const e=document.createElement('div'); Object.defineProperties(e.dataset,{testName:{value:42}}); e.getAttribute('data-test-name')"),"42");
+}
+
+#[test]
+fn property_key_dataset_miss_converts_once() {
+    assert_eq!(
+        run("var d=document.createElement('div').dataset, n=0;
+             var k={toString(){n++;return 'x'}};
+             var v=d[k]; n+':'+v"),
+        "1:undefined"
+    );
+}
+
+#[test]
+fn property_key_dataset_symbol_membership() {
+    assert_eq!(
+        run("var d=document.createElement('div').dataset, s=Symbol();
+             var k={[Symbol.toPrimitive](){return s}};
+             String(k in d)"),
+        "false"
+    );
+}
+
+#[test]
+fn get_v_strategy_byte_length() {
+    assert_eq!(
+        run(
+            "var d=document.createElement('div').dataset;d.byteLength='7';
+             var size=new ByteLengthQueuingStrategy({highWaterMark:1}).size;
+             typeof size(d)+':'+size(d)"
+        ),
+        "string:7"
+    );
+}
+
+fn locale_method(operation: &str) -> String {
+    run(&format!(
+        "var d=document.createElement('div').dataset;
+        d.toLocaleString='x'; d.toString='x';
+        delete Number.prototype.toLocaleString;
+        Object.setPrototypeOf(Number.prototype,d);
+        (function(){{try{{{operation}; return 'ok'}}catch(e){{return e.name}}}})()"
+    ))
+}
+
+#[test]
+fn get_v_typed_array_locale_method() {
+    assert_eq!(
+        locale_method("new Uint8Array([1]).toLocaleString()"),
+        "TypeError"
+    );
+}
+
+#[test]
+fn get_v_array_locale_method() {
+    assert_eq!(locale_method("[1].toLocaleString()"), "TypeError");
+}
+
+#[test]
+fn get_v_object_locale_method() {
+    assert_eq!(
+        locale_method("Object.prototype.toLocaleString.call(d)"),
+        "TypeError"
+    );
 }

@@ -107,7 +107,7 @@ pub fn prepare_upgrade(
 ///   passes `is` through and keeps it.
 /// - step 5.2.2 / 4.4: enqueue a custom element upgrade reaction for
 ///   every copy whose definition lookup is non-null — returned to the
-///   caller (the consumer's `CloneCreated` arm), which owns the
+///   caller (the consumer's `SubtreeCreated` arm), which owns the
 ///   element queues.
 ///
 /// Candidacy is resolved via [`prepare_upgrade`] (registry-association
@@ -115,8 +115,8 @@ pub fn prepare_upgrade(
 /// clones and `is` mismatches are skipped by the same rule every other
 /// upgrade path uses.
 ///
-/// MUST only be called on the root of a `CloneCreated` event, with that
-/// event's `scope`, during its dispatch: every visited element (the set
+/// MUST only be called on the root of a `SubtreeCreated` event with the
+/// cause `Clone(scope)`, with that `scope`, during its dispatch: every visited element (the set
 /// and order of [`elidex_ecs::EcsDom::for_each_clone_created`]) is a
 /// just-created copy, which is what makes the is-value clear safe (a
 /// define()-time walk over pre-existing elements must NOT clear — those

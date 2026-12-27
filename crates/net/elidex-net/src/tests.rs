@@ -2,8 +2,7 @@
 //! `#[cfg(test)] mod tests` to keep the crate root under the
 //! 1000-line convention).
 //!
-//! These exercise [`super::should_attach_cookies`],
-//! [`super::should_store_set_cookie_from`], and the basic
+//! These exercise [`super::include_credentials`] and the basic
 //! [`super::NetClient`] / [`super::Request`] surface.  Companion to
 //! the integration-style scenarios in
 //! [`super::preflight_integration_tests`].
@@ -95,7 +94,12 @@ fn should_attach_cookies_omit_returns_false() {
         credentials: CredentialsMode::Omit,
         ..Default::default()
     };
-    assert!(!should_attach_cookies(&request));
+    assert!(!include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 #[test]
@@ -108,7 +112,12 @@ fn should_attach_cookies_include_always_true() {
         credentials: CredentialsMode::Include,
         ..Default::default()
     };
-    assert!(should_attach_cookies(&request));
+    assert!(include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 #[test]
@@ -122,7 +131,12 @@ fn should_attach_cookies_same_origin_default_attaches_when_no_origin() {
         credentials: CredentialsMode::SameOrigin,
         ..Default::default()
     };
-    assert!(should_attach_cookies(&request));
+    assert!(include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 #[test]
@@ -135,7 +149,12 @@ fn should_attach_cookies_same_origin_blocks_cross_origin() {
         credentials: CredentialsMode::SameOrigin,
         ..Default::default()
     };
-    assert!(!should_attach_cookies(&request));
+    assert!(!include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 #[test]
@@ -148,7 +167,12 @@ fn should_attach_cookies_same_origin_passes_same_origin_match() {
         credentials: CredentialsMode::SameOrigin,
         ..Default::default()
     };
-    assert!(should_attach_cookies(&request));
+    assert!(include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 /// S5-4d: an **opaque** initiator origin (sandboxed document /
@@ -165,7 +189,12 @@ fn should_attach_cookies_same_origin_opaque_initiator_strips() {
         credentials: CredentialsMode::SameOrigin,
         ..Default::default()
     };
-    assert!(!should_attach_cookies(&request));
+    assert!(!include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 /// Counterpart: `Include` still attaches for an opaque initiator —
@@ -179,7 +208,12 @@ fn should_attach_cookies_include_opaque_initiator_attaches() {
         credentials: CredentialsMode::Include,
         ..Default::default()
     };
-    assert!(should_attach_cookies(&request));
+    assert!(include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
 }
 
 /// Copilot R3 regression (finding 1): cookie storage from
@@ -196,7 +230,7 @@ fn should_store_set_cookie_blocks_cross_origin_redirect_under_same_origin() {
     // Same-origin credentials, but final URL crossed origin
     // (the redirect chain landed at attacker.com).  Storage
     // decision must be `false`.
-    assert!(!should_store_set_cookie_from(
+    assert!(!include_credentials(
         CredentialsMode::SameOrigin,
         Some(&source_origin),
         &final_url,
@@ -211,7 +245,7 @@ fn should_store_set_cookie_allows_same_origin_redirect_under_same_origin() {
     let source_origin =
         SecurityOrigin::from_url(&url::Url::parse("http://example.com/page").unwrap());
     let final_url = url::Url::parse("http://example.com/landing").unwrap();
-    assert!(should_store_set_cookie_from(
+    assert!(include_credentials(
         CredentialsMode::SameOrigin,
         Some(&source_origin),
         &final_url,
@@ -226,7 +260,7 @@ fn should_store_set_cookie_include_always_stores() {
     let source_origin =
         SecurityOrigin::from_url(&url::Url::parse("http://example.com/page").unwrap());
     let final_url = url::Url::parse("http://attacker.com/landing").unwrap();
-    assert!(should_store_set_cookie_from(
+    assert!(include_credentials(
         CredentialsMode::Include,
         Some(&source_origin),
         &final_url,
@@ -240,7 +274,7 @@ fn should_store_set_cookie_omit_never_stores() {
     let source_origin =
         SecurityOrigin::from_url(&url::Url::parse("http://example.com/page").unwrap());
     let final_url = url::Url::parse("http://example.com/landing").unwrap();
-    assert!(!should_store_set_cookie_from(
+    assert!(!include_credentials(
         CredentialsMode::Omit,
         Some(&source_origin),
         &final_url,
@@ -259,7 +293,7 @@ fn should_store_set_cookie_blocks_tainted_chain_under_same_origin() {
     let source_origin =
         SecurityOrigin::from_url(&url::Url::parse("http://example.com/page").unwrap());
     let final_url = url::Url::parse("http://example.com/landing").unwrap();
-    assert!(!should_store_set_cookie_from(
+    assert!(!include_credentials(
         CredentialsMode::SameOrigin,
         Some(&source_origin),
         &final_url,
@@ -276,7 +310,7 @@ fn should_store_set_cookie_include_ignores_tainted_flag() {
     let source_origin =
         SecurityOrigin::from_url(&url::Url::parse("http://example.com/page").unwrap());
     let final_url = url::Url::parse("http://example.com/landing").unwrap();
-    assert!(should_store_set_cookie_from(
+    assert!(include_credentials(
         CredentialsMode::Include,
         Some(&source_origin),
         &final_url,
@@ -293,7 +327,7 @@ fn should_store_set_cookie_include_ignores_tainted_flag() {
 fn should_store_set_cookie_opaque_initiator_never_stores_under_same_origin() {
     let source_origin = SecurityOrigin::opaque();
     let final_url = url::Url::parse("http://example.com/landing").unwrap();
-    assert!(!should_store_set_cookie_from(
+    assert!(!include_credentials(
         CredentialsMode::SameOrigin,
         Some(&source_origin),
         &final_url,
@@ -319,7 +353,12 @@ fn request_origin_is_origin_not_url_with_path() {
         credentials: CredentialsMode::SameOrigin,
         ..Default::default()
     };
-    assert!(should_attach_cookies(&request));
+    assert!(include_credentials(
+        request.credentials,
+        request.origin.as_ref(),
+        &request.url,
+        false
+    ));
     // serialize() of the origin must NOT contain
     // path / query / fragment.
     let serialised = request.origin.as_ref().unwrap().serialize();

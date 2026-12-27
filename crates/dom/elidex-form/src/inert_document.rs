@@ -33,9 +33,9 @@ use crate::create_form_control_state;
 /// structural-fact-derived state a real parse would attach, and return the
 /// Document entity.
 ///
-/// `caller_base_url` is the calling document's URL (HTML §8.5.1 step 2:
-/// "Let document be a new Document … whose … URL is this's relevant global
-/// object's associated Document's URL"), used as the base-URL fallback when
+/// `caller_base_url` is the calling document's URL (HTML §8.5.1 step 3:
+/// "Let document be a new Document, whose … URL is relevantDocument's URL", with
+/// relevantDocument from step 2), used as the base-URL fallback when
 /// the parsed markup has no `<base href>`: a `<base>`-less DOMParser document
 /// then resolves relative URLs against the CALLER's page, not `about:blank`.
 ///
@@ -66,7 +66,11 @@ use crate::create_form_control_state;
 /// ## Structural-fact reconcilers re-run here vs. script-activation suppressed
 ///
 /// The dispatcher suppression silences ALL seven mutation consumers
-/// (`elidex_js::vm::consumer_dispatcher`) for the inert build. Those consumers
+/// (`elidex_js::vm::consumer_dispatcher`) for the inert build. One event is not
+/// silenced but deferred: the build's `MutationEvent::SubtreeCreated` with the cause
+/// `FragmentParse` is queued in the window and dispatched at its close (T3-pre memo
+/// §4.4). No consumer acts on it yet (the window, and what ends it:
+/// T3-pre memo DoD item 7), so the build still runs no reaction. Those consumers
 /// split into two classes, and only one class must be re-run document-scoped
 /// here — this is the engine-indep home for that DOM-semantics decision (it
 /// closes the "host owns the reconciler list" trap):
@@ -192,7 +196,7 @@ pub fn parse_into_inert_document(
     // Derive the throwaway document's `DocumentBaseUrl` from any parsed
     // `<base href>` (HTML §2.4.3), document-scoped to `doc`, via the engine-indep
     // base-url finalizer shared with the bind path (one-issue-one-way). The
-    // `caller_base_url` fallback (§8.5.1 step 2) is used both to resolve a
+    // `caller_base_url` fallback (§8.5.1 step 3) is used both to resolve a
     // relative `<base href>` and as the document base URL when there is no
     // `<base href>` at all — so a `<base>`-less parsed document resolves relative
     // URLs against the CALLER's page, not `about:blank`. Like FCS this is a PURE
@@ -204,7 +208,7 @@ pub fn parse_into_inert_document(
     // `about:blank` for it, and that is what the other readers of the fallback
     // take: the `<base>.href` IDL getter (`href_accessor::effective_base_url`)
     // and any POST-return `<base>` insert/remove/attribute reconcile (the live
-    // `BaseUrlMaintainer` arms). So §8.5.1 step 2 ("the new Document's URL is
+    // `BaseUrlMaintainer` arms). So §8.5.1 step 3 ("the new Document's URL is
     // the caller's") is applied to `baseURI` but only PARTIALLY to those derived
     // paths.
     elidex_dom_api::initialize_base_url_for_document(dom, doc, caller_base_url);
@@ -219,7 +223,7 @@ mod tests {
     use elidex_dom_api::element::document_base::document_base_url;
 
     /// A `<base href>`-less inert document adopts the CALLER URL as its base
-    /// (HTML §8.5.1 step 2), NOT `about:blank` — the R3-F1 fix.
+    /// (HTML §8.5.1 step 3), NOT `about:blank` — the R3-F1 fix.
     #[test]
     fn parse_into_inert_document_uses_caller_url_as_base_fallback() {
         let mut dom = EcsDom::new();
@@ -338,6 +342,44 @@ mod tests {
         let extra = dom.create_element_with_owner("div", Attributes::default(), owner);
         assert!(dom.append_child(page, extra));
         assert!(count.load(Ordering::SeqCst) > 0, "the dispatcher is back");
+    }
+
+    /// The build's creation events wait for its window to close: they arrive after
+    /// the placement, and no other event of the build does.
+    #[test]
+    fn parse_into_inert_document_dispatches_creation_events_at_its_close() {
+        use elidex_ecs::{CreationCause, MutationEvent};
+        use std::sync::{Arc, Mutex};
+
+        /// `(root, its cause, its parent at the dispatch)`; `None` for any other event.
+        type Seen = Option<(Entity, CreationCause, Option<Entity>)>;
+        struct Recorder(Arc<Mutex<Vec<Seen>>>);
+        impl elidex_ecs::MutationDispatcher for Recorder {
+            fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+                self.0.lock().unwrap().push(match *event {
+                    MutationEvent::SubtreeCreated { root, cause } => {
+                        Some((root, cause, dom.get_parent(root)))
+                    }
+                    _ => None,
+                });
+            }
+        }
+
+        let mut dom = EcsDom::new();
+        let _page = dom.create_document_root();
+        let caller = Url::parse("https://example.com/").unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        dom.set_mutation_dispatcher(Box::new(Recorder(log.clone())));
+
+        let doc = parse_into_inert_document(&mut dom, "<body><p></p></body>", &caller);
+
+        let html = dom.children(doc)[0];
+        let [head, body] = dom.children(html)[..] else {
+            panic!("the build has a head and a body");
+        };
+        assert!(dom.has_tag(head, "head") && dom.has_tag(body, "body"));
+        let created = |root| Some((root, CreationCause::FragmentParse, Some(html)));
+        assert_eq!(*log.lock().unwrap(), [created(head), created(body)]);
     }
 
     /// No script of the document runs, and one counts as started only if

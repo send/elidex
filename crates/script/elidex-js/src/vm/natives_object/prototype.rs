@@ -3,10 +3,8 @@
 //! and Object.prototype methods (hasOwnProperty, valueOf, isPrototypeOf,
 //! propertyIsEnumerable).
 
-use super::super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
-};
-use super::{to_object_arg, to_property_key};
+use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
+use super::to_object_arg;
 
 pub(in super::super) fn native_object_create(
     ctx: &mut NativeContext<'_>,
@@ -124,30 +122,12 @@ pub(in super::super) fn native_object_has_own_property(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
-    #[cfg(feature = "engine")]
-    if ctx.vm.remote_window(obj_id).is_some() {
-        let key = ctx.vm.make_property_key(prop)?;
-        let _ = ctx.vm.window_property(obj_id, key)?;
-        return Ok(JsValue::Boolean(true));
-    }
-    let key = to_property_key(ctx, prop)?;
-    if ctx.vm.is_array_length(obj_id, key) {
-        return Ok(JsValue::Boolean(true));
-    }
-    if super::super::array_index::OwnKey::Named(key)
-        .current(ctx.vm, obj_id)?
-        .is_some()
-    {
-        return Ok(JsValue::Boolean(true));
-    }
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::StringWrapper(_))
-        && key == PropertyKey::String(ctx.vm.well_known.length)
-    {
-        return Ok(JsValue::Boolean(true));
-    }
-    Ok(JsValue::Boolean(false))
+    let key = ctx.vm.to_property_key(prop)?;
+    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
+    Ok(JsValue::Boolean(
+        super::descriptor::own_property(ctx.vm, obj_id, key)?.is_some(),
+    ))
 }
 
 /// `Object.prototype.valueOf()` — ECMA-262 §20.1.3.7: return ToObject(this).
@@ -196,17 +176,10 @@ pub(in super::super) fn native_object_property_is_enumerable(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(obj_id) = this else {
-        return Ok(JsValue::Boolean(false));
-    };
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
-    let key = to_property_key(ctx, prop)?;
-    #[cfg(feature = "engine")]
-    if ctx.vm.window_property(obj_id, key)?.is_some() {
-        return Ok(JsValue::Boolean(false));
-    }
-    let result = super::super::array_index::OwnKey::Named(key)
-        .current(ctx.vm, obj_id)?
-        .is_some_and(|prop| prop.enumerable);
+    let key = ctx.vm.to_property_key(prop)?;
+    let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
+    let result =
+        super::descriptor::own_property(ctx.vm, obj_id, key)?.is_some_and(|prop| prop.enumerable);
     Ok(JsValue::Boolean(result))
 }

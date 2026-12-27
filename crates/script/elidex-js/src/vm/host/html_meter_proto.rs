@@ -7,8 +7,7 @@
 //!   `double` IDL.  Defaults: min=0, max=1, value=0.  low / high /
 //!   optimum default to the appropriate clamp (low ≥ min, high ≤ max,
 //!   optimum in \[min,max\]).
-//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
-//!   same live NodeList of associated labels (`#11-form-labels-walker`).
+//! - `labels` returns the live NodeList of associated labels (HTML §4.10.4).
 //!
 //! Setters use [`super::idl_coerce::coerce_double_idl_arg`] for WebIDL
 //! §3.2.7 `double` conversion. ToNumber can invoke user code on objects.
@@ -331,8 +330,6 @@ fn meter_get_labels(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let _ = require_meter_receiver(ctx, this, "labels")?;
-    Ok(JsValue::Object(
-        super::dom_collection::empty_labels_collection(ctx.vm),
-    ))
+    let control = require_meter_receiver(ctx, this, "labels")?;
+    Ok(super::dom_collection::control_labels(ctx, control))
 }

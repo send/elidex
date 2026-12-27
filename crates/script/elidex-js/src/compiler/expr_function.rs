@@ -324,10 +324,9 @@ pub(super) fn compile_nested_function(
 
     initialize_var_slots(&mut child_fc, func_scopes, func.params.len());
 
-    // Apply parameter defaults and unpack destructuring patterns.
-    compile_param_prologue(&mut child_fc, prog, analysis, func_scopes, &func.params)?;
-
     // Populate the `arguments` local only when actually referenced.
+    // §10.2.11 FunctionDeclarationInstantiation makes the object (step 22)
+    // before it binds the parameters (steps 24-28).
     if analysis.scopes[root_scope_idx].uses_arguments {
         let args_atom = prog.atoms.arguments;
         if let Some(info) = func_scopes[child_func_idx]
@@ -336,14 +335,6 @@ pub(super) fn compile_nested_function(
         {
             if matches!(info.kind, BindingKind::Implicit) {
                 // Emit: CreateArguments → SetLocal → InitLocal → Pop.
-                //
-                // A trailing `PushUndefined; Pop` used to follow, to "reset
-                // completion_value so the arguments object is not returned as
-                // the constructor's result".  `Op::Pop` no longer writes
-                // `completion_value` at all — only `Op::PopCompletion` does, and
-                // only from an `Eval`-kind entry frame — so the pair was two
-                // no-op instructions in every function that mentions
-                // `arguments`.  Dropped rather than left as dead ballast.
                 child_fc.needs_arguments = true;
                 child_fc.emit(Op::CreateArguments);
                 child_fc.emit_u16(Op::SetLocal, info.slot);
@@ -352,6 +343,9 @@ pub(super) fn compile_nested_function(
             }
         }
     }
+
+    // Apply parameter defaults and unpack destructuring patterns.
+    compile_param_prologue(&mut child_fc, prog, analysis, func_scopes, &func.params)?;
 
     compile_body(&mut child_fc, prog, analysis, func_scopes, &func.body)?;
 
