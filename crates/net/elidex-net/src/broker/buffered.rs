@@ -22,7 +22,7 @@ use super::{FetchId, NetworkHandle, NetworkToRenderer, Response};
 impl NetworkHandle {
     /// Non-blocking drain of all pending events (WS/SSE/fetch responses).
     ///
-    /// Includes any events buffered during a prior [`fetch_blocking`](Self::fetch_blocking) call.
+    /// Includes events buffered while checking for renderer retirement.
     ///
     /// Slot #10.6b: each channel event is routed through the private
     /// `process_response` helper so

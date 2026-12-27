@@ -24,7 +24,7 @@ use crate::sse::{SseCommand, SseEvent, SseHandle};
 use crate::ws::{WsCommand, WsEvent, WsHandle};
 use crate::NetClient;
 
-use super::cancel::{CancelMap, CancelMapEntryGuard, Reply};
+use super::cancel::{Blocking, CancelMap, CancelMapEntryGuard, Reply, Running};
 use super::{
     BrokerRequest, FamilyId, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
     Request,
@@ -284,7 +284,8 @@ impl NetworkProcessState {
         // circuits `fetch_async` / `fetch_blocking` /
         // `cancel_fetch` / `send` after the marker is observed,
         // and `outstanding_fetches` synthesises terminal `Err`
-        // replies for race-window fetches dropped HERE.  This
+        // replies for dropped asynchronous fetches. Dropping a blocking
+        // request disconnects its private reply channel. This
         // broker-side gate stays as the **defensive floor** for
         // (a) stale `NetworkHandle` state captured in background
         // threads before its renderer flag has flipped, (b) any
@@ -305,9 +306,10 @@ impl NetworkProcessState {
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
             }
-            BrokerRequest::Scheduled(id, request, deadline) => {
+            BrokerRequest::Scheduled(id, request, deadline, blocking) => {
                 self.enqueue(
                     Pending {
+                        blocking,
                         charge: None,
                         client: cid,
                         id,
@@ -437,26 +439,27 @@ impl NetworkProcessState {
         // `CancelFetch` would amplify a single worker bug into
         // permanent fetch-cancel breakage.  Match
         // `CancelMapEntryGuard`'s recovery strategy (Copilot R5).
-        let queued = self.waiting.remove(cid, fetch_id).is_some();
-        let running = {
+        let blocking = if let Some(item) = self.waiting.remove(cid, fetch_id) {
+            item.blocking
+        } else {
             let mut tokens = self
                 .cancel_tokens
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(token) = tokens.remove(&(cid, fetch_id)) {
-                token.cancel();
-                true
-            } else {
-                false
-            }
+            let Some(running) = tokens.remove(&(cid, fetch_id)) else {
+                return;
+            };
+            running.token.cancel();
+            running.blocking
         };
-        if !queued && !running {
-            return;
-        }
-        self.fail_fetch(cid, fetch_id, "aborted");
+        self.fail_fetch(cid, fetch_id, "aborted", blocking.as_ref());
     }
 
-    fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str) {
+    fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str, blocking: Option<&Blocking>) {
+        if let Some(tx) = blocking {
+            let _ = tx.try_send(Err(reason.into()));
+            return;
+        }
         if let Some(events) = self.subscribers.get(&cid) {
             let _ = events.send(FetchEvent::Response(fetch_id, Err(reason.into())));
             return;
@@ -478,6 +481,7 @@ impl NetworkProcessState {
     ) {
         self.enqueue(
             Pending {
+                blocking: None,
                 charge: None,
                 client: cid,
                 id: fetch_id,
@@ -509,13 +513,23 @@ impl NetworkProcessState {
             return;
         }
         if self.waiting.full(item.client) {
-            self.fail_fetch(item.client, item.id, "too many concurrent fetches");
+            self.fail_fetch(
+                item.client,
+                item.id,
+                "too many concurrent fetches",
+                item.blocking.as_ref(),
+            );
             return;
         }
         let id = item.client;
         item.charge = crate::runtime::budget::PROCESS.admit(id, item.request.body.len() as u64);
         if item.charge.is_none() {
-            self.fail_fetch(id, item.id, "too many concurrent fetches");
+            self.fail_fetch(
+                id,
+                item.id,
+                "too many concurrent fetches",
+                item.blocking.as_ref(),
+            );
             return;
         }
         self.waiting.push(item);
@@ -526,6 +540,10 @@ impl NetworkProcessState {
     }
 
     fn not_started(&self, item: &Pending) {
+        if let Some(tx) = &item.blocking {
+            let _ = tx.try_send(Err("fetch timeout (30s)".into()));
+            return;
+        }
         if let Some(events) = self.subscribers.get(&item.client) {
             let _ = events.send(FetchEvent::NotStarted(item.id));
         }
@@ -553,7 +571,7 @@ impl NetworkProcessState {
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
         self.expire_waiting(Instant::now());
         while self.active_workers < self.broker_limit {
-            let Some(item) = self.waiting.pop() else {
+            let Some(mut item) = self.waiting.pop() else {
                 break;
             };
             let at = Instant::now();
@@ -562,7 +580,12 @@ impl NetworkProcessState {
                 continue;
             }
             if self.retired(item.client) {
-                self.fail_fetch(item.client, item.id, "renderer unregistered");
+                self.fail_fetch(
+                    item.client,
+                    item.id,
+                    "renderer unregistered",
+                    item.blocking.as_ref(),
+                );
                 continue;
             }
             let registered = self.clients.get_mut(&item.client).expect("live client");
@@ -579,7 +602,13 @@ impl NetworkProcessState {
             self.cancel_tokens
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert((item.client, item.id), cancel.clone());
+                .insert(
+                    (item.client, item.id),
+                    Running {
+                        token: cancel.clone(),
+                        blocking: item.blocking.take(),
+                    },
+                );
             self.spawn_fetch_worker(item, cancel, Arc::clone(client));
         }
     }

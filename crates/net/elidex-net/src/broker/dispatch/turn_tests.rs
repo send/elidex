@@ -92,6 +92,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     assert!(state.waiting.contains(cid, cancel));
     let expire = FetchId::next();
     state.waiting.push(Pending {
+        blocking: None,
         charge: None,
         client: cid,
         id: expire,
