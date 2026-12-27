@@ -97,7 +97,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     let is_visible_list_item =
         display == Display::ListItem && list_style_type != ListStyleType::None;
     if !is_visible_list_item {
-        let _ = dom.world_mut().remove_one::<ListItemMarker>(entity);
+        dom.take_style_output::<ListItemMarker>(entity);
     }
 
     // CSS Lists 3 §4.5 (Counters in elements that do not generate boxes): an
@@ -152,13 +152,13 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     // also covers the display:none / display:contents exit paths).
     if is_visible_list_item {
         let text = state.evaluate_counter("list-item", list_style_type);
-        let _ = dom.world_mut().insert_one(entity, ListItemMarker(text));
+        dom.put_style_output(entity, ListItemMarker(text));
     }
 
     // CSS Content 3 §2: resolve pseudo-element `content` into TextContent.
     if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
         let text = resolve_pseudo_content(dom, entity, state);
-        let _ = dom.world_mut().insert_one(entity, TextContent(text.into()));
+        dom.put_style_output(entity, TextContent(text.into()));
     }
 
     // Recurse children in composed document order (::before is the first child,
@@ -448,5 +448,54 @@ mod tests {
             "hi",
             "attr() in pseudo content resolves against the originating element"
         );
+    }
+
+    /// E4: a generated node that stays, whose `attr()` gives another text for an equal
+    /// `content`, differs from what the last layout saw.
+    #[test]
+    fn a_new_generated_text_is_a_changed_style_output() {
+        let mut attrs = Attributes::default();
+        attrs.set("data-x", "hi");
+        let (mut dom, pseudo) = p_with_before(vec![ContentItem::Attr("data-x".to_string())], attrs);
+        resolve_generated_content(&mut dom);
+        dom.settle_style_outputs();
+        resolve_generated_content(&mut dom);
+        assert_eq!(dom.changed_style_outputs().count(), 0, "control: no edit");
+        let p = dom.get_parent(pseudo).unwrap();
+        dom.world_mut()
+            .get::<&mut Attributes>(p)
+            .unwrap()
+            .set("data-x", "ho");
+        resolve_generated_content(&mut dom);
+        assert_eq!(pseudo_text(&dom, pseudo), "ho", "control");
+        assert_eq!(dom.changed_style_outputs().collect::<Vec<_>>(), [pseudo]);
+    }
+
+    /// E5: so do the marker texts after another `start`, and a marker that is gone.
+    #[test]
+    fn a_new_or_removed_marker_is_a_changed_style_output() {
+        let (mut dom, ol, lis) = ol_with_items(2);
+        let changed = |dom: &EcsDom| {
+            let mut items = dom.changed_style_output::<ListItemMarker>();
+            items.sort_unstable();
+            items
+        };
+        resolve_generated_content(&mut dom);
+        dom.settle_style_outputs();
+        resolve_generated_content(&mut dom);
+        assert_eq!(changed(&dom), [], "control: no edit");
+        dom.world_mut()
+            .get::<&mut Attributes>(ol)
+            .unwrap()
+            .set("start", "5");
+        resolve_generated_content(&mut dom);
+        assert_eq!(marker(&dom, lis[0]).as_deref(), Some("5"), "control");
+        assert_eq!(changed(&dom), lis, "another start");
+
+        dom.settle_style_outputs();
+        dom.edit_style_output(lis[1], |s: &mut ComputedStyle| s.display = Display::None);
+        resolve_generated_content(&mut dom);
+        assert_eq!(marker(&dom, lis[1]), None, "control");
+        assert_eq!(changed(&dom), [lis[1]], "removed");
     }
 }

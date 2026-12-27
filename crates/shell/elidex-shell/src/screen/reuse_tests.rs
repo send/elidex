@@ -110,6 +110,7 @@ fn compare_sees_each_part_of_an_observation() {
         .expect("control: a node with a box");
     differs("style", &|o| o.nodes[index].style.font_size += 1.);
     differs("fragments", &|o| o.nodes[index].fragments.clear());
+    differs("rectangles", &|o| o.nodes[index].rects = Some(Vec::new()));
     differs("text", &|o| o.nodes[index].text = Some("other".into()));
     differs("rendered text", &|o| o.text = None);
     differs("viewport overflow", &|o| {

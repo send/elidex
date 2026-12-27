@@ -1,10 +1,13 @@
 //! DOM tree walking for style resolution.
 
+use std::sync::Arc;
+
 use elidex_css::media::MediaEnvironment;
 use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
+use elidex_plugin::component_values::ComputedCustomProperties;
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
 use crate::cascade::{
@@ -149,7 +152,7 @@ fn resolve_and_attach_style(
     crate::counter::apply_implicit_list_counters_from_dom(dom, entity, &mut style);
 
     // Attach ComputedStyle to the entity.
-    let _ = dom.world_mut().insert_one(entity, style.clone());
+    dom.put_style_output(entity, style.clone());
 
     // Attach AnimStyle if any animation/transition properties are set,
     // or remove stale AnimStyle so transition detection stops running.
@@ -234,9 +237,26 @@ fn compute_element_style(
     );
 
     let animation = build_anim_style_from_winners(&winners);
-    style.custom_properties = resolved.custom;
+    style.custom_properties = if Arc::ptr_eq(&resolved.custom, &parent_style.custom_properties) {
+        resolved.custom
+    } else {
+        same_or_new(dom, entity, resolved.custom)
+    };
 
     (style, animation)
+}
+
+/// The map of custom properties that `entity` has, when it equals `new`. The descendants inherit
+/// the pointer, so comparing their styles with the ones they have needs no look into the map.
+fn same_or_new(
+    dom: &EcsDom,
+    entity: Entity,
+    new: Arc<ComputedCustomProperties>,
+) -> Arc<ComputedCustomProperties> {
+    match dom.world().get::<&ComputedStyle>(entity) {
+        Ok(style) if style.custom_properties == new => Arc::clone(&style.custom_properties),
+        _ => new,
+    }
 }
 
 pub(crate) fn preliminary_root(
@@ -544,10 +564,10 @@ pub(crate) fn propagate_root_overflow(dom: &mut EcsDom, document: Entity) -> Vie
     // If html has non-visible overflow on either axis, propagate from html.
     if html_over_x != Overflow::Visible || html_over_y != Overflow::Visible {
         // Reset html's overflow to visible.
-        if let Ok(mut s) = dom.world_mut().get::<&mut ComputedStyle>(html) {
+        dom.edit_style_output(html, |s: &mut ComputedStyle| {
             s.overflow_x = Overflow::Visible;
             s.overflow_y = Overflow::Visible;
-        }
+        });
         return ViewportOverflow::from_propagated(html_over_x, html_over_y);
     }
 
@@ -568,10 +588,10 @@ pub(crate) fn propagate_root_overflow(dom: &mut EcsDom, document: Entity) -> Vie
 
     if body_over_x != Overflow::Visible || body_over_y != Overflow::Visible {
         // Reset body's overflow to visible.
-        if let Ok(mut s) = dom.world_mut().get::<&mut ComputedStyle>(body) {
+        dom.edit_style_output(body, |s: &mut ComputedStyle| {
             s.overflow_x = Overflow::Visible;
             s.overflow_y = Overflow::Visible;
-        }
+        });
         return ViewportOverflow::from_propagated(body_over_x, body_over_y);
     }
 
