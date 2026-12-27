@@ -403,15 +403,18 @@ fn a_page_with_an_anonymous_table_box_lays_out() {
     );
 }
 
-fn image(p: &mut PipelineResult, [width, height]: [u32; 2]) {
+fn bitmap([width, height]: [u32; 2], value: u8) -> ImageData {
     let bytes = usize::try_from(width * height * 4).unwrap();
-    let image = ImageData {
+    ImageData {
         width,
         height,
-        pixels: vec![0; bytes].into(),
-    };
+        pixels: vec![value; bytes].into(),
+    }
+}
+
+fn image(p: &mut PipelineResult, size: [u32; 2]) {
     let node = by_id(p, "i");
-    p.dom.world_mut().insert_one(node, image).unwrap();
+    p.dom.set_image_fixture(node, Some(bitmap(size, 0)));
 }
 
 /// L8: the state and, in the same turn, a size that is no style.
@@ -443,6 +446,20 @@ fn a_new_replaced_size_lays_out() {
         |p| image(p, [2, 1]),
         |_| {},
     );
+    let canvas = |p: &mut PipelineResult, size| {
+        let node = by_id(p, "i");
+        p.dom.world_mut().insert_one(node, bitmap(size, 0)).unwrap();
+    };
+    hover_lays_out(
+        "canvas",
+        || {
+            let mut p = page("<canvas id=i></canvas>")();
+            canvas(&mut p, [1, 1]);
+            p
+        },
+        |p| canvas(p, [2, 1]),
+        |p| assert_eq!(p.dom.image_dimensions(by_id(p, "i")), Some((2, 1))),
+    );
     hover_lays_out(
         "control size",
         page("<textarea id=i></textarea>"),
@@ -469,6 +486,112 @@ fn a_new_replaced_size_lays_out() {
                 edit(&mut world.get::<&mut IframeData>(node).unwrap());
             },
             |_| {},
+        );
+    }
+}
+
+const IMAGE_PAGE: &str = "<body><div id=x>ok</div><img id=i>";
+
+/// L8c: a request ends after the layout. No component comes or goes.
+#[test]
+fn an_image_that_arrives_lays_out() {
+    let request = |p: &mut PipelineResult| {
+        let base = url::Url::parse("https://a.test/").unwrap();
+        let batch = elidex_ecs::ParsedImageBatch::new(p.document, &base);
+        let node = by_id(p, "i");
+        let work = p.dom.bind_parsed_image(&batch, node, "i.png").unwrap();
+        work.expect("a new request").0
+    };
+    for (name, size) in [("arrives", Some((2, 1))), ("fails", None)] {
+        check_off_and_on(|| {
+            let mut p = build_pipeline_interactive(IMAGE_PAGE, "");
+            let attempt = request(&mut p);
+            ready(&mut p, "pending");
+            hover(&mut p);
+            let image = size.map(|(width, height)| bitmap([width, height], 0));
+            p.dom.complete_image(&attempt, image);
+            let layouts = u32::from(size.is_some());
+            runs(&mut p, [1, layouts], name, re_render);
+            assert_eq!(p.dom.image_dimensions(by_id(&p, "i")), size);
+            assert_full_pass(&mut p, name);
+        });
+    }
+}
+
+/// L8d: the image leaves the element, by its release or through another document.
+#[test]
+fn an_image_that_goes_lays_out() {
+    let edits: [(&str, fn(&mut PipelineResult)); 2] = [
+        ("released", |p| {
+            let node = by_id(p, "i");
+            p.dom.set_image_fixture(node, None);
+        }),
+        ("adopted by another document and back", |p| {
+            eval(
+                p,
+                "const i = document.getElementById('i');
+                new DOMParser().parseFromString('', 'text/html').adoptNode(i);
+                document.body.appendChild(i);",
+            );
+        }),
+    ];
+    for (name, edit) in edits {
+        hover_lays_out(
+            name,
+            || {
+                let mut p = build_pipeline_interactive(IMAGE_PAGE, "");
+                image(&mut p, [2, 1]);
+                p
+            },
+            edit,
+            |p| assert_eq!(p.dom.image_dimensions(by_id(p, "i")), None, "{name}"),
+        );
+    }
+}
+
+/// L8e: other pixels of the same size keep the boxes and are drawn.
+#[test]
+fn new_pixels_of_the_same_size_keep_layout() {
+    use elidex_render::DisplayItem;
+    let drawn = |p: &PipelineResult| -> Vec<Vec<u8>> {
+        p.display_list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::Image { pixels, .. } => Some(pixels.data().to_vec()),
+                _ => None,
+            })
+            .collect()
+    };
+    type Put = fn(&mut PipelineResult, u8);
+    let puts: [(&str, &str, Put); 2] = [
+        ("image", IMAGE_PAGE, |p, value| {
+            let node = by_id(p, "i");
+            p.dom.set_image_fixture(node, Some(bitmap([2, 2], value)));
+        }),
+        (
+            "canvas",
+            "<body><div id=x>ok</div><canvas id=i></canvas>",
+            |p, value| {
+                let node = by_id(p, "i");
+                let image = bitmap([2, 2], value);
+                p.dom.world_mut().insert_one(node, image).unwrap();
+            },
+        ),
+    ];
+    for (name, html, put) in puts {
+        each_prefix(
+            || {
+                let mut p = build_pipeline_interactive(html, "");
+                put(&mut p, 1);
+                p
+            },
+            &[(name, &|p| {
+                assert_eq!(drawn(p), [vec![1; 16]], "{name}: control");
+                hover(p);
+                put(p, 2);
+                keeps(p, name);
+                assert_eq!(drawn(p), [vec![2; 16]], "{name}: the new pixels");
+            })],
         );
     }
 }

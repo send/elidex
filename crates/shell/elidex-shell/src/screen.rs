@@ -19,7 +19,7 @@ use super::{
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
 use elidex_custom_elements::{CEState, CustomElementState};
-use elidex_ecs::{ElementState, IframeData, ImageData, LinkStylesheet};
+use elidex_ecs::{ElementState, IframeData, ImageData, ImageRef, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
 use std::sync::Arc;
@@ -100,7 +100,8 @@ struct Inputs {
     defined: Snapshot<CustomElementState, bool>,
     controls: Snapshot<FormControlState, (FormControlKind, Size)>,
     frames: Snapshot<IframeData, (u32, u32)>,
-    images: Snapshot<ImageData, (u32, u32)>,
+    images: Snapshot<ImageRef, Option<(u32, u32)>>,
+    canvases: Snapshot<ImageData, (u32, u32)>,
     links: Snapshot<LinkStylesheet, LinkStylesheet>,
 }
 
@@ -129,7 +130,8 @@ impl Inputs {
             defined: Snapshot::read(dom, |s| matches!(s.state, CEState::Custom)),
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
-            images: Snapshot::read(dom, |i| (i.width, i.height)),
+            images: Snapshot::read(dom, ImageRef::dimensions),
+            canvases: Snapshot::read(dom, |i| (i.width, i.height)),
             links: Snapshot::read(dom, LinkStylesheet::clone),
         })
     }
@@ -148,6 +150,7 @@ impl Inputs {
             && self.controls.matches(dom)
             && self.frames.matches(dom)
             && self.images.matches(dom)
+            && self.canvases.matches(dom)
             && self.links.matches_by(dom, |live, saved| {
                 // Retain the allocation to prevent address reuse. Only the final
                 // location compares by value, borrowing both strings on a hit.
@@ -180,6 +183,8 @@ struct Published {
 impl Published {
     /// What layout reads is as it was for this publication, except for what style writes on
     /// nodes ([`EcsDom::style_outputs_changed`]).
+    /// The size of an image or a canvas is no style output: a request or the canvas writes it,
+    /// and its row in [`Inputs`] compares it. Its pixels are read only by the paint.
     fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
         dom.published_screen_generation() == Some(self.generation)
             && dom.generated_revision() == self.generated
