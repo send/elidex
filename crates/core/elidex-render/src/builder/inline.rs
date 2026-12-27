@@ -146,9 +146,7 @@ pub(crate) fn emit_inline_run(
         }
     }
 
-    let Some(fonts) = ctx.output.fonts() else {
-        return;
-    };
+    let fonts = ctx.output.font_db;
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
         Ok(s) => s.clone(),

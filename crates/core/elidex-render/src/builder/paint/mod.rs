@@ -51,7 +51,7 @@ pub(crate) fn emit_background(
     let lists = style.backgrounds();
     // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
     let color = bg;
-    if layers.painting() && color.a > 0 {
+    if color.a > 0 {
         let (rect, border_radii) = clip_box(lb, lists.color_clip(), border_radii);
         let has_radius = border_radii.iter().any(|r| *r > 0.0);
         if has_radius {
@@ -70,9 +70,7 @@ pub(crate) fn emit_background(
         return;
     }
     for (i, layer) in lists.layers().enumerate().rev() {
-        if !layers.paint(i, &layer) {
-            continue;
-        }
+        layers.record(i, &layer);
         if let Some(item) = background_layer(
             &layer,
             i,

@@ -269,8 +269,7 @@ pub(crate) fn rerun_frame(page: &mut PipelineResult) {
     let shared = std::mem::replace(&mut page.transition_generation, Arc::new(number));
     let _ = crate::style_and_layout(page);
     page.transition_generation = shared;
-    page.display_list = page.paint_screen_list();
-    let list = Some(format!("{:?}", page.display_list));
+    let list = Some(format!("{:?}", page.paint_screen_list()));
     stop_on(
         rerun
             .difference(&mut page.dom, document, target, list)

@@ -44,7 +44,7 @@ fn group_alpha(style: &ComputedStyle) -> Option<f32> {
 
 // Re-export sub-module items used across sibling modules.
 use crate::display_list::DisplayItem;
-pub use backgrounds::{background_uses, BackgroundSite, BackgroundUse};
+pub use backgrounds::{BackgroundSite, BackgroundUse, BackgroundUses};
 pub(super) use bidi::bidi_visual_order;
 pub(super) use glyph::{families_as_refs, place_glyphs_vertical};
 pub(super) use inline::{emit_inline_run, StyledTextSegment};
@@ -149,12 +149,37 @@ pub fn build_display_list_with_scroll(
 ) -> DisplayList {
     walk_output(
         dom,
-        Output::Paint {
+        Output {
+            sites: None,
             font_db,
             caret_visible,
         },
         scroll_offset,
     )
+}
+
+/// Build the screen list and select its background URLs in the same walk.
+/// Both outputs describe the same layout publication and scroll position.
+#[must_use]
+pub fn build_screen_list(
+    dom: &EcsDom,
+    font_db: &FontDatabase,
+    caret_visible: bool,
+    scroll_offset: Vector,
+) -> (DisplayList, BackgroundUses) {
+    let mut uses = BackgroundUses::default();
+    let generation = dom.published_screen_generation();
+    let list = walk_output(
+        dom,
+        Output {
+            font_db,
+            caret_visible,
+            sites: generation.map(|_| &mut uses.sites),
+        },
+        scroll_offset,
+    );
+    uses.generation = generation;
+    (list, uses)
 }
 
 fn walk_output(dom: &EcsDom, mut output: Output, scroll_offset: Vector) -> DisplayList {

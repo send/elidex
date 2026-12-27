@@ -20,16 +20,14 @@ pub(crate) fn emit_track_background(
 ) {
     let part = cell.border_box();
     let color = style.background_color;
-    if layers.painting() && color.a > 0 {
+    if color.a > 0 {
         dl.push(DisplayItem::SolidRect { rect: part, color });
     }
     let Some(lists) = &style.background_lists else {
         return;
     };
     for (i, layer) in lists.layers().enumerate().rev() {
-        if !layers.paint(i, &layer) {
-            continue;
-        }
+        layers.record(i, &layer);
         if let Some(item) = background_layer(
             &layer,
             i,
