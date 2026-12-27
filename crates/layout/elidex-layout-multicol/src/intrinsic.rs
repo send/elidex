@@ -20,8 +20,9 @@ use crate::{split_segments, Segment};
 /// - w only, otherwise: the definition does not decide it (more width gives more columns, never
 ///   columns of C), so the size stays C.
 ///
-/// A percentage gap is cyclic here and counts as zero (CSS Gaps 1 §2.3). A `column-span: all`
-/// child stands outside the columns: the size is at least its contribution.
+/// A percentage gap is cyclic here. CSS Gaps 1 §2.3 defines that case for grid and flex only and
+/// says nothing about columns; that it counts as zero here too is elidex's choice. A
+/// `column-span: all` child stands outside the columns: the size is at least its contribution.
 pub fn compute_multicol_intrinsic(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,

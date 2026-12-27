@@ -162,8 +162,9 @@ fn a_spanner_stands_outside_the_columns() {
     ]);
 }
 
-/// A percentage gap counts as zero in the sizes (CSS Gaps 1 §2.3) and resolves against the
-/// width in layout, so the columns are narrower than the content.
+/// A percentage gap counts as zero in the sizes and resolves against the width in layout, so the
+/// columns are narrower than the content. CSS Gaps 1 §2.3 defines the zero for grid and flex
+/// only; for columns it is elidex's choice.
 #[test]
 fn a_percentage_gap_counts_as_zero_in_the_sizes() {
     check(&[("column-count:2;column-gap:10%", &[B50, B50], [100., 45.])]);
