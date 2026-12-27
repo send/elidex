@@ -203,9 +203,9 @@ Not in the property, and outside:
 - The three error classes of `WebAssembly` (`vm/host/wasm/errors.rs`). They are not Web IDL interfaces: WebAssembly
   JavaScript Interface §5.10 Error Objects gives them the NativeError Object Structure of ECMA-262 §20.5.6. So they
   get no row in the table. Their prototype's `constructor` is { ¬W, ¬E, ¬C }, and ECMA-262 §18 makes it
-  { W, ¬E, C }. PR 4 corrects this (B11). They are linked as the ECMA-262 constructors are, with
-  `link_constructor_prototype`. That is `wire_constructor_global` without the global binding, since these classes
-  are bound on `WebAssembly`. Their functions inherit from %Error% (ECMA-262 §20.5.6.2), which E2 of the
+  { W, ¬E, C }. PR 4 corrects this (B11). `install_error_class` (`vm/globals_errors.rs`), which makes the error
+  classes of ECMA-262 too, defines `prototype` and `constructor` itself, and the classes are bound on `WebAssembly`.
+  Their functions inherit from %Error% (ECMA-262 §20.5.6.2), which E2 of the
   native-error program set (`docs/plans/2026-12-vm-native-error-e2-prototypes.md`).
 - The namespaces `CSS`, `console` and `WebAssembly`.
 - ECMA-262 constructors.

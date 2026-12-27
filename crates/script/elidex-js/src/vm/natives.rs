@@ -396,9 +396,9 @@ fn decode_hex_u16(unit: u16) -> Option<u8> {
 // -- Error constructors -----------------------------------------------------
 
 /// §20.5.3.4 Error.prototype.toString.
-/// Build `"<name>: <message>"` from the instance's own `.name` / `.message`
-/// properties (falling back to "Error" / "").  Each field goes through
-/// `ToString` so that non-String values (e.g. `name = 42`) coerce per spec.
+/// Build `"<name>: <message>"` from the `name` and `message` that `Get` finds,
+/// inherited ones included; `undefined` gives "Error" and "" (steps 3-6).  Any
+/// other value goes through `ToString`, e.g. `name = 42`.
 pub(super) fn native_error_to_string(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

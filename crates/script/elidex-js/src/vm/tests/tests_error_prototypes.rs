@@ -117,6 +117,7 @@ fn each_wasm_class_has_its_own_prototype_under_error() {
             row(n + ' message', () => is(find(n).prototype, 'message', '', 'W-C'));
             row(n + ' prototype', () => attrs(find(n), 'prototype') === '---');
             row(n + ' own name', () => is(find(n), 'name', n, '--C'));
+            row(n + ' on the namespace', () => is(WebAssembly, n, find(n), 'W-C'));
         }
         ",
     );
@@ -455,7 +456,8 @@ fn the_prototype_of_an_error_constructor_cannot_be_replaced() {
 }
 
 /// T-IMPORT. A source that does not parse is a SyntaxError (ECMA-262 §16.1.5),
-/// which `importScripts` rethrows (HTML §8.1.4.4).
+/// which `importScripts` rethrows when the script's muted errors is false, as it
+/// is for a same-origin script (HTML §8.1.4.4 *run a classic script* step 8.1).
 #[cfg(feature = "engine")]
 #[test]
 fn import_scripts_throws_a_syntax_error_for_a_source_that_does_not_parse() {

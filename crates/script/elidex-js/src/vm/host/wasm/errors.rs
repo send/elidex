@@ -2,11 +2,9 @@
 //! plus the [`wasm_error_to_js_value`] marshalling helper —
 //! slot `#11-wasm-vm` / D-16, plan-memo §5 Stage 2.2.
 //!
-//! Per WASM JS API §5.10 "Error Objects", the 3 classes are
-//! Error-subclass constructors with `name` / `message` / `stack` —
-//! `instanceof Error` holds because each prototype chains to
-//! `Error.prototype`.  §5.10 only enumerates the class set; the
-//! cause→class mapping is:
+//! WASM JS API §5.10 "Error Objects" gives each of the 3 classes the
+//! NativeError Object Structure (ECMA-262 §20.5.6).  It does not say which
+//! failure gives which class; the cause→class mapping is:
 //!
 //! - `CompileError`: §5.1 step 3 ("If module is error, throw a
 //!   CompileError exception") + §5.2 validate inner step 3 (when

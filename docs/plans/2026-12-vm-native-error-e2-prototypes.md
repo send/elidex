@@ -82,7 +82,8 @@ text does not change. `InternalError` has no class in any spec and stays an `Err
 `importScripts` compiles the imported source (`vm/host/worker_scope.rs`), and a parse error arrives as a plain `Error`.
 The spec asks for a SyntaxError: ParseScript (ECMA-262 §16.1.5) returns SyntaxError objects, *create a classic script*
 step 11.1 stores the first as the error to rethrow, and *run a classic script* steps 6 and 8.1 (HTML §8.1.4.4) rethrow
-it.
+it when the script's muted errors is false. `importScripts` loads only same-origin scripts today, whose muted errors is
+false; with muted errors true, step 8.2 throws a "NetworkError" DOMException instead.
 
 So `error_class()` has one arm more, from `CompileError` to `SyntaxError`. It is the choice of a class at a construction
 site, which is axis B. `Display` keeps its own arm for `CompileError`, so the text on the Rust side does not change.
@@ -231,7 +232,7 @@ and 943 lines. "Red" is the expected result at the base; the implementation runs
 | Cell | Asserts | Base |
 |---|---|---|
 | T-SHAPE | In a window, a dedicated worker and a service worker, for `Error`, the six classes and AggregateError: the prototypes are pairwise distinct; the parent of each prototype and constructor; own `constructor`, `name`, `message` with value and attributes; the attributes of `prototype`; the constructor's own `name`, its value and { ¬W, ¬E, C } (green at the base); the prototypes tag `[object Object]` | red |
-| T-WASM-SHAPE | The three Wasm classes, in the same three realms: the parent of constructor and prototype, `name`, `message`; `prototype.constructor` is own and is the same constructor; the constructor's own `name` as in T-SHAPE. The attributes of `prototype.constructor` are installer PR 4's and are not asserted | red (constructor's parent) |
+| T-WASM-SHAPE | The three Wasm classes, in the same three realms: the parent of constructor and prototype, `name`, `message`; `prototype.constructor` is own and is the same constructor; the constructor's own `name` as in T-SHAPE; the property on `WebAssembly` is { W, ¬E, C }. The attributes of `prototype.constructor` are installer PR 4's and are not asserted | red (constructor's parent) |
 | T-MAKE | For each of the eleven classes, with and without `new`: the prototype is the class's; own names are `message` when given (plus `errors` for AggregateError), and no `message` when it is absent or `undefined`. For AggregateError these are `AggregateError([])` and `AggregateError([], undefined)` | red |
 | T-AGG-NOARG | `AggregateError()`, with and without `new`, throws an error with %TypeError.prototype% (§20.5.7.1.1 step 5, GetIterator of `undefined`) | red (the prototype) |
 | T-THROW | One script for each class: `null.x`, an undeclared name, `new Array(-1)`, `JSON.parse('{')`, `decodeURIComponent('%')`. The caught error's prototype is the class's and its only own name is `message` | red |
@@ -353,7 +354,7 @@ it. T-THROW-KIND checks every kind, so no class depends on such a test.
 Commits:
 
 1. A pure move that splits `vm/tests/tests_string_complement.rs` (1039 lines; about 770 after it). Its seams, from its
-   own banners and test names: "Global URI encoding/decoding" (10 tests) goes to `tests_uri.rs` (NEW); "BoundFunction
+   own banners and test names: "Global URI encoding/decoding" (12 tests) goes to `tests_uri.rs` (NEW); "BoundFunction
    [[Construct]]" and the other `bind_*` tests (10) go to `tests_bound_function.rs` (NEW); the four error tests
    ("SyntaxError / URIError constructors", `new_error_undefined_…`, `error_to_string_…`) go to
    `tests_error_prototypes.rs`, which this commit makes.
