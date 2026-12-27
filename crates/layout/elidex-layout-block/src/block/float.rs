@@ -7,6 +7,8 @@ use std::cell::RefCell;
 
 use elidex_plugin::{Clear, Float, Point, Rect};
 
+use crate::FIT_SLACK;
+
 /// A placed float stored as a `Rect` in **abstract** coordinates.
 ///
 /// `FloatContext` itself is axis-agnostic: it treats its `containing_width`
@@ -17,11 +19,6 @@ use elidex_plugin::{Clear, Float, Point, Rect};
 /// This means `float: left` = inline-start and `float: right` = inline-end
 /// regardless of writing mode (CSS Writing Modes L3 §3.3).
 type PlacedFloat = Rect;
-
-/// How much wider than its room a float may be and still fit. The specification has no such
-/// rule; it is elidex's choice. A box that takes the width of its floats is as wide as their
-/// rounded sum, and what the first ones leave of it can be a little less than the last one.
-const FIT_SLACK: f32 = 1.0 / 64.0;
 
 /// Extension helpers for `PlacedFloat`.
 trait PlacedFloatExt {
@@ -358,6 +355,18 @@ mod tests {
         // Second float doesn't fit beside the first (250 + 250 > 400).
         let pos = ctx.place_float(Float::Left, 250.0, 100.0, 0.0);
         assert_eq!(pos.y, 100.0); // Drops below the first float
+    }
+
+    #[test]
+    fn a_float_fits_in_a_room_up_to_the_slack_too_narrow() {
+        for side in [Float::Left, Float::Right] {
+            for (missing, y) in [(1.0 / 64.0, 0.0), (1.25 / 64.0, 100.0)] {
+                let mut ctx = FloatContext::new(800.0);
+                ctx.place_float(side, 700.0, 100.0, 0.0);
+                let pos = ctx.place_float(side, 100.0 + missing, 100.0, 0.0);
+                assert_eq!(pos.y, y, "{side:?}, {missing} missing");
+            }
+        }
     }
 
     #[test]
