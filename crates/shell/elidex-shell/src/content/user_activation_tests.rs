@@ -87,7 +87,7 @@ fn move_to_thread(
             generation: crate::DocumentActivation::new(true).generation,
             needs_animation_frame: false,
             channel: parent,
-            display_list: elidex_render::DisplayList::default(),
+            display_list: std::sync::Arc::default(),
             thread: None,
         });
     child

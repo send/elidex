@@ -533,7 +533,7 @@ fn register_iframe_entry(
     let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.run_initial_scripts();
-        let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
+        let arc_dl = std::sync::Arc::clone(&ip.pipeline.display_list);
         ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
         set_iframe_display_list(&mut state.pipeline.dom, entity, arc_dl);
         // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).

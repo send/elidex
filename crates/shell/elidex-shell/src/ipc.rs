@@ -521,7 +521,7 @@ pub enum ImeKind {
 #[derive(Debug)]
 pub enum ContentToBrowser {
     /// A new display list is ready for rendering.
-    DisplayListReady(DisplayList),
+    DisplayListReady(Arc<DisplayList>),
     /// The page title changed.
     TitleChanged(String),
     /// Navigation state changed (for chrome back/forward button states).

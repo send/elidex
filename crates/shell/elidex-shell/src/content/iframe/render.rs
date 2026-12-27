@@ -37,7 +37,7 @@ pub(in crate::content) fn re_render_all_iframes(state: &mut crate::content::Cont
             if ip.needs_render {
                 ip.pipeline.render_after_tasks();
                 ip.needs_render = false;
-                let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
+                let arc_dl = std::sync::Arc::clone(&ip.pipeline.display_list);
                 ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
                 updated.push((entity, arc_dl));
             }

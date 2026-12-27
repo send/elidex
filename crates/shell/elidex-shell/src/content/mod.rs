@@ -26,6 +26,7 @@ mod user_activation_tests;
 #[cfg(test)]
 mod visibility_tests;
 
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -149,9 +150,9 @@ impl ContentState {
 
     /// Send the current display list to the browser thread (+ wake).
     fn send_display_list(&self) {
-        self.notify_browser(ContentToBrowser::DisplayListReady(
-            self.pipeline.display_list.clone(),
-        ));
+        self.notify_browser(ContentToBrowser::DisplayListReady(Arc::clone(
+            &self.pipeline.display_list,
+        )));
     }
 
     /// Send current navigation state (`can_go_back`/`can_go_forward`) (+ wake).
@@ -372,9 +373,7 @@ impl ContentState {
         let clamped_offset = self.viewport_scroll.scroll_offset;
         if pending_scroll.is_some() || clamped_offset != pre_clamp_offset {
             self.pipeline.scroll_offset = clamped_offset;
-            self.pipeline
-                .display_list
-                .update_scroll_offset(clamped_offset);
+            Arc::make_mut(&mut self.pipeline.display_list).update_scroll_offset(clamped_offset);
             self.echo_viewport_scroll();
         }
 
@@ -431,12 +430,7 @@ impl ContentState {
         // Rebuild the parent display list if iframes were added/removed/navigated,
         // since the display list was already built before iframe mutations were processed.
         if iframes_changed || lazy_loaded {
-            self.pipeline.display_list = elidex_render::build_display_list_with_scroll(
-                &self.pipeline.dom,
-                &self.pipeline.font_db,
-                self.pipeline.caret_visible,
-                self.pipeline.scroll_offset,
-            );
+            self.pipeline.display_list = crate::display_list(&self.pipeline);
         }
     }
 

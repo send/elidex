@@ -149,7 +149,7 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
         generation: activation.generation,
         needs_animation_frame: false,
         channel: parent,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: std::sync::Arc::default(),
         thread: None,
     });
     state
@@ -203,7 +203,7 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         generation,
         needs_animation_frame: true,
         channel: parent,
-        display_list: elidex_render::DisplayList::default(),
+        display_list: std::sync::Arc::default(),
         thread: None,
     });
     state

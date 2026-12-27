@@ -4,6 +4,8 @@
 //! hit-tested entity up to the viewport. Step 3 implements viewport-level
 //! scrolling only; element-level scroll containers will be added in Step 5.
 
+use std::sync::Arc;
+
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_layout::{screen_content_extent, HitTestQuery};
 use elidex_plugin::{LayoutBox, Point, Vector};
@@ -65,14 +67,14 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         // exclusion included).
         let had_scroll_wrapper = so.x.abs() > f32::EPSILON || so.y.abs() > f32::EPSILON;
         if had_scroll_wrapper {
-            state.pipeline.display_list.update_scroll_offset(new_offset);
+            Arc::make_mut(&mut state.pipeline.display_list).update_scroll_offset(new_offset);
         } else {
-            state.pipeline.display_list = elidex_render::build_display_list_with_scroll(
+            state.pipeline.display_list = Arc::new(elidex_render::build_display_list_with_scroll(
                 &state.pipeline.dom,
                 &state.pipeline.font_db,
                 state.pipeline.caret_visible,
                 new_offset,
-            );
+            ));
         }
         state.send_display_list();
     }

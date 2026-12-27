@@ -456,7 +456,7 @@ pub(in crate::content) fn make_out_of_process_entry(
             generation: activation.generation,
             needs_animation_frame: true,
             channel: parent_chan,
-            display_list: elidex_render::DisplayList::default(),
+            display_list: std::sync::Arc::default(),
             thread: Some(thread),
         }),
         // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
