@@ -173,7 +173,10 @@ fn contribution(
     count_measure(child);
     let style = get_style(dom, child);
     let horizontal = container_flow.is_horizontal();
-    let own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
+    let mut own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
+    if env.in_cell_question && matches!(own.preferred, Stated::Cyclic(_)) {
+        own.preferred = Stated::Auto;
+    }
     if style.writing_mode.is_horizontal() != horizontal {
         // The child's block size: a length, or else that of a probe layout at its max-content
         // inline size. The rows of a table can make it larger than its length (CSS Tables 3

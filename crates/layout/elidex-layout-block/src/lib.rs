@@ -703,6 +703,9 @@ pub struct LayoutEnv<'a> {
     pub is_probe: bool,
     /// Whether the intrinsic measure may lay out a box.
     pub no_probe: NoProbe,
+    /// Whether the measure is of what a table cell holds: a percentage width is "considered to
+    /// have an auto width" there (CSS Tables 3 §3.8.3). It ends with the environment.
+    pub in_cell_question: bool,
     /// Whether the boxes laid out in this environment are children of a cell being measured
     /// ([`LayoutInput::measures_cell`]).
     pub measures_cell: bool,
@@ -721,6 +724,7 @@ impl<'a> LayoutEnv<'a> {
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
             no_probe: NoProbe::Off,
+            in_cell_question: false,
             measures_cell: input.measures_cell(),
         }
     }

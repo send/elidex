@@ -879,6 +879,7 @@ fn a_box_broken_over_two_pages_is_centred_on_both() {
             layout_generation: 0,
             is_probe: false,
             no_probe: elidex_layout_block::NoProbe::Off,
+            in_cell_question: false,
             measures_cell: false,
         };
         let basis = PercentageBasis::horizontal(CssSize::width_only(CONTAINER));

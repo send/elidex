@@ -53,6 +53,7 @@ impl LayoutEnv<'_> {
     #[must_use]
     pub fn deeper_for_cells(&self) -> Self {
         let mut env = self.deeper();
+        env.in_cell_question = true;
         if env.no_probe != NoProbe::Definite {
             env.no_probe = NoProbe::Never;
         }
