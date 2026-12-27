@@ -20,7 +20,10 @@
 //! - `html` — `history` and the worker scope (D-6, D-7, D-10, D-11).
 
 use super::super::error::{report_count::count as count_reports, STACK_EXHAUSTED_MSG};
-use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
+use super::super::resource_limit::{
+    check_frame, count, inject, with_slot_limit, CheckKind, EntryKind, InjectAt, MAX_JS_FRAMES,
+    MAX_STACK_SLOTS,
+};
 use super::super::value::{JsValue, ObjectId, ObjectKind, PromiseStatus, VmError, VmErrorKind};
 use super::super::Vm;
 use crate::bytecode::opcode::Op;

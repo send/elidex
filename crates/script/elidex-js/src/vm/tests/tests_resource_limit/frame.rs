@@ -6,6 +6,10 @@
 //! evaluated before it, in a script of their own.  The numbers below are
 //! literals, with the questions before them listed.
 
+use super::super::super::coroutine_types::FrameCompletion;
+use super::super::super::frame::FrameKind;
+use super::super::super::value::CallMode;
+use super::super::super::VmInner;
 use super::*;
 
 /// What `catch` makes of a refused push.
@@ -481,4 +485,190 @@ fn rl_species_child_reject_that_throws_is_reported() {
     assert_eq!(reports, 1);
     assert_eq!(eval_str(&mut vm, "got.join()"), "RangeError");
     assert!(matches!(status(&mut vm).0, PromiseStatus::Pending));
+}
+
+// ── The limits (§4 D-1, D-2) ────────────────────────────────────────────────
+
+#[test]
+fn rl_the_comparison() {
+    assert!(check_frame(MAX_JS_FRAMES - 1, 0).is_ok());
+    assert!(check_frame(MAX_JS_FRAMES, 0).is_err());
+    assert!(check_frame(0, MAX_STACK_SLOTS - 1).is_ok());
+    assert!(check_frame(0, MAX_STACK_SLOTS).is_err());
+}
+
+/// The slot limit the comparison cells run under.
+const SLOTS: usize = 100;
+
+/// Fill the value stack up to `len` slots, under [`SLOTS`], run `push`, and
+/// drop what it left.
+fn with_stack_of<R>(vm: &mut Vm, len: usize, push: impl FnOnce(&mut Vm) -> R) -> R {
+    assert!(vm.inner.stack.is_empty() && vm.inner.frames.is_empty());
+    vm.inner.stack.resize(len, JsValue::Undefined);
+    let out = with_slot_limit(SLOTS, || push(vm));
+    vm.inner.unwind_to(0, 0);
+    out
+}
+
+#[test]
+fn rl_each_push_passes_below_the_slot_limit_and_refuses_at_it() {
+    let mut vm = vm_with("function f() {} function* g() { yield 1 }");
+    let callee = |vm: &mut Vm| {
+        let id = eval_object(vm, "f");
+        vm.inner.extract_js_callee(id).expect("a JS function")
+    };
+    for (len, passes) in [(SLOTS - 1, true), (SLOTS, false)] {
+        let info = callee(&mut vm);
+        let pushed = with_stack_of(&mut vm, len, |vm| {
+            let this =
+                VmInner::this_env_for_call(info.this_mode, JsValue::Undefined, info.this_env);
+            vm.inner
+                .push_js_call_frame(info, this, 0, 0, None, CallMode::Call)
+        });
+        assert_eq!(pushed.is_ok(), passes, "push_js_call_frame at {len}");
+
+        let info = callee(&mut vm);
+        let entered = with_stack_of(&mut vm, len, |vm| {
+            let this =
+                VmInner::this_env_for_call(info.this_mode, JsValue::Undefined, info.this_env);
+            vm.inner.call_internal(
+                info.func_id,
+                this,
+                &[],
+                info.upvalue_ids,
+                FrameKind::Function,
+                Some(info.callee_obj_id),
+            )
+        });
+        assert_eq!(entered.is_ok(), passes, "call_internal at {len}");
+
+        let generator = eval_object(&mut vm, "var it = g(); it");
+        let resumed = with_stack_of(&mut vm, len, |vm| {
+            vm.inner
+                .resume_generator(generator, FrameCompletion::Normal(JsValue::Undefined))
+        });
+        assert_eq!(resumed.is_ok(), passes, "resume_generator at {len}");
+        if !passes {
+            // Still suspended: it gives its first value.
+            assert_eq!(eval_str(&mut vm, "String(it.next().value)"), "1");
+        }
+    }
+}
+
+#[test]
+fn rl_slot_limit_ends_recursion_with_many_locals() {
+    let locals: Vec<String> = (0..100).map(|i| format!("a{i}")).collect();
+    let mut vm = vm_with(&format!(
+        // Bounded, so that the cell ends without the limit too.
+        "var depth = 0; function f() {{ var {}; if (++depth < 1000) {{ f() }} }}",
+        locals.join(", ")
+    ));
+    with_slot_limit(10_000, || {
+        assert_eq!(
+            eval_str(
+                &mut vm,
+                "var out; try { f() } catch (e) { out = e.name } out"
+            ),
+            "RangeError"
+        );
+    });
+    assert!(eval_bool(&mut vm, "depth > 50 && depth <= 100"));
+}
+
+#[test]
+fn rl_slot_limit_counts_what_a_native_keeps() {
+    let mut vm = vm_with("var a = []; for (let i = 0; i < 2000; i++) a.push(2000 - i);");
+    with_slot_limit(1_000, || {
+        let sort = |call: &str| {
+            format!(
+                "var out = 'sorted'; try {{ a.slice().{call} }} catch (e) {{ out = e.name }} out"
+            )
+        };
+        assert_eq!(
+            eval_str(&mut vm, &sort("sort((x, y) => x - y)")),
+            "RangeError"
+        );
+        assert_eq!(eval_str(&mut vm, &sort("sort()")), "sorted");
+    });
+}
+
+/// A script whose `last` runs in the deepest frame there can be: the script's
+/// own frame, `down`'s `MAX_JS_FRAMES - 1`.
+fn at_the_last_frame(last: &str) -> String {
+    format!(
+        "function down(n) {{ if (n) {{ return down(n - 1) }} {last} }}
+         down({})",
+        MAX_JS_FRAMES - 2
+    )
+}
+
+#[test]
+fn rl_what_resumes_nothing_at_the_real_limit() {
+    let mut vm = vm_with(
+        "var seen = [], ran = 0;
+         function plain() {}
+         function* finished() {} var done = finished(); done.next();
+         function* g() { ran++ }
+         var unstarted = g(), unthrown = g();",
+    );
+    vm.eval(&at_the_last_frame(
+        "var c = 'none';
+         try { done.throw(5) } catch (e) { c = e }
+         seen.push(done.next().done, done.return(7).value, c);
+         c = 'none';
+         try { unthrown.throw(6) } catch (e) { c = e }
+         seen.push(unstarted.return(8).value, c);
+         try { plain() } catch (e) { seen.push(e.name) }",
+    ))
+    .unwrap();
+    assert_eq!(eval_str(&mut vm, "seen.join()"), "true,7,5,8,6,RangeError");
+    assert_eq!(eval_str(&mut vm, "String(ran)"), "0");
+
+    // A running generator, resumed by the last frame but one.
+    let script = format!(
+        "var it, at = [];
+         function* r() {{
+             try {{ it.next() }} catch (e) {{ at.push(e.name) }}
+             try {{ plain() }} catch (e) {{ at.push(e.name) }}
+         }}
+         function down2(n) {{ if (n) {{ return down2(n - 1) }} it = r(); it.next() }}
+         down2({})",
+        MAX_JS_FRAMES - 3
+    );
+    vm.eval(&script).unwrap();
+    assert_eq!(eval_str(&mut vm, "at.join()"), "TypeError,RangeError");
+}
+
+#[test]
+fn rl_async_call_at_the_real_limit_rejects() {
+    let mut vm = vm_with("var out = 'none', threw = 'no'; async function af() {}");
+    vm.eval(&at_the_last_frame(
+        "try { af().catch(e => { out = e.name }) } catch (e) { threw = 'yes' }",
+    ))
+    .unwrap();
+    assert_eq!(eval_str(&mut vm, "out + '/' + threw"), "RangeError/no");
+}
+
+#[test]
+fn rl_a_handler_at_the_limit_has_no_room_of_its_own() {
+    let script = format!(
+        "var seen = [];
+         function g() {{}}
+         function down(n) {{
+             if (n === 0) {{
+                 try {{ g() }} catch (e) {{ seen.push(e.name); g() }}
+                 return
+             }}
+             if (n === 1) {{
+                 try {{ down(0) }} catch (e) {{ seen.push(e.name); g(); seen.push('ran') }}
+                 return
+             }}
+             down(n - 1)
+         }}
+         down({});
+         seen.join()",
+        MAX_JS_FRAMES - 2
+    );
+    let mut vm = Vm::new();
+    assert_eq!(eval_str(&mut vm, &script), "RangeError,RangeError,ran");
 }

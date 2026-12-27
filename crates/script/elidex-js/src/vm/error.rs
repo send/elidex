@@ -10,7 +10,8 @@ use super::coerce;
 use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId};
 use super::VmInner;
 
-/// The message of a stack probe's [`VmErrorKind::ResourceLimit`] error, and
+/// The message of the [`VmErrorKind::ResourceLimit`] error of a stack probe
+/// and of the limit on JS frames and the value stack, and
 /// of the `RangeError` it materialises as (P0 umbrella §4 C-3,
 /// `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).  VM-defined wording:
 /// no spec defines a resource limit.
@@ -38,7 +39,9 @@ pub enum VmErrorKind {
     InternalError,
     /// Compilation error.
     CompileError,
-    /// A stack probe failed or compilation exceeded a bytecode limit.
+    /// A stack probe failed, a frame or the value stack reached its limit
+    /// (`resource_limit::check_frame`), or compilation exceeded a bytecode
+    /// limit.
     /// The step was interrupted there (a throw completion; P0
     /// umbrella §4 C-1, `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
     /// Built by [`VmError::resource_limit`], and from a compiler error of
