@@ -400,14 +400,14 @@ fn filter_return_value_coerces_via_to_uint16() {
     build_simple_tree(&mut vm);
     vm.eval(
         "var filter = function(n) { \
-            if (n.tagName === 'SECTION') return -1; /* -> 65535 -> Skip */\
+            if (n.tagName === 'SECTION') return -1; /* -> 65535 */\
             return NodeFilter.FILTER_ACCEPT; \
          };\
          globalThis.w = document.createTreeWalker(\
              root, NodeFilter.SHOW_ELEMENT, filter);",
     )
     .unwrap();
-    // -1 wraps to 65535 → Skip (descend) so 'P' is visited.
+    // -1 wraps to 65535, which is not FILTER_REJECT, so 'P' is visited.
     assert_eq!(eval_str(&mut vm, "w.nextNode().tagName"), "P");
     vm.unbind();
 }
@@ -650,5 +650,120 @@ fn node_iterator_ancestor_of_root_removed_does_not_escape() {
         !matches!(escaped, super::super::value::JsValue::Boolean(true)),
         "iterator must not escape its configured root subtree"
     );
+    vm.unbind();
+}
+
+#[test]
+fn tree_walker_filters_root_and_stops_at_accepted_parent() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    build_simple_tree(&mut vm);
+    assert_eq!(
+        eval_str(
+            &mut vm,
+            "
+        var w = document.createTreeWalker(root);
+        w.currentNode = section;
+        var result = [w.previousNode() === root, w.currentNode === root];
+        w.currentNode = em;
+        result.push(w.nextSibling() === null, w.currentNode === em);
+        root.insertBefore(aside, section);
+        w.currentNode = p;
+        result.push(w.previousSibling() === null, w.currentNode === p);
+        result.join(',')"
+        ),
+        "true,true,true,true,true,true"
+    );
+    vm.unbind();
+}
+
+#[test]
+fn tree_walker_only_exact_skip_descends_in_child_steps() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    build_simple_tree(&mut vm);
+    for value in ["0", "4", "-1", "NaN", "65539"] {
+        let got = eval_str(
+            &mut vm,
+            &format!(
+                "var w = document.createTreeWalker(root, 1,
+            n => n === section ? {value} : 1);
+            var first = w.firstChild().tagName;
+            w.currentNode = aside;
+            var prev = w.previousSibling().tagName;
+            root.insertBefore(aside, section);
+            w.currentNode = root;
+            var last = w.lastChild().tagName;
+            root.appendChild(aside);
+            [first,prev,last].join(',')"
+            ),
+        );
+        let expected = if value == "65539" {
+            "P,EM,EM"
+        } else {
+            "ASIDE,EM,ASIDE"
+        };
+        assert_eq!(got, expected, "{value}");
+    }
+    vm.unbind();
+}
+
+#[test]
+fn traversal_reentry_checks_only_filtering_and_recovers_after_throw() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    build_simple_tree(&mut vm);
+    for kind in ["TreeWalker", "NodeIterator"] {
+        let got = eval_str(
+            &mut vm,
+            &format!(
+                "var seen = [], first = true;
+            var t = document.create{kind}(root, 1, n => {{
+                if (first) {{
+                    first = false;
+                    if (t.parentNode) seen.push(t.parentNode() === null);
+                    try {{ t.nextNode(); }} catch (e) {{ seen.push(e.name); }}
+                    throw 'outer';
+                }}
+                return 1;
+            }});
+            try {{ t.nextNode(); }} catch (e) {{ seen.push(e); }}
+            seen.push(t.nextNode() !== null);
+            seen.join(',')"
+            ),
+        );
+        let expected = if kind == "TreeWalker" {
+            "true,InvalidStateError,outer,true"
+        } else {
+            "InvalidStateError,outer,true"
+        };
+        assert_eq!(got, expected, "{kind}");
+    }
+    vm.unbind();
+}
+
+#[test]
+fn traversal_activity_is_per_traverser_when_the_callback_is_shared() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    build_simple_tree(&mut vm);
+    let seen = eval_str(
+        &mut vm,
+        "
+        var seen = [], shared = n => {
+            if (n === section && !seen.length) {
+                seen.push('outer');
+                seen.push(inner.nextNode().tagName);
+            }
+            return n === section ? 0 : 1;
+        };
+        var inner = document.createNodeIterator(root, 1, shared);
+        var outer = document.createTreeWalker(root, 1, shared);
+        seen.push(outer.nextNode().tagName);
+        seen.push(inner.nextNode().tagName);
+        seen.push(outer.filter === inner.filter);
+        seen.join(',')",
+    );
+    assert_eq!(seen, "outer,DIV,P,P,true");
     vm.unbind();
 }

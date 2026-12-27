@@ -2,7 +2,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 
-use super::filter::{classify, FilterAction, FilterDecision, FilterError};
+use super::filter::{classify, FilterAction, FilterError, NodeFilterResult};
 use super::{accepts, next_in_preorder, prev_in_preorder};
 
 /// NodeIterator forward step with filter (WHATWG §6.1 "traverse").
@@ -66,14 +66,14 @@ fn traverse_node_iterator_filtered<F: FilterAction>(
             node
         };
         match classify(candidate, state.what_to_show, dom, filter)? {
-            FilterDecision::Accept => {
+            NodeFilterResult::Accept => {
                 state.reference = candidate;
                 state.pointer_before = before;
                 return Ok(Some(candidate));
             }
             // NodeIterator §6.1 has no subtree pruning — Reject ≡ Skip
             // (the algorithm is a flat pre-order walk).
-            FilterDecision::Skip | FilterDecision::Reject => {
+            NodeFilterResult::Skip | NodeFilterResult::Reject | NodeFilterResult::Other => {
                 // Loop continues with `node` already advanced.
             }
         }
@@ -377,11 +377,6 @@ impl NodeIterator {
 /// [`NodeIteratorAdjuster`] so the dispatch-fire path can apply
 /// WHATWG DOM §6.1 "NodeIterator pre-remove steps" synchronously.
 ///
-/// `filter_object_id` is an **opaque** `Option<u64>` carrying the
-/// VM-side `ObjectId` bits.  This crate is engine-indep and must
-/// NOT depend on `vm/object_kind.rs::ObjectId`; the VM-side filter
-/// dispatch (`vm/host/node_filter_dispatch.rs`) converts back via
-/// `ObjectId::from_bits(filter)` at access time.
 #[derive(Debug, Clone)]
 pub struct NodeIteratorState {
     /// `root` per spec §6.1 — never mutates after construction.
@@ -390,16 +385,12 @@ pub struct NodeIteratorState {
     pub what_to_show: u32,
     /// VM-side filter callback `ObjectId` bits, or `None` for
     /// "no filter" (every node ACCEPTed).
-    pub filter_object_id: Option<u64>,
+    pub filter: Option<super::TraversalFilter>,
     /// `referenceNode` per spec §6.1 — adjusted by NodeIterator
     /// pre-remove steps when its tree position is invalidated.
     pub reference: elidex_ecs::Entity,
     /// `pointerBeforeReferenceNode` per spec §6.1.
     pub pointer_before: bool,
-    /// Active-flag for filter re-entrancy detection (spec §6 "is active", *filter a node*
-    /// step 1 — throw `InvalidStateError` if a filter callback
-    /// re-enters the iterator).
-    pub active: bool,
 }
 
 /// `MutationEvent::Remove`-handling adjuster for NodeIterator

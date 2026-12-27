@@ -9,7 +9,9 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_dom_api::traversal::{FilterAction, FilterError, NodeFilterResult};
+use elidex_dom_api::traversal::{
+    FilterAction, FilterActivity, FilterError, NodeFilterResult, TraversalFilter,
+};
 use elidex_ecs::Entity;
 use elidex_script_session::ScriptFailure;
 
@@ -23,7 +25,7 @@ use super::super::VmInner;
 /// each `accept` call must be able to call into the VM, hence the
 /// borrowed reference rather than an owned context.
 ///
-/// `filter_id` is the opaque ObjectId bits of the JS callback, or
+/// `callback` holds the filter identity and activity flag, or
 /// `None` for "no filter" (every node ACCEPTed without callback).
 ///
 /// **The `pending_error` invariant.** `accept` returns
@@ -34,16 +36,16 @@ use super::super::VmInner;
 /// unchanged.
 pub(super) struct JsFilter<'ctx, 'a> {
     pub(super) ctx: &'ctx mut NativeContext<'a>,
-    pub(super) filter_id: Option<u64>,
+    callback: Option<TraversalFilter>,
     /// The error behind a `FilterError::Script` (the invariant above).
     pub(super) pending_error: Option<VmError>,
 }
 
 impl<'ctx, 'a> JsFilter<'ctx, 'a> {
-    pub(super) fn new(ctx: &'ctx mut NativeContext<'a>, filter_id: Option<u64>) -> Self {
+    pub(super) fn new(ctx: &'ctx mut NativeContext<'a>, callback: Option<TraversalFilter>) -> Self {
         Self {
             ctx,
-            filter_id,
+            callback,
             pending_error: None,
         }
     }
@@ -64,13 +66,13 @@ impl<'ctx, 'a> JsFilter<'ctx, 'a> {
 }
 
 impl FilterAction for JsFilter<'_, '_> {
+    fn activity(&self) -> Option<&FilterActivity> {
+        self.callback.as_ref().map(|f| &f.activity)
+    }
+
     fn accept(&mut self, node: Entity) -> Result<NodeFilterResult, FilterError> {
-        // Null filter — every node Accept.
-        let Some(filter_bits) = self.filter_id else {
-            return Ok(NodeFilterResult::Accept);
-        };
-        // Decode opaque bits.
-        let filter_obj = ObjectId(filter_bits as u32);
+        let callback = self.callback.as_ref().expect("classify skips null filters");
+        let filter_obj = ObjectId(callback.callback_bits as u32);
         // Allocate a wrapper for the node.  Wrappers identity-cache
         // by entity, so repeated visits return the same `ObjectId`.
         let wrapper = self.ctx.vm.create_element_wrapper(node);
