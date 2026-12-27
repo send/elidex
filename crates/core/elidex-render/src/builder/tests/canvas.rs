@@ -356,26 +356,30 @@ fn canvas_image_is_confined_to_its_frame() {
         "iframe",
         "display:block;width:80px;height:50px;margin:15px;opacity:.25",
     );
-    dom.world_mut()
-        .insert_one(frame, crate::IframeDisplayList(std::sync::Arc::new(inner)))
-        .unwrap();
+    let doc = dom.get_parent(dom.get_parent(body).unwrap()).unwrap();
+    dom.activate_iframe_containers(doc);
     let outer = screen(&mut dom, Size::new(320., 240.), Vector::<f32>::ZERO);
     assert!(!outer
         .iter()
         .any(|i| matches!(i, DisplayItem::LinearGradient { .. })));
-    let (offset, clip, list) = outer
+    let (navigable, offset, clip) = outer
         .grouped_items()
         .find_map(|(i, groups)| match i {
-            DisplayItem::SubDisplayList { offset, clip, list } => {
+            DisplayItem::Frame {
+                navigable,
+                offset,
+                clip,
+            } => {
                 assert_eq!(groups, [0.25]);
-                Some((*offset, *clip, list))
+                Some((navigable, *offset, *clip))
             }
             _ => None,
         })
         .unwrap();
+    assert_eq!(Some(navigable), dom.iframe_navigable(frame).as_ref());
     assert_eq!(clip, Rect::from_origin_size(offset, size));
     assert!(
-        matches!(list.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
+        matches!(inner.0.as_slice(), [DisplayItem::PushOpacity{alpha:0.5},DisplayItem::LinearGradient{painting_area,..},DisplayItem::PopOpacity] if *painting_area == Rect::from_origin_size(Point::ZERO,size))
     );
 }
 

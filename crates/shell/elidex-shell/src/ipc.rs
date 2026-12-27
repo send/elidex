@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use elidex_css::media::ColorScheme;
 use elidex_plugin::{Point, Size, Vector};
-use elidex_render::DisplayList;
+use elidex_render::PictureUpdate;
 
 pub use elidex_plugin::{channel_pair, LocalChannel};
 
@@ -520,8 +520,8 @@ pub enum ImeKind {
 /// Messages sent from the content thread to the browser thread.
 #[derive(Debug)]
 pub enum ContentToBrowser {
-    /// A new display list is ready for rendering.
-    DisplayListReady(Arc<DisplayList>),
+    /// What is new in the picture of the page and its frames.
+    Picture(PictureUpdate),
     /// The page title changed.
     TitleChanged(String),
     /// Navigation state changed (for chrome back/forward button states).

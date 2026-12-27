@@ -10,7 +10,7 @@
 //! - `referrer` — W3C Referrer Policy computation for child documents
 //! - `thread` — Cross-origin iframe thread event loop
 //! - `lifecycle` — Mutation detection, lazy loading, unloading, DOM scanning
-//! - `render` — Display list management for parent compositing
+//! - `render` — Rendering updates and animation frames of the frames
 //! - `turn` — One turn of a frame's document
 
 mod lifecycle;
@@ -23,9 +23,11 @@ mod turn;
 mod types;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crossbeam_channel::TryRecvError;
-use elidex_ecs::Entity;
+use elidex_ecs::{Entity, NavigableId};
+use elidex_render::{DisplayList, FrameChange};
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
@@ -64,11 +66,14 @@ pub struct IframeRegistry {
     entries: HashMap<Entity, IframeEntry>,
     pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
-    lazy_pending: Vec<(Entity, elidex_ecs::NavigableId)>,
+    lazy_pending: Vec<(Entity, NavigableId)>,
     /// Frame documents that finished loading, oldest first.
     /// `fire_finished_frame_loads` takes them, and skips one that its element no
     /// longer shows.
     finished_documents: Vec<(Entity, crate::DocumentGeneration)>,
+    /// What changed in what the frames show since [`Self::take_changes`], oldest first.
+    /// Each way out of `entries` records [`FrameChange::Ended`] here.
+    changes: Vec<(NavigableId, FrameChange)>,
 }
 
 impl IframeRegistry {
@@ -96,7 +101,10 @@ impl IframeRegistry {
         visible: bool,
         routes: WindowRoutes,
     ) {
-        let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
+        if let Some(replaced) = self.entries.insert(entity, entry) {
+            Self::record_end(&mut self.changes, &replaced);
+        }
+        let entry = self.entries.get_mut(&entity).expect("inserted above");
         match &mut entry.handle {
             IframeHandle::OutOfProcess(oop) => {
                 let _ = oop
@@ -109,7 +117,30 @@ impl IframeRegistry {
 
     /// Remove an iframe entry, returning it if present.
     pub fn remove(&mut self, entity: Entity) -> Option<IframeEntry> {
-        self.entries.remove(&entity)
+        let entry = self.entries.remove(&entity)?;
+        Self::record_end(&mut self.changes, &entry);
+        Some(entry)
+    }
+
+    /// Record that the document of `entry` is shown no more, under the id that the entry
+    /// was registered with. Its element can have another one by now, or none.
+    fn record_end(changes: &mut Vec<(NavigableId, FrameChange)>, entry: &IframeEntry) {
+        if let Some(navigable) = &entry.navigable {
+            changes.push((navigable.clone(), FrameChange::Ended));
+        }
+    }
+
+    /// Record that the frame at `entity` shows `list`.
+    fn show(&mut self, entity: Entity, list: Arc<DisplayList>) {
+        let entry = self.entries.get(&entity);
+        if let Some(navigable) = entry.and_then(|entry| entry.navigable.clone()) {
+            self.changes.push((navigable, FrameChange::Shows(list)));
+        }
+    }
+
+    /// Take the changes for the message that carries them to the browser thread.
+    pub(in crate::content) fn take_changes(&mut self) -> Vec<(NavigableId, FrameChange)> {
+        std::mem::take(&mut self.changes)
     }
 
     /// Get a reference to an iframe entry.
@@ -180,9 +211,7 @@ impl IframeRegistry {
                                 }
                             }
                             // The page does not paint a frame that has its own thread.
-                            IframeToBrowser::DisplayListReady { display_list } => {
-                                drop(display_list);
-                            }
+                            IframeToBrowser::Picture(update) => drop(update),
                             IframeToBrowser::WantsAnimationFrame(wanted) => {
                                 oop.needs_animation_frame = wanted;
                             }
@@ -204,7 +233,11 @@ impl IframeRegistry {
         self.inbox.disconnect_all();
         self.lazy_pending.clear();
         self.finished_documents.clear();
-        std::mem::take(&mut self.entries)
+        let entries = std::mem::take(&mut self.entries);
+        for entry in entries.values() {
+            Self::record_end(&mut self.changes, entry);
+        }
+        entries
     }
 
     /// Destroy all iframes without any event.
@@ -235,7 +268,7 @@ impl IframeRegistry {
     // --- Lazy loading management ---
 
     /// Add an entity to the lazy-pending list.
-    pub fn add_lazy_pending(&mut self, entity: Entity, navigable: elidex_ecs::NavigableId) {
+    pub fn add_lazy_pending(&mut self, entity: Entity, navigable: NavigableId) {
         let pending = (entity, navigable);
         if !self.lazy_pending.contains(&pending) {
             self.lazy_pending.push(pending);
@@ -282,7 +315,6 @@ mod tests {
             nav_controller: NavigationController::new(),
             scroll_state: ScrollState::default(),
             needs_render: false,
-            cached_display_list: None,
         }));
         (
             entity,
@@ -350,7 +382,7 @@ mod tests {
         let (entity, _) = make_test_entry();
 
         assert!(!registry.has_lazy_pending());
-        let id = elidex_ecs::NavigableId::fresh();
+        let id = NavigableId::fresh();
         registry.add_lazy_pending(entity, id.clone());
         assert!(registry.has_lazy_pending());
 

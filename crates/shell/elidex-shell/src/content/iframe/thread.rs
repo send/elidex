@@ -176,9 +176,18 @@ fn render_and_send(
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
 ) {
     pipeline.render_after_tasks();
-    let _ = channel.send(IframeToBrowser::DisplayListReady {
-        display_list: pipeline.display_list.clone(),
-    });
+    send_list(pipeline, channel);
+}
+
+/// Send the parent the document's display list.
+fn send_list(
+    pipeline: &crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) {
+    let _ = channel.send(IframeToBrowser::Picture(elidex_render::PictureUpdate {
+        page: Some(pipeline.display_list.clone()),
+        frames: Vec::new(),
+    }));
 }
 
 /// Tell the parent whether the document needs an animation frame, if that is not what
@@ -384,9 +393,7 @@ pub(in crate::content) fn handle_navigate(
     *pipeline = new_pipeline;
     pipeline.runtime.install_window_routes(routes.clone());
     pipeline.run_initial_scripts();
-    let _ = channel.send(IframeToBrowser::DisplayListReady {
-        display_list: pipeline.display_list.clone(),
-    });
+    send_list(pipeline, channel);
     let _ = channel.send(IframeToBrowser::DocumentLoaded(pipeline.generation));
     true
 }

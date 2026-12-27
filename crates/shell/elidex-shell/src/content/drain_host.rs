@@ -138,21 +138,22 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
 /// destroyed ([`crate::PipelineResult::is_destroyed`]). Because
 /// [`DrainCoordinator`](elidex_navigation::DrainCoordinator) touches the pipeline
 /// ONLY through these `DrainHost` methods, guarding every **pipeline-mutating** seam
-/// at ENTRY makes post-teardown pipeline work impossible BY CONSTRUCTION — the
-/// completeness a post-drain `pump_turn` check cannot give (a check placed AFTER a
-/// compound drain always leaves a "the next seam ran before the check" hole; this
+/// at ENTRY, and [`ContentState::send_picture`] itself, makes post-teardown pipeline
+/// work impossible BY CONSTRUCTION — the completeness a post-drain `pump_turn` check
+/// cannot give (a check placed AFTER a compound drain always leaves a "the next seam ran before the check" hole; this
 /// generalizes the per-seam R8 guards into a provably-complete boundary). The
 /// pipeline-mutating seams and their disposition:
 /// - [`handle_history_action`](Self::handle_history_action) — fails closed at entry.
 /// - [`apply_traversal`](Self::apply_traversal) — fails closed at entry.
 /// - [`route_window_opens`](Self::route_window_opens) — fails closed at entry (HOLE A).
-/// - [`ship_frame`](Self::ship_frame) — fails closed at entry (HOLE B).
+/// - [`ship_frame`](Self::ship_frame) — only sends, and `send_picture` sends nothing for
+///   a destroyed document (HOLE B).
 /// - [`handle_navigation`](Self::handle_navigation) — the teardown *cause*, never a
 ///   victim: it is the ONLY seam whose SW-wait tears our pipeline down, and nothing
 ///   earlier in the same drain does (Phase 1a `route_window_opens` routes to an
 ///   isolated iframe pipeline, Phase 1b `handle_history_action` is same-document
 ///   no-SW), so at its entry the top document is never destroyed and its own pre-nav
-///   `send_display_list` runs on the still-live pipeline BEFORE `handle_navigate`. A
+///   `send_picture` runs on the still-live pipeline BEFORE `handle_navigate`. A
 ///   guard there would be dead code, so it is documented, not added.
 ///
 /// The non-pipeline-mutating seams need no guard: [`traversal_queue`](Self::traversal_queue)
@@ -176,7 +177,7 @@ impl DrainHost for ContentState {
     /// async pump (edge E4).
     fn route_window_opens(&mut self) {
         // A `Shutdown` handled mid-drain (`dispatch_or_buffer_reentrant`) already ran
-        // teardown; do NOT re-render / ship a frame from the torn-down pipeline. Every
+        // teardown; do NOT take the queued opens or re-render the torn-down pipeline. Every
         // pipeline-mutating `DrainHost` seam fails closed at entry (the provable
         // teardown-safety invariant; see the impl-level doc comment). The pump breaks on
         // `is_destroyed` right after the drain (Codex PR#469 R14 / HOLE A).
@@ -192,7 +193,7 @@ impl DrainHost for ContentState {
             if outcome.navigated_iframe {
                 self.re_render();
             }
-            self.send_display_list();
+            self.send_picture();
         }
     }
 
@@ -275,7 +276,7 @@ impl DrainHost for ContentState {
         };
         // Pre-send the current display list (the pushState+nav common case's
         // single send), then the navigation ships its own via `notify_navigation`.
-        self.send_display_list();
+        self.send_picture();
         // `Reload` → `Keep`: rebuild, no cursor advance.
         let cursor_op = match nav_req.nav_type {
             NavigationType::Reload => HistoryCursorOp::Keep,
@@ -303,14 +304,9 @@ impl DrainHost for ContentState {
     }
 
     fn ship_frame(&mut self) {
-        // Fail-closed on a mid-drain teardown: a co-staged Phase-1c `handle_navigation`
-        // SW-wait can tear down before `ship_if_needed` reaches here, and shipping the
-        // torn-down pipeline's display list would surface a dead frame (Codex PR#469 R14
-        // / HOLE B). Same seam-boundary invariant as the other `DrainHost` seams.
-        if self.pipeline.is_destroyed() {
-            return;
-        }
-        self.send_display_list();
+        // A co-staged Phase-1c `handle_navigation` SW-wait can tear down before
+        // `ship_if_needed` reaches here; `send_picture` then sends nothing.
+        self.send_picture();
     }
 }
 

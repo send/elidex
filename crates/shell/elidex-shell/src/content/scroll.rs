@@ -76,7 +76,7 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
                 new_offset,
             ));
         }
-        state.send_display_list();
+        state.send_picture();
     }
 }
 

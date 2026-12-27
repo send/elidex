@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use elidex_ecs::Blob;
-use elidex_plugin::{CssColor, Point, Rect, Size, Vector};
+use elidex_plugin::{CssColor, NavigableId, Point, Rect, Size, Vector};
 use elidex_text::FontData;
 
 /// A positioned glyph in the display list.
@@ -203,17 +203,17 @@ pub enum DisplayItem {
     },
     /// End viewport scroll translation.
     PopScrollOffset,
-    /// Render an iframe's display list at an offset with clipping.
+    /// The box of an `<iframe>`, which shows its content navigable.
     ///
-    /// The sub-list is translated by `offset` and clipped to `clip`.
-    /// Used for compositing iframe content into the parent display list.
-    SubDisplayList {
-        /// Translation offset (iframe content area position in parent coordinates).
+    /// The navigable's list is in the [`Picture`](crate::Picture). It is translated by
+    /// `offset` and clipped to `clip`. With no list there, nothing is drawn.
+    Frame {
+        /// The content navigable (HTML §7.3.1).
+        navigable: NavigableId,
+        /// Position of the content box in the coordinates of this list.
         offset: Point,
-        /// Clipping rectangle (iframe content area bounds).
+        /// The content box.
         clip: Rect,
-        /// The iframe's display list (shared via `Arc` to avoid expensive clones).
-        list: Arc<DisplayList>,
     },
     /// Draw shaped text glyphs.
     Text {
@@ -271,7 +271,7 @@ impl DisplayList {
                 | DisplayItem::PopTransform
                 | DisplayItem::PushScrollOffset { .. }
                 | DisplayItem::PopScrollOffset
-                | DisplayItem::SubDisplayList { .. }
+                | DisplayItem::Frame { .. }
                 | DisplayItem::Text { .. } => out.push((item, groups.clone())),
             }
         }
@@ -317,17 +317,6 @@ impl DisplayList {
         }
     }
 }
-
-/// ECS component attaching an iframe's rendered display list to its parent DOM entity.
-///
-/// Set by the content thread on `<iframe>` entities after their pipeline renders.
-/// The display list builder reads this component to emit `SubDisplayList` items
-/// for compositing iframe content into the parent's display list.
-///
-/// Wrapped in `Arc` to avoid expensive full clones when propagating display lists
-/// between the iframe pipeline and the parent's display list builder.
-#[derive(Clone, Debug)]
-pub struct IframeDisplayList(pub Arc<DisplayList>);
 
 /// Multi-page display list for paged media output.
 ///

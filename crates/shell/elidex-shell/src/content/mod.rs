@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 
 use elidex_ecs::Entity;
 use elidex_navigation::{NavigationController, TraversalQueue};
+use elidex_render::PictureUpdate;
 use elidex_script_session::HostDriver;
 
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -143,6 +144,13 @@ struct ContentState {
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
     /// flush-record stream + `needs_render` bool.
     last_render_dom_version: u64,
+    /// The page's display list sent last. Holding it keeps its address from being used
+    /// again, and makes `Arc::make_mut` patch a copy.
+    sent_list: Option<Arc<elidex_render::DisplayList>>,
+    /// Calls of [`Self::send_picture`] for a document that is not destroyed, with or
+    /// without a message.
+    #[cfg(test)]
+    picture_sends: usize,
 }
 
 impl ContentState {
@@ -150,11 +158,29 @@ impl ContentState {
         let _ = self.channel.send(msg);
     }
 
-    /// Send the current display list to the browser thread (+ wake).
-    fn send_display_list(&self) {
-        self.notify_browser(ContentToBrowser::DisplayListReady(Arc::clone(
-            &self.pipeline.display_list,
-        )));
+    /// Send the browser thread what is new in the picture (+ wake): the page's display
+    /// list if it is not the one sent last, and the changes of its frames. If nothing is
+    /// new, there is no message. A destroyed document sends nothing: the ends of its
+    /// frames would take them out of the last picture, which the tab goes on showing.
+    fn send_picture(&mut self) {
+        if self.pipeline.is_destroyed() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.picture_sends += 1;
+        }
+        let list = &self.pipeline.display_list;
+        let sent = self.sent_list.as_ref();
+        let page = (!sent.is_some_and(|sent| Arc::ptr_eq(sent, list))).then(|| Arc::clone(list));
+        if page.is_some() {
+            self.sent_list.clone_from(&page);
+        }
+        let frames = self.iframes.take_changes();
+        let update = PictureUpdate { page, frames };
+        if !update.is_empty() {
+            self.notify_browser(ContentToBrowser::Picture(update));
+        }
     }
 
     /// Send current navigation state (`can_go_back`/`can_go_forward`) (+ wake).
@@ -180,17 +206,17 @@ impl ContentState {
     }
 
     /// Send all post-navigation notifications to the browser thread
-    /// (title, URL, navigation state, display list).
+    /// (title, URL, navigation state, picture).
     ///
     /// Title and URL come from the current history entry, because an error document
     /// has no URL of its own; with no entry they are skipped.
-    fn notify_navigation(&self) {
+    fn notify_navigation(&mut self) {
         if let Some(url) = self.nav_controller.current_url() {
             self.send_title(crate::chrome::window_title(url));
             self.send_url_changed(url);
         }
         self.send_navigation_state();
-        self.send_display_list();
+        self.send_picture();
     }
 
     /// Push or replace a URL in the navigation controller for a
@@ -251,6 +277,9 @@ impl ContentState {
             // invalidates the fresh (`None`) focusable cache + walks iframes
             // (`scan_initial_iframes` still owns the initial load).
             last_render_dom_version: 0,
+            sent_list: None,
+            #[cfg(test)]
+            picture_sends: 0,
         }
     }
 
@@ -334,8 +363,8 @@ impl ContentState {
         // focus fixup inside `crate::re_render` — see pass 2 below.
         event_handlers::reconcile_focused_iframe(self);
 
-        // Re-render in-process iframes before the parent so child display
-        // lists are up-to-date when the parent composites them.
+        // The update of a frame in this thread runs in the page's. Its new list is
+        // recorded for the message that also carries the page's.
         iframe::re_render_all_iframes(self);
 
         crate::re_render(&mut self.pipeline);
@@ -429,8 +458,9 @@ impl ContentState {
         // Check lazy iframes: load those that have entered the viewport.
         let lazy_loaded = iframe::check_lazy_iframes(self);
 
-        // Rebuild the parent display list if iframes were added/removed/navigated,
-        // since the display list was already built before iframe mutations were processed.
+        // A second list, of what script changed after the first one was built: the
+        // observer callbacks above, and a frame's `load` listener that ran in the rescan.
+        // The message that has a frame's end must show the page as that script left it.
         if iframes_changed || lazy_loaded {
             self.pipeline.display_list = crate::display_list(&self.pipeline);
         }
@@ -600,10 +630,10 @@ fn content_thread_main(
     // Mutation-based detection only catches dynamically added iframes;
     // statically parsed iframes need an explicit initial scan.
     iframe::scan_initial_iframes(&mut state);
-    // Re-render after initial scan so statically parsed iframes are composited
-    // into the parent display list before the first send.
+    // Render after the initial scan, so that the frames have run their first update
+    // before the first send.
     state.re_render();
-    state.send_display_list();
+    state.send_picture();
     event_loop::run_event_loop(&mut state);
 }
 

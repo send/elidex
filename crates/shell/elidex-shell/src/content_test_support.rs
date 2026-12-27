@@ -267,19 +267,36 @@ pub(super) fn drain_browser(browser: &LocalChannel<BrowserToContent, ContentToBr
     while browser.try_recv().is_ok() {}
 }
 
-/// Count the `DisplayListReady` messages currently queued on the browser channel
-/// — the "did the (possibly torn-down) pipeline ship a frame?" witness the
-/// history drain / phase-separation / pump-turn modules measure after a drain.
-pub(super) fn count_display_lists(
-    browser: &LocalChannel<BrowserToContent, ContentToBrowser>,
-) -> usize {
+/// The picture messages queued on the browser channel. A send with nothing new makes
+/// none, so where the page's list was sent before the measured step, this cannot tell a
+/// redundant send from none: [`take_sends`] can.
+pub(super) fn count_pictures(browser: &LocalChannel<BrowserToContent, ContentToBrowser>) -> usize {
     let mut n = 0;
     while let Ok(msg) = browser.try_recv() {
-        if matches!(msg, ContentToBrowser::DisplayListReady(_)) {
+        if matches!(msg, ContentToBrowser::Picture(_)) {
             n += 1;
         }
     }
     n
+}
+
+/// The calls of `send_picture` since the last take, with or without a message. A call for
+/// a destroyed document does not count.
+pub(super) fn take_sends(state: &mut ContentState) -> usize {
+    std::mem::take(&mut state.picture_sends)
+}
+
+/// The page's list in the next message, which must be a picture that has one.
+#[track_caller]
+pub(super) fn next_page_list(
+    browser: &LocalChannel<BrowserToContent, ContentToBrowser>,
+) -> std::sync::Arc<elidex_render::DisplayList> {
+    match browser.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(ContentToBrowser::Picture(elidex_render::PictureUpdate {
+            page: Some(list), ..
+        })) => list,
+        other => panic!("expected a picture with a page list: {other:?}"),
+    }
 }
 
 /// Two same-document entries `[base, /a]` (shared `document_sequence`), cursor on
@@ -434,7 +451,7 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
                     })
                     .unwrap();
             }
-            Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
+            Ok(IframeToBrowser::Picture(_)) => frames += 1,
             Ok(IframeToBrowser::DocumentLoaded(_) | IframeToBrowser::WantsAnimationFrame(_))
             | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,

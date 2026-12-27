@@ -200,7 +200,10 @@ mod tests {
         let mut presented = Vec::new();
         for frame in [std::sync::Arc::default(), latest] {
             content
-                .send(ContentToBrowser::DisplayListReady(frame))
+                .send(ContentToBrowser::Picture(elidex_render::PictureUpdate {
+                    page: Some(frame),
+                    frames: Vec::new(),
+                }))
                 .unwrap();
             app.drain_content_messages();
             assert!(!repaint.begin_frame());
@@ -212,7 +215,8 @@ mod tests {
                     .unwrap()
                     .active_tab()
                     .unwrap()
-                    .display_list
+                    .picture
+                    .page()
                     .len(),
             );
         }

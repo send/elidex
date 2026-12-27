@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use elidex_ecs::ScrollState;
 use elidex_navigation::NavigationController;
 use elidex_plugin::SecurityOrigin;
-use elidex_render::DisplayList;
+use elidex_render::PictureUpdate;
 
 use crate::ipc::LocalChannel;
 use crate::PipelineResult;
@@ -85,10 +85,8 @@ pub enum BrowserToIframe {
 pub enum IframeToBrowser {
     /// Request permission to sample this live document at the next opportunity.
     RequestFrame(crate::DocumentGeneration),
-    /// A new display list is ready for compositing into the parent.
-    DisplayListReady {
-        display_list: std::sync::Arc<DisplayList>,
-    },
+    /// The document's new display list, as the page's list of its own picture.
+    Picture(PictureUpdate),
     /// Whether the document needs an animation frame. Sent when the answer is not the
     /// one told last, which is `true` for a new thread.
     WantsAnimationFrame(bool),
@@ -112,9 +110,6 @@ pub struct InProcessIframe {
     pub scroll_state: ScrollState,
     /// Whether this iframe needs a re-render on the next frame.
     pub needs_render: bool,
-    /// Cached `Arc<DisplayList>` to avoid re-cloning on every parent render.
-    /// Updated only when `needs_render` is true and re-render completes.
-    pub cached_display_list: Option<std::sync::Arc<DisplayList>>,
 }
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.

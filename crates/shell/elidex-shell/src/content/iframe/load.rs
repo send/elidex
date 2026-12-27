@@ -351,7 +351,6 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
             // still owed: a load-time `b.focus(); b.disabled = true;` must be
             // reset on the next frame, not whenever a later writer sets the flag.
             needs_render: true,
-            cached_display_list: None,
         })),
         // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
         // single registry chokepoint); `None` until then.
