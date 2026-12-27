@@ -10,8 +10,8 @@ use super::coerce_ops::{
 };
 use super::frame::{HandlerEntry, Upvalue, UpvalueState};
 use super::value::{
-    FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, UpvalueId, VmError,
-    VmErrorKind,
+    ErrorClass, FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue,
+    UpvalueId, VmError, VmErrorKind,
 };
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
@@ -160,19 +160,10 @@ impl VmInner {
             #[cfg(feature = "engine")]
             VmErrorKind::DomException { name } => self.build_dom_exception(*name, &error.message),
             kind => {
-                let error_name = kind.js_error_class().unwrap_or("Error");
-                let name_id = self.strings.intern(error_name);
+                let class = kind.error_class().unwrap_or(ErrorClass::Error);
+                let name_id = self.strings.intern(class.name());
                 let msg_id = self.strings.intern(&error.message);
-                // Inherit from `Error.prototype` (§20.5.3) so
-                // VM-thrown TypeError/RangeError/... satisfy
-                // `e instanceof Error` and pick up
-                // `Error.prototype.toString`.  Fallback to
-                // `object_prototype` only if `error_prototype` hasn't
-                // been registered yet (register_error_constructors
-                // runs during `register_globals`; the fallback covers
-                // a narrow bootstrap window).
-                let error_obj =
-                    self.create_error_object(self.error_prototype.or(self.object_prototype));
+                let error_obj = self.create_error_object(self.error_prototype_of(class));
                 // §20.5.1.1 step 3 defines `message` only, as `{W, ¬E, C}`
                 // (METHOD); the own `name` is the VM's
                 // (`#11-vm-native-error-prototypes`).

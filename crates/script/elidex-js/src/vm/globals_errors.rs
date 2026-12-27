@@ -11,7 +11,7 @@ use super::natives::{
 };
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
+    ErrorClass, JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
 };
 use super::{NativeFn, VmInner};
 
@@ -34,6 +34,7 @@ impl VmInner {
     /// `globalThis`.  Stores `error_prototype` and
     /// `aggregate_error_prototype` on `VmInner` so later registrations
     /// (Promise.any, AggregateError constructor) can chain to them.
+    #[allow(clippy::too_many_lines)] // one-shot registration of the error classes
     pub(super) fn register_error_constructors(&mut self) {
         // §20.5.3 Error.prototype — shared by Error and the built-in
         // error subclasses (TypeError, RangeError, …) in elidex.  Not
@@ -75,7 +76,18 @@ impl VmInner {
             PropertyValue::Data(JsValue::String(self.well_known.empty)),
             PropertyAttrs::METHOD,
         );
-        self.error_prototype = Some(error_proto);
+        // The six native errors share %Error.prototype%.
+        for class in [
+            ErrorClass::Error,
+            ErrorClass::EvalError,
+            ErrorClass::RangeError,
+            ErrorClass::ReferenceError,
+            ErrorClass::SyntaxError,
+            ErrorClass::TypeError,
+            ErrorClass::UriError,
+        ] {
+            self.error_prototypes[class as usize] = Some(error_proto);
+        }
 
         let ctors: &[(&str, NativeFn)] = &[
             ("Error", native_error_constructor),
@@ -130,7 +142,7 @@ impl VmInner {
             PropertyValue::Data(JsValue::String(self.well_known.empty)),
             PropertyAttrs::METHOD,
         );
-        self.aggregate_error_prototype = Some(agg_proto);
+        self.error_prototypes[ErrorClass::AggregateError as usize] = Some(agg_proto);
 
         let agg_ctor = self
             .create_constructable_function("AggregateError", native_aggregate_error_constructor);
@@ -180,18 +192,16 @@ pub(super) fn serialized_error_name(vm: &VmInner, name: JsValue) -> ErrorName {
 #[cfg(feature = "engine")]
 impl VmInner {
     /// HTML §2.7.7 StructuredDeserialize steps 22.1-22.7: the prototype of the
-    /// error deserialized under `name`. Every arm is `Error.prototype` while the
-    /// native errors share it (`#11-vm-native-error-prototypes`).
-    #[allow(clippy::match_same_arms)] // one arm per step
+    /// error deserialized under `name`.
     pub(super) fn error_intrinsic_prototype(&self, name: ErrorName) -> Option<ObjectId> {
-        match name {
-            ErrorName::Error => self.error_prototype,
-            ErrorName::EvalError => self.error_prototype,
-            ErrorName::RangeError => self.error_prototype,
-            ErrorName::ReferenceError => self.error_prototype,
-            ErrorName::SyntaxError => self.error_prototype,
-            ErrorName::TypeError => self.error_prototype,
-            ErrorName::UriError => self.error_prototype,
-        }
+        self.error_prototype_of(match name {
+            ErrorName::Error => ErrorClass::Error,
+            ErrorName::EvalError => ErrorClass::EvalError,
+            ErrorName::RangeError => ErrorClass::RangeError,
+            ErrorName::ReferenceError => ErrorClass::ReferenceError,
+            ErrorName::SyntaxError => ErrorClass::SyntaxError,
+            ErrorName::TypeError => ErrorClass::TypeError,
+            ErrorName::UriError => ErrorClass::UriError,
+        })
     }
 }

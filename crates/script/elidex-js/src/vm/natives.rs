@@ -6,7 +6,9 @@
 //!
 //! Object-related built-ins are in `natives_object.rs`.
 
-use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError};
+use super::value::{
+    ErrorClass, JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError,
+};
 use super::VmInner;
 
 // -- Global functions -------------------------------------------------------
@@ -499,7 +501,7 @@ fn error_entry(
     args: &[JsValue],
     error_name: &str,
 ) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.error_prototype;
+    let prototype = ctx.vm.error_prototype_of(ErrorClass::Error);
     let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, error_name)
 }
@@ -576,7 +578,7 @@ pub(super) fn native_wasm_compile_error_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.wasm_compile_error_prototype;
+    let prototype = ctx.vm.error_prototype_of(ErrorClass::WasmCompileError);
     let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, "CompileError")
 }
@@ -590,7 +592,7 @@ pub(super) fn native_wasm_link_error_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.wasm_link_error_prototype;
+    let prototype = ctx.vm.error_prototype_of(ErrorClass::WasmLinkError);
     let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, "LinkError")
 }
@@ -604,7 +606,7 @@ pub(super) fn native_wasm_runtime_error_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let prototype = ctx.vm.wasm_runtime_error_prototype;
+    let prototype = ctx.vm.error_prototype_of(ErrorClass::WasmRuntimeError);
     let receiver = error_receiver(ctx, this, prototype);
     error_ctor_impl(ctx, receiver, args, "RuntimeError")
 }
@@ -653,7 +655,7 @@ pub(super) fn native_aggregate_error_constructor(
     // don't leak temp roots on the VM stack when ToString throws.
     let stack_root = ctx.vm.stack.len();
     ctx.vm.stack.push(JsValue::Object(errors_array));
-    let prototype = ctx.vm.aggregate_error_prototype;
+    let prototype = ctx.vm.error_prototype_of(ErrorClass::AggregateError);
     let receiver = error_receiver(ctx, this, prototype);
     ctx.vm.stack.push(JsValue::Object(receiver));
 

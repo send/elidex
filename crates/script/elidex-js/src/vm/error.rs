@@ -16,6 +16,54 @@ use super::VmInner;
 /// no spec defines a resource limit.
 pub const STACK_EXHAUSTED_MSG: &str = "Maximum call stack size exceeded";
 
+/// The classes of error object that the VM makes (ECMA-262 §20.5; WebAssembly
+/// JavaScript Interface §5.10).  Each has its prototype in
+/// `VmInner::error_prototypes`, read with `VmInner::error_prototype_of`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ErrorClass {
+    Error,
+    EvalError,
+    RangeError,
+    ReferenceError,
+    SyntaxError,
+    TypeError,
+    UriError,
+    AggregateError,
+    #[cfg(feature = "engine")]
+    WasmCompileError,
+    #[cfg(feature = "engine")]
+    WasmLinkError,
+    #[cfg(feature = "engine")]
+    WasmRuntimeError,
+}
+
+impl ErrorClass {
+    #[cfg(feature = "engine")]
+    pub(crate) const COUNT: usize = Self::WasmRuntimeError as usize + 1;
+    #[cfg(not(feature = "engine"))]
+    pub(crate) const COUNT: usize = Self::AggregateError as usize + 1;
+
+    /// The `name` of the class.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Error => "Error",
+            Self::EvalError => "EvalError",
+            Self::RangeError => "RangeError",
+            Self::ReferenceError => "ReferenceError",
+            Self::SyntaxError => "SyntaxError",
+            Self::TypeError => "TypeError",
+            Self::UriError => "URIError",
+            Self::AggregateError => "AggregateError",
+            #[cfg(feature = "engine")]
+            Self::WasmCompileError => "CompileError",
+            #[cfg(feature = "engine")]
+            Self::WasmLinkError => "LinkError",
+            #[cfg(feature = "engine")]
+            Self::WasmRuntimeError => "RuntimeError",
+        }
+    }
+}
+
 /// An error raised during VM execution.
 #[derive(Debug)]
 pub struct VmError {
@@ -74,7 +122,7 @@ impl fmt::Display for VmError {
             // instance.  Rust-side logging (swallowed-callback traces)
             // just sees `"DOMException: <message>"`.
             VmErrorKind::DomException { .. } => "DOMException",
-            kind => kind.js_error_class().unwrap_or("Error"),
+            kind => kind.error_class().map_or("Error", ErrorClass::name),
         };
         write!(f, "{prefix}: {}", self.message)
     }
@@ -99,24 +147,29 @@ impl From<crate::compiler::CompileError> for VmError {
 }
 
 impl VmErrorKind {
-    /// The JS error class a kind materialises as in `vm_error_to_thrown`
+    /// The error class a kind materialises as in `vm_error_to_thrown`
     /// (ECMA-262 §20.5.5 Native Error Types Used in This Standard), or
     /// `None` for a kind with no such class of its own (`ThrowValue`,
     /// `InternalError`, `CompileError`, `DomException`).  The one mapping
     /// shared by `Display` and `vm_error_to_thrown`.
-    pub(crate) fn js_error_class(&self) -> Option<&'static str> {
+    pub(crate) fn error_class(&self) -> Option<ErrorClass> {
         match self {
-            Self::TypeError => Some("TypeError"),
-            Self::ReferenceError => Some("ReferenceError"),
-            Self::RangeError | Self::ResourceLimit => Some("RangeError"),
-            Self::SyntaxError => Some("SyntaxError"),
-            Self::UriError => Some("URIError"),
+            Self::TypeError => Some(ErrorClass::TypeError),
+            Self::ReferenceError => Some(ErrorClass::ReferenceError),
+            Self::RangeError | Self::ResourceLimit => Some(ErrorClass::RangeError),
+            Self::SyntaxError => Some(ErrorClass::SyntaxError),
+            Self::UriError => Some(ErrorClass::UriError),
             _ => None,
         }
     }
 }
 
 impl VmInner {
+    /// The prototype of `class`; `None` before the class is registered.
+    pub(crate) fn error_prototype_of(&self, class: ErrorClass) -> Option<ObjectId> {
+        self.error_prototypes[class as usize]
+    }
+
     /// The entry point of HTML *report an exception* (§8.1.4.6) that P0a-1's
     /// callers use, for an error that has no caller to surface to: a
     /// classic script that failed (`ElidexJsEngine::eval`), a

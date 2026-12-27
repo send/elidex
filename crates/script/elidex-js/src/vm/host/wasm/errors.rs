@@ -24,7 +24,7 @@
 
 use elidex_wasm_runtime::{WasmError, WasmErrorKind};
 
-use super::super::super::error::VmError;
+use super::super::super::error::{ErrorClass, VmError};
 use super::super::super::shape::{self, PropertyAttrs};
 use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -54,7 +54,7 @@ impl VmInner {
     /// `register_error_constructors`).
     pub(in crate::vm) fn install_wasm_error_classes(&mut self, wasm_namespace: ObjectId) {
         let error_proto = self
-            .error_prototype
+            .error_prototype_of(ErrorClass::Error)
             .expect("install_wasm_error_classes called before register_error_constructors");
 
         let compile_proto = install_wasm_error_class(
@@ -64,7 +64,7 @@ impl VmInner {
             error_proto,
             super::super::super::natives::native_wasm_compile_error_constructor,
         );
-        self.wasm_compile_error_prototype = Some(compile_proto);
+        self.error_prototypes[ErrorClass::WasmCompileError as usize] = Some(compile_proto);
 
         let link_proto = install_wasm_error_class(
             self,
@@ -73,7 +73,7 @@ impl VmInner {
             error_proto,
             super::super::super::natives::native_wasm_link_error_constructor,
         );
-        self.wasm_link_error_prototype = Some(link_proto);
+        self.error_prototypes[ErrorClass::WasmLinkError as usize] = Some(link_proto);
 
         let runtime_proto = install_wasm_error_class(
             self,
@@ -82,7 +82,7 @@ impl VmInner {
             error_proto,
             super::super::super::natives::native_wasm_runtime_error_constructor,
         );
-        self.wasm_runtime_error_prototype = Some(runtime_proto);
+        self.error_prototypes[ErrorClass::WasmRuntimeError as usize] = Some(runtime_proto);
     }
 }
 
@@ -183,22 +183,20 @@ pub(crate) fn wasm_error_to_js_value(ctx: &mut NativeContext<'_>, err: &WasmErro
     // compile-time review prompt — the wildcard arm is reserved for
     // the truly-unmatchable case and triggers `debug_assert!` so
     // dev/test builds catch silent JS-class drift.
-    let proto = match err.kind() {
-        WasmErrorKind::Compile => ctx.vm.wasm_compile_error_prototype,
-        WasmErrorKind::Link => ctx.vm.wasm_link_error_prototype,
-        WasmErrorKind::Runtime => ctx.vm.wasm_runtime_error_prototype,
+    let class = match err.kind() {
+        WasmErrorKind::Compile => ErrorClass::WasmCompileError,
+        WasmErrorKind::Link => ErrorClass::WasmLinkError,
+        WasmErrorKind::Runtime => ErrorClass::WasmRuntimeError,
         _ => {
             debug_assert!(
                 false,
                 "new WasmErrorKind variant unmapped to JS class — wire a Compile/Link/Runtime fanout decision per #11-wasm-exception-handling"
             );
-            ctx.vm.wasm_runtime_error_prototype
+            ErrorClass::WasmRuntimeError
         }
     };
-    let proto = proto.expect(
-        "wasm error prototypes populated by install_wasm_error_classes during register_globals",
-    );
-    let instance = ctx.vm.create_error_object(Some(proto));
+    let prototype = ctx.vm.error_prototype_of(class);
+    let instance = ctx.vm.create_error_object(prototype);
     let message_sid = ctx.intern(err.message());
     let message_key = PropertyKey::String(ctx.vm.well_known.message);
     ctx.vm.define_shaped_property(
