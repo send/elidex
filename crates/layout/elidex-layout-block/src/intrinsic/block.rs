@@ -110,7 +110,10 @@ pub(super) fn block_sizes(
     let child_reference = child_reference(style, question.reference());
     let kinds: Vec<FlowChild> = children
         .iter()
-        .map(|&child| crate::block::flow_child(crate::try_get_style(dom, child).as_ref()))
+        .map(|&child| {
+            let style = dom.world().get::<&ComputedStyle>(child).ok();
+            crate::block::flow_child(style.as_deref())
+        })
         .collect();
     let has_block_child = question.beside_blocks
         || kinds
@@ -175,18 +178,24 @@ impl BlockWalk<'_, '_> {
     /// The contribution of a block-level child beside `floats`, which then has the floats
     /// beside what follows it.
     fn block(&self, dom: &mut EcsDom, child: Entity, floats: &mut Floats) -> IntrinsicSizes {
-        let style = crate::get_style(dom, child);
-        floats.clear(style.clear);
         let (flow, reference, room) = (self.flow, self.reference, floats.room);
+        // A child without a style is in a run (`flow_child`).
+        let Ok((clear, float, establishes_bfc)) =
+            dom.world().get::<&ComputedStyle>(child).map(|style| {
+                let establishes_bfc = crate::block::establishes_bfc(&style, flow.writing_mode);
+                (style.clear, style.float, establishes_bfc)
+            })
+        else {
+            return IntrinsicSizes::default();
+        };
+        floats.clear(clear);
         let mut env = self.env.deeper();
         // CSS 2 §9.5: a box that establishes a block formatting context and a replaced one may
         // not overlap a float.
-        if !crate::block::establishes_bfc(&style, flow.writing_mode)
-            && crate::helpers::replaced_size(dom, child, None).is_none()
-        {
+        if !establishes_bfc && crate::helpers::replaced_size(dom, child, None).is_none() {
             return contribution(dom, child, flow, reference, &env, room, Some(floats));
         }
-        let side = (style.float != Float::None).then(|| usize::from(style.float == Float::Right));
+        let side = (float != Float::None).then(|| usize::from(float == Float::Right));
         if floats.skips(side) {
             return IntrinsicSizes::default();
         }
