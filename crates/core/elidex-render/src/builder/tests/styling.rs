@@ -553,40 +553,41 @@ fn image_in_zero_opacity_group() {
 
 #[test]
 #[allow(unused_must_use)]
-fn text_decoration_underline_emits_solid_rect() {
-    let (mut dom, div) = setup_block_element(
-        elidex_plugin::ComputedStyle {
-            display: elidex_plugin::Display::Block,
-            font_family: test_font_family_strings(),
-            text_decoration_line: elidex_plugin::TextDecorationLine {
-                underline: true,
-                ..elidex_plugin::TextDecorationLine::default()
+fn blink_preserves_steady_decorations() {
+    for (blink, underline, expected) in [(true, false, 0), (false, true, 1), (true, true, 1)] {
+        let (mut dom, div) = setup_block_element(
+            elidex_plugin::ComputedStyle {
+                display: elidex_plugin::Display::Block,
+                font_family: test_font_family_strings(),
+                text_decoration_line: elidex_plugin::TextDecorationLine {
+                    underline,
+                    blink,
+                    ..elidex_plugin::TextDecorationLine::default()
+                },
+                ..Default::default()
             },
-            ..Default::default()
-        },
-        elidex_plugin::LayoutBox {
-            content: Rect::new(0.0, 0.0, 800.0, 20.0),
-            ..Default::default()
-        },
-    );
-    let text = dom.create_text_ownerless_fixture("Hello");
-    dom.append_child(div, text);
+            elidex_plugin::LayoutBox {
+                content: Rect::new(0.0, 0.0, 800.0, 20.0),
+                ..Default::default()
+            },
+        );
+        let text = dom.create_text_ownerless_fixture("Hello");
+        dom.append_child(div, text);
 
-    let font_db = elidex_text::FontDatabase::new();
+        let font_db = elidex_text::FontDatabase::new();
 
-    let dl = build_display_list(&dom, &font_db);
-    // Should have: Text item + SolidRect for underline.
-    let text_count =
-        dl.0.iter()
-            .filter(|i| matches!(i, crate::display_list::DisplayItem::Text { .. }))
-            .count();
-    let rect_count =
-        dl.0.iter()
-            .filter(|i| matches!(i, crate::display_list::DisplayItem::SolidRect { .. }))
-            .count();
-    assert_eq!(text_count, 1);
-    // At least 1 rect for underline (no background since transparent).
-    assert!(rect_count >= 1, "expected underline rect, got {rect_count}");
+        let dl = build_display_list(&dom, &font_db);
+        let text_count =
+            dl.0.iter()
+                .filter(|i| matches!(i, crate::display_list::DisplayItem::Text { .. }))
+                .count();
+        let rect_count =
+            dl.0.iter()
+                .filter(|i| matches!(i, crate::display_list::DisplayItem::SolidRect { .. }))
+                .count();
+        assert_eq!(text_count, 1);
+        assert_eq!(rect_count, expected);
+    }
 }
 
 // ---------------------------------------------------------------------------

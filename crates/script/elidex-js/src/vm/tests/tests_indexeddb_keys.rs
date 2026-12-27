@@ -6,7 +6,7 @@
 
 use super::super::host::array_buffer::array_buffer_detach;
 use super::helpers::signal_id;
-use super::tests_indexeddb_common::{eval_string, with_vm, ATTEMPT};
+use super::tests_indexeddb_common::{eval_string, with_vm, ATTEMPT, STORED};
 
 /// `show(key)`: the type and value of a key, in a form that tells every two
 /// different keys apart.  `error(f)`: what `f` throws, or `ok`.
@@ -223,8 +223,7 @@ fn a_string_with_an_unpaired_surrogate_is_a_key() {
         got,
         "-1; 1; one; keys=[string d800,string fffd,[string 61.dfff]]"
     );
-    // In-line: the storage form holds such a value, unless an index reads it
-    // (`an_unreadable_value_fails_the_put_to_an_indexed_store`).
+    // In-line: the value that holds it is stored with it.
     let got = run_with(
         "('s', { keyPath: 'id' })",
         "log('put', s.put({ id: '\\uD800' }));
@@ -312,30 +311,45 @@ fn an_array_that_is_too_deep_is_refused_before_its_elements_are_read() {
     assert_eq!(got, "read 64; ok; DataError");
 }
 
-/// A value that holds a Date or a buffer is refused by the storage form, also
-/// where its key path or an index would make a key of it
-/// (`#11-idb-structured-clone-storage`: the specification stores it).
+/// A value that holds a Date or a buffer is stored and read back equal, also
+/// where its key path or an index makes a key of it.
 #[test]
-fn a_value_holding_a_date_or_binary_key_is_still_refused() {
+fn a_value_holding_a_date_or_binary_key_is_stored() {
     for (key, _) in DATE_AND_BINARY {
-        for (options, value, out_of_line) in [
-            ("{ keyPath: 'id' }", "{ id: k }", ""),
-            ("{ keyPath: 'id', autoIncrement: true }", "{ id: k }", ""),
-            ("{ keyPath: '' }", "k", ""),
-            ("{ keyPath: 'a.k' }", "{ a: Object.assign([1], { k }) }", ""),
-            ("{}", "{ x: k }", ", 1"),
+        for (options, value, out_of_line, at, indexed) in [
+            ("{ keyPath: 'id' }", "{ id: k }", "", "k", 0),
+            (
+                "{ keyPath: 'id', autoIncrement: true }",
+                "{ id: k }",
+                "",
+                "k",
+                0,
+            ),
+            ("{ keyPath: '' }", "k", "", "k", 0),
+            (
+                "{ keyPath: 'a.k' }",
+                "{ a: Object.assign([1], { k }) }",
+                "",
+                "k",
+                0,
+            ),
+            ("{}", "{ x: k }", ", 1", "1", 1),
         ] {
             let got = run_with(
                 &format!("('s', {options}).createIndex('i', 'x')"),
                 &format!(
-                    "const k = {key};
-                     attempt('put', () => s.put({value}{out_of_line}));
-                     attempt('add', () => s.add({value}{out_of_line}));
-                     log('count', s.count());"
+                    "{STORED}
+                     const k = {key}, v = {value}, want = show(v);
+                     try {{ s.put(v{out_of_line}); }} catch (e) {{ __log.push(e.name); }}
+                     const g = s.get({at});
+                     g.onsuccess = () => __log.push('same ' + (show(g.result) === want));
+                     log('count', s.count());
+                     log('indexed', s.index('i').count());"
                 ),
             );
             assert_eq!(
-                got, "put:DataCloneError; add:DataCloneError; count=0",
+                got,
+                format!("same true; count=1; indexed={indexed}"),
                 "{key} {options}"
             );
         }

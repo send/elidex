@@ -208,3 +208,88 @@ fn rule_width_integer_boundary_after_font_conversion() {
     let (_, below) = rules("", "column-rule:solid 4.99px", 1.);
     assert_eq!(below.column_rule_width, 4.);
 }
+
+#[test]
+fn multicol_samples_use_computed_endpoints() {
+    use elidex_css_anim::{
+        apply::apply_animated_value,
+        engine::{AnimationEngine, KeyframeTarget},
+        parse::parse_keyframes_with_registry,
+    };
+    let registry = default_css_property_registry();
+    let rule = parse_keyframes_with_registry(
+        "columns",
+        "from {column-count:2; column-width:2em; column-rule:solid calc(.5px) currentcolor}
+         to {column-count:5; column-width:calc(60px); column-rule:solid .5px red}",
+        Some(registry),
+    );
+    let mut engine = AnimationEngine::new();
+    engine.register_keyframes_with_registry(rule, Some(registry));
+    let ctx = elidex_plugin::ResolveContext {
+        em_base: 10.,
+        resolution_dppx: 1.5,
+        ..Default::default()
+    };
+    let underlying =
+        std::collections::HashMap::from([("color".into(), CssValue::Color(CssColor::BLUE))]);
+    let target = KeyframeTarget {
+        line_height: 12.,
+        underlying: Some(&underlying),
+        lengths: &ctx,
+        font_lengths: &ctx,
+        defaulted: &|_, _| panic!("no defaulting"),
+    };
+    for (progress, count, width, color) in [
+        (0., 2, 20., CssColor::BLUE),
+        (0.5, 4, 40., CssColor::rgb(128, 0, 128)),
+        (1., 5, 60., CssColor::RED),
+    ] {
+        let mut style = ComputedStyle::default();
+        let values = engine.keyframe_values_for_target("columns", progress, None, &target);
+
+        for (name, value) in values {
+            apply_animated_value(&mut style, &name, &value);
+        }
+        assert_eq!(style.column_count, Some(count));
+        assert_eq!(style.column_width, Dimension::Length(width));
+        assert_eq!(style.column_rule_width, 1. / 1.5);
+        assert_eq!(style.column_rule_color, color);
+    }
+}
+
+#[test]
+fn multicol_samples_preserve_computed_rule_widths() {
+    use elidex_css_anim::{
+        engine::{AnimationEngine, KeyframeTarget},
+        parse::parse_keyframes_with_registry,
+    };
+    let registry = default_css_property_registry();
+    let rule =
+        parse_keyframes_with_registry("widths", "to {column-rule-width:inherit}", Some(registry));
+    let mut engine = AnimationEngine::new();
+    engine.register_keyframes_with_registry(rule, Some(registry));
+    let ctx = elidex_plugin::ResolveContext {
+        resolution_dppx: 1.5,
+        ..Default::default()
+    };
+    let name = "column-rule-width";
+    let px = |width| CssValue::Length(width, elidex_plugin::LengthUnit::Px);
+    let underlying = std::collections::HashMap::from([(name.into(), px(1.))]);
+    let target = KeyframeTarget {
+        line_height: 12.,
+        underlying: Some(&underlying),
+        lengths: &ctx,
+        font_lengths: &ctx,
+        defaulted: &|property, keyword| {
+            assert_eq!(property, name);
+            assert_eq!(keyword, &CssValue::Inherit);
+            px(3.)
+        },
+    };
+    for (progress, expected) in [(0., 1.), (0.5, 2.), (1., 3.)] {
+        assert_eq!(
+            engine.keyframe_values_for_target("widths", progress, None, &target),
+            vec![(name.into(), px(expected))]
+        );
+    }
+}

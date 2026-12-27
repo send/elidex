@@ -3,6 +3,8 @@
 //! Compiles a parsed and scope-analyzed ES2020+ program into bytecode
 //! that can be executed by the elidex-js interpreter (M4-10).
 
+#[cfg(test)]
+mod bytecode_pins;
 mod exit;
 mod expr;
 mod expr_assign;

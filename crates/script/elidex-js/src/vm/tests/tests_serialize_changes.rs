@@ -1,11 +1,10 @@
 //! One row for each result that the record changed (the plan
 //! `docs/plans/2026-12-serialized-value-and-idb-storage.md` §5.3, "Changed
-//! results of S2a-1"), and the rows beside them that did not. The value without
-//! end is read, never run.
+//! results of S2a-1"; §5.4 for what is stored), and the rows beside them that did
+//! not. The value without end is read, never run.
 
 #![cfg(feature = "engine")]
 
-use super::super::natives_json::MAX_JSON_DEPTH;
 use super::tests_indexeddb_common::with_vm;
 use super::tests_serialize_results::{clone_script, row, run_out, run_rows, Path, PRELUDE};
 use super::tests_stack_guard::on_thread;
@@ -234,26 +233,21 @@ fn run_writes(rows: &[Stored]) {
     assert!(bad.is_empty(), "failed rows:\n{}", bad.join("\n"));
 }
 
-/// The three bands of `put` by depth: the cap of the JSON form, then the native
-/// stack.
+/// Depth does not limit what is stored.
 #[test]
 fn put_by_depth() {
     on_thread(STACK, || {
-        for (levels, want) in [
-            (MAX_JSON_DEPTH, "stored"),
-            (MAX_JSON_DEPTH + 1, "DataCloneError"),
-            (200_000, "RangeError"),
-        ] {
+        for levels in [2_000, 200_000] {
             let script = write_script(&stored(
                 "",
                 "{}",
                 "var v = nest(LEVELS, inArray, 1);",
                 Write::Put,
-                want,
+                "stored",
             ))
             .replace("LEVELS", &levels.to_string());
             let got = with_vm(|vm| run_out(vm, &script));
-            assert_eq!(got, want, "{levels} levels");
+            assert_eq!(got, "stored", "{levels} levels");
         }
     });
 }
@@ -265,32 +259,18 @@ fn writes_of_a_value_deeper_than_the_native_stack() {
     const BAD_ID: &str = "var v = {id: {}, d: nest(200000, inArray, 1)};";
     const OTHER_ID: &str = "var v = {id: 2, d: nest(200000, inArray, 1)};";
     const BY_ID: &str = "{keyPath: 'id'}";
-    // The clone succeeds, and the JSON form refuses the kind.
-    const REFUSED_BY_JSON: &str = "DataCloneError";
-    // The key check follows the clone and precedes the JSON refusal.
+    // The key check follows the clone.
     const REFUSED_BY_KEY: &str = "DataError";
     on_thread(STACK, || {
         run_writes(&[
-            stored(
-                "put of 200,000 Maps",
-                "{}",
-                MAPS,
-                Write::Put,
-                REFUSED_BY_JSON,
-            ),
-            stored(
-                "add of 200,000 Maps",
-                "{}",
-                MAPS,
-                Write::Add,
-                REFUSED_BY_JSON,
-            ),
+            stored("put of 200,000 Maps", "{}", MAPS, Write::Put, "stored"),
+            stored("add of 200,000 Maps", "{}", MAPS, Write::Add, "stored"),
             stored(
                 "update to 200,000 Maps",
                 "{}",
                 MAPS,
                 Write::Update("1, 1"),
-                REFUSED_BY_JSON,
+                "stored",
             ),
             stored(
                 "put without the key",
@@ -344,7 +324,7 @@ const GENERATED: &str = "{keyPath: 'name', autoIncrement: true}";
 #[test]
 fn an_error_that_loses_its_own_name_under_the_key_path() {
     const OWN: &str = "var v = new Error('m'); v.name = 'CompileError';";
-    // The clone has no own `name`, and step 11 precedes the JSON refusal.
+    // The record of an Error has no own `name`.
     const LOSES_ITS_NAME: &str = "DataError";
     let own_record = Write::Update("{name: 'CompileError'}");
     run_writes(&[
@@ -363,26 +343,26 @@ fn an_error_that_loses_its_own_name_under_the_key_path() {
             GENERATED,
             OWN,
             Write::Put,
-            "DataCloneError",
+            "stored",
         ),
         stored(
             "add, own name, generator",
             GENERATED,
             OWN,
             Write::Add,
-            "DataCloneError",
+            "stored",
         ),
     ]);
 }
 
 #[test]
-fn an_error_that_gains_a_name_under_the_key_path() {
+fn an_error_named_by_its_prototype_or_an_accessor_has_no_name_under_the_key_path() {
     const INHERITED: &str = "class G extends TypeError { get name() { return 'TypeError'; } } \
                              var v = new G(); delete v.name;";
     const ACCESSOR: &str = "var v = new Error(); Object.defineProperty(v, 'name', \
                                 {get: () => 'TypeError', configurable: true});";
-    // The key is found, and the value refused.
-    const GAINS_A_NAME: &str = "DataCloneError";
+    // The record of an Error has no own `name`.
+    const NO_NAME: &str = "DataError";
     let six_record = Write::Update("{name: 'TypeError'}");
     run_writes(&[
         stored(
@@ -390,56 +370,44 @@ fn an_error_that_gains_a_name_under_the_key_path() {
             BY_NAME,
             INHERITED,
             Write::Put,
-            GAINS_A_NAME,
+            NO_NAME,
         ),
         stored(
             "add, inherited name",
             BY_NAME,
             INHERITED,
             Write::Add,
-            GAINS_A_NAME,
+            NO_NAME,
         ),
         stored(
             "update, inherited name",
             BY_NAME,
             INHERITED,
             six_record,
-            GAINS_A_NAME,
+            NO_NAME,
         ),
-        stored(
-            "put, accessor name",
-            BY_NAME,
-            ACCESSOR,
-            Write::Put,
-            GAINS_A_NAME,
-        ),
-        stored(
-            "add, accessor name",
-            BY_NAME,
-            ACCESSOR,
-            Write::Add,
-            GAINS_A_NAME,
-        ),
+        stored("put, accessor name", BY_NAME, ACCESSOR, Write::Put, NO_NAME),
+        stored("add, accessor name", BY_NAME, ACCESSOR, Write::Add, NO_NAME),
         stored(
             "update, accessor name",
             BY_NAME,
             ACCESSOR,
             six_record,
-            GAINS_A_NAME,
+            NO_NAME,
         ),
         stored(
             "put, inherited name, generator",
             GENERATED,
             INHERITED,
             Write::Put,
-            "DataCloneError",
+            "stored",
         ),
         stored(
             "add, accessor name, generator",
             GENERATED,
             ACCESSOR,
             Write::Add,
-            "DataCloneError",
+            "stored",
         ),
     ]);
 }

@@ -29,12 +29,11 @@ type Val = Value<StringId>;
 pub(super) fn deserialize(vm: &mut VmInner, mut record: Record) -> Result<JsValue, VmError> {
     debug_assert_eq!(record.check(|s| vm.strings.get(s)), Ok(()));
     let mut targets = Targets::new(vm);
-    let ids: Vec<NodeId> = record.node_ids().collect();
-    for &id in &ids {
+    for id in record.node_ids() {
         let object = targets.create(&mut record, id)?;
         targets.vm.stack.push(JsValue::Object(object));
     }
-    for &id in &ids {
+    for id in record.node_ids() {
         targets.fill(&record, id)?;
     }
     Ok(targets.value(record.root()))

@@ -111,19 +111,43 @@ pub(crate) enum DeferredOutcome {
     Error(ObjectId),
     /// Cursor iteration result (W3C IDB §6.7 "iterate a cursor").  Richer
     /// than a plain `JsValue`: at delivery [`cursor::commit_iteration`] (called
-    /// from [`request::dispatch_idb_deliver`]) reads the cursor's backend
-    /// position and either sets the §4.9 got-value flag + commits the
-    /// `key` / `primaryKey` / `value` attribute snapshots and
-    /// `request.result = cursor` (a record was found), or leaves got-value
-    /// false with `request.result = null` (the cursor is exhausted).
+    /// from [`request::dispatch_idb_deliver`]) either sets the §4.9 got-value
+    /// flag + writes the `key` / `primaryKey` / `value` attributes from
+    /// `record` and `request.result = cursor`, or, with no `record`, leaves
+    /// got-value false with `request.result = null`.
     /// Staged by `openCursor` / `openKeyCursor` and re-staged on the SAME
     /// request by `continue` / `advance` / `continuePrimaryKey` (the
     /// iteration re-fire — plan §3).
-    CursorIteration { cursor_id: ObjectId },
+    CursorIteration {
+        cursor_id: ObjectId,
+        /// The values of the record the cursor is at, made when the operation
+        /// ran and traced by the request.  `None` for an exhausted cursor and
+        /// for an open that has not run.
+        record: Option<IdbRecordValues>,
+    },
     /// A `deleteDatabase()` request succeeded: `success` is an
     /// `IDBVersionChangeEvent` with the version that the database had, 0 if
     /// there was none (§4.3 `deleteDatabase()` step 4.3.2).
     Deleted { old_version: u64 },
+}
+
+/// The `key`, `primaryKey` and `value` attributes of a record: of an
+/// `IDBRecord`, of a cursor, and of the record at which a staged iteration is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IdbRecordValues {
+    pub(crate) key: JsValue,
+    pub(crate) primary_key: JsValue,
+    /// `Undefined` for a key-only cursor.
+    pub(crate) value: JsValue,
+}
+
+impl IdbRecordValues {
+    /// What the attributes are without a record.
+    pub(crate) const UNDEFINED: Self = Self {
+        key: JsValue::Undefined,
+        primary_key: JsValue::Undefined,
+        value: JsValue::Undefined,
+    };
 }
 
 /// Per-`IDBRequest` / `IDBOpenDBRequest` state, keyed in
@@ -309,15 +333,6 @@ pub(crate) struct IdbIndexState {
     pub(crate) object_store: ObjectId,
 }
 
-/// The attribute values of an `IDBRecord`, keyed in
-/// [`super::super::VmInner::idb_record_states`].  A copy that refers to no
-/// connection or document, so neither an unbind nor a new backend clears it.
-pub(crate) struct IdbRecordState {
-    pub(crate) key: JsValue,
-    pub(crate) primary_key: JsValue,
-    pub(crate) value: JsValue,
-}
-
 /// Per-`IDBCursor` / `IDBCursorWithValue` state, keyed in
 /// [`super::super::VmInner::idb_cursor_states`] (§4.9).
 pub(crate) struct IdbCursorState {
@@ -335,13 +350,10 @@ pub(crate) struct IdbCursorState {
     /// `continue`/`advance`/`update`/`delete` (and the double-`continue`
     /// guard — plan §3 DR-2).
     pub(crate) got_value: bool,
-    /// `cursor.key` — §4.9 attribute snapshot committed at delivery (DR-2).
-    pub(crate) key: JsValue,
-    /// `cursor.primaryKey` — snapshot committed at delivery.
-    pub(crate) primary_key: JsValue,
-    /// `cursor.value` (with-value cursors only) — snapshot committed at
-    /// delivery; held across `delete()`/`update()` until the next iteration.
-    pub(crate) value: JsValue,
+    /// `cursor.key` / `primaryKey` / `value` — §4.9 attribute snapshots
+    /// committed at delivery (DR-2); held across `delete()`/`update()` until
+    /// the next iteration.
+    pub(crate) values: IdbRecordValues,
 }
 
 // ---------------------------------------------------------------------------

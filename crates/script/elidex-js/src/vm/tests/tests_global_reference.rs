@@ -16,10 +16,34 @@ use url::Url;
 
 use super::super::Vm;
 use super::assert_eval_string;
-use super::tests_script_evaluation::{assert_refused, assert_true, check_after, run};
+use super::tests_script_evaluation::{self as script_evaluation, run};
 use super::tests_worker::{js_response, with_worker_vm, WORKER_URL};
 use crate::bytecode::disasm::disassemble_script;
 use crate::compiler::compile_script;
+
+/// `script` as strict code: every script of this file is.
+fn strict(script: &str) -> String {
+    format!("'use strict'; {script}")
+}
+
+fn assert_true(vm: &mut Vm, source: &str) {
+    assert_eval_string(vm, &strict(&format!("String({source})")), "true");
+}
+
+fn assert_refused(vm: &mut Vm, source: &str, name: &str) {
+    script_evaluation::assert_refused(vm, &strict(source), name);
+}
+
+fn run_strict(vm: &mut Vm, scripts: &[&str]) {
+    let scripts: Vec<String> = scripts.iter().map(|script| strict(script)).collect();
+    run(vm, &scripts.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+fn check_after(scripts: &[&str], last: &str) {
+    let mut vm = Vm::new();
+    run_strict(&mut vm, scripts);
+    assert_true(&mut vm, last);
+}
 
 /// Run `scripts`, each one script, in a worker that can load `helpers` once
 /// each, then check `last`.
@@ -33,14 +57,16 @@ fn worker_reads(helpers: &[(&str, &'static str)], scripts: &[&str], last: &str, 
         .iter()
         .map(|&(name, body)| {
             let url = format!("https://example.com/app/{name}");
+            // Leaked: the response takes a `&'static` body.
+            let body = strict(body).leak();
             let response = js_response(&url, "text/javascript", body.as_bytes());
             (Url::parse(&url).unwrap(), Ok(response))
         })
         .collect();
     with_worker_vm("", WORKER_URL, true, |vm| {
         vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(responses)));
-        run(vm, scripts);
-        assert_eval_string(vm, last, expected);
+        run_strict(vm, scripts);
+        assert_eval_string(vm, &strict(last), expected);
     });
 }
 
@@ -331,7 +357,7 @@ fn a_write_after_the_declaration_leaves_no_cache_of_the_property() {
 #[test]
 fn a_filled_cache_does_not_write_the_property_of_a_shadowed_name() {
     let mut vm = Vm::new();
-    run(
+    run_strict(
         &mut vm,
         &[
             "globalThis.q = 0;
@@ -341,9 +367,9 @@ fn a_filled_cache_does_not_write_the_property_of_a_shadowed_name() {
             "set(20); add(); inc();",
         ],
     );
-    assert_eval_string(&mut vm, "[globalThis.q, q].join()", "5,22");
-    run(&mut vm, &["set(30); add(); inc();"]);
-    assert_eval_string(&mut vm, "[globalThis.q, q].join()", "5,32");
+    assert_eval_string(&mut vm, &strict("[globalThis.q, q].join()"), "5,22");
+    run_strict(&mut vm, &["set(30); add(); inc();"]);
+    assert_eval_string(&mut vm, &strict("[globalThis.q, q].join()"), "5,32");
 }
 
 /// The right side of each form, or the conversion of the old value for `++`,
@@ -493,7 +519,7 @@ fn what_runs_before_a_name_is_resolved_is_seen_by_it() {
 
 /// The pc and the name of each op of the listing, nested functions included.
 fn ops(source: &str) -> Vec<(u32, String)> {
-    disassemble_script(&compile_script(source).unwrap())
+    disassemble_script(&compile_script(&strict(source)).unwrap())
         .lines()
         .filter_map(|line| {
             let (pc, rest) = line.trim().split_once(": ")?;
@@ -554,7 +580,7 @@ fn the_reference_ops_have_the_line_of_the_name() {
         "0;\nvar [x\n=\n1] = [];",
         "0;\n[x\n=\n1] = [];",
     ] {
-        let script = compile_script(source).unwrap();
+        let script = compile_script(&strict(source)).unwrap();
         let found: Vec<u32> = ops(source)
             .into_iter()
             .filter(|(_, op)| op == "ResolveGlobal" || op == "SetGlobalRef")

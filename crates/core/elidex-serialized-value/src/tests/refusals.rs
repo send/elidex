@@ -239,9 +239,13 @@ fn date_value_is_refused() {
 
 /// A table-form record that names `root` and holds `strings`.
 fn table_record(root: Value<StrId>, strings: &[&str]) -> SerializedValue {
+    let mut table = crate::value::Strings::default();
+    for string in strings {
+        table.push(string.encode_utf16());
+    }
     SerializedValue {
         root,
-        strings: strings.iter().map(|s| s.encode_utf16().collect()).collect(),
+        strings: table,
         nodes: Vec::new(),
         props: Vec::new(),
         values: Vec::new(),
@@ -263,6 +267,52 @@ fn the_rules_of_the_table_form_are_refused() {
         flags: StrId(1),
     });
     assert_eq!(validate_table(&repeated), Err(Invalid::RepeatedString));
+}
+
+/// Up to 64 marks and above are kept by different means.
+#[test]
+fn each_name_and_node_is_marked_in_short_and_long_tables() {
+    for count in [64_u32, 65, 66] {
+        // An Array of `named` strings of a table of `count`.
+        let of_strings = |named: std::ops::Range<u32>| {
+            let texts: Vec<_> = (0..count).map(|i| format!("s{i}")).collect();
+            let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+            let mut record = table_record(Value::Node(NodeId(0)), &texts);
+            record.values = named.map(|i| Value::String(StrId(i))).collect();
+            record.nodes.push(whole_array(record.values.len()));
+            validate_table(&record)
+        };
+        assert_eq!(of_strings(0..count), Ok(()));
+        assert_eq!(of_strings(0..count - 1), Err(Invalid::UnusedString));
+        assert_eq!(of_strings(0..count + 1), Err(Invalid::StringRange));
+
+        // An Array of `named` nodes of `count`, itself the first.
+        let of_nodes = |named: std::ops::Range<u32>| {
+            let mut record = table_record(Value::Node(NodeId(0)), &[]);
+            record.values = named.map(|i| Value::Node(NodeId(i))).collect();
+            record.nodes.push(whole_array(record.values.len()));
+            record.nodes.extend((1..count).map(|_| Node::Boolean(true)));
+            validate_table(&record)
+        };
+        assert_eq!(of_nodes(0..count), Ok(()));
+        assert_eq!(of_nodes(0..count - 1), Err(Invalid::Unreachable));
+        assert_eq!(of_nodes(0..count + 1), Err(Invalid::NodeRange));
+    }
+}
+
+/// An Array whose run is the first `len` of the record's `values`.
+fn whole_array(len: usize) -> Node<StrId> {
+    let len = u32::try_from(len).unwrap();
+    Node::Array {
+        length: len,
+        run: crate::value::Run {
+            start: 0,
+            len,
+            of: std::marker::PhantomData,
+        },
+        rest: Vec::new(),
+        named: Vec::new(),
+    }
 }
 
 #[test]

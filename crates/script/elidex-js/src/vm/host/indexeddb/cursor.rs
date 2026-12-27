@@ -10,7 +10,8 @@
 //!
 //! The §4.9 "got value flag" + the per-iteration `key` / `primaryKey` /
 //! `value` attribute snapshots are VM-side state (the backend has only a live
-//! position).  They are committed at DELIVERY
+//! position).  Their values are made when the operation runs
+//! ([`iteration_record`]) and committed at DELIVERY
 //! ([`commit_iteration`]), never at the synchronous call site, so a
 //! same-handler double-`continue()` correctly throws (the second sees
 //! `got_value == false`) — plan §3 DR-2.
@@ -38,8 +39,8 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, JsCloneValue};
-use super::{object_store, request, IdbCursorState, IdbReadyState};
+use super::value;
+use super::{object_store, record, request, IdbCursorState, IdbReadyState, IdbRecordValues};
 use elidex_indexeddb::RequestOperation;
 
 /// `CursorDirection` → its JS string form (§4.9 `direction`).
@@ -110,77 +111,65 @@ pub(super) fn create_cursor(
             source,
             request: req,
             got_value: false,
-            key: JsValue::Undefined,
-            primary_key: JsValue::Undefined,
-            value: JsValue::Undefined,
+            values: IdbRecordValues::UNDEFINED,
         },
     );
     request::async_execute(ctx, req, txn, RequestOperation::CursorOpen, Some(cursor_id))?;
     Ok(JsValue::Object(req))
 }
 
+/// The values of the record the cursor's backend position is at, made when the
+/// operation has run; `None` when it is exhausted.  The stored value is taken
+/// from the cursor, so this is made once for a position.
+///
+/// # Errors
+///
+/// A stored value that cannot be deserialized.
+pub(super) fn iteration_record(
+    vm: &mut VmInner,
+    cursor_id: ObjectId,
+) -> Result<Option<IdbRecordValues>, VmError> {
+    let Some(state) = vm.idb_cursor_states.get_mut(&cursor_id) else {
+        return Ok(None);
+    };
+    let Some(entry) = state.backend.current() else {
+        return Ok(None);
+    };
+    let (key, primary_key) = (entry.key.clone(), entry.primary_key.clone());
+    // §4.9: a key-only cursor has no `value` attribute, and no value here.
+    let stored = state.backend.take_value();
+    // Nothing else keeps a cursor that is being opened while its values are
+    // allocated.
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(cursor_id));
+    record::record_values(&mut roots, &key, &primary_key, stored).map(Some)
+}
+
 /// W3C IDB §6.7 "iterate a cursor" — the delivery step (called from
 /// `request::dispatch_idb_deliver` for a staged `CursorIteration` outcome).
-/// Reads the cursor's backend position: a record present ⇒ set the got-value
-/// flag, commit the `key` / `primaryKey` / `value` snapshots, and
-/// `request.result = cursor`; exhausted ⇒ got-value stays false, attributes
-/// `undefined`, `request.result = null` (plan §3 DR-2).
-pub(super) fn commit_iteration(vm: &mut VmInner, request_id: ObjectId, cursor_id: ObjectId) {
-    // Snapshot the backend entry out (cloned) so the cursor-state borrow is
-    // released before the marshalling re-borrows `vm`.
-    let (entry, key_only) = match vm.idb_cursor_states.get(&cursor_id) {
-        Some(c) => (
-            c.backend
-                .current()
-                .map(|e| (e.key.clone(), e.primary_key.clone(), e.value.clone())),
-            c.backend.is_key_only(),
-        ),
-        None => return,
+/// With a record: set the got-value flag, write the `key` / `primaryKey` /
+/// `value` attributes, and `request.result = cursor`; exhausted: got-value stays
+/// false, the attributes are `undefined`, `request.result = null`.  It
+/// allocates nothing.
+pub(super) fn commit_iteration(
+    vm: &mut VmInner,
+    request_id: ObjectId,
+    cursor_id: ObjectId,
+    record: Option<IdbRecordValues>,
+) {
+    let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) else {
+        return;
     };
-    if let Some((key, primary_key, value_json)) = entry {
-        // Keep the cursor (the delivery has taken the outcome that named it)
-        // and each converted value rooted while later ones are allocated.
-        let mut roots = vm.push_stack_scope();
-        roots.stack.push(JsValue::Object(cursor_id));
-        let vm = &mut *roots;
-        let key_js = value::idb_key_to_js(vm, &key);
-        vm.stack.push(key_js);
-        let pk_js = value::idb_key_to_js(vm, &primary_key);
-        vm.stack.push(pk_js);
-        // §4.9: `value` is snapshotted only for a with-value cursor; a key-only
-        // cursor has no `value` attribute.
-        let value_js = if key_only {
-            JsValue::Undefined
+    c.got_value = record.is_some();
+    c.values = record.unwrap_or(IdbRecordValues::UNDEFINED);
+    if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
+        st.ready_state = IdbReadyState::Done;
+        st.result = if record.is_some() {
+            JsValue::Object(cursor_id)
         } else {
-            value_json
-                .as_deref()
-                .map_or(JsValue::Undefined, |j| value::json_to_js(vm, j))
+            JsValue::Null
         };
-        if let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) {
-            c.got_value = true;
-            c.key = key_js;
-            c.primary_key = pk_js;
-            c.value = value_js;
-        }
-        if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
-            st.ready_state = IdbReadyState::Done;
-            st.result = JsValue::Object(cursor_id);
-            st.error = None;
-        }
-    } else {
-        // Exhausted: result is null and the cursor's attributes clear; got-value
-        // stays false so a further `continue()` throws InvalidStateError.
-        if let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) {
-            c.got_value = false;
-            c.key = JsValue::Undefined;
-            c.primary_key = JsValue::Undefined;
-            c.value = JsValue::Undefined;
-        }
-        if let Some(st) = vm.idb_request_states.get_mut(&request_id) {
-            st.ready_state = IdbReadyState::Done;
-            st.result = JsValue::Null;
-            st.error = None;
-        }
+        st.error = None;
     }
 }
 
@@ -254,7 +243,7 @@ pub(crate) fn native_cursor_get_key(
         .vm
         .idb_cursor_states
         .get(&id)
-        .map_or(JsValue::Undefined, |c| c.key))
+        .map_or(JsValue::Undefined, |c| c.values.key))
 }
 
 /// `cursor.primaryKey` — the per-iteration primary-key snapshot (§4.9).
@@ -268,7 +257,7 @@ pub(crate) fn native_cursor_get_primary_key(
         .vm
         .idb_cursor_states
         .get(&id)
-        .map_or(JsValue::Undefined, |c| c.primary_key))
+        .map_or(JsValue::Undefined, |c| c.values.primary_key))
 }
 
 /// `cursor.source` → the `IDBObjectStore` / `IDBIndex` (§4.9).
@@ -311,7 +300,7 @@ pub(crate) fn native_cursor_get_value(
         .vm
         .idb_cursor_states
         .get(&id)
-        .map_or(JsValue::Undefined, |c| c.value))
+        .map_or(JsValue::Undefined, |c| c.values.value))
 }
 
 // ---------------------------------------------------------------------------
@@ -517,21 +506,16 @@ pub(crate) fn native_cursor_update(
     let value_arg = value::require_arg(args, 0, "IDBCursor", "update", 1)?;
     let txn = require_writable_cursor(ctx, cursor_id, "update")?;
     // §4.9 update step 8: clone the value (txn inactive during the clone,
-    // §5.11), then re-check active (a getter could have aborted the txn).  The
-    // scope keeps the clone alive until it is stored.
-    let mut roots = ctx.vm.push_stack_scope();
-    let ctx = &mut NativeContext::new_call(&mut roots);
-    let clone = object_store::clone_value_guarded(ctx, txn, value_arg)?;
+    // §5.11), then re-check active (a getter could have aborted the txn).
+    let record = object_store::serialize_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
-    // Step 9, on the clone and before the storage form's own limits.
+    // Step 9, on the clone.
     if let Some((key_path, effective_key)) = in_line_key(ctx, cursor_id)? {
-        let key = extract_key(&mut JsCloneValue(ctx.vm), clone, &key_path, false);
+        let key = extract_key(&record, &key_path, false);
         check_cursor_update_key(&key, &effective_key)
             .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     }
-    let op = RequestOperation::CursorUpdate {
-        value: value::clone_to_json(ctx, clone)?,
-    };
+    let op = RequestOperation::CursorUpdate { value: record };
     // The request's result is the record's primary key.
     request::issue(ctx, cursor_id, txn, op, Some(cursor_id))
 }

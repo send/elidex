@@ -3,14 +3,15 @@
 //! Indexes provide secondary access paths into object stores.
 //! Each index has its own `SQLite` table mapping index-key → primary-key.
 
+use elidex_serialized_value::SerializedValue;
 use rusqlite::{params, OptionalExtension};
-use serde_json::Value;
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
-use crate::key_path::{extract_key, JsonReader, KeyPath, KeyPathEval};
+use crate::key_path::{extract_key_injected, KeyPath, KeyPathEval};
 use crate::key_range::IdbKeyRange;
 use crate::ops::with_savepoint;
+use crate::put_key::InjectedKey;
 use crate::util;
 
 /// Metadata for an index.
@@ -85,6 +86,7 @@ pub fn create_index(
             store_name,
             index_name,
             key_path,
+            unique,
             multi_entry,
         )
     })
@@ -141,22 +143,17 @@ pub fn index_get(
     store_name: &str,
     index_name: &str,
     key: &IdbKey,
-) -> Result<Option<String>, BackendError> {
+) -> Result<Option<SerializedValue>, BackendError> {
     let idx_table = util::index_table_name(db_name, store_name, index_name);
     let data_table = backend.data_table(db_name, store_name);
     let index_key_bytes = key.serialize();
 
-    let result: Option<String> = backend
-        .conn()
-        .query_row(
-            &format!(
-                "SELECT d.value FROM [{idx_table}] i JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE i.index_key = ?1 ORDER BY i.primary_key ASC LIMIT 1"
-            ),
-            params![index_key_bytes],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(result)
+    // LEFT JOIN: an entry whose record is gone reads NULL, which is no value,
+    // and not the record of the next entry.
+    let mut select = backend.conn().prepare(&format!(
+        "SELECT d.value FROM [{idx_table}] i LEFT JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE i.index_key = ?1 ORDER BY i.primary_key ASC LIMIT 1"
+    ))?;
+    util::first_value(&mut select, params![index_key_bytes])
 }
 
 /// Get the primary key for an index key lookup.
@@ -210,19 +207,19 @@ pub fn index_count(
 /// Update all indexes for a store after a record is inserted or updated.
 ///
 /// Returns early if the store has no indexes (avoids unnecessary metadata query).
-pub fn update_indexes_for_put(
+pub(crate) fn update_indexes_for_put(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
     primary_key: &IdbKey,
-    value: &str,
+    value: &SerializedValue,
+    injected: Option<&InjectedKey>,
 ) -> Result<(), BackendError> {
     let indexes = list_index_metas(backend, db_name, store_name)?;
     if indexes.is_empty() {
         return Ok(());
     }
     let pk_bytes = primary_key.serialize();
-    let value = util::parse_stored_value(value, "the index")?;
 
     for idx in &indexes {
         let idx_table = util::index_table_name(db_name, store_name, &idx.name);
@@ -232,28 +229,45 @@ pub fn update_indexes_for_put(
             params![pk_bytes],
         )?;
 
-        // Extract index key(s) from value
-        let index_keys = extract_index_keys(&value, &idx.key_path, idx.multi_entry);
-        for ik in &index_keys {
-            let ik_bytes = ik.serialize();
-            backend
-                .conn()
-                .execute(
-                    &format!("INSERT INTO [{idx_table}] (index_key, primary_key) VALUES (?1, ?2)"),
-                    params![ik_bytes, pk_bytes],
-                )
-                .map_err(|e| match e {
-                    rusqlite::Error::SqliteFailure(err, _)
-                        if err.code == rusqlite::ErrorCode::ConstraintViolation && idx.unique =>
-                    {
-                        BackendError::ConstraintError(format!(
-                            "Unique index '{}' constraint violation",
-                            idx.name
-                        ))
-                    }
-                    other => BackendError::from(other),
-                })?;
-        }
+        let key_path = KeyPath::String(idx.key_path.clone());
+        let index_keys = extract_index_keys(value, &key_path, idx.multi_entry, injected);
+        insert_entries(
+            backend,
+            &idx_table,
+            &idx.name,
+            idx.unique,
+            &index_keys,
+            &pk_bytes,
+        )?;
+    }
+    Ok(())
+}
+
+/// Write the index entries of one record into the table of an index.
+fn insert_entries(
+    backend: &IdbBackend,
+    idx_table: &str,
+    index_name: &str,
+    unique: bool,
+    index_keys: &[IdbKey],
+    pk_bytes: &[u8],
+) -> Result<(), BackendError> {
+    let mut insert = backend.conn().prepare_cached(&format!(
+        "INSERT INTO [{idx_table}] (index_key, primary_key) VALUES (?1, ?2)"
+    ))?;
+    for ik in index_keys {
+        insert
+            .execute(params![ik.serialize(), pk_bytes])
+            .map_err(|e| match e {
+                rusqlite::Error::SqliteFailure(err, _)
+                    if err.code == rusqlite::ErrorCode::ConstraintViolation && unique =>
+                {
+                    BackendError::ConstraintError(format!(
+                        "Unique index '{index_name}' constraint violation"
+                    ))
+                }
+                other => BackendError::from(other),
+            })?;
     }
     Ok(())
 }
@@ -388,12 +402,16 @@ pub fn get_index_meta(
         })
 }
 
-/// The index keys of a stored value (§6.1 "store a record" step 5): none when
-/// the key path yields no valid key; with `multi_entry`, one per subkey of an
-/// array key.
-fn extract_index_keys(value: &Value, key_path: &str, multi_entry: bool) -> Vec<IdbKey> {
-    let key_path = KeyPath::String(key_path.to_owned());
-    match extract_key(&mut JsonReader::default(), value, &key_path, multi_entry) {
+/// The index keys of a value (§6.1 "store a record" step 5): none when the key
+/// path yields no valid key; with `multi_entry`, one per subkey of an array key.
+/// `injected` is the generated key that the record does not hold.
+fn extract_index_keys(
+    value: &SerializedValue,
+    key_path: &KeyPath,
+    multi_entry: bool,
+    injected: Option<&InjectedKey>,
+) -> Vec<IdbKey> {
+    match extract_key_injected(value, key_path, multi_entry, injected) {
         KeyPathEval::Key(IdbKey::Array(subkeys)) if multi_entry => subkeys,
         KeyPathEval::Key(key) => vec![key],
         KeyPathEval::Failure | KeyPathEval::Invalid => Vec::new(),
@@ -407,51 +425,30 @@ fn populate_index(
     store_name: &str,
     index_name: &str,
     key_path: &str,
+    unique: bool,
     multi_entry: bool,
 ) -> Result<(), BackendError> {
     let data_table = backend.data_table(db_name, store_name);
     let idx_table = util::index_table_name(db_name, store_name, index_name);
 
+    let key_path = KeyPath::String(key_path.to_owned());
+
     let mut stmt = backend
         .conn()
         .prepare(&format!("SELECT key_data, value FROM [{data_table}]"))?;
-    let rows = stmt
-        .query_map([], |row| {
-            let pk: Vec<u8> = row.get(0)?;
-            let val: String = row.get(1)?;
-            Ok((pk, val))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // Look up whether this index is unique (needed for error mapping).
-    let is_unique =
-        get_index_meta(backend, db_name, store_name, index_name).is_ok_and(|m| m.unique);
-
-    for (pk_bytes, value) in &rows {
-        let index_keys = extract_index_keys(
-            &util::parse_stored_value(value, "the index")?,
-            key_path,
-            multi_entry,
-        );
-        for ik in &index_keys {
-            let ik_bytes = ik.serialize();
-            backend
-                .conn()
-                .execute(
-                    &format!("INSERT INTO [{idx_table}] (index_key, primary_key) VALUES (?1, ?2)"),
-                    params![ik_bytes, pk_bytes],
-                )
-                .map_err(|e| match e {
-                    rusqlite::Error::SqliteFailure(err, _)
-                        if err.code == rusqlite::ErrorCode::ConstraintViolation && is_unique =>
-                    {
-                        BackendError::ConstraintError(format!(
-                            "Unique index '{index_name}' constraint violation during population"
-                        ))
-                    }
-                    other => BackendError::from(other),
-                })?;
-        }
+    let mut rows = stmt.query([])?;
+    while let Some(row) = util::value_step(rows.next())? {
+        let pk_bytes: Vec<u8> = row.get(0)?;
+        let value = util::stored_value(row, 1)?;
+        let index_keys = extract_index_keys(&value, &key_path, multi_entry, None);
+        insert_entries(
+            backend,
+            &idx_table,
+            index_name,
+            unique,
+            &index_keys,
+            &pk_bytes,
+        )?;
     }
     Ok(())
 }
@@ -527,6 +524,8 @@ fn range_to_plain_where(range: Option<&IdbKeyRange>) -> (String, Vec<Vec<u8>>) {
 mod tests {
     use super::*;
     use crate::ops;
+    use crate::test_record::{bytes, canonical, number, Pool};
+    use elidex_serialized_value::Value;
 
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();
@@ -538,8 +537,7 @@ mod tests {
 
     fn insert_user(b: &IdbBackend, id: f64, name: &str, age: f64) {
         let value = format!(r#"{{"id":{id},"name":"{name}","age":{age}}}"#);
-        let key = ops::test_support::put(b, "db", "users", None, &value).unwrap();
-        update_indexes_for_put(b, "db", "users", &key, &value).unwrap();
+        ops::test_support::put(b, "db", "users", None, &value).unwrap();
     }
 
     #[test]
@@ -577,8 +575,10 @@ mod tests {
         insert_user(&b, 2.0, "bob", 25.0);
 
         let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("alice")).unwrap();
-        assert!(val.is_some());
-        assert!(val.unwrap().contains("alice"));
+        assert_eq!(
+            val.map(|v| canonical(&v)),
+            Some(bytes(r#"{"id":1,"name":"alice","age":30}"#))
+        );
 
         let val = index_get(&b, "db", "users", "by_name", &IdbKey::string("charlie")).unwrap();
         assert!(val.is_none());
@@ -651,8 +651,7 @@ mod tests {
         create_index(&b, "db", "articles", "by_tag", "tags", false, true).unwrap();
 
         let value = r#"{"id":1,"tags":["rust","wasm","browser"]}"#;
-        let key = ops::test_support::put(&b, "db", "articles", None, value).unwrap();
-        update_indexes_for_put(&b, "db", "articles", &key, value).unwrap();
+        ops::test_support::put(&b, "db", "articles", None, value).unwrap();
 
         // Each tag should be an index entry
         assert_eq!(
@@ -674,8 +673,7 @@ mod tests {
         create_index(&b, "db", "items", "by_cat", "category", false, true).unwrap();
 
         let value = r#"{"id":1,"category":"tools"}"#;
-        let key = ops::test_support::put(&b, "db", "items", None, value).unwrap();
-        update_indexes_for_put(&b, "db", "items", &key, value).unwrap();
+        ops::test_support::put(&b, "db", "items", None, value).unwrap();
 
         assert_eq!(index_count(&b, "db", "items", "by_cat", None).unwrap(), 1);
     }
@@ -718,8 +716,7 @@ mod tests {
 
         // Array with duplicate "rust" entries — should produce only 3 index entries
         let value = r#"{"id":1,"tags":["rust","wasm","rust","browser"]}"#;
-        let key = ops::test_support::put(&b, "db", "articles", None, value).unwrap();
-        update_indexes_for_put(&b, "db", "articles", &key, value).unwrap();
+        ops::test_support::put(&b, "db", "articles", None, value).unwrap();
 
         assert_eq!(
             index_count(&b, "db", "articles", "by_tag", None).unwrap(),
@@ -792,43 +789,24 @@ mod tests {
         assert!(!is_valid_key_path("a#", start, ascii_continue));
     }
 
-    /// JSON that `serde_json` refuses: an unpaired surrogate, and nesting past
-    /// its recursion limit.
-    fn unreadable() -> [String; 2] {
-        [
-            r#"{"id":1,"name":"a","s":"\ud800"}"#.to_owned(),
-            format!(
-                r#"{{"id":1,"name":"a","s":{}0{}}}"#,
-                "[".repeat(200),
-                "]".repeat(200)
-            ),
-        ]
-    }
-
+    /// An unpaired surrogate and deep nesting are values like any other.
     #[test]
-    fn put_of_an_unreadable_value_fails_only_with_an_index() {
-        for value in unreadable() {
+    fn a_surrogate_and_deep_nesting_are_stored_and_indexed() {
+        let deep = format!("{}0{}", "[".repeat(200), "]".repeat(200));
+        for surrogate in [false, true] {
             let b = setup();
-            let key = IdbKey::Number(1.0);
-            update_indexes_for_put(&b, "db", "users", &key, &value).unwrap();
             create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
-            let err = update_indexes_for_put(&b, "db", "users", &key, &value).unwrap_err();
-            assert!(matches!(err, BackendError::Internal(_)), "{err}");
-        }
-    }
-
-    #[test]
-    fn create_index_over_an_unreadable_record_fails() {
-        for value in unreadable() {
-            let b = setup();
-            ops::test_support::put(&b, "db", "users", None, r#"{"id":1}"#).unwrap();
-            let table = b.data_table("db", "users");
-            b.conn()
-                .execute(&format!("UPDATE [{table}] SET value = ?1"), params![value])
-                .unwrap();
-            let err = create_index(&b, "db", "users", "by_name", "name", false, false).unwrap_err();
-            assert!(matches!(err, BackendError::Internal(_)), "{err}");
-            assert!(b.list_index_names("db", "users").unwrap().is_empty());
+            let mut pool = Pool::new();
+            let s = if surrogate {
+                Value::String(pool.units(vec![0xd800]))
+            } else {
+                pool.literal(&deep)
+            };
+            let name = pool.string("a");
+            let root = pool.object(vec![("id", number(1.0)), ("name", name), ("s", s)]);
+            let value = pool.finish(root);
+            ops::test_support::put_value(&b, "db", "users", None, value).unwrap();
+            assert_eq!(index_count(&b, "db", "users", "by_name", None).unwrap(), 1);
         }
     }
 }

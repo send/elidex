@@ -191,7 +191,7 @@ Today's result per value and per key is in Appendix A.
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 23, 25.4 | interface not exposed throws (exposure: §4.9); deserialization steps | steps table lookup by identifier | ✓ | no |
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | 25.1–25.3 | Map / Set / properties | deserializer pass 2 | ✓ | no |
 | INDEXEDDB 3 §2.4 Keys | compare two keys, 3 and 6 | type order; number / date / string / binary / array | `IdbKey` `Ord` and `serialize` | ✓ five types | yes |
-| INDEXEDDB 3 §5.11 Clone a value | 2–5 | inactive around the clone | `clone_value_guarded` | ✓ | yes |
+| INDEXEDDB 3 §5.11 Clone a value | 2–5 | inactive around the clone | `serialize_value_guarded` | ✓ | yes |
 | INDEXEDDB 3 §6.1 Object store storage operation | 1.1.3, 4, 5 | inject; store; index keys | `resolve_key`, `store_record`, `update_indexes_for_put` | ✓ | yes |
 | INDEXEDDB 3 §6.2 Object store retrieval operations | 3, 4 | read error → `NotReadableError`; a deserialize failure is VM-defined (§4.3) | `BackendError::NotReadable` (NEW), `outcome_of` | ✓ | no |
 | INDEXEDDB 3 §7.1 Extract a key from a value | evaluate 1, 2, 4 | list path; empty path; String length / Array length / Blob size, type / File name, lastModified / own property | `evaluate`, `evaluate_string` on the record | ✓ seven branches | yes |
@@ -258,7 +258,7 @@ pub enum Node<S: StringForm> {
 pub enum Field<S: StringForm> { Value(Value<S>), Bytes(Arc<[u8]>), Secret(Box<[u8]>) }
 
 pub trait StringForm { type BigInt: PartialEq + Debug; type Table; }
-impl StringForm for StrId { type BigInt = Box<BigInt>; type Table = Vec<Str>; }   // the string-table form
+impl StringForm for StrId { type BigInt = Box<BigInt>; type Table = Strings; }   // the string-table form
 /// Two handles are equal if and only if their texts are. The default fills a reserved slot, which no reader sees.
 /// Two handles of a BigInt may stand for one number.
 pub trait StringHandle: Copy + Eq + Hash + Default { type BigInt: Copy + PartialEq + Debug; }  // the VM's: `StringId`, `BigIntId`
@@ -395,7 +395,7 @@ functions, in S1b by the bytes); the errors
 `Debug` only: not `Copy` or `Clone`, so that one closed run fills one node.
 The record is not `Clone`: it can hold key material.
 
-*Its small types.* `Str` is `Box<[u16]>` (UTF-16 code units); it is not `elidex_plugin::DomString`, which would be a
+*Its small types.* `Strings` is one `Vec<u16>` of UTF-16 code units and where each string ends; it is not `elidex_plugin::DomString`, which would be a
 dependency and has two storage forms where the bytes need one. `BigInt` is a sign and little-endian magnitude bytes,
 so the crate has no dependency; the string-table form boxes it, which keeps a `Value` at 16 bytes. Two closed enums have
 their one home here. `ErrorName` is the seven names of HTML §2.7.4 step 18.2. `ElementKind` is the 11 typed-array
@@ -677,9 +677,8 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   runs at the same point; a getter that shortens the Array makes a later index a hole, "invalid value".
 - *Exceptions.* Both source calls return `Result` and the function passes an `Err` through unchanged, so a
   getter's exception leaves `put` as the value it threw. The multiEntry form ignores an abrupt Get (its step
-  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. A second
-  trait that only the clone sources implement, `present_indices(array)` (NEW), gives it the indices, so a sparse
-  Array costs its entries and not its length.
+  1.5.2); only a clone is read with it (`JsonReader` until S2b, then the record), and a clone has no getters. The
+  record's form iterates the entries that the Array has, so a sparse Array costs its entries and not its length.
 - *Lists.* A list key path converts its results as one Array does its entries: one `seen` for all, and one level of
   depth, so one Array found at two paths is "invalid value". Index keys follow only with S2b: JSON holds two nodes
   for one Array found twice (§5.4).
@@ -693,8 +692,8 @@ pub enum Converted { Key(IdbKey), InvalidValue, InvalidType }   // (NEW)
   `size`, `type`, `name`, `lastModified` are made keys by `extract_key` itself, as today.
 
 **The write path serializes once and deserializes nothing.** `native_os_put`: steps 6–8 as today; step 10 =
-`serialize_for_storage` (the serializer, then `into_table`) under `clone_value_guarded`'s inactive bracket; the active
-re-check; step 11 on the record (`check_put_key_post`'s closure reads the record); then the record moves into
+`serialize_for_storage` (the serializer, then `into_table`) under `serialize_value_guarded`'s inactive bracket; the active
+re-check; step 11 on the record (`check_put_key_post` reads the record); then the record moves into
 `PutRecord`. `native_cursor_update` the same with IndexedDB §4.9 step 9. The clone as a `JsValue` is never built:
 IndexedDB §5.11's clone is only read by §7.1 and §7.2, which touch own properties of a StructuredDeserialize result,
 and the record defines those:
@@ -718,12 +717,22 @@ order: §6.1 step 1.1.3 injects into the clone, step 4 stores what serializing t
 extracts the index keys from the clone, not from what was stored. So `inject_key` must leave the record that
 serializing the injected clone would give, and hand the index-key extraction whatever that serialization drops.
 `inject_key` walks the path as §7.2 does and stops at the last node that exists; what is left is the *tail*: zero
-or more names of missing hops, then the last name. It returns `InjectedKey { holder: NodeId, tail: Vec<Str>, key:
-f64 }` (NEW) and has changed nothing. The write goes through one operation of the record,
-`define_own_property(holder, name, value)` (NEW, added to the crate by S2b): it replaces a property of that name
-in place, or appends (in an Error's `extra` a new `cause` or `errors` goes to its fixed place), so `{id: undefined}` with key path `id` keeps `id` where it was. A missing hop is one new
-`Node::Object`, the property of the one before. A run that grows moves to the end of `props`, and a string that nothing
-names any more (a replaced `message`) leaves the table, so the result is as canonical as a decoded record.
+or more names of missing hops, then the last name. It returns `InjectedKey { holder: NodeId, tail: Vec<Box<[u16]>>, key:
+f64 }` (NEW, a type of `elidex-indexeddb`) and has changed nothing. The write goes through one operation of the
+record, `SerializedValue::inject_number(&mut self, holder: NodeId, tail: &[&[u16]], n: f64) -> Result<Injected,
+InjectError>` (NEW, added to the crate by S2b), with `enum Injected { Kept, Dropped }` and `enum InjectError { TooLarge,
+Occupied }` (NEW). It is this narrow, and
+not a general "define a property", because only the crate can name a string or make a node, and because replacing a
+property that holds a node would leave that node unreached, which the validation refuses at every later read. Its
+precondition, which the generator gives (a key is generated only where §7.1 found nothing): the property `tail[0]` of
+`holder` is absent or `undefined`. A holder that has it with another value gives
+`Occupied`, a defect of the caller; a count past `u32` gives `TooLarge`. Either fails the request with `UnknownError`,
+and the record is dropped with it. It replaces an `undefined` in place, so `{id: undefined}`
+with key path `id` keeps `id` where it was, or appends (in an Error's `extra` a new `cause` or `errors` goes to its
+fixed place). A missing hop is one new `Node::Object`, the property of the one before. A name that the string table
+has is reused. A run that grows moves to the end of `props`, which leaves the slots it had: `encode` writes runs
+inside their node, so the bytes do not show them. No string loses its last user, as a present `message` is a String and so a key, for which nothing is
+generated.
 
 | Holder | What the stored record gets | Index keys also get the `InjectedKey` |
 |---|---|---|
@@ -743,6 +752,11 @@ index on `d.x.y` gets 7; an index on `d.x` gets no entry; the bytes decode under
 
 **Index keys** (`extract_index_keys`, `update_indexes_for_put`, `populate_index`) read the record.
 **Cursor update** stores the record at the effective key (`put_at_cursor`), no injection.
+**Who owns the record.** `SerializedValue` has no `Clone` and gets none (§4.1: it can hold key material), so it moves.
+`RequestOperation::execute` takes `self`, and `ops::put` / `add` / `put_at_cursor` take the `PutRecord` by value:
+injection changes it in place. `PutRecord`, `RequestOperation`, `RequestResult` and `Record` lose the derived `Clone`
+and `PartialEq`. The VM takes the value out of a result, or out of the cursor's current entry, once; the conversion of a list of
+results is by value and can fail.
 **Reads.** The backend decodes and returns `SerializedValue` in `RequestResult::Value` / `Values` / `Records` and in
 the cursor's current entry; `outcome_of` and `create_record` deserialize it (`into_handles`, then the deserializer)
 before the result is staged, so a failure becomes the request's error and never a value. For a cursor this moves work:
@@ -753,6 +767,13 @@ the next, and `continuePrimaryKey` reads the value by primary key once it knows 
 only writes them, so the cursor's attributes keep their old values until delivery. `json_to_js` and its fallback to
 `undefined` are deleted. A record can decode and still not deserialize: an interface the realm does not know, a
 missing mandatory field, a RegExp source that does not compile.
+
+"Decode fails" is every failure to read the value column (§6.2 step 3: "an error occurs while reading the value from
+the underlying storage"): an error SQLite reports for that column, a column that is not a BLOB, and bytes `decode`
+refuses. SQLite reads the column while it steps, so an error of a step of a statement that selects the value column is
+a failure to read the value, whatever its code; a failure to prepare the statement stays `UnknownError`. An index entry
+whose record is gone, which only a damaged file has, is one too: no read of a value skips it (VM-defined). After a stop that failed, the cursor
+has no value, so `continue` throws `InvalidStateError` (§4.9 `continue`, its [[got value flag]] check), as today.
 
 | Read | Decode fails | Deserialize fails |
 |---|---|---|
@@ -798,8 +819,8 @@ missing mandatory field, a RegExp source that does not compile.
   equal key replaces the earlier value as `Map.prototype.set` would; the serializer never writes one.
 - **Untrusted input.** Every count is checked against the bytes that remain, by the least size of one item, before
   anything is allocated, so memory is bounded by the input: at most 3 × M + 4 × `size_of::<&[u16]>()` bytes per input
-  byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `Str`
-  (1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
+  byte, plus a constant. M is the largest of `size_of` over the least encoded size, taken over `Node` (1 byte), `usize`
+  (where a string of the table ends, 1), `Value` (1), a `Value` or a `Node` with its boxed `BigInt` (2), `(StrId, Value)` (2), `(u32, Value)` (2), `(Value, Value)`
   (2), `(StrId, u8, Value)` (3), `(StrId, Field)` (2); 3 covers a shared `Vec` that grows with old and new alive; the
   second term is the validation's sets of names and strings. The test (§5.1) computes it from `size_of` (*not run*).
   The `length` of an Array allocates nothing. The decoder has no recursion, no indexing without a bound check, no
@@ -897,7 +918,7 @@ missing mandatory field, a RegExp source that does not compile.
   an element. The store limits the bytes of its vector and its table together, so near that limit a long vector can
   leave no room for the table. Where the store refuses an element, the Array is built again from an empty one, element
   after element, as script builds one: a source that the old clone could copy has a clone.
-- **The transaction.** `clone_value_guarded` keeps its shape: inactive before the serializer, restored after only if
+- **The transaction.** `serialize_value_guarded` keeps its shape: inactive before the serializer, restored after only if
   still inactive, also when the clone throws (§4.9), then the caller's `require_active`. §5.11 brackets
   deserialization too; it runs no script, so the bracket's end is not observable.
 - **Error timing.** `put`: steps 6–7 `DataError` before any getter; step 8 key conversion; step 10 the getter's own
@@ -1286,19 +1307,23 @@ Landed as #1330. The section is the plan it was built from.
 - **Scope.** `elidex-indexeddb`: `key_path.rs` on the record (§4.3), `key_convert.rs` (the record source),
   `put_key.rs` (`inject_key`, `InjectedKey`, `PutRecord` holds a `SerializedValue`, the string-table form), `ops.rs`,
   `index.rs`, `cursor.rs`, `retrieve.rs`, `request_op.rs` (value types), `backend.rs` (the BLOB column in
-  `create_object_store`, `BackendError::NotReadable`), `util.rs`. The core crate: `define_own_property`. VM:
+  `create_object_store`, `BackendError::NotReadable`), `util.rs`. The core crate: `inject_number`. VM:
   `vm/host/indexeddb/{value,object_store,cursor,request,record,mod}.rs` and `vm/gc/trace/host.rs` (the values staged
-  with a cursor iteration, §4.3). `Cargo.toml` of `elidex-indexeddb`: the new crate comes in; `serde_json` and `serde`
+  with a cursor iteration, §4.3); `vm/host/serialized_value/{mod,serialize,interfaces}.rs` (`serialize_for_storage` and
+  its reverse, which take over the two pool conversions that `test_seam.rs` holds, so the seam calls them;
+  `break_next_record`; the Blob names); `vm/natives_json/{stringify,mod}.rs`. `Cargo.toml` of `elidex-indexeddb`: the new crate comes in; `serde_json` and `serde`
   go. `serde_json` is used only in `index.rs`, `key_path.rs`, `put_key.rs`, `util.rs` and a test helper of `ops.rs`,
   all code this PR deletes or rewrites, and `serde` is used nowhere (`git grep -n serde origin/main --
   crates/dom/elidex-indexeddb/src`, verified 2026-12-25).
-- **Lines.** 690 added (of them `define_own_property` 70, the record source 40, the read failures and the staged
-  cursor values 70); 610 deleted.
+- **Lines.** 690 added (of them `inject_number` 90, the record source 40, the read failures and the staged
+  cursor values 70); about 650 deleted, without tests.
+- **Commits.** (1) `inject_number`; (2) a cursor's values staged with the request, and the key-only `advance`, still
+  on JSON; (3) the switch and the deletions, which cannot be cut: between them there would be two stored forms.
 - **Deletes.** `reject_non_json_storable`, `reject_unstorable`, `clone_for_storage`, `clone_to_json`, `json_to_js`,
   `JsCloneValue`; `KeyPathValue`, `JsonReader`, `storage_can_inject`, the `Option` in `CheckedPutKey`;
   `CloneSource` (one source is left that needs it: the record); `inject_key_into_value`, `set_path`,
   `parse_stored_value`; `stringify_data_graph` and the
-  `DataGraph` mode of `vm/natives_json/stringify.rs`, whose only caller is `clone_to_json`.
+  `DataGraph` mode of `vm/natives_json/stringify.rs`, whose only caller is `clone_to_json`, with `own_element`, which only that mode uses.
 - **Acceptance, with today's result** (Appendix A, values). Every row marked S2b is stored and read back equal, in a
   store without and with an index; a Blob row reads `size` and `type` through a key path. Keys: in-line and index key
   paths yielding Date, a buffer, a view, Infinity; a multiEntry index over an Array with a hole, a non-key and a
@@ -1320,7 +1345,28 @@ Landed as #1330. The section is the plan it was built from.
   `serialize.rs`, the pattern of `fail_next_reservation` in `vm/array_store.rs`) makes the serializer give the second
   property of the next plain object the name of the first; `put` throws `UnknownError`, the store's records, count and
   key generator are as before, and the next `put` succeeds. A full pool: `enter` made to report "full" the same way
-  gives `NotReadableError` on `get`. The storage bench of §4.7.
+  gives `NotReadableError` on `get`. The storage bench of §4.7; its reference build is 09c4c8bde, S2a-1's first
+  commit, and the merge-base is measured beside it, as other work landed between them.
+  *Rows for §4.3 that have no other.* An Error with key path `cause.x`: the hop is `cause`, at its fixed place, with
+  the three attribute bits. An Error with key path `message.x` and an index on `message`: no index entry. A wrapper and a Map as
+  holder: `Dropped`. One String wrapper under two paths. A generated key with a violated unique index: nothing is stored and the generator is
+  where it was. `continue` after a stop that failed: `InvalidStateError`. An SQLite error on the value column and a
+  text value in it: `NotReadableError`. A CryptoKey through `put` and `get`: refused today; after, `extractable: false`
+  survives. An index on `t` over `{t: new String('ab')}`: an entry today, none after (§7.4 takes a String, not an object that wraps one).
+  *Collection.* `openCursor` and `get` in one transaction, an object key and an object value, a collection at each allocation
+  while the second request's result is made: red when the staged values are not traced.
+  *Regressions only, green before and after, no proof of the change*: one and two missing hops under a plain object;
+  the `could_inject` rows; a corrupt value under a key cursor and under `advance`; the attributes until delivery; the
+  multiEntry Array, but for the hole that is read back.
+  *Tests that change, beside those named above*: in `tests_indexeddb_failed_operations.rs` the two over `UNREADABLE`;
+  `a_value_holding_a_date_or_binary_key_is_still_refused` (`tests_indexeddb_keys.rs`); in
+  `tests_indexeddb_scheduling.rs` `x15_v_step_11_precedes_the_storage_guard` and two that compare `ops::get` with
+  `None`; in `tests_indexeddb_key_path.rs` the `x20` and `x15_viii` rows, the two on a generated key the JSON form
+  cannot take or read, and `a_key_on_an_array_property`. New VM tests go to a file of their own.
+  *The fixture of the crate's tests.* A `cfg(test)` pool in `elidex-indexeddb` that is a `StringHandle`: a test builds a
+  record with `Builder`, brings it to the string-table form, and compares two records by `encode`. The crate's tests
+  hold JSON literals today; a small reader of literals (Object, Array, Number, String, `true`, `null`) over that pool
+  keeps their rows as they are.
 
 ### §5.5 S2a-2 — the kind, the census, the four serializable interfaces
 
@@ -1376,7 +1422,7 @@ key extraction and injection are in engine-independent crates.
 
 | Work | Home | Existing API it builds on |
 |---|---|---|
-| record, validation, the two conversions, bytes, `define_own_property` | `elidex-serialized-value` (core; no dependency) | a new crate; the VM's `ErrorName` and `ElementKind` move into it; `elidex_plugin::DomString` is not used (§4.1) |
+| record, validation, the two conversions, bytes, `inject_number` | `elidex-serialized-value` (core; no dependency) | a new crate; the VM's `ErrorName` and `ElementKind` move into it; `elidex_plugin::DomString` is not used (§4.1) |
 | key path, §7.4, injection, index keys | `elidex-indexeddb` | `evaluate`, `extract_key`, `could_inject`, `check_put_key_post`, `IdbKey` |
 | `CryptoKeyData` ↔ record fields | `elidex-api-crypto` | `CryptoKeyData`, `KeyAlgorithm`, `KeyMaterial` |
 | `JsValue` → record, record → `JsValue`, the steps table, the VM source of §7.4 | `vm/host/serialized_value/`, `vm/host/indexeddb/value.rs` | `OwnSnapshot` / `OwnKey`, `classify`, `error_intrinsic_prototype`, `array_buffer_bytes`, `promote_to_array`, `define_shaped_property` |

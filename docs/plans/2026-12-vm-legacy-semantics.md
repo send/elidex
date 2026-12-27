@@ -489,16 +489,20 @@ Re-eval-date 2027-02-28): core, with a plan and a plan-review of its own.
 PR-1 is made. Two checked-in fixtures, each a list of sources with, per source, the full `disassemble_script` text and
 the raw bytes of every function:
 
-- *strict corpus*: sources that are strict by the spec (a directive at the top, or inside a class). The dump must be
+- *strict corpus*: sources with a directive at the top, so all of their code is strict. The dump must be
   byte-identical after every PR of this program, in every build row and under every `EngineMode`. This is R-4 as a
   test. The corpus covers every seam a slice touches; a slice adds sources for its seam **before** its change, in a
   commit of its own, so the pin predates the code.
-- *non-strict corpus*: the same constructs without a directive. PR-2 may change header lines only. A slice may change
-  exactly the sites it switches on, under the compat options only; the diff of this fixture is part of that PR's
+- *non-strict corpus*: the same constructs without a directive, and sources in which a directive makes only one function
+  strict. The code of a class in it is strict (§11.2.2), so no slice changes that code. PR-2 may change header lines
+  only. A slice may change exactly the sites it switches on, under the compat options only; the diff of this fixture is part of that PR's
   review, and with options that say "not installed" it must not change at all.
 
 The build rows are those of the crate's feature profiles: the default row (neither feature), `app` (`engine`) and
-`browser` (`engine` and `compat-webapi`).
+`browser` (`engine` and `compat-webapi`). CI runs tests with all features only, which is the `browser` row and the one
+that can hold a legacy instruction; the `feature-profiles` job runs clippy and rustdoc for the other rows, no test. So
+each PR of this program runs the fixtures and the number table by hand in the default and the `app` row, and gives the
+counts in its body.
 
 PR-1 also pins the **numbers of the core instructions**. The prediction is that a variant after the last core variant
 leaves them alone. The test holds a checked-in table of the name and the byte of every core variant, made from main,
