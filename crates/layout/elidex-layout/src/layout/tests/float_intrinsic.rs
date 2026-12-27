@@ -278,6 +278,30 @@ fn layout_puts_the_counted_floats_side_by_side() {
     differences.done();
 }
 
+/// The rounded sum of the widths, less those of the first floats, can be a little less than the
+/// last one. It fits all the same.
+#[test]
+fn floats_with_fractional_widths_fit_in_their_sum() {
+    let mut differences = Differences::default();
+    let widths = ["33.3px", "44.7px", "50.1px", "61.4px", "28.35px"];
+    for side in ["left", "right"] {
+        for first in 0..widths.len() {
+            for second in (0..widths.len()).filter(|&second| second != first) {
+                for third in (0..widths.len()).filter(|&third| third != first && third != second) {
+                    let children = [first, second, third]
+                        .map(|index| leaf(&format!("float:{side};width:{}", widths[index])));
+                    let laid_out = Holder::InlineBlock.lay_out("", &children);
+                    for (index, [_, y]) in laid_out.positions().into_iter().enumerate() {
+                        let what = format!("{side}, {first} {second} {third}, y of float {index}");
+                        differences.check(&what, y, 0.);
+                    }
+                }
+            }
+        }
+    }
+    differences.done();
+}
+
 #[test]
 fn clear_ends_the_floats_of_its_sides() {
     let cleared = |side: &str, float: &str| {
