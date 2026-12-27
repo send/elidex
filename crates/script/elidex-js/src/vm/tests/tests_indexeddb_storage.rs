@@ -12,6 +12,8 @@ use super::tests_indexeddb_common::{eval_string, in_store, script_log, with_vm};
 /// index and in one with an index.
 #[test]
 fn each_value_is_read_back_with_and_without_an_index() {
+    // The values of the script, the CryptoKey included; each has three records.
+    let records = 45 * 3;
     for indexes in ["[]", "['i']"] {
         let got = script_log(&format!(
             r"const nan = new Float64Array(new Uint8Array([1, 0, 0, 0, 0, 0, 248, 127]).buffer)[0];
@@ -61,8 +63,8 @@ fn each_value_is_read_back_with_and_without_an_index() {
             want.push("indexed true");
         }
         let lines: Vec<_> = got.split("; ").collect();
-        assert_eq!(lines.len(), 45 * 3 + want.len(), "{indexes}: {got}");
-        let (rows, checks) = lines.split_at(45 * 3);
+        assert_eq!(lines.len(), records + want.len(), "{indexes}: {got}");
+        let (rows, checks) = lines.split_at(records);
         assert!(
             rows.iter().all(|line| line.ends_with(":same")),
             "{indexes}: {got}"

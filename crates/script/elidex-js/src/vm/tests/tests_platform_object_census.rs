@@ -18,7 +18,6 @@ use elidex_net::CredentialsMode;
 use elidex_plugin::PlatformInterface;
 use url::Url;
 
-use super::super::host::host_brand::interface_of;
 use super::super::host::platform_object::{platform_body, PlatformBody};
 use super::super::value::{JsValue, ObjectId, ObjectKind};
 use super::super::{GlobalScopeKind, Vm};
@@ -377,10 +376,7 @@ fn wrong_instance(
     interface: PlatformInterface,
     body: &PlatformBody,
 ) -> Option<String> {
-    let named = match vm.inner.get_object(id).kind {
-        ObjectKind::PlatformObject(slots) => Some(interface_of(slots.brand())),
-        _ => None,
-    };
+    let named = vm.inner.platform_interface(id);
     let (is_named, serializable) = match body {
         PlatformBody::Generic(steps) => (named == Some(interface), steps.is_some()),
         PlatformBody::OwnKind(steps) => (named.is_none(), steps.is_some()),

@@ -1,7 +1,7 @@
 //! `Clients` + `Client` interfaces (WHATWG SW §4.2 / §4.3; D-19 PR-2).
 //!
-//! `Clients` is a stateless, brand-via-prototype façade (no `ObjectKind`)
-//! reading the VM-level `sw_clients` snapshot.  `Client` is an own brand
+//! `Clients` is a stateless façade (`ObjectKind::PlatformObject`, with the
+//! receiver check on the prototype) reading the VM-level `sw_clients` snapshot.  `Client` is an own brand
 //! (`ObjectKind::Client`) whose snapshot lives in `client_states` keyed by
 //! the object id — the brand for `Client.postMessage` + the data behind the
 //! `id` / `url` / `type` / `frameType` own attributes.
@@ -146,8 +146,9 @@ fn define_ro(vm: &mut VmInner, id: ObjectId, name: &str, value: JsValue) {
 // Brand checks + Promise helper
 // ---------------------------------------------------------------------------
 
-/// Brand-check that `this` is the `clients` façade (prototype identity —
-/// `Clients` has no `ObjectKind`, per §4.2/lesson #276).
+/// Brand-check that `this` is the `clients` façade by prototype identity. Its kind
+/// is `PlatformObject`, which this check does not read
+/// (`#11-vm-host-receiver-brand-check-unification`).
 fn require_clients(ctx: &NativeContext<'_>, this: JsValue) -> Result<(), VmError> {
     if let JsValue::Object(id) = this {
         if ctx.vm.get_object(id).prototype == ctx.vm.clients_prototype {

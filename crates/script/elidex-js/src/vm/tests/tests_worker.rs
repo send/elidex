@@ -105,14 +105,9 @@ where
     result
 }
 
-// ---------------------------------------------------------------------------
-// Worker global scope
-// ---------------------------------------------------------------------------
-
-#[test]
-fn grouping_interfaces_are_window_only() {
-    const ABSENT: &str = "['CSSGroupingRule','CSSConditionRule','CSSMediaRule','CSSSupportsRule','MediaList'].every(k=>!(k in globalThis))";
-    with_worker_vm("", WORKER_URL, true, |vm| assert!(eval_bool_on(vm, ABSENT)));
+/// Run `f` against a bound service-worker VM. As [`with_worker_vm`], `vm` is
+/// dropped before `session` and `dom`.
+pub(super) fn with_service_worker_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
@@ -123,8 +118,22 @@ fn grouping_interfaces_are_window_only() {
         CredentialsMode::SameOrigin,
         elidex_plugin::EngineMode::BrowserCompat,
     );
+    // SAFETY: `session` and `dom` outlive `vm`, which is dropped first.
     unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
-    assert!(eval_bool_on(&mut vm, ABSENT));
+    let result = f(&mut vm);
+    drop(vm);
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Worker global scope
+// ---------------------------------------------------------------------------
+
+#[test]
+fn grouping_interfaces_are_window_only() {
+    const ABSENT: &str = "['CSSGroupingRule','CSSConditionRule','CSSMediaRule','CSSSupportsRule','MediaList'].every(k=>!(k in globalThis))";
+    with_worker_vm("", WORKER_URL, true, |vm| assert!(eval_bool_on(vm, ABSENT)));
+    with_service_worker_vm(|vm| assert!(eval_bool_on(vm, ABSENT)));
 }
 
 #[test]
@@ -160,24 +169,12 @@ fn worker_range_start_container_is_not_a_document() {
 
 #[test]
 fn service_worker_range_start_container_is_not_a_document() {
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = dom.create_document_root();
-    let mut vm = Vm::new_service_worker(
-        Url::parse("https://example.com/").unwrap(),
-        Url::parse("https://example.com/sw.js").unwrap(),
-        true,
-        CredentialsMode::SameOrigin,
-        elidex_plugin::EngineMode::BrowserCompat,
-    );
-    unsafe { bind_worker_vm(&mut vm, &mut session, &mut dom, doc) };
-    assert_eq!(
-        eval_str_on(&mut vm, RANGE_CONTAINER_PROBE),
-        "object|undefined|false"
-    );
-    drop(vm);
-    drop(session);
-    drop(dom);
+    with_service_worker_vm(|vm| {
+        assert_eq!(
+            eval_str_on(vm, RANGE_CONTAINER_PROBE),
+            "object|undefined|false"
+        );
+    });
 }
 
 #[test]

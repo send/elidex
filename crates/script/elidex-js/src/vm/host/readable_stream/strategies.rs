@@ -13,7 +13,7 @@ use super::super::super::value::{
     PropertyValue, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
-use super::super::platform_object::generic_interface;
+use super::super::platform_object::{generic_interface, GenericInterface};
 
 /// Shared body for `new CountQueuingStrategy({highWaterMark})` and
 /// `new ByteLengthQueuingStrategy({highWaterMark})`.  Spec §6.1.2 /
@@ -91,23 +91,30 @@ fn install_high_water_mark_own(vm: &mut VmInner, inst_id: ObjectId, hwm: JsValue
     );
 }
 
-fn native_count_queuing_strategy_constructor(
+/// The constructor of both strategy interfaces.
+fn construct_strategy(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
+    interface: GenericInterface,
 ) -> Result<JsValue, VmError> {
     let JsValue::Object(inst_id) = this else {
         unreachable!("ctor `this` always Object after `do_new`");
     };
     let init = args.first().copied().unwrap_or(JsValue::Undefined);
-    let hwm = extract_strategy_high_water_mark(ctx, init, "CountQueuingStrategy")?;
-    if ctx
-        .vm
-        .promote_to_platform(inst_id, generic_interface!(CountQueuingStrategy))
-    {
+    let hwm = extract_strategy_high_water_mark(ctx, init, interface.name())?;
+    if ctx.vm.promote_to_platform(inst_id, interface) {
         install_high_water_mark_own(ctx.vm, inst_id, hwm);
     }
     Ok(JsValue::Object(inst_id))
+}
+
+fn native_count_queuing_strategy_constructor(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    construct_strategy(ctx, this, args, generic_interface!(CountQueuingStrategy))
 }
 
 fn native_byte_length_queuing_strategy_constructor(
@@ -115,18 +122,12 @@ fn native_byte_length_queuing_strategy_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(inst_id) = this else {
-        unreachable!("ctor `this` always Object after `do_new`");
-    };
-    let init = args.first().copied().unwrap_or(JsValue::Undefined);
-    let hwm = extract_strategy_high_water_mark(ctx, init, "ByteLengthQueuingStrategy")?;
-    if ctx
-        .vm
-        .promote_to_platform(inst_id, generic_interface!(ByteLengthQueuingStrategy))
-    {
-        install_high_water_mark_own(ctx.vm, inst_id, hwm);
-    }
-    Ok(JsValue::Object(inst_id))
+    construct_strategy(
+        ctx,
+        this,
+        args,
+        generic_interface!(ByteLengthQueuingStrategy),
+    )
 }
 
 /// `CountQueuingStrategy.prototype.size(_chunk)` — always returns 1.

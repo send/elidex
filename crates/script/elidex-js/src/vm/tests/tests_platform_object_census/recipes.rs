@@ -10,7 +10,7 @@ use super::super::super::test_helpers::{make_event, set_layout_box};
 use super::super::super::value::JsValue;
 use super::super::super::Vm;
 use super::super::tests_service_worker_client::deliver_registered;
-use super::Realm;
+use super::{recipe_of, Realm};
 
 #[derive(Clone, Copy)]
 pub(super) enum Recipe {
@@ -339,21 +339,23 @@ const MODULE: &str = "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1,
 pub(super) fn of_interface(interface: PlatformInterface) -> (Realm, Recipe) {
     use PlatformInterface as I;
     let window = |source| (Realm::Window, Any(source));
+    let listed = |realm| {
+        let recipe = recipe_of(interface.name()).expect("the list has this interface");
+        (realm, recipe)
+    };
     match interface {
-        I::ByteLengthQueuingStrategy => {
-            window("new ByteLengthQueuingStrategy({ highWaterMark: 1 })")
-        }
-        I::CountQueuingStrategy => window("new CountQueuingStrategy({ highWaterMark: 1 })"),
-        I::Clients => (Realm::ServiceWorker, Any("clients")),
-        I::DOMException => window("new DOMException('m', 'DataError')"),
-        I::DOMRect => window("new DOMRect(1, 2, 3, 4)"),
-        I::DOMRectReadOnly => window("new DOMRectReadOnly(1, 2, 3, 4)"),
+        I::ByteLengthQueuingStrategy
+        | I::CountQueuingStrategy
+        | I::DOMException
+        | I::DOMRect
+        | I::DOMRectReadOnly
+        | I::ImageData => listed(Realm::Window),
+        I::Clients => listed(Realm::ServiceWorker),
         I::EventTarget => (
             Realm::Window,
             NoInstance("the VM does not give script its constructor"),
         ),
         I::History => window("history"),
-        I::ImageData => window("new ImageData(1, 1)"),
         I::IntersectionObserverEntry => (
             Realm::Window,
             Engine(Realm::Window, |vm| {

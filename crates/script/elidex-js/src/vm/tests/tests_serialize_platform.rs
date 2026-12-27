@@ -20,8 +20,6 @@ use super::tests_serialize_results::{clone_script, row, run_rows, Path};
 use super::tests_serialized_record::assert_data_clone_error;
 
 type Fields = Vec<(&'static str, Field<StringId>)>;
-/// The fields of an `ImageData` for its `data`.
-type WithData = fn(Field<StringId>) -> Fields;
 
 fn number(n: f64) -> Field<StringId> {
     Field::Value(Value::Number(Num::new(n)))
@@ -190,6 +188,15 @@ fn image(
     })
 }
 
+/// The fields that `serialize` writes for an `ImageData`.
+fn image_fields(data: Field<StringId>, width: f64, height: f64) -> Fields {
+    vec![
+        ("data", data),
+        ("width", number(width)),
+        ("height", number(height)),
+    ]
+}
+
 const CLAMPED: ViewKind = ViewKind::TypedArray(ElementKind::Uint8Clamped);
 
 fn of_size(
@@ -199,13 +206,7 @@ fn of_size(
     width: f64,
     height: f64,
 ) -> Result<JsValue, VmError> {
-    image(vm, kind, length, |data| {
-        vec![
-            ("data", data),
-            ("width", number(width)),
-            ("height", number(height)),
-        ]
-    })
+    image(vm, kind, length, |data| image_fields(data, width, height))
 }
 
 #[test]
@@ -257,11 +258,7 @@ fn an_image_data_accepts_an_earlier_node_only() {
                 byte_offset: 0,
                 byte_length: 4,
             };
-            let fields = vec![
-                ("data", node(ids[data])),
-                ("width", number(1.0)),
-                ("height", number(1.0)),
-            ];
+            let fields = image_fields(node(ids[data]), 1.0, 1.0);
             nodes[own] = platform_node(vm, "ImageData", fields);
             nodes
         });
@@ -274,21 +271,13 @@ fn an_image_data_accepts_an_earlier_node_only() {
 
     let mut vm = Vm::new();
     let own = deserialize_nodes(&mut vm.inner, 0, |vm, [id]| {
-        let fields = vec![
-            ("data", node(id)),
-            ("width", number(1.0)),
-            ("height", number(1.0)),
-        ];
+        let fields = image_fields(node(id), 1.0, 1.0);
         [platform_node(vm, "ImageData", fields)]
     });
     assert_data_clone_error(&vm.inner, own, "its own node");
 
     let buffer = deserialize_nodes(&mut vm.inner, 1, |vm, [buffer, _]| {
-        let fields = vec![
-            ("data", node(buffer)),
-            ("width", number(1.0)),
-            ("height", number(1.0)),
-        ];
+        let fields = image_fields(node(buffer), 1.0, 1.0);
         [
             Node::ArrayBuffer { bytes: vec![7; 4] },
             platform_node(vm, "ImageData", fields),
@@ -299,72 +288,47 @@ fn an_image_data_accepts_an_earlier_node_only() {
 
 #[test]
 fn an_image_data_with_other_fields_is_refused() {
+    type Edit = fn(&mut Fields);
     let mut vm = Vm::new();
     let vm = &mut vm.inner;
-    let one = || number(1.0);
     let control = of_size(vm, CLAMPED, 4, 1.0, 1.0);
     assert!(control.is_ok(), "the control: {control:?}");
-    let rows: [(&str, WithData); 8] = [
-        ("no height", |data| {
-            vec![("data", data), ("width", number(1.0))]
+    let keep_the_array: [(&str, Edit); 8] = [
+        ("no width", |fields| {
+            fields.remove(1);
         }),
-        ("no width", |data| {
-            vec![("data", data), ("height", number(1.0))]
+        ("no height", |fields| {
+            fields.remove(2);
         }),
-        ("only data", |data| vec![("data", data)]),
-        ("one more", |data| {
-            vec![
-                ("data", data),
-                ("width", number(1.0)),
-                ("height", number(1.0)),
-                ("more", number(1.0)),
-            ]
-        }),
-        ("data last", |data| {
-            vec![
-                ("width", number(1.0)),
-                ("height", number(1.0)),
-                ("data", data),
-            ]
-        }),
-        ("height before width", |data| {
-            vec![
-                ("data", data),
-                ("height", number(1.0)),
-                ("width", number(1.0)),
-            ]
-        }),
-        ("a width of another type", |data| {
-            vec![
-                ("data", data),
-                ("width", Field::Value(Value::Boolean(true))),
-                ("height", number(1.0)),
-            ]
-        }),
-        ("another name", |data| {
-            vec![
-                ("pixels", data),
-                ("width", number(1.0)),
-                ("height", number(1.0)),
-            ]
+        ("only data", |fields| fields.truncate(1)),
+        ("one more", |fields| fields.push(("more", number(1.0)))),
+        ("data last", |fields| fields.rotate_left(1)),
+        ("height before width", |fields| fields.swap(1, 2)),
+        ("another name", |fields| fields[0].0 = "pixels"),
+        ("a width of another type", |fields| {
+            fields[1].1 = Field::Value(Value::Boolean(true));
         }),
     ];
-    for (what, fields) in rows {
-        let result = image(vm, CLAMPED, 4, fields);
+    for (what, edit) in keep_the_array {
+        let result = image(vm, CLAMPED, 4, |data| {
+            let mut fields = image_fields(data, 1.0, 1.0);
+            edit(&mut fields);
+            fields
+        });
         assert_data_clone_error(vm, result, what);
     }
-    for (what, fields) in [
-        ("no field", vec![]),
-        ("no data", vec![("width", one()), ("height", one())]),
-        (
-            "data of bytes",
-            vec![("data", bytes()), ("width", one()), ("height", one())],
-        ),
-        (
-            "data of a number",
-            vec![("data", one()), ("width", one()), ("height", one())],
-        ),
-    ] {
+    // A record has no node that nothing names, so these are a node by themselves.
+    let drop_the_array: [(&str, Edit); 4] = [
+        ("no field", Vec::clear),
+        ("no data", |fields| {
+            fields.remove(0);
+        }),
+        ("data of bytes", |fields| fields[0].1 = bytes()),
+        ("data of a number", |fields| fields[0].1 = number(1.0)),
+    ];
+    for (what, edit) in drop_the_array {
+        let mut fields = image_fields(bytes(), 1.0, 1.0);
+        edit(&mut fields);
         let result = deserialize_platform(vm, "ImageData", fields);
         assert_data_clone_error(vm, result, what);
     }

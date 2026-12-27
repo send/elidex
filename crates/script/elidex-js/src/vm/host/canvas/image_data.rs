@@ -319,13 +319,7 @@ pub(in crate::vm::host) fn image_data_state(
     vm: &VmInner,
     id: ObjectId,
 ) -> Option<(ObjectId, f64, f64)> {
-    let own = |name| {
-        let key = PropertyKey::String(name);
-        match vm.get_object(id).storage.get(key, &vm.shapes)?.0 {
-            PropertyValue::Data(value) => Some(*value),
-            PropertyValue::Accessor { .. } => None,
-        }
-    };
+    let own = |name| vm.own_data(id, name);
     let known = &vm.well_known;
     match (own(known.data)?, own(known.width)?, own(known.height)?) {
         (JsValue::Object(data), JsValue::Number(width), JsValue::Number(height)) => {

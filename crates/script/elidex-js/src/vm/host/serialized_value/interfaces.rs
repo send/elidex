@@ -36,16 +36,21 @@ fn named<const N: usize>(
     fields.into()
 }
 
+/// Whether the code units of `id` are those of `text`.
+pub(super) fn is_text(vm: &VmInner, id: StringId, text: &str) -> bool {
+    text.encode_utf16().eq(vm.strings.get(id).iter().copied())
+}
+
 /// What the fields hold, where they are those of `names` and in that order.
 fn contents<'f, const N: usize>(
-    vm: &mut VmInner,
+    vm: &VmInner,
     fields: &'f [NamedField],
     names: [&str; N],
 ) -> Option<[&'f Field<StringId>; N]> {
     let fields: &[NamedField; N] = fields.try_into().ok()?;
     let mut pairs = fields.iter().zip(names);
     pairs
-        .all(|((name, _), wanted)| *name == vm.strings.intern(wanted))
+        .all(|((name, _), wanted)| is_text(vm, *name, wanted))
         .then(|| fields.each_ref().map(|(_, field)| field))
 }
 
@@ -67,7 +72,7 @@ pub(super) static BLOB: Steps = Steps {
     },
     deserialize: |t, fields| {
         let [Field::Bytes(bytes), Field::Value(Value::String(blob_type))] =
-            contents(&mut t.vm, fields, [BLOB_BYTES_FIELD, BLOB_TYPE_FIELD])?
+            contents(&t.vm, fields, [BLOB_BYTES_FIELD, BLOB_TYPE_FIELD])?
         else {
             return None;
         };
@@ -121,7 +126,7 @@ pub(in crate::vm::host) static DOM_EXCEPTION: Steps = Steps {
     },
     deserialize: |t, fields| {
         let [Field::Value(Value::String(name)), Field::Value(Value::String(message))] =
-            contents(&mut t.vm, fields, DOM_EXCEPTION_FIELDS)?
+            contents(&t.vm, fields, DOM_EXCEPTION_FIELDS)?
         else {
             return None;
         };
@@ -154,7 +159,7 @@ fn deserialize_rect(
     fields: &[NamedField],
 ) -> Option<ObjectId> {
     let [Field::Value(Value::Number(x)), Field::Value(Value::Number(y)), Field::Value(Value::Number(width)), Field::Value(Value::Number(height))] =
-        contents(&mut t.vm, fields, DOM_RECT_FIELDS)?
+        contents(&t.vm, fields, DOM_RECT_FIELDS)?
     else {
         return None;
     };
@@ -199,7 +204,7 @@ pub(in crate::vm::host) static IMAGE_DATA: Steps = Steps {
     },
     deserialize: |t, fields| {
         let [Field::Value(Value::Node(array)), Field::Value(Value::Number(width)), Field::Value(Value::Number(height))] =
-            contents(&mut t.vm, fields, IMAGE_DATA_FIELDS)?
+            contents(&t.vm, fields, IMAGE_DATA_FIELDS)?
         else {
             return None;
         };

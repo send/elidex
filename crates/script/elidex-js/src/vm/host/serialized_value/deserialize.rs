@@ -22,7 +22,7 @@ use super::super::array_buffer::create_array_buffer_from_bytes;
 use super::super::platform_object::platform_body;
 use super::super::typed_array_methods::subclass_prototype_for;
 use super::classify::data_clone_error;
-use super::interfaces::{Steps, INTERFACES};
+use super::interfaces::{is_text, Steps, INTERFACES};
 use super::Record;
 
 type Val = Value<StringId>;
@@ -381,8 +381,7 @@ fn regexp(vm: &mut VmInner, source: StringId, flags: StringId) -> Result<ObjectI
 
 /// The steps of the interface whose identifier is `name`.
 fn steps_of(vm: &VmInner, name: StringId) -> Option<&'static Steps> {
-    let name = vm.strings.get(name);
-    let is_name = |identifier: &str| identifier.encode_utf16().eq(name.iter().copied());
+    let is_name = |identifier: &str| is_text(vm, name, identifier);
     PlatformInterface::ALL
         .iter()
         .find(|interface| is_name(interface.name()))
