@@ -104,6 +104,7 @@ mod tests_event_handler_applicability;
 mod tests_event_handler_attrs;
 mod tests_event_handler_attrs_once;
 mod tests_event_handler_attrs_window_delegating;
+mod tests_event_handler_legacy_gate;
 mod tests_event_handler_scripting_gates;
 mod tests_event_handler_target;
 mod tests_event_object;
@@ -198,6 +199,7 @@ mod tests_iterator_close;
 mod tests_json;
 mod tests_json_shortcut_date;
 mod tests_legacy_delete;
+mod tests_legacy_global_assignment;
 #[cfg(feature = "engine")]
 mod tests_live_pairs;
 mod tests_location;

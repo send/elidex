@@ -171,6 +171,17 @@ fn eval_set_global_strict_mode_reference_error() {
     );
 }
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+#[test]
+fn eval_set_global_in_code_that_is_not_strict_makes_the_property() {
+    assert_eq!(
+        eval_string(
+            "var r = 'ok'; try { undeclared = 1; } catch(e) { r = e.message; } r + undeclared;"
+        ),
+        "ok1",
+    );
+}
+
 /// What `source` throws, as "name: message".
 fn thrown(source: &str) -> String {
     eval_string(&format!(
@@ -200,6 +211,34 @@ fn a_name_that_nothing_binds_is_reported_as_read_or_written() {
         ),
     ] {
         assert_eq!(thrown(source), expected, "{source}");
+    }
+}
+
+/// The twin without the directive: only the plain `=` goes on.
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+#[test]
+fn a_name_that_nothing_binds_takes_a_plain_assignment_without_the_directive() {
+    let read = "ReferenceError: nope is not defined";
+    let written = "ReferenceError: Assignment to undeclared variable 'nope'";
+    for (source, expected) in [
+        ("nope;", read),
+        ("nope();", read),
+        ("nope += 1;", read),
+        ("nope++;", read),
+        ("nope = 1;", "nothing"),
+        ("for (nope of [1]) {}", written),
+        ("[nope] = [1];", written),
+        ("[...nope] = [1];", written),
+        ("({ nope } = { nope: 1 });", written),
+        (
+            "globalThis.nope = 1; nope = (delete globalThis.nope, 2);",
+            "nothing",
+        ),
+    ] {
+        let got = eval_string(&format!(
+            "var r = 'nothing'; try {{ {source} }} catch (e) {{ r = e.name + ': ' + e.message; }} r;"
+        ));
+        assert_eq!(got, expected, "{source}");
     }
 }
 

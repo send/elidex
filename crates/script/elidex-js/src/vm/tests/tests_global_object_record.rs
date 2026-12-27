@@ -34,11 +34,18 @@ const HELPERS: &str = "'use strict';
 const OPERATIONS: &str = "['queueMicrotask', 'setTimeout', 'setInterval', 'clearTimeout',
     'clearInterval', 'structuredClone', 'fetch']";
 
+/// [`HELPERS`] without the directive, so that the source after them is not
+/// strict either.
+#[cfg(feature = "compat-webapi")]
+fn helpers_not_strict() -> &'static str {
+    HELPERS.strip_prefix("'use strict';").expect("a directive")
+}
+
 fn check(source: &str, expected: &str) {
     assert_eq!(eval_string(&format!("{HELPERS}{source}")), expected);
 }
 
-fn with_service_worker_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
+pub(super) fn with_service_worker_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
@@ -388,6 +395,27 @@ fn read_only_globals_refuse_writes() {
     );
 }
 
+/// The twin without the directive: the plain `=` is silent; a property write
+/// keeps the error.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn read_only_globals_take_a_plain_write_in_silence_without_the_directive() {
+    let source = "const original = fetch;
+         const frozen = [
+             thrown(() => { undefined = 1; }),
+             thrown(() => { NaN = 1; }),
+             thrown(() => { globalThis.Infinity = 1; }),
+             undefined === void 0, NaN !== NaN, Infinity === 1 / 0,
+         ];
+         Object.defineProperty(globalThis, 'fetch', {writable: false});
+         frozen.push(fetch === original, thrown(() => { fetch = 1; }), fetch === original);
+         frozen.join()";
+    assert_eq!(
+        eval_string(&format!("{}{source}", helpers_not_strict())),
+        "nothing,nothing,TypeError,true,true,true,true,nothing,true"
+    );
+}
+
 /// OrdinaryDelete (ECMA-262 §10.1.10.1): step 4 removes a configurable
 /// property, step 5 refuses another, which `delete` turns into a TypeError in
 /// strict code (§13.5.1.2 step 4.f). A removed name no longer resolves:
@@ -480,6 +508,25 @@ fn absent_and_inherited_names() {
     );
 }
 
+/// The twin without the directive.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn absent_and_inherited_names_without_the_directive() {
+    let source = "[
+             thrown(() => missing),
+             thrown(() => { missing = 1; }),
+             typeof missing,
+             toString === Object.prototype.toString,
+             typeof innerWidth,
+             thrown(() => { closed = true; }),
+             'missing' in globalThis,
+         ].join()";
+    assert_eq!(
+        eval_string(&format!("{}{source}", helpers_not_strict())),
+        "ReferenceError,nothing,number,true,number,nothing,true"
+    );
+}
+
 /// Set (ECMA-262 §7.3.4) through an own accessor calls its setter once and
 /// leaves the property an accessor.
 #[test]
@@ -561,6 +608,25 @@ fn worker_writes_shadow_the_prototype() {
         expected,
         expected,
     );
+}
+
+/// The twin without the directive: the refused write is silent.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn worker_writes_shadow_the_prototype_without_the_directive() {
+    let expected = "true,true,WEC,mine,true,true,absent,nothing";
+    let source = "const original = fetch;
+         const steps = [delete self.fetch, fetch === original];
+         fetch = () => 'mine';
+         steps.push(attrs(self, 'fetch'), fetch());
+         steps.push(delete self.fetch, fetch === original, attrs(self, 'fetch'));
+         steps.push(thrown(() => { crypto = 1; }));
+         steps.join()";
+    let source = format!("{}{source}", helpers_not_strict());
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        assert_eval_string(vm, &source, expected);
+    });
+    with_service_worker_vm(|vm| assert_eval_string(vm, &source, expected));
 }
 
 // ── Embedder API ──────────────────────────────────────────
