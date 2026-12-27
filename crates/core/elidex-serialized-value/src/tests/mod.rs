@@ -12,6 +12,7 @@ use crate::{
 mod builder;
 mod bytes;
 mod corpus;
+mod inject;
 mod mutation;
 mod record;
 mod refusals;

@@ -28,7 +28,7 @@ pub enum EsSpecLevel {
 | Proxy / Reflect | ✓ | — | メタプログラミング。モダンフレームワーク（Vue 3 reactivity）に必要。 |
 | var hoisting（関数スコープ） | ✓ | — | strictモードのコードでも同じ標準の挙動（ECMA-262 §10.2.11 FunctionDeclarationInstantiation、§16.1.7 GlobalDeclarationInstantiation）。strictでないevalのvar宣言とブロック内function hoistingは別の機能で、LegacySemanticsが持つ。 |
 | with文 | ✗ | ✓ | エンジン最適化を阻害（スコープが予測不能）。strictモードですでに禁止。 |
-| arguments.callee / .caller | ✗ | ✓ | strictモードで禁止。末尾呼び出しとインライン最適化を阻害。 |
+| arguments.callee | ✗ | ✓ | strictモードで禁止。末尾呼び出しとインライン最適化を阻害。 |
 | __proto__アクセサ | ✗ | ✓ | Annex B。代わりにObject.getPrototypeOf()を使用。 |
 | JS内HTMLコメント (\<!-- --\>) | ✗ | ✓ | 1990年代の\<script\>隠蔽のAnnex B遺物。 |
 | eval()（直接） | 制限付き | ✓ | 分割基準は**実効的な評価strictness**（ソースのstrictnessだけではない）。ECMA-262 §19.2.1.1 PerformEval step 13 が `If strictCaller is true, let strictEval be true`、step 14 の `ScriptIsStrict of script` はその `Else` なので、strictなコアコードが `eval("var x = 1")` のようにディレクティブを持たないソースを評価してもstrict評価になる。コアはstrict評価のみ（新スコープ）。sloppy評価（ローカルスコープ注入を伴う）は互換。 |

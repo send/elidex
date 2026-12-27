@@ -540,12 +540,12 @@ fn parse_text_decoration_multiple() {
     assert_eq!(decls.len(), 3);
     assert_eq!(decls[0].property, "text-decoration-line");
     match &decls[0].value {
-        CssValue::List(items) => {
+        CssValue::SpaceList(items) => {
             assert_eq!(items.len(), 2);
             assert_eq!(items[0], CssValue::Keyword("underline".into()));
             assert_eq!(items[1], CssValue::Keyword("line-through".into()));
         }
-        other => panic!("expected List, got {other:?}"),
+        other => panic!("expected SpaceList, got {other:?}"),
     }
     assert_eq!(decls[1].property, "text-decoration-style");
     assert_eq!(decls[1].value, CssValue::Keyword("solid".into()));

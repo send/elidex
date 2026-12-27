@@ -1,6 +1,8 @@
 //! Reading records in the order of a direction: the one query behind cursor
 //! iteration and "retrieve multiple items".
 
+use elidex_serialized_value::SerializedValue;
+
 use crate::backend::{BackendError, IdbBackend};
 use crate::cursor::CursorDirection;
 use crate::key::IdbKey;
@@ -8,14 +10,14 @@ use crate::key_range::IdbKeyRange;
 use crate::source::RecordSource;
 
 /// One record read from an object store or an index.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct Record {
     /// The record's key (the index key for an index).
     pub key: IdbKey,
     /// The key of the record in the object store (`key` for a store).
     pub primary_key: IdbKey,
-    /// The stored value (JSON), `None` when it was not asked for.
-    pub value: Option<String>,
+    /// The stored value, `None` when it was not asked for.
+    pub value: Option<SerializedValue>,
 }
 
 /// Where a read starts, in the order of its direction.
@@ -92,6 +94,8 @@ pub(crate) fn select_records(
         } => {
             let index = crate::util::index_table_name(db_name, store_name, index_name);
             let data = backend.data_table(db_name, store_name);
+            // LEFT JOIN: an entry whose record is gone reads NULL, which is no
+            // value and fails the read; it is not skipped.
             if direction.is_unique() {
                 let keys = format!(
                     "SELECT i.index_key, MIN(i.primary_key) AS primary_key \
@@ -101,7 +105,7 @@ pub(crate) fn select_records(
                 if with_value {
                     format!(
                         "SELECT u.index_key, u.primary_key, d.value FROM ({keys}) u \
-                         JOIN [{data}] d ON u.primary_key = d.key_data \
+                         LEFT JOIN [{data}] d ON u.primary_key = d.key_data \
                          ORDER BY u.index_key {order}"
                     )
                 } else {
@@ -114,7 +118,7 @@ pub(crate) fn select_records(
                 let (value, join) = if with_value {
                     (
                         "d.value",
-                        format!("JOIN [{data}] d ON i.primary_key = d.key_data"),
+                        format!("LEFT JOIN [{data}] d ON i.primary_key = d.key_data"),
                     )
                 } else {
                     ("NULL", String::new())
@@ -133,24 +137,31 @@ pub(crate) fn select_records(
         .iter()
         .map(|p| p as &dyn rusqlite::types::ToSql)
         .collect();
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let key: Vec<u8> = row.get(0)?;
-            let primary_key: Vec<u8> = row.get(1)?;
-            let value: Option<String> = row.get(2)?;
-            Ok((key, primary_key, value))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = stmt.query(param_refs.as_slice())?;
+    let mut records = Vec::new();
+    // Only a step that reads the value column can fail to read a value.
+    while let Some(row) = match rows.next() {
+        step if with_value => crate::util::value_step(step)?,
+        step => step?,
+    } {
+        records.push(Record {
+            key: key_column(row, 0)?,
+            primary_key: key_column(row, 1)?,
+            value: with_value
+                .then(|| crate::util::stored_value(row, 2))
+                .transpose()?,
+        });
+    }
+    Ok(records)
+}
 
-    rows.into_iter()
-        .map(|(key, primary_key, value)| {
-            Ok(Record {
-                key: crate::util::stored_key(&key)?,
-                primary_key: crate::util::stored_key(&primary_key)?,
-                value,
-            })
-        })
-        .collect()
+/// The key in the column `index` of `row`.
+fn key_column(row: &rusqlite::Row<'_>, index: usize) -> Result<IdbKey, BackendError> {
+    let bytes = row
+        .get_ref(index)?
+        .as_blob()
+        .map_err(rusqlite::Error::from)?;
+    crate::util::stored_key(bytes)
 }
 
 /// The `WHERE` clause and its parameters for `range` and `start`.
@@ -202,6 +213,7 @@ fn conditions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_record::{bytes, canonical};
     use crate::{index, ops};
 
     use CursorDirection::{Next, NextUnique, Prev, PrevUnique};
@@ -234,9 +246,7 @@ mod tests {
         b.create_object_store("db", "s", Some("id"), false).unwrap();
         index::create_index(&b, "db", "s", "by_tag", "tag", false, false).unwrap();
         for (id, tag) in [(1, "a"), (2, "a"), (3, "b"), (4, "c"), (5, "c")] {
-            let value = json(id, tag);
-            let key = ops::test_support::put(&b, "db", "s", None, &value).unwrap();
-            index::update_indexes_for_put(&b, "db", "s", &key, &value).unwrap();
+            ops::test_support::put(&b, "db", "s", None, &json(id, tag)).unwrap();
         }
         b
     }
@@ -297,17 +307,21 @@ mod tests {
                             Some(n) if n != 0 => ids.len().min(n as usize),
                             _ => ids.len(),
                         };
-                        let want: Vec<Record> = ids[..taken]
+                        let want: Vec<_> = ids[..taken]
                             .iter()
-                            .map(|&id| Record {
-                                key: if is_index {
+                            .map(|&id| {
+                                let key = if is_index {
                                     IdbKey::string(tag_of(id))
                                 } else {
                                     number(id)
-                                },
-                                primary_key: number(id),
-                                value: with_value.then(|| json(id, tag_of(id))),
+                                };
+                                let value = with_value.then(|| bytes(&json(id, tag_of(id))));
+                                (key, number(id), value)
                             })
+                            .collect();
+                        let got: Vec<_> = got
+                            .into_iter()
+                            .map(|r| (r.key, r.primary_key, r.value.map(|v| canonical(&v))))
                             .collect();
                         assert_eq!(got, want, "{direction:?} {count:?} {with_value}");
                     }

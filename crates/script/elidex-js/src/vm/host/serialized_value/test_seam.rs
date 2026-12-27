@@ -1,16 +1,13 @@
 //! What `vm/tests` needs of the record. No function gives one out.
 
-use std::convert::Infallible;
-
-use elidex_serialized_value::{BigInt, Builder, Field, Node, SerializedValue, Value};
-use num_bigint::Sign;
+use elidex_serialized_value::{Builder, Field, Node, SerializedValue, Value};
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 
 use super::super::super::value::{JsValue, StringId, VmError};
 use super::super::super::VmInner;
 use super::deserialize::deserialize;
 use super::serialize::serialize;
-use super::Record;
+use super::{into_handles, into_table, Record};
 
 // `StringId` is `Send`; a record that names strings by it is not.
 assert_impl_all!(StringId: Send, Sync);
@@ -34,33 +31,12 @@ pub(in crate::vm) fn clone_through_bytes(
     vm: &mut VmInner,
     input: JsValue,
 ) -> Result<JsValue, VmError> {
-    let table = serialize(vm, input)?
-        .into_table(
-            |name| vm.strings.get(name),
-            |n| {
-                let (sign, magnitude) = vm.bigints.get(n).to_bytes_le();
-                BigInt::new(sign == Sign::Minus, magnitude)
-            },
-        )
-        .expect("the serializer writes a valid record");
+    let record = serialize(vm, input)?;
+    let table = into_table(vm, record).expect("the serializer writes a valid record");
     let bytes = table.encode();
     let record = SerializedValue::decode(&bytes).expect("the encoder's bytes are a record");
     assert_eq!(record.encode(), bytes);
-    let VmInner {
-        strings, bigints, ..
-    } = &mut *vm;
-    let Ok(record) = record.into_handles(
-        |units| Ok::<_, Infallible>(strings.intern_utf16(units)),
-        |n| {
-            let sign = if n.is_negative() {
-                Sign::Minus
-            } else {
-                Sign::Plus
-            };
-            // An empty magnitude gives zero whatever the sign is.
-            Ok(bigints.alloc(num_bigint::BigInt::from_bytes_le(sign, n.magnitude())))
-        },
-    );
+    let record = into_handles(vm, record).expect("the pool has room");
     deserialize(vm, record)
 }
 

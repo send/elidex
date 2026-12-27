@@ -192,7 +192,7 @@ pub(super) fn trace_work_list(
     >,
     #[cfg(feature = "engine")] idb_record_states: &std::collections::HashMap<
         ObjectId,
-        super::super::host::indexeddb::IdbRecordState,
+        super::super::host::indexeddb::IdbRecordValues,
     >,
     // `#11-crypto-subtle-full` — CryptoKey cached `algorithm` / `usages`
     // wrappers (`[[algorithm_cached]]` / `[[usages_cached]]`, §13.4).  The

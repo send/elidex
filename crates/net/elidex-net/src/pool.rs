@@ -1,14 +1,15 @@
 //! Connection pooling per origin (scheme + host + port).
 //!
 //! - HTTP/1.1: up to N idle connections per origin (default: 6)
-//! - HTTP/2: single multiplexed connection per origin via `SendRequest` clone
+//! - HTTP/2: one shared sender per origin and credentials flag
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+mod connection;
+pub(crate) mod streams;
+pub(crate) use connection::{Driver, Progress, H1, H2};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
-use http_body_util::Full;
 use hyper::client::conn::{http1, http2};
 
 use hyper_util::rt::TokioIo;
@@ -58,9 +59,9 @@ impl OriginKey {
 /// H1 and H2 senders are opaque to external code; `Debug` shows the variant only.
 pub enum PooledConnection {
     /// HTTP/1.1 connection.
-    H1(http1::SendRequest<Full<Bytes>>),
+    H1(H1),
     /// HTTP/2 connection (clone of a shared sender).
-    H2(http2::SendRequest<Full<Bytes>>),
+    H2(H2),
 }
 
 impl std::fmt::Debug for PooledConnection {
@@ -74,16 +75,14 @@ impl std::fmt::Debug for PooledConnection {
 
 /// An idle HTTP/1.1 connection with timestamp.
 struct IdleH1 {
+    connection: H1,
     credentials: bool,
-    sender: http1::SendRequest<Full<Bytes>>,
     idle_since: Instant,
 }
-
-/// Per-origin pool state.
 struct OriginPool {
     idle_h1: Vec<IdleH1>,
     active_h1: usize,
-    h2_sender: [Option<http2::SendRequest<Full<Bytes>>>; 2],
+    h2_sender: [Option<H2>; 2],
 }
 
 impl OriginPool {
@@ -95,25 +94,42 @@ impl OriginPool {
         }
     }
 
+    fn unused(&self) -> bool {
+        self.active_h1 == 0 && self.idle_h1.is_empty() && self.h2_sender.iter().all(Option::is_none)
+    }
+
     /// Evict idle connections older than `IDLE_TIMEOUT` and dead H2 senders.
     fn evict_stale(&mut self) {
         let now = Instant::now();
         self.idle_h1
             .retain(|c| now.duration_since(c.idle_since) < IDLE_TIMEOUT);
         for slot in &mut self.h2_sender {
-            if slot.as_ref().is_some_and(|sender| !sender.is_ready()) {
+            if slot.as_ref().is_some_and(|h2| {
+                !h2.sender.is_ready()
+                    || (Arc::strong_count(&h2.id) == 1
+                        && now.duration_since(h2.last_used) >= IDLE_TIMEOUT)
+            }) {
                 *slot = None;
             }
         }
+    }
+
+    fn release_slot(&mut self) {
+        self.active_h1 = self.active_h1.saturating_sub(1);
     }
 }
 
 /// Connection pool managing HTTP/1.1 and HTTP/2 connections per origin.
 pub struct ConnectionPool {
-    connectors: [Connector; 2],
+    connectors: [Arc<Connector>; 2],
+    runtime: tokio::sync::OnceCell<DriverRuntime>,
     max_per_origin: usize,
-    pools: Mutex<HashMap<OriginKey, OriginPool>>,
+    pools: Arc<Mutex<HashMap<OriginKey, OriginPool>>>,
     global_semaphore: tokio::sync::Semaphore,
+    #[cfg(test)]
+    pub(crate) loopback_h2: bool,
+    #[cfg(test)]
+    pub(crate) connect_gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl std::fmt::Debug for ConnectionPool {
@@ -133,28 +149,57 @@ impl ConnectionPool {
         max_per_origin: usize,
         max_total: usize,
     ) -> Self {
-        Self {
-            connectors: [connector.separate_sessions(), connector],
-            max_per_origin,
-            pools: Mutex::new(HashMap::new()),
-            global_semaphore: tokio::sync::Semaphore::new(max_total),
+        let global_semaphore = tokio::sync::Semaphore::new(max_total);
+        // Zero disables new connections but still allows preloaded senders.
+        if max_total == 0 || max_per_origin == 0 {
+            global_semaphore.close();
         }
+        Self {
+            connectors: [Arc::new(connector.separate_sessions()), Arc::new(connector)],
+            runtime: tokio::sync::OnceCell::new(),
+            #[cfg(test)]
+            loopback_h2: false,
+            #[cfg(test)]
+            connect_gate: None,
+            max_per_origin,
+            pools: Arc::default(),
+            global_semaphore,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn driver_runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime.get().unwrap().handle
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_flow(&self) -> Option<Arc<streams::Flow>> {
+        self.pools
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|pool| pool.h2_sender.iter().flatten())
+            .next()
+            .map(|h| Arc::clone(&h.flow))
     }
 
     /// Checkout a connection for the given URL.
     ///
     /// Returns a reused idle connection if available, or creates a new one.
     /// Respects both per-origin and global connection limits.
-    pub async fn checkout(
+    pub async fn acquire(
         &self,
         url: &url::Url,
         credentials: bool,
-    ) -> Result<PooledConnection, NetError> {
+        fresh: bool,
+    ) -> Result<(PooledConnection, bool), NetError> {
         let key = OriginKey::from_url(url)?;
 
         // Try to reuse an existing connection (no new connection needed)
-        if let Some(conn) = self.try_reuse(&key, credentials) {
-            return Ok(conn);
+        if !fresh {
+            if let Some(conn) = self.try_reuse(&key, credentials) {
+                return Ok((conn, true));
+            }
         }
 
         // Acquire global permit before creating a new connection.
@@ -169,16 +214,13 @@ impl ConnectionPool {
             .map_err(|_| NetError::new(NetErrorKind::Other, "global connection limit reached"))?;
 
         // Create a new connection
-        self.create_connection(&key, credentials).await
+        self.create_connection(&key, credentials)
+            .await
+            .map(|conn| (conn, false))
     }
 
     /// Return an HTTP/1.1 connection to the pool for reuse.
-    pub fn checkin(
-        &self,
-        url: &url::Url,
-        sender: http1::SendRequest<Full<Bytes>>,
-        credentials: bool,
-    ) {
+    pub fn checkin(&self, url: &url::Url, sender: H1, credentials: bool) {
         let Ok(key) = OriginKey::from_url(url) else {
             return;
         };
@@ -187,13 +229,13 @@ impl ConnectionPool {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let pool = pools.entry(key).or_insert_with(OriginPool::new);
-        pool.active_h1 = pool.active_h1.saturating_sub(1);
+        pool.release_slot();
 
         // Only store if the connection is still usable
-        if sender.is_ready() {
+        if sender.sender.is_ready() {
             pool.idle_h1.push(IdleH1 {
                 credentials,
-                sender,
+                connection: sender,
                 idle_since: Instant::now(),
             });
         }
@@ -212,7 +254,30 @@ impl ConnectionPool {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(pool) = pools.get_mut(&key) {
-            pool.active_h1 = pool.active_h1.saturating_sub(1);
+            pool.release_slot();
+        }
+    }
+
+    /// A late timeout must not retire a newer connection for this origin.
+    pub fn finish_h2(&self, url: &url::Url, credentials: bool, id: &Arc<Driver>, retire: bool) {
+        let Ok(key) = OriginKey::from_url(url) else {
+            return;
+        };
+        let mut pools = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(pool) = pools.get_mut(&key) else {
+            return;
+        };
+        let slot = &mut pool.h2_sender[usize::from(credentials)];
+        if let Some(h2) = slot.as_mut().filter(|h| Arc::ptr_eq(&h.id, id)) {
+            if retire {
+                *slot = None;
+            } else {
+                h2.flow.release();
+                h2.last_used = Instant::now();
+            }
         }
     }
 
@@ -227,7 +292,9 @@ impl ConnectionPool {
 
         // Fetch §2.6. Only matching senders can serve the request.
         if let Some(sender) = &pool.h2_sender[usize::from(credentials)] {
-            return Some(PooledConnection::H2(sender.clone()));
+            if sender.flow.reserve() {
+                return Some(PooledConnection::H2(sender.clone()));
+            }
         }
         while let Some(index) = pool
             .idle_h1
@@ -235,9 +302,9 @@ impl ConnectionPool {
             .rposition(|idle| idle.credentials == credentials)
         {
             let idle = pool.idle_h1.remove(index);
-            if idle.sender.is_ready() {
+            if idle.connection.sender.is_ready() {
                 pool.active_h1 += 1;
-                return Some(PooledConnection::H1(idle.sender));
+                return Some(PooledConnection::H1(idle.connection));
             }
         }
 
@@ -306,65 +373,196 @@ impl ConnectionPool {
             SpeculativeSlotGuard::new(self, key.clone())
         };
 
-        let stream = self.connectors[usize::from(credentials)]
-            .connect(&key.host, key.port, key.use_tls())
+        let runtime = self
+            .runtime
+            .get_or_try_init(|| async {
+                let runtime = DriverRuntime::start().await?;
+                // A quiet origin might never be checked out again. Stop
+                // keep-alive traffic and release idle sockets even then.
+                let pools = Arc::clone(&self.pools);
+                runtime.handle.spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                        pools
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .retain(|_, origin| {
+                                origin.evict_stale();
+                                !origin.unused()
+                            });
+                    }
+                });
+                Ok::<_, NetError>(runtime)
+            })
             .await?;
-
-        let is_h2 = stream.is_h2();
-        let io = TokioIo::new(StreamWrapper(stream));
-
-        if is_h2 {
-            // HTTP/2: create multiplexed connection
-            let (sender, conn) = http2::handshake(TokioExecutor, io).await.map_err(|e| {
-                NetError::with_source(NetErrorKind::Other, "HTTP/2 handshake failed", e)
-            })?;
-
-            // Drive connection in background
-            tokio::spawn(async move {
-                if let Err(e) = conn.await {
-                    tracing::debug!("H2 connection driver error: {e}");
-                }
-            });
-
-            // H2 doesn't use the H1 slot — release the
-            // speculative reservation and store H2 sender.  We
-            // disarm the guard *after* the manual decrement: the
-            // guard only releases when armed, and disarming
-            // post-decrement is the cheapest way to encode "the
-            // slot has been handed off / released exactly once".
+        let connector = Arc::clone(&self.connectors[usize::from(credentials)]);
+        let origin = key.clone();
+        #[cfg(test)]
+        let loopback_h2 = self.loopback_h2;
+        #[cfg(test)]
+        let gate = self.connect_gate.clone();
+        let task = runtime.handle.spawn(async move {
+            let stream = connector
+                .connect(&origin.host, origin.port, origin.use_tls())
+                .await?;
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            let is_h2 = stream.is_h2();
+            #[cfg(test)]
+            let is_h2 = is_h2 || loopback_h2;
+            Self::handshake(stream, is_h2).await
+        });
+        let _abort = AbortConnect(task.abort_handle());
+        let connection = task.await.map_err(|e| {
+            NetError::with_source(NetErrorKind::Other, "HTTP connection task failed", e)
+        })??;
+        if let PooledConnection::H2(sender) = &connection {
+            sender.flow.first().await?;
             let mut pools = self
                 .pools
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let pool = pools.entry(key.clone()).or_insert_with(OriginPool::new);
-            pool.active_h1 = pool.active_h1.saturating_sub(1);
+            let pool = pools.get_mut(key).expect("reserved origin");
             pool.h2_sender[usize::from(credentials)] = Some(sender.clone());
-            drop(pools);
-            slot.disarm();
+            pool.release_slot();
+        }
+        // H1 passes its reservation to the caller. H2 released it above.
+        slot.disarm();
+        Ok(connection)
+    }
 
-            Ok(PooledConnection::H2(sender))
+    #[cfg(test)]
+    pub(crate) async fn seed_http1(&self, url: &url::Url, io: tokio::io::DuplexStream) {
+        let stream = crate::connector::ConnectedStream::Duplex(io);
+        let PooledConnection::H1(mut h1) = Self::handshake(stream, false).await.unwrap() else {
+            unreachable!()
+        };
+        h1.sender.ready().await.unwrap();
+        self.checkin(url, h1, true);
+    }
+
+    async fn handshake(
+        stream: crate::connector::ConnectedStream,
+        is_h2: bool,
+    ) -> Result<PooledConnection, NetError> {
+        if is_h2 {
+            // HTTP/2: create multiplexed connection
+            let (stop, stopped) = tokio::sync::watch::channel(());
+            let flow = Arc::new(streams::Flow::new());
+            let executor = connection::Executor(stopped, flow.clone());
+            let (sender, mut conn) = http2::Builder::new(executor)
+                .initial_max_send_streams(1)
+                .timer(hyper_util::rt::TokioTimer::new())
+                .keep_alive_interval(Duration::from_secs(30))
+                .keep_alive_timeout(Duration::from_secs(10))
+                .keep_alive_while_idle(true)
+                .handshake(TokioIo::new(StreamWrapper(stream, None)))
+                .await
+                .map_err(|e| {
+                    NetError::with_source(NetErrorKind::Other, "HTTP/2 handshake failed", e)
+                })?;
+
+            let observer = streams::Observer(flow.clone());
+            let task = tokio::spawn(async move {
+                use std::future::{poll_fn, Future};
+                let result = poll_fn(|cx| {
+                    observer.0.waker.register(cx.waker());
+                    let result = std::pin::Pin::new(&mut conn).poll(cx);
+                    observer
+                        .0
+                        .publish(conn.current_max_send_streams(), result.is_ready());
+                    result
+                })
+                .await;
+                if let Err(e) = result {
+                    tracing::debug!("H2 connection driver error: {e}");
+                }
+            });
+            Ok(PooledConnection::H2(H2 {
+                sender,
+                id: Arc::new(Driver::new(&task, Some(stop))),
+                flow,
+                last_used: Instant::now(),
+            }))
         } else {
             // HTTP/1.1: slot already reserved speculatively
+            let progress = Arc::new(Progress::default());
+            let io = TokioIo::new(StreamWrapper(stream, Some(Arc::clone(&progress))));
             let (sender, conn) = http1::handshake(io).await.map_err(|e| {
                 NetError::with_source(NetErrorKind::Other, "HTTP/1.1 handshake failed", e)
             })?;
 
             // Drive connection in background
-            tokio::spawn(async move {
+            let task = tokio::spawn(async move {
                 if let Err(e) = conn.await {
                     tracing::debug!("H1 connection driver error: {e}");
                 }
             });
 
-            // Success: hand the slot off to the caller's
-            // `PooledConnection` lifecycle (release_h1 /
-            // checkin) by disarming the guard.
-            slot.disarm();
-            Ok(PooledConnection::H1(sender))
+            Ok(PooledConnection::H1(H1 {
+                sender,
+                progress,
+                _driver: Driver::new(&task, None),
+            }))
         }
     }
 }
 
+struct DriverRuntime {
+    handle: tokio::runtime::Handle,
+    // Dropping the last pool closes this channel without joining the thread.
+    _stop: tokio::sync::oneshot::Sender<()>,
+}
+
+impl DriverRuntime {
+    async fn start() -> Result<Self, NetError> {
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("elidex-http".into())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .thread_name("elidex-http-io")
+                    .worker_threads(
+                        std::thread::available_parallelism().map_or(1, |n| n.get().min(4)),
+                    )
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(e) => {
+                        let _ = ready.send(Err(e));
+                        return;
+                    }
+                };
+                if ready.send(Ok(runtime.handle().clone())).is_ok() {
+                    let _ = runtime.block_on(stopped);
+                }
+            })
+            .map_err(|e| {
+                NetError::with_source(NetErrorKind::Other, "HTTP driver thread failed", e)
+            })?;
+        let handle = started
+            .await
+            .map_err(|e| NetError::with_source(NetErrorKind::Other, "HTTP driver stopped", e))?
+            .map_err(|e| NetError::with_source(NetErrorKind::Other, "HTTP runtime failed", e))?;
+        Ok(Self {
+            handle,
+            _stop: stop,
+        })
+    }
+}
+
+/// Dropping a JoinHandle alone detaches an in-progress connect or handshake.
+struct AbortConnect(tokio::task::AbortHandle);
+
+impl Drop for AbortConnect {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 /// RAII guard for the speculative `active_h1` reservation made
 /// inside [`ConnectionPool::create_connection`].  When armed,
 /// `Drop` decrements the per-origin counter — covering early-
@@ -413,20 +611,6 @@ impl Drop for SpeculativeSlotGuard<'_> {
         if let Some(pool) = pools.get_mut(&key) {
             pool.active_h1 = pool.active_h1.saturating_sub(1);
         }
-    }
-}
-
-/// Executor for hyper's HTTP/2 that uses `tokio::spawn`.
-#[derive(Clone, Copy, Debug)]
-struct TokioExecutor;
-
-impl<F> hyper::rt::Executor<F> for TokioExecutor
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    fn execute(&self, fut: F) {
-        tokio::spawn(fut);
     }
 }
 
@@ -583,7 +767,8 @@ mod tests {
         let pool = ConnectionPool::with_global_limit(connector, 1, 1);
         let mut peers = Vec::new();
         for credentials in [true, false, true] {
-            let PooledConnection::H1(mut sender) = pool.checkout(&url, credentials).await.unwrap()
+            let PooledConnection::H1(mut sender) =
+                pool.acquire(&url, credentials, false).await.unwrap().0
             else {
                 panic!("expected HTTP/1")
             };
@@ -593,7 +778,7 @@ mod tests {
                     .unwrap()
                     .unwrap(),
             );
-            sender.ready().await.unwrap();
+            sender.sender.ready().await.unwrap();
             pool.checkin(&url, sender, credentials);
             let pools = pool.pools.lock().unwrap();
             let state = &pools[&OriginKey::from_url(&url).unwrap()];
@@ -612,16 +797,22 @@ mod tests {
         });
         let pool = ConnectionPool::with_global_limit(connector, 1, 1);
         let (io, _peer) = tokio::io::duplex(4096);
-        let (sender, driver) = http2::handshake(TokioExecutor, TokioIo::new(io))
-            .await
-            .unwrap();
-        tokio::spawn(driver);
+        let (sender, driver) =
+            http2::handshake(hyper_util::rt::TokioExecutor::new(), TokioIo::new(io))
+                .await
+                .unwrap();
+        let task = tokio::spawn(driver);
         let mut origin = OriginPool::new();
         origin.active_h1 = 1;
-        origin.h2_sender[0] = Some(sender);
+        origin.h2_sender[0] = Some(H2 {
+            sender,
+            id: Arc::new(Driver::new(&task, None)),
+            last_used: Instant::now(),
+            flow: Arc::new(streams::Flow::new()),
+        });
         let key = OriginKey::from_url(&url).unwrap();
         pool.pools.lock().unwrap().insert(key.clone(), origin);
-        let conn = pool.checkout(&url, true).await.unwrap();
+        let conn = pool.acquire(&url, true, false).await.unwrap().0;
         assert!(matches!(conn, PooledConnection::H1(_)));
         pool.release_h1(&url);
         assert_eq!(pool.pools.lock().unwrap()[&key].active_h1, 1);

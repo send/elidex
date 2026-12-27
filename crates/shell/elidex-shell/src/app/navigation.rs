@@ -293,7 +293,7 @@ impl App {
         // Clone the process-wide manager before the `&mut self.interactive` borrow
         // so the rebuilt (legacy inline) pipeline re-installs the SAME localStorage
         // backend (F14).
-        let web_storage = std::sync::Arc::clone(&self.web_storage);
+        let web_storage = std::sync::Arc::clone(self.origin_storage.web_storage());
         let interactive = self.interactive.as_mut()?;
         if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument
         {
@@ -514,7 +514,7 @@ impl App {
         interactive.pipeline.ask_to_unload(|_| {});
         // App mode hands on nothing that a document queues.
         let _ = interactive.pipeline.unload_with_frames(|_| {});
-        self.web_storage.flush_dirty();
+        self.origin_storage.web_storage().flush_dirty();
     }
 
     /// Handle a chrome action (navigation, back, forward, reload).

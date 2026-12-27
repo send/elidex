@@ -1,61 +1,13 @@
-//! IndexedDB **value / key marshalling** constraints — the `host/indexeddb/value.rs`
-//! surface (W3C IDB §5.11 clone, §7.3 "convert a key to a value", §7.4 "convert a
-//! value to a key").
+//! What IndexedDB stores as a **value** (W3C IDB §5.11 clone) and takes as a
+//! **key** (§7.3 "convert a key to a value", §7.4 "convert a value to a key").
 //!
 //! Split out of `tests_indexeddb.rs` at touch time (CLAUDE.md's 1000-line rule;
 //! Codex R8), joining the existing `_common` / `_cursor` / `_events` scenario
-//! split. Every case here pins the same thing: which JS values may cross into the
-//! backend — as a **value** (structured-cloneable *and* faithfully JSON-storable)
-//! or as a **key** (§7.4) — and which are **rejected** rather than silently
-//! corrupted by the interim JSON storage.
+//! split. A value that has a structured clone is stored and read back equal.
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
-
-#[test]
-fn add_cyclic_value_throws_data_clone_error() {
-    with_vm(|vm| {
-        // R8 / §5.11: a value that cannot be serialized for storage (a cyclic
-        // object — the JSON copy rejects it with TypeError) surfaces as
-        // DataCloneError, not that TypeError.
-        vm.eval(
-            "globalThis.__err = 'none';
-             const open = indexedDB.open('db_clone', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const tx = e.target.result.transaction(['s'], 'readwrite');
-                 const cyclic = {}; cyclic.self = cyclic;
-                 try { tx.objectStore('s').add(cyclic, 1); }
-                 catch (err) { globalThis.__err = err.name; }
-             };",
-        )
-        .unwrap();
-        assert_eq!(eval_string(vm, "globalThis.__err"), "DataCloneError");
-    });
-}
-
-#[test]
-fn add_date_value_throws_data_clone_error() {
-    with_vm(|vm| {
-        // A Date is structured-cloneable but not JSON-representable: the
-        // JSON copy would silently persist `{}`.
-        // Reject with DataCloneError — same stance as Error / RegExp / Blob
-        // values — until `#11-idb-structured-clone-storage` lands.
-        vm.eval(
-            "globalThis.__err = 'none';
-             const open = indexedDB.open('db_date_clone', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const tx = e.target.result.transaction(['s'], 'readwrite');
-                 try { tx.objectStore('s').add({ d: new Date(0) }, 1); }
-                 catch (err) { globalThis.__err = err.name; }
-             };",
-        )
-        .unwrap();
-        assert_eq!(eval_string(vm, "globalThis.__err"), "DataCloneError");
-    });
-}
+use super::tests_indexeddb_common::{eval_bool, eval_string, in_store, with_vm};
 
 #[test]
 fn add_with_explicit_key_on_inline_store_throws_sync_data_error() {
@@ -130,11 +82,13 @@ fn live_descriptor_storage_validates_the_current_index() {
                  a[0]=2;
                  store.add(a,1);
                  a[0]=NaN;
-                 try { store.add(a,2); } catch (err) { globalThis.result=err.name; }
+                 store.add(a,2);
+                 const both = store.getAll();
+                 both.onsuccess = () => globalThis.result = both.result.map(String).join();
              };",
         )
         .unwrap();
-        assert_eq!(eval_string(vm, "globalThis.result"), "DataCloneError");
+        assert_eq!(eval_string(vm, "globalThis.result"), "2,NaN");
     });
 }
 
@@ -275,44 +229,28 @@ fn clone_reentry_transaction_state() {
     }
 }
 
-/// `#11-idb-structured-clone-storage`: the storage form holds an Array's
-/// elements only, so an Array with another own enumerable string-keyed property
-/// is refused (the specification stores and keeps it).  Non-enumerable and
-/// symbol-keyed ones are not part of what is refused.
+/// The record holds an Array's own enumerable string-keyed properties; the
+/// others are not serialized (HTML §2.7.4 step 28).
 #[test]
-fn an_array_with_a_named_property_is_not_storable() {
-    with_vm(|vm| {
-        vm.eval(
-            "globalThis.__log = [];
-             const open = indexedDB.open('db_array_props', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
-             open.onsuccess = (e) => {
-                 const s = e.target.result.transaction('s', 'readwrite').objectStore('s');
-                 const attempt = (value) => {
-                     try { s.put(value, 1); __log.push('stored'); }
-                     catch (err) {
-                         const named = /property named '(\\w+)'/.exec(err.message);
-                         __log.push(err.name + ' ' + (named && named[1]));
-                     }
-                 };
-                 attempt(Object.assign([1], { k: 5 }));
-                 attempt({ a: [{ b: Object.assign([], { deep: 1 }) }] });
-                 attempt('abc'.match(/b/));
-                 const hidden = [1, 2];
-                 Object.defineProperty(hidden, 'h', { value: 1, enumerable: false });
-                 hidden[Symbol('y')] = 1;
-                 attempt(hidden);
-             };",
-        )
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "globalThis.__log.join(', ')"),
-            "DataCloneError k, DataCloneError deep, DataCloneError index, stored"
-        );
-    });
+fn an_array_keeps_its_named_properties() {
+    assert_eq!(
+        in_store(
+            "",
+            "[]",
+            "stored(store, 'k', Object.assign([1], { k: 5 }), 1);
+             stored(store, 'deep', { a: [{ b: Object.assign([], { deep: 1 }) }] }, 2);
+             stored(store, 'match', 'abc'.match(/b/), 3);
+             const hidden = [1, 2];
+             Object.defineProperty(hidden, 'h', { value: 1, enumerable: false });
+             hidden[Symbol('y')] = 1;
+             stored(store, 'hidden', hidden, 4);
+             const g = store.get(4);
+             g.onsuccess = () => __log.push(String([g.result.h, Object.getOwnPropertySymbols(g.result).length]));",
+        ),
+        "k:same; deep:same; match:same; hidden:same; ,0"
+    );
 }
 
-/// The refusal above is IndexedDB storage's alone.
 #[test]
 fn structured_clone_keeps_an_arrays_named_property() {
     with_vm(|vm| {
@@ -324,7 +262,7 @@ fn structured_clone_keeps_an_arrays_named_property() {
 }
 
 /// T-IDB-FAKE: an object that only inherits from an error prototype has no
-/// `[[ErrorData]]`, so its clone is a plain object, which JSON storage holds.
+/// `[[ErrorData]]`, so its clone is a plain object.
 #[test]
 fn an_object_on_an_error_prototype_is_stored_as_a_plain_object() {
     with_vm(|vm| {
@@ -351,11 +289,10 @@ fn an_object_on_an_error_prototype_is_stored_as_a_plain_object() {
     });
 }
 
-/// T-IDB-SUB: every object with `[[ErrorData]]` is refused, whatever its
-/// prototype, by `add`, `put` and `IDBCursor.update` (VM-defined, until
-/// `#11-idb-structured-clone-storage`).
+/// T-IDB-SUB: every object with `[[ErrorData]]` is stored by `add`, `put` and
+/// `IDBCursor.update` as an Error, its name one of HTML §2.7.4 step 18.2's.
 #[test]
-fn no_error_object_is_stored() {
+fn an_error_object_is_stored() {
     with_vm(|vm| {
         vm.eval(
             "globalThis.__log = [];
@@ -373,32 +310,33 @@ fn no_error_object_is_stored() {
                      caught,
                  };
                  const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
-                 for (const [name, v] of Object.entries(cases)) {
-                     try {
-                         store.add({ wrapped: v }, name);
-                         globalThis.__log.push(name + ':STORED');
-                     } catch (err) {
-                         globalThis.__log.push(name + ':' + err.name);
-                     }
-                 }
-                 const refused = (name, write) => {
-                     try { write(); globalThis.__log.push(name + ':STORED'); }
-                     catch (err) { globalThis.__log.push(name + ':' + err.name); }
+                 const read = (name, message) => {
+                     const g = store.get(name);
+                     g.onsuccess = () => {
+                         const w = g.result.wrapped;
+                         __log.push([name, w instanceof Error, w.name, w.message === message].join(' '));
+                     };
                  };
-                 refused('put', () => store.put({ wrapped: new E('m') }, 'put'));
+                 for (const [name, v] of Object.entries(cases)) {
+                     store.add({ wrapped: v }, name);
+                     read(name, v.message);
+                 }
+                 store.put({ wrapped: new E('m') }, 'put');
+                 read('put', 'm');
                  store.put(1, 'row');
-                 const r = store.openCursor();
+                 const r = store.openCursor(IDBKeyRange.only('row'));
                  r.onsuccess = () => {
-                     refused('update', () => r.result.update({ wrapped: new E('m') }));
+                     r.result.update({ wrapped: new E('m') });
+                     read('row', 'm');
                  };
              };",
         )
         .unwrap();
         assert_eq!(
-            eval_string(vm, "globalThis.__log.join(',')"),
-            "subclass:DataCloneError,reprototyped:DataCloneError,wasm:DataCloneError,\
-             aggregate:DataCloneError,caught:DataCloneError,put:DataCloneError,\
-             update:DataCloneError"
+            eval_string(vm, "globalThis.__log.join(', ')"),
+            "subclass true TypeError true, reprototyped true TypeError true, \
+             wasm true Error true, aggregate true Error true, caught true TypeError true, \
+             put true TypeError true, row true TypeError true"
         );
     });
 }
@@ -456,68 +394,10 @@ fn a_key_that_holds_u0000_is_listed() {
     });
 }
 
-/// Every kind of object the clone step passes on: the JSON storage form holds
-/// the kinds below the line, and an object of any other kind is refused by name,
-/// not stored as something else (VM-defined; `#11-idb-structured-clone-storage`).
+/// T-IDB-MSG: the clone step converts a `message` that is a function, and the
+/// Error is stored with that String.
 #[test]
-fn an_object_the_storage_form_cannot_hold_is_refused() {
-    with_vm(|vm| {
-        vm.eval(
-            r"globalThis.__log = [];
-             const refused = [
-                 ['a Map', new Map([[1, 2]])],
-                 ['a Set', new Set([1])],
-                 ['a Date', new Date(0)],
-                 ['a RegExp', /a/g],
-                 ['an Error', new Error('m')],
-                 ['an ArrayBuffer', new ArrayBuffer(1)],
-                 ['a typed array', new Uint8Array(1)],
-                 ['a DataView', new DataView(new ArrayBuffer(1))],
-                 ['a Blob', new Blob(['x'])],
-                 ['a BigInt object', Object(1n)],
-             ];
-             const held = [{ x: 1 }, [1], [1, , 3], new Number(1), new String('s'), new Boolean(false)];
-             const attempt = (store, value) => {
-                 try {
-                     const r = store.get((store.put(value, 1), 1));
-                     return new Promise((resolve) => {
-                         r.onsuccess = () => resolve('stored ' + JSON.stringify(r.result));
-                     });
-                 } catch (e) { return e.name + ': ' + e.message.split(' is not yet')[0]; }
-             };
-             const run = async (key) => {
-                 refused.push(['a CryptoKey', key]);
-                 const open = indexedDB.open('db_kinds', 1);
-                 open.onupgradeneeded = () => {
-                     const store = open.result.createObjectStore('s');
-                     for (const [name, value] of refused) {
-                         for (const v of [value, { a: value }, [[value]]]) {
-                             const got = attempt(store, v);
-                             if (got !== 'DataCloneError: ' + name) {
-                                 Promise.resolve(got).then((g) => __log.push(name + ' -> ' + g));
-                             }
-                         }
-                     }
-                     for (const v of held) {
-                         Promise.resolve(attempt(store, v)).then((g) => __log.push(g));
-                     }
-                 };
-             };
-             crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-CTR', false, ['encrypt'])
-                 .then(run).catch((e) => __log.push('setup ' + e.name + ' ' + e.message));",
-        )
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "globalThis.__log.join('\\n')"),
-            "stored {\"x\":1}\nstored [1]\nstored [1,null,3]\nstored 1\nstored \"s\"\nstored false"
-        );
-    });
-}
-
-/// T-IDB-MSG: the clone step converts a `message` that is a function, so the
-/// refusal is that of the storable check.
-#[test]
-fn a_function_message_reaches_the_storable_check() {
+fn a_function_message_is_stored_as_its_string() {
     with_vm(|vm| {
         vm.eval(
             "globalThis.__out = 'pending';
@@ -525,17 +405,15 @@ fn a_function_message_reaches_the_storable_check() {
              open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
              open.onsuccess = (e) => {
                  const store = e.target.result.transaction(['s'], 'readwrite').objectStore('s');
+                 const message = function () {};
                  const err = new Error();
-                 Object.defineProperty(err, 'message', { value: function () {} });
-                 try { store.add(err, 1); globalThis.__out = 'STORED'; }
-                 catch (x) { globalThis.__out = x.name + ': ' + x.message; }
+                 Object.defineProperty(err, 'message', { value: message });
+                 store.add(err, 1);
+                 const g = store.get(1);
+                 g.onsuccess = () => __out = String(g.result.message === String(message));
              };",
         )
         .unwrap();
-        let out = eval_string(vm, "globalThis.__out");
-        assert!(
-            out.starts_with("DataCloneError: ") && out.contains("an Error is not yet storable"),
-            "{out}"
-        );
+        assert_eq!(eval_string(vm, "globalThis.__out"), "true");
     });
 }

@@ -191,11 +191,11 @@ without the feature; and its first slice **returns to the structure review**.
 | Environments | 13, 17 | an object environment inside a function, and a variable environment that eval code extends. Facet 1 of `#11-event-handler-attribute-edge-cases` brings the first object environment, as core |
 | The state of the mapped-`arguments` kind | 11 | whether the map points to live parameter slots or to cells, who writes it, who traces it |
 
-**Which rule decides about this form.** Three standing texts, read alone, reject any instruction with a legacy motive:
+**Which rule decides about this form.** Three standing texts, read alone, rejected any instruction with a legacy motive:
 CLAUDE.md "Core vs compat split" ("core slot 化しない"), `.claude/skills/elidex-review/axes.md` lines 56, 57 and 58, and
 `docs/plans/2026-07-vm-p4-design-invariants.md` lines 223–225. Ruling r2 is later and decides this case. After it each
 of them must say: code of LegacySemantics is allowed under `vm/legacy/`, behind the feature and chosen at compile time;
-a legacy branch in a core body, a `FrameKind` for legacy code and a run-time strictness test stay rejected. PR-R changes
+a legacy branch in a core body, a `FrameKind` for legacy code and a run-time strictness test stay rejected. PR-R changed
 the first two, PR-D the third (§6).
 
 ### D-2 How the internal reference crosses the right-hand side
@@ -489,16 +489,20 @@ Re-eval-date 2027-02-28): core, with a plan and a plan-review of its own.
 PR-1 is made. Two checked-in fixtures, each a list of sources with, per source, the full `disassemble_script` text and
 the raw bytes of every function:
 
-- *strict corpus*: sources that are strict by the spec (a directive at the top, or inside a class). The dump must be
+- *strict corpus*: sources with a directive at the top, so all of their code is strict. The dump must be
   byte-identical after every PR of this program, in every build row and under every `EngineMode`. This is R-4 as a
   test. The corpus covers every seam a slice touches; a slice adds sources for its seam **before** its change, in a
   commit of its own, so the pin predates the code.
-- *non-strict corpus*: the same constructs without a directive. PR-2 may change header lines only. A slice may change
-  exactly the sites it switches on, under the compat options only; the diff of this fixture is part of that PR's
+- *non-strict corpus*: the same constructs without a directive, and sources in which a directive makes only one function
+  strict. The code of a class in it is strict (§11.2.2), so no slice changes that code. PR-2 may change header lines
+  only. A slice may change exactly the sites it switches on, under the compat options only; the diff of this fixture is part of that PR's
   review, and with options that say "not installed" it must not change at all.
 
 The build rows are those of the crate's feature profiles: the default row (neither feature), `app` (`engine`) and
-`browser` (`engine` and `compat-webapi`).
+`browser` (`engine` and `compat-webapi`). CI runs tests with all features only, which is the `browser` row and the one
+that can hold a legacy instruction; the `feature-profiles` job runs clippy and rustdoc for the other rows, no test. So
+each PR of this program runs the fixtures and the number table by hand in the default and the `app` row, and gives the
+counts in its body.
 
 PR-1 also pins the **numbers of the core instructions**. The prediction is that a variant after the last core variant
 leaves them alone. The test holds a checked-in table of the name and the byte of every core variant, made from main,
@@ -644,8 +648,8 @@ In the VM-P4 family (`docs/plans/2026-07-vm-p4-*.md`):
 9. Then the family's checker: `python3 .claude/tools/plan-memo-umbrella-check.py
    docs/plans/2026-07-vm-p4-es-language-completeness.md`, expected exit 0.
 
-CLAUDE.md carries the first mistake too, in "Core vs compat split": "legacy semantics (sloppy mode (型変換 / this
-auto-boxing) / …". PR-R changes that file and `axes.md`; the PM takes the wording to the user. The driver writes PR-R.
+CLAUDE.md carried the first mistake too, in "Core vs compat split": "legacy semantics (sloppy mode (型変換 / this
+auto-boxing) / …". PR-R changed that file and `axes.md` with the wording the user approved.
 
 ## §9. Slots (listed, not registered here)
 

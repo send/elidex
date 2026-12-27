@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::hash::Hash;
 
+use elidex_serialized_value::{Node, NodeId, SerializedValue, StrId, Value};
+
 use crate::key::{IdbKey, MAX_KEY_DEPTH};
 
 /// Read access to the values that [`convert_value_to_key`] converts.
@@ -34,15 +36,6 @@ pub trait KeySource {
     ///
     /// As [`KeySource::has_own_index`].
     fn get_index(&mut self, array: Self::Value, index: u32) -> Result<Self::Value, Self::Error>;
-}
-
-/// A source over a clone, whose Arrays have no getters.
-pub(crate) trait CloneSource: KeySource<Error = Infallible> {
-    /// The indices that `array` has as own properties, so that a sparse Array
-    /// costs its entries and not its length.  §7.4 gets a hole of a multiEntry
-    /// Array too, and that finds nothing: the user agent defines the realm of
-    /// the clone (§4.5), here one whose `Array.prototype` has no elements.
-    fn present_indices(&mut self, array: Self::Value) -> Vec<u32>;
 }
 
 /// The branches of §7.4 step 3, each with what the branch needs.
@@ -145,9 +138,9 @@ pub(crate) fn number_key(n: f64) -> Converted {
 
 /// §7.4 "convert a value to a multiEntry key": of an Array, the entries that
 /// are keys, without duplicates.
-pub(crate) fn convert_value_to_multi_entry_key<S: CloneSource>(
-    source: &mut S,
-    value: S::Value,
+pub(crate) fn convert_value_to_multi_entry_key<'r>(
+    source: &mut RecordKeys<'r>,
+    value: &'r Value<StrId>,
 ) -> Converted {
     let id = match source.kind(value) {
         KeyInput::Array { id, .. } => id,
@@ -158,8 +151,17 @@ pub(crate) fn convert_value_to_multi_entry_key<S: CloneSource>(
     };
     let mut seen = HashSet::from([id]);
     let mut keys = Vec::new();
-    for index in source.present_indices(value) {
-        let Ok(entry) = source.get_index(value, index);
+    let record = source.0;
+    // The entries that the Array has, so that a sparse one costs its entries and
+    // not its length.  §7.4 gets a hole of a multiEntry Array too, and that
+    // finds nothing: the user agent defines the realm of the clone (§4.5), here
+    // one whose `Array.prototype` has no elements.
+    let leading = record.elements(id).into_iter().flatten();
+    let rest = match record.node(id) {
+        Some(Node::Array { rest, .. }) => rest.as_slice(),
+        _ => &[],
+    };
+    for entry in leading.chain(rest.iter().map(|(_, value)| value)) {
         let Ok(converted) = convert_entry(source, entry, &mut seen, 1);
         if let Converted::Key(key) = converted {
             keys.push(key);
@@ -169,4 +171,78 @@ pub(crate) fn convert_value_to_multi_entry_key<S: CloneSource>(
     keys.sort();
     keys.dedup();
     Converted::Key(IdbKey::Array(keys))
+}
+
+/// The values of a record as a source of §7.4.  It has no getters.
+pub(crate) struct RecordKeys<'r>(pub(crate) &'r SerializedValue);
+
+impl<'r> RecordKeys<'r> {
+    /// The element `index` of an Array, `None` for a hole or for no Array.
+    fn element(&self, array: &'r Value<StrId>, index: u32) -> Option<&'r Value<StrId>> {
+        let Value::Node(id) = array else {
+            return None;
+        };
+        let Some(Node::Array { rest, .. }) = self.0.node(*id) else {
+            return None;
+        };
+        let leading = self.0.elements(*id)?;
+        leading.get(index as usize).or_else(|| {
+            // `rest` is in ascending order of its indices.
+            let at = rest.binary_search_by_key(&index, |(at, _)| *at).ok()?;
+            rest.get(at).map(|(_, value)| value)
+        })
+    }
+
+    /// The bytes that a view of an `ArrayBuffer` node covers.
+    fn viewed(&self, buffer: NodeId, offset: u64, length: u64) -> Option<Vec<u8>> {
+        let Node::ArrayBuffer { bytes } = self.0.node(buffer)? else {
+            return None;
+        };
+        let start = usize::try_from(offset).ok()?;
+        let end = start.checked_add(usize::try_from(length).ok()?)?;
+        bytes.get(start..end).map(<[u8]>::to_vec)
+    }
+}
+
+impl<'r> KeySource for RecordKeys<'r> {
+    type Value = &'r Value<StrId>;
+    type Id = NodeId;
+    type Error = Infallible;
+
+    fn kind(&mut self, v: Self::Value) -> KeyInput<NodeId> {
+        let id = match v {
+            Value::Number(n) => return KeyInput::Number(n.get()),
+            Value::String(s) => {
+                return self
+                    .0
+                    .text(*s)
+                    .map_or(KeyInput::Other, |units| KeyInput::String(units.to_vec()))
+            }
+            Value::Node(id) => *id,
+            _ => return KeyInput::Other,
+        };
+        match self.0.node(id) {
+            Some(Node::Date(ms)) => KeyInput::Date(ms.get()),
+            Some(Node::ArrayBuffer { bytes }) => KeyInput::Binary(Some(bytes.clone())),
+            Some(Node::View {
+                buffer,
+                byte_offset,
+                byte_length,
+                ..
+            }) => KeyInput::Binary(self.viewed(*buffer, *byte_offset, *byte_length)),
+            Some(Node::Array { length, .. }) => KeyInput::Array {
+                id,
+                length: *length,
+            },
+            _ => KeyInput::Other,
+        }
+    }
+
+    fn has_own_index(&mut self, array: Self::Value, index: u32) -> Result<bool, Infallible> {
+        Ok(self.element(array, index).is_some())
+    }
+
+    fn get_index(&mut self, array: Self::Value, index: u32) -> Result<Self::Value, Infallible> {
+        Ok(self.element(array, index).unwrap_or(&Value::Undefined))
+    }
 }

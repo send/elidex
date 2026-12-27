@@ -17,12 +17,12 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, JsCloneValue};
+use super::super::serialized_value::serialize_for_storage;
+use super::value;
 use super::{cursor, index, request, txn, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
-use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
-use elidex_indexeddb::ops::KeyPathReading;
 use elidex_indexeddb::{BackendError, IdbBackend, KeyQuery, RecordSource, RequestOperation};
+use elidex_serialized_value::SerializedValue;
 
 /// The object store handle of `txn` for the store of that name now (§2.2.1: one
 /// for each store and transaction), made if there is none yet; `NotFoundError`
@@ -156,20 +156,19 @@ pub(super) fn require_writable(
     }
 }
 
-/// §5.11 clone with the transaction-inactive guard: the transaction is set
-/// inactive for the duration of the structured clone so script that the clone
-/// step can run (a getter) cannot issue a request against it.  The caller holds
-/// a stack scope for the clone ([`value::clone_for_storage`]).
-pub(super) fn clone_value_guarded(
+/// §5.11 "clone a value", which the VM does as the serialization half: the
+/// record that is stored.  The transaction is inactive meanwhile, so script that
+/// the serialization runs (a getter) cannot issue a request against it.
+pub(super) fn serialize_value_guarded(
     ctx: &mut NativeContext<'_>,
     txn: ObjectId,
     value: JsValue,
-) -> Result<JsValue, VmError> {
+) -> Result<SerializedValue, VmError> {
     let prev = ctx.vm.idb_transaction_states.get(&txn).map(|s| s.state);
     if let Some(s) = ctx.vm.idb_transaction_states.get_mut(&txn) {
         s.state = IdbTxnState::Inactive;
     }
-    let result = value::clone_for_storage(ctx.vm, value);
+    let result = serialize_for_storage(ctx.vm, value);
     // Restore the pre-clone state ONLY if the clone left the txn inactive
     // (i.e. untouched). A getter that called
     // `txn.abort()` while inactive already moved the txn to Finished and rolled
@@ -320,12 +319,9 @@ fn add_or_put(
     let key = key_arg.map(|k| value::js_to_idb_key(ctx, k)).transpose()?;
     // An indexed key getter can abort the transaction before cloning.
     require_active(ctx, txn, method)?;
-    // Step 10: clone the value (txn inactive during the clone, §5.11).  The
-    // scope keeps the clone alive until it is stored.
-    let mut roots = ctx.vm.push_stack_scope();
-    let ctx = &mut NativeContext::new_call(&mut roots);
+    // Step 10: clone the value (txn inactive during the clone, §5.11).
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    let clone = clone_value_guarded(ctx, txn, value)?;
+    let record = serialize_value_guarded(ctx, txn, value)?;
     // The clone may have run user JS that aborted / finished the txn; the
     // transaction must still be active to take the write.
     require_active(ctx, txn, method)?;
@@ -343,21 +339,10 @@ fn add_or_put(
         key_path.as_deref(),
         auto_increment,
         key,
-        |path| {
-            let reader = &mut JsCloneValue(ctx.vm);
-            KeyPathReading {
-                key: extract_key(reader, clone, &KeyPath::String(path.to_owned()), false),
-                could_inject: could_inject(reader, clone, path),
-                storage_can_inject: storage_can_inject(reader, clone, path),
-            }
-        },
+        &record,
     )
     .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    // The storage form's own limits (VM-defined) come after the spec's steps.
-    let json = value::clone_to_json(ctx, clone)?;
-    let record = checked.into_record(json).ok_or_else(|| {
-        value::reject_unstorable(ctx, "a generated key in an Array or primitive wrapper")
-    })?;
+    let record = checked.into_record(record);
     let op = if is_add {
         RequestOperation::Add {
             db_name: db,
