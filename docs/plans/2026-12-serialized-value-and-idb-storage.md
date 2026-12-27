@@ -771,7 +771,8 @@ missing mandatory field, a RegExp source that does not compile.
 "Decode fails" is every failure to read the value column (§6.2 step 3: "an error occurs while reading the value from
 the underlying storage"): an error SQLite reports for that column, a column that is not a BLOB, and bytes `decode`
 refuses. SQLite reads the column while it steps, so an error of a step of a statement that selects the value column is
-a failure to read the value; a failure to prepare the statement stays `UnknownError`. After a stop that failed, the cursor
+a failure to read the value, whatever its code; a failure to prepare the statement stays `UnknownError`. An index entry
+whose record is gone, which only a damaged file has, is one too: no read of a value skips it (VM-defined). After a stop that failed, the cursor
 has no value, so `continue` throws `InvalidStateError` (§4.9 `continue`, its [[got value flag]] check), as today.
 
 | Read | Decode fails | Deserialize fails |

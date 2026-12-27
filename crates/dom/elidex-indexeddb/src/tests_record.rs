@@ -507,17 +507,63 @@ fn reads_of_keys_do_not_read_the_value() {
     }
 }
 
-/// An index entry whose record is gone, which only a damaged file has.
+/// An index entry whose record is gone, which only a damaged file has: no read
+/// of a value skips it or gives the value of the next entry.
 #[test]
-fn a_cursor_at_an_entry_without_a_record_is_not_readable() {
+fn an_entry_without_a_record_is_not_readable() {
     let b = generator("id", &["t"]);
-    test_support::put(&b, "db", "s", None, r#"{"t":1}"#).unwrap();
+    for _ in 0..2 {
+        test_support::put(&b, "db", "s", None, r#"{"t":1}"#).unwrap();
+    }
     let table = b.data_table("db", "s");
-    let sql = format!("DELETE FROM [{table}]");
-    assert_eq!(b.conn().execute(&sql, []).unwrap(), 1);
+    let sql = format!("DELETE FROM [{table}] WHERE key_data = ?1");
+    assert_eq!(b.conn().execute(&sql, [k(1).serialize()]).unwrap(), 1);
+
+    assert!(is_not_readable(index_get(&b, "db", "s", "t", &k(1))));
+    for direction in [CursorDirection::Next, CursorDirection::NextUnique] {
+        for kind in [RetrievalKind::Value, RetrievalKind::Record] {
+            let all = RequestOperation::GetAll {
+                source: by_t(),
+                kind,
+                range: None,
+                direction,
+                count: None,
+            };
+            assert!(is_not_readable(all.execute(&b, None)), "{direction:?}");
+        }
+        let mut cur = IdbCursorState::new(by_t(), None, direction, false);
+        assert!(is_not_readable(cur.position_first(&b)), "{direction:?}");
+    }
     let mut cur = IdbCursorState::new(by_t(), None, CursorDirection::Next, false);
     let got = cursor::continue_primary_key(&b, &mut cur, &k(1), &k(1));
     assert!(is_not_readable(got));
+}
+
+/// A step that reads no value, and a statement that is not prepared.
+#[test]
+fn another_failure_of_a_statement_is_an_unknown_error() {
+    fn is_unknown<T>(result: Result<T, BackendError>) -> bool {
+        matches!(result, Err(e) if e.dom_exception_name() == "UnknownError")
+    }
+    let b = generator("id", &["t"]);
+    let table = b.data_table("db", "s");
+    test_support::put(&b, "db", "s", None, r#"{"t":1}"#).unwrap();
+    b.conn()
+        .execute_batch(&format!(
+            "ALTER TABLE [{table}] RENAME TO moved; \
+             CREATE VIEW [{table}] AS \
+             SELECT abs(-9223372036854775808) AS key_data, value FROM moved"
+        ))
+        .unwrap();
+    assert!(is_unknown(ops::get_key(&b, "db", "s", &k(1))));
+    let mut cur = IdbCursorState::new(store(), None, CursorDirection::Next, true);
+    assert!(is_unknown(cur.position_first(&b)));
+
+    b.conn()
+        .execute_batch(&format!("DROP VIEW [{table}]"))
+        .unwrap();
+    assert!(is_unknown(ops::get(&b, "db", "s", &k(1))));
+    assert!(is_unknown(index_get(&b, "db", "s", "t", &k(1))));
 }
 
 /// Records 1 and 2 with the index `t`, whose data table is a view: a step that

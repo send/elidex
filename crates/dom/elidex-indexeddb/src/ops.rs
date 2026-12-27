@@ -145,10 +145,7 @@ pub fn get(
     let mut select = backend
         .conn()
         .prepare(&format!("SELECT value FROM [{table}] WHERE key_data = ?1"))?;
-    let row = select.query_row(params![key_bytes], |row| {
-        Ok(crate::util::stored_value(row, 0))
-    });
-    crate::util::value_step(row.optional())?.transpose()
+    crate::util::first_value(&mut select, params![key_bytes])
 }
 
 /// Check if a key exists (returns the key itself if found).

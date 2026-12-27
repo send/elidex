@@ -94,6 +94,8 @@ pub(crate) fn select_records(
         } => {
             let index = crate::util::index_table_name(db_name, store_name, index_name);
             let data = backend.data_table(db_name, store_name);
+            // LEFT JOIN: an entry whose record is gone reads NULL, which is no
+            // value and fails the read; it is not skipped.
             if direction.is_unique() {
                 let keys = format!(
                     "SELECT i.index_key, MIN(i.primary_key) AS primary_key \
@@ -103,7 +105,7 @@ pub(crate) fn select_records(
                 if with_value {
                     format!(
                         "SELECT u.index_key, u.primary_key, d.value FROM ({keys}) u \
-                         JOIN [{data}] d ON u.primary_key = d.key_data \
+                         LEFT JOIN [{data}] d ON u.primary_key = d.key_data \
                          ORDER BY u.index_key {order}"
                     )
                 } else {
@@ -116,7 +118,7 @@ pub(crate) fn select_records(
                 let (value, join) = if with_value {
                     (
                         "d.value",
-                        format!("JOIN [{data}] d ON i.primary_key = d.key_data"),
+                        format!("LEFT JOIN [{data}] d ON i.primary_key = d.key_data"),
                     )
                 } else {
                     ("NULL", String::new())

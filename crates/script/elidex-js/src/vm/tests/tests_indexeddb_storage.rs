@@ -25,7 +25,7 @@ fn each_value_is_read_back_with_and_without_an_index() {
                  new String('s'), new Number(2), new Boolean(false),
                  '\ud800', {{ ['\udc00']: 1 }}, new ImageData(1, 1), nan, 0n, Object(0n),
                  new Number(NaN), new Number(-Infinity), -Infinity, [undefined], new Error('m'),
-                 {{ x: 1 }}, [1],
+                 {{ x: 1 }}, [1], new Blob(['x']),
              ];
              const run = (key) => {{
                  values.push(key);
@@ -58,8 +58,8 @@ fn each_value_is_read_back_with_and_without_an_index() {
             want.push("indexed true");
         }
         let lines: Vec<_> = got.split("; ").collect();
-        assert_eq!(lines.len(), 41 * 3 + want.len(), "{indexes}: {got}");
-        let (rows, checks) = lines.split_at(41 * 3);
+        assert_eq!(lines.len(), 42 * 3 + want.len(), "{indexes}: {got}");
+        let (rows, checks) = lines.split_at(42 * 3);
         assert!(
             rows.iter().all(|line| line.ends_with(":same")),
             "{indexes}: {got}"

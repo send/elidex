@@ -148,13 +148,12 @@ pub fn index_get(
     let data_table = backend.data_table(db_name, store_name);
     let index_key_bytes = key.serialize();
 
+    // LEFT JOIN: an entry whose record is gone reads NULL, which is no value,
+    // and not the record of the next entry.
     let mut select = backend.conn().prepare(&format!(
-        "SELECT d.value FROM [{idx_table}] i JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE i.index_key = ?1 ORDER BY i.primary_key ASC LIMIT 1"
+        "SELECT d.value FROM [{idx_table}] i LEFT JOIN [{data_table}] d ON i.primary_key = d.key_data WHERE i.index_key = ?1 ORDER BY i.primary_key ASC LIMIT 1"
     ))?;
-    let row = select.query_row(params![index_key_bytes], |row| {
-        Ok(util::stored_value(row, 0))
-    });
-    util::value_step(row.optional())?.transpose()
+    util::first_value(&mut select, params![index_key_bytes])
 }
 
 /// Get the primary key for an index key lookup.

@@ -34,6 +34,18 @@ pub(crate) fn stored_value(
     SerializedValue::decode(bytes).map_err(|e| not_readable(&format!("{e:?}")))
 }
 
+/// The value in the first row of `select`, whose one column is the value column;
+/// `None` without a row.
+pub(crate) fn first_value(
+    select: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Option<SerializedValue>, BackendError> {
+    let mut rows = select.query(params)?;
+    value_step(rows.next())?
+        .map(|row| stored_value(row, 0))
+        .transpose()
+}
+
 /// A stored key.  One that cannot be read is an error here, never a record that
 /// is missing from the result.
 pub(crate) fn stored_key(bytes: &[u8]) -> Result<IdbKey, BackendError> {
