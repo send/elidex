@@ -373,7 +373,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o.x;",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: GetProp 1, ic=1 ; "x"
   0018: PopCompletion
@@ -383,7 +383,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o[k];",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: GetGlobal 1, ic=1 ; "k"
   0018: GetElem
@@ -394,7 +394,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o.m();",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: Dup
   0010: GetProp 1, ic=1 ; "m"
@@ -406,7 +406,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o[k](a);",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: Dup
   0010: GetGlobal 1, ic=1 ; "k"
@@ -420,7 +420,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o.m(...a);",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: Dup
   0010: GetProp 1, ic=1 ; "m"
@@ -435,7 +435,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "delete o.x;",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: DeleteProp 1 ; "x"
   0014: PopCompletion
@@ -445,7 +445,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "delete o[k];",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: GetGlobal 1, ic=1 ; "k"
   0018: DeleteElem
@@ -456,7 +456,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o.p += v;",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: Dup
   0010: GetProp 1, ic=1 ; "p"
@@ -470,7 +470,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "o.p ??= v;",
         r#"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: GetGlobal 0, ic=0 ; "o"
   0009: Dup
   0010: GetProp 1, ic=1 ; "p"
@@ -488,7 +488,7 @@ const BYTECODE: &[(&str, &str)] = &[
     (
         "delete this.#x;",
         r"=== Script ===
---- <script> (locals=0, params=0, upvalues=0, strict) ---
+--- <script> (locals=0, params=0, upvalues=0) ---
   0000: PushThis
   0001: Pop
   0002: PushTrue

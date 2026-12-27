@@ -249,6 +249,12 @@ impl Parser<'_> {
         })
     }
 
+    /// The block of a function's body, which can have a Directive Prologue.
+    pub(crate) fn parse_function_body(&mut self) -> CodeBody {
+        let stmts = self.parse_block_body();
+        CodeBody::new(stmts, &self.stmts, &self.exprs, self.lexer.source())
+    }
+
     pub(crate) fn parse_block_body(&mut self) -> Vec<NodeId<Stmt>> {
         let _ = self.expect(&TokenKind::LBrace);
         let mut stmts = Vec::new();

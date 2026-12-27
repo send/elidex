@@ -30,7 +30,9 @@ pub struct FunctionObject {
 pub enum ThisMode {
     /// Arrow function: inherits `this` from enclosing scope.
     Lexical,
-    /// Strict function: `this` is exactly what was passed.
+    /// Every other function: `this` is exactly what was passed, as in strict
+    /// code.  A function that is not strict is the same here, until
+    /// `#11-vm-legacy-this-coercion`.
     Strict,
 }
 

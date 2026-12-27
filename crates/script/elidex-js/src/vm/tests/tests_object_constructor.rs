@@ -91,8 +91,8 @@ fn generic_object_prototype_tostring_builtin_tags() {
         eval_string("Object.prototype.toString.call({})"),
         "[object Object]" // step 14 default
     );
-    // step 6: an arguments object carries a [[ParameterMap]] slot even in a
-    // strict-only VM (§10.4.4.6 steps 2-3), so it tags "Arguments".
+    // step 6: an unmapped arguments object has the [[ParameterMap]] slot too
+    // (§10.4.4.6 steps 2-3), so it tags "Arguments".
     assert_eq!(
         eval_string("Object.prototype.toString.call((function () { return arguments; })())"),
         "[object Arguments]"

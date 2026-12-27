@@ -359,7 +359,7 @@ impl Parser<'_> {
             }
             // V11: only derived constructors allow super()
             this.context.in_derived_constructor = is_derived_constructor;
-            this.parse_block_body()
+            this.parse_function_body()
         });
 
         Function {

@@ -246,7 +246,8 @@ pub(super) fn native_object_prototype_to_string(
                 ObjectKind::Array { .. } => "Array", // step 5 (IsArray)
                 // step 6: an arguments object has a [[ParameterMap]] slot — both
                 // mapped and unmapped (strict) arguments carry it (§10.4.4.6
-                // steps 2-3), so elidex's strict-only Arguments still tags here.
+                // steps 2-3), so the unmapped object that all code gets here,
+                // until `#11-vm-legacy-mapped-arguments`, tags too.
                 ObjectKind::Arguments { .. } => "Arguments",
                 ObjectKind::Function(_)
                 | ObjectKind::NativeFunction(_)
