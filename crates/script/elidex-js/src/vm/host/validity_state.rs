@@ -151,8 +151,7 @@ fn require_validity_receiver(
 /// HTML §§4.10.21.1 and 4.10.21.3 require live flags even when the owner
 /// is barred from validation. A disabled input with a nonempty custom
 /// message has customError=true and valid=false even though checkValidity()
-/// returns true. This helper instead returns the no-state defaults for
-/// every non-candidate (#11-validity-state-barred-controls-report-defaults).
+/// returns true. Only a missing control state uses the defaults.
 fn with_validity<F: FnOnce(&elidex_form::ValidityState) -> bool>(
     ctx: &mut NativeContext<'_>,
     method: &str,
@@ -165,10 +164,7 @@ fn with_validity<F: FnOnce(&elidex_form::ValidityState) -> bool>(
     let Ok(state) = dom.world().get::<&FormControlState>(entity) else {
         return Ok(JsValue::Boolean(default_when_no_state));
     };
-    if !elidex_form::is_constraint_validation_candidate(&state, entity, dom) {
-        return Ok(JsValue::Boolean(default_when_no_state));
-    }
-    let validity = elidex_form::validate_control(&state);
+    let validity = elidex_form::validate_control(&state, entity, dom);
     Ok(JsValue::Boolean(f(&validity)))
 }
 
@@ -396,18 +392,10 @@ fn native_get_validation_message(
         .ok()
         .filter(|state| elidex_form::is_constraint_validation_candidate(state, entity, dom))
         .map_or_else(String::new, |state| {
-            // HTML §4.10.21.3, validationMessage step 1: non-candidates
-            // and controls satisfying their constraints return "". For
-            // failing candidates we return the custom message or a fixed
-            // fallback (#11-validation-message-per-flag-wording).
-            let v = elidex_form::validate_control(&state);
-            if v.custom_error {
-                v.custom_error_message
-            } else if !v.is_valid() {
-                "Constraint validation failed".to_string()
-            } else {
-                String::new()
-            }
+            // HTML §4.10.21.3 step 1 excludes non-candidates above.
+            elidex_form::validate_control(&state, entity, dom)
+                .message(state.kind)
+                .to_owned()
         });
     // Skip interning when empty — `well_known.empty` is the canonical
     // empty StringId; otherwise re-interning pollutes the table.
@@ -458,7 +446,7 @@ fn native_check_validity(
             if !elidex_form::is_constraint_validation_candidate(&state, entity, dom) {
                 return true;
             }
-            elidex_form::validate_control(&state).is_valid()
+            elidex_form::validate_control(&state, entity, dom).is_valid()
         });
     if !valid {
         // HTML §4.10.21.3, check validity steps 1.1–1.2: fire a

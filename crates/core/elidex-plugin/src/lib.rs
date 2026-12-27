@@ -15,6 +15,7 @@ mod channel;
 mod color;
 pub mod component_values;
 mod computed_style;
+mod css_keywords;
 pub mod css_resolve;
 pub mod css_serialization;
 mod dom_string;
@@ -29,6 +30,7 @@ mod logical;
 mod navigable;
 mod numeric_interpolation;
 pub mod origin;
+mod platform_interface;
 pub mod process_sandbox;
 mod registry;
 pub mod sandbox;
@@ -57,6 +59,7 @@ pub use computed_style::{
     TrackBreadth, TrackRepeat, TrackSection, TrackSize, UnicodeBidi, VerticalAlign,
     ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };
+pub use css_keywords::{is_css_wide_keyword, is_excluded_custom_ident};
 pub use dom_string::DomString;
 pub use error::ParseError;
 pub use event_types::{
@@ -81,6 +84,7 @@ pub use origin::{
     parse_iframe_allow_attribute, AllowList, FrameAncestorSource, FrameAncestorsPolicy,
     PermissionsPolicy, SecurityOrigin, MAX_IFRAME_DEPTH,
 };
+pub use platform_interface::PlatformInterface;
 pub use process_sandbox::{PlatformSandbox, SandboxError, SandboxPolicy};
 pub use registry::PluginRegistry;
 pub use sandbox::{parse_sandboxing_directive, SandboxingFlagSet};

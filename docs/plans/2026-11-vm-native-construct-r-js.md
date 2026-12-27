@@ -719,9 +719,10 @@ in the 1321-line `tests_custom_elements.rs`):
 - C3-11 E-6: `Object.setPrototypeOf(C, Blob)` then upgrade → TypeError at 11.4, the element's wrapper keeps its kind
   and prototype — green after (today the wrapper is promoted, umbrella §0); cell A-1 green.
 - C3-11b E-6 with an error constructor: E1's T-PROMO-UPGRADE (`vm/tests/tests_error_data.rs`,
-  `an_error_constructor_leaves_an_element_receiver_an_element`), `Object.setPrototypeOf(X, TypeError)` then upgrade.
+  `a_native_constructor_leaves_an_element_receiver_an_element`), `Object.setPrototypeOf(X, TypeError)` then upgrade.
   It pins today's deviation (the upgrade does not throw, `el.name === 'TypeError'`); R-JS-3 turns it to the spec
-  outcome: TypeError at 11.4, `el.name === undefined`, `el.tagName` still works. E1's mutant M18 (`promote_to_error`
+  outcome: TypeError at 11.4, `el.name === undefined`, `el.tagName` still works. The test's DOMException, DOMRect,
+  ImageData and CountQueuingStrategy rows need the TypeError at 11.4 as well. E1's mutant M18 (`promote_to_error`
   promotes every receiver kind), which that cell kills, is retired in the same commit: every receiver is then a fresh
   `Ordinary`, so the mutant is equivalent.
 - C3-12 PM 805 window: a plain function `F` defined, `F.prototype = 1`, upgrade: `F` runs (side effect observed),

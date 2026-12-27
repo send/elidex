@@ -21,6 +21,7 @@ use super::super::value::{
 };
 use super::super::{GlobalScopeKind, NativeFn, VmInner};
 use super::event_target_dispatch::dispatch_script_event;
+use super::platform_object::generic_interface;
 use crate::vm::event_state::EventData;
 use crate::vm::event_state::EventInterface;
 
@@ -85,7 +86,8 @@ impl VmInner {
     /// `productSub` / `vendor` / `vendorSub` — none of which appear here. See
     /// `host/navigator.rs::register_navigator_global` for the full `Navigator`.
     pub(in crate::vm) fn register_worker_navigator_global(&mut self) {
-        let obj_id = self.create_object_with_methods(&[]);
+        let obj_id =
+            self.alloc_platform_object(generic_interface!(WorkerNavigator), self.object_prototype);
 
         let hw = std::thread::available_parallelism()
             .map_or(1u32, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
@@ -153,7 +155,8 @@ impl VmInner {
     /// read-only view of the worker script URL.
     pub(in crate::vm) fn register_worker_location_global(&mut self, url: &url::Url) {
         let obj_id =
-            self.create_object_with_methods(&[("toString", native_worker_location_to_string)]);
+            self.alloc_platform_object(generic_interface!(WorkerLocation), self.object_prototype);
+        self.install_methods(obj_id, &[("toString", native_worker_location_to_string)]);
 
         let host = url.host_str().map_or_else(String::new, |h| {
             url.port()

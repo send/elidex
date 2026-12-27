@@ -15,14 +15,14 @@ fn text_input(value: &str, required: bool) -> FormControlState {
 #[test]
 fn valid_text_input() {
     let state = text_input("hello", false);
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
 #[test]
 fn required_empty_is_invalid() {
     let state = text_input("", true);
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.is_valid());
     assert!(v.value_missing);
 }
@@ -30,7 +30,7 @@ fn required_empty_is_invalid() {
 #[test]
 fn required_with_value_is_valid() {
     let state = text_input("hello", true);
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
@@ -40,7 +40,7 @@ fn required_checkbox_unchecked() {
     attrs.set("type", "checkbox");
     attrs.set("required", "");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.value_missing);
 }
 
@@ -51,7 +51,7 @@ fn required_checkbox_checked() {
     attrs.set("required", "");
     attrs.set("checked", "");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
@@ -59,7 +59,7 @@ fn required_checkbox_checked() {
 fn button_always_valid() {
     let attrs = Attributes::default();
     let state = FormControlState::from_element("button", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
@@ -69,7 +69,7 @@ fn password_required_empty() {
     attrs.set("type", "password");
     attrs.set("required", "");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.value_missing);
 }
 
@@ -80,7 +80,7 @@ fn password_required_with_value() {
     attrs.set("required", "");
     attrs.set("value", "secret");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
@@ -89,14 +89,14 @@ fn textarea_required_empty() {
     let mut attrs = Attributes::default();
     attrs.set("required", "");
     let state = FormControlState::from_element("textarea", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.value_missing);
 }
 
 #[test]
 fn non_required_empty_is_valid() {
     let state = text_input("", false);
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
@@ -106,7 +106,7 @@ fn required_radio_unchecked() {
     attrs.set("type", "radio");
     attrs.set("required", "");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.value_missing);
 }
 
@@ -115,7 +115,7 @@ fn required_select_empty() {
     let mut attrs = Attributes::default();
     attrs.set("required", "");
     let state = FormControlState::from_element("select", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.value_missing);
 }
 
@@ -131,7 +131,7 @@ fn required_date_family_empty_is_value_missing() {
         attrs.set("type", ty);
         attrs.set("required", "");
         let state = FormControlState::from_element("input", &attrs).unwrap();
-        let v = validate_control(&state);
+        let v = validate_detached(&state);
         assert!(
             v.value_missing,
             "type={ty} empty+required should be value_missing"
@@ -153,7 +153,7 @@ fn required_date_family_with_value_is_valid() {
         attrs.set("required", "");
         attrs.set("value", val);
         let state = FormControlState::from_element("input", &attrs).unwrap();
-        let v = validate_control(&state);
+        let v = validate_detached(&state);
         assert!(
             !v.value_missing,
             "type={ty} value={val} should not be value_missing"
@@ -184,7 +184,7 @@ fn minlength_violation() {
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
     // Exercise the dirty-value check with a nonempty value shorter than the minimum.
     state.dirty_value = true;
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.too_short);
 }
 
@@ -194,7 +194,7 @@ fn minlength_empty_skipped() {
     let mut attrs = Attributes::default();
     attrs.set("minlength", "5");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.too_short);
 }
 
@@ -204,7 +204,7 @@ fn maxlength_violation() {
     attrs.set("maxlength", "3");
     attrs.set("value", "hello");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.too_long);
 }
 
@@ -214,7 +214,7 @@ fn maxlength_ok() {
     attrs.set("maxlength", "10");
     attrs.set("value", "hello");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.is_valid());
 }
 
@@ -224,7 +224,7 @@ fn pattern_mismatch() {
     attrs.set("pattern", "expected");
     attrs.set("value", "wrong");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.pattern_mismatch);
 }
 
@@ -234,7 +234,7 @@ fn pattern_match() {
     attrs.set("pattern", "hello");
     attrs.set("value", "hello");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.pattern_mismatch);
 }
 
@@ -244,7 +244,7 @@ fn pattern_empty_skipped() {
     let mut attrs = Attributes::default();
     attrs.set("pattern", "expected");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.pattern_mismatch);
 }
 
@@ -254,13 +254,13 @@ fn pattern_regex_digits() {
     attrs.set("pattern", "[0-9]{3}");
     attrs.set("value", "123");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert!(!validate_control(&state).pattern_mismatch);
+    assert!(!validate_detached(&state).pattern_mismatch);
 
     let mut attrs = Attributes::default();
     attrs.set("pattern", "[0-9]{3}");
     attrs.set("value", "12");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert!(validate_control(&state).pattern_mismatch);
+    assert!(validate_detached(&state).pattern_mismatch);
 }
 
 #[test]
@@ -270,13 +270,13 @@ fn pattern_regex_anchored() {
     attrs.set("pattern", "[a-z]+");
     attrs.set("value", "abc123");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert!(validate_control(&state).pattern_mismatch);
+    assert!(validate_detached(&state).pattern_mismatch);
 
     let mut attrs = Attributes::default();
     attrs.set("pattern", "[a-z]+");
     attrs.set("value", "abc");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert!(!validate_control(&state).pattern_mismatch);
+    assert!(!validate_detached(&state).pattern_mismatch);
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn pattern_invalid_regex_ignored() {
     attrs.set("pattern", "[invalid(");
     attrs.set("value", "anything");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert!(!validate_control(&state).pattern_mismatch);
+    assert!(!validate_detached(&state).pattern_mismatch);
 }
 
 #[test]
@@ -317,12 +317,12 @@ fn minlength_requires_dirty_value() {
     attrs.set("minlength", "5");
     attrs.set("value", "abc");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.too_short);
 
     let mut dirty_state = state;
     dirty_state.dirty_value = true;
-    let v = validate_control(&dirty_state);
+    let v = validate_detached(&dirty_state);
     assert!(v.too_short);
 }
 
@@ -334,12 +334,12 @@ fn email_type_mismatch() {
         char_count: 10,
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "user@example.com".into();
     state.char_count = state.value().chars().count();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
 
@@ -351,7 +351,7 @@ fn email_rejects_multiple_at() {
         char_count: 5,
         ..FormControlState::default()
     };
-    assert!(validate_control(&state).type_mismatch);
+    assert!(validate_detached(&state).type_mismatch);
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn email_allows_dotless_domain() {
         char_count: 14,
         ..FormControlState::default()
     };
-    assert!(!validate_control(&state).type_mismatch);
+    assert!(!validate_detached(&state).type_mismatch);
 }
 
 #[test]
@@ -374,12 +374,12 @@ fn url_type_mismatch() {
         char_count: 7,
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.type_mismatch);
 
     state.value = "https://example.com".into();
     state.char_count = state.value().chars().count();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.type_mismatch);
 }
 
@@ -393,7 +393,7 @@ fn url_requires_valid_absolute_url() {
         char_count: 9,
         ..FormControlState::default()
     };
-    assert!(validate_control(&state).type_mismatch);
+    assert!(validate_detached(&state).type_mismatch);
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn url_accepts_mailto() {
         char_count: 14,
         ..FormControlState::default()
     };
-    assert!(!validate_control(&state).type_mismatch);
+    assert!(!validate_detached(&state).type_mismatch);
 }
 
 #[test]
@@ -417,17 +417,17 @@ fn number_min_max() {
         max: Some("10".to_string()),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.range_underflow);
     assert!(!v.range_overflow);
 
     state.value = "15".into();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.range_underflow);
     assert!(v.range_overflow);
 
     state.value = "7".into();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.range_underflow);
     assert!(!v.range_overflow);
 }
@@ -441,7 +441,7 @@ fn number_infinity_is_bad_input() {
             value: val.to_string().into(),
             ..FormControlState::default()
         };
-        let v = validate_control(&state);
+        let v = validate_detached(&state);
         assert!(v.bad_input, "expected bad_input for {val}");
     }
 }
@@ -464,7 +464,7 @@ fn select_required_placeholder() {
         }],
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(
         v.value_missing,
         "placeholder option with empty value should be value_missing"
@@ -472,7 +472,7 @@ fn select_required_placeholder() {
 
     state.options[0].value = "real_value".into();
     state.value = "real_value".into();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.value_missing);
 }
 
@@ -488,7 +488,7 @@ fn textarea_ignores_pattern() {
         ..FormControlState::default()
     };
     state.dirty_value = true;
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.pattern_mismatch, "textarea should not check pattern");
 }
 
@@ -502,7 +502,7 @@ fn url_too_long_is_type_mismatch() {
         char_count: 2050,
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(
         v.type_mismatch,
         "URL exceeding MAX_URL_INPUT_LENGTH should be type_mismatch"
@@ -521,7 +521,7 @@ fn step_mismatch_number() {
         step: Some("5".to_string()),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.step_mismatch);
 }
 
@@ -534,7 +534,7 @@ fn step_mismatch_number_valid() {
         step: Some("5".to_string()),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.step_mismatch);
 }
 
@@ -546,7 +546,7 @@ fn step_any_disables_constraint() {
         step: Some("any".to_string()),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.step_mismatch);
 }
 
@@ -560,7 +560,7 @@ fn step_with_min_base() {
         min: Some("3".to_string()),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.step_mismatch);
 
     // The live value 9 is six units from the same base, off the grid.
@@ -568,7 +568,7 @@ fn step_with_min_base() {
         value: "9".into(),
         ..state.clone()
     };
-    let v2 = validate_control(&state2);
+    let v2 = validate_detached(&state2);
     assert!(v2.step_mismatch);
 }
 
@@ -581,7 +581,7 @@ fn step_decimal() {
         step: Some("0.1".to_string()),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.step_mismatch);
 }
 
@@ -592,17 +592,17 @@ fn number_bad_input() {
         value: "abc".into(),
         ..FormControlState::default()
     };
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(v.bad_input);
 
     // Valid number should not have bad_input.
     state.value = "42.5".into();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.bad_input);
 
     // Empty is not bad_input (checked by required).
     state.value = elidex_plugin::DomString::default();
-    let v = validate_control(&state);
+    let v = validate_detached(&state);
     assert!(!v.bad_input);
 }
 
@@ -617,34 +617,34 @@ fn email_state(value: &str) -> FormControlState {
 
 #[test]
 fn email_whatwg_valid_simple() {
-    assert!(!validate_control(&email_state("user@example.com")).type_mismatch);
+    assert!(!validate_detached(&email_state("user@example.com")).type_mismatch);
 }
 
 #[test]
 fn email_whatwg_valid_plus_tag() {
-    assert!(!validate_control(&email_state("user+tag@example.com")).type_mismatch);
+    assert!(!validate_detached(&email_state("user+tag@example.com")).type_mismatch);
 }
 
 #[test]
 fn email_whatwg_invalid_leading_hyphen_domain() {
     // Domain label must start with [a-zA-Z0-9], not hyphen.
-    assert!(validate_control(&email_state("user@-example.com")).type_mismatch);
+    assert!(validate_detached(&email_state("user@-example.com")).type_mismatch);
 }
 
 #[test]
 fn email_whatwg_invalid_empty_label() {
     // "example..com" contains an empty label between the dots.
-    assert!(validate_control(&email_state("user@example..com")).type_mismatch);
+    assert!(validate_detached(&email_state("user@example..com")).type_mismatch);
 }
 
 #[test]
 fn email_whatwg_invalid_no_local_part() {
-    assert!(validate_control(&email_state("@example.com")).type_mismatch);
+    assert!(validate_detached(&email_state("@example.com")).type_mismatch);
 }
 
 #[test]
 fn email_whatwg_invalid_no_domain() {
-    assert!(validate_control(&email_state("user@")).type_mismatch);
+    assert!(validate_detached(&email_state("user@")).type_mismatch);
 }
 
 #[test]
@@ -655,13 +655,13 @@ fn pattern_unicode_false_digit_shorthand() {
     attrs.set("pattern", r"\d{3}");
     attrs.set("value", "123");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    assert!(!validate_control(&state).pattern_mismatch);
+    assert!(!validate_detached(&state).pattern_mismatch);
 
     let mut attrs2 = Attributes::default();
     attrs2.set("pattern", r"\d{3}");
     attrs2.set("value", "12a");
     let state2 = FormControlState::from_element("input", &attrs2).unwrap();
-    assert!(validate_control(&state2).pattern_mismatch);
+    assert!(validate_detached(&state2).pattern_mismatch);
 }
 
 #[test]
@@ -750,4 +750,33 @@ fn candidate_button_not_submittable() {
     let attrs = Attributes::default();
     let state = FormControlState::from_element("button", &attrs).unwrap();
     assert!(!is_constraint_validation_candidate(&state, entity, &dom));
+}
+
+#[test]
+fn validity_message_distinguishes_the_failure_flags() {
+    let cases: [fn(&mut ValidityState); 9] = [
+        |v| v.bad_input = true,
+        |v| v.value_missing = true,
+        |v| v.type_mismatch = true,
+        |v| v.pattern_mismatch = true,
+        |v| v.too_short = true,
+        |v| v.too_long = true,
+        |v| v.range_underflow = true,
+        |v| v.range_overflow = true,
+        |v| v.step_mismatch = true,
+    ];
+    let mut seen = std::collections::HashSet::new();
+    for set_flag in cases {
+        let mut validity = ValidityState::default();
+        assert_eq!(validity.message(FormControlKind::Email), "");
+        set_flag(&mut validity);
+        assert!(!validity.message(FormControlKind::Email).is_empty());
+        assert!(seen.insert(validity.message(FormControlKind::Email).to_owned()));
+        validity.custom_error_message = "Check this value.".into();
+        validity.custom_error = true;
+        assert_eq!(
+            validity.message(FormControlKind::Email),
+            "Check this value."
+        );
+    }
 }

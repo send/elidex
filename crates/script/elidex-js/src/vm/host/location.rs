@@ -47,6 +47,7 @@ use super::super::coerce;
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue, VmError};
 use super::super::VmInner;
+use super::platform_object::generic_interface;
 
 /// Resolve `input` against the API base URL (HTML §7.2.4, the `href` setter
 /// step 2).  `Url::join` accepts both absolute and relative inputs per WHATWG
@@ -342,7 +343,7 @@ fn native_location_to_string(
 impl VmInner {
     /// Make the Window's `Location` object (HTML §7.2.2, `Window.location` IDL).
     ///
-    /// The object is an ordinary plain object with accessors + methods, all of
+    /// The object is a platform object with accessors + methods, all of
     /// them `[LegacyUnforgeable]` (HTML §7.2.4): own and non-configurable.
     /// Its internal methods are the ordinary ones, not those of HTML §7.2.4
     /// (`#11-location-exotic-internal-methods`).
@@ -351,7 +352,8 @@ impl VmInner {
     /// as a distinct non-EventTarget interface; a future change that
     /// adds events on Location would upgrade this to a `HostObject`.)
     pub(in crate::vm) fn register_location_global(&mut self) {
-        let obj_id = self.create_object_with_methods(&[]);
+        let obj_id =
+            self.alloc_platform_object(generic_interface!(Location), self.object_prototype);
         for &(name, method) in LOCATION_METHODS {
             let function = self.create_native_function(name, method);
             let key = PropertyKey::String(self.strings.intern(name));

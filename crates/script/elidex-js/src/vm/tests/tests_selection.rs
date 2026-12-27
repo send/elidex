@@ -108,11 +108,7 @@ fn empty_selection_has_zero_range_count_and_none_type() {
     vm.eval("globalThis.s = window.getSelection();").unwrap();
     assert_eq!(eval_num(&mut vm, "s.rangeCount"), 0.0);
     assert_eq!(eval_str(&mut vm, "s.type"), "None");
-    assert_eq!(
-        eval_str(&mut vm, "s.direction"),
-        "directionless",
-        "VM empty direction spelling (#11-selection-api-algorithm-conformance)"
-    );
+    assert_eq!(eval_str(&mut vm, "s.direction"), "none");
     assert_eq!(eval_str(&mut vm, "s.isCollapsed ? 'yes' : 'no'"), "yes");
     assert_eq!(
         eval_str(&mut vm, "s.anchorNode === null ? 'null' : 'val'"),
@@ -149,7 +145,7 @@ fn collapse_sets_caret_directionless() {
         .unwrap();
     assert_eq!(eval_num(&mut vm, "s.rangeCount"), 1.0);
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
-    assert_eq!(eval_str(&mut vm, "s.direction"), "directionless");
+    assert_eq!(eval_str(&mut vm, "s.direction"), "none");
     assert_eq!(eval_str(&mut vm, "s.isCollapsed ? 'yes' : 'no'"), "yes");
     assert_eq!(
         eval_str(&mut vm, "s.anchorNode === root ? 'eq' : 'neq'"),
@@ -316,11 +312,7 @@ fn select_all_children_covers_full_node() {
         .unwrap();
     assert_eq!(eval_num(&mut vm, "s.rangeCount"), 1.0);
     assert_eq!(eval_str(&mut vm, "s.type"), "Range");
-    assert_eq!(
-        eval_str(&mut vm, "s.direction"),
-        "directionless",
-        "engine clears direction; selectAllChildren step 7 sets forwards (#11-selection-select-all-children-steps)"
-    );
+    assert_eq!(eval_str(&mut vm, "s.direction"), "forward");
     assert_eq!(eval_num(&mut vm, "s.anchorOffset"), 0.0);
     assert_eq!(eval_num(&mut vm, "s.focusOffset"), 3.0);
     vm.unbind();
@@ -366,7 +358,7 @@ fn extend_backward_sets_backward_direction() {
 }
 
 #[test]
-fn extend_collapsed_back_to_anchor_is_directionless() {
+fn extend_collapsed_back_to_anchor_is_forward() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
     vm.eval(TREE_SETUP).unwrap();
@@ -377,11 +369,7 @@ fn extend_collapsed_back_to_anchor_is_directionless() {
          s.extend(root, 1);",
     )
     .unwrap();
-    assert_eq!(
-        eval_str(&mut vm, "s.direction"),
-        "directionless",
-        "engine yields directionless; extend step 9 sets forwards on equality (#11-selection-select-all-children-steps)"
-    );
+    assert_eq!(eval_str(&mut vm, "s.direction"), "forward");
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
 }
@@ -434,7 +422,7 @@ fn set_base_and_extent_backward_when_anchor_after_focus() {
 }
 
 #[test]
-fn set_base_and_extent_collapsed_is_directionless() {
+fn set_base_and_extent_collapsed_is_forward() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
     vm.eval(TREE_SETUP).unwrap();
@@ -443,12 +431,7 @@ fn set_base_and_extent_collapsed_is_directionless() {
          s.setBaseAndExtent(root, 1, root, 1);",
     )
     .unwrap();
-    assert_eq!(
-        eval_str(&mut vm, "s.direction"),
-        "directionless",
-        "VM returns directionless for equal endpoints; §3 requires forward \
-         (#11-selection-select-all-children-steps; spelling: #11-selection-api-algorithm-conformance facet c)"
-    );
+    assert_eq!(eval_str(&mut vm, "s.direction"), "forward");
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
 }
@@ -614,7 +597,7 @@ fn remove_range_with_non_current_throws() {
     let res = vm.eval("s.removeRange(other);");
     assert!(
         res.is_err(),
-        "removeRange with non-current Range must throw InvalidStateError"
+        "removeRange with non-current Range must throw NotFoundError"
     );
     vm.unbind();
 }

@@ -66,6 +66,9 @@ use elidex_script_session::{TargetOrigin, WindowMessage};
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
+    /// Selection API §6.2.1 document task.
+    #[cfg(feature = "engine")]
+    SelectionChange(elidex_ecs::Entity),
     /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
         target_origin: TargetOrigin,
@@ -197,10 +200,20 @@ impl TaskTurn {
         }
     }
 
-    fn defers(self, task: &PendingTask) -> bool {
-        matches!(self, Self::Draining | Self::Notifying)
-            && (matches!(task, PendingTask::PostMessage { .. })
-                || (self == Self::Notifying && task.is_rejection_notification()))
+    fn defers(self, task: &PendingTask, selectionchange_count: u8) -> bool {
+        if !matches!(self, Self::Draining | Self::Notifying) {
+            return false;
+        }
+        #[cfg(feature = "engine")]
+        if matches!(task, PendingTask::SelectionChange(_)) {
+            // Deliver listener edits while the selection is still bound, but
+            // yield after a VM-defined limit to bound self-triggering listeners.
+            // #11-unbind-clears-held-object-state (C4): overflow can lose its selection at unbind.
+            const MAX_SELECTION_CHANGES_PER_TURN: u8 = 16;
+            return selectionchange_count >= MAX_SELECTION_CHANGES_PER_TURN;
+        }
+        matches!(task, PendingTask::PostMessage { .. })
+            || (self == Self::Notifying && task.is_rejection_notification())
     }
 }
 
@@ -238,7 +251,7 @@ impl VmInner {
         if self.worker_close_requested {
             return;
         }
-        if self.task_turn.defers(&task) {
+        if self.task_turn.defers(&task, self.selectionchange_count) {
             self.deferred_tasks.push_back(task);
             return;
         }
@@ -299,6 +312,11 @@ impl VmInner {
         {
             return false;
         }
+        self.selectionchange_count = 0;
+        // Check edits made by the initiating script while still idle.
+        // Edits during the turn are checked after CE reactions below.
+        #[cfg(feature = "engine")]
+        super::dom_selection_proto::check_selection_boundaries(self);
         self.task_turn = TaskTurn::Draining;
         true
     }
@@ -321,7 +339,7 @@ impl VmInner {
 
     /// A turn of one task, for tests that look between tasks.  False when there
     /// was none.  What [`Self::drain_tasks`] does once the queue is empty
-    /// (`selectionchange`, custom element reactions) is not part of it, and a
+    /// (custom element reactions) is not part of it, and a
     /// message deferred by this task is ahead of the others in the next call.
     #[cfg(test)]
     pub(crate) fn run_next_task(&mut self) -> bool {
@@ -336,16 +354,6 @@ impl VmInner {
     fn drain_tasks(&mut self) {
         loop {
             while self.task_turn != TaskTurn::Cancelled && self.run_first_task() {}
-            if self.task_turn == TaskTurn::Cancelled {
-                return;
-            }
-            // Dispatch a pending document selectionchange inside the drain-depth
-            // bracket so listeners cannot re-enter the drain. See
-            // dispatch_selectionchange_if_pending for the scheduling difference.
-            #[cfg(feature = "engine")]
-            {
-                super::dom_selection_proto::dispatch_selectionchange_if_pending(self);
-            }
             // W3C IndexedDB §2.7.1 transaction auto-commit / deactivation
             // (`idb_cleanup_transactions`) is NOT run here — it runs at the END of
             // every microtask checkpoint (`drain_microtasks`), the exact HTML
@@ -364,6 +372,10 @@ impl VmInner {
             }
             if self.pending_tasks.is_empty() {
                 self.flush_ce_reactions();
+                #[cfg(feature = "engine")]
+                if self.task_turn != TaskTurn::Cancelled {
+                    super::dom_selection_proto::check_selection_boundaries(self);
+                }
                 if self.task_turn == TaskTurn::Cancelled || self.pending_tasks.is_empty() {
                     return;
                 }
@@ -460,6 +472,10 @@ impl VmInner {
                 outcome,
             } => {
                 super::cache::dispatch_cache_deliver(self, promise_id, outcome);
+            }
+            #[cfg(feature = "engine")]
+            PendingTask::SelectionChange(document) => {
+                super::dom_selection_proto::dispatch_selectionchange(self, document);
             }
             PendingTask::HashChange {
                 old_url_sid,

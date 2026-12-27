@@ -123,12 +123,12 @@ mod tests {
 
     fn reverse_boundary(local: f64, duration: f32, delay: f32) -> f64 {
         let mut style = AnimStyle::default();
-        style.animation_name.push("test".into());
+        style.animation_name.push(Some("test".into()));
         let spec = SingleAnimationSpec {
             duration,
             delay,
             iteration_count: IterationCount::Infinite,
-            ..style.animation_spec(0)
+            ..style.animation_spec(0).unwrap()
         };
         let mut anim = AnimationInstance::new(&spec, 0.0);
         anim.elapsed = local;

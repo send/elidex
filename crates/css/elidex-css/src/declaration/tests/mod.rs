@@ -205,6 +205,7 @@ fn storage_serialization_roundtrips_space_separated_list() {
     for (property, source) in [
         ("text-decoration-line", "underline overline"),
         ("grid-row-start", "2 header"),
+        ("content", r#""first" "second""#),
     ] {
         let decls = parse_value_for_property(property, source, None).unwrap();
         assert_eq!(decls.len(), 1);

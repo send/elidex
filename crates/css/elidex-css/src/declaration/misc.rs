@@ -663,8 +663,10 @@ pub(super) fn parse_counter_list(
                 }) else {
                     break;
                 };
-                // Reject CSS-wide keywords.
-                if matches!(ident.as_str(), "inherit" | "initial" | "unset" | "revert") {
+                // Preserve existing exclusions until #11-css-wide-revert-keyword.
+                if elidex_plugin::is_css_wide_keyword(&ident)
+                    && !matches!(ident.as_str(), "revert-layer" | "revert-rule")
+                {
                     return Err(());
                 }
                 items.push(CssValue::Keyword(ident));
