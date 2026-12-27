@@ -26,8 +26,8 @@ pub(super) const fn cell(width: u16) -> Cell {
 pub(super) enum Part<'a> {
     /// A column with these declarations and this `span`.
     Col(&'a str, u16),
-    /// A column group with these declarations and this many columns.
-    Group(&'a str, u16),
+    /// A column group with these declarations, this `span` and columns with these.
+    Group(&'a str, u16, &'a [&'a str]),
     /// A caption with a block of this width and height.
     Caption(u16, u16),
     Row(&'a [Cell]),
@@ -50,10 +50,11 @@ pub(super) fn table(
                 let col = page.add(table, &format!("display:table-column;{css}"));
                 let _ = page.dom.set_attribute(col, "span", span.to_string());
             }
-            Group(css, columns) => {
+            Group(css, span, columns) => {
                 let group = page.add(table, &format!("display:table-column-group;{css}"));
-                for _ in 0..columns {
-                    page.add(group, "display:table-column");
+                let _ = page.dom.set_attribute(group, "span", span.to_string());
+                for css in columns {
+                    page.add(group, &format!("display:table-column;{css}"));
                 }
             }
             Caption(width, height) => {
@@ -224,7 +225,8 @@ fn a_column_width_counts() {
 #[test]
 fn a_column_width_counts_with_span_and_from_the_group() {
     measures(NO_SPACING, 0., &[Col("width:60px", 2), THREE], 160.);
-    measures(NO_SPACING, 0., &[Group("width:70px", 2), THREE], 180.);
+    let group = Group("width:70px", 1, &["", ""]);
+    measures(NO_SPACING, 0., &[group, THREE], 180.);
 }
 
 #[test]

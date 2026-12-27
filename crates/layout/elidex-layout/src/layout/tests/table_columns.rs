@@ -151,11 +151,13 @@ fn a_cell_with_a_width_makes_its_column_constrained() {
     ]);
 }
 
-/// A cell's stated `width` is its minimum too; §3.8.2 has the min-content there.
+/// §3.8.2: the outer min-content width of a cell is "max(min-width, min-content width)", without
+/// its `width`. The column has 40 to 100, and 120 is between the second guess (40 and 40) and
+/// the third (100 and 40) of §3.9.3.
 #[test]
-fn a_cell_with_a_width_does_not_shrink() {
+fn a_cell_with_a_width_shrinks_to_its_content() {
     let wide: Cell = (Block(40, 10), 1, 1, "width:100px");
-    check_columns(&[("width:120px", &[Row(&[wide, cell(40)])], &[100., 40.])]);
+    check_columns(&[("width:120px", &[Row(&[wide, cell(40)])], &[80., 40.])]);
 }
 
 /// §3.8.3: the intrinsic percentage width of a column is "the largest of the percentage
@@ -188,7 +190,7 @@ fn a_cell_with_a_percentage_width() {
             &[tenth, Row(&[quarter, cell(40)])],
             &[75., 225.],
         ),
-        // The length of a column or cell stays a minimum.
+        // The length of a column stays a minimum, that of a cell is none (§3.8.2).
         (
             "width:300px",
             &[C100, Row(&[quarter, cell(40)])],
@@ -197,7 +199,7 @@ fn a_cell_with_a_percentage_width() {
         (
             "width:400px",
             &[Row(&[quarter, cell(40)]), Row(&[long, cell(40)])],
-            &[200., 200.],
+            &[100., 300.],
         ),
         // The percentage of a spanning cell is not read.
         (
@@ -292,7 +294,11 @@ fn percentages_fixed_layout_and_colspan() {
     let quarter: Cell = (Block(40, 10), 1, 1, "width:25%");
     check_columns(&[
         ("width:400px", &[Col("width:50%", 1), TWO], &[200., 200.]),
-        ("width:400px", &[Group("width:25%", 1), TWO], &[100., 300.]),
+        (
+            "width:400px",
+            &[Group("width:25%", 1, &[""]), TWO],
+            &[100., 300.],
+        ),
         ("width:400px", &[Col("width:75%", 1), TWO], &[300., 100.]),
         ("width:100px", &[Col("width:75%", 1), TWO], &[60., 40.]),
         (fixed, &[UNEQUAL], &[150., 150.]),
