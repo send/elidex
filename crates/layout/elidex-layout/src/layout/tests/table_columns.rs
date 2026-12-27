@@ -496,6 +496,115 @@ fn cost_of_tables_in_blocks_of_a_definite_size() {
     assert_eq!(now, [[4, 1], [16, 4], [64, 16], [256, 64]]);
 }
 
+/// A block of a definite size in `holder` with a table that has an orthogonal cell and a cell with
+/// an orthogonal box. Returns the block, the table and a box in the orthogonal cell.
+fn definite_block(page: &mut Page, holder: Entity, table: &str) -> [Entity; 3] {
+    let block = page.add(holder, "width:200px;height:200px");
+    let table = page.add(
+        block,
+        &format!("display:table;border-spacing:3px;table-layout:auto;{table}"),
+    );
+    let row = page.add(table, "display:table-row");
+    let cell = page.add(row, "display:table-cell;writing-mode:vertical-rl");
+    let leaf = page.add(cell, "writing-mode:horizontal-tb;width:60px;height:10px");
+    let cell = page.add(row, "display:table-cell");
+    let vertical = page.add(cell, "writing-mode:vertical-rl");
+    page.add(vertical, "width:30px;height:20px");
+    let cell = page.add(row, "display:table-cell");
+    page.add(cell, "width:20px;height:10px");
+    [block, table, leaf]
+}
+
+/// The measure asks only the floats in a block of a definite size.
+const FLOATS: [&str; 3] = [
+    "float:left",
+    "float:left;min-width:150px",
+    "float:left;padding:5px",
+];
+
+/// The mark that a block of a definite size sets on its content is for the measure only. In an
+/// inline-block the measure goes through the block and sets it. As a child of the body the block
+/// is in no box that is measured, so there it is never set. The questions of the table show it.
+#[test]
+fn a_table_in_a_definite_block_is_laid_out_as_without_the_mark() {
+    for css in FLOATS.into_iter().chain(["", "width:100%"]) {
+        let [marked, unmarked] = ["display:inline-block", ""].map(|holder| {
+            let mut page = Page::new();
+            let holder = page.add(page.body, holder);
+            let [block, table, leaf] = definite_block(&mut page, holder, css);
+            TRACK_CHILD.set(Some(leaf));
+            TRACK_TOTAL.set(0);
+            TRACK_MEASURES.set((Some(table), 0));
+            page.layout();
+            TRACK_CHILD.set(None);
+            let questions = TRACK_MEASURES.replace((None, 0)).1;
+            let start = get_layout(&page.dom, block).border_box().origin;
+            let mut boxes = Vec::new();
+            let mut nodes = vec![block];
+            while let Some(node) = nodes.pop() {
+                nodes.extend(page.dom.children(node));
+                let rect = get_layout(&page.dom, node).border_box();
+                let (x, y) = (rect.origin.x - start.x, rect.origin.y - start.y);
+                boxes.push([x, y, rect.size.width, rect.size.height]);
+            }
+            (boxes, TRACK_TOTAL.get(), questions)
+        });
+        assert_eq!(marked.0, unmarked.0, "{css}: boxes");
+        assert_eq!(marked.1, unmarked.1, "{css}: layouts");
+        let more = marked.2 > unmarked.2;
+        assert_eq!(more, css.starts_with("float"), "{css}: questions");
+    }
+}
+
+/// A measure that sets the mark, between two layouts, changes nothing in the second.
+#[test]
+fn the_mark_of_a_measure_does_not_reach_layout() {
+    let horizontal = elidex_plugin::WritingModeContext::new(
+        elidex_plugin::WritingMode::HorizontalTb,
+        elidex_plugin::Direction::Ltr,
+    );
+    for css in FLOATS {
+        let [alone, measured] = [false, true].map(|measure| {
+            let mut page = Page::new();
+            let holder = page.add(page.body, "display:inline-block");
+            let [_, table, leaf] = definite_block(&mut page, holder, css);
+            page.resolve_styles();
+            output(&mut page);
+            if measure {
+                let fonts = FontDatabase::new();
+                let env = elidex_layout_block::LayoutEnv {
+                    font_db: &fonts,
+                    dispatch: crate::formatting::DISPATCH,
+                    depth: 0,
+                    scroll_limits: elidex_layout_block::ScrollLimits::default(),
+                    viewport: Some(VIEWPORT),
+                    layout_generation: 0,
+                    is_probe: false,
+                    no_probe: elidex_layout_block::NoProbe::Off,
+                    measures_cell: false,
+                };
+                let indefinite = Size {
+                    width: None,
+                    height: None,
+                };
+                TRACK_CHILD.set(Some(leaf));
+                TRACK_TOTAL.set(0);
+                TRACK_MEASURES.set((Some(table), 0));
+                let dom = &mut page.dom;
+                elidex_layout_block::intrinsic::intrinsic_contribution(
+                    dom, holder, horizontal, indefinite, &env,
+                );
+                TRACK_CHILD.set(None);
+                let questions = TRACK_MEASURES.replace((None, 0)).1;
+                assert!(questions > 0, "{css}: the table is asked");
+                assert_eq!(TRACK_TOTAL.get(), 0, "{css}: under the mark");
+            }
+            output(&mut page)
+        });
+        assert_eq!(alone, measured, "{css}");
+    }
+}
+
 /// The boxes and column fragments that a layout leaves.
 fn output(page: &mut Page) -> String {
     layout_tree(&mut page.dom, VIEWPORT, &FontDatabase::new());
