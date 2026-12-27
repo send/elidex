@@ -217,6 +217,30 @@ fn rl_refusal_after_a_yield() {
     assert_eq!(eval_refusing(&mut vm, 3, script), "1,RangeError,2");
 }
 
+#[test]
+fn rl_refused_return_or_throw_after_a_yield() {
+    for (call, clean) in [("it.return(7)", "none,1,,1"), ("it.throw(5)", "5,1,,1")] {
+        let mut vm = vm_with("function* g() { try { yield 1; yield 2 } finally { n++ } }");
+        // The last `return` runs `finally` only if the generator is still
+        // suspended.
+        let script = format!(
+            "var n = 0, out = 'none', it = g(); it.next();
+             try {{ {call} }} catch (e) {{ out = e === 5 ? '5' : e.name }}
+             var seen = [out, n, it.next().value];
+             it.return(8);
+             seen.push(n);
+             seen.join()"
+        );
+        // The script, the first `next`, `call`.
+        assert_eq!(eval_counting(&mut vm, 3, &script), clean, "{call}");
+        assert_eq!(
+            eval_refusing(&mut vm, 3, &script),
+            "RangeError,0,2,1",
+            "{call}"
+        );
+    }
+}
+
 /// Evaluate `script` with question `n` armed, which it must not reach.
 fn eval_not_reaching(vm: &mut Vm, n: u32, script: &str) -> String {
     let armed = inject(InjectAt::Frame(n));
