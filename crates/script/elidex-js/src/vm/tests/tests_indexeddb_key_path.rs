@@ -130,7 +130,7 @@ fn x21_create_object_store_checks_in_step_order() {
                      let outcome = 'ok';
                      try { db.createObjectStore(name, options); }
                      catch (err) { outcome = err.name; }
-                     const there = db.objectStoreNames.includes(name) ? 'there' : 'absent';
+                     const there = db.objectStoreNames.contains(name) ? 'there' : 'absent';
                      __log.push(outcome + ' ' + there);
                  };
                  make('bad', { keyPath: 'a.0' });

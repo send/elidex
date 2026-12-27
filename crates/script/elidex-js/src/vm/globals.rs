@@ -816,6 +816,7 @@ impl VmInner {
             // can chain on `blob_prototype`.
             self.register_file_global();
             self.register_file_list_global();
+            self.register_dom_string_list_global();
             self.register_file_reader_global();
             // `%TypedArray%.prototype` + 11 subclass ctors.  Must
             // land after `register_array_buffer_global` (ArrayBuffer

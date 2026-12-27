@@ -88,7 +88,7 @@ fn promise_construct_resolves() {
 }
 
 // ---------------------------------------------------------------------------
-// IllegalConstructor — both-mode throw across all 16 migrated sites
+// IllegalConstructor — both-mode throw at every site
 // (#11-vm-native-illegal-constructor-shape §3.2 + AbortSignal)
 // ---------------------------------------------------------------------------
 
@@ -99,8 +99,7 @@ fn illegal_constructor_both_modes_all_sites() {
     // operation throws `"Failed to construct '{name}': Illegal
     // constructor"` for BOTH `new X()` (gated in `admit_construct`) and bare
     // `X()` (gated at `call_dispatch`).  `assert_illegal_constructor`
-    // exercises both modes per name, so this single test is 32 checks
-    // (16 sites × 2 modes) against the shared
+    // exercises both modes per name against the shared
     // `VmError::illegal_constructor` SoT — the two-chokepoint sync guard.
     for interface in [
         "Crypto",
@@ -112,6 +111,7 @@ fn illegal_constructor_both_modes_all_sites() {
         "ReadableStreamDefaultController",
         "BeforeUnloadEvent",
         "FileList",
+        "DOMStringList",
         "TouchList",
         "DataTransferItem",
         "DataTransferItemList",

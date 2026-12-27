@@ -868,8 +868,8 @@ pub enum ObjectKind {
     /// BATCH-BIND model — clearing would break `[SameObject]` and drop a
     /// `resize` listener across batch rebinds, Codex R4-B), so it is never
     /// listener-only-rooted (S5-2).  The `window.visualViewport` accessor is
-    /// a no-setter RO accessor returning this cached singleton — not a
-    /// writable property of the global object.
+    /// an accessor on `Window.prototype` whose getter returns this cached
+    /// singleton.
     ///
     /// GC contract: payload-free — nothing to trace or prune (the
     /// `MediaQueryList`-prototype / `TextEncoder` precedent; per-MQL
@@ -1292,6 +1292,10 @@ pub enum ObjectKind {
     /// `file_list_data` entries whose key was collected.
     #[cfg(feature = "engine")]
     FileList,
+    /// `DOMStringList` instance (HTML §2.6.5) with its associated list, which
+    /// never changes. A `StringId` is permanent, so there is nothing to trace.
+    #[cfg(feature = "engine")]
+    DOMStringList(Box<[StringId]>),
     /// `FileReader` instance (File API §6).  Payload-free; the
     /// readyState machine (state enum, result, error, target blob,
     /// abort sequence counter) lives in `VmInner::file_reader_data`

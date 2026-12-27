@@ -42,9 +42,9 @@ use elidex_ecs::Entity;
 
 /// Whether `doc` has a browsing context (HTML §7.3.2): in this VM a Document's
 /// node navigable is non-null exactly when it is the bound document
-/// (`HostData::document`).  The one place the VM's single browsing-context
-/// ↔ Document association is read; its storage stays per-VM until B1
-/// (`#11-browsing-context-state-ecs-components`).
+/// (`HostData::document`).  One of the readers of the VM's single
+/// browsing-context ↔ Document association that are listed on
+/// `#11-browsing-context-state-ecs-components`; its storage stays per-VM until B1.
 ///
 /// Reached only from the natives of Document's members, which exist only on
 /// Window VMs (G1).  On a worker / SW VM the internal bound document would wrongly

@@ -840,7 +840,7 @@ pub fn try_spawn_network_process(client: NetClient) -> std::io::Result<NetworkPr
 }
 
 /// [`try_spawn_network_process`] with an explicit bound on concurrent fetch
-/// workers (production uses [`MAX_CONCURRENT_FETCHES`]).
+/// workers per client (production uses [`MAX_CONCURRENT_FETCHES`]).
 pub(crate) fn spawn_network_process_with_limit(
     client: NetClient,
     max_concurrent_fetches: usize,

@@ -477,3 +477,52 @@ fn general_position_consumers_share_the_four_component_grammar() {
         }
     }
 }
+
+#[test]
+fn sampled_background_layers_keep_geometry_and_independent_lists() {
+    use elidex_css_anim::{
+        apply::apply_animated_value,
+        engine::{AnimationEngine, KeyframeTarget},
+        parse::parse_keyframes_with_registry,
+    };
+    let registry = default_css_property_registry();
+    let rule = parse_keyframes_with_registry(
+        "layers",
+        "from {background-position:left top; background-size:2em auto, 40px auto}
+         to {background-position:right 1em bottom 4px, center center;
+             background-size:60px auto, 80px auto, 100px auto}",
+        Some(registry),
+    );
+    let mut engine = AnimationEngine::new();
+    engine.register_keyframes_with_registry(rule, Some(registry));
+    let ctx = elidex_plugin::ResolveContext {
+        em_base: 10.,
+        ..Default::default()
+    };
+    let target = KeyframeTarget {
+        line_height: 12.,
+        underlying: None,
+        lengths: &ctx,
+        font_lengths: &ctx,
+        defaulted: &|_, _| panic!("no defaulting"),
+    };
+    let original =
+        background_sheet("body {background-image:url(a),url(b),none; background-repeat:no-repeat}");
+    let mut style = original.clone();
+    for (name, value) in engine.keyframe_values_for_target("layers", 0.5, None, &target) {
+        apply_animated_value(&mut style, &name, &value);
+    }
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "40px auto, 60px auto, 60px auto, 50px auto, 50px auto, 70px auto"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "calc(50% - 5px) calc(50% - 2px), 25% 25%"
+    );
+    assert_eq!(style.backgrounds().images, original.backgrounds().images);
+    assert_eq!(style.backgrounds().repeats, original.backgrounds().repeats);
+    assert_eq!(style.backgrounds().layers().len(), 3);
+    assert_eq!(original.backgrounds().positions.values().len(), 1);
+    assert_eq!(original.backgrounds().sizes.values().len(), 1);
+}

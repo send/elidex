@@ -59,6 +59,15 @@ impl IndexedRule {
                 (_, CssValue::Initial | CssValue::Inherit | CssValue::Unset) => {
                     Owned((target.defaulted)(name, specified))
                 }
+                ("background-position" | "background-size", _)
+                    if !matches!(specified, CssValue::Pending(_)) =>
+                {
+                    Owned(crate::interpolate::layers::computed(
+                        name,
+                        specified,
+                        target.lengths,
+                    ))
+                }
                 ("column-rule-width", CssValue::Length(..) | CssValue::Calc(_)) => {
                     Owned(CssValue::Length(
                         elidex_plugin::css_resolve::line_width::compute(specified, target.lengths),
