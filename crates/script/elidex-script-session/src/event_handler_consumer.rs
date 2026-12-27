@@ -31,7 +31,7 @@
 //!
 //! Window-delegating `<body>` / `<frameset>` pairs are delivered at bind and
 //! creation, never at insertion or at the first write. Every delivery goes to
-//! [`determine_event_handler_target`](crate::determine_event_handler_target)'s
+//! [`determine_event_handler_target`]'s
 //! result.
 //!
 //! # Layering
