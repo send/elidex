@@ -3,7 +3,8 @@
 use elidex_ecs::{AttrData, AttrEntityCache, Attributes, EcsDom, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef, SessionCore,
+    apply_remove_attribute_node, apply_set_attribute_node, AttributeNodeSet, ComponentKind,
+    DomApiError, DomApiHandler, JsObjectRef, SessionCore,
 };
 
 use crate::util::{
@@ -145,35 +146,15 @@ impl DomApiHandler for SetAttributeNode {
             .get::<&AttrData>(attr_entity)
             .map_err(|_| not_found_error("not an Attr node"))?;
 
-        // InUseAttributeError if owned by a different element.
-        if let Some(owner) = ad.owner_element {
-            if owner != this {
-                return Err(DomApiError {
-                    kind: DomApiErrorKind::InUseAttributeError,
-                    message: "attribute is already in use by another element".into(),
-                });
-            }
-        }
-
+        let owner = ad.owner_element;
         let name = ad.local_name.clone();
         let value = ad.value.clone();
         drop(ad);
-
-        // A stale / non-Element receiver must error rather than report a
-        // phantom set + leave the Attr owned by a dead receiver (the prior
-        // `require_attrs_mut` borrow surfaced this). Guard before mutating.
         require_live_element(dom, this)?;
-
-        // Set the attribute on the element via the canonical
-        // `EcsDom::set_attribute` chokepoint (InlineStyle cache
-        // invalidation + `rev_version` + `MutationEvent::AttributeChange`) —
-        // attaching a `style` Attr node otherwise leaves a stale hydrated
-        // `InlineStyle` cache. The receiver is a confirmed live Element.
-        // NOTE: no MutationObserver record — the entity-backed dom-api Attr-node
-        // path is dormant (VM uses inline natives; boa does not drain
-        // notify_records), so record production is deferred to
-        // `#11-dom-api-attr-entity-model-unification` (plan §4.1).
-        dom.set_attribute(this, &name, value);
+        // The entity-backed handler has no observer delivery consumer.
+        if let AttributeNodeSet::Same = apply_set_attribute_node(dom, this, &name, owner, value)? {
+            return Ok(JsValue::ObjectRef(attr_ref));
+        }
 
         // Update owner.
         {
@@ -214,19 +195,11 @@ impl DomApiHandler for RemoveAttributeNode {
             .get::<&AttrData>(attr_entity)
             .map_err(|_| not_found_error("not an Attr node"))?;
 
-        // Verify this attr belongs to this element.
-        if ad.owner_element != Some(this) {
-            return Err(not_found_error("attribute is not owned by this element"));
-        }
-
+        let is_current = ad.owner_element == Some(this);
         let name = ad.local_name.clone();
         drop(ad);
-
-        // A stale / non-Element receiver (the Attr still pointing at a
-        // despawned element) must error BEFORE we detach the Attr from its
-        // recorded owner — `remove_attribute` returns `()` and silently
-        // no-ops, so it cannot report the dead receiver itself.
-        require_live_element(dom, this)?;
+        // As above, the entity-backed handler does not deliver the record.
+        apply_remove_attribute_node(dom, this, &name, is_current)?;
 
         // Clear owner.
         {
@@ -237,14 +210,6 @@ impl DomApiHandler for RemoveAttributeNode {
             ad.owner_element = None;
         }
 
-        // Remove the attribute from the element via the canonical
-        // `EcsDom::remove_attribute` chokepoint (InlineStyle cache
-        // invalidation + `rev_version` + `MutationEvent::AttributeChange`) —
-        // removing the `style` Attr node otherwise leaks a stale hydrated
-        // `InlineStyle` cache.
-        // NOTE: no MutationObserver record — dormant entity-backed Attr-node
-        // path; deferred to `#11-dom-api-attr-entity-model-unification` (§4.1).
-        dom.remove_attribute(this, &name);
         Ok(JsValue::ObjectRef(attr_ref))
     }
 }

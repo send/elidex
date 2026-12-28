@@ -26,6 +26,14 @@ pub enum CEState {
     Custom,
 }
 
+impl CEState {
+    /// DOM §4.9, "defined" (<https://dom.spec.whatwg.org/#concept-element-defined>).
+    #[must_use]
+    pub const fn is_defined(self) -> bool {
+        matches!(self, Self::Custom | Self::Uncustomized)
+    }
+}
+
 /// ECS component tracking the custom element state of an entity.
 ///
 /// Attached to elements whose tag name is a valid custom element name

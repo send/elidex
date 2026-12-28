@@ -14,7 +14,7 @@
 //! `Attributes` ECS component — we never duplicate them here.
 //! Removing the attribute via `element.removeAttribute(name)`
 //! leaves the Attr wrapper intact but its `ownerElement` returns
-//! `null` and `value` returns `""`.
+//! `null` and `value` retains the removed value.
 //!
 //! ## Identity
 //!
@@ -26,42 +26,10 @@
 //! interned from the exact resolved name at every lookup and removal,
 //! including isolated surrogates shared with NamedNodeMap snapshots.
 //!
-//! The cache is invalidated on the wrapper-aware removal paths
-//! (`removeAttribute`, `removeAttributeNode`, `toggleAttribute(off)`,
-//! `removeNamedItem`) plus every reflected-boolean setter that
-//! routes its detach branch through
-//! [`super::element_attrs::attr_remove`] (`HTMLElement.hidden`,
-//! `HTMLElement.autofocus`, `HTMLIFrameElement.allowFullscreen`).
-//! A subsequent `setAttribute` after one of those invalidations
-//! causes the next `getAttributeNode` / `NamedNodeMap` lookup for
-//! the same `(owner, qname)` to allocate a fresh *canonical*
-//! wrapper.  Any future attribute-removal path that bypasses
-//! `attr_remove` (for example, a direct `dom().remove_attribute(...)`
-//! call) **must** call
-//! [`VmInner::invalidate_attr_cache_entry`](super::super::VmInner::invalidate_attr_cache_entry)
-//! itself; otherwise the cache leaks dead entries and a same-name
-//! re-add can incorrectly preserve canonical identity.
-//!
-//! Invalidation does not detach caller-held live wrappers
-//! (`detached_value == None`): those wrappers continue to read
-//! through the owner's `Attributes` component, so after a
-//! same-name re-add on the same element they can observe the new
-//! value / `ownerElement` again.  *Detached* wrappers
-//! (`detached_value == Some(_)`) are never cached — each
-//! detachment site allocates its own snapshot wrapper.
-//!
-//! `setAttributeNode` / `setNamedItem` invalidate the cache only
-//! when the passed-in Attr cannot remain canonical for the target
-//! `(owner, qname)` pair — that is, when the Attr's
-//! `AttrState.owner` differs from the receiving element or when
-//! the Attr is detached.  Live Attrs already attached to the
-//! receiving element are left in place, so
-//! `el.setAttributeNode(el.getAttributeNode("id"))` preserves
-//! identity.  Cross-element or detached arguments cannot be
-//! retargeted (the engine path does not mutate the passed-in
-//! Attr's `AttrState.owner`), so the cache drops the entry and
-//! the next `getAttributeNode` allocates a fresh wrapper — same
-//! Deferred #21 bucket as the namespace work below.
+//! Removal and replacement freeze the previous value on the old wrapper
+//! and release its cache key. Attaching a detached Attr installs that
+//! same object under its new owner. Live registrations span turns in the
+//! same World and are released with the document.
 //!
 //! ## Phase 2 simplification
 //!
@@ -106,8 +74,7 @@ use super::super::{NativeFn, StringId, VmInner};
 /// the former owner cannot make the detached wrapper appear to
 /// "re-attach" (WHATWG §4.9.2 semantics).
 pub(crate) struct AttrState {
-    /// The Element that owned this attribute when the wrapper was
-    /// allocated.  For live wrappers, `ownerElement` returns this
+    /// The current owner, or the last owner while detached.  For live wrappers, `ownerElement` returns this
     /// entity when the attribute is still present on the owner;
     /// otherwise `null` (the attribute was removed via an API that
     /// did not flow through this wrapper's detachment path).  For
