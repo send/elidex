@@ -13,6 +13,11 @@
 //! - `render` — Rendering updates and animation frames of the frames
 //! - `turn` — One turn of a frame's document
 
+#[cfg(not(test))]
+use elidex_plugin::try_spawn_script_thread as spawn_frame;
+#[cfg(test)]
+use frame_network_tests::spawn_frame;
+
 mod lifecycle;
 mod load;
 mod messages;
@@ -39,7 +44,7 @@ pub(super) use lifecycle::{
 // (`content_iframe_security_tests`), which drive the OOP entry directly with a
 // synthesized `LoadedDocument`.
 #[cfg(test)]
-pub(super) use load::make_out_of_process_entry;
+pub(super) use frame_network_tests::make_out_of_process_entry;
 pub(super) use render::{
     advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_update,
     next_iframe_timer_deadline, render_frames,
@@ -90,9 +95,9 @@ impl IframeRegistry {
         entry: IframeEntry,
         visible: bool,
         parent: &mut crate::PipelineResult,
-    ) {
+    ) -> bool {
         let routes = self.inbox.register(entity, parent);
-        self.activate(entity, entry, visible, routes);
+        self.activate(entity, entry, visible, routes)
     }
 
     fn activate(
@@ -101,17 +106,24 @@ impl IframeRegistry {
         entry: IframeEntry,
         visible: bool,
         routes: WindowRoutes,
-    ) {
+    ) -> bool {
         drop(self.remove(entity));
         let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
         match &mut entry.handle {
             IframeHandle::OutOfProcess(oop) => {
-                let _ = oop
+                if oop
                     .channel
-                    .send(BrowserToIframe::Activate { visible, routes });
+                    .send(BrowserToIframe::Activate { visible, routes })
+                    .is_err()
+                {
+                    let failed = self.remove(entity).expect("registered frame");
+                    destroy_iframe_handle(failed.handle);
+                    return false;
+                }
             }
             IframeHandle::InProcess(ip) => ip.pipeline.runtime.install_window_routes(routes),
         }
+        true
     }
 
     /// Tell every frame thread that this thread reads nothing until the returned end is

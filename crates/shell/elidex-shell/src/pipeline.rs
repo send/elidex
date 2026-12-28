@@ -94,8 +94,8 @@ pub struct PreEvalFrameState {
 }
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
-/// engine (record→CE enqueue + `MutationObserver` delivery) and drain the CE
-/// reactions — S5-6b §4.3.1 CE-loop dissolve.
+/// engine (CE reactions + `MutationObserver` delivery) and drain what their
+/// callbacks left — S5-6b §4.3.1 CE-loop dissolve.
 ///
 /// `session.flush` runs OUTSIDE any batch bracket (it takes `&mut dom`, which
 /// the bound `*mut dom` aliasing contract forbids overlapping). Only when it

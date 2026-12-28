@@ -1,16 +1,11 @@
-//! `CharacterData` interface methods, `Attr` node handlers, `DocumentType` handlers,
+//! `CharacterData` interface methods, `DocumentType` handlers,
 //! and additional `Document` property handlers.
 
-mod attr;
 mod char_data_handlers;
 mod doctype;
 mod document_props;
 pub mod split_text;
 
-pub use attr::{
-    CreateAttribute, GetAttrName, GetAttrSpecified, GetAttrValue, GetAttributeNode,
-    GetOwnerElement, RemoveAttributeNode, SetAttrValue, SetAttributeNode,
-};
 // Re-exported for cross-module callers that produce characterData records
 // (the `node_methods` textContent/nodeValue setters here; B1.3-ii's Range
 // sites next). `get_char_data` is `pub(crate)` inside the private

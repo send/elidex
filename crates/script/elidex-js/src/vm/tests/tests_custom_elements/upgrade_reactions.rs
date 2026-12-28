@@ -1,6 +1,6 @@
 //! The reactions that *upgrade an element* queues (HTML §4.13.5 steps 4, 5).
 
-use super::run_then_read;
+use super::{run, run_then_read};
 
 /// They are queued before the element is constructed (step 11.3): what the
 /// constructor changes is not in them. The element is not custom meanwhile, so
@@ -40,4 +40,22 @@ fn the_first_reactions_are_those_from_before_the_constructor() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `define()` runs the upgrade reactions before it returns (HTML §4.13.7 `[CEReactions]` step 4), but the script that
+/// called it is still on the stack, so no microtask runs (HTML §8.1.4.4 clean up after running script, step 3).
+#[test]
+fn no_microtask_of_an_upgrade_runs_before_define_returns_to_the_script() {
+    let log = run("var log = []; \
+         document.body.appendChild(document.createElement('my-el')); \
+         customElements.define('my-el', class extends HTMLElement { \
+             constructor() { \
+                 super(); \
+                 log.push('ctor'); \
+                 Promise.resolve().then(function () { log.push('micro'); }); \
+             } \
+         }); \
+         log.push('end'); \
+         log.join(',');");
+    assert_eq!(log, "ctor,end");
 }

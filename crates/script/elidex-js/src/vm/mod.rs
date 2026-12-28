@@ -310,6 +310,9 @@ pub(crate) struct VmInner {
     /// the cleanup restore to write back. Pre-D-17b-r2 the analogous
     /// root was `CallFrame::saved_completion`.
     pub(crate) saved_completion_stack: Vec<JsValue>,
+    /// What [`Self::write_to_console`] wrote, and the marks of a test's script.
+    #[cfg(test)]
+    pub(crate) console_lines: Vec<String>,
     /// The most recently thrown/caught exception value (for PushException).
     pub(crate) current_exception: JsValue,
     /// xorshift64 PRNG state for `Math.random()`.
@@ -409,8 +412,8 @@ pub(crate) struct VmInner {
     /// Promise.prototype object (§27.5.5).
     pub(crate) promise_prototype: Option<ObjectId>,
     /// Microtask queue (HTML §8.1.7.1 Definitions).  Drained at HTML
-    /// §8.1.7.3 microtask checkpoints (end of `eval`, end of each event
-    /// listener).
+    /// §8.1.7.3 microtask checkpoints (end of a task or an embedder call, and
+    /// after a page callback with nothing running below it).
     pub(crate) microtask_queue: VecDeque<natives_promise::Microtask>,
     /// Reentrancy guard — nonzero while a drain is in progress, so nested
     /// eval/listener calls don't reorder the rest of the queue.

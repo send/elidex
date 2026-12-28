@@ -427,30 +427,36 @@ impl VmInner {
         &mut self,
         records: &[elidex_script_session::MutationRecord],
     ) {
+        use elidex_script_session::MutationKind;
+
         // Embedder / `HostDriver`-trait entry: the host pushes externally-built
-        // records (e.g. layout-derived) AND drives the "notify mutation
-        // observers" checkpoint in the same call — the embedder's call site *is*
-        // the checkpoint (this mirrors how the shell drives the boa runtime's
-        // delivery post-layout). Internal JS mutations instead use
-        // `queue_mutation_record` (deferred to the engine's own §4.3 microtask).
-        // Both share `notify_one` + `deliver_pending_mutation_records`; they
-        // differ only in *when* the callbacks run (embedder-chosen vs microtask).
+        // records (e.g. layout-derived). Each record queues what the DOM
+        // algorithm that makes such a record queues, and the checkpoint at the
+        // end runs it, so observers and reactions run in the same microtasks as
+        // for a script's mutation.
         if !self.is_bound() {
             return;
         }
-        // S5-6b §4.3.1: the external-records entry OWNS the record→CE
-        // conversion. Enqueue CE reactions for these records BEFORE the
-        // observer delivery below (marshalling + call-through only — the
-        // classification lives in `elidex_custom_elements`, reached via
-        // `enqueue_ce_reactions_from_records`). Enqueue only: the shell's
-        // post-deliver `drain_reactions` drains the CE queue.
-        self.enqueue_ce_reactions_from_records(records);
+        // Reactions that are pending already keep their place before the new ones.
+        self.defer_ce_reactions(0);
         for record in records {
-            self.notify_one(record);
+            if record.kind == MutationKind::Attribute {
+                // DOM §4.9 *handle attribute changes*: step 1 queues the
+                // record, step 2 the reaction.
+                self.queue_mutation_record(record);
+                self.enqueue_ce_reactions_from_records(record);
+            } else {
+                // DOM §4.2.3 *insert* and *remove*: the reactions, then the
+                // record.
+                self.enqueue_ce_reactions_from_records(record);
+                self.queue_mutation_record(record);
+            }
         }
-        self.deliver_pending_mutation_records();
+        self.drain_microtasks();
     }
 
+    /// Queue a record of a script's change or of
+    /// [`Self::deliver_mutation_records`], and the microtask that delivers it.
     /// DOM §4.3 add transient registered observers step 1.8 and §4.3.2
     /// queue a mutation record step 6 share the agent flag with slotchange.
     pub(crate) fn queue_mutation_record(&mut self, record: &elidex_script_session::MutationRecord) {
@@ -539,8 +545,8 @@ impl VmInner {
         );
     }
 
-    /// Both the external batch and synchronous producers need a checkpoint
-    /// for either transient cleanup or record delivery (DOM §4.3).
+    /// Whether the record needs the microtask of DOM §4.3: an observer is
+    /// interested, or a transient observer has to be removed.
     fn notify_one(&mut self, record: &elidex_script_session::MutationRecord) -> bool {
         use elidex_script_session::MutationKind;
 

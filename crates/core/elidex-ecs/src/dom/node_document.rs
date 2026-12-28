@@ -29,7 +29,7 @@ impl NewNodeOwner {
 
     /// An ownerless node, for fixtures outside `elidex-ecs` that call a
     /// production creator (`create_element_ns`, `create_document_type`,
-    /// `create_attribute`, ...) with no node document. Test-only by
+    /// ...) with no node document. Test-only by
     /// construction, like the argumentless fixture creators.
     #[cfg(any(test, feature = "fixtures"))]
     #[must_use]

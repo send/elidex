@@ -4,7 +4,6 @@
 //! and the `elidex-js` VM-side natives delegate to.
 
 use super::*;
-use crate::components::{AttrData, NodeKind};
 use crate::dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
     DOCUMENT_POSITION_FOLLOWING, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
@@ -78,46 +77,6 @@ fn nodes_equal_per_kind_branches() {
 }
 
 #[test]
-fn nodes_equal_attr_payload_distinguishes_local_name_and_value() {
-    // Pin Copilot R1 vLFr: distinct Attr nodes must NOT vacuously
-    // equal — local_name and value must contribute to the payload
-    // comparison.
-    let mut dom = EcsDom::new();
-    let id_x = dom.create_attribute("id", NewNodeOwner::NONE);
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(id_x) {
-        a.value = "x".into();
-    }
-    let id_x_clone = dom.create_attribute("id", NewNodeOwner::NONE);
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(id_x_clone) {
-        a.value = "x".into();
-    }
-    let id_y = dom.create_attribute("id", NewNodeOwner::NONE);
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(id_y) {
-        a.value = "y".into();
-    }
-    let class_x = dom.create_attribute("class", NewNodeOwner::NONE);
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(class_x) {
-        a.value = "x".into();
-    }
-    assert!(dom.nodes_equal(id_x, id_x_clone));
-    assert!(!dom.nodes_equal(id_x, id_y));
-    assert!(!dom.nodes_equal(id_x, class_x));
-}
-
-#[test]
-fn nodes_equal_attribute_missing_attrdata_returns_false() {
-    // Pin Copilot R2 vLY2q: a NodeKind::Attribute entity without
-    // an AttrData component is malformed (would only happen via a
-    // botched clone path).  `attr_payload_equal` must refuse to
-    // vacuously equate two such malformed entities so the
-    // malformation surfaces instead of getting masked.
-    let mut dom = EcsDom::new();
-    let malformed_a = dom.world_mut().spawn((NodeKind::Attribute,));
-    let malformed_b = dom.world_mut().spawn((NodeKind::Attribute,));
-    assert!(!dom.nodes_equal(malformed_a, malformed_b));
-}
-
-#[test]
 fn nodes_equal_non_dom_entities_return_false() {
     // Pin Copilot R1 vLFr second leg: two bare entities without a
     // NodeKind component or DOM payload must NOT compare equal —
@@ -127,37 +86,6 @@ fn nodes_equal_non_dom_entities_return_false() {
     let bare_a = dom.world_mut().spawn(());
     let bare_b = dom.world_mut().spawn(());
     assert!(!dom.nodes_equal(bare_a, bare_b));
-}
-
-#[test]
-fn compare_document_position_attr_same_owner_direction_follows_this_lt_other() {
-    // Pin Copilot R1 vLGI: this.compareDocumentPosition(other) flags
-    // describe OTHER's position relative to THIS, so when this < other
-    // in entity order, the result must include FOLLOWING (other
-    // follows this), not PRECEDING.
-    let mut dom = EcsDom::new();
-    let host = elem(&mut dom, "div");
-    let first = dom.create_attribute("id", NewNodeOwner::NONE);
-    let second = dom.create_attribute("class", NewNodeOwner::NONE);
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(first) {
-        a.owner_element = Some(host);
-    }
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(second) {
-        a.owner_element = Some(host);
-    }
-    // first.to_bits() < second.to_bits() because Attr entities
-    // allocate in attribute insertion order.
-    assert!(first.to_bits() < second.to_bits());
-    let cmp = dom.compare_document_position(first, second);
-    assert_eq!(
-        cmp,
-        DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC | DOCUMENT_POSITION_FOLLOWING
-    );
-    let rev = dom.compare_document_position(second, first);
-    assert_eq!(
-        rev,
-        DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC | DOCUMENT_POSITION_PRECEDING
-    );
 }
 
 #[test]
@@ -288,52 +216,6 @@ fn compare_document_position_disconnected_antisymmetric() {
     assert_eq!(
         ab ^ ba,
         DOCUMENT_POSITION_PRECEDING | DOCUMENT_POSITION_FOLLOWING
-    );
-}
-
-#[test]
-fn compare_document_position_attr_same_owner_implementation_specific() {
-    let mut dom = EcsDom::new();
-    let host = elem(&mut dom, "div");
-    let attr_a = dom.create_attribute("id", NewNodeOwner::NONE);
-    let attr_b = dom.create_attribute("class", NewNodeOwner::NONE);
-    // Wire owner_element so the Attr-vs-Attr same-owner path fires.
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(attr_a) {
-        a.owner_element = Some(host);
-    }
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(attr_b) {
-        a.owner_element = Some(host);
-    }
-    let cmp = dom.compare_document_position(attr_a, attr_b);
-    // Must include IMPLEMENTATION_SPECIFIC and exactly one of
-    // PRECEDING / FOLLOWING (no DISCONNECTED).
-    assert_ne!(cmp & DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, 0);
-    assert_eq!(cmp & DOCUMENT_POSITION_DISCONNECTED, 0);
-    let dir = cmp & (DOCUMENT_POSITION_PRECEDING | DOCUMENT_POSITION_FOLLOWING);
-    assert!(dir == DOCUMENT_POSITION_PRECEDING || dir == DOCUMENT_POSITION_FOLLOWING);
-}
-
-#[test]
-fn compare_document_position_attr_uses_owner_element_for_tree_compare() {
-    // Attr operand whose owner sits inside the tree compares as if
-    // it were rooted at its owning Element — so the Attr "follows"
-    // a sibling that comes after the owner Element in document
-    // order.
-    let mut dom = EcsDom::new();
-    let parent = elem(&mut dom, "section");
-    let owner_el = elem(&mut dom, "p");
-    let later_el = elem(&mut dom, "span");
-    let _ = dom.append_child(parent, owner_el);
-    let _ = dom.append_child(parent, later_el);
-    let attr = dom.create_attribute("data-x", NewNodeOwner::NONE);
-    if let Ok(mut a) = dom.world_mut().get::<&mut AttrData>(attr) {
-        a.owner_element = Some(owner_el);
-    }
-    // Attr-of-owner_el vs later_el: owner is before later -> Attr
-    // also "before" -> later FOLLOWS the Attr.
-    assert_eq!(
-        dom.compare_document_position(attr, later_el),
-        DOCUMENT_POSITION_FOLLOWING
     );
 }
 

@@ -290,9 +290,10 @@ impl VmInner {
             .min()
     }
 
-    /// The post-fire checkpoint a single timer turn gets: a microtask
-    /// checkpoint (HTML §8.1.7.3) plus the same-window task + CE-reaction drains
-    /// an `eval` runs internally. Called after **every** JS-executing fire in
+    /// The post-fire checkpoint a single timer turn gets: the microtask
+    /// checkpoint after a task (HTML §8.1.7.3; a user callback's own microtasks
+    /// have run in [`Self::fire_current_timer`]) plus the same-window task +
+    /// CE-reaction drains an `eval` runs internally. Called after **every** JS-executing fire in
     /// [`Self::drain_timers`] — a user `setTimeout`/`setInterval` callback AND
     /// an `AbortSignal.timeout` internal abort dispatch — so a later same-tick
     /// timer observes the work an earlier fire enqueued (boa parity: boa runs
@@ -393,7 +394,10 @@ impl VmInner {
                     super::host::abort::internal_abort_signal(self, signal_id, reason);
                 let _ = self.current_timer.take();
                 if let Err(e) = fire_result {
-                    eprintln!("timeout signal abort {} threw: {e}", signal_id.0);
+                    self.write_to_console(&format!(
+                        "timeout signal abort {} threw: {e}",
+                        signal_id.0
+                    ));
                 }
                 // Same per-fire checkpoint as a user callback: the abort
                 // dispatch ran JS (the signal's `abort` listeners), so settle
@@ -426,11 +430,11 @@ impl VmInner {
             self.current_timer = Some(entry);
             let fire_result = self.fire_current_timer().map_err(|e| {
                 let text = self.exception_text(&e);
-                eprintln!("timer callback {timer_id} threw: {text}");
+                self.write_to_console(&format!("timer callback {timer_id} threw: {text}"));
                 text
             });
             results.push(fire_result);
-            // Per-timer checkpoint: settle this callback's queued work before
+            // Per-timer checkpoint: settle this callback's queued tasks before
             // the next ready timer runs (see [`Self::drain_timer_fire_checkpoint`]).
             self.drain_timer_fire_checkpoint();
             let entry = self.current_timer.take().expect("current_timer set above");
@@ -473,11 +477,13 @@ impl VmInner {
     }
 
     /// Invoke the callback of `self.current_timer` with the caller-stored
-    /// args, bridging into `vm.call()`; the callee's `this` is `globalThis`
+    /// args, through [`Self::invoke_callback`], so its microtasks have run when
+    /// this returns; the callee's `this` is `globalThis`
     /// per WHATWG §8.7 step 13.1.  Reads the callback/args out of the
     /// GC-rooted `current_timer` slot; the `Vec<JsValue>` is cloned because
-    /// `vm.call` borrows `self` mutably and the slot must remain populated
-    /// so a GC triggered by the user callback still sees the args as live.
+    /// the call borrows `self` mutably and the slot must remain populated
+    /// so a GC triggered by the user callback or its microtasks still sees the
+    /// args as live.
     fn fire_current_timer(&mut self) -> Result<(), VmError> {
         let Some(entry) = self.current_timer.as_ref() else {
             return Ok(());
@@ -497,7 +503,7 @@ impl VmInner {
             return Ok(());
         }
         let this = JsValue::Object(self.global_object);
-        self.call(callback, this, &args)?;
-        Ok(())
+        self.invoke_callback(callback, this, &args, |_, v| Ok(v))
+            .map(|_| ())
     }
 }

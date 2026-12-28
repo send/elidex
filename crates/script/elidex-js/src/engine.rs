@@ -234,9 +234,8 @@ impl ElidexJsEngine {
     /// `drain_tasks` → `flush_ce_reactions`) but that the **non-`eval` JS turns**
     /// reach only through the trait `drain_*` methods.
     ///
-    /// boa gets this for free by routing event dispatch and timer callbacks
-    /// through `eval` (whose drain covers both); the VM fires listeners /
-    /// timers via the call path, not `eval`, so without this the tasks an event
+    /// The VM fires listeners / timers through `VmInner::invoke_callback`, not
+    /// `eval`. That runs their microtasks, but without this the tasks an event
     /// handler or timer callback enqueues (`postMessage`, IndexedDB
     /// completions, coalesced `selectionchange`) and the custom-element
     /// reactions in the backup element queue would sit pending until some later
@@ -315,12 +314,7 @@ impl ScriptEngine for ElidexJsEngine {
         invoke(frame.0);
     }
 
-    fn finish_event_listener(&mut self, event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
-        // HTML §8.1.4.4 clean up after running script, step 3. The callback's
-        // Promise jobs still run in the passive listener when the stack empties.
-        if self.vm.inner.execution_context_stack_is_empty() {
-            self.run_microtasks(ctx);
-        }
+    fn finish_event_listener(&mut self, event: &mut DispatchEvent) {
         if let Some(&Some(id)) = self.dispatches.last() {
             self.vm.inner.leave_ua_listener(id, event);
         }
@@ -404,20 +398,16 @@ impl ScriptEngine for ElidexJsEngine {
             id
         };
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let called = g.call_event_listener(
-            listener_obj_id,
-            current_wrapper,
-            event_obj_id,
-            is_handler,
-            crate::vm::VmInner::call,
-        );
+        let called =
+            g.call_event_listener(listener_obj_id, current_wrapper, event_obj_id, is_handler);
         drop(g);
-        // A standalone call has no dispatch frame or listener checkpoint.
+        // A standalone call has no dispatch frame that keeps the event for
+        // `finish_event_listener`.
         if self.dispatches.is_empty() {
             self.vm.inner.leave_ua_listener(event_obj_id, event);
         }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
-        // is reported through `VmInner::report_exception`.
+        // is reported, after the microtask checkpoint of its own cleanup.
         called.map_err(|err| {
             self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure

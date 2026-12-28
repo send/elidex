@@ -263,6 +263,7 @@ mod tests_regexp_grammar;
 mod tests_regexp_iterator;
 mod tests_regexp_last_index_overrun;
 mod tests_remove_event_listener;
+mod tests_report_exception;
 mod tests_request_response;
 mod tests_resize_observer;
 mod tests_resource_limit;

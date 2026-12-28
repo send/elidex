@@ -102,34 +102,44 @@ impl VmInner {
     /// Every entry goes through [`Self::with_call_mode`], which keeps one saved
     /// value for as long as it runs.  `frames` would not do: a built-in function
     /// pushes none.
-    #[cfg(feature = "engine")]
+    #[cfg(any(test, feature = "engine"))]
     pub(crate) fn execution_context_stack_is_empty(&self) -> bool {
         self.saved_completion_stack.is_empty()
     }
 
     /// Web IDL "invoke a callback function" / "call a user object's operation"
-    /// as far as running it goes (§3.12): the call, then "clean up after running
-    /// script" (HTML §8.1.4.4), which performs a microtask checkpoint if the
-    /// JavaScript execution context stack is empty.
+    /// as far as running it goes (§3.12): the call, `convert`, then "clean up
+    /// after running script" (HTML §8.1.4.4), which performs a microtask
+    /// checkpoint if the JavaScript execution context stack is empty.
+    ///
+    /// `convert` turns the result into the IDL return type. It can run page code
+    /// and throw, and the cleanup comes after it; a callback whose return type is
+    /// `undefined` or `any` passes the identity. The caller reports a thrown
+    /// value, so the report follows the cleanup.
     ///
     /// For page callbacks that the engine may call with nothing running below
     /// them.  Callbacks that only ever run under script or inside a microtask
     /// (`forEach`, NodeFilter, the stream algorithms) use [`Self::call`]: the
     /// cleanup would do nothing there.
-    #[cfg(feature = "engine")]
+    #[cfg(any(test, feature = "engine"))]
     pub(crate) fn invoke_callback(
         &mut self,
         callback: ObjectId,
         this: JsValue,
         args: &[JsValue],
+        convert: impl FnOnce(&mut Self, JsValue) -> Result<JsValue, VmError>,
     ) -> Result<JsValue, VmError> {
-        let result = self.call(callback, this, args);
-        if self.execution_context_stack_is_empty() {
-            // The microtasks run page code, which may collect: keep what the
-            // callback returned or threw, as `eval` does.
-            let rooted = result.as_ref().map_or_else(VmError::thrown_value, |v| *v);
-            let mut root = self.push_temp_root(rooted);
-            root.drain_microtasks();
+        // The conversion and the microtasks run page code, which may collect:
+        // the scope keeps the value that each of them must not lose.
+        let mut roots = self.push_stack_scope();
+        let result = roots.call(callback, this, args).and_then(|value| {
+            roots.stack.push(value);
+            convert(&mut roots, value)
+        });
+        if roots.execution_context_stack_is_empty() {
+            let kept = result.as_ref().map_or_else(VmError::thrown_value, |v| *v);
+            roots.stack.push(kept);
+            roots.drain_microtasks();
         }
         result
     }

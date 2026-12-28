@@ -328,7 +328,7 @@ impl HostData {
     /// [`elidex_api_observers::mutation::MutationObserverRegistry`]
     /// (exclusive) simultaneously via disjoint field projection.
     ///
-    /// Lets [`super::super::super::Vm::deliver_mutation_records`] hand
+    /// Lets `VmInner::queue_mutation_record` hand
     /// [`elidex_ecs::EcsDom::is_ancestor_or_self`] to the
     /// registry's subtree-ancestry callback while keeping the
     /// `&mut MutationObserverRegistry` borrowed for

@@ -87,8 +87,8 @@ pub struct ConsumerDispatcher {
     /// / AttributeChanged reactions for upgraded (CEState::Custom)
     /// elements on the matching mutation events. They run when the
     /// operation that made the mutation ends
-    /// (`VmInner::leave_element_queue`), or at the next
-    /// `VmInner::flush_ce_reactions` when there is none. Order-independent —
+    /// (`VmInner::leave_element_queue`), or, when there is none, in the
+    /// microtask that `VmInner::flush_ce_reactions` queues. Order-independent —
     /// only adds to the elements' reaction queues, which no other consumer
     /// reads.  On a clone's `MutationEvent::SubtreeCreated` it also writes
     /// `CustomElementState.is_value` (async-autonomous null-is rule), which

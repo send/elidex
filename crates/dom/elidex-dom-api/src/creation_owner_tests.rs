@@ -6,7 +6,7 @@
 //! compile guarantee is).
 //!
 //! Red-first base formulation (§6.5): `get_associated_document` read `None`
-//! for `createAttribute`, the table helpers, `cloneNode(false)`, `append('s')`
+//! for the table helpers, `cloneNode(false)`, `append('s')`
 //! and Range extract (`splitText` and `textContent` were already stamped).
 //! Control: `createElement` on the DOMParser document reads it.
 
@@ -14,7 +14,7 @@ use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{DomApiHandler, SessionCore};
 
-use crate::char_data::{CreateAttribute, SplitText};
+use crate::char_data::SplitText;
 use crate::child_node::Append;
 use crate::document::CreateElement;
 use crate::element::table_mutation::{
@@ -54,12 +54,6 @@ fn u12_dom_api_creation_sites_stamp_the_domparser_document() {
     let (mut dom, mut session, dp, body) = dp_setup();
     let mut created: Vec<(&str, Entity)> = Vec::new();
     let sess = &mut session;
-
-    // createAttribute (DOM §4.5: "creating an attribute given this").
-    let res = CreateAttribute
-        .invoke(dp, &[JsValue::String("a".into())], sess, &mut dom)
-        .unwrap();
-    created.push(("createAttribute", entity_of(&res, sess)));
 
     // cloneNode(false).
     let res = CloneNode

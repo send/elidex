@@ -443,14 +443,20 @@ fn the_result_of_a_callback_survives_a_collection_in_its_microtasks() {
                 vm,
                 &format!(
                     "(() => {{
-                         Promise.resolve().then(() => {{ for (let i = 0; i < 2000; i++) ({{ i }}); }});
+                         Promise.resolve().then(() => {{
+                             try {{ throw 0; }} catch (e) {{}} // the register of the exception
+                             for (let i = 0; i < 2000; i++) ({{ i }});
+                         }});
                          {body}
                      }})"
                 ),
             );
             arm_gc_at_alloc(vm, 50);
             assert!(!armed_gc_fired(vm, 50), "control: no collection yet");
-            let value = match vm.inner.invoke_callback(f, JsValue::Undefined, &[]) {
+            let value = match vm
+                .inner
+                .invoke_callback(f, JsValue::Undefined, &[], |_, v| Ok(v))
+            {
                 Ok(v) if !throws => v,
                 Err(VmError {
                     kind: VmErrorKind::ThrowValue(v),

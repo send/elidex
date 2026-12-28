@@ -360,20 +360,14 @@ impl DomApiHandler for GetNodeName {
             }
             Some(NodeKind::DocumentFragment) => "#document-fragment".to_string(),
             Some(NodeKind::CdataSection) => "#cdata-section".to_string(),
-            Some(NodeKind::ProcessingInstruction) => {
-                // PI target would be the nodeName, but we don't store it separately.
-                String::new()
-            }
-            Some(NodeKind::Attribute) => {
-                // Attr.nodeName is the attribute name, but we don't have it here.
-                String::new()
-            }
-            // Window / WorkerGlobalScope / OffscreenCanvas are not Nodes per
-            // WHATWG and have no nodeName.  `None` also collapses to empty per
-            // the spec fallthrough.
-            Some(NodeKind::Window | NodeKind::Worker | NodeKind::OffscreenCanvas) | None => {
-                String::new()
-            }
+            Some(
+                NodeKind::ProcessingInstruction
+                | NodeKind::Attribute
+                | NodeKind::Window
+                | NodeKind::Worker
+                | NodeKind::OffscreenCanvas,
+            )
+            | None => String::new(),
         };
         Ok(JsValue::String(name.into()))
     }
