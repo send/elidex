@@ -59,7 +59,7 @@ fn base64_methods_in_every_global() {
 
 /// CSSOM View "Extensions to the Window Interface": `moveTo`, `moveBy`,
 /// `resizeTo` and `resizeBy` return at step 1, after Web IDL has converted both
-/// arguments.
+/// arguments. The client window's attributes keep the host's values.
 #[test]
 fn moving_and_resizing_convert_their_arguments_and_return() {
     let mut vm = Vm::new();
@@ -75,6 +75,19 @@ fn moving_and_resizing_convert_their_arguments_and_return() {
         }).join(' ')",
         ",ab,false TypeError,false TypeError ,ab,false TypeError,false TypeError \
          ,ab,false TypeError,false TypeError ,ab,false TypeError,false TypeError",
+    );
+    vm.set_window_geometry(elidex_script_session::WindowGeometry {
+        x: 10.0,
+        y: 20.0,
+        outer_width: 900.0,
+        outer_height: 700.0,
+        ..Default::default()
+    });
+    assert_eval_string(
+        &mut vm,
+        "moveTo(1, 2); moveBy(3, 4); resizeTo(300, 200); resizeBy(5, 6);
+         [screenX, screenY, outerWidth, outerHeight].join()",
+        "10,20,900,700",
     );
 }
 
