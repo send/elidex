@@ -229,6 +229,21 @@ mod tests {
         }
     }
 
+    /// Fetch §6 steps 11–13, MIME Sniffing §§4.4–4.5.
+    #[test]
+    fn data_mime_record() {
+        for (input, expected) in [
+            ("bad", "text/plain;charset=US-ASCII"),
+            ("text/;x=y", "text/plain;charset=US-ASCII"),
+            (";CHARSET=UTF-8", "text/plain;charset=UTF-8"),
+            ("IMAGE/PNG;bare;X=one;x=two", "image/png;x=one"),
+            ("TEXT/CSS;X=a b;base64", "text/css;x=\"a b\""),
+        ] {
+            let result = parse(&format!("data:{input},YQ==")).unwrap();
+            assert_eq!(result.media_type, expected, "{input}");
+        }
+    }
+
     /// Fetch §6 step 11.
     #[test]
     fn parameters_alone_are_those_of_text_plain() {
@@ -245,7 +260,7 @@ mod tests {
         let url = url::Url::parse("data://a,b/c").unwrap();
         assert_eq!(url.as_str(), "data://a,b/c");
         let result = parse_data_url(&url).unwrap();
-        assert_eq!(result.media_type, "//a");
+        assert_eq!(result.media_type, "text/plain;charset=US-ASCII");
         assert_eq!(result.body.as_ref(), b"b/c");
     }
 

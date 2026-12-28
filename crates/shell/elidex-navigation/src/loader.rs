@@ -719,48 +719,51 @@ mod tests {
         assert_eq!(scripts[0].source_for_vm(), "'😀�'");
     }
 
+    fn mime_record_document(content_type: &str, body: &'static [u8]) {
+        let url = url::Url::parse("https://example.test/").unwrap();
+        let response = elidex_net::Response {
+            url: url.clone(),
+            url_list: vec![url.clone()],
+            headers: vec![("Content-Type".into(), content_type.into())],
+            version: elidex_net::HttpVersion::H1,
+            status: 200,
+            body: bytes::Bytes::from_static(body),
+            is_redirect_tainted: false,
+        };
+        let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
+        let accepted = receive_document(&url, None, &handle)
+            .unwrap()
+            .accept(Embedding::TopLevel)
+            .unwrap()
+            .unwrap();
+        let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
+        assert_eq!(doc.scripts[0].source, "あ", "{content_type}");
+    }
+
+    const UTF8_PAGE: &[u8] = "<!doctype html><meta charset=utf-8><script>あ</script>".as_bytes();
+
     #[test]
-    fn extract_charset_basic() {
-        assert_eq!(
-            extract_charset("text/html; charset=UTF-8"),
-            Some("UTF-8".to_string())
-        );
+    fn mime_record_html_parameter_names() {
+        mime_record_document("text/html;1234567é", UTF8_PAGE);
     }
 
     #[test]
-    fn extract_charset_quoted() {
-        assert_eq!(
-            extract_charset("text/html; charset=\"ISO-8859-1\""),
-            Some("ISO-8859-1".to_string())
-        );
+    fn mime_record_html_charset() {
+        for value in [
+            r#"text/html;x="a;charset=shift_jis;b""#,
+            r#"text/html; CHARSET="UTF-8""#,
+            "text/html;boundary=something;Charset=utf-8",
+            "text/html;charset=shift_jis, text/html;charset=utf-8",
+        ] {
+            mime_record_document(value, UTF8_PAGE);
+        }
     }
 
     #[test]
-    fn extract_charset_missing() {
-        assert_eq!(extract_charset("text/html"), None);
-    }
-
-    #[test]
-    fn extract_charset_uppercase() {
-        assert_eq!(
-            extract_charset("text/html; CHARSET=utf-8"),
-            Some("utf-8".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_charset_mixed_case() {
-        assert_eq!(
-            extract_charset("text/html; Charset=UTF-8"),
-            Some("UTF-8".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_charset_second_param() {
-        assert_eq!(
-            extract_charset("text/html; boundary=something; charset=UTF-8"),
-            Some("UTF-8".to_string())
+    fn mime_record_html_header_precedes_meta() {
+        mime_record_document(
+            "text/html; Charset=\"Shift_JIS\", text/html",
+            b"<!doctype html><meta charset=utf-8><script>\x82\xa0</script>",
         );
     }
 

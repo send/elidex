@@ -505,6 +505,14 @@ mod tests {
     }
 
     #[test]
+    fn mime_record_safelist_uses_http_whitespace() {
+        assert!(!is_cors_safelisted_request_header(
+            "Content-Type",
+            "text/plain\u{a0}"
+        ));
+    }
+
+    #[test]
     fn requires_preflight_safelisted_content_type_text_plain() {
         let r = req_with(
             "POST",

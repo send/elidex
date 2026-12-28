@@ -428,6 +428,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mime_record_stream_uses_all_content_types() {
+        let result = check_cors_headers(
+            "Access-Control-Allow-Origin: *\r\nContent-Type: text/plain",
+            false,
+        )
+        .await;
+        assert!(matches!(result, Err(SseConnectError::Fatal(_))));
+        assert!(check_cors_headers(
+            "Access-Control-Allow-Origin: *\r\nContent-Type: text/plain, TEXT/EVENT-STREAM",
+            false
+        )
+        .await
+        .is_ok());
+    }
+
+    #[tokio::test]
     async fn sse_acao_rejects_case_difference() {
         assert!(matches!(
             check_cors_headers("Access-Control-Allow-Origin: https://EXAMPLE.com", false).await,

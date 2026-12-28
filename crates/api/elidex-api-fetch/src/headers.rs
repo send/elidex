@@ -184,6 +184,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn script_mime_record() {
+        for (header, expected) in [
+            (
+                "TEXT/JAVASCRIPT; charset=x, */*, bad",
+                Some("text/javascript"),
+            ),
+            (
+                "text/plain, APPLICATION/JSon;x=\"a,b\"",
+                Some("application/json"),
+            ),
+            ("text/javascript, text /plain", Some("text/javascript")),
+            ("*/*, invalid", None),
+        ] {
+            assert_eq!(script_mime_essence(header).as_deref(), expected, "{header}");
+        }
+    }
+
+    #[test]
     fn split_preserves_empty_and_unterminated_fields() {
         let parts = |s: &'static str| split_header_value(s).collect::<Vec<_>>();
         assert_eq!(parts(""), [""]);
