@@ -22,7 +22,8 @@ pub fn compute_table_intrinsic(
 ) -> IntrinsicSizes {
     let (table, style) = (question.entity(), question.style());
     let flow = env.scroll_limits.flow_for_children(dom, table, style);
-    let structure = table_structure(dom, table);
+    let fixes = crate::fixup::fixes_inside_layout(dom, table);
+    let structure = table_structure(dom, table, fixes);
     let (cells, num_cols) = (&structure.cells, structure.num_cols);
 
     let sizes = cell_sizes(dom, cells, flow, None, env);

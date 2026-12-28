@@ -22,9 +22,15 @@ pub(crate) struct TableStructure {
 
 /// Run fixup on `table` (direct cells and loose children into rows), on each of its row
 /// groups (non-rows into rows) and on each row (non-cells into cells), then build the grid.
-pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure {
+/// Without `fixes`, only read them: the fixup walk has fixed them
+/// ([`crate::fixup::fixes_inside_layout`]).
+pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity, fixes: bool) -> TableStructure {
     // Wrap the children that are not proper table children in anonymous rows.
-    let anonymous_rows = fixup(dom, table, Container::Table);
+    let anonymous_rows = if fixes {
+        fixup(dom, table, Container::Table)
+    } else {
+        Vec::new()
+    };
 
     // Collect children by role.
     let children = elidex_layout_block::composed_children_flat(dom, table);
@@ -35,9 +41,17 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure
     direct_rows.extend(anonymous_rows.iter().filter(|row| !found.contains(row)));
 
     // Collect all rows (from row groups + direct rows).
-    let rows = collect_all_rows(dom, &row_groups, &direct_rows);
-    // Wrap non-cell content in rows (CSS 2.1 §17.2.1 Stage 2 Rule 3).
-    crate::wrap_non_cell_content_in_rows(dom, &rows);
+    let rows = if fixes {
+        let rows = collect_all_rows(dom, &row_groups, &direct_rows);
+        // Wrap non-cell content in rows (CSS 2.1 §17.2.1 Stage 2 Rule 3).
+        crate::wrap_non_cell_content_in_rows(dom, &rows);
+        rows
+    } else {
+        let rows = crate::grid::fixed_rows(dom, &row_groups, &direct_rows);
+        #[cfg(feature = "fixtures")]
+        crate::fixup::trace::record_read(table, &row_groups, &rows);
+        rows
+    };
     // Build cell grid from rows.
     let (cells, num_cols, num_rows) = build_cell_grid(dom, &rows);
 
@@ -166,7 +180,7 @@ pub fn fixup_table(dom: &mut EcsDom, table: Entity) -> Option<TableDispatch> {
     if walk_leaves_out(dom, table) {
         return None;
     }
-    let structure = table_structure(dom, table);
+    let structure = table_structure(dom, table, true);
     let placed = placed_rows(structure.num_cols, structure.num_rows);
     let rows = &structure.rows[..placed.min(structure.rows.len())];
     let positioned_owners = positioned_row_owners(dom, rows, structure.num_rows)
@@ -228,12 +242,12 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
             })
 }
 
-/// Whether `node` is a table that `walk_leaves_out`, or is below one: the parents whose
-/// first fixup is the one inside layout. The fixup walk before layout does not visit them,
+/// The table that `walk_leaves_out` and that `node` is, or is below, if any. The first fixup
+/// of these parents is the one inside layout. The fixup walk before layout does not visit them,
 /// and the assertion in `fixup` that fixup inside layout writes nothing does not apply to
 /// them; both ask here.
 ///
-/// The climb goes to each node's flat tree parent (`EcsDom::flat_tree_parent`), which is
+/// The [`climb`] goes to each node's flat tree parent (`EcsDom::flat_tree_parent`), which is
 /// how fixup and in-flow layout reach a box, or, for a node out of the flat tree, to its
 /// parent in the node tree, which is how `collect_positioned_descendants` reaches a
 /// positioned box from its containing block. A node out of the flat tree below a left-out table is
@@ -246,24 +260,32 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
 /// The climb reads the display of each node on the way and runs `walk_leaves_out` on each
 /// table, so on a page without slots it costs the climb and the children of the tables,
 /// row groups and rows on it.
-pub fn in_left_out_table(dom: &EcsDom, node: Entity, outside: Option<Entity>) -> bool {
+pub fn in_left_out_table(dom: &EcsDom, node: Entity, outside: Option<Entity>) -> Option<Entity> {
+    climb(dom, node, outside, |current| {
+        let table = elidex_layout_block::try_get_style(dom, current)
+            .is_some_and(|style| matches!(style.display, Display::Table | Display::InlineTable));
+        table && walk_leaves_out(dom, current)
+    })
+}
+
+/// The first of `node` and its ancestors below `outside` that is `found`.
+pub(crate) fn climb(
+    dom: &EcsDom,
+    node: Entity,
+    outside: Option<Entity>,
+    found: impl Fn(Entity) -> bool,
+) -> Option<Entity> {
     let mut current = node;
     for _ in 0..MAX_ANCESTOR_DEPTH {
         if Some(current) == outside {
-            return false;
+            return None;
         }
-        let table = elidex_layout_block::try_get_style(dom, current)
-            .is_some_and(|style| matches!(style.display, Display::Table | Display::InlineTable));
-        if table && walk_leaves_out(dom, current) {
-            return true;
+        if found(current) {
+            return Some(current);
         }
-        let Some(parent) = dom
+        current = dom
             .flat_tree_parent(current)
-            .or_else(|| dom.get_parent(current))
-        else {
-            return false;
-        };
-        current = parent;
+            .or_else(|| dom.get_parent(current))?;
     }
-    false
+    None
 }

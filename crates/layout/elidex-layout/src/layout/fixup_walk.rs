@@ -10,8 +10,8 @@
 //! What the walk carries is what the layout input carries that changes the answer: the
 //! depth, against [`MAX_LAYOUT_DEPTH`], and whether the viewport is known.
 //!
-//! The fixup calls inside layout stay until BX-2b and then write nothing
-//! ([`elidex_layout_table::LayoutAfterWalk`]).
+//! After the walk, table layout only reads the rows and cells, except for the tables the
+//! walk returns as left out ([`elidex_layout_table::LayoutAfterWalk`]).
 //!
 //! [`flow_child`]: elidex_layout_block::block::flow_child
 //! [`children_are_block`]: elidex_layout_block::block::children_are_block
@@ -30,6 +30,7 @@ use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::positioned;
 use elidex_layout_block::MAX_LAYOUT_DEPTH;
 use elidex_plugin::ComputedStyle;
+use std::collections::BTreeSet;
 
 /// Where layout starts on the Document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,10 +58,18 @@ enum Task {
     /// `layout_positioned_children` with the box as containing block. Layout runs it after
     /// the box's in-flow content, so the walk does too.
     Positioned(Visit),
+    /// Nothing: the walk leaves this table, with everything below it, to layout's own fixup.
+    LeftOut(Entity),
 }
 
 /// Run table fixup on every parent that layout from `document` reaches, before that layout.
-pub(super) fn fixup_before_layout(dom: &mut EcsDom, document: Entity, entry: Entry) {
+/// Returns the tables it left out.
+pub(super) fn fixup_before_layout(
+    dom: &mut EcsDom,
+    document: Entity,
+    entry: Entry,
+) -> BTreeSet<Entity> {
+    let mut left_out = BTreeSet::new();
     let top = Visit {
         entity: document,
         depth: 0,
@@ -84,10 +93,14 @@ pub(super) fn fixup_before_layout(dom: &mut EcsDom, document: Entity, entry: Ent
         match task {
             Task::Dispatch(visit) => dispatch(dom, visit, &mut next),
             Task::Positioned(visit) => positioned_descendants(dom, visit, &mut next),
+            Task::LeftOut(table) => {
+                left_out.insert(table);
+            }
         }
         // `next` is in layout's order; the first is popped first.
         tasks.extend(next.into_iter().rev());
     }
+    left_out
 }
 
 /// [`super::dispatch_layout_child`]: fixup on the box, then the boxes its algorithm
@@ -148,6 +161,7 @@ fn dispatch_children(
                 return false;
             }
             let Some(dispatch) = elidex_layout_table::fixup_table(dom, entity) else {
+                next.push(Task::LeftOut(entity));
                 return false;
             };
             next.extend(dispatch.parts.into_iter().map(task(depth + 1, false)));
@@ -294,19 +308,15 @@ fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
     } else {
         Vec::new()
     };
-    next.extend(
-        absolute
-            .into_iter()
-            .chain(fixed)
-            .filter(|&entity| {
-                !elidex_layout_table::in_left_out_table(dom, entity, Some(visit.entity))
-            })
-            .map(|entity| {
-                Task::Dispatch(Visit {
-                    entity,
-                    depth: visit.depth + 1,
-                    viewport: visit.viewport,
-                })
+    next.extend(absolute.into_iter().chain(fixed).map(|entity| {
+        let outside = Some(visit.entity);
+        match elidex_layout_table::in_left_out_table(dom, entity, outside) {
+            Some(table) => Task::LeftOut(table),
+            None => Task::Dispatch(Visit {
+                entity,
+                depth: visit.depth + 1,
+                viewport: visit.viewport,
             }),
-    );
+        }
+    }));
 }

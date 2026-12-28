@@ -429,12 +429,13 @@ pub fn layout_pages_with_tokens(
     // which starts without the output of the pass before, and fixup. Nothing is placed yet, so
     // the sweep removes all output. It does not run after the pages, which are laid out again
     // to be painted.
-    if !page_area_is_empty(page_ctx.select(1, false).geometry.area()) {
+    let left_out = (!page_area_is_empty(page_ctx.select(1, false).geometry.area())).then(|| {
         dom.begin_layout_pass();
         dom.sweep_output();
-        fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Paged);
-    }
-    let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
+        fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Paged)
+    });
+    // No mark without a walk: table layout then runs fixup itself.
+    let _after_walk = left_out.map(elidex_layout_table::LayoutAfterWalk::begin);
     let chain = fragment_chain(|number, token| {
         layout_page_entry(
             dom,
@@ -626,8 +627,8 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
             .insert_one(document, ScreenViewport(viewport));
         // CSS Tables 3 §2.2.1: fixup is part of box generation, so it ends before any
         // size is measured.
-        fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
-        let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
+        let left_out = fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
+        let _after_walk = elidex_layout_table::LayoutAfterWalk::begin(left_out);
         let flow = principal_flow(dom);
         layout_document(dom, document, viewport, font_db, flow);
         positioned::prepare_parents_in_columns(dom);
