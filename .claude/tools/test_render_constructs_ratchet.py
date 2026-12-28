@@ -531,13 +531,13 @@ def c_lex_eof(case, m=mod):
 
 TSV = os.path.join(REPO, mod.CENSUS_DEFAULT_OUT)
 HIT_TEST = "crates/layout/elidex-layout/src/hit_test.rs"
-# The ten lines section 1.4's widening adds, by (path, masked line text); a line number would not survive a move.
 # K1b and K6 removed three physical tree reads. Keep them out of both consumers.
 RETIRED_POSITIONED_READS = (
     ("crates/layout/elidex-layout-block/src/paint_order.rs", "for child in dom.children_iter(entity) {"),
     ("crates/core/elidex-render/src/builder/walk.rs", "layer6.sort_by(|&a, &b| ctx.dom.tree_order_cmp(a, b));"),
     (HIT_TEST, "layer6.sort_by(|&a, &b| dom.tree_order_cmp(a, b));"),
 )
+# The eight remaining lines added in section 1.4, keyed by path and masked text so they can move.
 WIDENING = (
     ("crates/css/elidex-style/src/walk.rs", "match dom.slot_expansion(entity) {"),
     ("crates/css/elidex-style/src/walk.rs", "let Some(root) = dom.get_shadow_root(host) else {"),
