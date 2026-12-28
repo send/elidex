@@ -512,33 +512,32 @@ impl VmInner {
         type Unforgeable = (
             &'static str,
             super::super::NativeFn,
-            Option<super::super::NativeFn>,
+            WindowSetter,
             Option<RealmObject>,
         );
         let unforgeable: [Unforgeable; 4] = [
             (
                 "window",
                 native_window_get_self,
-                None,
+                WindowSetter::NoSetter,
                 Some(RealmObject::Global),
             ),
             (
                 "document",
                 native_window_get_document,
-                None,
+                WindowSetter::NoSetter,
                 Some(RealmObject::Document),
             ),
             (
                 "location",
                 native_window_get_location,
-                Some(native_window_set_location),
+                WindowSetter::Native(native_window_set_location),
                 Some(RealmObject::Location),
             ),
             // Its answer depends on the embedding, not on one field.
-            ("top", native_window_get_top, None, None),
+            ("top", native_window_get_top, WindowSetter::NoSetter, None),
         ];
         for (name, getter, setter, answer) in unforgeable {
-            let setter = setter.map_or(WindowSetter::NoSetter, WindowSetter::Native);
             let getter = self.define_window_accessor(
                 name,
                 getter,
@@ -677,7 +676,8 @@ const WINDOW_COMPAT_OWN_ACCESSORS: &[(&str, super::super::NativeFn, WindowSetter
 // The attributes without a setter are here and not on the global object, where
 // Web IDL §3.8 puts them: a `var` initializer writes with the strict
 // instructions, so on the object it would throw and stop a script that is not
-// strict (`#11-webidl-global-interface-members-own`).
+// strict. Until `#11-webidl-global-interface-members-own`, a `var` of one of
+// these names makes a property of its own, which hides the attribute.
 //
 // The WindowProxy accessors of WHATWG HTML §7.2.2 are here except `top`,
 // which is an own accessor of the global object.  Slot ownership per getter:

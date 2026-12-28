@@ -293,8 +293,9 @@ impl super::super::VmInner {
     /// default: a document's origin is its URL's origin unless overridden).
     /// This is the single resolution point the **window.postMessage**
     /// (§9.3.3) / **WebSocket** (WebSockets §2.2) / **EventSource** (§9.2.2)
-    /// `Origin` / **localStorage** (§12.2.3) readers consume, so none of them
-    /// re-derives `current_url.origin()` ad hoc (the S1b §5 unification).
+    /// `Origin` / **localStorage** (§12.2.3) / **`origin`** (§8.2) and
+    /// **`originAgentCluster`** (§7.1.2) of the Window readers consume, so none
+    /// of them re-derives `current_url.origin()` ad hoc (the S1b §5 unification).
     ///
     /// NB `location.origin` does **not** read this — HTML §7.2.4 returns the
     /// Location *URL's* origin, which differs from the document origin for a

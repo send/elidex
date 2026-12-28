@@ -80,9 +80,12 @@ fn values_follow_the_document() {
 /// An opaque origin serializes to "null", and its agent cluster is always
 /// origin-keyed.
 #[test]
-fn a_sandboxed_document_has_an_opaque_origin() {
+fn an_opaque_origin_is_null_and_origin_keyed() {
     with_window(|vm| {
         vm.host_data().unwrap().set_origin(SecurityOrigin::opaque());
+        check(vm, "[origin, originAgentCluster].join()", "null,true");
+    });
+    with_window_at("data:text/html,x", |vm| {
         check(vm, "[origin, originAgentCluster].join()", "null,true");
     });
 }
@@ -189,11 +192,16 @@ fn replaceable_attributes_become_data_properties() {
     });
 }
 
-/// A global `var` of the same name assigns through the setter.
+/// A global `var` of the same name assigns through the setter: the property that
+/// `[Replaceable]` makes is configurable, one that `var` makes is not.
 #[test]
 fn a_var_declaration_reaches_the_setter() {
     with_window(|vm| {
-        check(vm, "var origin = 5; String(origin === 5)", "true");
+        check(
+            vm,
+            "var origin = 5; [origin === 5, own('origin').configurable].join()",
+            "true,true",
+        );
         #[cfg(feature = "compat-webapi")]
         check(vm, "var status = 1; String(status === '1')", "true");
     });
@@ -226,6 +234,37 @@ fn read_only_attributes_refuse_writes() {
               thrown(() => { originAgentCluster = 1; })].join()",
             "TypeError,TypeError,TypeError",
         );
+    });
+}
+
+/// The accessors are configurable, so a function or a lexical declaration takes
+/// the name.
+#[test]
+fn other_declarations_take_the_name() {
+    let mut names = vec!["origin"];
+    if cfg!(feature = "compat-webapi") {
+        names.extend(["status", "clientInformation"]);
+    }
+    for name in names {
+        with_window(|vm| {
+            vm.eval(&format!("function {name}() {{ return 'declared'; }}"))
+                .unwrap();
+            assert_eval_string(vm, &format!("{name}()"), "declared");
+        });
+        with_window(|vm| {
+            vm.eval(&format!("let {name} = 'lexical';")).unwrap();
+            assert_eval_string(vm, name, "lexical");
+        });
+    }
+}
+
+/// A setter called without a receiver writes to the global object.
+#[test]
+fn setters_take_the_global_object_for_no_receiver() {
+    with_window(|vm| {
+        check(vm, "own('origin').set.call(undefined, 'x'); origin", "x");
+        #[cfg(feature = "compat-webapi")]
+        check(vm, "own('status').set.call(null, 'y'); status", "y");
     });
 }
 
@@ -271,8 +310,9 @@ fn client_information_is_the_navigator_object() {
     });
 }
 
-/// HTML, set up a worker environment settings object: a `data:` worker's origin
-/// is opaque, any other has its creator's, which its script URL shares.
+/// A `data:` worker's origin is opaque; any other has its creator's (HTML, set
+/// up a worker environment settings object) or its registering client's (Service
+/// Workers, Setup ServiceWorkerGlobalScope), which its script URL shares.
 #[test]
 fn worker_values() {
     let source = "[self.origin, self.crossOriginIsolated].join()";

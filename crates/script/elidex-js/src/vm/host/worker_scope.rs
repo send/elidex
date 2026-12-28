@@ -209,8 +209,10 @@ impl VmInner {
     ///
     /// `origin` is that of `script_url`: a `data:` worker's is opaque, and any
     /// other worker's is its creator's (HTML, set up a worker environment
-    /// settings object), which a script of another origin cannot have. The
-    /// engine reads neither COOP nor COEP, so no worker is cross-origin isolated.
+    /// settings object) or, for a service worker, that of the client that
+    /// registered it (Service Workers, Setup ServiceWorkerGlobalScope). Neither
+    /// can name a script of another origin. The engine reads neither COOP nor
+    /// COEP, so no worker is cross-origin isolated.
     /// `is_secure_context` is inherited from the **creator's** environment —
     /// NOT derived from the worker script URL, so a `data:` / `blob:` worker
     /// spawned by a secure parent is itself secure.
