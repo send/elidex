@@ -1,14 +1,15 @@
 //! Script that runs outside a turn, and what carries its changes to a list.
 
-use elidex_plugin::Size;
+use elidex_plugin::{SecurityOrigin, Size};
+use elidex_script_session::DocumentTarget;
 
 use super::super::error_document_tests::click as click_id;
 use super::super::iframe::navigate_iframe;
 use super::super::navigation::{handle_navigate, HistoryCursorOp};
-use super::super::test_support::{eval, glyphs, iframe_entity, send, take_updates, url};
+use super::super::test_support::{base, eval, glyphs, iframe_entity, send, take_updates, url};
 use super::super::unload_prompt_tests::answering;
 use super::super::ContentState;
-use super::{child, number, page, settle, turn, FONT};
+use super::{assert_log, child, number, page, settle, turn, FONT};
 use crate::ipc::{BrowserToContent, UnloadAnswer};
 use crate::net_test_support::status_handle;
 
@@ -109,6 +110,40 @@ fn what_a_hashchange_listener_changes_is_in_a_later_list() {
         None
     ));
     turn(&mut state);
+    turn(&mut state);
+
+    assert_eq!(glyphs(&state.pipeline.display_list), 4);
+}
+
+/// T21: a `versionchange` listener of the page sets an input; no other thing changes.
+#[test]
+fn what_a_versionchange_listener_changes_is_in_the_next_list() {
+    let (mut state, _browser) = page(&input_page());
+    eval(
+        &mut state.pipeline,
+        "indexedDB.open('db', 1).onsuccess = e => {
+             e.target.result.onversionchange = () => {
+                 document.getElementById('i').value = 'text' };
+             localStorage.setItem('log', 'open') };",
+    );
+    for _ in 0..4 {
+        turn(&mut state);
+    }
+    assert_log(&mut state.pipeline, "open");
+    take_updates(&mut state);
+    turn(&mut state);
+    assert_eq!(take_updates(&mut state).0, 0, "the page is idle");
+    let target = DocumentTarget::Origin(SecurityOrigin::from_url(&base()));
+    send(
+        &mut state,
+        BrowserToContent::IdbVersionChange {
+            target,
+            request_id: 1,
+            db_name: "db".into(),
+            old_version: 1,
+            new_version: Some(2),
+        },
+    );
     turn(&mut state);
 
     assert_eq!(glyphs(&state.pipeline.display_list), 4);

@@ -556,6 +556,8 @@ mod tests {
 
     mod held_objects;
 
+    mod turn_timing;
+
     mod typed;
 
     use elidex_script_session::HostDriver;
