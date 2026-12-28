@@ -88,6 +88,7 @@ mod ops_property;
 pub mod pools;
 mod regexp_compile;
 pub(crate) mod resource_limit;
+mod script_table;
 pub(crate) mod shape;
 mod shape_ops;
 mod string_replace;
