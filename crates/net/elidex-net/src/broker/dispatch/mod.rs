@@ -942,7 +942,10 @@ mod tests {
         // cancel field on the handle still observes the
         // dispatch-site `cancel.cancel()` call we're testing.
         let url = url::Url::parse("http://127.0.0.1:1/stream").unwrap();
-        let handle = crate::sse::spawn_cancellable(url, None, None, None, false);
+        let conn_id = 99_u64;
+        let work = Arc::new(ClientWork::default());
+        let cancel = work.start(Operation::EventSource(conn_id)).unwrap();
+        let handle = crate::sse::spawn_cancellable(url, None, None, None, false, cancel);
         let observer = handle.cancel.clone();
         assert!(
             !observer.is_cancelled(),
@@ -952,12 +955,11 @@ mod tests {
         let mut state = NetworkProcessState::new(MAX_CONCURRENT_FETCHES);
         let (resp_tx, _resp_rx) = crossbeam_channel::unbounded::<NetworkToRenderer>();
         let cid = 7_u64;
-        let conn_id = 99_u64;
         state.clients.insert(
             cid,
             Client {
                 started: 0,
-                work: Arc::default(),
+                work,
                 response_tx: resp_tx.into(),
             },
         );
