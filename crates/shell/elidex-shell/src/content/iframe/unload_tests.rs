@@ -55,7 +55,7 @@ pub(super) fn page(html: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
     let (mut state, browser) = build_test_content_state_with_network(
         &format!("{}{html}", logging("top")),
         base(),
-        Rc::clone(&network),
+        &network,
     );
     state.nav_controller.push(base());
     (state, browser, network)
@@ -280,11 +280,8 @@ fn serve(log: &Log) -> url::Url {
 /// A page with `html` at `at`, over a network process that may reach local addresses.
 fn page_on_the_network(html: &str, at: &url::Url) -> (ContentState, Browser, NetworkProcessHandle) {
     let process = spawn_network_process(client(true));
-    let (mut state, browser) = build_test_content_state_with_network(
-        html,
-        at.clone(),
-        Rc::new(process.create_renderer_handle()),
-    );
+    let (mut state, browser) =
+        build_test_content_state_with_network(html, at.clone(), &process.create_renderer_handle());
     state.nav_controller.push(at.clone());
     (state, browser, process)
 }

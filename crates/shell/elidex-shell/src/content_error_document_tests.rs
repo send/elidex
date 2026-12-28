@@ -293,7 +293,7 @@ fn a_failed_first_load_gives_the_tab_an_error_document() {
     let (browser, content) = crate::ipc::channel_pair();
     let state = super::load_initial_document(
         super::BrowserChannel::new(content, Box::new(|| {})),
-        Rc::new(NetworkHandle::mock_with_responses(Vec::new())),
+        &Rc::new(NetworkHandle::mock_with_responses(Vec::new())),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         test_web_storage(),
         &url(MISSING),
@@ -314,7 +314,7 @@ fn a_first_load_without_a_document_sends_nothing() {
     let (browser, content) = crate::ipc::channel_pair();
     let state = super::load_initial_document(
         super::BrowserChannel::new(content, Box::new(|| {})),
-        Rc::new(NetworkHandle::mock_with_responses(Vec::new())),
+        &Rc::new(NetworkHandle::mock_with_responses(Vec::new())),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         test_web_storage(),
         &url("mailto:x@example.com"),

@@ -118,7 +118,7 @@ fn a_first_load_answered_without_a_document_sends_nothing() {
         let (browser, content) = crate::ipc::channel_pair();
         let state = super::load_initial_document(
             super::BrowserChannel::new(content, Box::new(|| {})),
-            status_handle(status, &url(MISSING), &[], ""),
+            &status_handle(status, &url(MISSING), &[], ""),
             Arc::new(elidex_net::CookieJar::new()),
             test_web_storage(),
             &url(MISSING),

@@ -49,7 +49,7 @@ fn page_with_frame(
     at_the_limit: bool,
 ) -> ContentState {
     let (mut state, _browser) =
-        build_test_content_state_with_network("<body></body>", base(), Rc::clone(network));
+        build_test_content_state_with_network("<body></body>", base(), network);
     state.pipeline.cookie_jar = Some(Arc::new(elidex_net::CookieJar::new()));
     if at_the_limit {
         let runtime = &mut state.pipeline.runtime;
@@ -152,7 +152,7 @@ fn the_tab_retires_existing_and_late_credentialless_frames() {
     let mut existing = page_with_frame(&root, attributes, false);
     assert!(frame(&mut existing).network_handle.send(MESSAGE));
     let (mut late, _browser) =
-        build_test_content_state_with_network("<body></body>", base(), Rc::clone(&root));
+        build_test_content_state_with_network("<body></body>", base(), &root);
     owner.end();
     load(&mut late, attributes);
     let existing_closed = !frame(&mut existing)

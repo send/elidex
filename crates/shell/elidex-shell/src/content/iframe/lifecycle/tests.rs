@@ -119,7 +119,7 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
     let (_browser, content) = crate::ipc::channel_pair();
     let state = crate::content::load_initial_document(
         crate::content::BrowserChannel::new(content, Box::new(|| {})),
-        std::rc::Rc::new(handle),
+        &std::rc::Rc::new(handle),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         crate::content::test_support::test_web_storage(),
         &url("/page"),
@@ -506,7 +506,7 @@ fn a_lost_receiver_cannot_install_a_document_in_a_removed_frame() {
     let target = url("https://other.example/page");
     let network = crate::net_test_support::page_with_headers(&target, &[], "child");
     let (mut state, _browser) =
-        build_test_content_state_with_network("<iframe id=f></iframe>", base(), network);
+        build_test_content_state_with_network("<iframe id=f></iframe>", base(), &network);
     let entity = single_iframe_entity(&state);
     let old = state.iframes.remove(entity).unwrap();
     destroy_iframe_handle(old.handle);
@@ -541,7 +541,7 @@ fn accepting_a_frame_response_does_not_request_its_stylesheet() {
     ] {
         let network = page_with_headers(&target, &[], "<link rel=stylesheet href='/child.css'>");
         let (mut state, _browser) =
-            build_test_content_state_with_network("<iframe></iframe>", base(), network.clone());
+            build_test_content_state_with_network("<iframe></iframe>", base(), &network);
         let entity = single_iframe_entity(&state);
         let parent = state.pipeline.runtime.origin();
         let ctx = build_load_context(&state, entity, &parent, state.pipeline.api_base_url());

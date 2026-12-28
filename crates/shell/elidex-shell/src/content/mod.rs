@@ -678,7 +678,7 @@ fn content_thread_main_url(
 
     let Some(mut state) = load_initial_document(
         channel,
-        std::rc::Rc::new(network_handle),
+        &std::rc::Rc::new(network_handle),
         cookie_jar,
         web_storage,
         url,
@@ -699,7 +699,7 @@ fn content_thread_main_url(
 /// `LoadedDocument::url`), and `url` for an error document.
 fn load_initial_document(
     channel: BrowserChannel,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &std::rc::Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: &url::Url,
@@ -708,14 +708,14 @@ fn load_initial_document(
     if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
         return None;
     }
-    let accepted = elidex_navigation::receive_document(url, None, &nh)
+    let accepted = elidex_navigation::receive_document(url, None, nh)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
         .transpose()?;
     let crate::document_activation::PublishedDocument {
         input,
         loaded,
         retry_source,
-    } = crate::document_activation::publish_top_level(&nh, accepted)?;
+    } = crate::document_activation::publish_top_level(nh, accepted)?;
     let failed = loaded.as_ref().err().map(ToString::to_string);
     // Read the cell **after** the blocking load returns, so a resize that landed
     // during the load is observed by construction (the build's `innerWidth`/`@media`

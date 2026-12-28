@@ -108,7 +108,7 @@ fn the_parent_and_a_frame_each_get_the_answer_to_their_own_fetch() {
             fetching("parent"),
             fetching("frame")
         );
-        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), network);
+        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), &network);
 
         let mut got = Vec::new();
         for of in order {
@@ -132,7 +132,8 @@ fn the_parent_and_a_frame_each_get_the_answer_to_their_own_fetch() {
 fn the_parent_and_a_frame_each_get_the_messages_of_their_own_socket() {
     for order in ORDERS {
         let html = format!("{SOCKET}<iframe srcdoc=\"{SOCKET}\"></iframe>");
-        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), mock(&[]));
+        let (mut state, _browser) =
+            build_test_content_state_with_network(&html, base(), &mock(&[]));
         arrive(&document(&mut state, Of::Parent).network_handle, "parent");
         arrive(&document(&mut state, Of::Frame).network_handle, "frame");
 
@@ -152,7 +153,7 @@ fn a_navigation_ends_the_requests_of_the_old_document() {
     const NEXT: &str = "https://example.com/next";
     let old_page = format!("{SOCKET}<script>fetch('/slow');</script>");
     let (mut state, _browser) =
-        build_test_content_state_with_network(&old_page, base(), mock(&[(NEXT, SOCKET)]));
+        build_test_content_state_with_network(&old_page, base(), &mock(&[(NEXT, SOCKET)]));
     state.nav_controller.push(base());
     let old = Rc::clone(&state.pipeline.network_handle);
     let _ = old.drain_recorded_outgoing();
@@ -197,7 +198,7 @@ fn a_failed_registration_publishes_nothing_and_the_next_navigation_can_retry() {
             ),
         ]);
         let (mut state, _browser) =
-            build_test_content_state_with_network("<body>", base(), source.clone());
+            build_test_content_state_with_network("<body>", base(), &source);
         state.nav_controller.push(base());
         let first = state.pipeline.generation;
         REJECT_NEXT.set(Some(failure));
