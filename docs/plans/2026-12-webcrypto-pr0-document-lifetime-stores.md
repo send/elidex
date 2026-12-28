@@ -1,6 +1,6 @@
 # WebCrypto in parallel PR-0b — `CryptoKey`・wasm・IDB・Cache の表を bracket の寿命から文書の寿命へ
 
-Status: **draft 5** (2026-12-28、main `79c1c18a9` に合わせて書き直し、plan review 1 回の指摘を入れた — PM 4189)。umbrella = `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md` の PR-0 の per-PR plan。PR-0 は guard (PR-0a) と寿命の移動 (PR-0b) に分かれ (PM 1718)、PR-0a と前提 (GC の prune の分割、IDB の connection queue、structured clone の分割、`WorldBinding`) は着地済み。この文書は **PR-0b** と、その前に出る小さい前提 PR (§5) を述べる。受ける slot: `#11-wasm-objects-lose-storage-across-bind-brackets` (PM 1710)、`#11-idb-transaction-turn-spanning` (PM 1743)、umbrella F2 (`CryptoKey`)、IDB と Cache の handle の同じ欠陥 (PM 1714)。次の gate: PM が読む → `/elidex-plan-review` を 1 回 → 前提 PR → PR-0b。
+Status: **実装済み** (§6.1 の step 1〜4。前提 PR は #1517)。umbrella = `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md` の PR-0 の per-PR plan。PR-0 は guard (PR-0a) と寿命の移動 (PR-0b) に分かれ (PM 1718)、PR-0a と前提 (GC の prune の分割、IDB の connection queue、structured clone の分割、`WorldBinding`) は着地済み。この文書は **PR-0b** と、その前に出る小さい前提 PR (§5) を述べる。受ける slot: `#11-wasm-objects-lose-storage-across-bind-brackets` (PM 1710)、`#11-idb-transaction-turn-spanning` (PM 1743)、umbrella F2 (`CryptoKey`)、IDB と Cache の handle の同じ欠陥 (PM 1714)。
 
 根拠の段は決定の行末に **[仕様]** / **[設計原則: <名>]** / **[測定]** (読んだ code と grep を含む) / **[VM-defined]** で書く。既存ブラウザの振る舞い・構造はどの決定の根拠にもしていない。path の `vm/` は `crates/script/elidex-js/src/vm/`、`shell/` は `crates/shell/elidex-shell/src/` の略。code の参照は file と symbol で書く (行番号は書かない)。
 
@@ -300,14 +300,15 @@ PR-0b の前に、独立の小さい PR を 1 つ出す (gate は無く、差分
 | `vm/mod.rs`、`vm/object_kind.rs`、`vm/host/wasm/mod.rs`、`vm/host/cache/backend.rs`、`vm/host_data/mod.rs`、`vm/worker_thread.rs`、`vm/sw_thread.rs` | doc だけ (§6.3、D10) |
 | `shell/pipeline/document_end.rs` | `unload` の順 (D8) |
 | `crates/script/elidex-js/benches/idb_put_get.rs` | group を 1 つ (D12) |
-| `crates/script/elidex-js/src/vm/tests/tests_document_lifetime_stores.rs` (NEW) と `vm/tests/mod.rs` の 1 行 | §7 の K・T・R・L |
+| `crates/script/elidex-js/src/vm/tests/` の `tests_document_lifetime_brackets.rs`・`tests_document_lifetime_stores.rs`・`tests_document_lifetime_release.rs`・`tests_document_lifetime_charges.rs` (NEW) と `vm/tests/mod.rs` の 4 行 | 順に §7 の K、T と L3、R、L1 と L2 |
+| `vm/inner.rs` | object 1 つ分の加算を飽和にする (断られた `memory.grow` が `usize` の上限に近い量を足し得る) |
 | `crates/shell/elidex-shell/src/content/idb_document_end_tests.rs` (NEW) と `shell/content/mod.rs` の 1 行、shell の `Cargo.toml` (dev-dependency に `elidex-indexeddb`) | §7 の S |
 | `crates/shell/elidex-shell/src/content_origin_notice_tests.rs` (NEW: 前提 PR が作る) | 期待値を変える (§7 S-notice) |
 | `docs/architecture/script.md` | 「Unbind retires batch-scoped registrations」の段に、bracket をまたぐ 16 の表の寿命を 2〜3 行 |
 
 見積もり: code と comment が約 600〜750 行、試験と bench が約 850〜1000 行。PR は 1 つ (PM 1718)。
 
-**1000 行の規則** (CLAUDE.md「1000-line debt = touch-time split」): 触る file で 1000 行を超えるのは 2 つ。`vm/mod.rs` (2807 行) は field の doc だけを触る — comment だけの touch は seam の判断を要らない (C1 の先例、`docs/plans/2026-12-vm-unbind-held-object-state.md` §5b)。D12 は field を 1 つ置き換えるだけで、数は増えない (`IdbUnfinished` は `ObjectId` を持つので `vm/gc/tests_root_coverage.rs` の一覧に理由つきで載せる)。`vm/object_kind.rs` (1725 行) は variant の平らな表で対象外 (同じ §5b)、触るのは `CryptoKey` の variant の doc の 1 文。新しい試験は新しい file に置く (`vm/tests/tests_wasm.rs` 997 行、`vm/tests/tests_indexeddb.rs` 958 行、`vm/tests/tests_indexeddb_scheduling.rs` 941 行には足さない)。分割の前提 PR は要らない。
+**1000 行の規則** (CLAUDE.md「1000-line debt = touch-time split」): 触る file で 1000 行を超えるのは 2 つ。`vm/mod.rs` (2807 行) は field の doc だけを触る — comment だけの touch は seam の判断を要らない (C1 の先例、`docs/plans/2026-12-vm-unbind-held-object-state.md` §5b)。D12 は field を 1 つ置き換えるだけで、数は増えない (`IdbUnfinished` は `vm/gc/roots.rs` が読むので、`vm/gc/tests_root_coverage.rs` の `UNTRACED` には載せない)。`vm/object_kind.rs` (1725 行) は variant の平らな表で対象外 (同じ §5b)、触るのは `CryptoKey` の variant の doc の 1 文。新しい試験は新しい file に置く (`vm/tests/tests_wasm.rs` 997 行、`vm/tests/tests_indexeddb.rs` 958 行、`vm/tests/tests_indexeddb_scheduling.rs` 941 行には足さない)。分割の前提 PR は要らない。
 
 ### 6.3 今の main で古くなる comment (PR-0b が直す)
 
@@ -343,7 +344,7 @@ structured clone の file (`vm/host/structured_clone_binding.rs`・`vm/host/stru
 
 ## §7. Test
 
-harness: VM の試験は **実物の bracket を 2 回以上通す** — `ElidexJsEngine` に `crate::tests_engine_common::with_bound_ctx` を、同じ session / dom / document で複数回呼ぶ (`Vm::new()` だけの試験は unbind が no-op で、形が実物と違う)。shell の試験は `ContentState` に `pump_turn` と `handle_navigate` を通す。各試験が直す前の code でどう違うかは、この計画には書かない。
+harness: VM の試験は **実物の bracket を 2 回以上通す** — K・T・L は `tests_indexeddb_common` の `Page::with_bound`、R は `ElidexJsEngine` と `crate::tests_engine_common::with_bound_ctx` を、同じ session / dom / document で複数回呼ぶ (`Vm::new()` だけの試験は unbind が no-op で、形が実物と違う)。shell の試験は `ContentState` に `pump_turn` と `handle_navigate` を通す。各試験が直す前の code でどう違うかは、この計画には書かない。
 
 ### K. bracket をまたいで使える (VM)
 
@@ -385,18 +386,18 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 
 ### S. shell (文書を替える試験)
 
-- **S-rollback (受け入れ条件)**: 文書 A の script が取引を開いて request を待たせたまま navigation → A の書き込みは巻き戻されている (2 つの文書の VM に同じ backend を入れて、次の文書から読む)。
+- **S-rollback (受け入れ条件)**: shell の試験では作れない (`eval_script`・turn・`unload` の event は task を流し切るので、終わっていない取引を navigation まで残せない)。R3 が確かめる: 終わっていない取引の書き込みは解放で巻き戻され、同じ backend を入れた次の文書の VM からは見えない。
 - **S-next-open (受け入れ条件)**: A が connection を開いたまま navigation → 次の文書の `open(name, 2)` は `blocked` を経ずに進む。
 - **S-same-script** (対照): 1 つの script の中で開いた connection は、同じ script の `open(name, 2)` を待たせる (`versionchange` → `blocked`)。
 - **S-earlier-script (受け入れ条件)**: navigation なしで、前の script が開いた connection が後の script の `open(name, 2)` を待たせる。
 - **S-doc-end-notice (D8)**: 文書の終わりまで待っていた削除の `versionchange` の要求が、navigation の後に `ContentToBrowser::IdbVersionChangeRequest` として送られる。
-- **S-worker** (4 本、D10 の事実の pin): connection を持つ worker が、取引が終わっている時も request を待たせている時も、`terminate()` と page の navigation のどちらでも終わる。
+- **S-worker** (D10 の事実の pin。既存の `shell/content/worker_end_tests.rs` が確かめる): connection を持つ worker が、取引が終わっている時も request を待たせている時も、`terminate()` と page の navigation のどちらでも終わる。
 - **S-notice (§5)**: `content_origin_notice_tests.rs` の versionchange の期待値を `None` から `Some("1:2")` に変える (同じ origin の文書と、同じ origin の次の page。別の origin の page は `None` のまま)。
 - **S-frame-queue (U7)**: frame の `unload` の handler が頼んだ削除は実行され、`versionchange` の要求は親の `ContentToBrowser` に現れない (今の範囲の pin)。
 - **S-pin (D3-2)**: content の navigation の後、前の文書が `globalThis` に置いた印と鍵の global が新しい文書から見えない。pipeline を 2 つ作り、一方の印が他方から見えない。app の navigation と frame の経路の pin は §10 U2。
 - **S-e2e**: `build_pipeline_interactive` の pipeline で `eval_script` を 2 回 (鍵・wasm・database を 1 本ずつ) と、timer をまたぐ 1 本。
 
-**mutation** (最終の head で 1 回、並列 2 本まで): `Vm::unbind` に 16 の clear のどれか 1 つを戻す → K か R1 が落ちる。`unbind` に巻き戻しを戻す → T1〜T3。`release_object_stores` から 1 つ消す → R1。巻き戻しを消す → T1・R3・S-rollback。行の検査を 1 つ消す → R2。`unload` の 2 度目の take を消す → S-doc-end-notice。量を足す所を 1 つ消す → L2。待ちの見直しの task を消す → T7。Table の trace を消す → L3。
+**mutation** (最終の head で 1 回、並列 2 本まで): `Vm::unbind` に 16 の clear のどれか 1 つを戻す → K か R1 が落ちる。`unbind` に巻き戻しを戻す → T1〜T3。`release_object_stores` から 1 つ消す → R1。巻き戻しを消す → T1・R3。行の検査を 1 つ消す → R2。`unload` の 2 度目の take を消す → S-doc-end-notice。量を足す所を 1 つ消す → L2。待ちの見直しの task を消す → T7。Table の trace を消す → L3。
 
 **守り方** (Supported-surface testing): VM の unit / integration と shell の integration。WPT の subset は足さない (`elidex-wpt` が IndexedDB と Cache の subset を宣言しているかは §10 U6)。
 
@@ -408,7 +409,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — `Elidex
 - `#11-wasm-objects-lose-storage-across-bind-brackets` → **閉じる**: 「wasm・`CryptoKey`・IDB・Cache の 16 の表を `Vm::unbind` から `Vm::release_document_state` へ移した。bracket をまたいで使え、解放の後に行を読む member は InvalidStateError。<PR> (<sha>)」
 - `#11-idb-transaction-turn-spanning` → **閉じる**: 「bracket の終わりの巻き戻しを消し、取引は後の bracket で commit する (§7 T1〜T6)。<PR>」
 - umbrella F2 (`CryptoKey` の状態が bracket をまたいで失われる) → **済**: 「<PR> (<sha>)」。IDB と Cache の同じ欠陥 (PM 1714) は上の行に含む。
-- `#11-idb-origin-backend-not-installed` → **条件を足す**: D10 の「」の文と、「文書の終わりの巻き戻しと待っている削除は `release_document_state` が必ず行う (<PR>)。共有の backend を入れる PR は、文書の終わりを S-rollback・S-next-open の形で確かめ、`commit()` を呼んだ取引を文書の終わりに書き終える (IndexedDB §2.7.1 lifetime 5、§5.4 step 2.1)。」
+- `#11-idb-origin-backend-not-installed` → **条件を足す**: D10 の「」の文と、「文書の終わりの巻き戻しと待っている削除は `release_document_state` が必ず行う (<PR>)。共有の backend を入れる PR は、文書の終わりを R3・S-next-open の形で確かめ、`commit()` を呼んだ取引を文書の終わりに書き終える (IndexedDB §2.7.1 lifetime 5、§5.4 step 2.1)。」
 - `#11-listener-capturing-its-target-is-kept` → **Owner を CI/tools に、期限を 2027-01-31 に** (PM 4189): 「PR-0b の直後の独立の PR。IDB の閉じた connection と終わった取引の行も、自分を捕まえた listener が残す。」
 - `#11-wasm-user-import-host-fn-builder` → **1 行足す**: 「import した JS の関数は store の寿命 (文書) の間 GC の root。binding に依る値を store に入れない — binding は呼び出しごとに張る (PR-0b の D5)。」
 - `#11-idb-connection-queue` → **注を 1 行**: 「bracket をまたぐ IDB の状態の生存は PR-0b が受けた (<PR>)。」

@@ -22,16 +22,13 @@
 //! the type-level `None` makes "not yet allocated" structurally visible
 //! and avoids genesis-object aliasing.  GC trace skips `None` arms.
 //!
-//! ## Cross-DOM unbind
+//! ## Lifetime
 //!
-//! All 6 storage maps + the `wasm_backed_buffers` reverse-lookup map
-//! are flushed in `Vm::unbind` per plan-memo §2.4 — the payloads carry
-//! per-VM identity handles whose `WasmStoreHandle` lifetime is bounded
-//! to the bind cycle.  The `wasm_runtime: OnceCell<Arc<WasmRuntime>>`
-//! field is **retained** across unbind (the runtime owns its own
-//! `Arc<DomHandlerRegistry>` independently of the per-DOM session
-//! state — shared cross-cutting state per CLAUDE.md
-//! side-store→component rule).
+//! A row of the 6 storage maps lives as long as its wrapper, as the store
+//! of the agent does in the specification (WASM JS API 2 §4.1): the sweep
+//! drops it, and `Vm::release_document_state` drops what is left when the
+//! document ends, with the `wasm_backed_buffers` reverse-lookup map.  The
+//! rows hold no value that depends on a binding.
 
 #![cfg(feature = "engine")]
 

@@ -151,7 +151,7 @@ impl VmInner {
     }
 
     /// The entry of `request_id` if `task`, which has been queued for it, still
-    /// applies.  It does not after an unbind or a backend swap.
+    /// applies.  It does not after a backend swap.
     pub(super) fn conn_queue_entry_for(
         &self,
         request_id: ObjectId,

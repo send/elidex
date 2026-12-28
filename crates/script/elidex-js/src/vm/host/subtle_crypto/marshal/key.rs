@@ -101,7 +101,7 @@ pub(in super::super) fn marshal_format(
 /// `build_jwk_object`), so the two `alloc_crypto_key` calls in the caller
 /// plus this assembly have no mid-collection window; the two wrappers stay
 /// reachable through these own properties (and via `crypto_key_states` /
-/// `crypto_key_js_cache`, traced + unbind-cleared per their `ObjectId`).
+/// `crypto_key_js_cache`, traced per their `ObjectId`).
 pub(in super::super) fn build_crypto_key_pair(
     ctx: &mut NativeContext<'_>,
     public_id: ObjectId,

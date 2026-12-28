@@ -171,7 +171,7 @@ fn queue_open_request(
 
 /// Run the deletion that `request_id` reserved the backend for
 /// (`PendingTask::IdbDeleteStep`, §5.3 steps 10 to 12).  Does nothing if the
-/// request is gone or no longer waits (unbind, backend swap).
+/// request is gone or no longer waits (backend swap).
 pub(crate) fn dispatch_idb_delete_step(vm: &mut VmInner, request_id: ObjectId) {
     let Some(backend) = vm.idb_backend.clone() else {
         return;
@@ -335,8 +335,7 @@ pub(super) fn create_upgrade_transaction(
 /// commit if its request list is empty).  The COMMIT makes the new version
 /// durable; its deferred task fires the open request's `success`.
 ///
-/// Does nothing if the transaction is gone (unbind, backend swap) or
-/// finished.
+/// Does nothing if the transaction is gone (backend swap) or finished.
 pub(crate) fn dispatch_idb_upgrade(vm: &mut VmInner, txn_id: ObjectId) {
     let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
         return;

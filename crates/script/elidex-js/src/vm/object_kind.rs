@@ -1506,9 +1506,8 @@ pub enum ObjectKind {
     /// holds only bytes + enums (no `ObjectId`).  The sweep tail prunes
     /// both side-stores for collected keys (a correctness invariant —
     /// `ObjectId` slots are reused, so a stale entry would otherwise be
-    /// read by an unrelated reused-id object).  `Vm::unbind` clears both
-    /// (the key-material payload is a cross-session leak otherwise; same
-    /// data-class as `wasm_module_storage`).
+    /// read by an unrelated reused-id object).
+    /// `Vm::release_document_state` clears both.
     #[cfg(feature = "engine")]
     CryptoKey,
     /// Payload-free brand for the WebSocket interface (WebSockets §3.1).

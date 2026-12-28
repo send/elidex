@@ -12,7 +12,7 @@
 
 ## elidex-js
 
-`ElidexJsEngine` implements `ScriptEngine`. The VM binds the current session and DOM for a batch of script execution. Bindings in `vm/host` validate receivers, marshal values and invoke engine-independent operations. The wrapper store in `HostData` and the VM's GC maintain JS reachability. Unbind retires batch-scoped registrations. Primary registrations survive between batches of the same document and are released at document teardown.
+`ElidexJsEngine` implements `ScriptEngine`. The VM binds the current session and DOM for a batch of script execution. Bindings in `vm/host` validate receivers, marshal values and invoke engine-independent operations. The wrapper store in `HostData` and the VM's GC maintain JS reachability. Unbind retires batch-scoped registrations. Primary registrations survive between batches of the same document and are released at document teardown. So do the tables of `CryptoKey`, WebAssembly, IndexedDB and `Cache` objects, which are keyed by the wrapper's `ObjectId` and refer to no `Entity`. A row goes with its wrapper in the GC sweep, or at document teardown, which also rolls back the IndexedDB transactions that are not finished. A held wrapper then throws an `InvalidStateError` where it needs its row.
 
 The lowering and the instructions of LegacySemantics, the ECMAScript compat semantics, are built under `compat-webapi`: the compiler lowers its sites in `compiler/legacy.rs`, and the instruction bodies are in `vm/legacy/`.
 

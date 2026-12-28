@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use crate::backend::BackendError;
 
-/// Transaction mode per W3C `IndexedDB` 3.0 §2.8.
+/// Transaction mode per W3C `IndexedDB` 3.0 §2.7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdbTransactionMode {
     /// Read-only access (`SQLite` DEFERRED).

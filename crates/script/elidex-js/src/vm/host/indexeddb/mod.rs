@@ -219,9 +219,9 @@ pub(crate) struct IdbTransactionState {
     /// committing or finished.
     pub(crate) start: elidex_indexeddb::scheduling::StartStage,
     /// Open backend SQLite transaction handle, which only a `Started`
-    /// transaction can have.  `None` once committed / aborted.  Has no `Drop` rollback (backend `IdbTransaction` exposes
-    /// only an explicit `abort`), so [`Vm::unbind`](crate::vm::Vm::unbind) must
-    /// explicitly abort any still-open handle (plan §4.5).
+    /// transaction can have.  `None` once committed / aborted.  It has no `Drop`
+    /// rollback, so what drops a row aborts an open handle first: the sweep, the
+    /// end of the document and a new backend.
     pub(crate) backend_txn: Option<elidex_indexeddb::IdbTransaction>,
     /// §5.6 "transaction's request list" — request `ObjectId`s in issue
     /// order.  Drives auto-commit: emptied list after event dispatch →
