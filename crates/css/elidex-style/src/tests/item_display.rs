@@ -22,6 +22,8 @@ fn inherited_display_reads_finalized_parent_on_each_restyle() {
     for (container, expected) in [
         ("flex", Display::Block),
         ("block", Display::Inline),
+        ("grid", Display::Block),
+        ("block", Display::Inline),
         ("flex", Display::Block),
     ] {
         resolve(&mut dom, &format!("body {{display:{container}}} span {{display:inline}} b {{display:inherit}} div {{display:block}}"));
@@ -44,6 +46,7 @@ fn contents_fixups_and_hidden_grid_or_flex_subtrees() {
     let inline_flex = child(&mut dom, flex, "em");
     let grid = child(&mut dom, hidden, "nav");
     let cell = child(&mut dom, grid, "td");
+    let grid_inline_flex = child(&mut dom, grid, "em");
     let table = child(&mut dom, body, "table");
     resolve(&mut dom, "html,label,canvas {display:contents} body,section {display:flex} span {display:inline} aside {display:none} em {display:inline-flex} nav {display:inline-grid} td {display:table-cell} table {display:inline-table}");
     for (node, display) in [
@@ -57,6 +60,7 @@ fn contents_fixups_and_hidden_grid_or_flex_subtrees() {
         (inline_flex, Display::Flex),
         (grid, Display::InlineGrid),
         (cell, Display::Block),
+        (grid_inline_flex, Display::Flex),
         (table, Display::Table),
     ] {
         assert_eq!(get_style(&dom, node).display, display);

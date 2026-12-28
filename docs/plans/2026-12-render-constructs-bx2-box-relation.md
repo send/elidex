@@ -210,7 +210,7 @@ census file that changed is `elidex-style/src/counter.rs`, in class C. BX-2 re-r
 
 | Class | Lines | Disposition | Why |
 |---|---|---|---|
-| A | 48 | 44 move onto the relation; the 4 of `save_descendant_styles` are deleted in the writer-removal PR, an early part of BX-2b (K8; PM 2755) | every other reader in layout, paint and hit test |
+| A | 48 | 44 move onto the relation; the 4 of `save_descendant_styles` were deleted by the writer-removal PR, an early part of BX-2b (K8; PM 2755) | every other reader in layout, paint and hit test |
 | B | 8 | Stays on the projection until BX-4: fixup's own readers | they run before the relation is built and produce what it is built from |
 | C | 19 | Stays: the style phase | it runs before box construction (umbrella §5.3) |
 | D | 5 | Stays: accessibility | document semantics, by the rule of umbrella §2; L3 reviews |
@@ -272,7 +272,7 @@ with no `display: contents` members.
 | K8 | `save_descendant_styles` | every physical descendant, the shadow tree included because it reads raw links, hidden subtrees too | deleted | No: see below |
 | K9 | the key and the clear list of an `InlineFlow`: `first_eligible_child`, `positioned_subflow_key`, `collect_inline_items_inner`; its reader `emit_inline_run` | raw children: a leading `none` element or comment is `run[0]`, and so the key | Box: the key is the first member of the run | No, **if all four move in one commit**. A child that is now `none` keeps its old flow. Nothing reads it, and the clear list has the child again when it returns. The test `relpos_subflow.rs` that expects a `none` key is rewritten with them. Cell N6 |
 
-**K8: nothing is left to save.** Its one caller is the min-content probe of a grid item. The production writes of a
+**K8: nothing was left to save (done by the writer-removal PR).** Its one caller was the min-content probe of a grid item. The production writes of a
 `ComputedStyle` in the layout crates (`git grep -nE 'insert(_one)?\(.*[sS]tyle' -- crates/layout`, tests left out, at
 `d1692a60f`) are the blockify of `collect_grid_items`, which the writer-removal PR (an early part of BX-2b, PM 2755) deletes as a
 no-op (§4.1), and those of fixup on its own wrappers, which have run before any probe except below a left-out table
