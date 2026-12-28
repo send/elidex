@@ -715,7 +715,7 @@ fn pipeline_construction_installs_web_storage_manager() {
         "<script>localStorage.setItem('k', 'v');</script>",
         Some(url.clone()),
         std::sync::Arc::clone(elidex_text::FontDatabase::system()),
-        std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected()),
+        crate::DocumentInput::offline(),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None, // cookie jar
         Some(std::sync::Arc::clone(&manager)),

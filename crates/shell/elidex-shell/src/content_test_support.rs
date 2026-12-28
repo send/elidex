@@ -182,7 +182,7 @@ pub(super) fn build_test_content_state_with_storage(
         html,
         Some(url),
         std::sync::Arc::clone(elidex_text::FontDatabase::system()),
-        nh,
+        crate::DocumentInput::for_test(&nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
         Some(std::sync::Arc::clone(&web_storage)),

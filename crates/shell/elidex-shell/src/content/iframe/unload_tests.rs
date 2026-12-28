@@ -77,7 +77,7 @@ pub(super) fn stub_frame(
     let (parent, child) = crate::ipc::channel_pair();
     let entry = IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
-            generation: crate::DocumentActivation::new(true).generation,
+            generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
             channel: parent,
             thread: Some(std::thread::spawn(move || run(child))),
@@ -421,7 +421,6 @@ fn posting_thread(script: &str) -> IframeEntry {
         },
         crate::ipc::DeviceFacts::default(),
         Arc::default(),
-        crate::DocumentActivation::new(true),
         SecurityOrigin::from_url(&base()),
     )
 }

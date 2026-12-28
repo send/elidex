@@ -176,3 +176,79 @@ fn a_navigation_ends_the_requests_of_the_old_document() {
     run_turn(&mut state, Of::Parent);
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("new;"));
 }
+
+#[test]
+fn a_failed_registration_publishes_nothing_and_the_next_navigation_can_retry() {
+    use crate::document_activation::REJECT_NEXT;
+    use crate::net_test_support::sent_requests;
+    use elidex_net::broker::RegistrationError;
+    use elidex_script_session::HostDriver;
+    const FIRST: &str = "https://example.com/first";
+    const NEXT: &str = "https://example.com/next";
+    for failure in [RegistrationError::Timeout, RegistrationError::Disconnected] {
+        let source = mock(&[
+            (
+                FIRST,
+                "<link rel=stylesheet href='/first.css'><script>fetch('/first.js')</script>",
+            ),
+            (
+                NEXT,
+                "<body><script>document.body.setAttribute('data-log','ran')</script>",
+            ),
+        ]);
+        let (mut state, _browser) =
+            build_test_content_state_with_network("<body>", base(), source.clone());
+        state.nav_controller.push(base());
+        let first = state.pipeline.generation;
+        REJECT_NEXT.set(Some(failure));
+        send(&mut state, BrowserToContent::Navigate(url(FIRST)));
+        assert_eq!(sent_requests(&source), [format!("GET {FIRST}")]);
+        let failed = state.pipeline.generation;
+        assert_ne!(failed, first);
+        assert!(state.pipeline.is_error_document());
+        assert!(matches!(
+            state.pipeline.runtime.origin(),
+            elidex_plugin::SecurityOrigin::Opaque(_)
+        ));
+        assert!(state
+            .pipeline
+            .network_handle
+            .try_create_sibling_handle()
+            .unwrap()
+            .is_none());
+        send(&mut state, BrowserToContent::Navigate(url(NEXT)));
+        assert_eq!(sent_requests(&source), [format!("GET {NEXT}")]);
+        assert_ne!(state.pipeline.generation, failed);
+        assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+        assert!(state.pipeline.retry_source.is_none());
+    }
+}
+
+#[test]
+fn initial_html_runs_once_when_the_owner_installs_the_document() {
+    use super::test_support::test_web_storage;
+    let source = mock(&[]);
+    let viewport = elidex_plugin::Size::new(640., 480.);
+    let storage = test_web_storage();
+    let pipeline = crate::build_pipeline_interactive_with_network(
+        "<body><script>document.body.setAttribute('data-log', (document.body.getAttribute('data-log') || '') + 'ran');</script>",
+        "", source.clone(), std::sync::Arc::default(), storage.clone(), viewport, crate::ipc::DeviceFacts::default(),
+    );
+    let generation = pipeline.generation;
+    assert_ne!(pipeline.network_handle.client_id(), source.client_id());
+    assert_eq!(probe_body_attr(&pipeline, "data-log"), None);
+    let (_browser, content) = crate::ipc::channel_pair();
+    let mut state = ContentState::new(
+        super::BrowserChannel::new(content, Box::new(|| {})),
+        elidex_navigation::NavigationController::new(),
+        pipeline,
+        storage,
+        crate::ipc::ViewportCell::new(viewport),
+        0,
+        0,
+    );
+    assert_eq!(state.pipeline.generation, generation);
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+    state.pipeline.run_initial_scripts();
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+}

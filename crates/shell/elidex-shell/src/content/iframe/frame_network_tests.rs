@@ -140,15 +140,7 @@ fn the_load_of_a_frame_uses_the_network_of_the_frame() {
 
 #[test]
 fn a_frame_whose_broker_cannot_be_started_has_no_network() {
-    let network = FrameNetwork::own(&silent(), || Err(std::io::Error::other("no thread")));
-    assert_eq!(
-        network.handle.client_id(),
-        NetworkHandle::disconnected().client_id()
-    );
-    assert!(!network.handle.send(MESSAGE));
-    assert!(network.cookie_jar.is_none());
-    assert!(network.web_storage.is_none());
-    assert!(network.broker.is_none());
+    assert!(FrameNetwork::own(&silent(), || Err(std::io::Error::other("no thread"))).is_err());
 }
 
 #[test]
@@ -159,14 +151,17 @@ fn the_tab_retires_existing_and_late_credentialless_frames() {
     let attributes = "credentialless srcdoc='<p>x</p>'";
     let mut existing = page_with_frame(&root, attributes, false);
     assert!(frame(&mut existing).network_handle.send(MESSAGE));
+    let (mut late, _browser) =
+        build_test_content_state_with_network("<body></body>", base(), Rc::clone(&root));
     owner.end();
-    let mut late = page_with_frame(&root, attributes, false);
+    load(&mut late, attributes);
     let existing_closed = !frame(&mut existing)
         .network_handle
         .create_sibling_handle()
         .send(MESSAGE);
-    let late_closed = !frame(&mut late).network_handle.send(MESSAGE);
-    assert_eq!((existing_closed, late_closed), (true, true));
+    assert!(existing_closed);
+    assert!(late.iframes.is_empty());
+    assert!(late.iframes.take_changes().is_empty());
 }
 
 #[derive(Clone, Copy)]
@@ -259,7 +254,6 @@ pub(in crate::content) fn make_out_of_process_entry(
     state: crate::PreEvalFrameState,
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    activation: crate::DocumentActivation,
     parent_origin: elidex_plugin::SecurityOrigin,
 ) -> IframeEntry {
     super::load::try_make_out_of_process_entry(
@@ -267,8 +261,46 @@ pub(in crate::content) fn make_out_of_process_entry(
         state,
         device_facts,
         transition_generation,
-        activation,
+        crate::DocumentInput::offline(),
         parent_origin,
     )
     .unwrap()
+}
+
+#[test]
+fn reattaching_during_a_load_preserves_the_new_connection_and_its_picture() {
+    let mut state = page_with_frame(&silent(), "id='child'", false);
+    let entity = iframe_entity(&state);
+    let old = state.pipeline.dom.iframe_navigable(entity).unwrap();
+    let data = (*state
+        .pipeline
+        .dom
+        .world()
+        .get::<&elidex_ecs::IframeData>(entity)
+        .unwrap())
+    .clone();
+    eval(
+        &mut state.pipeline,
+        "const e = document.getElementById('child'); e.remove(); document.body.appendChild(e);",
+    );
+    assert!(rescan_iframes_by_diff(&mut state));
+    let current = state.pipeline.dom.iframe_navigable(entity).unwrap();
+    assert_ne!(old, current);
+    let picture = Arc::clone(&frame(&mut state).display_list);
+    let _ = state.iframes.take_changes();
+
+    super::lifecycle::finish_load(
+        &mut state,
+        entity,
+        old,
+        &data,
+        Some(|| panic!("published the old response")),
+    );
+
+    assert_eq!(
+        state.iframes.get(entity).unwrap().navigable.as_ref(),
+        Some(&current)
+    );
+    assert!(Arc::ptr_eq(&picture, &frame(&mut state).display_list));
+    assert!(state.iframes.take_changes().is_empty());
 }

@@ -209,7 +209,6 @@ pub(super) fn assert_failed_navigation(
 
     assert_eq!(sent_requests(network), [format!("GET {target}")]);
     assert!(frame.dom.find_by_id(frame.document, "old").is_none());
-    assert_eq!(frame.generation, activation.generation);
     assert_ne!(frame.generation, old_generation);
     assert!(!frame.is_visible());
     let origin = frame.runtime.origin();
@@ -223,7 +222,7 @@ pub(super) fn assert_failed_navigation(
     assert!(matches!(parent.try_recv(), Ok(IframeToBrowser::Picture(_))));
     assert!(matches!(
         parent.try_recv(),
-        Ok(IframeToBrowser::DocumentLoaded(generation)) if generation == activation.generation
+        Ok(IframeToBrowser::DocumentLoaded(generation)) if generation == frame.generation
     ));
     assert!(parent.try_recv().is_err());
 }

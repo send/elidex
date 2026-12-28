@@ -599,7 +599,7 @@ fn a_close_goes_before_the_messages_that_wait() {
     let (mut state, browser) = build_test_content_state_with_url("", base());
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::CursorLeft);
+        .push_back(BrowserToContent::CursorLeft);
     let pointer = BrowserToContent::MouseMove {
         point: Point::new(1., 1.),
         client_point: Point::new(1., 1.),
@@ -671,4 +671,87 @@ fn the_release_after_a_refusal_ends_the_active_state() {
 
     assert!(!is_active(&state));
     assert_eq!(answering.prompts(), [Navigation]);
+}
+
+fn key_down(key: &str) -> BrowserToContent {
+    BrowserToContent::KeyDown {
+        key: key.into(),
+        code: String::new(),
+        repeat: false,
+        mods: crate::ipc::ModifierState::default(),
+    }
+}
+
+#[test]
+fn the_service_worker_wait_dispatches_keys_in_arrival_order() {
+    let (mut state, browser) = untouched(
+        "window.addEventListener('keydown', e => localStorage.setItem('keys', (localStorage.getItem('keys') || '') + e.key));",
+    );
+    state.pipeline.runtime.seed_sw_client(Some(base()), &[]);
+    state.pipeline.network_handle =
+        crate::net_test_support::status_handle(204, &url(MISSING), &[], "");
+    browser
+        .send(BrowserToContent::Navigate(url(MISSING)))
+        .unwrap();
+    browser.send(key_down("1")).unwrap();
+    let answers = answering(browser, [key_down("2")], []);
+
+    turn(&mut state);
+
+    assert_eq!(
+        state
+            .web_storage
+            .local_get(&base().origin().ascii_serialization(), "keys")
+            .as_deref(),
+        Some("12")
+    );
+    assert!(answers.prompts().is_empty());
+}
+
+#[test]
+fn a_key_before_close_can_make_the_page_ask_to_stay() {
+    let (mut state, browser) = untouched(
+        "window.addEventListener('keydown', () => window.addEventListener('beforeunload', e => e.preventDefault()));",
+    );
+    browser.send(key_down("x")).unwrap();
+    browser.send(BrowserToContent::Close).unwrap();
+    let answers = answering(browser, [], [Stay]);
+
+    turn(&mut state);
+    assert!(log(&state).is_empty());
+    turn(&mut state);
+    assert_eq!(answers.prompts(), [Close]);
+    assert_eq!(log(&state), "beforeunload;");
+}
+
+#[test]
+fn a_close_following_a_navigation_is_next_after_the_response() {
+    let (mut state, browser) = touched(CANCEL);
+    let network = crate::net_test_support::status_handle(204, &url(MISSING), &[], "");
+    state.pipeline.network_handle = Rc::clone(&network);
+    browser
+        .send(BrowserToContent::Navigate(url(MISSING)))
+        .unwrap();
+    browser.send(BrowserToContent::Close).unwrap();
+    let answers = answering(browser, [], [Leave, Stay]);
+
+    turn(&mut state);
+    assert_eq!(sent_requests(&network), [format!("GET {MISSING}")]);
+    turn(&mut state);
+    assert_eq!(answers.prompts(), [Navigation, Close]);
+}
+
+#[test]
+fn a_close_after_navigation_can_end_the_service_worker_wait() {
+    let (mut state, browser) = controlled();
+    let source = Rc::clone(&state.pipeline.network_handle);
+    browser
+        .send(BrowserToContent::Navigate(url(MISSING)))
+        .unwrap();
+    browser.send(BrowserToContent::Close).unwrap();
+    let answers = answering(browser, [], [Leave, Leave]);
+
+    assert!(event_loop::pump_turn(&mut state, &mut Instant::now()).is_break());
+    assert!(sent_requests(&source).is_empty());
+    assert_eq!(answers.prompts(), [Navigation, Close]);
 }

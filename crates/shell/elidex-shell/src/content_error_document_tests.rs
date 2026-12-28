@@ -606,7 +606,7 @@ fn the_host_in_an_error_document_is_text() {
             LoadFailure::NoResponse,
             Some(host),
             old.font_db.clone(),
-            Rc::clone(&old.network_handle),
+            crate::DocumentInput::for_test(&old.network_handle),
             old.registry.clone(),
             None,
             old.viewport,

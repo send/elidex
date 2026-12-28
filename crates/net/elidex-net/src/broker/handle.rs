@@ -244,7 +244,7 @@ impl NetworkHandle {
             client_id: 0,
             next_ws: std::cell::Cell::default(),
             next_sse: std::cell::Cell::default(),
-            scope: Scope::disconnected(),
+            scope: Scope::unavailable(true),
             request_tx,
             control_tx: Arc::new(control_tx),
             local_output: Some(output),
@@ -316,6 +316,18 @@ impl NetworkHandle {
             .0
     }
 
+    /// Register a new client, or return `None` for an intentionally offline source.
+    ///
+    /// # Errors
+    /// Returns the broker's registration failure without exposing the rejected client.
+    pub fn try_create_sibling_handle(&self) -> Result<Option<Self>, super::RegistrationError> {
+        if self.scope.offline() {
+            return Ok(None);
+        }
+        let (handle, result) = self.register_sibling(super::register::REGISTER_ACK_TIMEOUT);
+        result.map(|()| Some(handle))
+    }
+
     pub(super) fn register_sibling(
         &self,
         timeout: Duration,
@@ -354,8 +366,11 @@ impl NetworkHandle {
             .issue_until(&self.control_tx, parent, "create_sibling_handle", deadline)
     }
 
-    /// Start a dedicated broker in this tree, preserving isolation of its data.
-    /// A retired tree cannot create a broker or use a racing registration.
+    /// Start an isolated broker and return its first registered client.
+    /// A retired tree has no frame network.
+    ///
+    /// # Errors
+    /// Returns an error on spawn or registration failure in a live tree.
     pub fn create_frame_network(
         &self,
         spawn: impl FnOnce() -> std::io::Result<NetworkProcessHandle>,
@@ -364,10 +379,12 @@ impl NetworkHandle {
             return Ok(None);
         }
         let broker = spawn()?;
-        let handle = self.scope.attach(&broker.control_tx, &broker.lifetime);
-        // A timed-out first client has ID zero but keeps the live scope
-        // and control channel for the document's sibling registration.
-        Ok(handle.scope.live().then_some((handle, broker)))
+        let (handle, registered) = self.scope.attach(&broker.control_tx, &broker.lifetime);
+        if !self.scope.live() {
+            return Ok(None);
+        }
+        registered.map_err(|e| std::io::Error::other(format!("frame registration: {e:?}")))?;
+        Ok(Some((handle, broker)))
     }
 
     /// Get this renderer's client ID.
@@ -848,36 +865,25 @@ mod tests {
     }
 
     #[test]
-    fn dedicated_document_retries_after_the_first_registration_times_out() {
+    fn a_frame_network_requires_the_first_registration_to_finish() {
         let process = spawn_network_process(NetClient::default());
         let root = process.create_renderer_handle();
         let (tx, rx) = crossbeam_channel::unbounded();
         let client = Arc::new(NetClient::new_credentialless());
         // Leave the dedicated control queue unread through the first timeout.
-        let (frame, mut broker) = root
-            .create_frame_network(|| {
-                Ok(NetworkProcessHandle {
-                    lifetime: BrokerLifetime::default(),
-                    control_tx: Arc::new(tx),
-                    cookie_jar: client.cookie_jar_arc(),
-                    thread: None,
-                })
+        let result = root.create_frame_network(|| {
+            Ok(NetworkProcessHandle {
+                lifetime: BrokerLifetime::default(),
+                control_tx: Arc::new(tx),
+                cookie_jar: client.cookie_jar_arc(),
+                thread: None,
             })
-            .unwrap()
-            .expect("a live tab retains the dedicated broker");
-        assert_eq!(frame.client_id(), 0);
-        assert!(frame.unregistered.load(Ordering::Acquire));
-        // FIFO places the late registration and its withdrawal before
-        // the document's own registration on this same broker.
-        assert_eq!(rx.len(), 2);
-        broker.thread = Some(std::thread::spawn(move || {
-            network_process_main(client, rx, 1, crate::runtime::broker().unwrap());
-        }));
-        let document = frame.create_sibling_handle();
-        assert_ne!(document.client_id(), 0);
-        assert!(document.control_tx.same_channel(&broker.control_tx));
-        root.scope.end();
-        assert_eq!(document.create_sibling_handle().client_id(), 0);
+        });
+        assert!(result.is_err());
+        assert!(rx
+            .try_iter()
+            .any(|event| matches!(event, NetworkProcessControl::UnregisterRenderer { .. })));
+        assert!(!root.retirement().retired());
     }
 
     #[test]
@@ -896,6 +902,27 @@ mod tests {
         root.scope.end();
         assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
         assert_ne!(process.create_renderer_handle().client_id(), 0);
+    }
+
+    #[test]
+    fn offline_and_retired_sources_have_distinct_registration_results() {
+        assert!(matches!(
+            NetworkHandle::disconnected().try_create_sibling_handle(),
+            Ok(None)
+        ));
+        let process = spawn_network_process(NetClient::default());
+        let (owner, source) = process.create_root();
+        let child = source.try_create_sibling_handle().unwrap().unwrap();
+        assert_ne!(child.client_id(), source.client_id());
+        let retirement = child.retirement();
+        drop(child);
+        assert!(retirement.retired());
+        assert!(!source.retirement().retired());
+        owner.end();
+        assert!(matches!(
+            source.try_create_sibling_handle(),
+            Err(super::super::RegistrationError::Disconnected)
+        ));
     }
 
     #[cfg(feature = "test-hooks")]

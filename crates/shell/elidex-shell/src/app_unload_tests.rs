@@ -34,7 +34,7 @@ fn app_on(html: &str, network: Rc<NetworkHandle>) -> (App, Arc<WebStorageManager
         html,
         Some(base()),
         Arc::clone(elidex_text::FontDatabase::system()),
-        network,
+        crate::DocumentInput::for_test(&network),
         Arc::new(crate::create_css_property_registry()),
         None,
         Some(Arc::clone(&storage)),

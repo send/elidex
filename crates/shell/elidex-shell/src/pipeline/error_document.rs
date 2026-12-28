@@ -1,7 +1,6 @@
 //! The error document: what a navigable shows when its navigation has no document to
 //! load (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4).
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use elidex_navigation::LoadError;
@@ -92,7 +91,7 @@ pub(crate) fn error_document(
     failure: LoadFailure,
     host: Option<&str>,
     font_db: Arc<elidex_text::FontDatabase>,
-    network_handle: Rc<elidex_net::broker::NetworkHandle>,
+    input: crate::DocumentInput,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     viewport: elidex_plugin::Size,
@@ -103,7 +102,7 @@ pub(crate) fn error_document(
         "",
         None,
         font_db,
-        network_handle,
+        input,
         registry,
         cookie_jar,
         // Nothing else has this origin, so there is no stored data to share.
