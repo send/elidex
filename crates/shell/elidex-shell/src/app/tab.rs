@@ -5,7 +5,7 @@
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use elidex_net::broker::NetworkFamily;
+use elidex_net::broker::NetworkRoot;
 use elidex_plugin::SecurityOrigin;
 use elidex_render::Picture;
 
@@ -43,7 +43,7 @@ pub(super) struct Tab {
     /// The prompt that the page waits for, shown while the tab is active.
     pub(super) unload_prompt: Option<UnloadPrompt>,
     /// The network handles of the thread and of its workers.
-    pub(super) network_family: NetworkFamily,
+    pub(super) network_root: NetworkRoot,
     pub(super) can_go_back: bool,
     pub(super) can_go_forward: bool,
     pub(super) chrome: ChromeState,
@@ -64,7 +64,7 @@ impl Tab {
         thread: JoinHandle<()>,
         chrome: ChromeState,
         window_title: String,
-        network_family: NetworkFamily,
+        network_root: NetworkRoot,
     ) -> Self {
         Self {
             id,
@@ -73,7 +73,7 @@ impl Tab {
             connected: true,
             closing: None,
             unload_prompt: None,
-            network_family,
+            network_root,
             can_go_back: false,
             can_go_forward: false,
             chrome,
@@ -130,18 +130,18 @@ impl TabManager {
     }
 
     /// Create a new tab and return its ID. The new tab becomes active.
-    /// `network_family` is that of the handle which `thread` got.
+    /// `network_root` is that of the handle which `thread` got.
     pub(super) fn create_tab(
         &mut self,
         channel: LocalChannel<BrowserToContent, ContentToBrowser>,
         thread: JoinHandle<()>,
         chrome: ChromeState,
         title: String,
-        network_family: NetworkFamily,
+        network_root: NetworkRoot,
     ) -> TabId {
         let id = self.id_gen.next();
         self.tabs
-            .push(Tab::new(id, channel, thread, chrome, title, network_family));
+            .push(Tab::new(id, channel, thread, chrome, title, network_root));
         self.active_id = Some(id);
         id
     }
@@ -233,6 +233,10 @@ impl TabManager {
 
     /// Shut down all tabs.
     pub(super) fn shutdown_all(&mut self) {
+        // A join may wait on another tab's network activity.
+        for tab in &self.tabs {
+            tab.network_root.end();
+        }
         for tab in self.tabs.drain(..) {
             tab.shutdown();
         }
@@ -262,7 +266,7 @@ mod tests {
             thread,
             ChromeState::new(None),
             "Test".to_string(),
-            elidex_net::broker::NetworkHandle::disconnected().family(),
+            elidex_net::broker::NetworkRoot::disconnected(),
         )
     }
 

@@ -40,7 +40,9 @@ impl RequestSender {
         Requests::new().register(0)
     }
 
-    pub(super) fn send(&self, request: BrokerRequest) -> Result<(), ()> {
+    // Return a rejected payload to the caller. Its Bytes owner can run user
+    // code on drop, so it must outlive both the queue and registration locks.
+    pub(super) fn send(&self, request: BrokerRequest) -> Result<(), Option<Box<BrokerRequest>>> {
         // Serialize the two unbounded sends across connections. Each
         // notification reserves one FIFO ingress turn. Worker assignment
         // rotates between clients after ingress.
@@ -48,10 +50,12 @@ impl RequestSender {
             .queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.requests.send(request).map_err(|_| ())?;
+        self.requests
+            .send(request)
+            .map_err(|e| Some(Box::new(e.0)))?;
         queue
             .send(Notice::Ready(self.inbox.clone()))
-            .map_err(|_| ())
+            .map_err(|_| None)
     }
 }
 
@@ -128,7 +132,15 @@ impl Requests {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tx;
         let previous = std::mem::replace(&mut self.ready, rx);
         let live = |notice: &Notice| match notice {
-            Notice::Ready(slot) | Notice::Closed(slot) => slot.strong_count() != 0,
+            Notice::Ready(slot) | Notice::Closed(slot) => {
+                let retained = slot.strong_count() != 0;
+                #[cfg(test)]
+                super::visits::record(|v| {
+                    v.notices += 1;
+                    v.retained += usize::from(retained);
+                });
+                retained
+            }
         };
         self.backlog.retain(live);
         self.backlog.extend(previous.try_iter().filter(live));

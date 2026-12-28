@@ -298,7 +298,7 @@ fn wide_lists_have_one_step_per_physical_edge() {
         let mut dom = EcsDom::new();
         let host = elem(&mut dom, "div");
         let lights = wide_children(&mut dom, host, width);
-        assert_eq!(dom.children(host), lights[..MAX_ANCESTOR_DEPTH]);
+        assert_eq!(dom.children(host), lights);
         let (verified, completion) = dom.checked_composed_children(host);
         assert_eq!(verified, lights);
         assert_eq!(completion, Ok(()));
@@ -308,13 +308,13 @@ fn wide_lists_have_one_step_per_physical_edge() {
         STRUCTURAL_EDGE_STEPS.with(|count| count.set(0));
         assert_eq!(dom.checked_composed_children(host), (vec![first], Ok(())));
         assert_eq!(STRUCTURAL_EDGE_STEPS.with(std::cell::Cell::get), width + 2);
-        // An internal root before the cap consumes one physical step in the public list.
+        // The internal root is hidden even when its host marker is missing.
         let owner = lights[0];
         dom.world.remove_one::<ShadowHost>(owner).unwrap();
         assert_eq!(dom.get_parent(nested), Some(owner));
         let visible = wide_children(&mut dom, owner, width);
         STRUCTURAL_EDGE_STEPS.with(|count| count.set(0));
-        assert_eq!(dom.children(owner), visible[..MAX_ANCESTOR_DEPTH - 1]);
+        assert_eq!(dom.children(owner), visible);
         assert_eq!(dom.checked_composed_children(owner), (visible, Ok(())));
         assert_eq!(STRUCTURAL_EDGE_STEPS.with(std::cell::Cell::get), width + 1);
     }

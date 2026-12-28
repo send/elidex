@@ -25,8 +25,8 @@ pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), Running
 
 pub(super) type Blocking = crossbeam_channel::Sender<Result<crate::Response, String>>;
 
-/// Only the owner of the cancellation entry can settle a blocking call.
-/// No sender survives removal, even when a worker is still unwinding.
+/// The worker and cancellation path compete for this reply sender.
+/// The registry retains another sender until consumption or retirement.
 pub(super) struct Running {
     pub token: crate::CancelHandle,
     pub blocking: Option<Blocking>,
@@ -39,6 +39,7 @@ pub(super) enum Reply {
 
 /// Construct before spawning so even a failed spawn releases the slot.
 pub(super) struct CancelMapEntryGuard {
+    pub(super) work: Arc<super::work::ClientWork>,
     pub(super) token: crate::CancelHandle,
     pub(super) map: CancelMap,
     pub(super) key: (u64, FetchId),
@@ -51,12 +52,15 @@ pub(super) struct CancelMapEntryGuard {
 
 impl Drop for CancelMapEntryGuard {
     fn drop(&mut self) {
+        let mut subscriber = None;
+        let mut renderer = None;
+        let mut blocking = None;
         let mut entries = self
             .map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Enqueue before releasing the lock so teardown cannot put the
-        // retirement marker ahead of a committed result. The private slot has a single writer.
+        // Reserve the FIFO position before teardown can enqueue its marker.
+        // Flush only after releasing the map shared by all clients.
         if entries
             .get(&self.key)
             .is_some_and(|current| current.token.same_signal(&self.token))
@@ -68,21 +72,33 @@ impl Drop for CancelMapEntryGuard {
                 .take()
                 .unwrap_or_else(|| Err("fetch worker stopped".into()));
             if let Some(tx) = running.blocking {
-                let _ = tx.try_send(result);
+                blocking = Some((tx, result));
             } else {
                 match &self.reply {
                     Reply::Subscriber(weak) => {
                         if let Some(events) = weak.upgrade() {
-                            let _ = events.send(super::FetchEvent::Response(id, result));
+                            subscriber = events
+                                .stage(super::FetchEvent::Response(id, result))
+                                .ok()
+                                .flatten();
                         }
                     }
                     Reply::Renderer(tx) => {
-                        let _ = tx.send(super::NetworkToRenderer::FetchResponse(id, result));
+                        renderer = tx
+                            .stage(super::NetworkToRenderer::FetchResponse(id, result))
+                            .ok()
+                            .flatten();
                     }
                 }
             }
         }
         drop(entries);
+        if let Some((tx, result)) = blocking {
+            let _ = tx.try_send(result);
+        }
+        let _ = super::outbox::flush(subscriber);
+        let _ = super::outbox::flush(renderer);
+        self.work.finish(super::work::Operation::Fetch(self.key.1));
         drop(self.body.take());
         drop(self.slot.take());
         let _ = self.done.send(());
@@ -123,6 +139,7 @@ mod tests {
         let map_for_worker = Arc::clone(&map);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
+                work: Arc::default(),
                 body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
@@ -158,6 +175,7 @@ mod tests {
         );
         {
             let _entry = CancelMapEntryGuard {
+                work: Arc::default(),
                 body: None,
                 slot: None,
                 done: crossbeam_channel::unbounded().0,
@@ -186,6 +204,7 @@ mod tests {
             },
         );
         let guard = CancelMapEntryGuard {
+            work: Arc::default(),
             body: None,
             slot: None,
             done: crossbeam_channel::unbounded().0,

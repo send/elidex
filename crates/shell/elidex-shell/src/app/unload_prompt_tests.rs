@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, TryRecvError};
 use egui::{pos2, Event, Key, Pos2, Rect, Shape};
-use elidex_net::broker::NetworkHandle;
+use elidex_net::broker::{spawn_network_process, NetworkRoot, RendererToNetwork};
 use elidex_plugin::{Point, Size};
 use winit::dpi::PhysicalPosition;
 use winit::event::{
@@ -17,12 +17,15 @@ use winit::keyboard::ModifiersState;
 use super::render::{tabs_ui, TabsOutput};
 use super::tab::{Tab, TabId};
 use super::tab_close::CLOSE_GRACE;
-use super::tab_close_tests::{active, add_tab, open_tab, tab_ids, threaded_app, LIMIT};
+use super::tab_close_tests::{
+    active, add_tab, open_tab, open_tab_on, tab_ids, threaded_app, LIMIT,
+};
 use super::test_support::url;
 use super::{App, ContentAreaPlacement};
 use crate::chrome::{ChromeAction, CHROME_HEIGHT, TAB_BAR_HEIGHT};
 use crate::content::BrowserChannel;
 use crate::ipc::{BrowserToContent, ContentToBrowser, UnloadAnswer, UnloadPurpose};
+use crate::net_test_support::client;
 
 use UnloadAnswer::{Leave, Stay};
 use UnloadPurpose::{Close, Navigation};
@@ -553,6 +556,36 @@ fn a_page_that_asks_again_and_again_does_not_stop_a_close() {
     assert_eq!(last.try_recv(), Err(TryRecvError::Empty));
 }
 
+/// C18c: the network of a tab lives while its close is asked about and while the page unloads,
+/// and ends when the tab is removed.
+#[test]
+fn a_tab_keeps_its_network_until_it_is_removed() {
+    let mut app = threaded_app();
+    let process = spawn_network_process(client(true));
+    let (root, handle) = process.create_root();
+    app.network_process = Some(process);
+    let (id, page) = open_tab_on(&mut app, root);
+    let alive = || {
+        handle
+            .create_sibling_handle()
+            .send(RendererToNetwork::WebSocketClose(7))
+    };
+    for answer in [Stay, Leave] {
+        app.request_close(id, Instant::now());
+        let answered = ask(&page, Close);
+        app.pump_browser_messages();
+        assert!(alive(), "while the prompt is open");
+        answer_shown(&mut app, answer, Instant::now());
+        assert_eq!(answered.try_recv(), Ok(answer));
+        assert!(alive(), "after {answer:?}");
+    }
+
+    drop(page);
+    app.pump_browser_messages();
+    assert!(tab_ids(&app).is_empty());
+    assert!(!alive());
+}
+
 /// C17: the application ends while a page waits for an answer, whether the browser has read
 /// the prompt or not.
 #[test]
@@ -560,8 +593,8 @@ fn the_end_of_the_application_waits_for_no_answer() {
     for read in [true, false] {
         let mut app = threaded_app();
         let (report, reported) = unbounded();
-        let family = NetworkHandle::disconnected().family();
-        let (_, wakes) = add_tab(&mut app, family, move |page| {
+        let root = NetworkRoot::disconnected();
+        let (_, wakes) = add_tab(&mut app, root, move |page| {
             let answer = ask(&page, Navigation).recv_timeout(LIMIT);
             let next = page.recv_timeout(LIMIT);
             let _ = report.send((answer, matches!(next, Ok(BrowserToContent::Shutdown))));

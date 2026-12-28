@@ -12,7 +12,7 @@
 //! - [`cancel`] — `cancel_fetch` synthetic reply, inflight-slot release,
 //!   cancel-spam regression, unknown-id idempotence, cross-client
 //!   cancel isolation.
-//! - [`family`] — `end_family`: a handle, its siblings, and nobody else.
+//! - [`root`] — `NetworkRoot::end`: a handle, its siblings, and nobody else.
 //! - [`teardown`] — `UnregisterRenderer` / broker `Shutdown` / the
 //!   realtime-only `RendererToNetwork::Shutdown` semantics, stale-handle
 //!   gating, and synthetic-aborted-reply delivery on teardown.
@@ -27,9 +27,9 @@ use crate::{NetClient, NetClientConfig, TransportConfig};
 
 mod blocking;
 mod cancel;
-mod family;
 mod fetch;
 mod lifecycle;
+mod root;
 mod sibling;
 mod teardown;
 mod wire;
@@ -54,4 +54,17 @@ pub(super) fn test_client() -> NetClient {
         },
         ..Default::default()
     })
+}
+
+pub(super) fn ok_response() -> crate::Response {
+    let url = url::Url::parse("http://example.com/r").unwrap();
+    crate::Response {
+        status: 200,
+        headers: Vec::new(),
+        body: bytes::Bytes::from_static(b"ok"),
+        url: url.clone(),
+        version: crate::HttpVersion::H1,
+        url_list: vec![url],
+        is_redirect_tainted: false,
+    }
 }
