@@ -1,6 +1,8 @@
 //! HTML §4.10.6 activation and §4.10.22.3 submission through a primary click.
 
-use super::test_support::{base, build_test_content_state_with_url, probe_attr, serve_page};
+use super::test_support::{
+    base, build_test_content_state_with_url, entity, probe_attr, serve_page,
+};
 use super::{event_handlers, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
 use elidex_layout::HitTestQuery;
@@ -21,12 +23,16 @@ fn click_button(state: &mut ContentState, script: &str) {
     ));
     assert!(result.error.is_none(), "{result:?}");
     let button = state.pipeline.dom.query_by_tag("button")[0];
+    press(state, button);
+}
+
+fn press(state: &mut ContentState, target: elidex_ecs::Entity) {
     let bounds = state
         .pipeline
         .dom
         .world()
-        .get::<&LayoutBox>(button)
-        .expect("the submit button has a layout box")
+        .get::<&LayoutBox>(target)
+        .expect("the target has a layout box")
         .border_box();
     assert!(
         bounds.size.width > 0.0 && bounds.size.height > 0.0,
@@ -39,8 +45,8 @@ fn click_button(state: &mut ContentState, script: &str) {
             point,
             scroll: state.viewport_scroll.scroll_offset,
         })
-        .expect("hit the centre of the submit button");
-    assert_eq!(hit.entity, button);
+        .expect("hit the centre of the target");
+    assert_eq!(hit.entity, target);
     event_handlers::handle_click(
         state,
         &MouseClickEvent {
@@ -171,5 +177,43 @@ fn a_press_acts_on_the_form_that_the_button_names() {
                 "{kind} {button_in} {attrs}"
             );
         }
+    }
+}
+
+/// DOM §2.9 *dispatch* step 6: a press at any depth inside a button activates the
+/// button, unless an element with its own activation behavior is nearer.
+#[test]
+fn a_press_inside_a_button_activates_the_button() {
+    let span = "<span id=t></span>";
+    for (before, inner, after, expected) in [
+        ("<button>", span, "</button>", "submit"),
+        ("<button><b>", span, "</b></button>", "submit"),
+        ("<button>", "<img id=t>", "</button>", "submit"),
+        ("<button type=reset>", span, "</button>", "reset"),
+        ("<button type=button>", span, "</button>", ""),
+        ("<button disabled>", span, "</button>", ""),
+        ("<button><a href='#x'>", span, "</a></button>", ""),
+    ] {
+        let inner = inner.replace(
+            "id=t",
+            "id=t style='display:inline-block;width:20px;height:20px'",
+        );
+        let html = format!(
+            "<!doctype html><form id=f>{before}{inner}{after}</form><div id=log></div>\
+             <script>for (const type of ['submit', 'reset'])
+                 document.addEventListener(type, e => {{
+                     e.preventDefault();
+                     const log = document.getElementById('log');
+                     log.setAttribute('data-log', (log.getAttribute('data-log') || '') + type);
+                 }});</script>"
+        );
+        let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+        let target = entity(&state, "t");
+        press(&mut state, target);
+        assert_eq!(
+            probe_attr(&state.pipeline, "log", "data-log").unwrap_or_default(),
+            expected,
+            "{before}{after}"
+        );
     }
 }

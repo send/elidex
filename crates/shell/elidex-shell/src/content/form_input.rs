@@ -305,6 +305,20 @@ pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
     }
 }
 
+/// The control that a press on `hit` acts on: the `<button>` that `hit` is in,
+/// unless a link between them is nearer (DOM §2.9 *dispatch* step 6 picks the
+/// nearest element with activation behavior), otherwise `hit` itself.
+pub(super) fn pressed_control(dom: &elidex_ecs::EcsDom, hit: Entity) -> Entity {
+    std::iter::successors(Some(hit), |&e| dom.get_parent(e))
+        .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
+        .filter(|&e| dom.is_html_namespace(e))
+        .find(|&e| {
+            dom.has_tag(e, "button") || (dom.has_tag(e, "a") && dom.has_attribute(e, "href"))
+        })
+        .filter(|&e| dom.has_tag(e, "button"))
+        .unwrap_or(hit)
+}
+
 /// Walk up ancestors to find a `<label>` element.
 fn find_label_ancestor(dom: &elidex_ecs::EcsDom, entity: Entity) -> Option<Entity> {
     if elidex_form::is_label(dom, entity) {
