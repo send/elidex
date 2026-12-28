@@ -373,6 +373,15 @@ pub fn inline_child(dom: &EcsDom, child: Entity, style: &ComputedStyle) -> Inlin
     }
 }
 
+/// The run of a `br`. `pre-line` gives the break the white-space rules of a preserved segment
+/// break (CSS Text 3 §4.1.1) whatever the element's own `white-space` is. No group key: a
+/// break has no glyph to paint.
+fn forced_break(br: Entity, style: &ComputedStyle) -> InlineItem {
+    let mut run = StyledRun::from_style(br, br, br, String::from("\n"), style, None);
+    run.white_space = WhiteSpace::PreLine;
+    InlineItem::Text(run)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_inline_items_inner(
     dom: &EcsDom,
@@ -472,15 +481,9 @@ fn collect_inline_items_inner(
             }
             // `br { display-outside: newline }` (HTML §15.3.4): the element is a forced
             // line break and its children generate nothing (CSS Display 3, appendix B).
-            // `pre-line` gives the break the white-space rules of a preserved segment
-            // break (CSS Text 3 §4.1.1) whatever the element's own `white-space` is.
-            // No group key: a break has no glyph to paint.
             if kind == InlineChild::Break {
-                let mut run =
-                    StyledRun::from_style(child, child, child, String::from("\n"), &style, None);
-                run.white_space = WhiteSpace::PreLine;
-                run.before = std::mem::replace(since, around.level);
-                items.push(InlineItem::Text(run));
+                items.push(forced_break(child, &style));
+                store_ancestor(items, since, around.level);
                 continue;
             }
             // Inline element: use its own style for its children. Every inline
