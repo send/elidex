@@ -506,8 +506,18 @@ pub enum BrowserToContent {
         /// SW response, or `None` for passthrough (no respondWith called).
         response: Option<Box<elidex_api_sw::SwResponse>>,
     },
-    /// Shut down the content thread.
+    /// The user closes the tab: unload its documents and end the content thread.
+    Close,
+    /// Shut down the content thread: the forced end, at the end of the application.
     Shutdown,
+}
+
+impl BrowserToContent {
+    /// Whether the message ends the documents and the thread. The content thread takes such
+    /// a message before all others that wait.
+    pub(crate) fn is_close(&self) -> bool {
+        matches!(self, Self::Close | Self::Shutdown)
+    }
 }
 
 /// IME event kinds.

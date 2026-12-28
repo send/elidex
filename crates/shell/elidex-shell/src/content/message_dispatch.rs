@@ -75,7 +75,8 @@ fn apply_device_facts(
     }
 }
 
-/// Handle a single message. Returns `false` for Shutdown.
+/// Handle a single message. Returns `false` if it ended the document, as `Close` and
+/// `Shutdown` do.
 ///
 /// Also exposed as `handle_message_public` for re-dispatch from navigation.rs.
 #[allow(clippy::too_many_lines)]
@@ -86,7 +87,7 @@ pub(super) fn handle_message_public(msg: BrowserToContent, state: &mut ContentSt
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) -> bool {
     match msg {
-        BrowserToContent::Shutdown => {
+        BrowserToContent::Close | BrowserToContent::Shutdown => {
             // HTML §7.3.1.6 *definitely close a top-level traversable*: ask, then
             // unload the frames and the document, whatever they answer. The held frame
             // threads go on before the unload, which waits for their end.

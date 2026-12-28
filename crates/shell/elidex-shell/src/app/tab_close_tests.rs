@@ -116,7 +116,7 @@ fn a_close_does_not_wait_and_the_tab_goes_when_its_thread_has_ended() {
     tab.end();
     assert!(matches!(
         got.recv_timeout(LIMIT).unwrap(),
-        Ok(BrowserToContent::Shutdown)
+        Ok(BrowserToContent::Close)
     ));
     assert!(app.pump_browser_messages(), "the tab bar changed");
     assert!(tab_ids(&app).is_empty());

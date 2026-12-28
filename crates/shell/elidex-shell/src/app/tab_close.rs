@@ -31,7 +31,7 @@ impl App {
         }
         match tab.closing {
             None => {
-                let _ = tab.channel.send(BrowserToContent::Shutdown);
+                let _ = tab.channel.send(BrowserToContent::Close);
                 tab.closing = Some(now);
             }
             Some(since) if now.saturating_duration_since(since) >= CLOSE_GRACE => {

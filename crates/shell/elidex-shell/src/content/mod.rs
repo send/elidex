@@ -505,7 +505,7 @@ impl ContentState {
 /// Spawn the content thread with initial HTML/CSS.
 ///
 /// Returns a `JoinHandle` for the thread. The thread will run until it
-/// receives `Shutdown` or the channel disconnects.
+/// receives `Close` or `Shutdown`, or the channel disconnects.
 // Cohesive spawn entry: the content thread inherently needs its channel plus
 // the browser-broker handles (network / cookies / web-storage), initial
 // HTML/CSS, viewport cell, and wake handle — grouping them behind a struct

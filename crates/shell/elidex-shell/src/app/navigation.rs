@@ -514,7 +514,7 @@ impl App {
 
     /// Close the inline document (HTML §7.3.1.6 *definitely close a top-level
     /// traversable*): ask, unload, and write `localStorage` to disk. A threaded tab
-    /// does this in its thread, on `Shutdown`.
+    /// does this in its thread, on `Close` or `Shutdown`.
     pub(super) fn close_documents(&mut self) {
         self.ask_inline_document();
         let Some(interactive) = self.interactive.as_mut() else {

@@ -233,12 +233,12 @@ mod tests {
 
     fn create_test_tab(manager: &mut TabManager) -> TabId {
         let (browser_ch, content_ch) = ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
-        // Spawn a minimal thread that waits for shutdown.
+        // Spawn a minimal thread that waits for its end.
         let thread = std::thread::spawn(move || {
             use std::time::Duration;
             loop {
                 match content_ch.recv_timeout(Duration::from_secs(5)) {
-                    Ok(BrowserToContent::Shutdown) | Err(_) => break,
+                    Ok(BrowserToContent::Close | BrowserToContent::Shutdown) | Err(_) => break,
                     Ok(_) => {}
                 }
             }
