@@ -510,26 +510,6 @@ fn promise_any_empty_rejects_immediately() {
 }
 
 #[test]
-fn promise_any_aggregate_error_has_own_name_matching_ctor_path() {
-    // This fixture pins the VM’s own `name` until NativeError E2
-    // (`#11-vm-native-error-prototypes`). The AggregateError created in either
-    // zero-count branch of PerformPromiseAny (§27.5.4.3.1) inherits `name`.
-    assert_eq!(
-        eval_global_string(
-            "globalThis.out = ''; \
-             Promise.any([Promise.reject(1), Promise.reject(2)]).catch(e => { \
-                 var d = Object.getOwnPropertyDescriptor(e, 'name'); \
-                 globalThis.out = (d && d.value === 'AggregateError' \
-                   && d.writable && d.configurable && !d.enumerable) \
-                   ? 'own-name-method' : 'fail'; \
-             });",
-            "out"
-        ),
-        "own-name-method"
-    );
-}
-
-#[test]
 fn promise_any_aggregate_error_is_instance_of_error() {
     // §20.5.7: AggregateError.prototype chains to Error.prototype, so
     // the rejection reason satisfies `instanceof Error` as well as
@@ -611,8 +591,8 @@ fn aggregate_error_accepts_any_iterable() {
 
 #[test]
 fn error_instance_name_and_message_are_non_enumerable() {
-    // §20.5.1.1 step 3/4: own `.name` and `.message` on Error
-    // instances are `{W, ¬E, C}`.  Observable via `Object.keys`
+    // §20.5.1.1 step 3: own `.message` on an Error instance is
+    // `{W, ¬E, C}`.  Observable via `Object.keys`
     // (returns []) and `JSON.stringify` (returns "{}").  Covers the
     // same-pattern audit for Copilot's `.errors` finding on
     // AggregateError — the bug existed on all error subclasses.
@@ -648,13 +628,12 @@ fn aggregate_error_errors_own_property_is_non_enumerable() {
 
 #[test]
 fn vm_thrown_type_error_inherits_from_error_prototype() {
-    // `vm_error_to_thrown` now uses `Error.prototype` as the
-    // instance's prototype (§20.5.3), so VM-thrown errors satisfy
-    // `instanceof Error` and inherit `Error.prototype.toString`.
-    // Regression for Copilot PR2.5 round 4 finding.
+    // A VM-thrown error is on the prototype of its class (§20.5.6.3), which
+    // is under `Error.prototype` and gives `Error.prototype.toString`.
     assert!(eval_bool(
         "var caught; try { null.x; } catch(e) { caught = e; } \
-         caught instanceof Error && caught.name === 'TypeError';"
+         caught instanceof TypeError && caught instanceof Error \
+           && caught.name === 'TypeError';"
     ));
     // toString composes "<name>: <message>" via the inherited method.
     assert_eq!(
@@ -710,24 +689,20 @@ fn aggregate_error_callable_without_new() {
 fn error_constructors_callable_without_new() {
     // ECMA-262 §§20.5.1.1 and 20.5.6.1.1 steps 1–2 use the active
     // function as newTarget on a plain call and create a fresh object.
-    // VM-defined error_entry passes error_prototype for all three.
-    // These checks miss the shared prototype conformance defect.
-    // §20.5.6.2.1 requires distinct NativeError prototypes
-    // (`#11-vm-native-error-prototypes`).
     assert!(eval_bool(
         "var e = Error('x'); \
          e instanceof Error && e.message === 'x';"
     ));
     assert!(eval_bool(
         "var e = TypeError('t'); \
-         e instanceof Error && e.name === 'TypeError';"
+         e instanceof TypeError && e.name === 'TypeError';"
     ));
     assert!(eval_bool(
         "var e = RangeError('r'); \
-         e instanceof Error && e.message === 'r';"
+         e instanceof RangeError && e.message === 'r';"
     ));
     // Call-mode doesn't leak properties onto globalThis (regression
-    // where `this` was globalThis and the init block wrote `.name` /
+    // where `this` was globalThis and the init block wrote
     // `.message` onto it).  Core runs all code with the strict instructions.
     assert!(eval_bool(
         "Error('leak-check'); \

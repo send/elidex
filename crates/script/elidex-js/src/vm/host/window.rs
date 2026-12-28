@@ -22,17 +22,21 @@
 //! (`innerWidth` / `scrollX` / `devicePixelRatio` / …), the scroll
 //! methods (`scrollTo` / `scrollBy`), and the WindowProxy iframe
 //! accessors (`self` / `parent` / `frames` / `frameElement` /
-//! `opener` / `length` / `closed`, WHATWG HTML §7.2.2).
+//! `opener` / `length` / `closed`, WHATWG HTML §7.2.2), and
+//! `isSecureContext` / `crossOriginIsolated` / `originAgentCluster`.
 //!
-//! `window`, `document`, `location`, `top`, `name` and the event handler
-//! attributes are own accessors of `globalThis`
+//! `window`, `document`, `location`, `top`, `name`, `origin`, the compat
+//! `status` / `clientInformation` pair and the event handler attributes are own
+//! accessors of `globalThis`
 //! ([`install_window_own_members`](crate::vm::VmInner::install_window_own_members)).
 //! `navigator`, `history` and `performance` are own data properties
 //! installed by their `register_*_global()` helpers.
 
 #![cfg(feature = "engine")]
 
-use elidex_css::media::{ColorScheme, ReducedMotion};
+// Read only by the compat-webapi-gated installs.
+#[cfg(feature = "compat-webapi")]
+use elidex_plugin::WebApiSpecLevel;
 // Read only by the (compat-webapi-gated) Web Storage accessor install (A2).
 #[cfg(feature = "compat-webapi")]
 use elidex_script_session::web_storage_spec_level;
@@ -44,256 +48,12 @@ use super::super::value::{
     PropertyValue, StringId, VmError,
 };
 use super::super::VmInner;
-
-/// The single transported device-facts SoT for this window, backing the
-/// `innerWidth` / `innerHeight` / `scrollX` / `scrollY` / `devicePixelRatio`
-/// window getters, the `screen.*` monitor-dims getters, the `visualViewport`
-/// geometry getters, AND the media-query evaluator. It holds viewport geometry
-/// (`inner_width` / `inner_height` / `device_pixel_ratio`), live scroll, the
-/// monitor dims (`screen_width` / `screen_height` / `avail_width` /
-/// `avail_height`), and the user-preference media facts (`color_scheme` /
-/// `reduced_motion`).
-///
-/// It is the **one** struct the shell drives device state through (mirroring
-/// the engine-independent [`elidex_css::media::MediaEnvironment`]'s own
-/// co-location), so
-/// [`VmInner::media_environment`](crate::vm::VmInner::media_environment) derives
-/// the evaluator environment from here rather than from a second prefs struct
-/// (one-issue-one-way). The name reads "viewport" for history; it is a
-/// **superset** of geometry — the prefs + monitor-dims fields are device facts
-/// too. The viewport/prefs fields are pushed by `set_media_environment`; the
-/// monitor dims by the dedicated `set_screen_dimensions` endpoint (NOT a media
-/// input — no `change` event, no media re-eval turn).
-///
-/// Defaults: 1024×768 CSS px viewport, 1.0 dppx, `Light` / `NoPreference`, and a
-/// 1920×1080 monitor (DISTINCT from the viewport default so `screen.width !==
-/// innerWidth` out of the box), until the shell pushes real values (`scroll_x` /
-/// `scroll_y` are driven by `scrollTo` / `scrollBy`).
-#[derive(Debug)]
-pub(crate) struct ViewportState {
-    pub(crate) inner_width: f64,
-    pub(crate) inner_height: f64,
-    pub(crate) scroll_x: f64,
-    pub(crate) scroll_y: f64,
-    pub(crate) device_pixel_ratio: f64,
-    /// The **monitor** (display) CSS-px width (CSSOM-View §4.3 `Screen.width`).
-    /// A device fact DISTINCT from `inner_width` (the layout viewport): a
-    /// non-maximized window has `inner_width < screen_width`. Pushed by the
-    /// shell's `set_screen_dimensions` transport (the producer rides the S5-6
-    /// flip); a realistic 1920×1080 desktop default until then. Read only by
-    /// the `screen.*` getters — NOT a `MediaEnvironment` input (no media
-    /// feature reads it, no `change` event for `screen`).
-    pub(crate) screen_width: f64,
-    /// The monitor CSS-px height (CSSOM-View §4.3 `Screen.height`). Sibling of
-    /// [`Self::screen_width`].
-    pub(crate) screen_height: f64,
-    /// The **available** monitor CSS-px width (CSSOM-View §4.3
-    /// `Screen.availWidth`) — the OS-chrome-excluded screen area. winit exposes
-    /// no cross-platform work-area API, so the shell pushes the full monitor
-    /// dims here (boa parity, common UA fallback; the real work-area source is
-    /// `#11-screen-available-area-workarea-source`).
-    pub(crate) avail_width: f64,
-    /// The available monitor CSS-px height (CSSOM-View §4.3 `Screen.availHeight`).
-    /// Sibling of [`Self::avail_width`].
-    pub(crate) avail_height: f64,
-    /// `prefers-color-scheme` user preference (MQ5 §12.5). Defaults to
-    /// `Light` (UA convention, no active preference); the shell's
-    /// theme-change producer (carved `#11-media-prefers-features`) will drive
-    /// it via `set_media_environment`. VM tests drive it directly.
-    pub(crate) color_scheme: ColorScheme,
-    /// `prefers-reduced-motion` user preference (MQ5 §12.1). Defaults to
-    /// `NoPreference`; producer wiring carved like `color_scheme`.
-    pub(crate) reduced_motion: ReducedMotion,
-    /// Scroll offset a script requested via `scrollTo` / `scrollBy`
-    /// (CSSOM View §4) that the shell has not yet applied + echoed back.
-    /// Drained by [`Vm::take_pending_scroll`](crate::vm::Vm::take_pending_scroll);
-    /// `scroll_x`/`scroll_y` are updated eagerly alongside it so JS reads
-    /// stay self-consistent, while the shell clamps + echoes the applied
-    /// value back via [`Vm::set_scroll_offset`](crate::vm::Vm::set_scroll_offset).
-    pub(crate) pending_scroll: Option<(f64, f64)>,
-}
-
-impl ViewportState {
-    pub(crate) fn new() -> Self {
-        Self {
-            inner_width: 1024.0,
-            inner_height: 768.0,
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-            device_pixel_ratio: 1.0,
-            // Realistic desktop monitor default (1920×1080), DISTINCT from the
-            // 1024×768 viewport default so a test/page can observe `screen.width
-            // !== innerWidth` out of the box; overridden by the
-            // `set_screen_dimensions` producer at the flip. `avail_* = full`
-            // until a work-area source lands (§9).
-            screen_width: 1920.0,
-            screen_height: 1080.0,
-            avail_width: 1920.0,
-            avail_height: 1080.0,
-            // #360 `MediaEnvironment::default` prefs (MQ5 §12.5 / §12.1) until
-            // the shell producer wiring lands (`#11-media-prefers-features`).
-            color_scheme: ColorScheme::Light,
-            reduced_motion: ReducedMotion::NoPreference,
-            pending_scroll: None,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// scrollTo / scrollBy
-// ---------------------------------------------------------------------------
-//
-// Store scroll position on `VmInner::viewport` (added in C8 alongside
-// this module).  Phase 2 is purely in-memory — the shell has not yet
-// been wired to an actual render surface, so updating these fields
-// has no visible effect, but `scrollX` / `scrollY` read them back so
-// JS observes self-consistent state.
-
-/// Parse the CSSOM-View `scroll()` / `scrollBy()` argument overloads: the
-/// two-argument positional form `(x, y)` or a single `ScrollToOptions`
-/// dictionary `{ left, top }` (CSSOM-View §4 "Extensions to the Window
-/// Interface"). Returns `(left, top)` where an absent dictionary member is
-/// `None` so the caller substitutes the per-method default — the current offset
-/// for `scrollTo` (absolute), `0` for `scrollBy` (delta). The `behavior` member
-/// (`auto` / `instant` / `smooth`) is a UA hint this engine does not honour — it
-/// always scrolls instantly, which is conforming (the spec lets a UA realize the
-/// requested scroll behaviour at its own discretion); it is not a pending
-/// feature. It is still **validated** as a `ScrollBehavior` enum
-/// ([`validate_scroll_behavior`]) — Web IDL rejects an invalid value with a
-/// TypeError even when the value is unused.
-///
-/// Restores the options-object overload the boa→VM scroll cutover dropped: the
-/// replaced boa path parsed `{ left, top }`, so without this
-/// `window.scrollTo({ top: 100 })` would coerce the object to `NaN`→0 and
-/// silently scroll to the origin.
-fn parse_scroll_args(
-    ctx: &mut NativeContext<'_>,
-    args: &[JsValue],
-) -> Result<(Option<f64>, Option<f64>), VmError> {
-    // Two-argument positional overload: `x` and `y` are the arguments.
-    if args.len() >= 2 {
-        let x = coerce::to_number(ctx.vm, args[0])?;
-        let y = coerce::to_number(ctx.vm, args[1])?;
-        return Ok((Some(x), Some(y)));
-    }
-    // One-argument options overload.
-    if let Some(&first) = args.first() {
-        match first {
-            // `null` / `undefined` convert to an EMPTY `ScrollToOptions`
-            // dictionary (Web IDL §3.2.17), so `scrollTo(null)` holds the
-            // current offset (both members absent — a no-op) rather than
-            // scrolling to the origin.
-            JsValue::Null | JsValue::Undefined => Ok((None, None)),
-            // A `{ left, top }` dictionary. Web IDL converts dictionary members
-            // in lexicographic order — `behavior` before `left`/`top` — and
-            // `behavior` is a `ScrollBehavior` enum, so an invalid value must
-            // throw HERE, before any offset is queued (validated even though the
-            // hint is not honoured — see `validate_scroll_behavior`).
-            JsValue::Object(id) => {
-                validate_scroll_behavior(ctx, id)?;
-                let left = read_optional_scroll_member(ctx, id, "left")?;
-                let top = read_optional_scroll_member(ctx, id, "top")?;
-                Ok((left, top))
-            }
-            // A lone NON-object primitive (number / string / boolean) still
-            // resolves to the one-argument options overload — Web IDL §3.2.17
-            // converts it to a `ScrollToOptions` dictionary, which throws a
-            // TypeError because it is not an object. Matches browsers
-            // (`scrollTo(40)` is a TypeError, not a positional `x`); the
-            // two-argument positional overload requires BOTH `x` and `y`.
-            _ => Err(VmError::type_error(
-                "Failed to execute 'scrollTo'/'scrollBy': the provided value is not of type 'ScrollToOptions'.",
-            )),
-        }
-    } else {
-        // No arguments: an empty options dictionary — both members absent, so
-        // each method holds its current offset (a no-op scroll).
-        Ok((None, None))
-    }
-}
-
-/// Validate the `ScrollToOptions` `behavior` member as a `ScrollBehavior` enum
-/// (CSSOM-View §4 — `enum ScrollBehavior { "auto", "instant", "smooth" }`). Read
-/// via `[[Get]]`; an absent / `undefined` member is the `"auto"` default (a
-/// no-op), any other value is `ToString`-coerced and must match an enum member
-/// or Web IDL throws a TypeError before the scroll runs. The value is not
-/// otherwise used (this engine scrolls instantly regardless, see
-/// [`parse_scroll_args`]), but the conversion's rejection of an invalid value is
-/// script-observable, so it cannot be skipped (Codex S2 final pass).
-fn validate_scroll_behavior(ctx: &mut NativeContext<'_>, obj_id: ObjectId) -> Result<(), VmError> {
-    let key = PropertyKey::String(ctx.vm.strings.intern("behavior"));
-    let raw = ctx.get_property_value(obj_id, key)?;
-    if matches!(raw, JsValue::Undefined) {
-        return Ok(());
-    }
-    let sid = ctx.to_string_val(raw)?;
-    let s = ctx.get_utf8(sid);
-    if matches!(s.as_str(), "auto" | "instant" | "smooth") {
-        Ok(())
-    } else {
-        Err(VmError::type_error(format!(
-            "Failed to read the 'behavior' property from 'ScrollToOptions': the provided value \
-             '{s}' is not a valid enum value of type ScrollBehavior."
-        )))
-    }
-}
-
-/// Read a `ScrollToOptions` numeric member via `[[Get]]`, returning `None` when
-/// the member is absent / `undefined` so the caller applies the per-method
-/// default rather than `0`.
-fn read_optional_scroll_member(
-    ctx: &mut NativeContext<'_>,
-    obj_id: ObjectId,
-    name: &str,
-) -> Result<Option<f64>, VmError> {
-    let key = PropertyKey::String(ctx.vm.strings.intern(name));
-    match ctx.get_property_value(obj_id, key)? {
-        JsValue::Undefined => Ok(None),
-        v => Ok(Some(coerce::to_number(ctx.vm, v)?)),
-    }
-}
-
-pub(super) fn native_window_scroll_to(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    // CSSOM-View §4 `scrollTo(x, y)` / `scrollTo({ left, top })`. An absent
-    // dictionary member holds the current offset on that axis (step 1.2/1.3),
-    // not 0 — so `scrollTo({ top: 100 })` keeps `scrollX`.
-    let (left, top) = parse_scroll_args(ctx, args)?;
-    let x = left.unwrap_or(ctx.vm.viewport.scroll_x);
-    let y = top.unwrap_or(ctx.vm.viewport.scroll_y);
-    // Normalize non-finite values to 0 (CSSOM-View step 3).
-    ctx.vm.viewport.scroll_x = if x.is_finite() { x } else { 0.0 };
-    ctx.vm.viewport.scroll_y = if y.is_finite() { y } else { 0.0 };
-    // Record the request so the shell can apply it to the real viewport
-    // (drained via `Vm::take_pending_scroll`); the eager `scroll_x/y`
-    // update above keeps `scrollX`/`scrollY` self-consistent for JS reads
-    // until the shell clamps + echoes the applied value back.
-    ctx.vm.viewport.pending_scroll = Some((ctx.vm.viewport.scroll_x, ctx.vm.viewport.scroll_y));
-    Ok(JsValue::Undefined)
-}
-
-pub(super) fn native_window_scroll_by(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    // CSSOM-View §4 `scrollBy(dx, dy)` / `scrollBy({ left, top })` — an absent
-    // dictionary member is a 0 delta on that axis.
-    let (left, top) = parse_scroll_args(ctx, args)?;
-    let dx = left.unwrap_or(0.0);
-    let dy = top.unwrap_or(0.0);
-    if dx.is_finite() {
-        ctx.vm.viewport.scroll_x += dx;
-    }
-    if dy.is_finite() {
-        ctx.vm.viewport.scroll_y += dy;
-    }
-    ctx.vm.viewport.pending_scroll = Some((ctx.vm.viewport.scroll_x, ctx.vm.viewport.scroll_y));
-    Ok(JsValue::Undefined)
-}
+use super::window_viewport::{
+    native_window_get_device_pixel_ratio, native_window_get_inner_height,
+    native_window_get_inner_width, native_window_get_screen, native_window_get_scroll_x,
+    native_window_get_scroll_y, native_window_get_visual_viewport, native_window_scroll_by,
+    native_window_scroll_to,
+};
 
 /// `window.focus()` — WHATWG HTML §6.6.6 Focus management APIs, the `Window`
 /// `focus()` method (`#dom-window-focus`).
@@ -315,50 +75,6 @@ pub(super) fn native_window_focus(
         host.request_window_focus();
     }
     Ok(JsValue::Undefined)
-}
-
-// ---------------------------------------------------------------------------
-// Viewport / scroll getters
-// ---------------------------------------------------------------------------
-
-pub(super) fn native_window_get_inner_width(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.inner_width))
-}
-
-pub(super) fn native_window_get_inner_height(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.inner_height))
-}
-
-pub(super) fn native_window_get_scroll_x(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.scroll_x))
-}
-
-pub(super) fn native_window_get_scroll_y(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.scroll_y))
-}
-
-pub(super) fn native_window_get_device_pixel_ratio(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    Ok(JsValue::Number(ctx.vm.viewport.device_pixel_ratio))
 }
 
 // ---------------------------------------------------------------------------
@@ -488,7 +204,8 @@ impl VmInner {
 
 /// Web IDL §3.7.6, for the getter and the setter of a regular attribute: a null
 /// or undefined receiver is the global object, any other non-Window is a
-/// TypeError. The other Window accessors of this file do not check yet
+/// TypeError. The other Window accessors, here and in
+/// `window_viewport.rs`, do not check yet
 /// (`#11-vm-host-receiver-brand-check-unification`).
 fn require_window_receiver(
     ctx: &NativeContext<'_>,
@@ -557,6 +274,85 @@ pub(super) fn native_window_set_name(
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     ctx.vm.window_name = coerce::to_string(ctx.vm, val)?;
     Ok(JsValue::Undefined)
+}
+
+/// `origin` (HTML, `WindowOrWorkerGlobalScope`): the settings object's origin,
+/// serialized.
+fn native_window_get_origin(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "origin")?;
+    let origin = ctx.vm.document_origin().serialize();
+    Ok(JsValue::String(ctx.vm.strings.intern(&origin)))
+}
+
+fn native_window_get_is_secure_context(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "isSecureContext")?;
+    Ok(JsValue::Boolean(ctx.vm.window_is_secure_context()))
+}
+
+/// The engine reads neither COOP nor COEP, so the cross-origin isolation mode
+/// of every browsing context group is "none".
+fn native_window_get_cross_origin_isolated(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "crossOriginIsolated")?;
+    Ok(JsValue::Boolean(false))
+}
+
+fn native_window_get_origin_agent_cluster(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "originAgentCluster")?;
+    Ok(JsValue::Boolean(ctx.vm.window_is_origin_keyed()))
+}
+
+/// `status` (HTML `#dom-window-status`): the last string it was set to.
+#[cfg(feature = "compat-webapi")]
+fn native_window_get_status(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "status")?;
+    Ok(JsValue::String(ctx.vm.window_status))
+}
+
+#[cfg(feature = "compat-webapi")]
+fn native_window_set_status(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "status")?;
+    let val = args.first().copied().unwrap_or(JsValue::Undefined);
+    ctx.vm.window_status = coerce::to_string(ctx.vm, val)?;
+    Ok(JsValue::Undefined)
+}
+
+/// `clientInformation` (HTML, the `Window` IDL): the `Navigator` object,
+/// whatever the `navigator` property holds now.
+#[cfg(feature = "compat-webapi")]
+fn native_window_get_client_information(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "clientInformation")?;
+    Ok(ctx
+        .vm
+        .navigator_instance
+        .map_or(JsValue::Undefined, JsValue::Object))
 }
 
 /// The setter of every `[Replaceable]` attribute, whose name is the bound key:
@@ -662,29 +458,7 @@ impl VmInner {
         for &(name, getter, ref setter) in WINDOW_ACCESSORS {
             let name_sid = self.strings.intern(name);
             let getter = self.create_native_function(&format!("get {name}"), getter);
-            let set_name = format!("set {name}");
-            let setter = match *setter {
-                WindowSetter::NoSetter => None,
-                WindowSetter::Replaceable => Some(self.create_native_function_bound(
-                    &set_name,
-                    native_window_set_replaceable,
-                    name_sid,
-                )),
-                WindowSetter::Native(f) => Some(self.create_native_function(&set_name, f)),
-            };
-            if let Some(setter) = setter {
-                self.define_shaped_property(
-                    setter,
-                    PropertyKey::String(self.well_known.length),
-                    PropertyValue::Data(JsValue::Number(1.0)),
-                    shape::PropertyAttrs {
-                        writable: false,
-                        enumerable: false,
-                        configurable: true,
-                        is_accessor: false,
-                    },
-                );
-            }
+            let setter = self.create_window_setter(name, setter);
             self.define_shaped_property(
                 proto_id,
                 PropertyKey::String(name_sid),
@@ -697,46 +471,77 @@ impl VmInner {
         }
     }
 
+    /// The setter function of the attribute `name`, whose `length` is 1.
+    fn create_window_setter(&mut self, name: &str, setter: &WindowSetter) -> Option<ObjectId> {
+        let set_name = format!("set {name}");
+        let setter = match *setter {
+            WindowSetter::NoSetter => return None,
+            WindowSetter::Replaceable => {
+                let name_sid = self.strings.intern(name);
+                self.create_native_function_bound(
+                    &set_name,
+                    native_window_set_replaceable,
+                    name_sid,
+                )
+            }
+            WindowSetter::Native(f) => self.create_native_function(&set_name, f),
+        };
+        self.define_shaped_property(
+            setter,
+            PropertyKey::String(self.well_known.length),
+            PropertyValue::Data(JsValue::Number(1.0)),
+            shape::PropertyAttrs {
+                writable: false,
+                enumerable: false,
+                configurable: true,
+                is_accessor: false,
+            },
+        );
+        Some(setter)
+    }
+
     /// Define the own accessor properties of a Window's global object:
     /// `window`, `document`, `location` and `top`, which are
-    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name` and the event
-    /// handler attributes. Web IDL §3.8 puts the regular members of a
-    /// `[Global]` interface on the object itself; these are own so that a
-    /// script's global declaration meets the real descriptor.
+    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name`, `origin`, with
+    /// compat the attributes of `WINDOW_COMPAT_OWN_ACCESSORS`, and the event
+    /// handler attributes.
+    /// Web IDL §3.8 puts the regular members of a `[Global]` interface on the
+    /// object itself; these are own so that a script's global declaration
+    /// meets the real descriptor.
     pub(in crate::vm) fn install_window_own_members(&mut self) {
         type Unforgeable = (
             &'static str,
             super::super::NativeFn,
-            Option<super::super::NativeFn>,
+            WindowSetter,
             Option<RealmObject>,
         );
         let unforgeable: [Unforgeable; 4] = [
             (
                 "window",
                 native_window_get_self,
-                None,
+                WindowSetter::NoSetter,
                 Some(RealmObject::Global),
             ),
             (
                 "document",
                 native_window_get_document,
-                None,
+                WindowSetter::NoSetter,
                 Some(RealmObject::Document),
             ),
             (
                 "location",
                 native_window_get_location,
-                Some(native_window_set_location),
+                WindowSetter::Native(native_window_set_location),
                 Some(RealmObject::Location),
             ),
             // Its answer depends on the embedding, not on one field.
-            ("top", native_window_get_top, None, None),
+            ("top", native_window_get_top, WindowSetter::NoSetter, None),
         ];
         for (name, getter, setter, answer) in unforgeable {
             let getter = self.define_window_accessor(
                 name,
                 getter,
-                setter,
+                &setter,
                 shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
             );
             if let ObjectKind::NativeFunction(native) = &mut self.get_object_mut(getter).kind {
@@ -746,9 +551,26 @@ impl VmInner {
         self.define_window_accessor(
             "name",
             native_window_get_name,
-            Some(native_window_set_name),
+            &WindowSetter::Native(native_window_set_name),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
+        self.define_window_accessor(
+            "origin",
+            native_window_get_origin,
+            &WindowSetter::Replaceable,
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
+        #[cfg(feature = "compat-webapi")]
+        if self.installs(WebApiSpecLevel::Legacy) {
+            for &(name, getter, ref setter) in WINDOW_COMPAT_OWN_ACCESSORS {
+                self.define_window_accessor(
+                    name,
+                    getter,
+                    setter,
+                    shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+                );
+            }
+        }
         // Event-handler IDL attributes (WHATWG HTML §8.1.8.2.1): Window
         // mixes in GlobalEventHandlers + WindowEventHandlers.  Both
         // target the Window entity directly (`entity_from_this(window)`),
@@ -768,11 +590,11 @@ impl VmInner {
         &mut self,
         name: &str,
         getter: super::super::NativeFn,
-        setter: Option<super::super::NativeFn>,
+        setter: &WindowSetter,
         attrs: shape::PropertyAttrs,
     ) -> ObjectId {
         let getter = self.create_native_function(&format!("get {name}"), getter);
-        let setter = setter.map(|f| self.create_native_function(&format!("set {name}"), f));
+        let setter = self.create_window_setter(name, setter);
         let key = self.strings.intern(name);
         self.define_global_property(
             key,
@@ -830,10 +652,32 @@ enum WindowSetter {
     Native(super::super::NativeFn),
 }
 
+/// The `Legacy` attributes: own accessors of the global object, so that a
+/// script's global declaration of one of the names reaches its setter.
+#[cfg(feature = "compat-webapi")]
+const WINDOW_COMPAT_OWN_ACCESSORS: &[(&str, super::super::NativeFn, WindowSetter)] = &[
+    (
+        "status",
+        native_window_get_status,
+        WindowSetter::Native(native_window_set_status),
+    ),
+    (
+        "clientInformation",
+        native_window_get_client_information,
+        WindowSetter::Replaceable,
+    ),
+];
+
 // The accessors on `Window.prototype`, apart from Web Storage's gated pair.
 // `pageXOffset` / `pageYOffset` are spec aliases for `scrollX` / `scrollY`;
 // they share the same getter.  `screen` / `visualViewport` answer a cached
 // `[SameObject]` singleton.
+//
+// The attributes without a setter are here and not on the global object, where
+// Web IDL §3.8 puts them: a `var` initializer writes with the strict
+// instructions, so on the object it would throw and stop a script that is not
+// strict. Until `#11-webidl-global-interface-members-own`, a `var` of one of
+// these names makes a property of its own, which hides the attribute.
 //
 // The WindowProxy accessors of WHATWG HTML §7.2.2 are here except `top`,
 // which is an own accessor of the global object.  Slot ownership per getter:
@@ -870,6 +714,21 @@ const WINDOW_ACCESSORS: &[(&str, super::super::NativeFn, WindowSetter)] = {
         ),
         ("length", native_window_get_length, Replaceable),
         ("closed", native_window_get_closed, NoSetter),
+        (
+            "isSecureContext",
+            native_window_get_is_secure_context,
+            NoSetter,
+        ),
+        (
+            "crossOriginIsolated",
+            native_window_get_cross_origin_isolated,
+            NoSetter,
+        ),
+        (
+            "originAgentCluster",
+            native_window_get_origin_agent_cluster,
+            NoSetter,
+        ),
         ("screen", native_window_get_screen, Replaceable),
         (
             "visualViewport",
@@ -884,62 +743,6 @@ const WINDOW_STORAGE_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     ("localStorage", native_window_get_local_storage),
     ("sessionStorage", native_window_get_session_storage),
 ];
-
-/// `window.screen` getter (CSSOM-View §4) — `[SameObject]`: returns the same
-/// `Screen` singleton across reads, allocated lazily on the first access via
-/// [`crate::vm::VmInner::alloc_or_cached_screen`]. The cache **survives
-/// `Vm::unbind`** (the BATCH-BIND model — `unbind` closes every batch, not only a
-/// navigation), so `screen === screen` holds across batches: the document
-/// continues, and a new document in another World has a new `Vm` (the
-/// wrapper-lifetime taxonomy in `vm/lifecycle.rs`). `Screen` is non-nullable
-/// (no §4 null branch — unlike `visualViewport`).
-fn native_window_get_screen(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = ctx.vm.alloc_or_cached_screen();
-    Ok(JsValue::Object(id))
-}
-
-/// `window.visualViewport` getter (CSSOM-View §4) — type `VisualViewport?`
-/// (nullable). §4: "If the associated document is fully active, … return the
-/// VisualViewport object …; **Otherwise, it must return null**." In elidex's
-/// single-document VM the window's associated document is unconditionally fully
-/// active (the geometry reads VM-global `ViewportState`, present from VM
-/// construction), so the null branch is currently unreachable; it is implemented
-/// (not asserted-away) for spec-faithfulness so a future multi-document model
-/// wires a genuine check here. `[SameObject]`: returns the cached singleton via
-/// [`crate::vm::VmInner::alloc_or_cached_visual_viewport`]. The event-producer
-/// diff prior is seeded separately at `Vm::bind` (the load-time baseline).
-fn native_window_get_visual_viewport(
-    ctx: &mut NativeContext<'_>,
-    _this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    if !window_has_fully_active_document(ctx) {
-        // §4 attribute-level null branch (distinct from the §12.1 geometry
-        // getter → 0 branch). Unreachable in the single-document model today.
-        return Ok(JsValue::Null);
-    }
-    let id = ctx.vm.alloc_or_cached_visual_viewport();
-    Ok(JsValue::Object(id))
-}
-
-/// Whether the window's associated document is fully active (CSSOM-View §4 /
-/// WHATWG HTML "fully active"). The **single** fully-active predicate, shared by
-/// the §4 `window.visualViewport → null` branch (above) and the §12.1
-/// VisualViewport geometry getters' "not fully active → 0" branch (consumed by
-/// `visual_viewport::vv_geometry_read`). In elidex's single-document model this is
-/// unconditionally `true` (the `html_dialog_proto.rs` precedent — folded into
-/// `#11-browsing-context-state-ecs-components`); the predicate exists so both
-/// branches are real code a future multi-document model wires at one site, not
-/// removed steps.
-/// ⚠ SUPERSEDED 2026-06-30: this slot is FOLDED into the agent-scoped World
-/// decision (PR #434 §5 req 5 / §6.1).
-pub(super) fn window_has_fully_active_document(_ctx: &NativeContext<'_>) -> bool {
-    true
-}
 
 /// `window.localStorage` getter (WHATWG HTML §12.2.3). For the wrapper's
 /// cache lifetime, see `VmInner::storage_local_instance`. Bottle-map failure

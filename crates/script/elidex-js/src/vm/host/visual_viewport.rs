@@ -332,7 +332,7 @@ fn fire_vv_event(
 }
 
 /// `VisualViewport`'s value-derived RO accessors (CSSOM-View §12.1). Each reads
-/// the VM-global [`ViewportState`](super::window::ViewportState) after the
+/// the VM-global [`ViewportState`](super::window_viewport::ViewportState) after the
 /// WebIDL branded-receiver gate.
 const VISUAL_VIEWPORT_RO_ACCESSORS: &[(&str, NativeFn)] = &[
     ("offsetLeft", native_vv_get_offset_left),
@@ -367,7 +367,7 @@ fn require_visual_viewport_this(
 /// Brand-checks `this`, then applies the §12.1 step-1 "not fully active → 0" guard
 /// **once** before returning `read(viewport)` for the fully-active value. The
 /// not-fully-active branch is the single seam a future multi-document model wires:
-/// [`window_has_fully_active_document`](super::window::window_has_fully_active_document)
+/// [`window_has_fully_active_document`](super::window_viewport::window_has_fully_active_document)
 /// is unconditionally `true` today (the `html_dialog_proto.rs` precedent, folded
 /// into `#11-browsing-context-state-ecs-components`), so folding the guard here
 /// keeps the spec step in one place instead of inlining it in all 7 getters.
@@ -377,10 +377,10 @@ fn vv_geometry_read(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     attr: &str,
-    read: impl FnOnce(&super::window::ViewportState) -> f64,
+    read: impl FnOnce(&super::window_viewport::ViewportState) -> f64,
 ) -> Result<JsValue, VmError> {
     require_visual_viewport_this(ctx, this, attr)?;
-    if !super::window::window_has_fully_active_document(ctx) {
+    if !super::window_viewport::window_has_fully_active_document(ctx) {
         return Ok(JsValue::Number(0.0));
     }
     Ok(JsValue::Number(read(&ctx.vm.viewport)))

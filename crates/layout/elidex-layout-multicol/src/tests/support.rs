@@ -1,4 +1,4 @@
-//! A container with 2px columns, and what its layout made.
+//! A 4px container with two columns, and what its layout made.
 
 use super::*;
 use elidex_plugin::LineHeight;
@@ -52,7 +52,7 @@ pub(super) fn text(dom: &mut EcsDom, parent: Entity, content: &str) -> Entity {
     node
 }
 
-/// Lay out in a 4px inline size: each column is 2px, so each letter has its own line.
+/// Lay out in a 4px inline size: with zero gap, each column fits one 2px letter.
 pub(super) fn lay_out(dom: &mut EcsDom, owner: Entity) {
     lay_out_as(dom, owner, false);
 }

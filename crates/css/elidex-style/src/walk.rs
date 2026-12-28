@@ -6,7 +6,7 @@ use elidex_css::media::MediaEnvironment;
 use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
-use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, Namespace, PseudoElementMarker, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::component_values::ComputedCustomProperties;
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
@@ -76,12 +76,14 @@ fn is_generated_pseudo(dom: &EcsDom, entity: Entity) -> bool {
     dom.world().get::<&PseudoElementMarker>(entity).is_ok()
 }
 
-/// CSS Display §2.8 and Appendix B's HTML elements with suppressed contents.
+/// CSS Display 3 §2.8 (The Root Element’s Principal Box) takes priority
+/// over the unusual-element rules in the informative Appendix B.
 fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity>) -> StyleSubject {
     if Some(entity) == document_element {
-        StyleSubject::DocumentElement
-    } else if dom.is_html_namespace(entity)
-        && dom.with_tag_name(entity, |tag| {
+        return StyleSubject::DocumentElement;
+    }
+    let suppress = match dom.namespace_of(entity) {
+        Namespace::Html => dom.with_tag_name(entity, |tag| {
             matches!(
                 tag,
                 Some(
@@ -102,12 +104,33 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
                         | "select"
                 )
             )
-        })
-    {
-        StyleSubject::UnusualHtml
+        }),
+        Namespace::MathMl => true,
+        Namespace::Svg => !svg_keeps_contents(dom, entity),
+    };
+    if suppress {
+        StyleSubject::SuppressedContents
     } else {
         StyleSubject::Element
     }
+}
+
+/// CSS Display 3 Appendix B (SVG Elements). SVG 2 §§5.2.1 and 3.2.1
+/// intersect container and renderable elements. A symbol would require
+/// a use-instance root, which this engine does not construct. SVG 2
+/// §11.1.1 defines the two text content child elements.
+fn svg_keeps_contents(dom: &EcsDom, entity: Entity) -> bool {
+    dom.with_tag_name(entity, |tag| match tag {
+        Some("a" | "g" | "switch" | "textPath" | "tspan" | "use") => true,
+        // Recheck CSS box layout after reparenting on every style pass.
+        Some("svg") => dom.get_parent(entity).is_some_and(|parent| {
+            dom.namespace_of(parent) == Namespace::Svg
+                && dom.with_tag_name(parent, |name| {
+                    name.is_some_and(|tag| tag != "foreignObject")
+                })
+        }),
+        _ => false,
+    })
 }
 
 /// Resolve style for a single entity and attach it as a `ComputedStyle` component.
@@ -226,7 +249,8 @@ fn compute_element_style(
     let element_ctx = ctx.with_em_base(parent_style.font_size);
 
     // Resolve values → ComputedStyle.
-    let resolved = crate::resolve::resolve_candidates(&winners, parent_style);
+    let resolved =
+        crate::resolve::resolve_in_context(&winners, parent_style, false, stylesheets.base);
     let winners = resolved.ordinary();
     let mut style = build_style_for_subject(
         &winners,
@@ -438,6 +462,7 @@ fn walk_shadow_tree(
         outer_scope,
         shadow_sheets: ElementSheets {
             list: &[ua, shadow_sheet],
+            base: outer_stylesheets.base,
             author_host: Some(host),
             depth: outer_stylesheets.depth + 1,
         },

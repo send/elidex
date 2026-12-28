@@ -46,7 +46,7 @@ impl NetworkHandle {
     ) -> Result<FetchSubscription, RegistrationError> {
         let (handle, status) =
             self.register_sibling(timeout.min(super::register::REGISTER_ACK_TIMEOUT));
-        let (tx, events) = super::delivery::channel();
+        let (tx, events) = super::delivery::for_family(handle.family());
         #[cfg(feature = "test-hooks")]
         if handle.mock_responses.is_some() {
             return Ok(FetchSubscription {
@@ -77,6 +77,9 @@ impl FetchSubscription {
         start_by: Option<Instant>,
     ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
+        if self.handle.family.retired() {
+            return Err(SendFailed(id));
+        }
         self.events.reserve(id);
         self.enqueue(id, request, start_by).map_err(|()| {
             self.events.withdraw(id);

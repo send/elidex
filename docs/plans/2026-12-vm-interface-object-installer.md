@@ -154,8 +154,8 @@ Seeded by `.claude/tools/webref coverage-map webidl 3.3.7 webidl 3.3.13 webidl 3
 | ECMA-262 §10.3 Built-in Function Objects | [[Construct]] only where the function is described as a constructor | interface objects have it (Web IDL §3.7.1); `NodeFilter` does not | `CallShape` | ✓ | yes |
 | ECMA-262 §10.3.4 CreateBuiltinFunction | `length`, `name`, prototype | as given by Web IDL | phase 1 | ✓ | no |
 | ECMA-262 §10.4.7 Immutable Prototype Exotic Objects | [[SetPrototypeOf]] | the four prototypes of Web IDL §3.7.3 step 9 | none | ✗ (same slot as that row) | no |
-| ECMA-262 §20.5.6.2 Properties of the NativeError Constructors | [[Prototype]] is %Error% | the three `WebAssembly` error classes | none | ✗ (`#11-vm-native-error-prototypes`) | no |
-| ECMA-262 §20.5.6.3.1 NativeError.prototype.constructor | attributes (ECMA-262 §18) | the three `WebAssembly` error classes (WebAssembly JavaScript Interface §5.10) | `install_wasm_error_class`, outside the installer | ✓ | no |
+| ECMA-262 §20.5.6.2 Properties of the NativeError Constructors | [[Prototype]] is %Error% | the three `WebAssembly` error classes | `install_error_class`, E2 of the native-error program | ✓ (no touch) | no |
+| ECMA-262 §20.5.6.3.1 NativeError.prototype.constructor | attributes (ECMA-262 §18) | the three `WebAssembly` error classes (WebAssembly JavaScript Interface §5.10) | `install_error_class`, outside the installer | ✓ | no |
 | WHATWG HTML §3.2.3 HTML element constructors | overridden constructor steps | `HTMLElement` | the row's `steps`, unchanged | ✓ | yes |
 
 **Breadth**: K=3, M=32
@@ -203,10 +203,10 @@ Not in the property, and outside:
 - The three error classes of `WebAssembly` (`vm/host/wasm/errors.rs`). They are not Web IDL interfaces: WebAssembly
   JavaScript Interface §5.10 Error Objects gives them the NativeError Object Structure of ECMA-262 §20.5.6. So they
   get no row in the table. Their prototype's `constructor` is { ¬W, ¬E, ¬C }, and ECMA-262 §18 makes it
-  { W, ¬E, C }. PR 4 corrects this (B11). They are linked as the ECMA-262 constructors are, with
-  `link_constructor_prototype`. That is `wire_constructor_global` without the global binding, since these classes
-  are bound on `WebAssembly`. Their functions also lack %Error% as parent (ECMA-262 §20.5.6.2). That is not
-  corrected here: `#11-vm-native-error-prototypes` has it.
+  { W, ¬E, C }. PR 4 corrects this (B11). `install_error_class` (`vm/globals_errors.rs`), which makes the error
+  classes of ECMA-262 too, defines `prototype` and `constructor` itself, and the classes are bound on `WebAssembly`.
+  Their functions inherit from %Error% (ECMA-262 §20.5.6.2), which E2 of the
+  native-error program set (`docs/plans/2026-12-vm-native-error-e2-prototypes.md`).
 - The namespaces `CSS`, `console` and `WebAssembly`.
 - ECMA-262 constructors.
 
@@ -919,7 +919,7 @@ show yet, and "proposed" is what this plan asks for.
 | `#11-shadow-scoped-custom-element-registry`, `#11-idbversionchangeevent-constructor` | none | untouched | Each turns a `Refused` row into `Constructor`. |
 | `#11-ce-registry-get-name` | VM P4, 2027-01-31 | untouched | A missing operation, in the member hook. |
 | `#11-builtin-ctor-length-uniform` | none | untouched | It is about ECMA-262 constructors. |
-| `#11-vm-native-error-prototypes` | VM P4, 2027-03-31 | untouched | The functions of the three `WebAssembly` error classes inherit from %Function.prototype%, and ECMA-262 §20.5.6.2 asks for %Error%. PR 4 corrects only their `constructor`. |
+| `#11-vm-native-error-prototypes` | VM P4 | closed by E2 of the native-error program | The functions of the three `WebAssembly` error classes inherit from %Error% (ECMA-262 §20.5.6.2). PR 4 corrects only their `constructor`. |
 | `#11-elidex-js-no-default-features-support` | VM P4, 2027-01-15 | untouched | The build without `engine` keeps its `EventTarget` prototype outside the installer (§11). |
 
 New slots. The first two are decided (PM 3659: Owner VM P4, Re-eval-date 2027-03-31), and the other two are proposed

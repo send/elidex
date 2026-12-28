@@ -265,7 +265,7 @@ pub(super) fn bracket(
                 resolve_with_mode(
                     dom,
                     &refs,
-                    &p.registry,
+                    None,
                     p.viewport,
                     p.device_facts.media_environment(p.viewport),
                     p.engine_mode,

@@ -125,18 +125,18 @@ pub(super) fn resolve_box_model_extras(
 /// Resolve row-gap and column-gap.
 ///
 /// Preserves percentages for layout-time resolution against the containing
-/// block size (CSS Box Alignment §6).
+/// block size (CSS Gaps 1 §2.3).
 pub(super) fn resolve_gap_properties(
     style: &mut ComputedStyle,
     winners: &PropertyMap<'_>,
     parent_style: &ComputedStyle,
     ctx: &ResolveContext,
 ) {
-    let dim_nn = |v: &CssValue| elidex_plugin::css_resolve::resolve_spacing_dimension(v, ctx);
-    resolve_prop("row-gap", winners, parent_style, dim_nn, |d| {
+    let gap = |v: &CssValue| elidex_plugin::Gap::resolve(v, ctx);
+    resolve_prop("row-gap", winners, parent_style, gap, |d| {
         style.row_gap = d;
     });
-    resolve_prop("column-gap", winners, parent_style, dim_nn, |d| {
+    resolve_prop("column-gap", winners, parent_style, gap, |d| {
         style.column_gap = d;
     });
 }

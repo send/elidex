@@ -597,15 +597,16 @@ impl VmInner {
                 // `location` — WorkerLocation over the worker script URL
                 // (WHATWG HTML §10.3.3).
                 self.register_worker_location_global(&script_url);
-                // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1).
-                self.register_worker_shared_members(is_secure_context);
+                // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1),
+                // `origin` / `crossOriginIsolated`.
+                self.register_worker_shared_members(is_secure_context, &script_url);
                 self.register_dedicated_worker_name(&name);
             }
             GlobalScopeKind::ServiceWorker {
                 scope_url,
-                // `script_url` / `credentials` are read at `importScripts`
-                // time from `global_scope_kind`, not during globals setup.
-                script_url: _,
+                script_url,
+                // `credentials` is read at `importScripts` time from
+                // `global_scope_kind`, not during globals setup.
                 is_secure_context,
                 credentials: _,
             } => {
@@ -628,8 +629,9 @@ impl VmInner {
                 // (SW §4.1 / WHATWG HTML §10.3.3).
                 self.register_worker_location_global(&scope_url);
                 // `self === globalThis` + `isSecureContext` (SW §4.1; no
-                // `name` — `ServiceWorkerGlobalScope` has no `name` member).
-                self.register_worker_shared_members(is_secure_context);
+                // `name` — `ServiceWorkerGlobalScope` has no `name` member),
+                // `origin` / `crossOriginIsolated`.
+                self.register_worker_shared_members(is_secure_context, &script_url);
             }
         }
 
@@ -717,7 +719,7 @@ impl VmInner {
 
         // `DOMException` constructor + prototype (WebIDL §3.14).
         // Must run after `register_error_constructors`
-        // (`dom_exception_prototype.[[Prototype]] = error_prototype`).
+        // (`dom_exception_prototype.[[Prototype]]` is %Error.prototype%).
         // Engine-gated because every caller (insertAdjacent*,
         // ChildNode / ParentNode mixins, removeChild, AbortSignal,
         // location) is itself engine-only.
@@ -735,7 +737,7 @@ impl VmInner {
         // §3.2 Interface AbortSignal).  Must run after
         // `register_event_target_prototype` (the prototype chains
         // there) and after `register_error_constructors` (the default
-        // abort reason allocates against `error_prototype`).
+        // abort reason allocates against %Error.prototype%).
         #[cfg(feature = "engine")]
         self.register_abort_signal_global();
 
@@ -941,7 +943,7 @@ impl VmInner {
         // bolt on `instantiate` + `Instance` ctor; Stage 4 adds
         // `Memory` / `Table` / `Global` ctors.  Must run AFTER:
         // - `register_error_constructors` (the 3 wasm error subclass
-        //   prototypes chain to `error_prototype`)
+        //   prototypes chain to %Error.prototype%)
         // - `register_array_buffer_global` (`extract_buffer_source_bytes`
         //   reads from `body_data` reachable through the
         //   ArrayBuffer / TypedArray / DataView wrappers)

@@ -22,7 +22,39 @@ impl Target {
         }
     }
 }
-type Targets = Vec<Target>;
+#[derive(Debug, Default)]
+struct Targets {
+    brokers: Vec<Target>,
+    tables: Vec<Weak<dyn FamilyTable>>,
+}
+
+/// Storage owned by one subscriber or image driver. A family never
+/// holds its registration lock while calling a table.
+pub trait FamilyTable: Send + Sync {
+    /// Detach unread payloads under the table lock, then drop them outside it.
+    fn retire(&self);
+    /// The owner is leaving. Empty the table before unregistering it,
+    /// even if a producer has already upgraded its weak reference.
+    fn depart(&self);
+}
+
+/// Keeps a table registered until its owner goes away.
+#[must_use]
+pub struct FamilyRegistration {
+    family: NetworkFamily,
+    table: Weak<dyn FamilyTable>,
+}
+
+impl Drop for FamilyRegistration {
+    fn drop(&mut self) {
+        if let Some(table) = self.table.upgrade() {
+            table.depart();
+        }
+        if let Some(targets) = self.family.targets().as_mut() {
+            targets.tables.retain(|table| !table.ptr_eq(&self.table));
+        }
+    }
+}
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -41,11 +73,14 @@ pub struct NetworkFamily {
 }
 
 impl NetworkFamily {
-    fn new(targets: Targets) -> Self {
+    fn new(brokers: Vec<Target>) -> Self {
         Self {
             id: FamilyId(NEXT.fetch_add(1, Ordering::Relaxed)),
             ended: Arc::default(),
-            targets: Arc::new(Mutex::new(Some(targets))),
+            targets: Arc::new(Mutex::new(Some(Targets {
+                brokers,
+                ..Targets::default()
+            }))),
         }
     }
 
@@ -72,11 +107,48 @@ impl NetworkFamily {
         !self.ended.load(Ordering::Acquire)
     }
 
+    /// A missing network connection still permits local work. Only an
+    /// explicit family end revokes an owner's authority to run locally.
+    #[must_use]
+    pub fn retired(&self) -> bool {
+        self.id.0 != 0 && !self.live()
+    }
+
+    /// Register once per table. A table arriving after shutdown is
+    /// retired immediately. A disconnected local client has no family.
+    pub fn register_table<T: FamilyTable + 'static>(&self, table: &Arc<T>) -> FamilyRegistration {
+        let weak: Weak<dyn FamilyTable> = Arc::<T>::downgrade(table);
+        let registered = {
+            let mut guard = self.targets();
+            if let Some(targets) = guard.as_mut() {
+                targets.tables.push(weak.clone());
+                true
+            } else {
+                false
+            }
+        };
+        if !registered && self.retired() {
+            table.retire();
+        }
+        FamilyRegistration {
+            family: self.clone(),
+            table: weak,
+        }
+    }
+
     /// Retire every member without waiting for a renderer or a broker reply.
     pub(super) fn end(self) {
-        self.ended.store(true, Ordering::Release);
-        let targets = self.targets().take();
-        for target in targets.into_iter().flatten() {
+        let Some(targets) = ({
+            let mut guard = self.targets();
+            self.ended.store(true, Ordering::Release);
+            guard.take()
+        }) else {
+            return;
+        };
+        for table in targets.tables.into_iter().filter_map(|weak| weak.upgrade()) {
+            table.retire();
+        }
+        for target in targets.brokers {
             if let Some(control) = target.control().upgrade() {
                 let _ = control.send(match target {
                     Target::Shared(_) => NetworkProcessControl::EndFamily(self.id),
@@ -98,8 +170,12 @@ impl NetworkFamily {
             let Some(targets) = guard.as_mut() else {
                 return NetworkHandle::disconnected();
             };
-            targets.retain(|target| target.control().strong_count() != 0);
-            targets.push(Target::Dedicated(Arc::downgrade(control)));
+            targets
+                .brokers
+                .retain(|target| target.control().strong_count() != 0);
+            targets
+                .brokers
+                .push(Target::Dedicated(Arc::downgrade(control)));
         }
         self.issue(control, "create_frame_handle", REGISTER_ACK_TIMEOUT)
             .0
@@ -178,6 +254,113 @@ pub(super) fn unregister(control: &Control, client_id: u64) {
 mod tests {
     use super::*;
     use crate::broker::requests::Requests;
+
+    #[test]
+    fn tables_retire_once_outside_the_registration_lock() {
+        struct Probe(NetworkFamily, AtomicBool);
+        impl FamilyTable for Probe {
+            fn depart(&self) {
+                assert!(self.0.targets.try_lock().is_ok());
+            }
+            fn retire(&self) {
+                assert!(self.0.targets.try_lock().is_ok());
+                assert!(!self.1.swap(true, Ordering::Relaxed));
+            }
+        }
+        let family = NetworkFamily::new(Vec::new());
+        let probe = || Arc::new(Probe(family.clone(), AtomicBool::default()));
+        let removed = probe();
+        drop(family.register_table(&removed));
+        assert!(family.targets().as_ref().unwrap().tables.is_empty());
+        let live = probe();
+        let _registration = family.register_table(&live);
+        family.clone().end();
+        family.clone().end();
+        let late = probe();
+        let _late = family.register_table(&late);
+        assert!(!removed.1.load(Ordering::Relaxed));
+        assert!(live.1.load(Ordering::Relaxed));
+        assert!(late.1.load(Ordering::Relaxed));
+    }
+
+    fn success(body: bytes::Bytes) -> crate::Response {
+        crate::Response {
+            status: 200,
+            headers: vec![],
+            body,
+            url: url::Url::parse("https://example.test/").unwrap(),
+            version: crate::HttpVersion::H1,
+            url_list: vec![],
+            is_redirect_tainted: false,
+        }
+    }
+
+    #[test]
+    fn consume_rejects_success_before_the_family_reaches_this_table() {
+        use crate::broker::{FetchEvent, FetchId};
+        let family = NetworkFamily::new(Vec::new());
+        let (publisher, events) = crate::broker::delivery::for_family(family.clone());
+        let id = FetchId::next();
+        events.reserve(id);
+        publisher
+            .send(FetchEvent::Response(id, Ok(success(bytes::Bytes::new()))))
+            .unwrap();
+        // Pause end after publishing its flag, before draining the tables.
+        family.ended.store(true, Ordering::Release);
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+        );
+    }
+
+    #[test]
+    fn ending_the_family_revokes_a_subscription_body_before_consumption() {
+        use crate::broker::{FetchEvent, FetchId};
+        let family = NetworkFamily::new(Vec::new());
+        let (publisher, events) = crate::broker::delivery::for_family(family.clone());
+        let a = FetchId::next();
+        let b = FetchId::next();
+        let id = FetchId::next();
+        let late = FetchId::next();
+        events.reserve(a);
+        events.reserve(b);
+        events.reserve(late);
+        publisher.send(FetchEvent::NotStarted(a)).unwrap();
+        publisher
+            .send(FetchEvent::Response(b, Err("refused".into())))
+            .unwrap();
+        events.reserve(id);
+        let body = bytes::Bytes::from(vec![1, 2, 3]);
+        let response = success(body.clone());
+        let mut other = response.clone();
+        other.body = bytes::Bytes::new();
+        publisher
+            .send(FetchEvent::Response(id, Ok(response)))
+            .unwrap();
+        assert!(!body.is_unique());
+        publisher
+            .send(FetchEvent::Started(late, std::time::Instant::now()))
+            .unwrap();
+        family.end();
+        assert!(body.is_unique());
+        publisher
+            .send(FetchEvent::Response(late, Ok(other)))
+            .unwrap();
+        assert!(matches!(events.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==a));
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e=="refused")
+        );
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+        );
+        assert!(matches!(events.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==late));
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e=="aborted")
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Empty)
+        ));
+    }
 
     #[test]
     fn end_does_not_wait_for_an_ack_and_the_late_ack_grants_no_sender() {

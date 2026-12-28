@@ -427,7 +427,17 @@ pub fn resolve_styles(
     )
 }
 
+struct UsesDocumentBase;
+
+/// Whether the last cascade resolved a relative image against the document.
+#[must_use]
+pub fn uses_document_base(dom: &EcsDom, document: Entity) -> bool {
+    dom.world().get::<&UsesDocumentBase>(document).is_ok()
+}
+
 /// Extended style resolution accepting compat layer data.
+///
+/// `base` resolves winning image URLs without a sheet location (CSS Values 4 §4.5.4).
 ///
 /// - `extra_ua_sheets`: additional UA-origin stylesheets (e.g. legacy tag rules).
 /// - `hint_generator`: per-entity function producing presentational hint declarations
@@ -441,11 +451,11 @@ pub fn resolve_styles_with_compat(
     hint_generator: &dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
     viewport: Size,
     media: MediaEnvironment,
-    _registry: Option<&CssPropertyRegistry>,
+    base: Option<&url::Url>,
 ) -> ViewportOverflow {
     dom.prepare_slot_projections();
     let sheets = style_sheets(dom, author_stylesheets, extra_ua_sheets);
-    apply_document_style(dom, &sheets, hint_generator, viewport, media)
+    apply_document_style(dom, &sheets, hint_generator, viewport, media, base)
 }
 
 fn style_sheets<'a>(
@@ -465,6 +475,7 @@ fn apply_document_style(
     hint_generator: &dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
     viewport: Size,
     media_env: MediaEnvironment,
+    base: Option<&url::Url>,
 ) -> ViewportOverflow {
     let Some(document) = dom.document_root() else {
         return ViewportOverflow::default();
@@ -487,13 +498,25 @@ fn apply_document_style(
         document_element: dom.first_element_child(document),
         total_shadow_css: &mut total_shadow_css,
     };
+    let used = std::cell::Cell::new(false);
     walk_tree(
         dom,
         document,
-        cascade::ElementSheets::document(all_sheets),
+        cascade::ElementSheets {
+            base: base.map(|url| (url, &used)),
+            ..cascade::ElementSheets::document(all_sheets)
+        },
         &default_parent,
         &mut state,
     );
+
+    if used.get() != uses_document_base(dom, document) {
+        if used.get() {
+            let _ = dom.world_mut().insert_one(document, UsesDocumentBase);
+        } else {
+            let _ = dom.world_mut().remove_one::<UsesDocumentBase>(document);
+        }
+    }
 
     // Final phase: resolve CSS counters + generated content (pseudo `content`,
     // list-item markers) in document order now that the cascade has spawned

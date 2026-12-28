@@ -92,8 +92,8 @@ through the native arm of `[[Construct]]` (§10.3.2), i.e. the set whose `this` 
 **P_create = 97**: every member except `%TypedArray%` (`native_abstract_typed_array_ctor`,
 `vm/host/typed_array_install.rs:559`), which always throws (§23.2.1.1 step 1).
 
-**Chapters.** ECMA-262: **28** — `Object`, `Array`, `String`, `Number`, `Boolean`, `Date`, `Error` and the
-five NativeErrors present, `AggregateError`, `Promise` (14, ungated), plus `ArrayBuffer`, `DataView`,
+**Chapters.** ECMA-262: **29** — `Object`, `Array`, `String`, `Number`, `Boolean`, `Date`, `Error` and the
+six NativeErrors present, `AggregateError`, `Promise` (15, ungated), plus `ArrayBuffer`, `DataView`,
 `%TypedArray%` and the 11 TypedArrays (14, engine-gated: `vm/host/mod.rs:74-75`, `:101-102`, `:342-349`).
 Host: **70** — 62 Web IDL constructors and the 8 WebAssembly JS API ones.
 
@@ -147,11 +147,11 @@ at `3cbd5b88`, behind #653's wrapper `call_dispatch` `:29`): no arm changes but 
 ### §1.3 Out
 | Item | Owner |
 |---|---|
-| Absent constructors (`Function`, `RegExp`, `Map` / `Set` / `WeakMap` / `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `Reflect`, `EvalError`, `SharedArrayBuffer`, `Float16Array`) | their slots (§5.2); each is born on (R). `EvalError` is `#11-vm-native-error-prototypes`'s (PM ledger). `SharedArrayBuffer` is `#11-wasm-threads`'s (`vm/host/array_buffer.rs:32`, the module doc; PM ledger; outside the supported surface, PM 752), and it also gates `#11-vm-atomics-global`'s `wait` half (repo `:316`). Rev 1.2's "no slot of its own" was wrong |
+| Absent constructors (`Function`, `RegExp`, `Map` / `Set` / `WeakMap` / `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `Reflect`, `SharedArrayBuffer`, `Float16Array`) | their slots (§5.2); each is born on (R). `SharedArrayBuffer` is `#11-wasm-threads`'s (`vm/host/array_buffer.rs:32`, the module doc; PM ledger; outside the supported surface, PM 752), and it also gates `#11-vm-atomics-global`'s `wait` half (repo `:316`). Rev 1.2's "no slot of its own" was wrong |
 | `[[HomeObject]]`: the frame field `home_class`, its `None` in `call_internal`, the closure representation; the super-property emit shape | slice-plan umbrella 3 (§4.2, family homes) |
 | SuperCall's argument evaluation (step 4) and `op_super_call_spread`'s layout and inline cache | umbrellas 1a / 1b ([C13]; §4.2, family homes) |
 | The 11 stale upgrade-step cites in `elidex-custom-elements` (P-11) | `#11-ce-upgrade-returned-object-typeerror` (L3; two facets per PM 805 / PM 808: these cites and the state after a failed upgrade) |
-| Per-NativeError prototypes | `#11-vm-native-error-prototypes` (E1 / E2) |
+| Per-NativeError prototypes | `#11-vm-native-error-prototypes` (E1 / E2), closed by E2 |
 | Instance fields (SuperCall step 12, §10.2.2 step 6.b) | Public fields: `2026-12-vm-class-instance-fields.md`. The private half: Slice 2ab of `#11-step9-class-extras` (E-10) |
 | Lexical `super` / `new.target` through arrows | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N); R-JS decides the representation with them (E-4) |
 
@@ -162,7 +162,7 @@ at `3cbd5b88`, behind #653's wrapper `call_dispatch` `:29`): no arm changes but 
 | P-2 | `do_new` pre-allocates for native callees | it pre-allocates for **every** callee: the instance (`vm/ops.rs:724`) goes to JS frames too (`:742-751`, `this` and `new_instance`), base and derived |
 | P-3 | NewTarget must be plumbed to natives | already present: `call_dispatch` builds `NativeContext::new_construct(self, new_target)` (`vm/interpreter_call.rs:110-115`), read by `NativeContext::new_target` (`vm/native_context.rs:152`) |
 | P-4 | only HTMLElement returns the construction-stack element | in HTML it is every interface with `[HTMLConstructor]` (`webref dfn html HTMLConstructor` → §3.2.3); elidex implements only `HTMLElement` because `define` rejects customized built-ins |
-| P-5 | the brief list implies Map / Set / RegExp / Function / Proxy / EvalError constructors | none exists (§1.3) |
+| P-5 | the brief list implies Map / Set / RegExp / Function / Proxy constructors | none exists (§1.3) |
 | P-6 | PR-0A's "wire #4 (NEW)" | `.claude/tools/native-ctor-guard-trip-wire.sh` already has wire #4 (`:86`, the "Illegal constructor" body throw); the new wire is #5 (§4.6) |
 | P-7 | "`new_instance`: 20 hits" (assessment) | 24 (`git grep -n -P 'new_instance' 4b723d4b -- crates/script/elidex-js/src`), comments included |
 | P-8 | "`ensure_instance_or_alloc`: 15 callers" (assessment; L3: "15 lines in 11 files") | 14 calls in 10 files plus the definition (15 lines, 11 files) |
@@ -196,7 +196,7 @@ not omitted). The edges E-n are the cells' subjects (§2.2).
 | A1×A5 | base allocation happens callee-side after the prototype `[[Get]]`; the object is rooted by the frame's binding immediately (E-5) |
 | A1×A6 | the upgrade calls the entry with no receiver; the SameValue at step 11.4 is unchanged, and its failure throws a TypeError (R-JS, PM 805) (E-6) |
 | A1×A7 | the native arm's allocation (R-JS) stays inside `with_call_mode`'s closure, after CP-1; `new` of a JS function stays inline (no new Rust recursion, so no new CP or probe) (E-9) |
-| A1×A8 | the entry and the helper are core and ungated; both have `default`-row callers (JS base, the 14 ungated ECMA-262 members) |
+| A1×A8 | the entry and the helper are core and ungated; both have `default`-row callers (JS base, the 15 ungated ECMA-262 members) |
 | A1×A9 | the entry is a new core module: one `mod` line in `vm/mod.rs`; `complete_inline_frame` leaves `vm/dispatch.rs` (§7) |
 | A1×A10 | the entry never runs a creation step for a native; in the R-JS stage the native arm's pre-allocation keeps today's position (stated, E-8) |
 | A2×A3 | a derived constructor resolves no prototype (§10.2.2 step 3 is base-only); today `do_new` resolves one for it |
@@ -307,8 +307,8 @@ not omitted). The edges E-n are the cells' subjects (§2.2).
 | ECMA-262 §7.3.33 InitializeInstanceElements ( obj, ctor ) | — | unchanged by R-JS and R-NAT (E-10) | `Op::InitializeFields` | ✗ | yes |
 | ECMA-262 §10.5.13 [[Construct]] ( argList, newTarget ) | 7-11 | trap undefined → `Construct(target, argList, newTarget)` (7.1); otherwise the trap is called (9); no receiver in either | future `#11-vm-proxy-reflect` caller of the entry | ✗ | yes |
 | ECMA-262 §28.1.2 Reflect.construct ( target, args [ , newTarget ] ) | 1-5 | newTarget ≠ target | future caller of the entry | ✗ | yes |
-| ECMA-262 §20.5.1.1 Error ( message [ , options ] ) | 1-2 | NewTarget undefined → the active function; creation before ToString | `error_entry` | ✓ | yes |
-| ECMA-262 §20.5.6.1.1 NativeError ( message [ , options ] ) | 1-2 | same | `error_entry` | ✓ | yes |
+| ECMA-262 §20.5.1.1 Error ( message [ , options ] ) | 1-2 | NewTarget undefined → the active function; creation before ToString | `native_error_constructor` | ✓ | yes |
+| ECMA-262 §20.5.6.1.1 NativeError ( message [ , options ] ) | 1-2 | same | `native_error_constructor` | ✓ | yes |
 | ECMA-262 §20.5.7.1.1 AggregateError ( errors, message [ , options ] ) | 1-2 | same | `error_ctor_impl` | ✓ | yes |
 | ECMA-262 §23.1.1.1 Array ( ...values ) | 1-2 | NewTarget undefined → the active function; prototype `? Get` at step 2, then ArrayCreate | the `Array` constructor | ✓ | yes |
 | ECMA-262 §20.1.1.1 Object ( value ) | 1-3 | creates from NewTarget only when it is neither undefined nor the active function | the `Object` constructor | ✓ | yes |
@@ -508,7 +508,7 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
   | Constructors | Step | Call-mode behaviour | Helper in Call mode |
   |---|---|---|---|
   | `Array` (§23.1.1.1) | 1 | newTarget = the active function; creates (ArrayCreate) | the active-function entry |
-  | `Error` (§20.5.1.1), the 5 NativeErrors (§20.5.6.1.1), `AggregateError` (§20.5.7.1.1) | 1 | newTarget = the active function; creates at step 2 | the active-function entry |
+  | `Error` (§20.5.1.1), the 6 NativeErrors (§20.5.6.1.1), `AggregateError` (§20.5.7.1.1) | 1 | newTarget = the active function; creates at step 2 | the active-function entry |
   | `Object` (§20.1.1.1) | 1-3 | creates from NewTarget only when it is neither undefined nor the active function (step 1.a); otherwise OrdinaryObjectCreate(%Object.prototype%) or ToObject(value) | never reached: phase 1 runs only under step 1.a (NewTarget is another constructor, so Construct mode) |
   | `Date` (§21.4.2.1) | 1 | returns ToDateString(now); no object | never reached |
   | `String` (§22.1.1.1) | 2.a, 3 | returns a String (SymbolDescriptiveString for a Symbol); no object | never reached |
@@ -528,7 +528,7 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
   rows: L3 F1 / F1b / typed arrays / F2 (ECMA part), and PR-0A's placement table (its §4.5.6 DoD item 2) as a
   cross-check. Rows of note: `Array` (ArrayCreate, not OrdinaryCreateFromConstructor), `String`
   (StringCreate), TypedArrays (`construct_typed_array`; AllocateTypedArray before the iteration), `Promise`
-  (creation before the executor), Error family (`error_entry` / `error_ctor_impl`, AggregateError's SD-3 order
+  (creation before the executor), Error family (`native_error_constructor` / `error_ctor_impl`, AggregateError's SD-3 order
   unchanged), `Date` (after ToNumber; the `store` setter becomes a payload write).
 - **Deleted.** `ensure_instance_or_alloc`, `promote_to_*`, `error_receiver`, the 43 `.kind =` lines (after E1b;
   E1 memo §6's command); wire #5 complete.
@@ -696,7 +696,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 | `#11-vm-typed-array-create-construct` | PM `:249` | unblocked: TypedArrayCreateFromConstructor calls the entry |
 | Array.from / Array.of (row 9a), PromiseResolve(C) (row 9da) | PM `:248` | unblocked the same way |
 | `#11-vm-function-constructor-global`, `#11-vm-map-set-collections`, `#11-vm-regexp-constructor-and-flags`, `#11-vm-float16array-global`, `#11-vm-weakref-finalization-registry` | repo `:318` / PM `:328` / PM `:329` / repo `:315` / repo `:317` | each future constructor is born on (R): it creates through the helper |
-| `#11-vm-native-error-prototypes` | PM `:250` | E1 lands before R-NAT, which deletes `error_receiver` (§6); E2 closes the slot |
+| `#11-vm-native-error-prototypes` | PM `:250` | E1 has landed; R-NAT, which comes after it, deletes `error_receiver` (§6); E2 closed the slot |
 | `#11-error-object-builtintag-dual-representation` | PM `:228` | closed by E1b, which writes `ObjectKind::Error` through `error_receiver` and `create_error_object`; R-NAT moves the first onto the helper |
 | `#11-vm-value-reexport-shim-retirement` | PM `:1548` | placement §9.2 |
 | `#11-http-token-predicate-unification` (PM 786, owner VM P4) | PM `:1681` | R-0d leaves it two spellings: the host copy (`vm/host/headers/validation.rs`) and `elidex-net`'s `validate_method` matcher; R-0d moves only the WebSocket spelling onto `is_valid_header_name` (§4.1). Whichever of R-0d and this slot's PR lands second rebases |

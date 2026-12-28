@@ -37,7 +37,10 @@ impl DomApiHandler for GetComputedStyle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
-        let applies = if elidex_style::needs_screen_geometry(&property) {
+        // The document base of a winning background can change within this task.
+        let applies = if matches!(property.as_str(), "background" | "background-image")
+            || elidex_style::needs_screen_geometry(&property)
+        {
             session.refresh_layout(dom, this, &property)
         } else {
             None
@@ -406,3 +409,6 @@ mod tests {
         assert_eq!(result, JsValue::String("block".into()));
     }
 }
+
+#[cfg(test)]
+mod foreign_display;

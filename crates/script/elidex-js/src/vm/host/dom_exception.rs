@@ -29,7 +29,7 @@
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    ErrorClass, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
@@ -249,15 +249,15 @@ impl VmInner {
     /// accessors (`name` / `message` / `code`).
     ///
     /// Ordering: must run **after**
-    /// `register_error_constructors` so `error_prototype` is populated.
+    /// `register_error_constructors`, which makes %Error.prototype%.
     ///
     /// # Panics
     ///
-    /// Panics if `error_prototype` is `None` (would mean
+    /// Panics if %Error.prototype% is missing (would mean
     /// `register_error_constructors` was skipped or run after this).
     pub(in crate::vm) fn register_dom_exception_global(&mut self) {
         let error_proto = self
-            .error_prototype
+            .error_prototype_of(ErrorClass::Error)
             .expect("register_dom_exception_global called before register_error_constructors");
 
         // ---- DOMException.prototype ----

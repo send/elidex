@@ -13,8 +13,8 @@ use elidex_layout_block::block::{
     inline_geometry, size_child_of_measured_cell, AxisSizing, InlineGeometry,
 };
 use elidex_layout_block::{
-    clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_dimension_value,
-    resolve_padding, sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
+    clamp_min_max, composed_children_flat, helpers::is_text_node, resolve_gap, resolve_padding,
+    sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::{
     ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, LayoutBox, MulticolInfo, Point,
@@ -84,7 +84,7 @@ pub fn layout_multicol(
     );
 
     // --- Column geometry ---
-    let column_gap = resolve_dimension_value(&style.column_gap, content_inline, 0.0).max(0.0);
+    let column_gap = resolve_gap(&style.column_gap, Some(content_inline), style.font_size);
     let geom = compute_column_geometry(
         content_inline,
         style.column_count,

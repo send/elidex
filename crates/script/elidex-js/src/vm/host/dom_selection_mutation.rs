@@ -21,13 +21,14 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_dom_api::{SelectionError, SelectionState};
+use elidex_dom_api::SelectionState;
 use elidex_ecs::Entity;
+use elidex_script_session::DomApiError;
 
 use super::super::value::{JsValue, NativeContext, VmError};
 
 use super::dom_selection_proto::{
-    arg_node_required, arg_offset_or_default, arg_offset_required, arg_range, map_selection_error,
+    arg_node_required, arg_offset_or_default, arg_offset_required, arg_range,
     require_selection_receiver,
 };
 
@@ -39,7 +40,7 @@ use super::dom_selection_proto::{
 /// registry + (optionally) read DOM. Schedule association changes here;
 /// the task checkpoint observes live boundary changes (Selection API §6.2).
 /// Engine-indep errors returned by the closure
-/// (as [`SelectionError`]) are mapped to the corresponding
+/// (as [`DomApiError`]) are mapped to the corresponding
 /// `DOMException` here so the engine-indep crate stays free of
 /// VM-side intern dependencies.
 ///
@@ -64,7 +65,7 @@ where
         &mut elidex_dom_api::LiveRangeRegistry,
         &elidex_ecs::EcsDom,
         Entity,
-    ) -> Result<bool, SelectionError>,
+    ) -> Result<bool, DomApiError>,
 {
     if ctx.host_if_bound().is_none() {
         return Err(VmError::dom_exception(
@@ -82,7 +83,7 @@ where
         .as_ref()
         .and_then(SelectionState::current_range_id);
     // Confine all HostData borrows to this inner block so we can
-    // re-borrow `ctx` afterwards for `map_selection_error`,
+    // re-borrow `ctx` afterwards for `dom_api_error_to_vm_error`,
     // `selectionchange_pending` mutation, and the displaced-id
     // unregister check.
     let outcome = {
@@ -95,7 +96,7 @@ where
         let state = sel_slot.as_mut().expect("just initialised");
         f(state, registry, dom, doc)
     };
-    outcome.map_err(|e| map_selection_error(ctx, e, method))?;
+    outcome.map_err(|e| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, e))?;
     let new_id = ctx
         .host()
         .selection_state

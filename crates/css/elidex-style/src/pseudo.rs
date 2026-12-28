@@ -42,21 +42,15 @@ pub(crate) fn generate_pseudo_entity(
         return;
     }
 
-    // Build computed style for the pseudo-element (inherits from originating element).
-    let resolved = crate::resolve::resolve_candidates(&winners, parent_style);
-    let winners = resolved.ordinary();
-    let mut pe_style = build_style_for_subject(
+    let pe_style = resolve_pseudo_style(
         &winners,
         parent_style,
         ctx,
-        StyleSubject::Element,
         effective_parent,
+        stylesheets.base,
     );
 
-    pe_style.custom_properties = resolved.custom;
-
-    // CSS Generated Content §2: on pseudo-elements, `content: normal` computes
-    // to `none`.  Both `normal` and `none` suppress generation.
+    // CSS Content 3 §1: only a content list generates this pseudo-element.
     if !matches!(pe_style.content, ContentValue::Items(_)) {
         return;
     }
@@ -84,6 +78,83 @@ pub(crate) fn generate_pseudo_entity(
         }
         PseudoElement::After => {
             let _ = dom.append_child(entity, pe_entity);
+        }
+    }
+}
+
+/// Resolve the pair's computed values before deciding whether it generates content.
+fn resolve_pseudo_style(
+    winners: &[crate::cascade::CascadeEntry<'_>],
+    parent_style: &ComputedStyle,
+    ctx: &ResolveContext,
+    effective_parent: Option<Display>,
+    base: Option<(&url::Url, &std::cell::Cell<bool>)>,
+) -> ComputedStyle {
+    // Build computed style for the pseudo-element (inherits from originating element).
+    let resolved = crate::resolve::resolve_in_context(winners, parent_style, false, base);
+    let winners = resolved.ordinary();
+    let mut pe_style = build_style_for_subject(
+        &winners,
+        parent_style,
+        ctx,
+        StyleSubject::BeforeOrAfter,
+        effective_parent,
+    );
+
+    pe_style.custom_properties = resolved.custom;
+
+    pe_style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cascade::{ElementSheets, ShadowCascade};
+    use elidex_css::{parse_stylesheet, Origin};
+    use elidex_ecs::Attributes;
+    use elidex_plugin::ContentItem;
+
+    #[test]
+    fn pair_content_before_generation() {
+        let mut dom = EcsDom::new();
+        let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let items = ContentValue::Items(vec![ContentItem::String("kept".into())]);
+        for (declaration, inherited, expected) in [
+            ("color: red", ContentValue::Normal, ContentValue::None),
+            ("content: normal", ContentValue::Normal, ContentValue::None),
+            ("content: initial", items.clone(), ContentValue::None),
+            ("content: unset", items.clone(), ContentValue::None),
+            ("content: inherit", ContentValue::Normal, ContentValue::None),
+            ("content: inherit", items.clone(), items.clone()),
+        ] {
+            let sheet = parse_stylesheet(
+                &format!("div::before, div::after {{ {declaration} }}"),
+                Origin::Author,
+            );
+            let parent = ComputedStyle {
+                content: inherited,
+                ..ComputedStyle::default()
+            };
+            let sheets = [&sheet];
+            for pseudo in [PseudoElement::Before, PseudoElement::After] {
+                let candidates = collect_and_cascade_pseudo(
+                    div,
+                    &dom,
+                    ElementSheets::document(&sheets),
+                    pseudo,
+                    &ShadowCascade::default(),
+                    &MediaEnvironment::default(),
+                );
+                assert!(!candidates.is_empty(), "{declaration}");
+                let style = resolve_pseudo_style(
+                    &candidates,
+                    &parent,
+                    &ResolveContext::default(),
+                    None,
+                    None,
+                );
+                assert_eq!(style.content, expected, "{declaration}");
+            }
         }
     }
 }

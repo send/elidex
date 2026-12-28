@@ -162,6 +162,12 @@ fn parse_overflow_keywords() {
 
 #[test]
 fn parse_row_gap() {
+    for name in ["row-gap", "column-gap"] {
+        assert_eq!(
+            parse(name, "normal")[0].value,
+            CssValue::Keyword("normal".into())
+        );
+    }
     let decls = parse("row-gap", "10px");
     assert_eq!(decls[0].value, CssValue::Length(10.0, LengthUnit::Px));
 }

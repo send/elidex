@@ -216,8 +216,12 @@ pub fn clamp_min_max(value: f32, min: f32, max: f32) -> f32 {
 /// CSS Gaps 1 §2.3 and CSS Sizing 3 §5.2.1: a cyclic percentage contributes
 /// zero, but the fixed term still separates adjacent tracks or items.
 #[must_use]
-pub fn resolve_gap(gap: &Dimension, axis_size: Option<f32>) -> f32 {
-    gap.used_value(Some(axis_size.unwrap_or_default()))
+pub fn resolve_gap(gap: &elidex_plugin::Gap, axis_size: Option<f32>, normal: f32) -> f32 {
+    let elidex_plugin::Gap::Value(value) = gap else {
+        return normal;
+    };
+    value
+        .used_value(Some(axis_size.unwrap_or_default()))
         .unwrap_or_default()
         .max(0.)
 }

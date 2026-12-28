@@ -245,6 +245,14 @@ fn state_mutate(
         Some(bytes) => super::structured_serialize::structured_deserialize(ctx.vm, bytes)?,
         None => JsValue::Null,
     };
+    if let Some(host) = ctx
+        .vm
+        .host_data
+        .as_deref_mut()
+        .filter(|host| host.is_bound())
+    {
+        host.session().document_url_changed(&new_url);
+    }
     ctx.vm.navigation.current_url = new_url;
     ctx.vm.navigation.current_state = restored_state;
 

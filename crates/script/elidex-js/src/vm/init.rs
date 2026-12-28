@@ -175,9 +175,9 @@ impl Vm {
 
         let well_known = WellKnownStrings::intern_all(&mut strings);
         // Captured before the struct literal moves `well_known`; used
-        // to seed `window_name` to the empty-string id.
+        // to seed the string fields of the Window with the empty string.
         #[cfg(feature = "engine")]
-        let initial_window_name = well_known.empty;
+        let empty_string = well_known.empty;
         // The install policy is derived once here and consulted by every install
         // seam. It is stored in the `spec_level_policy` field below (set before
         // `register_globals` runs at the tail) and used inline to build the
@@ -304,8 +304,7 @@ impl Vm {
                 deferred_tasks: VecDeque::new(),
                 outstanding_rejections: HashSet::new(),
                 pending_rejections: Vec::new(),
-                error_prototype: None,
-                aggregate_error_prototype: None,
+                error_prototypes: [None; super::value::ErrorClass::COUNT],
                 generator_prototype: None,
                 event_target_prototype: None,
                 node_prototype: None,
@@ -428,6 +427,8 @@ impl Vm {
                 screen_instance: None,
                 #[cfg(feature = "engine")]
                 location_instance: None,
+                #[cfg(feature = "engine")]
+                navigator_instance: None,
                 #[cfg(feature = "engine")]
                 associated_document: None,
                 #[cfg(feature = "engine")]
@@ -710,12 +711,6 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 wasm_global_prototype: None,
                 #[cfg(feature = "engine")]
-                wasm_compile_error_prototype: None,
-                #[cfg(feature = "engine")]
-                wasm_link_error_prototype: None,
-                #[cfg(feature = "engine")]
-                wasm_runtime_error_prototype: None,
-                #[cfg(feature = "engine")]
                 array_buffer_prototype: None,
                 #[cfg(feature = "engine")]
                 blob_prototype: None,
@@ -914,9 +909,11 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 navigation: host::navigation::NavigationState::new(),
                 #[cfg(feature = "engine")]
-                viewport: host::window::ViewportState::new(),
+                viewport: host::window_viewport::ViewportState::new(),
                 #[cfg(feature = "engine")]
-                window_name: initial_window_name,
+                window_name: empty_string,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                window_status: empty_string,
                 #[cfg(feature = "engine")]
                 global_scope_kind,
                 #[cfg(feature = "engine")]

@@ -150,7 +150,7 @@ const VALUES: &str = "undefined NaN Infinity";
 /// ECMA-262 §19.2 to §19.4.
 const BUILTINS: &str =
     "Array ArrayBuffer BigInt BigInt64Array BigUint64Array Boolean DataView Date Error \
-    AggregateError RangeError ReferenceError SyntaxError TypeError URIError Float32Array \
+    AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError Float32Array \
     Float64Array Int8Array Int16Array Int32Array Uint8Array Uint8ClampedArray Uint16Array \
     Uint32Array Map Set WeakMap WeakSet Number Object Function Promise RegExp String Symbol JSON Math \
     parseInt parseFloat isNaN isFinite encodeURI encodeURIComponent decodeURI \
@@ -197,6 +197,13 @@ const SERVICE_WORKER_ONLY: &str = "ExtendableEvent FetchEvent Clients Client";
 /// Web Storage is there with its compat feature only.
 const STORAGE: &str = if cfg!(feature = "compat-webapi") {
     "Storage StorageEvent"
+} else {
+    ""
+};
+
+/// The `Legacy` attributes of `Window`.
+const WINDOW_COMPAT_ATTRIBUTES: &str = if cfg!(feature = "compat-webapi") {
+    "status clientInformation"
 } else {
     ""
 };
@@ -268,7 +275,16 @@ fn window_global_object_has_exactly_the_listed_properties() {
             ),
             ("-EC", &["crypto customElements"]),
             ("aE-", &["window document location top"]),
-            ("aEC", &[ACCESSOR_PROBE, "name", &window_handlers()]),
+            (
+                "aEC",
+                &[
+                    ACCESSOR_PROBE,
+                    "name",
+                    "origin",
+                    WINDOW_COMPAT_ATTRIBUTES,
+                    &window_handlers(),
+                ],
+            ),
         ],
     );
 }
@@ -283,7 +299,8 @@ fn worker_interfaces() -> [&'static str; 4] {
 }
 
 /// The members a worker shares through `WorkerGlobalScope`, on its prototype.
-const WORKER_SHARED: &str = "performance indexedDB caches self location navigator isSecureContext";
+const WORKER_SHARED: &str = "performance indexedDB caches self location navigator isSecureContext \
+    origin crossOriginIsolated";
 
 #[test]
 fn dedicated_worker_has_exactly_the_listed_properties() {
@@ -546,7 +563,8 @@ fn worker_scope_members_are_on_the_prototype() {
     check_workers(
         &format!(
             "const members = {OPERATIONS}.concat('performance', 'indexedDB', 'caches', 'crypto',
-                 'self', 'location', 'navigator', 'isSecureContext');
+                 'self', 'location', 'navigator', 'isSecureContext', 'origin',
+                 'crossOriginIsolated');
              const walked = [];
              for (const name in self) walked.push(name);
              ['fetch' in self, self.hasOwnProperty('fetch'),

@@ -63,6 +63,7 @@ impl VmInner {
             current_exception: self.current_exception,
             regexp_protocols: &self.regexp_protocols,
             regexp_flag_getters: &self.regexp_flag_getters,
+            error_proto_roots: &self.error_prototypes,
             proto_roots: [
                 self.string_prototype,
                 self.symbol_prototype,
@@ -94,8 +95,6 @@ impl VmInner {
                 self.promise_constructor,
                 self.promise_prototype,
                 self.generator_prototype,
-                self.error_prototype,
-                self.aggregate_error_prototype,
                 self.event_target_prototype,
                 self.node_prototype,
                 self.element_prototype,
@@ -527,10 +526,15 @@ impl VmInner {
                 self.screen_instance,
                 #[cfg(not(feature = "engine"))]
                 None,
-                // The Window's `location` and `document` getters answer from
-                // these two; no property holds the objects.
+                // The Window's `location`, `document` and `clientInformation`
+                // getters answer from these three; no property has to hold the
+                // objects.
                 #[cfg(feature = "engine")]
                 self.location_instance,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.navigator_instance,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
@@ -1205,18 +1209,6 @@ impl VmInner {
                 None,
                 #[cfg(feature = "engine")]
                 self.wasm_global_prototype,
-                #[cfg(not(feature = "engine"))]
-                None,
-                #[cfg(feature = "engine")]
-                self.wasm_compile_error_prototype,
-                #[cfg(not(feature = "engine"))]
-                None,
-                #[cfg(feature = "engine")]
-                self.wasm_link_error_prototype,
-                #[cfg(not(feature = "engine"))]
-                None,
-                #[cfg(feature = "engine")]
-                self.wasm_runtime_error_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]

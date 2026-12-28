@@ -589,8 +589,32 @@ pub struct LiveRangeRef {
     ranges: Arc<Mutex<HashMap<RangeId, RegisteredRange>>>,
     id: RangeId,
 }
+
 impl LiveRangeRef {
-    pub(super) fn read(&self, dom: &EcsDom) -> Option<Range> {
+    // A rejected setter must not repair endpoints or advance a version.
+    // Only enter the registry after validating the caller's arguments.
+    pub(super) fn apply_boundary(
+        &mut self,
+        dom: &EcsDom,
+        write: impl FnOnce(&mut Range),
+    ) -> Result<(), elidex_script_session::DomApiError> {
+        let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
+        let row = guard
+            .get_mut(&self.id)
+            .ok_or_else(|| elidex_script_session::DomApiError {
+                kind: elidex_script_session::DomApiErrorKind::InvalidStateError,
+                message: "The range is no longer registered.".into(),
+            })?;
+        row.edit(|range| {
+            repair_boundaries(range, dom);
+            write(range);
+        });
+        Ok(())
+    }
+
+    /// Snapshot this registration. Repair dangling endpoints only on the copy.
+    #[must_use]
+    pub fn read(&self, dom: &EcsDom) -> Option<Range> {
         let mut range = self
             .ranges
             .lock()

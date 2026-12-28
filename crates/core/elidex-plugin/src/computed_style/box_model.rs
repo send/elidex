@@ -93,6 +93,14 @@ impl Default for BorderSide {
     }
 }
 
+/// CSS Gaps 1 §2.1. Only the layout mode knows the used value of normal.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Gap {
+    #[default]
+    Normal,
+    Value(Dimension),
+}
+
 /// A resolved dimension value: lengths are always in px, percentages in `0..100` range.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Dimension {

@@ -2,11 +2,15 @@
 //! closures hold neither a permit nor a strong reference to the body.
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Weak;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Weak,
+};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
 use elidex_ecs::ImageData;
+use elidex_net::broker::{FamilyTable, NetworkFamily};
 use url::Url;
 
 use crate::image_decode::decode_image;
@@ -18,6 +22,8 @@ pub(super) enum Input {
     Panic,
     #[cfg(test)]
     Block(Receiver<()>),
+    #[cfg(test)]
+    Pixels(ImageData),
 }
 
 impl Input {
@@ -26,10 +32,11 @@ impl Input {
             Self::Local(url) => elidex_net::data_url::parse_data_url(&url).ok()?.body,
             Self::Body(body) => body,
             #[cfg(test)]
+            Self::Pixels(image) => return Some(image),
+            #[cfg(test)]
             Self::Block(release) => {
-                release
-                    .recv_timeout(std::time::Duration::from_secs(60))
-                    .unwrap();
+                // Test owners close the channel even on panic.
+                let _ = release.recv();
                 return None;
             }
             #[cfg(test)]
@@ -41,26 +48,87 @@ impl Input {
 
 pub(super) enum Event {
     Started(usize),
-    Finished(usize, Option<ImageData>),
+    Finished(usize),
+    Retired,
 }
 
-struct Job {
-    input: Option<Input>,
-    settled: bool,
-    row: usize,
+// Only the bounded set of queued inputs and unread results occupy space.
+// Row numbers belong to the driver and are never reused.
+#[derive(Default)]
+struct Payloads {
+    departed: bool,
+    inputs: Vec<(usize, Input)>,
+    images: Vec<(usize, ImageData)>,
+}
+
+pub(super) struct Jobs {
+    pub(super) family: NetworkFamily,
     sender: Sender<Event>,
+    payloads: Mutex<Payloads>,
 }
 
-impl Drop for Job {
-    fn drop(&mut self) {
-        if self.settled {
-            return;
+impl FamilyTable for Jobs {
+    fn depart(&self) {
+        let unread = std::mem::replace(
+            &mut *self.lock(),
+            Payloads {
+                departed: true,
+                ..Payloads::default()
+            },
+        );
+        drop(unread);
+    }
+
+    fn retire(&self) {
+        let unread = std::mem::take(&mut *self.lock());
+        drop(unread);
+        let _ = self.sender.try_send(Event::Retired);
+    }
+}
+
+impl Jobs {
+    pub(super) fn new(family: NetworkFamily, sender: Sender<Event>) -> Arc<Self> {
+        Arc::new(Self {
+            family,
+            sender,
+            payloads: Mutex::default(),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Payloads> {
+        self.payloads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn input(&self, row: usize) -> Option<Input> {
+        let mut data = self.lock();
+        if data.departed || self.family.retired() {
+            return None;
         }
-        // A job dropped before starting also returns its window position.
-        if self.input.is_some() {
-            let _ = self.sender.send(Event::Started(self.row));
+        let pos = data.inputs.iter().position(|(i, _)| *i == row)?;
+        Some(data.inputs.swap_remove(pos).1)
+    }
+
+    pub(super) fn image(&self, row: usize) -> Option<ImageData> {
+        let mut data = self.lock();
+        if data.departed || self.family.retired() {
+            return None;
         }
-        let _ = self.sender.send(Event::Finished(self.row, None));
+        let pos = data.images.iter().position(|(i, _)| *i == row)?;
+        Some(data.images.swap_remove(pos).1)
+    }
+
+    fn finish(&self, row: usize, result: Option<ImageData>) {
+        if let Some(image) = result {
+            let mut data = self.lock();
+            if data.departed || self.family.retired() {
+                return;
+            }
+            data.images.push((row, image));
+        }
+        // Independent rows may notify in either order. Each row sends Started first.
+        let _ = self.sender.try_send(Event::Finished(row));
     }
 }
 
@@ -151,16 +219,25 @@ impl Drop for Callback {
     }
 }
 
-pub(super) struct Task(Mutex<Option<Job>>);
+pub(super) struct Task {
+    // Departure or retirement leaves a running task only the empty table and sender.
+    jobs: Arc<Jobs>,
+    pub(super) row: usize,
+    claimed: AtomicBool,
+}
 
 impl Task {
-    pub(super) fn new(input: Input, row: usize, sender: Sender<Event>) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Some(Job {
-            settled: false,
-            input: Some(input),
+    pub(super) fn new(jobs: &Arc<Jobs>, input: Input, row: usize) -> Option<Arc<Self>> {
+        let mut data = jobs.lock();
+        if data.departed || jobs.family.retired() {
+            return None;
+        }
+        data.inputs.push((row, input));
+        Some(Arc::new(Self {
+            jobs: jobs.clone(),
             row,
-            sender,
-        }))))
+            claimed: AtomicBool::new(false),
+        }))
     }
 
     pub(super) fn schedule(self: &Arc<Self>, inline_first: bool) {
@@ -171,34 +248,30 @@ impl Task {
     }
 
     pub(super) fn run(&self, _permit: Permit) {
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            let job = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(mut job) = job {
-                let input = job.input.take().expect("unclaimed input");
-                let _ = job.sender.send(Event::Started(job.row));
-                let result = input.decode();
-                let _ = job.sender.send(Event::Finished(job.row, result));
-                job.settled = true;
-            }
-        }));
+        if self.claimed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let jobs = &self.jobs;
+        let Some(input) = jobs.input(self.row) else {
+            return;
+        };
+        let _ = jobs.sender.try_send(Event::Started(self.row));
+        let result = catch_unwind(AssertUnwindSafe(|| input.decode()))
+            .ok()
+            .flatten();
+        jobs.finish(self.row, result);
     }
 }
 
 impl Drop for Task {
     fn drop(&mut self) {
-        // Claimed tasks were already popped. A cancelled job must not
-        // leave a weak entry behind a blocked pool indefinitely.
-        if self
-            .0
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
-        {
-            queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
+        if *self.claimed.get_mut() {
+            return;
+        }
+        queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
+        if self.jobs.input(self.row).is_some() {
+            let _ = self.jobs.sender.try_send(Event::Started(self.row));
+            self.jobs.finish(self.row, None);
         }
     }
 }
@@ -216,6 +289,35 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn late_pixels_do_not_survive_retirement_or_owner_departure() {
+        for end in [true, false] {
+            let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+            let main = process.create_renderer_handle();
+            let mut driver = super::super::Driver::new(main.family());
+            driver.manual = true;
+            let body = bytes::Bytes::from(vec![1, 2, 3]);
+            driver.enqueue(1, Input::Body(body.clone()));
+            let jobs = driver.jobs.clone();
+            let owner = Arc::new(vec![1u8; 4]);
+            let weak = Arc::downgrade(&owner);
+            let pixels = ImageData {
+                width: 1,
+                height: 1,
+                pixels: elidex_ecs::Blob::new(owner),
+            };
+            if end {
+                process.end_family(main.family());
+            } else {
+                drop(driver);
+            }
+            assert!(body.is_unique());
+            jobs.finish(0, Some(pixels));
+            assert!(weak.upgrade().is_none());
+            process.shutdown();
+        }
+    }
+
+    #[test]
     fn both_permits_busy_then_inline_and_callbacks_share_the_queue() {
         let _serial = serial();
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -225,26 +327,28 @@ mod tests {
         };
         let first = take();
         let second = take();
+        let family = elidex_net::broker::NetworkHandle::disconnected().family();
+        let table = Jobs::new(family, tx);
         let jobs: Vec<_> = (0..4)
-            .map(|i| Task::new(Input::Body(bytes::Bytes::new()), i, tx.clone()))
+            .map(|i| Task::new(&table, Input::Body(bytes::Bytes::new()), i).unwrap())
             .collect();
         for job in &jobs {
             job.schedule(false);
         }
-        let cancelled = Task::new(Input::Panic, 4, tx);
+        let cancelled = Task::new(&table, Input::Panic, 4).unwrap();
         cancelled.schedule(false);
         let weak = Arc::downgrade(&cancelled);
         drop(cancelled);
         assert!(!queue().jobs.iter().any(|job| job.ptr_eq(&weak)));
         assert!(matches!(rx.try_recv(), Ok(Event::Started(4))));
-        assert!(matches!(rx.try_recv(), Ok(Event::Finished(4, None))));
+        assert!(matches!(rx.try_recv(), Ok(Event::Finished(4))));
         assert!(rx.is_empty());
         // Keep one permit throughout so start order also reflects claim order.
         assert!(run_next(first));
         for i in 0..4 {
             let next = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
             assert!(matches!(next(), Event::Started(row) if row == i));
-            assert!(matches!(next(), Event::Finished(row, None) if row == i));
+            assert!(matches!(next(), Event::Finished(row) if row == i));
         }
         drop(jobs);
         drop(second);
