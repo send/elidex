@@ -9,9 +9,9 @@ use super::natives_promise_capability::{capability, define_callback};
 use super::natives_promise_reaction::then_impl_internal;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    CombinatorKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PromiseCombinatorState,
-    PromiseCombinatorStep, PropertyKey, PropertyStorage, PropertyValue, ReactionOwner,
-    ReactionTarget, VmError,
+    CombinatorKind, ErrorClass, JsValue, NativeContext, Object, ObjectId, ObjectKind,
+    PromiseCombinatorState, PromiseCombinatorStep, PropertyKey, PropertyStorage, PropertyValue,
+    ReactionOwner, ReactionTarget, VmError,
 };
 use super::VmInner;
 
@@ -155,7 +155,7 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     let mut roots = vm.push_stack_scope();
     roots.stack.extend_from_slice(&errors);
     let vm = &mut *roots;
-    let obj = vm.create_error_object(vm.aggregate_error_prototype.or(vm.error_prototype));
+    let obj = vm.create_error_object(vm.error_prototype_of(ErrorClass::AggregateError));
     // Root `obj` on the VM stack while subsequent allocations run —
     // `create_array_object` below can trip GC if the threshold has
     // been bumping over recent allocations (e.g. after Promise.any over
@@ -163,16 +163,7 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     // Rust local.
     vm.stack.push(JsValue::Object(obj));
     // Both zero-count branches of PerformPromiseAny (§27.5.4.3.1) create an
-    // AggregateError and define its own `errors`. Its `name` is inherited.
-    // The VM adds an own `name` here; NativeError E2 owns the correction
-    // (`#11-vm-native-error-prototypes`).
-    let name_val = JsValue::String(vm.well_known.aggregate_error);
-    vm.define_shaped_property(
-        obj,
-        PropertyKey::String(vm.well_known.name),
-        PropertyValue::Data(name_val),
-        PropertyAttrs::METHOD,
-    );
+    // AggregateError and define its own `errors`.
     // The diagnostic text is VM-defined.
     let message_val = JsValue::String(vm.strings.intern("All promises were rejected"));
     vm.define_shaped_property(

@@ -5,8 +5,7 @@ use super::super::value::JsValue;
 use super::{eval, Vm};
 
 /// The text of what the function body returns, or the name of the error it
-/// throws. The name, not `instanceof`: the built-in error constructors share one
-/// prototype in this VM.
+/// throws.
 fn run(body: &str) -> String {
     let source = format!(
         "function run(f) {{ \

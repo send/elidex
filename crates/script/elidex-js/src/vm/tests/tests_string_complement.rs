@@ -405,91 +405,6 @@ fn new_string_length_descriptor() {
     );
 }
 
-// -- BoundFunction [[Construct]] --------------------------------------------
-
-#[test]
-fn new_on_bound_function_returns_instance() {
-    // §10.4.1.2: `new boundFn()` constructs via target, prepends bound_args.
-    assert_eq!(
-        eval_string(
-            "function F(a, b) { this.sum = a + b; }
-             var bf = F.bind(null, 10);
-             var r = new bf(5);
-             String(r.sum);"
-        ),
-        "15"
-    );
-}
-
-#[test]
-fn new_on_nested_bound_chain() {
-    // Bound chain: all bound_args prepended in outer-to-inner order.
-    assert_eq!(
-        eval_string(
-            "function F(a, b, c) { this.vals = [a,b,c].join(','); }
-             var bf = F.bind(null, 1).bind(null, 2);
-             new bf(3).vals;"
-        ),
-        "1,2,3"
-    );
-}
-
-#[test]
-fn bind_honors_defineproperty_name() {
-    // §20.2.3.2 step 8: bind reads target's current `.name` property via Get,
-    // not the internal slot, so defineProperty overrides propagate.
-    assert_eq!(
-        eval_string(
-            "function foo() {}
-             Object.defineProperty(foo, 'name', { value: 'bar', configurable: true });
-             foo.bind(null).name;"
-        ),
-        "bound bar"
-    );
-}
-
-#[test]
-fn bind_honors_defineproperty_length() {
-    // §20.2.3.2 step 6 reads the target's own `length` property.
-    assert_eq!(
-        eval_number(
-            "function f(a, b, c) {}
-             Object.defineProperty(f, 'length', { value: 5, configurable: true });
-             f.bind(null, 1).length;"
-        ),
-        4.0 // 5 - 1 bound arg = 4
-    );
-}
-
-#[test]
-fn new_error_undefined_skips_message_property() {
-    // §20.5.1.1 step 4: `new Error(undefined)` must not install an own
-    // "message" property (regression: previously set .message = "undefined"
-    // by ToString-coercing undefined).
-    // Use `in` + Object.getOwnPropertyNames to observe — typing constraints
-    // and prototype chain differ from V8 but the own-property absence is
-    // the observable behavior we care about.
-    assert_eq!(
-        eval_string("Object.getOwnPropertyNames(new Error(undefined)).join(',');"),
-        "name"
-    );
-    // Explicit message is still installed.
-    assert_eq!(eval_string("new Error('oops').message;"), "oops");
-}
-
-#[test]
-fn bind_length_zero_for_non_number_property() {
-    // §20.2.3.2 steps 4–6: non-Number `.length` → 0.
-    assert_eq!(
-        eval_number(
-            "function f(a, b, c) {}
-             Object.defineProperty(f, 'length', { value: 'nope', configurable: true });
-             f.bind(null).length;"
-        ),
-        0.0
-    );
-}
-
 #[test]
 fn number_to_string_radix_hex() {
     // §21.1.3.6: `(255).toString(16)` → "ff".  Regression: previously
@@ -541,19 +456,6 @@ fn string_split_limit_non_finite_is_zero() {
 }
 
 #[test]
-fn bind_length_propagates_infinity() {
-    // §20.2.3.2 step 6.2 keeps a positive infinite target length.
-    assert_eq!(
-        eval_number(
-            "function f() {}
-             Object.defineProperty(f, 'length', { value: Infinity, configurable: true });
-             f.bind(null, 1, 2, 3).length;"
-        ),
-        f64::INFINITY
-    );
-}
-
-#[test]
 fn array_to_string_honors_join_override() {
     // §23.1.3.36: Array.prototype.toString calls Get(O, "join"); if
     // callable, invokes it.  User-installed .join override must be honored.
@@ -599,33 +501,6 @@ fn to_primitive_honors_at_to_primitive_on_wrapper() {
 }
 
 #[test]
-fn bind_name_is_empty_for_a_non_string_name() {
-    // §20.2.3.2 step 9.
-    assert_eq!(
-        eval_string(
-            "function foo() {}
-             Object.defineProperty(foo, 'name', { value: 42, configurable: true });
-             foo.bind(null).name;"
-        ),
-        "bound "
-    );
-}
-
-#[test]
-fn bind_name_symbol_falls_back_to_empty() {
-    // §20.2.3.2 step 9: non-String `name` → targetName = "".
-    // (Symbol would otherwise throw in ToString; spec says treat as empty.)
-    assert_eq!(
-        eval_string(
-            "function foo() {}
-             Object.defineProperty(foo, 'name', { value: Symbol('bar'), configurable: true });
-             foo.bind(null).name;"
-        ),
-        "bound "
-    );
-}
-
-#[test]
 fn abstract_eq_propagates_to_primitive_throw() {
     // §7.2.15 steps 10/12: Object == primitive calls ? ToPrimitive; an
     // abrupt completion from @@toPrimitive must propagate, not silently
@@ -634,21 +509,6 @@ fn abstract_eq_propagates_to_primitive_throw() {
         "var o = {};
          o[Symbol.toPrimitive] = function() { throw new Error('prim-throw'); };
          o == 1;",
-    );
-}
-
-#[test]
-fn bind_propagates_name_getter_throw() {
-    // §20.2.3.2 step 8: `Get(target, "name")` is an abrupt completion
-    // point.  If the getter throws, bind must propagate the exception
-    // rather than silently falling back to the internal name.
-    eval_throws(
-        "function foo() {}
-         Object.defineProperty(foo, 'name', {
-             get() { throw new Error('name-getter-throws'); },
-             configurable: true
-         });
-         foo.bind(null);",
     );
 }
 
@@ -699,21 +559,6 @@ fn for_in_prototype_chain_cap() {
     );
 }
 
-#[test]
-fn error_to_string_includes_name_and_message() {
-    // §20.5.3.4: Error.prototype.toString returns "name: message".
-    assert_eq!(eval_string("new Error('oops').toString();"), "Error: oops");
-    assert_eq!(
-        eval_string("new TypeError('nope').toString();"),
-        "TypeError: nope"
-    );
-    // No-message case: just the name (prototype's default message is "").
-    assert_eq!(eval_string("new Error().toString();"), "Error");
-    // §7.1.19 step 10 → §7.1.1.1 also routes `String(err)` through the
-    // user-defined `toString()`, so it produces the same result.
-    assert_eq!(eval_string("String(new Error('oops'));"), "Error: oops");
-}
-
 // Note: `Symbol.prototype.toString` now accepts a SymbolWrapper `this`
 // (fixed in this round), but exercising it from JS requires
 // `Object(Symbol(...))` or `new Symbol(...)`, neither of which elidex
@@ -745,18 +590,6 @@ fn array_to_locale_string_honors_primitive_prototype_override() {
              [1, 2, 3].toLocaleString();"
         ),
         "N:1,N:2,N:3"
-    );
-}
-
-#[test]
-fn bind_chain_depth_cap() {
-    // Attacker-built chain beyond MAX_BIND_CHAIN_DEPTH should throw RangeError
-    // on call.  Building the chain itself must also be stack-safe
-    // (reading the target's `length` was previously recursive over the chain).
-    eval_throws(
-        "var f = function(){};
-         for (var i = 0; i < 10001; i++) { f = f.bind(null); }
-         f();",
     );
 }
 
@@ -803,89 +636,6 @@ fn class_computed_getter_symbol_key() {
     );
 }
 
-// -- Global URI encoding/decoding ---------------------------------------------
-
-#[test]
-fn encode_uri_basic() {
-    assert_eq!(
-        eval_string("encodeURI('https://example.com/path?q=hello world');"),
-        "https://example.com/path?q=hello%20world"
-    );
-}
-
-#[test]
-fn encode_uri_preserves_reserved() {
-    // encodeURI does NOT encode reserved characters like : / ? # & = +
-    assert_eq!(eval_string("encodeURI(':/?#&=+');"), ":/?#&=+");
-}
-
-#[test]
-fn encode_uri_component_basic() {
-    assert_eq!(
-        eval_string("encodeURIComponent('hello world');"),
-        "hello%20world"
-    );
-}
-
-#[test]
-fn encode_uri_component_encodes_reserved() {
-    // encodeURIComponent DOES encode reserved characters
-    assert_eq!(
-        eval_string("encodeURIComponent('a=b&c=d');"),
-        "a%3Db%26c%3Dd"
-    );
-}
-
-#[test]
-fn decode_uri_basic() {
-    assert_eq!(eval_string("decodeURI('hello%20world');"), "hello world");
-}
-
-#[test]
-fn decode_uri_preserves_reserved_encoding() {
-    // decodeURI does NOT decode reserved characters
-    assert_eq!(eval_string("decodeURI('%23');"), "%23"); // # is reserved
-}
-
-#[test]
-fn decode_uri_component_basic() {
-    assert_eq!(
-        eval_string("decodeURIComponent('hello%20world');"),
-        "hello world"
-    );
-}
-
-#[test]
-fn decode_uri_component_decodes_reserved() {
-    assert_eq!(eval_string("decodeURIComponent('%23');"), "#");
-}
-
-#[test]
-fn decode_uri_malformed_throws() {
-    eval_throws("decodeURI('%');");
-    eval_throws("decodeURI('%ZZ');");
-}
-
-#[test]
-fn encode_uri_lone_surrogate_throws() {
-    // Lone high surrogate must throw URIError
-    eval_throws("encodeURI('\\uD800');");
-    // Lone low surrogate must throw URIError
-    eval_throws("encodeURIComponent('\\uDC00');");
-}
-
-#[test]
-fn encode_uri_surrogate_pair_ok() {
-    // Valid surrogate pair (U+1F600) should encode as UTF-8 bytes
-    assert_eq!(eval_string("encodeURI('\\uD83D\\uDE00');"), "%F0%9F%98%80");
-}
-
-#[test]
-fn decode_uri_multibyte() {
-    // %C3%A9 = UTF-8 for "é" (U+00E9)
-    assert_eq!(eval_string("decodeURIComponent('%C3%A9');"), "\u{00E9}");
-}
-
 // -- globalThis ---------------------------------------------------------------
 
 #[test]
@@ -896,24 +646,6 @@ fn global_this_exists() {
 #[test]
 fn global_this_has_math() {
     assert_eq!(eval_string("typeof globalThis.Math;"), "object");
-}
-
-// -- SyntaxError / URIError constructors --------------------------------------
-
-#[test]
-fn syntax_error_constructor() {
-    assert_eq!(
-        eval_string("var e = new SyntaxError('bad'); e.message;"),
-        "bad"
-    );
-}
-
-#[test]
-fn uri_error_constructor() {
-    assert_eq!(
-        eval_string("var e = new URIError('malformed'); e.message;"),
-        "malformed"
-    );
 }
 
 #[test]

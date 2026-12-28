@@ -20,7 +20,7 @@
 //! - [C6] §13.3.7.1 step 1 (SuperCall GetNewTarget — outer NewTarget
 //!   propagation invariant)
 
-use super::super::value::{CallMode, JsValue};
+use super::super::value::{CallMode, ErrorClass, JsValue};
 use super::super::Vm;
 
 // ---------------------------------------------------------------------------
@@ -104,7 +104,7 @@ fn native_ctx_mode_baked_at_construct_time() {
 fn native_ctx_mode_call_in_plain_native_call() {
     // On a plain call ECMA-262 §20.5.1.1 steps 1–2 use the active Error
     // function as newTarget and create a fresh object. The VM-defined
-    // helper allocates with error_prototype in Call mode.
+    // helper allocates on %Error.prototype% in Call mode.
     let mut vm = Vm::new();
     let v = vm
         .eval(
@@ -142,7 +142,7 @@ fn ensure_instance_or_alloc_construct_with_object_this_reuses() {
     // VM-defined Construct path: check identity of the supplied object.
     let mut vm = Vm::new();
     let inner = &mut vm.inner;
-    let proto = inner.error_prototype;
+    let proto = inner.error_prototype_of(ErrorClass::Error);
     let nt_obj = inner.alloc_object(super::super::value::Object {
         kind: super::super::value::ObjectKind::Ordinary,
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
@@ -166,7 +166,7 @@ fn ensure_instance_or_alloc_construct_with_non_object_this_allocates() {
     // Direct helper input: VM-defined Construct fallback for non-object this.
     let mut vm = Vm::new();
     let inner = &mut vm.inner;
-    let proto = inner.error_prototype;
+    let proto = inner.error_prototype_of(ErrorClass::Error);
     let nt_obj = inner.alloc_object(super::super::value::Object {
         kind: super::super::value::ObjectKind::Ordinary,
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
@@ -189,7 +189,7 @@ fn ensure_instance_or_alloc_call_always_allocates() {
     // VM-defined Call path: allocate fresh even when this is an object.
     let mut vm = Vm::new();
     let inner = &mut vm.inner;
-    let proto = inner.error_prototype;
+    let proto = inner.error_prototype_of(ErrorClass::Error);
     let this_obj = inner.alloc_object(super::super::value::Object {
         kind: super::super::value::ObjectKind::Ordinary,
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),

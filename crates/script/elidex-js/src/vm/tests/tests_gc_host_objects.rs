@@ -10,7 +10,7 @@ use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::bind_vm;
-use super::super::value::{JsValue, ObjectId};
+use super::super::value::{ErrorClass, JsValue, ObjectId};
 use super::super::Vm;
 use super::tests_service_worker_client::{deliver_registered, url, with_vm, SCOPE};
 use super::tests_wasm::{IMPORT_MODULE_BYTES_JS, TRAP_MODULE_BYTES_JS};
@@ -173,7 +173,7 @@ fn wasm_global_prototype_traced() {
 #[test]
 fn wasm_compile_error_prototype_traced() {
     check_prototype(
-        |vm| vm.inner.wasm_compile_error_prototype,
+        |vm| vm.inner.error_prototype_of(ErrorClass::WasmCompileError),
         "WebAssembly",
         "globalThis.compile = WebAssembly.compile;",
         "compile(new Uint8Array([1, 2, 3, 4]).buffer).catch(e => { globalThis.made = e; });",
@@ -184,7 +184,7 @@ fn wasm_compile_error_prototype_traced() {
 #[test]
 fn wasm_link_error_prototype_traced() {
     check_prototype(
-        |vm| vm.inner.wasm_link_error_prototype,
+        |vm| vm.inner.error_prototype_of(ErrorClass::WasmLinkError),
         "WebAssembly",
         "globalThis.instantiate = WebAssembly.instantiate;",
         &format!("instantiate({IMPORT_MODULE_BYTES_JS}).catch(e => {{ globalThis.made = e; }});"),
@@ -195,7 +195,7 @@ fn wasm_link_error_prototype_traced() {
 #[test]
 fn wasm_runtime_error_prototype_traced() {
     check_prototype(
-        |vm| vm.inner.wasm_runtime_error_prototype,
+        |vm| vm.inner.error_prototype_of(ErrorClass::WasmRuntimeError),
         "WebAssembly",
         "globalThis.instantiate = WebAssembly.instantiate;",
         &format!(
