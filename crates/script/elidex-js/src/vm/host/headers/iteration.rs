@@ -36,23 +36,12 @@ impl HeadersState {
 
 /// Join every `StringId` in `values` with `", "` into a single
 /// interned `StringId` (WHATWG Fetch §2.2.2 header list get).
-/// Used by `Headers.get` for multi-valued headers and by
-/// `super::super::body_mixin::content_type_of` so `Blob.type` and
-/// `resp.headers.get('content-type')` always agree on the
-/// combined form — visibility is `pub(in crate::vm::host)`
-/// (re-exported via [`super`] so external callers stay at
-/// `super::headers::join_values_comma_space` without reaching
-/// into the `iteration` submodule).
-///
 /// **Caller contract**: `values` must be non-empty.  A zero-length
 /// input is a logic error (the caller should short-circuit to
 /// the "no matching header" sentinel before calling); the body
 /// still returns the empty interned string in that case, which
 /// is harmless but not a defined output.
-pub(in crate::vm::host) fn join_values_comma_space(
-    vm: &mut VmInner,
-    values: &[StringId],
-) -> StringId {
+pub(super) fn join_values_comma_space(vm: &mut VmInner, values: &[StringId]) -> StringId {
     if values.len() == 1 {
         return values[0];
     }

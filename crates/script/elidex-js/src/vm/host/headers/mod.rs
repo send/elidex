@@ -104,8 +104,9 @@ use super::super::{NativeFn, VmInner};
 // Re-exports — preserve the external `super::headers::*` paths after
 // the split so consumers in `host::*` (`request_response`, `fetch`,
 // `body_mixin`) keep working unchanged.
+use iteration::join_values_comma_space;
+pub(in crate::vm::host) use iteration::pair;
 pub(crate) use iteration::HeadersState;
-pub(in crate::vm::host) use iteration::{join_values_comma_space, pair};
 pub(in crate::vm::host) use parse_init::{fill_headers_from_init, to_byte_string, HeadersInit};
 pub(in crate::vm::host) use validation::validate_and_normalise;
 // `validate_and_normalise_name` stays inside the headers/ module —

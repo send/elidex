@@ -216,6 +216,7 @@ mod tests_math;
 mod tests_member_compound_assign;
 mod tests_member_compound_assign_gc;
 mod tests_member_reference;
+mod tests_mime;
 mod tests_mutation_observer;
 mod tests_named_node_map;
 mod tests_navigator;

@@ -239,10 +239,8 @@ fn validate_script(
     // Only the top-level classic worker algorithm exempts non-HTTP(S) URLs.
     if kind != ScriptKind::Dedicated || matches!(url.scheme(), "http" | "https") {
         let essence = elidex_api_fetch::script_mime_essence(content_type).unwrap_or_default();
-        if !elidex_api_fetch::is_javascript_mime_essence(essence) {
-            return Err(WorkerScriptError::InvalidMimeType(
-                essence.to_ascii_lowercase(),
-            ));
+        if !elidex_api_fetch::is_javascript_mime_essence(&essence) {
+            return Err(WorkerScriptError::InvalidMimeType(essence));
         }
     }
     Ok(String::from_utf8_lossy(body).to_string())

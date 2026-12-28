@@ -182,16 +182,7 @@ pub(super) fn clone_body(vm: &mut VmInner, id: ObjectId, target: ObjectId) -> Re
     Ok(())
 }
 
-/// Return the receiver's companion-Headers `Content-Type` value,
-/// or the empty `StringId` if absent.  Used by `.blob()` to seed
-/// the new Blob's `type`.
-///
-/// Multi-valued `Content-Type` headers are combined with `", "`
-/// so the returned string matches what
-/// `resp.headers.get('content-type')` would produce (WHATWG
-/// Fetch §5.2 "get").  Without this, `resp.headers.get` and
-/// `(await resp.blob()).type` could disagree on the same
-/// Response — a consumer-observable inconsistency.
+/// Fetch §5.3, get the MIME type for a request or response body.
 fn content_type_of(ctx: &mut NativeContext<'_>, id: ObjectId) -> super::super::value::StringId {
     let headers_id = match ctx.vm.get_object(id).kind {
         ObjectKind::Request => ctx.vm.request_states.get(&id).map(|s| s.headers_id),
@@ -203,28 +194,16 @@ fn content_type_of(ctx: &mut NativeContext<'_>, id: ObjectId) -> super::super::v
     let Some(headers_id) = headers_id else {
         return empty;
     };
-    // Collect every matching value in insertion order.  Typical
-    // responses have 0 or 1 `Content-Type` so the Vec allocation
-    // rarely grows.
-    let values: Vec<super::super::value::StringId> = ctx
-        .vm
-        .headers_states
-        .get(&headers_id)
-        .map(|state| {
-            state
-                .list()
-                .iter()
-                .filter(|(n, _)| *n == ct_name)
-                .map(|(_, v)| *v)
-                .collect()
-        })
-        .unwrap_or_default();
-    if values.is_empty() {
+    let Some(headers) = ctx.vm.headers_states.get(&headers_id) else {
         return empty;
-    }
-    // Share the exact algorithm `Headers.get` uses so the two
-    // surfaces cannot drift (WHATWG §5.2 combine).
-    super::headers::join_values_comma_space(ctx.vm, &values)
+    };
+    let values = headers
+        .list()
+        .iter()
+        .filter(|(name, _)| *name == ct_name)
+        .map(|(_, value)| ctx.vm.strings.get_utf8(*value));
+    elidex_plugin::MimeType::extract(values)
+        .map_or(empty, |mime| ctx.vm.strings.intern(&mime.serialize()))
 }
 
 // ---------------------------------------------------------------------------

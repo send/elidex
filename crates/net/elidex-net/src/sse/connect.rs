@@ -332,19 +332,14 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
     let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
 
     let fields = read_sse_fields(&mut reader).await?;
-    let mut content_type_ok = false;
+    let mut content_types = Vec::new();
     let mut location: Option<String> = None;
     let mut cors_headers = Vec::new();
     for line in fields.split('\n') {
         if let Some((name, value)) = line.split_once(':') {
             let name_lower = name.to_ascii_lowercase();
             match name_lower.as_str() {
-                "content-type" => {
-                    let mime = value.trim().split(';').next().unwrap_or("").trim();
-                    if mime.eq_ignore_ascii_case("text/event-stream") {
-                        content_type_ok = true;
-                    }
-                }
+                "content-type" => content_types.push(value),
                 "location" => {
                     location = Some(value.trim().to_string());
                 }
@@ -382,7 +377,9 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         )));
     }
 
-    if !content_type_ok {
+    if elidex_plugin::MimeType::extract(content_types)
+        .is_none_or(|m| m.essence() != "text/event-stream")
+    {
         return Err(SseConnectError::Fatal(
             "SSE: response Content-Type is not text/event-stream".to_string(),
         ));
@@ -425,6 +422,22 @@ mod tests {
             },
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn mime_record_stream_uses_all_content_types() {
+        let result = check_cors_headers(
+            "Access-Control-Allow-Origin: *\r\nContent-Type: text/plain",
+            false,
+        )
+        .await;
+        assert!(matches!(result, Err(SseConnectError::Fatal(_))));
+        assert!(check_cors_headers(
+            "Access-Control-Allow-Origin: *\r\nContent-Type: text/plain, TEXT/EVENT-STREAM",
+            false
+        )
+        .await
+        .is_ok());
     }
 
     #[tokio::test]
