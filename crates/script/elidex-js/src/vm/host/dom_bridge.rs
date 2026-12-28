@@ -422,6 +422,12 @@ pub(super) fn dom_api_error_to_vm_error(vm: &VmInner, err: DomApiError) -> VmErr
         DomApiErrorKind::TypeError => VmError::type_error(message),
         // DOMException variants — `SyntaxError` is a DOMException
         // name (WHATWG DOM §4.7), NOT the ECMA SyntaxError class.
+        DomApiErrorKind::WrongDocumentError => {
+            VmError::dom_exception(wk.dom_exc_wrong_document_error, message)
+        }
+        DomApiErrorKind::InvalidNodeTypeError => {
+            VmError::dom_exception(wk.dom_exc_invalid_node_type_error, message)
+        }
         DomApiErrorKind::SyntaxError => VmError::dom_exception(wk.dom_exc_syntax_error, message),
         DomApiErrorKind::NotFoundError => {
             VmError::dom_exception(wk.dom_exc_not_found_error, message)
@@ -669,6 +675,31 @@ mod tests {
             let err = arg_component_kind(Some(kind)).expect_err("non-Node must reject");
             assert!(matches!(err.kind, DomApiErrorKind::TypeError));
             assert!(err.message.contains("not a Node"));
+        }
+    }
+
+    #[test]
+    fn boundary_errors_map_to_named_dom_exceptions() {
+        let vm = crate::vm::Vm::new();
+        for (kind, expected) in [
+            (DomApiErrorKind::WrongDocumentError, "WrongDocumentError"),
+            (
+                DomApiErrorKind::InvalidNodeTypeError,
+                "InvalidNodeTypeError",
+            ),
+        ] {
+            assert_eq!(kind.to_string(), expected);
+            let error = dom_api_error_to_vm_error(
+                &vm.inner,
+                DomApiError {
+                    kind,
+                    message: String::new(),
+                },
+            );
+            let VmErrorKind::DomException { name } = error.kind else {
+                panic!("expected {expected}, got {:?}", error.kind);
+            };
+            assert_eq!(vm.inner.strings.get_utf8(name), expected);
         }
     }
 

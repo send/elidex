@@ -594,10 +594,10 @@ fn remove_range_with_non_current_throws() {
          other.setStart(root, 0); other.setEnd(root, 0);",
     )
     .unwrap();
-    let res = vm.eval("s.removeRange(other);");
-    assert!(
-        res.is_err(),
-        "removeRange with non-current Range must throw NotFoundError"
+    super::tests_range_stubs_validation::assert_name(
+        &mut vm,
+        "s.removeRange(other)",
+        "NotFoundError",
     );
     vm.unbind();
 }
@@ -803,11 +803,7 @@ fn add_range_after_unbind_throws_not_panics() {
     vm.eval("globalThis.s = window.getSelection(); globalThis.r = new Range();")
         .unwrap();
     vm.unbind();
-    let res = vm.eval("s.addRange(r)");
-    assert!(
-        res.is_err(),
-        "retained Selection.addRange after unbind must throw"
-    );
+    super::tests_range_stubs_validation::assert_name(&mut vm, "s.addRange(r)", "InvalidStateError");
 }
 
 #[test]
