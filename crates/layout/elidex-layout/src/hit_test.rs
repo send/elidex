@@ -5,7 +5,7 @@
 //! later DOM-order entities win (painter's order = front-most).
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::column_effects::{is_drawn_over, BoxEffects, ColumnEffects, InColumns};
+use elidex_layout_block::column_effects::{point_in_drawn, BoxEffects, ColumnEffects, InColumns};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_positioned};
 use elidex_layout_block::table_parts::is_table_row_track;
 use elidex_plugin::transform_math::{
@@ -14,10 +14,13 @@ use elidex_plugin::transform_math::{
 use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
 /// Result of a hit test.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitTestResult {
     /// The entity at the hit point (front-most in painter's order).
     pub entity: Entity,
+    /// The hit point in the coordinates of the entity's `LayoutBox`: without the scroll
+    /// and the transforms under which it is drawn.
+    pub point: Point,
 }
 
 /// Immutable query parameters for a hit test.
@@ -178,14 +181,14 @@ fn hit_test_box(
     let mut child_cumulative = ctx.cumulative;
     let mut effects = None;
     let outside = in_columns.as_ref().map(|(_, outside)| *outside);
-    let is_hit = if let (Some((InColumns::Broken(fragments), outside)), Some((_, style))) =
+    let local = if let (Some((InColumns::Broken(fragments), outside)), Some((_, style))) =
         (in_columns, box_and_style)
     {
         // A box that is broken over columns is hit in each fragment (css-break-3 §5.5).
         let (outer, perspective) = (&pass.columns, &ctx.perspective);
         let broken = BoxEffects::broken(entity, style, &fragments, outer, perspective);
         let broken = effects.insert(broken);
-        broken.is_hit(&fragments, outer, outside, point)
+        broken.hit_point(&fragments, outer, outside, point)
     } else {
         if let Some((area, style)) = box_and_style
             .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
@@ -195,18 +198,18 @@ fn hit_test_box(
             let Some(affine) = affine else { return };
             child_cumulative = mul_affine(ctx.cumulative, affine);
         }
-        border_box.is_some_and(|area| is_drawn_over(&area, child_cumulative, point))
+        border_box.and_then(|area| point_in_drawn(&area, child_cumulative, point))
     };
     if let Some(outside) = outside {
         // Without fragments its content can be in other columns than the box.
         effects.get_or_insert_with(|| BoxEffects::open(entity, box_and_style, &ctx.perspective));
         child_cumulative = outside;
     }
-    if is_hit
-        && can_be_hit(style_opt.as_deref())
-        && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
-    {
-        pass.result = Some(HitTestResult { entity });
+    if let Some(point) = local.filter(|_| {
+        can_be_hit(style_opt.as_deref())
+            && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
+    }) {
+        pass.result = Some(HitTestResult { entity, point });
     }
 
     let child_ctx = TransformContext {
@@ -346,6 +349,10 @@ fn is_block_or_float(dom: &EcsDom, entity: Entity) -> bool {
 }
 
 #[cfg(test)]
+#[path = "hit_test_point_tests.rs"]
+mod point_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use elidex_ecs::Attributes;
@@ -369,6 +376,11 @@ mod tests {
             ..Default::default()
         };
         let _ = dom.world_mut().insert_one(entity, style);
+    }
+
+    /// The front-most entity at `point`, without scroll.
+    fn entity_at(dom: &EcsDom, point: Point) -> Option<Entity> {
+        hit_test(dom, point).map(|hit| hit.entity)
     }
 
     #[test]
@@ -395,8 +407,8 @@ mod tests {
         let e = elem(&mut dom, "div");
         let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
-        let result = hit_test(&dom, Point::new(50.0, 30.0));
-        assert_eq!(result, Some(HitTestResult { entity: e }));
+        let result = entity_at(&dom, Point::new(50.0, 30.0));
+        assert_eq!(result, Some(e));
     }
 
     #[test]
@@ -412,12 +424,12 @@ mod tests {
         set_layout(&mut dom, inner, 50.0, 50.0, 50.0, 50.0);
 
         // Click inside inner.
-        let result = hit_test(&dom, Point::new(60.0, 60.0));
-        assert_eq!(result, Some(HitTestResult { entity: inner }));
+        let result = entity_at(&dom, Point::new(60.0, 60.0));
+        assert_eq!(result, Some(inner));
 
         // Click outside inner but inside outer.
-        let result = hit_test(&dom, Point::new(10.0, 10.0));
-        assert_eq!(result, Some(HitTestResult { entity: outer }));
+        let result = entity_at(&dom, Point::new(10.0, 10.0));
+        assert_eq!(result, Some(outer));
     }
 
     #[test]
@@ -436,8 +448,8 @@ mod tests {
         set_layout(&mut dom, a, 0.0, 0.0, 100.0, 100.0);
         set_layout(&mut dom, b, 50.0, 50.0, 100.0, 100.0);
 
-        let result = hit_test(&dom, Point::new(75.0, 75.0));
-        assert_eq!(result, Some(HitTestResult { entity: b }));
+        let result = entity_at(&dom, Point::new(75.0, 75.0));
+        assert_eq!(result, Some(b));
     }
 
     #[test]
@@ -454,8 +466,8 @@ mod tests {
         set_style(&mut dom, hidden, Display::None);
 
         // Hidden element should be skipped — parent wins.
-        let result = hit_test(&dom, Point::new(50.0, 50.0));
-        assert_eq!(result, Some(HitTestResult { entity: parent }));
+        let result = entity_at(&dom, Point::new(50.0, 50.0));
+        assert_eq!(result, Some(parent));
     }
 
     #[test]
@@ -467,17 +479,11 @@ mod tests {
         set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
 
         // Exactly at top-left corner.
-        assert_eq!(
-            hit_test(&dom, Point::new(10.0, 10.0)),
-            Some(HitTestResult { entity: e })
-        );
+        assert_eq!(entity_at(&dom, Point::new(10.0, 10.0)), Some(e));
         // Exactly at bottom-right (exclusive) — miss.
         assert_eq!(hit_test(&dom, Point::new(110.0, 60.0)), None);
         // Just inside bottom-right.
-        assert_eq!(
-            hit_test(&dom, Point::new(109.99, 59.99)),
-            Some(HitTestResult { entity: e })
-        );
+        assert_eq!(entity_at(&dom, Point::new(109.99, 59.99)), Some(e));
     }
 
     #[test]
@@ -519,8 +525,8 @@ mod tests {
             let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
             let behind = boxed(&mut dom, doc, rect, Visibility::Visible);
             let _invisible = boxed(&mut dom, doc, rect, visibility);
-            let hit = hit_test(&dom, Point::new(50.0, 50.0));
-            assert_eq!(hit, Some(HitTestResult { entity: behind }));
+            let hit = entity_at(&dom, Point::new(50.0, 50.0));
+            assert_eq!(hit, Some(behind));
         }
     }
 
@@ -533,7 +539,7 @@ mod tests {
         let behind = boxed(&mut dom, doc, outer, Visibility::Visible);
         let hidden = boxed(&mut dom, doc, outer, Visibility::Hidden);
         let child = boxed(&mut dom, hidden, inner, Visibility::Visible);
-        let hit = |x, y| hit_test(&dom, Point::new(x, y)).map(|hit| hit.entity);
+        let hit = |x, y| entity_at(&dom, Point::new(x, y));
         assert_eq!(hit(30.0, 30.0), Some(child));
         assert_eq!(hit(60.0, 60.0), Some(behind));
     }
@@ -546,8 +552,8 @@ mod tests {
         let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
         let parent = boxed(&mut dom, doc, rect, Visibility::Visible);
         let _child = boxed(&mut dom, parent, rect, Visibility::Hidden);
-        let hit = hit_test(&dom, Point::new(50.0, 50.0));
-        assert_eq!(hit, Some(HitTestResult { entity: parent }));
+        let hit = entity_at(&dom, Point::new(50.0, 50.0));
+        assert_eq!(hit, Some(parent));
     }
 
     /// An inline box with text, and a replaced box, in a line of a visible block.
@@ -598,8 +604,8 @@ mod tests {
             } else {
                 block
             };
-            let hit = hit_test(&dom, bb.center());
-            assert_eq!(hit, Some(HitTestResult { entity }), "{tag} {visibility:?}");
+            let hit = entity_at(&dom, bb.center());
+            assert_eq!(hit, Some(entity), "{tag} {visibility:?}");
         }
     }
 
@@ -632,8 +638,8 @@ mod tests {
         }
         let _ = root;
 
-        let result = hit_test(&dom, Point::new(250.0, 250.0));
-        assert_eq!(result, Some(HitTestResult { entity: deepest }));
+        let result = entity_at(&dom, Point::new(250.0, 250.0));
+        assert_eq!(result, Some(deepest));
     }
 
     #[test]
@@ -651,10 +657,7 @@ mod tests {
         let _ = dom.world_mut().insert_one(e, lb);
 
         // Border box: x=10, y=10, w=80, h=80 → [10,90) × [10,90).
-        assert_eq!(
-            hit_test(&dom, Point::new(10.0, 10.0)),
-            Some(HitTestResult { entity: e })
-        );
+        assert_eq!(entity_at(&dom, Point::new(10.0, 10.0)), Some(e));
         assert_eq!(hit_test(&dom, Point::new(9.0, 9.0)), None);
     }
 
@@ -702,8 +705,9 @@ mod tests {
                     point: Point::new(110.0, 20.0),
                     scroll: Vector::new(0.0, 80.0)
                 }
-            ),
-            Some(HitTestResult { entity: e })
+            )
+            .map(|hit| hit.entity),
+            Some(e)
         );
     }
 
@@ -766,8 +770,9 @@ mod tests {
                     point: Point::new(50.0, 25.0),
                     scroll: Vector::new(0.0, 500.0)
                 }
-            ),
-            Some(HitTestResult { entity: fixed })
+            )
+            .map(|hit| hit.entity),
+            Some(fixed)
         );
     }
 
@@ -809,7 +814,7 @@ mod tests {
                 scroll: Vector::new(0.0, 200.0),
             },
         );
-        assert_eq!(result, Some(HitTestResult { entity: parent }));
+        assert_eq!(result.map(|hit| hit.entity), Some(parent));
 
         // Without scroll, (50, 25) hits the fixed child (front-most).
         let result = hit_test_with_scroll(
@@ -819,7 +824,7 @@ mod tests {
                 scroll: Vector::<f32>::ZERO,
             },
         );
-        assert_eq!(result, Some(HitTestResult { entity: fixed }));
+        assert_eq!(result.map(|hit| hit.entity), Some(fixed));
     }
 
     #[test]
@@ -861,8 +866,9 @@ mod tests {
                     point: Point::new(50.0, 25.0),
                     scroll: Vector::new(-10.0, -10.0),
                 }
-            ),
-            Some(HitTestResult { entity: e })
+            )
+            .map(|hit| hit.entity),
+            Some(e)
         );
     }
 
@@ -935,7 +941,7 @@ mod tests {
                 scroll: Vector::new(0.0, 800.0),
             },
         );
-        assert_eq!(result, Some(HitTestResult { entity: high_z }));
+        assert_eq!(result.map(|hit| hit.entity), Some(high_z));
     }
 
     #[test]
@@ -984,7 +990,7 @@ mod tests {
         );
 
         // high-z should win
-        let result = hit_test(&dom, Point::new(50.0, 50.0));
-        assert_eq!(result, Some(HitTestResult { entity: high }));
+        let result = entity_at(&dom, Point::new(50.0, 50.0));
+        assert_eq!(result, Some(high));
     }
 }

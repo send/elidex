@@ -181,8 +181,8 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
 | `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/event_handlers.rs:374` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/event_handlers.rs:807` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
+| `elidex-shell/.../content/caret.rs` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
+| `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
 ### `elidex-render` — render residual → **C-3e** (29 reader sites, 21 rows)
@@ -225,6 +225,7 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:725` `emit_column_rules` | helper-param `&LayoutBox` | multicol column rules | | pending-migration | C-3e |
 | `builder/form.rs:93,208,314,367,385,425,502,528` (×8) | helper-param `&LayoutBox` | form-control chrome paint: `emit_form_control`, `emit_text_input`, `emit_password`, `emit_check_indicator`, `emit_button`, `emit_select`, `emit_caret`, `emit_selection_highlight` | shared profile (see 8-axis §C-3e) | pending-migration | C-3e |
+| `builder/form.rs` `with_field_layout` | get<&LayoutBox> → `.content` | text field layout for the caret position at a point and the caret x | screen-post-layout | pending-migration | C-3e |
 
 ### `elidex-ecs` — the seam (single site)
 
@@ -419,7 +420,7 @@ WHATWG HTML §7.4.6.4 step 3 substep 5 = cssom-view "scroll a target into view")
 dom-api ScrollIntoView** — decided **once** (seed 9). 7 **identity/lifetime** none. 8 **transform-basis**
 scroll target position → pre-transform (uncited).
 
-### C-3d — shell caret tracking (`event_handlers.rs:374`, `update_scroll_offset`)
+### C-3d — shell caret tracking (`caret.rs`, `update_scroll_offset`)
 
 1 **frame** frame-agnostic `content.size.width`. 2 **phase** screen-post-layout. 3 **boxless**
 box-absent → `None` → skip. 4 **source-vs-routing** N=1 (form controls are not multicol) →
@@ -427,7 +428,7 @@ routing-delta. 5 **reduction** **first/single** (content width). 6 **home+shape*
 per-entity. 7 **identity/lifetime** none. 8 **transform-basis** content size → pre-transform
 (`box_fragments` correct).
 
-### C-3d — shell iframe click-routing (`event_handlers.rs:807`, `try_route_click_to_iframe`)
+### C-3d — shell iframe click-routing (`event_handlers.rs`, `try_route_click_to_iframe`)
 
 1 **frame** doc-space `content.origin`, subtracted from the parent-frame click point to produce the
 child-frame-local point. 2 **phase** screen-post-layout (hit-test has already resolved `hit_entity`).

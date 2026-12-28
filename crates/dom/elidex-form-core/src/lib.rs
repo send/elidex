@@ -47,9 +47,7 @@ pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
 };
-pub use selection::{
-    collapse_selection, delete_selection, extend_selection, select_all, SetRangeTextError,
-};
+pub use selection::{delete_selection, extend_selection, select_all, SetRangeTextError};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
 pub use value_mode::{ValueMode, ValueSetAction};
 
@@ -430,7 +428,7 @@ pub struct FormControlState {
     /// Selection end (byte offset, for text controls).
     pub(crate) selection_end: usize,
     /// Selection direction.
-    pub selection_direction: SelectionDirection,
+    pub(crate) selection_direction: SelectionDirection,
     /// Composition text from IME (if active).
     pub composition_text: Option<String>,
     /// Selected index for `<select>` controls (-1 = no selection).
@@ -572,6 +570,12 @@ impl FormControlState {
         self.selection_end
     }
 
+    /// Returns the selection direction.
+    #[must_use]
+    pub fn selection_direction(&self) -> SelectionDirection {
+        self.selection_direction
+    }
+
     // ---- High-level editing methods ----
 
     /// Settle a freshly-established `self.value`: run the §4.10.5.1.x
@@ -583,7 +587,7 @@ impl FormControlState {
     /// **Policy-free** — it never moves the cursor to a spec-defined
     /// position; that is the caller's job at the two normative sites
     /// (HTML §4.10.5.4 `value`-setter step 5 → end, §4.10.5 type-change
-    /// step 9 → beginning) via `move_text_cursor_to`.  The clamp
+    /// step 9 → beginning) via [`Self::set_cursor`].  The clamp
     /// runs UNCONDITIONALLY (not only when sanitization changes the
     /// value), because a value-establishment that shortens `value`
     /// without sanitization further changing it would otherwise leave a
@@ -607,20 +611,6 @@ impl FormControlState {
         self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
         self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
         self.selection_end = util::snap_to_char_boundary(&self.value(), self.selection_end);
-    }
-
-    /// Move the text entry cursor to `pos`, unselect any selection, and
-    /// reset the selection direction to "none".
-    ///
-    /// Implements the cursor move shared by HTML §4.10.5.4 `value`-setter
-    /// step 5 (`pos = value.len()`, the end) and the §4.10.5 type-change
-    /// step 9 (`pos = 0`, the beginning).  `pos` is assumed in-bounds and
-    /// char-aligned (callers pass `value.len()` or `0`).
-    pub(crate) fn move_text_cursor_to(&mut self, pos: usize) {
-        self.cursor_pos = pos;
-        self.selection_start = pos;
-        self.selection_end = pos;
-        self.selection_direction = SelectionDirection::None;
     }
 
     /// Set the value via the IDL `value` setter (marks the control dirty).
@@ -653,7 +643,7 @@ impl FormControlState {
                              // cursor even though their `selectionStart` getter does not apply, so
                              // a stale `cursor_pos` would mis-place the next typed character.
         if self.kind.has_selectable_text() && self.api_value() != old_api_value {
-            self.move_text_cursor_to(self.value().len());
+            self.set_cursor(self.value().len());
         }
     }
 
@@ -753,7 +743,7 @@ impl FormControlState {
     pub fn insert_at_cursor(&mut self, text: &str) {
         let pos = self.safe_cursor_pos();
         self.edit_value(pos..pos, &text.into());
-        self.cursor_pos = pos + text.len();
+        self.set_cursor(pos + text.len());
         self.update_char_count();
     }
 
@@ -763,7 +753,7 @@ impl FormControlState {
         if pos > 0 {
             let prev = util::prev_char_boundary(&self.value(), pos);
             self.edit_value(prev..pos, &elidex_plugin::DomString::default());
-            self.cursor_pos = prev;
+            self.set_cursor(prev);
             self.update_char_count();
             true
         } else {
@@ -777,6 +767,7 @@ impl FormControlState {
         if pos < self.value().len() {
             let next = util::next_char_boundary(&self.value(), pos);
             self.edit_value(pos..next, &elidex_plugin::DomString::default());
+            self.set_cursor(pos);
             self.update_char_count();
             true
         } else {
@@ -808,31 +799,9 @@ impl FormControlState {
             scalar
         };
         self.edit_value(start..end, text);
-        self.cursor_pos = start + insert.len();
-        self.selection_start = self.cursor_pos;
-        self.selection_end = self.cursor_pos;
+        let cursor = start + insert.len();
+        self.set_cursor(cursor);
         self.update_char_count();
-    }
-
-    /// Set the cursor position (snapped to char boundary).
-    pub fn set_cursor(&mut self, pos: usize) {
-        self.cursor_pos = util::snap_to_char_boundary(&self.value(), pos);
-    }
-
-    /// Set the selection range (snapped to char boundaries).
-    pub fn set_selection(&mut self, start: usize, end: usize) {
-        self.selection_start = util::snap_to_char_boundary(&self.value(), start);
-        self.selection_end = util::snap_to_char_boundary(&self.value(), end);
-    }
-
-    /// Set the selection start (snapped to char boundary).
-    pub fn set_selection_start(&mut self, pos: usize) {
-        self.selection_start = util::snap_to_char_boundary(&self.value(), pos);
-    }
-
-    /// Set the selection end (snapped to char boundary).
-    pub fn set_selection_end(&mut self, pos: usize) {
-        self.selection_end = util::snap_to_char_boundary(&self.value(), pos);
     }
 
     /// Create a `FormControlState` from an element's tag name and attributes.

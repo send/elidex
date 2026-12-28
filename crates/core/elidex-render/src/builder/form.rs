@@ -1,6 +1,11 @@
 //! Form control rendering: text inputs, passwords, checkboxes, radios, buttons,
 //! textareas, selects.
 
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::ops::Range;
+
+use elidex_ecs::{EcsDom, Entity};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::{ComputedStyle, CssColor, LayoutBox, Rect};
 use elidex_text::{FontDatabase, ShapedTextWithFonts, UnicodeSegmentation};
@@ -151,47 +156,53 @@ pub(crate) fn emit_form_control(
     }
 }
 
-/// A line's byte offsets include inserted IME text. Passwords only expose
-/// the masked clusters to font selection, placement and cursor measurement.
+/// The text of a field as it is painted, with the IME text at the caret. Passwords
+/// only expose the masked clusters to font selection, placement and cursor measurement.
 struct FieldText<'a> {
-    text: std::borrow::Cow<'a, str>,
+    text: Cow<'a, str>,
     caret: usize,
-    selection: std::ops::Range<usize>,
-    composition: std::ops::Range<usize>,
+    selection: Range<usize>,
+    /// `None` for a password, whose IME text is not painted.
+    composition: Option<Range<usize>>,
+}
+
+/// Where the painted text has a byte position of the value. The caret has the whole of
+/// the IME text (`composition`, see [`FieldText`]); every other range is empty.
+fn painted(value: &str, composition: Option<&Range<usize>>, byte: usize) -> Range<usize> {
+    let Some(composition) = composition else {
+        let masks = value[..byte].chars().take(MAX_MASK_RENDER_CHARS).count();
+        let at = masks * PASSWORD_MASK_STR.len();
+        return at..at;
+    };
+    let after = byte + composition.len();
+    match byte.cmp(&composition.start) {
+        Ordering::Less => byte..byte,
+        Ordering::Equal => byte..after,
+        Ordering::Greater => after..after,
+    }
 }
 
 impl<'a> FieldText<'a> {
     fn new(fcs: &'a FormControlState) -> Self {
         let mut text = fcs.value();
         let caret = fcs.safe_cursor_pos();
-        let (mut start, mut end) = fcs.safe_selection_range();
-        if fcs.kind == FormControlKind::Password {
-            let masked =
-                |i| text[..i].chars().take(MAX_MASK_RENDER_CHARS).count() * PASSWORD_MASK_STR.len();
-            return Self {
-                caret: masked(caret),
-                selection: masked(start)..masked(end),
-                composition: 0..0,
-                text: PASSWORD_MASK_STR
-                    .repeat(fcs.char_count().min(MAX_MASK_RENDER_CHARS))
-                    .into(),
-            };
-        }
-        let mut composition = caret..caret;
-        if let Some(comp) = &fcs.composition_text {
-            text.to_mut().insert_str(caret, comp);
-            composition.end += comp.len();
-            if start >= caret {
-                start += comp.len();
-            }
-            if end > caret {
-                end += comp.len();
-            }
+        let ime = fcs.composition_text.as_deref().unwrap_or_default();
+        let composition = (fcs.kind != FormControlKind::Password).then(|| caret..caret + ime.len());
+        let painted = |byte| painted(&text, composition.as_ref(), byte);
+        let (start, end) = fcs.safe_selection_range();
+        let selection = painted(start).end..painted(end).start;
+        let painted_caret = painted(caret).start;
+        if composition.is_none() {
+            text = PASSWORD_MASK_STR
+                .repeat(fcs.char_count().min(MAX_MASK_RENDER_CHARS))
+                .into();
+        } else if !ime.is_empty() {
+            text.to_mut().insert_str(caret, ime);
         }
         Self {
             text,
-            caret,
-            selection: start..end,
+            caret: painted_caret,
+            selection,
             composition,
         }
     }
@@ -263,7 +274,195 @@ fn field_lines<'a>(
         .zip(text.splitn(if multiline { usize::MAX } else { 1 }, '\n'))
 }
 
-/// Emit text input, password or textarea, shaping each visible line once.
+/// A visible line of a field.
+struct FieldLine {
+    /// Its part of [`FieldText::text`], without the newline.
+    bytes: Range<usize>,
+    shaped: ShapedTextWithFonts,
+    /// Where its text starts on the baseline, with the scroll of the field.
+    origin: Point,
+    /// The width of the field, and the height for the caret and the selection.
+    rect: Rect,
+}
+
+/// The visible lines of a field, for its painting and for the positions in it.
+struct FieldLayout<'a> {
+    field: FieldText<'a>,
+    lines: Vec<FieldLine>,
+}
+
+impl<'a> FieldLayout<'a> {
+    /// Shape each visible line once.
+    fn new(
+        content: &Rect,
+        fcs: &'a FormControlState,
+        style: &ComputedStyle,
+        font_db: &FontDatabase,
+    ) -> Self {
+        let field = FieldText::new(fcs);
+        let multiline = fcs.kind == FormControlKind::TextArea;
+        let height = if multiline {
+            style.font_size * 1.2
+        } else {
+            content.size.height
+        };
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for (top, line) in field_lines(&field.text, multiline, content, height) {
+            let Some(shaped) = shape_label(font_db, style, line) else {
+                break;
+            };
+            let rect = Rect::new(
+                content.origin.x,
+                top,
+                content.size.width,
+                height.min(content.bottom() - top),
+            );
+            let origin = text_origin(&rect, fcs, shaped.metrics.ascent);
+            if multiline && origin.y > content.bottom() {
+                break;
+            }
+            let bytes = start..start + line.len();
+            start = bytes.end + 1;
+            lines.push(FieldLine {
+                bytes,
+                shaped,
+                origin,
+                rect,
+            });
+        }
+        Self { field, lines }
+    }
+
+    /// The x of a byte position of the painted text, or of the end of the line next to it.
+    fn x(&self, line: &FieldLine, byte: usize) -> f32 {
+        let Range { start, end } = line.bytes;
+        let text = &self.field.text[start..end];
+        line.origin.x + offset(&line.shaped, text, byte.clamp(start, end) - start)
+    }
+
+    /// The left edge and the width of the part of `range` in the line.
+    fn span(&self, line: &FieldLine, range: &Range<usize>) -> Option<(f32, f32)> {
+        if range.is_empty() || range.end <= line.bytes.start || range.start >= line.bytes.end {
+            return None;
+        }
+        let (a, b) = (self.x(line, range.start), self.x(line, range.end));
+        Some((a.min(b), (b - a).abs()))
+    }
+
+    /// The x of the caret if it is in this line.
+    fn caret_x(&self, line: &FieldLine) -> Option<f32> {
+        let caret = self.field.caret;
+        (line.bytes.start..=line.bytes.end)
+            .contains(&caret)
+            .then(|| self.x(line, caret))
+    }
+
+    /// The grapheme cluster boundary of the value that is painted nearest to `point`, in the
+    /// line at its height or else the nearest visible one. `None` without a visible line.
+    fn position_at(&self, fcs: &FormControlState, point: Point) -> Option<usize> {
+        let above = |line: &&FieldLine| line.rect.origin.y <= point.y;
+        let line = self.lines.iter().rfind(above).or(self.lines.first())?;
+        let value = fcs.value();
+        let composition = self.field.composition.as_ref();
+        let part = match composition {
+            Some(ime) => {
+                let unpainted = |byte: usize| byte - ime.len().min(byte.saturating_sub(ime.start));
+                unpainted(line.bytes.start)..unpainted(line.bytes.end)
+            }
+            None => 0..value.len(),
+        };
+        let clusters = value[part.clone()].grapheme_indices(true);
+        let ends = clusters.map(|(index, cluster)| part.start + index + cluster.len());
+        let boundaries: Vec<usize> = std::iter::once(part.start).chain(ends).collect();
+        let xs = |byte| {
+            let painted = painted(&value, composition, byte);
+            (self.x(line, painted.start), self.x(line, painted.end))
+        };
+        // In a line x only grows with the position, or only shrinks. Each x adds up the
+        // glyphs of the line, so ask for few of them.
+        let is_rtl = xs(part.end).1 < xs(part.start).0;
+        let next = boundaries.partition_point(|&byte| {
+            let (x, _) = xs(byte);
+            if is_rtl {
+                x > point.x
+            } else {
+                x < point.x
+            }
+        });
+        let distance = |byte| {
+            let (a, b) = xs(byte);
+            (a.min(b) - point.x).max(point.x - a.max(b)).max(0.)
+        };
+        boundaries[next.saturating_sub(1)..boundaries.len().min(next + 1)]
+            .iter()
+            .copied()
+            .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+    }
+}
+
+/// Run `read` with the layout of a text field, as it is painted. `None` for another entity.
+fn with_field_layout<R>(
+    dom: &EcsDom,
+    font_db: &FontDatabase,
+    entity: Entity,
+    read: impl FnOnce(&FieldLayout<'_>, &FormControlState) -> R,
+) -> Option<R> {
+    let world = dom.world();
+    let fcs = world.get::<&FormControlState>(entity).ok()?;
+    if !fcs.kind.has_selectable_text() {
+        return None;
+    }
+    let lb = world.get::<&LayoutBox>(entity).ok()?;
+    let style = world.get::<&ComputedStyle>(entity).ok()?;
+    let layout = FieldLayout::new(&lb.content, &fcs, &style, font_db);
+    Some(read(&layout, &fcs))
+}
+
+/// The byte position in the value of a text field that is painted nearest to `point`, in the
+/// coordinates of its `LayoutBox`: always a grapheme cluster boundary.
+#[must_use]
+pub fn text_field_position_at(
+    dom: &EcsDom,
+    font_db: &FontDatabase,
+    entity: Entity,
+    point: Point,
+) -> Option<usize> {
+    with_field_layout(dom, font_db, entity, |layout, fcs| {
+        layout.position_at(fcs, point)
+    })?
+}
+
+/// The caret of a text field in its line, measured from the start of the line without the
+/// scroll of the field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldCaret {
+    pub left: f32,
+    pub right: f32,
+    /// The right edge of the line, with room for a caret behind its text.
+    pub line_right: f32,
+}
+
+/// Where the caret of a text field is. `None` if its line is not visible.
+#[must_use]
+pub fn text_field_caret(
+    dom: &EcsDom,
+    font_db: &FontDatabase,
+    entity: Entity,
+) -> Option<FieldCaret> {
+    with_field_layout(dom, font_db, entity, |layout, _| {
+        layout.lines.iter().find_map(|line| {
+            let left = layout.caret_x(line)? - line.origin.x;
+            Some(FieldCaret {
+                left,
+                right: left + CARET_WIDTH,
+                line_right: line.shaped.total_advance + CARET_WIDTH,
+            })
+        })
+    })?
+}
+
+/// Emit text input, password or textarea.
 fn emit_text_input(
     lb: &LayoutBox,
     fcs: &FormControlState,
@@ -274,7 +473,8 @@ fn emit_text_input(
     caret_visible: bool,
 ) {
     let content = &lb.content;
-    let field = FieldText::new(fcs);
+    let layout = FieldLayout::new(content, fcs, style, font_db);
+    let field = &layout.field;
     if field.text.is_empty() && !fcs.placeholder.is_empty() && fcs.composition_text.is_none() {
         if let Some(shaped) = shape_label(font_db, style, &fcs.placeholder) {
             let origin = text_origin(content, fcs, shaped.metrics.ascent);
@@ -287,59 +487,36 @@ fn emit_text_input(
                 dl,
             );
         }
-        return;
     }
-    let multiline = fcs.kind == FormControlKind::TextArea;
-    let height = if multiline {
-        style.font_size * 1.2
-    } else {
-        content.size.height
-    };
-    let mut start = 0;
-    for (top, line) in field_lines(&field.text, multiline, content, height) {
-        let Some(shaped) = shape_label(font_db, style, line) else {
-            return;
-        };
-        let baseline = top + shaped.metrics.ascent;
-        if multiline && baseline > content.bottom() {
-            break;
-        }
-        let rect = Rect::new(
-            content.origin.x,
-            top,
-            content.size.width,
-            height.min(content.bottom() - top),
-        );
-        let origin = text_origin(&rect, fcs, shaped.metrics.ascent);
-        let end = start + line.len();
-        let x = |pos: usize| origin.x + offset(&shaped, line, pos.clamp(start, end) - start);
-        let span = |range: &std::ops::Range<usize>| {
-            if range.is_empty() || range.end <= start || range.start >= end {
-                return None;
-            }
-            let (a, b) = (x(range.start), x(range.end));
-            Some((a.min(b), (b - a).abs()))
-        };
-        if let Some((left, width)) = span(&field.selection) {
+    for line in &layout.lines {
+        if let Some((left, width)) = layout.span(line, &field.selection) {
             dl.push(DisplayItem::SolidRect {
-                rect: content_vspan_rect(&rect, left, width),
+                rect: content_vspan_rect(&line.rect, left, width),
                 color: SELECTION_COLOR,
             });
         }
-        emit_horizontal(&shaped, origin, style.font_size, style.color, font_db, dl);
-        if let Some((left, width)) = span(&field.composition) {
+        let origin = line.origin;
+        emit_horizontal(
+            &line.shaped,
+            origin,
+            style.font_size,
+            style.color,
+            font_db,
+            dl,
+        );
+        let composition = field.composition.as_ref();
+        if let Some((left, width)) = composition.and_then(|range| layout.span(line, range)) {
             dl.push(DisplayItem::SolidRect {
-                rect: Rect::new(left, baseline + 2., width, 1.),
+                rect: Rect::new(left, origin.y + 2., width, 1.),
                 color: style.color,
             });
         }
-        if is_focused && caret_visible && (start..=end).contains(&field.caret) {
+        if let Some(x) = layout.caret_x(line).filter(|_| is_focused && caret_visible) {
             dl.push(DisplayItem::SolidRect {
-                rect: content_vspan_rect(&rect, x(field.caret), CARET_WIDTH),
+                rect: content_vspan_rect(&line.rect, x, CARET_WIDTH),
                 color: style.color,
             });
         }
-        start = end + 1;
     }
 }
 

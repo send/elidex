@@ -183,7 +183,9 @@ pub(super) fn set_selection_start(
         // to `value.len()` for over-length input (= spec "set it to the
         // length"), so no separate UTF-16-length clamp is needed.
         let byte = utf16_to_byte_offset(&state.value(), n);
-        state.set_selection_start(byte);
+        let end = state.selection_end().max(byte);
+        let direction = state.selection_direction();
+        state.set_selection_range(byte, end, direction);
     }
     Ok(())
 }
@@ -211,7 +213,8 @@ pub(super) fn set_selection_end(
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         // `n` is a UTF-16 code-unit offset (HTML §4.10.20) → byte.
         let byte = utf16_to_byte_offset(&state.value(), n);
-        state.set_selection_end(byte);
+        let (start, direction) = (state.selection_start(), state.selection_direction());
+        state.set_selection_range(start, byte, direction);
     }
     Ok(())
 }
@@ -225,7 +228,7 @@ pub(super) fn get_selection_direction(ctx: &mut NativeContext<'_>, entity: Entit
     let dir = dom
         .world()
         .get::<&FormControlState>(entity)
-        .map(|s| s.selection_direction)
+        .map(|s| s.selection_direction())
         .unwrap_or(SelectionDirection::None);
     let s = match dir {
         SelectionDirection::Forward => "forward",
@@ -246,7 +249,8 @@ pub(super) fn set_selection_direction(
     });
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.selection_direction = dir;
+        let (start, end) = (state.selection_start(), state.selection_end());
+        state.set_selection_range(start, end, dir);
     }
 }
 
@@ -288,8 +292,7 @@ pub(super) fn set_selection_range(
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         let byte_start = utf16_to_byte_offset(&state.value(), start);
         let byte_end = utf16_to_byte_offset(&state.value(), end);
-        state.set_selection(byte_start, byte_end);
-        state.selection_direction = dir;
+        state.set_selection_range(byte_start, byte_end, dir);
     }
     Ok(())
 }

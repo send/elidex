@@ -5,6 +5,7 @@
 
 mod browser_channel;
 pub(crate) use browser_channel::BrowserChannel;
+mod caret;
 #[cfg(test)]
 mod caret_tests;
 mod drain_host;

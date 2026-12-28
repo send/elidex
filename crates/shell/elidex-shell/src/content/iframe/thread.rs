@@ -245,7 +245,10 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
             event.cancelable = false;
         }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
-        pipeline.dispatch_event(&mut event);
+        let prevented = pipeline.dispatch_event(&mut event);
+        if event_type == "mousedown" {
+            crate::content::caret::place_on_mousedown(pipeline, &hit, click, prevented);
+        }
     }
 }
 

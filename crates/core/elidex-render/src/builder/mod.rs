@@ -46,6 +46,7 @@ fn group_alpha(style: &ComputedStyle) -> Option<f32> {
 use crate::display_list::DisplayItem;
 pub use backgrounds::{BackgroundSite, BackgroundUse, BackgroundUses};
 pub(super) use bidi::bidi_visual_order;
+pub use form::{text_field_caret, text_field_position_at, FieldCaret};
 pub(super) use glyph::{families_as_refs, place_glyphs_vertical};
 pub(super) use inline::{emit_inline_run, StyledTextSegment};
 pub use paged::{build_paged_display_lists, build_paged_display_lists_interleaved};
