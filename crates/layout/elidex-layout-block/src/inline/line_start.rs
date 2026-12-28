@@ -2,6 +2,7 @@
 
 use elidex_plugin::WhiteSpace;
 
+use super::whitespace::allows_soft_wraps;
 use super::{is_collapsible_space, InlineItem, StyledRun};
 
 /// The number of boxes around a box, up to the block container, and its `white-space`.
@@ -36,7 +37,8 @@ pub(super) fn store_ancestor(items: &mut [InlineItem], since: &mut Level, around
 ///
 /// At white space in text its own box decides. The spaces of `pre` do not disappear at the end
 /// of a line, so at them, as between two other characters and after an atomic, the nearest
-/// common ancestor does.
+/// common ancestor does. A line can start at an atomic after such white space if either allows
+/// it: the opportunity before an atomic is there beside the one of the space.
 pub(super) fn settle_line_starts(items: &mut [InlineItem]) {
     let mut ancestor = Level::NONE;
     // Whether the last content is text, and the `white-space` of the space at its end.
@@ -53,7 +55,9 @@ pub(super) fn settle_line_starts(items: &mut [InlineItem]) {
         }
         let disappears = own.filter(|own| *own != WhiteSpace::Pre);
         let leading = disappears.filter(|_| after_text && text.starts_with(is_collapsible_space));
-        before.1 = leading.or(space).unwrap_or(ancestor.1);
+        let at_atomic = own.is_none() && allows_soft_wraps(ancestor.1);
+        let of_space = leading.or(space).filter(|_| !at_atomic);
+        before.1 = of_space.unwrap_or(ancestor.1);
         ancestor = Level::NONE;
         after_text = own.is_some();
         space = disappears.filter(|_| text.ends_with(is_collapsible_space));

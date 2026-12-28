@@ -245,6 +245,17 @@ fn an_atomic_asks_the_same_ancestor_as_text() {
                 &[Span(NoWrap, &[Atomic(20.0), Span(NoWrap, &[Atomic(30.0)])])],
                 &[&[A(20.0), A(30.0)]],
             ),
+            // The opportunity before the atomic is not that of the space.
+            (
+                Normal,
+                &[Span(NoWrap, &[Text("AA ")]), Atomic(20.0)],
+                &[&[T("AA")], &[A(20.0)]],
+            ),
+            (
+                Normal,
+                &[Span(NoWrap, &[Text("AA "), Atomic(20.0)])],
+                &[&[T("AA "), A(20.0)]],
+            ),
         ],
     );
 }
