@@ -154,16 +154,26 @@ pub(crate) fn try_delete(
     key_sid: StringId,
 ) -> Option<Result<bool, VmError>> {
     let entity = entity_from_id(vm, id)?;
-    if let Err(e) = try_get(vm, id, key_sid)? {
-        return Some(Err(e));
-    }
+    let value = match try_get(vm, id, key_sid)? {
+        Ok(JsValue::String(value)) => value,
+        Ok(_) => return None,
+        Err(e) => return Some(Err(e)),
+    };
     let mark = vm.element_queue_length();
+    let name = elidex_dom_api::element::camel_to_data_attr(&vm.strings.dom_string(key_sid));
+    let qname = vm.strings.intern_dom(&name);
+    let mut ctx = NativeContext::new_call(vm);
+    let snap =
+        super::element_attrs::snapshot_attr_wrapper_with_value(&ctx, entity, qname, Some(value));
     let result = invoke_dom_api(
-        &mut NativeContext::new_call(vm),
+        &mut ctx,
         "dataset.delete",
         entity,
         &[JsValue::String(key_sid)],
     );
+    if result.is_ok() {
+        super::element_attrs::freeze_detached_attr_wrapper(&mut ctx, entity, &snap);
+    }
     let thrown = result
         .as_ref()
         .map_or_else(VmError::thrown_value, |_| JsValue::Undefined);

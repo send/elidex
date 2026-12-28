@@ -134,7 +134,8 @@ fn ol_set_reversed(
             &[JsValue::String(attr_sid), empty_value],
         )
     } else {
-        invoke_dom_api(ctx, "removeAttribute", entity, &[JsValue::String(attr_sid)])
+        super::element_attrs::attr_remove(ctx, entity, "reversed");
+        Ok(JsValue::Undefined)
     }
 }
 

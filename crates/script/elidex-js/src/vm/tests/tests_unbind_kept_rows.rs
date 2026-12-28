@@ -728,6 +728,7 @@ fn attr_arm(arm: &str, next: Rows<'_>) -> Result<(), String> {
          if (a.value !== '1' || el.getAttributeNode('x') !== a) throw new Error('attr');",
     );
     page.vm.unbind();
+    page.vm.inner.collect_garbage();
     page.bind();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         check_rows(&mut page.vm, arm, next);
@@ -741,7 +742,6 @@ fn attr_arm(arm: &str, next: Rows<'_>) -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "#11-dom-api-attr-entity-model-unification"]
 fn t14_attr_held_across_turns() {
     let arms = [
         attr_arm(
@@ -800,4 +800,99 @@ fn labels_held_across_brackets_follow_the_control() {
     page.vm.unbind();
     page.bind();
     page.setup("var l=document.createElement('label'); l.append(i); if(held.length!==1 || held[0]!==l) throw Error();");
+}
+
+#[test]
+fn attr_registration_ends_when_owner_is_despawned() {
+    let mut page = Page::new();
+    page.setup("var el = document.createElement('div'); el.setAttribute('x','1'); var a = el.getAttributeNode('x');");
+    let JsValue::Object(id) = page.vm.eval("a").unwrap() else {
+        panic!()
+    };
+    let owner = page.vm.inner.attr_states[&id].owner;
+    page.vm.unbind();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 1);
+    assert!(page.dom.destroy_entity(owner));
+    page.bind();
+    page.vm.unbind();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 0);
+    page.vm.inner.collect_garbage();
+    page.bind();
+    page.setup(
+        "if(a.name !== 'x' || a.value !== '' || a.ownerElement !== null) throw Error(); \
+        var dst = document.createElement('div'); \
+        if(dst.setAttributeNode(a) !== null || dst.getAttributeNode('x') !== a) throw Error();",
+    );
+    page.vm.unbind();
+}
+
+#[test]
+fn attr_gc_drops_unreachable_state_with_its_weak_registration() {
+    let mut page = Page::new();
+    page.setup("var el = document.createElement('div'); el.setAttribute('x','1'); el.getAttributeNode('x');");
+    let JsValue::Object(id) = page.vm.eval("el.getAttributeNode('x')").unwrap() else {
+        panic!()
+    };
+    let owner = page.vm.inner.attr_states[&id].owner;
+    page.setup("el = null;");
+    assert!(page.vm.host_data().unwrap().remove_wrapper(owner).is_some());
+    page.vm.inner.collect_garbage();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 0);
+    assert!(!page.vm.inner.attr_states.contains_key(&id));
+    page.vm.unbind();
+}
+
+#[test]
+fn attr_removed_outside_vm_can_be_attached_again() {
+    for dst in ["el", "document.createElement('div')"] {
+        let mut page = Page::new();
+        page.setup("var el = document.createElement('dialog'); el.setAttribute('open','1'); var a=el.getAttributeNode('open');");
+        let JsValue::Object(id) = page.vm.eval("a").unwrap() else {
+            panic!()
+        };
+        let owner = page.vm.inner.attr_states[&id].owner;
+        page.vm.unbind();
+        assert!(page.dom.remove_attribute(owner, "open").is_some());
+        page.bind();
+        page.setup(&format!("var dst={dst}; if(dst.setAttributeNode(a)!==null || dst.getAttributeNode('open')!==a || a.value!=='' || a.ownerElement!==dst || (dst!==el && el.getAttributeNode('open')!==null)) throw Error();"));
+        page.vm.unbind();
+    }
+}
+
+#[test]
+fn attr_held_after_owner_registration_gc() {
+    let mut page = Page::new();
+    page.setup("var el=document.createElement('div'); el.setAttribute('x','old'); var a=el.getAttributeNode('x'); el=null;");
+    let JsValue::Object(id) = page.vm.eval("a").unwrap() else {
+        panic!()
+    };
+    let owner = page.vm.inner.attr_states[&id].owner;
+    assert!(page.vm.host_data().unwrap().remove_wrapper(owner).is_some());
+    page.vm.inner.collect_garbage();
+    page.setup("if(a.ownerElement.getAttributeNode('x')!==a || a.value!=='old') throw Error();");
+    page.vm.unbind();
+}
+
+#[test]
+fn select_freezes_only_removed_registrations_in_optgroup() {
+    let mut page = Page::new();
+    page.setup(
+        r"
+        var s=document.createElement('select'); s.multiple=true;
+        var g=s.appendChild(document.createElement('optgroup'));
+        function opt(v) {
+            var o=g.appendChild(document.createElement('option'));
+            o.setAttribute('value',v); o.setAttribute('selected',v); return o;
+        }
+        var first=opt('a'), second=opt('b'), third=opt('c');
+        var a=first.getAttributeNode('selected'), b=second.getAttributeNode('selected');
+        s.value='a';
+        if(first.getAttributeNode('selected')!==a || b.value!=='b' || b.ownerElement!==null ||
+           third.hasAttribute('selected')) throw Error();
+    ",
+    );
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 1);
+    page.setup("s.selectedIndex=0; if(a.ownerElement!==null || !first.hasAttribute('selected')) throw Error();");
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 0);
+    page.vm.unbind();
 }

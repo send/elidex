@@ -70,7 +70,7 @@ const SOURCE_COMPUTED: u8 = 1;
 /// (source 0/1) and `ObjectKind::CSSRuleStyleDeclaration` (Rule source,
 /// keyed by `(sheet, rule_id)` instead of a single `Entity`).  Rule
 /// source is read-only in PR-B; mutators are silent no-ops (deferred
-/// to slot `#11-css-rule-style-mutation` — write-back requires
+/// to slot `#11-css-rule-mutation` — write-back requires
 /// Selector + Declaration serialisers to round-trip the rule's
 /// `source_text`).
 #[derive(Clone, Copy)]
@@ -344,7 +344,7 @@ fn native_style_css_text_set(
         // Computed / Rule sources: silent no-op (read-only declaration
         // blocks).  Strict-mode TypeError surfacing deferred — slot
         // `#11-style-readonly-strict-throw` (Computed) /
-        // `#11-css-rule-style-mutation` (Rule).
+        // `#11-css-rule-mutation` (Rule).
         StyleReceiver::Computed(_) | StyleReceiver::Rule { .. } => Ok(JsValue::Undefined),
     }
 }
@@ -617,13 +617,7 @@ pub(super) fn native_html_element_get_style(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let entity =
-        super::event_target::require_receiver(ctx, this, "HTMLElement", "style", |kind| {
-            matches!(kind, elidex_ecs::NodeKind::Element)
-        })?
-        .ok_or_else(|| {
-            VmError::type_error("Failed to execute 'style' on 'HTMLElement': Illegal invocation")
-        })?;
+    let entity = super::html_element_proto::require_html_element_receiver(ctx, this, "style")?;
     let id = ctx.vm.alloc_or_cached_style(entity);
     Ok(JsValue::Object(id))
 }

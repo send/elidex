@@ -144,19 +144,15 @@ impl VmInner {
             None,
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        // `style` accessor — returns an identity-preserving Inline
-        // `CSSStyleDeclaration` wrapper backed by the element's
-        // `InlineStyle` ECS component (CSSOM §6.6).  Read-only: per
-        // spec, `el.style = "color: red"` is a no-op (the style
-        // attribute setter shape lives at the IDL layer below the
-        // declaration block, and CSSOM does not surface a setter on
-        // `Element.style` itself — `style.cssText = "..."` is the
-        // intended write path).
+        // CSSOM ElementCSSInlineStyle [PutForwards=cssText].
         self.install_accessor_pair(
             proto_id,
             self.well_known.style,
             super::css_style_declaration::native_html_element_get_style,
-            None,
+            Some(|ctx, this, args| {
+                require_html_element_receiver(ctx, this, "style")?;
+                super::dom_bridge::put_forwards(ctx, this, args, "style", "cssText")
+            }),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         // Event-handler IDL attributes (WHATWG HTML §8.1.8.2.1):
@@ -397,7 +393,7 @@ fn native_html_element_blur(
 /// HTMLElement.prototype.focus.call(textNode);    // TypeError
 /// HTMLElement.prototype.focus.call(divElement);  // OK
 /// ```
-fn require_html_element_receiver(
+pub(super) fn require_html_element_receiver(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &'static str,

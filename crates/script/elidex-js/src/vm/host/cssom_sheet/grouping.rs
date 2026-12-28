@@ -100,7 +100,14 @@ impl VmInner {
                     native_style_rule_selector_text_get,
                     Some(super::native_style_rule_selector_text_set),
                 ),
-                (self.well_known.style, native_style_rule_style_get, None),
+                (
+                    self.well_known.style,
+                    native_style_rule_style_get,
+                    Some(|ctx, this, args| {
+                        super::require_style_rule_receiver(ctx, this, "style")?;
+                        super::super::dom_bridge::put_forwards(ctx, this, args, "style", "cssText")
+                    }),
+                ),
             ],
             &[],
         );

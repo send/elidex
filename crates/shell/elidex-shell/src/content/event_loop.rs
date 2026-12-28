@@ -18,8 +18,8 @@ use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 
 pub(super) fn run_event_loop(state: &mut ContentState) {
     let mut last_frame = Instant::now();
-    // One `pump_turn` per event-loop turn; `Break` stops the loop (Shutdown /
-    // channel disconnect). Extracted so a test can drive turns one at a time and
+    // One `pump_turn` per event-loop turn; `Break` stops the loop (the document has
+    // ended / channel disconnect). Extracted so a test can drive turns one at a time and
     // observe the Phase-1-enqueue / Phase-2-apply task boundary across turns
     // (`pump_turn_applies_enqueued_traversal_on_a_later_turn`).
     while pump_turn(state, &mut last_frame).is_continue() {}
@@ -42,6 +42,8 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// ticks it without a poll-interval delay. A frame element's `load` event that is
 /// still to fire folds in too. Timer deadlines only shorten the wait: the poll
 /// interval is an upper bound because periodic work (caret blink) runs on poll turns.
+/// While the page is visible, a render that a prompt left ([`ContentState::render_owed`])
+/// ends the wait at the next frame, as an animation frame does.
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,
@@ -61,7 +63,8 @@ pub(super) fn idle_wait_timeout(
         .min()
         .map(|d| d.saturating_duration_since(now));
         if state.system_visible
-            && (state.pipeline.needs_animation_frame()
+            && (state.render_owed
+                || state.pipeline.needs_animation_frame()
                 || iframe::any_iframe_needs_animation_frame(state))
         {
             let next_frame = last_frame + FRAME_INTERVAL;
@@ -102,13 +105,13 @@ fn wait_for_browser(
 /// Process ONE event-loop turn as the message-held skeleton (plan
 /// `docs/plans/2026-07-session-history-slice-A-pump-turn-drain-unification.md` §4):
 /// (1) intake ONE message and HOLD it (buffer-first, else one bounded wait);
-/// (2) if it is a `Shutdown`, tear down before any Phase-2 work (:49); (3) apply the
+/// (2) if it is a `Close` or a `Shutdown`, tear down before any Phase-2 work (:49); (3) apply the
 /// deferred traversal + settle its `popstate`-staged SAME-document sync intent
 /// (`drain_synchronous_updates`, NOT a cross-document nav — that defers to step 6)
 /// (:416 / :73); (4) dispatch the held message; (5) frame tick; (6) the R9 bottom
 /// full drain (the sole cross-document-nav drain). One ordered intake, no separate
 /// replay channel. Returns
-/// [`ControlFlow::Break`] to stop the loop (Shutdown / channel disconnect),
+/// [`ControlFlow::Break`] to stop the loop (the document has ended / channel disconnect),
 /// [`ControlFlow::Continue`] otherwise.
 pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> ControlFlow<()> {
     // `idle_wait_timeout` never exceeds the poll interval, so this caps nothing.
@@ -168,7 +171,8 @@ fn pump_turn_within(
             let timeout = idle_wait_timeout(state, *last_frame, now).min(max_wait);
             wait_for_browser(state, now + timeout)?
         } else {
-            // Buffer non-empty: FIFO one-per-turn re-delivery. A channel `Shutdown` must NOT be
+            // Buffer non-empty: FIFO one-per-turn re-delivery. What is said here of `Shutdown`
+            // holds for `Close` too (`BrowserToContent::is_close`). A channel `Shutdown` must NOT be
             // starved behind the buffer OR behind earlier channel work (teardown-priority, step 2),
             // so scan the channel for one — but BOUND the scan to the messages present at turn
             // start (`channel.len()`), mirroring the Phase-2 drain's snapshot bound. Without the
@@ -185,7 +189,7 @@ fn pump_turn_within(
                     break Some(state.deferred_reentrant_messages.remove(0));
                 }
                 match state.channel.try_recv() {
-                    Ok(BrowserToContent::Shutdown) => break Some(BrowserToContent::Shutdown),
+                    Ok(close) if close.is_close() => break Some(close),
                     Ok(other) => {
                         state.deferred_reentrant_messages.push(other);
                         bound -= 1;
@@ -199,16 +203,22 @@ fn pump_turn_within(
         };
 
         // === Step 2: teardown-priority (plan §4 :49) ===
-        // A `Shutdown` already in hand is handled BEFORE any Phase-2 work — no
+        // A `Close` or `Shutdown` already in hand is handled BEFORE any Phase-2 work — no
         // `popstate` handler / cross-document load runs on a closing tab. Decided on
-        // the ALREADY-HELD message, so no channel peek is needed (`Shutdown` is a unit
-        // variant — reconstruct it for dispatch). elidex teardown-priority policy,
+        // the ALREADY-HELD message, so no channel peek is needed. If the user refuses a
+        // `Close`, the turn goes on without a message. elidex teardown-priority policy,
         // permitted by §8.1.7.3 step 2.1 (the event loop picks "one such task queue,
         // chosen in an implementation-defined manner").
-        if matches!(msg, Some(BrowserToContent::Shutdown)) {
-            handle_message(BrowserToContent::Shutdown, state);
-            return ControlFlow::Break(());
-        }
+        let msg = match msg {
+            Some(close) if close.is_close() => {
+                handle_message(close, state);
+                if state.pipeline.is_destroyed() {
+                    return ControlFlow::Break(());
+                }
+                None
+            }
+            other => other,
+        };
 
         // === Step 3: Phase-2 apply + popstate SAME-document sync settle ===
         // Phase 2 (§7.4.6.1 *apply the history step*) applies ONLY the traversals a
@@ -265,7 +275,7 @@ fn pump_turn_within(
         }
 
         // === Step 4: dispatch the HELD message (after Phase-2 + same-doc settle) ===
-        // `msg` is non-`Shutdown` here (step 2 exited on `Shutdown`). It dispatches
+        // `msg` is no `Close` or `Shutdown` here (step 2 took it). It dispatches
         // AFTER the queued traversal applied (step 3) — so a direct `Navigate` can
         // never overtake a queued traversal (:416) — and after the popstate
         // same-document intent was settled — so a rebuild here cannot sever it (:73).
@@ -273,7 +283,7 @@ fn pump_turn_within(
         // navigation is still pending here, so a held input hits the pre-nav document;
         // that nav applies below at step 6.
         if let Some(msg) = msg {
-            // `handle_message` returns `false` on `Shutdown` (already excluded) — the
+            // `handle_message` returns `false` on `Close` / `Shutdown` (already excluded) — the
             // `false`/`Break` path stays for the recv contract's completeness.
             if !handle_message(msg, state) {
                 return ControlFlow::Break(());
@@ -378,6 +388,9 @@ fn pump_turn_within(
         if iframe::any_iframe_needs_render(state) {
             needs_render = true;
         }
+
+        // A listener that only moved the focus changes no version.
+        needs_render |= state.render_owed;
 
         if needs_render {
             *last_frame = now;

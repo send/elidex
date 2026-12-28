@@ -234,7 +234,11 @@ pub enum EventPayload {
     /// Wheel event data.
     Wheel(WheelEventInit),
     /// HTML §7.4.2.4 fires a BeforeUnloadEvent at Window.
-    BeforeUnload,
+    BeforeUnload {
+        /// The `returnValue` attribute (HTML §7.2.7.7): empty when the event is created. A
+        /// dispatch by the user agent leaves here what the listeners set last.
+        return_value: String,
+    },
     /// Scroll event (no additional data — target is the scroll container).
     Scroll,
     /// Cross-document message event data (WHATWG HTML §9.4.3, §9.2, §9.3).

@@ -18,6 +18,10 @@ pub const TRANSIENT_ACTIVATION_DURATION: Duration = Duration::from_secs(5);
 /// there is no transient activation.
 struct UserActivation(Instant);
 
+/// A Window has *sticky activation* (HTML §6.4.1): the user has activated it at least once.
+/// It is no part of [`UserActivation`], because a consumption leaves it.
+struct StickyActivation;
+
 impl EcsDom {
     /// Create a Window root entity (WHATWG HTML §7.2.2).
     ///
@@ -64,8 +68,8 @@ impl EcsDom {
         }
     }
 
-    /// Set the last activation timestamp of `window` to `now` (HTML §6.4.2,
-    /// *activation notification* step 5.1).
+    /// Set the last activation timestamp of `window` to `now`, and give it sticky activation
+    /// (HTML §6.4.2, *activation notification* steps 5.1 and 5.3).
     ///
     /// # Panics
     ///
@@ -73,7 +77,7 @@ impl EcsDom {
     pub fn notify_user_activation(&mut self, window: Entity, now: Instant) {
         debug_assert_eq!(self.node_kind(window), Some(NodeKind::Window));
         self.world
-            .insert_one(window, UserActivation(now))
+            .insert(window, (UserActivation(now), StickyActivation))
             .expect("live window");
     }
 
@@ -83,6 +87,12 @@ impl EcsDom {
         self.world
             .get::<&UserActivation>(window)
             .is_ok_and(|last| last.0 <= now && now < last.0 + TRANSIENT_ACTIVATION_DURATION)
+    }
+
+    /// Whether `window` has *sticky activation* (HTML §6.4.1). Nothing ends it.
+    #[must_use]
+    pub fn has_sticky_activation(&self, window: Entity) -> bool {
+        self.world.satisfies::<&StickyActivation>(window)
     }
 
     /// *Consume user activation* of this one `window` (HTML §6.4.2, step 5). The caller

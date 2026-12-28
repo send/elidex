@@ -228,7 +228,7 @@ fn unload_targets_the_document_and_beforeunload_the_window() {
         window.addEventListener('unload', record);
         </script></body>",
     );
-    p.fire_beforeunload();
+    let _ = p.fire_beforeunload();
     let _ = p.unload();
     assert_eq!(
         probe_body_attr(&p, "data-unload").as_deref(),

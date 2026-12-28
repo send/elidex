@@ -9,7 +9,11 @@ use winit::window::WindowAttributes;
 use elidex_render::Picture;
 use wgpu::{Instance, InstanceDescriptor};
 
+use super::tab::Tab;
+use super::unload_prompt::UnloadPrompt;
 use super::RenderState;
+use crate::chrome::{ChromeAction, ChromeState, TabBarInfo, TabBarPosition};
+use crate::ipc::UnloadAnswer;
 
 /// Create the window, GPU context, and Vello renderer.
 ///
@@ -316,31 +320,63 @@ fn with_frame<T: Default>(
     result
 }
 
-/// Render with tab bar + chrome bar, returning all chrome actions.
-///
-/// Used in threaded (multi-tab) mode.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn handle_redraw_with_tabs(
-    state: &mut RenderState,
-    picture: &Picture,
-    content: Option<elidex_render::ContentPlacement>,
-    chrome: &mut crate::chrome::ChromeState,
+/// What the user did in the chrome during one pass of egui.
+#[derive(Default)]
+pub(super) struct TabsOutput {
+    /// The answer to the prompt of the active tab.
+    pub(super) answer: Option<UnloadAnswer>,
+    pub(super) actions: Vec<ChromeAction>,
+}
+
+/// Build the tab bar, the chrome bar and the open prompt of the active tab.
+pub(super) fn tabs_ui(
+    ui: &mut egui::Ui,
+    chrome: &mut ChromeState,
     can_go_back: bool,
     can_go_forward: bool,
-    tab_infos: &[crate::chrome::TabBarInfo],
-    tab_position: crate::chrome::TabBarPosition,
-) -> Vec<crate::chrome::ChromeAction> {
-    with_frame(state, picture, content, |ui| {
-        let mut actions = Vec::new();
-        // Tab bar (must be added before chrome bar for correct Top layout).
-        if let Some(action) = crate::chrome::build_tab_bar(ui, tab_infos, tab_position) {
-            actions.push(action);
-        }
-        // Chrome bar (address + nav buttons).
-        if let Some(action) = chrome.build(ui, can_go_back, can_go_forward) {
-            actions.push(action);
-        }
-        actions
+    mut prompt: Option<&mut UnloadPrompt>,
+    tab_infos: &[TabBarInfo],
+    tab_position: TabBarPosition,
+) -> TabsOutput {
+    let by_key = prompt
+        .as_ref()
+        .and_then(|prompt| prompt.read_keys(ui.ctx()));
+    let mut actions = Vec::new();
+    // Tab bar (must be added before chrome bar for correct Top layout).
+    if let Some(action) = crate::chrome::build_tab_bar(ui, tab_infos, tab_position) {
+        actions.push(action);
+    }
+    // Chrome bar (address + nav buttons).
+    if let Some(action) = chrome.build(ui, can_go_back, can_go_forward) {
+        actions.push(action);
+    }
+    let by_click = prompt.as_mut().and_then(|prompt| prompt.show(ui));
+    TabsOutput {
+        answer: by_key.or(by_click),
+        actions,
+    }
+}
+
+/// Render the active tab with the tab bar, the chrome bar and its prompt.
+///
+/// Used in threaded (multi-tab) mode.
+pub(super) fn handle_redraw_with_tabs(
+    state: &mut RenderState,
+    tab: &mut Tab,
+    content: Option<elidex_render::ContentPlacement>,
+    tab_infos: &[TabBarInfo],
+    tab_position: TabBarPosition,
+) -> TabsOutput {
+    with_frame(state, &tab.picture, content, |ui| {
+        tabs_ui(
+            ui,
+            &mut tab.chrome,
+            tab.can_go_back,
+            tab.can_go_forward,
+            tab.unload_prompt.as_mut(),
+            tab_infos,
+            tab_position,
+        )
     })
 }
 
@@ -348,14 +384,14 @@ pub(super) fn handle_redraw_with_tabs(
 ///
 /// When `chrome` is provided, the chrome UI is built and rendered on top of
 /// the Vello content using `LoadOp::Load` to preserve the blit output.
-/// Returns any [`ChromeAction`](crate::chrome::ChromeAction) requested by the user.
+/// Returns any [`ChromeAction`] requested by the user.
 pub(super) fn handle_redraw(
     state: &mut RenderState,
     picture: &Picture,
-    chrome: Option<&mut crate::chrome::ChromeState>,
+    chrome: Option<&mut ChromeState>,
     can_go_back: bool,
     can_go_forward: bool,
-) -> Option<crate::chrome::ChromeAction> {
+) -> Option<ChromeAction> {
     // Legacy/inline + empty-tab fallback paint full-surface at identity (no
     // chrome inset to reserve).
     with_frame(state, picture, None, |ui| {
