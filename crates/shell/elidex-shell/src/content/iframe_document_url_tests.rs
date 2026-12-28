@@ -156,7 +156,7 @@ fn a_navigation_of_a_frame_thread_carries_the_top_level_creation_url() {
             &capture_routes().0,
             &SecurityOrigin::from_url(&url("https://parent.example/")),
             |url, viewport, grant, inputs, storage| {
-                crate::document_activation::build_url_with_handle(
+                crate::document_activation::prepare_url_with_handle(
                     url,
                     viewport,
                     grant,
@@ -276,7 +276,7 @@ fn frame_thread_keeps_navigated_storage_in_its_vm() {
         &SecurityOrigin::from_url(&url(PARENT)),
         |url, viewport, grant, inputs, storage| {
             assert!(storage.is_none());
-            crate::document_activation::build_url_with_handle(
+            crate::document_activation::prepare_url_with_handle(
                 url,
                 viewport,
                 grant,
