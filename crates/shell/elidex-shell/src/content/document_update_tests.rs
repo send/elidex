@@ -191,7 +191,6 @@ fn an_intersection_in_a_frame_with_its_own_thread_calls_the_observer_of_the_fram
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts: Vec<_> = run_oop_and_collect_posts(entry)
