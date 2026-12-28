@@ -128,3 +128,55 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
     assert_eq!(vm.eval(rebound).unwrap(), JsValue::Boolean(true));
     vm.unbind();
 }
+
+#[test]
+fn assigned_slot_reuses_one_projection_after_slot_free_insert() {
+    use super::{bind_vm, build_doc, EcsDom, JsValue, SessionCore, Vm};
+    use elidex_ecs::{Attributes, ShadowRootMode};
+
+    for n in [64, 1_000] {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let doc = build_doc(&mut dom);
+        let html = dom.get_first_child(doc).unwrap();
+        let body = dom.get_first_child(html).unwrap();
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(body, host));
+        for _ in 0..n {
+            let text = dom.create_text_ownerless_fixture("x");
+            assert!(dom.append_child(host, text));
+        }
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        assert!(dom.append_child(root, slot));
+        let extra = dom.create_text_ownerless_fixture("y");
+        assert!(dom.append_child(root, extra));
+        let before = dom.slot_work_fixture()[0];
+        let builds = dom.slot_projection_work_fixture()[0];
+        // SAFETY: the world and session remain stationary and untouched until unbind.
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        let result = vm
+            .eval(
+                r"
+            var h = document.body.firstChild, slot = h.shadowRoot.firstChild;
+            var matches = 0;
+            for (var node = h.firstChild; node; node = node.nextSibling)
+                if (node.assignedSlot === slot) matches++;
+            String(matches)
+        ",
+            )
+            .unwrap();
+        vm.unbind();
+        let JsValue::String(id) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(vm.inner.strings.get_utf8(id), n.to_string());
+        let edges = dom.slot_work_fixture()[0] - before;
+        assert!(edges <= 8 * n, "{edges} edges for {n} assignedSlot reads");
+        assert!(dom.slot_projection_work_fixture()[0] - builds <= 1);
+    }
+}

@@ -414,7 +414,7 @@ fn generated_cell_without_text_is_a_cell() {
             page.style(before, Display::TableCell);
             page.dom
                 .world_mut()
-                .insert_one(before, elidex_ecs::PseudoElementMarker)
+                .insert_one(before, elidex_ecs::PseudoElementMarker::Before)
                 .unwrap();
             let cell = page.add(parent, Display::TableCell);
             page.layout();

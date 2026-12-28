@@ -190,7 +190,11 @@ impl KeepaliveClass {
                 let Some((ready_state, conn_id)) = vm
                     .host_data
                     .as_deref()
-                    .and_then(|hd| hd.event_source_states.get(&target))
+                    .and_then(|hd| {
+                        hd.event_source_states
+                            .get(&target)
+                            .filter(|s| hd.owns_event_source(s.conn_id, target))
+                    })
                     .map(|s| (s.ready_state, s.conn_id))
                 else {
                     return false;

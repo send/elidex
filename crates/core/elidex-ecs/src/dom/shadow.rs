@@ -371,15 +371,23 @@ impl EcsDom {
     /// - Otherwise -> normal `children()`
     #[must_use]
     pub fn composed_children(&self, entity: Entity) -> Vec<Entity> {
+        self.projected_children(entity)
+            .unwrap_or_else(|| self.children(entity))
+    }
+
+    /// Direct children replacing the physical list, or `None` to iterate it in place.
+    /// A shadow root can replace the list even when the root itself is empty.
+    #[must_use]
+    pub fn projected_children(&self, entity: Entity) -> Option<Vec<Entity>> {
         if let Some(root) = self.get_shadow_root(entity) {
-            return self.children(root);
+            return Some(self.children(root));
         }
         if self.is_slot_element(entity) {
             let (members, status) = self.direct_slot_children(entity);
             if !members.is_empty() || status.is_err() {
-                return members;
+                return Some(members);
             }
         }
-        self.children(entity)
+        None
     }
 }

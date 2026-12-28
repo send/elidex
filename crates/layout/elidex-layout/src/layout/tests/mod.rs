@@ -40,6 +40,7 @@ mod positioned_root;
 mod provenance;
 mod references;
 mod row_flex_height;
+mod shadow_positioned;
 mod table_cell_sizes;
 mod table_columns;
 mod table_fixup;

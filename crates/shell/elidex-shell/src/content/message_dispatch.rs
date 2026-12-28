@@ -31,20 +31,21 @@ fn input_placement_stale(placement_seq: u64, state: &ContentState) -> bool {
     placement_seq < state.applied_viewport_seq
 }
 
-/// Apply device facts (dppx / `prefers-color-scheme`) carried by a delivery to the JS
-/// bridge, guarded by the `facts_seq` high-water mark — the facts analog of the
-/// `SetViewport` `seq` guard. Returns `true` iff the facts were **fresh and actually
-/// changed** a bridge value (so the caller must re-evaluate media queries); `false` for a
-/// stale or value-unchanged delivery (no re-eval needed).
+/// Apply the device facts carried by a delivery, guarded by the `facts_seq`
+/// high-water mark — the facts analog of the `SetViewport` `seq` guard. A new
+/// window geometry goes to the engine at once. Returns `true` iff the facts were
+/// **fresh and changed dppx or `prefers-color-scheme`**, so the caller must
+/// re-evaluate media queries and repaint; `false` for a stale delivery, an
+/// unchanged one and a change of the geometry alone.
 ///
 /// Two guards, mirroring `SetViewport`'s pair:
-/// - **Staleness** (`facts_seq ≤ applied_facts_seq`): an older DPI/theme change already
+/// - **Staleness** (`facts_seq ≤ applied_facts_seq`): an older change already
 ///   folded into the facts the build read from the cell. Re-applying would flash the
 ///   document backward (and fire a spurious MQL `change`) before a later queued fact
 ///   restores the latest. The value-guard cannot catch this — an older fact that
 ///   *differs* from the freshly-seeded bridge passes it.
 /// - **Value-guard**: a construction-seeded tab's resume-time fan-out repeats facts it
-///   was born with; only a real change needs a re-eval.
+///   was born with; only a real change of dppx or color-scheme needs a re-eval.
 ///
 /// The high-water mark advances on **any** fresh generation (even a value-unchanged one)
 /// so a later equal-`facts_seq` delivery is correctly judged stale (the `SetViewport`
@@ -56,14 +57,20 @@ fn apply_device_facts(
     color_scheme: elidex_css::media::ColorScheme,
     dppx: f64,
     facts_seq: u64,
+    geometry: elidex_script_session::WindowGeometry,
 ) -> bool {
     if facts_seq <= state.applied_facts_seq {
         return false;
     }
     state.applied_facts_seq = facts_seq;
+    // Before any event this delivery fires, so that its listeners read it.
+    if geometry != state.pipeline.device_facts.geometry {
+        state.pipeline.device_facts.geometry = geometry;
+        state.pipeline.runtime.set_window_geometry(geometry);
+    }
     // Value-guard against the shell-owned facts SoT (B20 — the getterless VM can no
     // longer answer). On a real change, fold the new values into `state.pipeline.device_facts`
-    // so the caller's `set_media_environment` push reads them; the actual VM push +
+    // so the caller's `set_media_environment` push reads them; that VM push +
     // MQL re-eval happen in the arms, not here.
     if dppx != state.pipeline.device_facts.dppx
         || color_scheme != state.pipeline.device_facts.color_scheme
@@ -166,6 +173,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             color_scheme,
             dppx,
             facts_seq,
+            geometry,
         } => {
             // Reconcile this FIFO delivery with the build's cell-read (the `ViewportCell`
             // high-water mark), then with CSSOM View. Size and device facts are applied
@@ -192,9 +200,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             state.applied_viewport_seq = seq;
 
             // (iii) Apply the carried device facts (the `facts_seq` staleness + value
-            // guards live in the shared helper). Returns whether they actually changed —
+            // guards live in the shared helper). Returns whether dppx or the scheme changed —
             // the single re-eval below must run if **either** the size or the facts did.
-            let facts_changed = apply_device_facts(state, color_scheme, dppx, facts_seq);
+            let facts_changed = apply_device_facts(state, color_scheme, dppx, facts_seq, geometry);
 
             // (iv) Size value-guard — per CSSOM View §13.1 "run the resize steps"
             // (#document-run-the-resize-steps) step 1, a `resize` event fires only when the
@@ -210,7 +218,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 && (width != state.pipeline.viewport.width
                     || height != state.pipeline.viewport.height);
 
-            // Nothing to apply (a same-size, same-facts fan-out) → no re-eval, no repaint.
+            // Same size, and no fact that a media query reads changed → no re-eval, no repaint.
             if !size_changed && !facts_changed {
                 return true;
             }
@@ -267,15 +275,16 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             color_scheme,
             dppx,
             facts_seq,
+            geometry,
         } => {
             // Per-window device facts for a **facts-only** frame (the producer sends
             // `SetViewport` instead, carrying the facts atomically, when the size also
             // changes — so this never co-occurs with a size change). Activates
             // `window.devicePixelRatio` + `prefers-color-scheme` and re-evaluates
             // `@media (resolution | prefers-color-scheme)`. The `facts_seq` staleness +
-            // value guards live in the shared `apply_device_facts`; a real change needs
-            // one re-eval + repaint (no `resize` — the size is unchanged).
-            if apply_device_facts(state, color_scheme, dppx, facts_seq) {
+            // value guards live in the shared `apply_device_facts`; a change of dppx or the
+            // scheme needs one re-eval + repaint (no `resize` — the size is unchanged).
+            if apply_device_facts(state, color_scheme, dppx, facts_seq, geometry) {
                 // Push the settled facts (viewport unchanged — carry the current size)
                 // to the engine, then report MQL `change` flips (CSSOM View §4.2) in one
                 // batch bracket. No `resize` — the size did not change. `matchMedia`

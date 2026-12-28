@@ -937,6 +937,10 @@ impl VmInner {
         #[cfg(feature = "engine")]
         self.register_structured_clone_global();
 
+        // `btoa` / `atob` (HTML §8.3).
+        #[cfg(feature = "engine")]
+        self.register_base64_utility_methods();
+
         // `WebAssembly` namespace (WASM JS API §5, slot `#11-wasm-vm`
         // / D-16).  Stage 2 ships the namespace shell + `Module` ctor
         // + 3 error classes + `validate` + `compile`; Stage 3 will

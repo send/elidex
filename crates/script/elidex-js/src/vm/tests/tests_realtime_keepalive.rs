@@ -808,3 +808,5 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
         );
     });
 }
+
+mod connection_ids;

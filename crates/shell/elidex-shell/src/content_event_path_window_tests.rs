@@ -43,6 +43,37 @@ fn lifecycle_document_ready_reaches_the_window() {
     assert_eq!(probe_body_attr(&p, "data-ready").as_deref(), Some("true"));
 }
 
+/// Web IDL §3.7.7: a call without a receiver acts on the realm's global object,
+/// in a page and in its frame.
+#[test]
+fn bare_listeners_run_when_a_page_and_its_frame_load() {
+    const SCRIPT: &str = "<script>
+        const log = [];
+        const note = e => {
+            log.push(e.type, e.currentTarget === window);
+            document.body.setAttribute('data-log', log.join());
+        };
+        addEventListener('DOMContentLoaded', note);
+        addEventListener('load', note);
+        </script>";
+    const LOADED: Option<&str> = Some("DOMContentLoaded,true,load,true");
+    let (p, _network) = build_main_document(&format!("<body>{SCRIPT}</body>"));
+    assert_eq!(probe_body_attr(&p, "data-log").as_deref(), LOADED);
+
+    let (mut state, _browser) =
+        build_test_content_state_with_url("<body><iframe></iframe></body>", base());
+    let frame = iframe_entity(&state);
+    state
+        .pipeline
+        .dom
+        .set_attribute(frame, "srcdoc", format!("<body>{SCRIPT}</body>"));
+    assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    assert_eq!(
+        probe_body_attr(&in_process_entry(&state).pipeline, "data-log").as_deref(),
+        LOADED
+    );
+}
+
 #[test]
 fn visibility_change_bubbles_from_the_document_to_its_window() {
     let (mut state, _browser) = build_test_content_state_with_url("<body></body>", base());

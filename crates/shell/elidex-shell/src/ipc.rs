@@ -9,18 +9,23 @@ use std::sync::{Arc, Mutex, PoisonError};
 use elidex_css::media::ColorScheme;
 use elidex_plugin::{Point, Size, Vector};
 use elidex_render::PictureUpdate;
-use elidex_script_session::DocumentTarget;
+use elidex_script_session::{DocumentTarget, WindowGeometry};
 
 pub use elidex_plugin::{channel_pair, LocalChannel};
 
 /// Browser-published per-window **device facts**: the device-pixel ratio
 /// (`window.devicePixelRatio` — CSSOM View §4 — / `@media (resolution)` — Media
-/// Queries L5 §5.1) and the `prefers-color-scheme` preference (Media Queries L5
-/// §12.5). Orthogonal to the viewport *size* — a
+/// Queries L5 §5.1), the `prefers-color-scheme` preference (Media Queries L5
+/// §12.5) and the window's geometry (`screenX`, `outerWidth`, `screen.width`).
+/// Orthogonal to the viewport *size* — a
 /// pure-scale change the OS absorbs (physical size changes, CSS-logical size
 /// preserved) shifts `dppx` without a `size_logical` generation — so they ride the
 /// [`ViewportCell`] beside `{ size, seq }` but are change-detected independently of
 /// `seq` (C3 D3). Content-agnostic CSS px / preference values, never winit types.
+///
+/// elidex-css does not evaluate `device-width` / `device-height` (Media Queries L5
+/// §A), so a change of the screen's size re-evaluates nothing; whoever adds them
+/// changes that too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeviceFacts {
     /// Device pixel ratio (`window.scale_factor()`), the `@media (resolution)` dppx.
@@ -33,8 +38,11 @@ pub struct DeviceFacts {
     pub color_scheme: ColorScheme,
     /// `prefers-reduced-motion` preference (Media Queries L5 §12.1). No portable
     /// winit producer exists, so this is always `NoPreference` today; a real
-    /// producer is deferred to slot `#11-screen-monitor-dimensions-producer`.
+    /// producer is deferred to slot `#11-screen-monitor-dimensions-producer`
+    /// (which also keeps the `VisualViewport` producer).
     pub reduced_motion: elidex_css::media::ReducedMotion,
+    /// Where the client window is, how big it is and how big its monitor is.
+    pub geometry: WindowGeometry,
 }
 
 impl DeviceFacts {
@@ -59,6 +67,7 @@ impl Default for DeviceFacts {
             dppx: 1.0,
             color_scheme: ColorScheme::Light,
             reduced_motion: elidex_css::media::ReducedMotion::default(),
+            geometry: WindowGeometry::default(),
         }
     }
 }
@@ -71,7 +80,8 @@ impl Default for DeviceFacts {
 pub struct DeviceDelta {
     /// `size_logical` changed → a new viewport generation (seq bumped).
     pub size_changed: bool,
-    /// `dppx` and/or `color_scheme` changed → device facts to re-broadcast.
+    /// Some device fact changed → device facts to re-broadcast. Whether content
+    /// re-evaluates anything for it is the content thread's question.
     pub facts_changed: bool,
 }
 
@@ -85,13 +95,13 @@ pub struct ViewportSnapshot {
     pub size: Size,
     /// Monotonic `size_logical`-generation seq (see [`ViewportCell`]).
     pub seq: u64,
-    /// Latest device facts (dppx / color-scheme).
+    /// Latest device facts.
     pub facts: DeviceFacts,
     /// Monotonic **device-facts** generation, independent of `seq` (a pure-scale
     /// change bumps `facts_seq` but not `seq`, D3). It is the high-water mark a
     /// content build records so a queued *older* `SetDeviceFacts` — already folded
     /// into the `facts` this build read from the cell — is dropped instead of
-    /// replaying a stale color-scheme/dppx backward (the facts analog of the `seq`
+    /// replaying a stale fact backward (the facts analog of the `seq`
     /// staleness guard `SetViewport` carries).
     pub facts_seq: u64,
 }
@@ -351,17 +361,20 @@ pub enum BrowserToContent {
         /// The device-facts generation for the carried facts (independent of `seq`,
         /// D3); dropped by the content when `≤` its facts high-water mark.
         facts_seq: u64,
+        /// The settled window geometry, under the same `facts_seq` guard.
+        geometry: WindowGeometry,
     },
     /// Per-window device facts changed (C3): the device-pixel ratio
-    /// (`window.devicePixelRatio` / `@media (resolution)`) and/or the
-    /// `prefers-color-scheme` preference. **No size `seq`** — these are orthogonal to
+    /// (`window.devicePixelRatio` / `@media (resolution)`), the
+    /// `prefers-color-scheme` preference and/or the window's geometry. Only the
+    /// first two are re-evaluated and repainted for. **No size `seq`** — these are orthogonal to
     /// the `size_logical` generation ([`ViewportCell::publish_device_state`], D3), so a
     /// pure-scale change the OS absorbs delivers facts without dropping queued input.
     /// Carries its **own** `facts_seq` (the device-facts generation, independent of the
     /// size `seq`): the content thread drops a delivery whose `facts_seq` is `≤` its
     /// build-time facts high-water mark — a queued older fact already folded into the
     /// facts the build read from the cell — so a navigation racing rapid DPI/theme
-    /// changes does not replay an obsolete color-scheme/dppx backward (the facts analog
+    /// changes or window moves does not replay an obsolete fact backward (the facts analog
     /// of `SetViewport`'s `seq`). One unified variant (not one per fact, D5): a single
     /// content re-eval + repaint when a `ScaleFactorChanged` co-occurs with a theme
     /// toggle. A future `prefers-reduced-motion` producer extends this variant rather
@@ -375,6 +388,9 @@ pub enum BrowserToContent {
         /// delivery corresponds to. Dropped when `≤` the content thread's build-time
         /// facts high-water mark.
         facts_seq: u64,
+        /// The window geometry. A change of it alone is handed to the engine
+        /// and re-evaluates nothing.
+        geometry: WindowGeometry,
     },
     /// Navigate back in history.
     GoBack,

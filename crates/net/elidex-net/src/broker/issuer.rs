@@ -242,49 +242,93 @@ impl Scope {
         label: &'static str,
         deadline: std::time::Instant,
     ) -> (NetworkHandle, Result<(), RegistrationError>) {
+        match self
+            .begin_issue(control, parent, label, deadline)
+            .and_then(PendingIssue::wait)
+        {
+            Ok(handle) => (handle, Ok(())),
+            Err(error) => {
+                let (mut handle, result) = rejected(error);
+                handle.scope = self.clone();
+                handle.control_tx = control.clone();
+                (handle, result)
+            }
+        }
+    }
+
+    pub(super) fn begin_issue(
+        &self,
+        control: &Arc<Control>,
+        parent: Option<u64>,
+        label: &'static str,
+        deadline: std::time::Instant,
+    ) -> Result<PendingIssue, RegistrationError> {
         let pending = super::renderer::Pending::default();
-        let (response_tx, response_rx) = pending.channel();
-        let failed = |error| {
-            let (mut handle, result) = rejected(error);
-            handle.scope = self.clone();
-            handle.control_tx = control.clone();
-            (handle, result)
-        };
-        let registration = match self.0.registry.start(
+        let (output, events) = pending.channel();
+        let registration = self.0.registry.start(
             parent.unwrap_or(self.0.id),
             control,
-            response_tx.clone(),
+            output.clone(),
             label,
             deadline,
-        ) {
-            Ok(pending) => pending,
-            Err(error) => return failed(error),
-        };
-        let client_id = registration.id();
-        let sender = match registration.receive() {
-            Ok(sender) => sender,
-            Err(error) => return failed(error),
-        };
-        (
-            NetworkHandle {
-                client_id,
+        )?;
+        Ok(PendingIssue {
+            endpoint: Endpoint {
+                client_id: registration.id(),
                 scope: self.clone(),
-                request_tx: sender,
-                control_tx: control.clone(),
-                local_output: Some(response_tx),
-                response_rx,
-                buffered: std::cell::RefCell::default(),
-                unregistered: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                control: control.clone(),
+                output,
+                events,
                 pending,
-                #[cfg(feature = "test-hooks")]
-                mock_responses: None,
-                #[cfg(feature = "test-hooks")]
-                recorded_requests: None,
-                #[cfg(feature = "test-hooks")]
-                recorded_outgoing: None,
             },
-            Ok(()),
-        )
+            registration,
+        })
+    }
+}
+
+pub(super) struct PendingIssue {
+    pub(super) registration: super::register::PendingRegistration,
+    pub(super) endpoint: Endpoint,
+}
+
+impl PendingIssue {
+    pub(super) fn wait(self) -> Result<NetworkHandle, RegistrationError> {
+        self.registration
+            .receive()
+            .map(|sender| self.endpoint.connect(sender))
+    }
+}
+
+pub(super) struct Endpoint {
+    client_id: u64,
+    scope: Scope,
+    control: Arc<Control>,
+    output: super::renderer::Output,
+    events: crossbeam_channel::Receiver<super::renderer::Notice>,
+    pending: super::renderer::Pending,
+}
+
+impl Endpoint {
+    pub(super) fn connect(self, sender: super::requests::RequestSender) -> NetworkHandle {
+        NetworkHandle {
+            client_id: self.client_id,
+            next_ws: std::cell::Cell::default(),
+            next_sse: std::cell::Cell::default(),
+            scope: self.scope,
+            request_tx: sender,
+            control_tx: self.control,
+            local_output: Some(self.output),
+            response_rx: self.events,
+            buffered: std::cell::RefCell::default(),
+            unregistered: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            pending: self.pending,
+            #[cfg(feature = "test-hooks")]
+            mock_responses: None,
+            #[cfg(feature = "test-hooks")]
+            recorded_requests: None,
+            #[cfg(feature = "test-hooks")]
+            recorded_outgoing: None,
+        }
     }
 }
 

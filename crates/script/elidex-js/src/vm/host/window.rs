@@ -50,9 +50,12 @@ use super::super::value::{
 use super::super::VmInner;
 use super::window_viewport::{
     native_window_get_device_pixel_ratio, native_window_get_inner_height,
-    native_window_get_inner_width, native_window_get_screen, native_window_get_scroll_x,
-    native_window_get_scroll_y, native_window_get_visual_viewport, native_window_scroll_by,
-    native_window_scroll_to,
+    native_window_get_inner_width, native_window_get_outer_height, native_window_get_outer_width,
+    native_window_get_screen, native_window_get_screen_left, native_window_get_screen_top,
+    native_window_get_screen_x, native_window_get_screen_y, native_window_get_scroll_x,
+    native_window_get_scroll_y, native_window_get_visual_viewport, native_window_move_by,
+    native_window_move_to, native_window_resize_by, native_window_resize_to,
+    native_window_scroll_by, native_window_scroll_to,
 };
 
 /// `window.focus()` — WHATWG HTML §6.6.6 Focus management APIs, the `Window`
@@ -74,6 +77,15 @@ pub(super) fn native_window_focus(
     if let Some(host) = ctx.vm.host_data.as_deref_mut() {
         host.request_window_focus();
     }
+    Ok(JsValue::Undefined)
+}
+
+/// HTML §6.6.6 `window.blur()`: "The blur() method steps are to do nothing."
+fn native_window_blur(
+    _ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
     Ok(JsValue::Undefined)
 }
 
@@ -204,10 +216,10 @@ impl VmInner {
 
 /// Web IDL §3.7.6, for the getter and the setter of a regular attribute: a null
 /// or undefined receiver is the global object, any other non-Window is a
-/// TypeError. The other Window accessors, here and in
+/// TypeError. Some of the Window accessors, here and in
 /// `window_viewport.rs`, do not check yet
 /// (`#11-vm-host-receiver-brand-check-unification`).
-fn require_window_receiver(
+pub(super) fn require_window_receiver(
     ctx: &NativeContext<'_>,
     this: JsValue,
     attribute: &str,
@@ -502,7 +514,8 @@ impl VmInner {
 
     /// Define the own accessor properties of a Window's global object:
     /// `window`, `document`, `location` and `top`, which are
-    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name`, `origin`, with
+    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name`, the
+    /// `[Replaceable]` `origin` and client window attributes, with
     /// compat the attributes of `WINDOW_COMPAT_OWN_ACCESSORS`, and the event
     /// handler attributes.
     /// Web IDL §3.8 puts the regular members of a `[Global]` interface on the
@@ -554,12 +567,23 @@ impl VmInner {
             &WindowSetter::Native(native_window_set_name),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        self.define_window_accessor(
-            "origin",
-            native_window_get_origin,
-            &WindowSetter::Replaceable,
-            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
-        );
+        let replaceable: [(&str, super::super::NativeFn); 7] = [
+            ("origin", native_window_get_origin),
+            ("screenX", native_window_get_screen_x),
+            ("screenLeft", native_window_get_screen_left),
+            ("screenY", native_window_get_screen_y),
+            ("screenTop", native_window_get_screen_top),
+            ("outerWidth", native_window_get_outer_width),
+            ("outerHeight", native_window_get_outer_height),
+        ];
+        for (name, getter) in replaceable {
+            self.define_window_accessor(
+                name,
+                getter,
+                &WindowSetter::Replaceable,
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+        }
         #[cfg(feature = "compat-webapi")]
         if self.installs(WebApiSpecLevel::Legacy) {
             for &(name, getter, ref setter) in WINDOW_COMPAT_OWN_ACCESSORS {
@@ -619,6 +643,11 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
     // HTML §6.6.6 `window.focus()` (`#dom-window-focus`) — stages the
     // pending-focus flag the shell drains (`take_pending_focus`).
     ("focus", native_window_focus),
+    ("blur", native_window_blur),
+    ("moveTo", native_window_move_to),
+    ("moveBy", native_window_move_by),
+    ("resizeTo", native_window_resize_to),
+    ("resizeBy", native_window_resize_by),
     (
         "postMessage",
         super::pending_tasks::native_window_post_message,
@@ -637,6 +666,7 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
     // sandbox-gated method group (S5-4c); marshal-only natives live in the
     // sibling `window_dialogs` module.
     ("alert", super::window_dialogs::native_window_alert),
+    ("print", super::window_dialogs::native_window_print),
     ("confirm", super::window_dialogs::native_window_confirm),
     ("prompt", super::window_dialogs::native_window_prompt),
     ("open", super::window_dialogs::native_window_open),

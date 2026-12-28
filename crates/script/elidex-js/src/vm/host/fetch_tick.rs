@@ -84,18 +84,25 @@ impl VmInner {
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
         if let Some(handle) = self.network_handle.clone() {
-            // Snapshot both counts before running script. GC may collect
-            // more notices during a reaction, but they belong to a later tick.
+            // A callback can replace the client. Its successor owns a different
+            // routing table even when both clients start their IDs at zero.
+            let active = |vm: &Self| {
+                !vm.worker_closing.is_set()
+                    && vm
+                        .network_handle
+                        .as_ref()
+                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &handle))
+            };
             let batch = handle.visit_fetches(|fetch_id, result| {
-                if self.worker_closing.is_set() {
+                if !active(self) {
                     return false;
                 }
                 self.settle_fetch(fetch_id, result);
                 self.drain_microtasks();
-                !self.worker_closing.is_set()
+                active(self)
             });
             for _ in 0..batch {
-                if self.worker_closing.is_set() {
+                if !active(self) {
                     break;
                 }
                 let Some(event) = handle.pop_buffered_front() else {

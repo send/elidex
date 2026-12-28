@@ -30,15 +30,9 @@
 //!
 //! - Constructor opens a broker connection eagerly and stores the
 //!   allocated `conn_id` in the side-table.
-//! - GC sweep emits a `WebSocketClose` per swept-instance `conn_id`
-//!   (see `vm/gc/prune.rs` sweep tail) so the broker I/O thread
-//!   terminates rather than leaking.
-//! - `Vm::unbind` drains every `(conn_id, _)` from the WS+SSE
-//!   side-tables (CRIT-A: snapshot BEFORE clearing), sends the
-//!   matching `WebSocketClose` to the outgoing handle, then clears
-//!   the side-tables and resets the per-VM counter.  Mirror of
-//!   `reject_pending_fetches_with_error` shape at
-//!   `vm/host/fetch_tick.rs:82-131`.
+//! - GC emits `WebSocketClose` only for the current route owner.
+//! - Document teardown closes the current routes. The network client
+//!   retains its connection sequence across documents.
 //!
 //! ## Scope (Phase 1 + Phase 2)
 //!
@@ -285,7 +279,7 @@ pub(super) fn require_websocket_this(
 ///    §3.1 constructor step 9).  Empty / non-token / duplicate → SyntaxError.
 /// 5. Mixed-content gate via `is_mixed_content(document_origin(), ws_url)`
 ///    — secure page + `ws://` target → `SecurityError`.
-/// 6. Allocate `conn_id` via `HostData::alloc_ws_conn_id()`.
+/// 6. Allocate `conn_id` via `NetworkHandle::alloc_ws_conn_id()`.
 /// 7. Promote `this` to `ObjectKind::WebSocket`; insert
 ///    `WebSocketState { ready_state: Connecting, url, conn_id, ... }`
 ///    into `host_data.websocket_states`; populate reverse map
@@ -390,7 +384,9 @@ fn native_websocket_constructor(
                 "Failed to construct 'WebSocket': VM is not bound to a HostData session",
             )
         })?;
-        let conn_id = hd.alloc_ws_conn_id();
+        let conn_id = hd
+            .realtime_client(ctx.vm.network_handle.as_deref())
+            .alloc_ws_conn_id();
         hd.websocket_states.insert(
             inst_id,
             WebSocketState {

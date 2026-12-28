@@ -6,7 +6,7 @@
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{RecvTimeoutError, TryRecvError};
+use crossbeam_channel::{Select, TryRecvError};
 
 use elidex_script_session::HostDriver;
 
@@ -81,9 +81,30 @@ pub(super) fn idle_wait_timeout(
     }
 }
 
+// A wake consumes nothing. Hold exactly one message, even when the deadline
+// is already due. A spurious wake never restarts the timeout.
+fn wait_for_browser(
+    state: &ContentState,
+    deadline: Instant,
+) -> ControlFlow<(), Option<BrowserToContent>> {
+    loop {
+        match state.channel.try_recv() {
+            Ok(message) => return ControlFlow::Continue(Some(message)),
+            Err(TryRecvError::Disconnected) => return ControlFlow::Break(()),
+            Err(TryRecvError::Empty) if Instant::now() >= deadline => {
+                return ControlFlow::Continue(None)
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+        let mut select = Select::new();
+        state.channel.register(&mut select);
+        let _ = select.ready_deadline(deadline);
+    }
+}
+
 /// Process ONE event-loop turn as the message-held skeleton (plan
 /// `docs/plans/2026-07-session-history-slice-A-pump-turn-drain-unification.md` §4):
-/// (1) intake ONE message and HOLD it (buffer-first, else one `recv_timeout`);
+/// (1) intake ONE message and HOLD it (buffer-first, else one bounded wait);
 /// (2) if it is a `Close` or a `Shutdown`, tear down before any Phase-2 work (:49); (3) apply the
 /// deferred traversal + settle its `popstate`-staged SAME-document sync intent
 /// (`drain_synchronous_updates`, NOT a cross-document nav — that defers to step 6)
@@ -146,12 +167,9 @@ fn pump_turn_within(
         // Phase-2 apply (step 3, before it) and the R9 bottom drain (step 6, after it)
         // — retiring the old top-of-turn replay batch (a 2nd dispatch channel; §0).
         let msg: Option<BrowserToContent> = if state.deferred_reentrant_messages.is_empty() {
-            let timeout = idle_wait_timeout(state, *last_frame, Instant::now()).min(max_wait);
-            match state.channel.recv_timeout(timeout) {
-                Ok(m) => Some(m),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return ControlFlow::Break(()),
-            }
+            let now = Instant::now();
+            let timeout = idle_wait_timeout(state, *last_frame, now).min(max_wait);
+            wait_for_browser(state, now + timeout)?
         } else {
             // Buffer non-empty: FIFO one-per-turn re-delivery. What is said here of `Shutdown`
             // holds for `Close` too (`BrowserToContent::is_close`). A channel `Shutdown` must NOT be
@@ -434,7 +452,7 @@ fn pump_turn_within(
         // (`dispatch_or_buffer_reentrant`). Its seams are seam-guarded (fail closed at
         // entry), so this is NOT the "check after EVERY phase" catch-all it once was: it
         // is a prompt loop-exit — break after a bottom-drain teardown so the next turn
-        // does not re-enter on the torn-down pipeline (before its `recv_timeout` blocks
+        // does not re-enter on the torn-down pipeline (before its input wait blocks
         // the poll interval). Nothing direct runs after this drain THIS turn; step 5's
         // frame-tick work already ran on the live pipeline (gated by the step-4 check —
         // step 5 stages navs for this drain but cannot itself reach the SW-wait teardown)
@@ -531,6 +549,28 @@ pub(super) fn send_queued_for_others(state: &ContentState, queued: QueuedForOthe
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn due_browser_wait_takes_one_message_before_reporting_timeout_or_disconnect() {
+    let (state, browser) = super::test_support::build_test_content_state("", "");
+    let due = Instant::now();
+    assert!(matches!(
+        wait_for_browser(&state, due),
+        ControlFlow::Continue(None)
+    ));
+    for visible in [true, false] {
+        browser
+            .send(BrowserToContent::VisibilityChanged { visible })
+            .unwrap();
+    }
+    drop(browser);
+    for expected in [true, false] {
+        assert!(matches!(wait_for_browser(&state, due),
+            ControlFlow::Continue(Some(BrowserToContent::VisibilityChanged { visible })) if visible == expected));
+    }
+    assert!(wait_for_browser(&state, due).is_break());
 }
 
 #[cfg(test)]

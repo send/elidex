@@ -183,10 +183,24 @@ impl EcsDom {
             .filter(|&s| self.contains(s))
     }
 
+    /// Retain the host's projection for subsequent DOM §4.2.9 reads.
+    #[must_use]
+    pub fn prepare_assigned_slot(&mut self, node: Entity, open: bool) -> Option<Entity> {
+        let root = self.assignment_root(node, open)?;
+        self.writer_projection(root).ok()?.slot_for(node)
+    }
+
     /// Current direct assignment (DOM §4.2.2.3). A closed root is hidden only
     /// for the open-filtered API.
     #[must_use]
     pub fn current_assigned_slot(&self, node: Entity, open: bool) -> Option<Entity> {
+        let root = self.assignment_root(node, open)?;
+        self.read_direct_projection(root, |projection| projection.slot_for(node))
+            .ok()
+            .flatten()
+    }
+
+    fn assignment_root(&self, node: Entity, open: bool) -> Option<Entity> {
         let host = self.get_parent(node)?;
         let root = self.get_shadow_root(host)?;
         if open
@@ -195,9 +209,7 @@ impl EcsDom {
         {
             return None;
         }
-        self.read_direct_projection(root, |projection| projection.slot_for(node))
-            .ok()
-            .flatten()
+        Some(root)
     }
 
     pub(super) fn direct_slot_children(
@@ -265,6 +277,15 @@ impl EcsDom {
                 .membership(child)
                 .0
                 .then_some(parent);
+        }
+        // A slot-free insertion can leave the attachment pending. Prepare
+        // the inverse assignment or fallback before the shared read.
+        if let Some(root) = self.get_shadow_root(parent) {
+            self.prepare_root_projection(root);
+        } else if self.is_slot_element(parent) {
+            if let Ok(Some(root)) = self.slot_tree_root(parent) {
+                self.prepare_root_projection(root);
+            }
         }
         self.specialized_flat_parent(child, parent)
     }

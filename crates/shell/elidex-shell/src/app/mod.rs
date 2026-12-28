@@ -297,8 +297,8 @@ pub(super) struct InteractiveState {
     pub(super) drain_in_progress: bool,
     pub(super) window_title: String,
     pub(super) chrome: crate::chrome::ChromeState,
-    /// The window's current device facts (dppx / color-scheme / reduced-motion) —
-    /// the shell-owned SoT the VM's getterless media surface replaced (B20). Inline
+    /// The window's current device facts (dppx / color-scheme / reduced-motion /
+    /// geometry) — the shell-owned SoT the VM's getterless media surface replaced (B20). Inline
     /// mode has no dynamic device-facts writer, so this is seed-at-construction +
     /// read-at-rebuild only (parity: facts were static-after-construction under boa).
     pub(super) device_facts: crate::ipc::DeviceFacts,
@@ -705,6 +705,10 @@ impl ApplicationHandler<crate::WakeEvent> for App {
             event_loop.exit();
             return;
         }
+        // A move is read once a turn of the event loop, however often it came.
+        if std::mem::take(&mut self.viewport.moved) {
+            self.refresh_viewport_cell();
+        }
         let runnable = self.pump_inline_tasks();
         let flow =
             self.render_state
@@ -749,14 +753,14 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         // gate sees a built placement. The deferred initial tab is not yet
         // spawned, so `tab_bar_position` falls back to its default (`Top`) —
         // identical to the initial tab's default chrome, so the size is correct.
-        let placement = self.content_area_placement(&state.window);
+        let placement = self.content_area_placement(&state.window, state.window.inner_size());
         self.viewport.placement = Some(placement);
         let facts = Self::device_facts(placement, &state.window);
         // Publish the real size + device facts to the viewport cell **before**
         // spawning, so the deferred initial tab's build reads them by construction
         // (the cell is the pull source the spawn reads, not a snapshot): size →
-        // cascade/layout + bridge `innerWidth`; dppx/color-scheme → bridge
-        // `devicePixelRatio`/`matchMedia` before initial scripts (C3). Normally bumps
+        // cascade/layout + bridge `innerWidth`; device facts → bridge
+        // `devicePixelRatio`/`matchMedia`/`screenX` before initial scripts (C3). Normally bumps
         // seq 0 → 1 (DEFAULT → real) and flips facts off the 1×/Light baseline; the
         // returned `DeviceDelta` gates the re-resume fan-out below.
         let delta = self
@@ -888,6 +892,9 @@ impl ApplicationHandler<crate::WakeEvent> for App {
                 }
                 return;
             }
+            // `about_to_wait` reads the new place; the per-mode dispatch below
+            // still sees the event. Nothing drawn depends on it.
+            WindowEvent::Moved(_) => self.viewport.moved = true,
             WindowEvent::ThemeChanged(_) => {
                 // The OS color scheme changed (macOS / Windows; winit emits no theme
                 // event on X11 / Wayland, where `prefers-color-scheme` stays `Light`).

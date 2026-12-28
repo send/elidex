@@ -80,7 +80,7 @@ enum Notice {
     Disconnected,
     Cpu(Event),
     Inline(cpu::Permit),
-    Timer,
+    Wake,
 }
 
 impl Driver {
@@ -149,6 +149,14 @@ impl Driver {
             }
             sub.register(&mut select)
         });
+        let registration = if let Some(reply) = self.transport.registration() {
+            let Some(index) = reply.register(&mut select) else {
+                return Some(Notice::Wake);
+            };
+            Some(index)
+        } else {
+            None
+        };
         let cpu_event = select.recv(&self.rx);
         let permit =
             (self.can_claim && !self.tasks.is_empty()).then(|| select.recv(cpu::available()));
@@ -160,11 +168,15 @@ impl Driver {
                 None => select.ready(),
                 Some(at) => {
                     let Ok(index) = select.ready_deadline(at) else {
-                        return Some(Notice::Timer);
+                        return Some(Notice::Wake);
                     };
                     index
                 }
             };
+            if Some(ready) == registration {
+                // Drop the wait borrows before consuming or replacing the pending reply.
+                return Some(Notice::Wake);
+            }
             if Some(ready) == network {
                 if let Some(notice) = fetch() {
                     return Some(notice);
@@ -187,7 +199,7 @@ impl Driver {
 
     fn apply(&mut self, dom: &mut EcsDom, notice: Notice) {
         match notice {
-            Notice::Timer | Notice::Cpu(Event::Retired) => {}
+            Notice::Wake | Notice::Cpu(Event::Retired) => {}
             Notice::Disconnected => {
                 for row in self.transport.disconnect() {
                     self.failures.push((row, "broker disconnected".into()));
@@ -260,7 +272,7 @@ impl Driver {
     }
 
     // Charge a notice, one failure, freezing an expired set, an empty
-    // check, or one inspection/retry including submission. Do not poll
+    // check, or one registration poll, inspection or retry including submission. Do not poll
     // between resolution and submission: the new peer may allow a retry.
     // Only the blocking adapter waits for a permit or converts inline.
     fn step(
@@ -281,6 +293,13 @@ impl Driver {
             }
             if let Some((row, reason)) = self.failures.pop() {
                 self.fail_fetch(dom, row, reason);
+                continue;
+            }
+            if let Some(result) = self.transport.advance(main) {
+                if let Err(row) = result {
+                    self.failures
+                        .push((row, self.transport.submission_error().into()));
+                }
                 continue;
             }
             let before_poll = Instant::now();

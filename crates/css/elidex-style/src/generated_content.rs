@@ -396,7 +396,7 @@ mod tests {
         );
         let _ = dom
             .world_mut()
-            .insert_one(pseudo, elidex_ecs::PseudoElementMarker);
+            .insert_one(pseudo, elidex_ecs::PseudoElementMarker::Before);
         let first = dom.get_first_child(p);
         if let Some(fc) = first {
             let _ = dom.insert_before(p, pseudo, fc);
