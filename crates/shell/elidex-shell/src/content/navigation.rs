@@ -447,6 +447,7 @@ fn replace_document(
         .and_then(|index| state.nav_controller.entry(index))
         .and_then(|entry| entry.scroll_position);
     let activation = crate::DocumentActivation::new(state.system_visible).after_publication();
+    let backgrounds = loaded.is_ok().then(Box::default);
     let mut new_pipeline = match loaded {
         Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
@@ -481,6 +482,7 @@ fn replace_document(
         return false;
     }
     new_pipeline.retry_source = retry_source;
+    new_pipeline.backgrounds = backgrounds;
     new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
     state.pipeline = new_pipeline;
     #[cfg(test)]
@@ -523,6 +525,9 @@ fn replace_document(
     if let Some((x, y)) = restored_scroll {
         state.viewport_scroll.scroll_offset = super::scroll::scroll_offset_from_position((x, y));
         state.re_render();
+    } else if !state.refresh_backgrounds() {
+        // The initial pass already built a list before the frame scan.
+        state.pipeline.select_backgrounds();
     }
     state.notify_navigation();
     true
@@ -931,6 +936,9 @@ fn apply_push_replace_state(
             state.nav_controller.len(),
         );
 
+        // The bottom drain can change the base after the last draw of the turn.
+        state.render_owed |=
+            state.pipeline.backgrounds.is_some() && !state.pipeline.background_current();
         let title = crate::chrome::window_title(&resolved_url);
         state.send_title(title);
         state.send_url_changed(&resolved_url);

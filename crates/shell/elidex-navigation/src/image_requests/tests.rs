@@ -102,7 +102,8 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
         assert!(!t.can_fill());
         assert!(t.retry().is_none());
     }
-    for row in 0..WINDOW {
+    // The first row starts immediately. The others retry in refusal order.
+    for row in std::iter::once(0).chain((1..WINDOW).rev()) {
         if row != 0 {
             assert_eq!(t.retry(), Some(row));
             assert!(t.submit(&main, row, page()));

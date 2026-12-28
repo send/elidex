@@ -321,6 +321,24 @@ pub fn resolve_explicit_height(
         .specified(containing_height, vertical_pb(padding, border))
 }
 
+/// The parent of a node reached through composed children, after flattening
+/// boxless ancestors (CSS Shadow 1 §4.1, CSS Display 3 §2.5). Like
+/// [`EcsDom::parent_of_reached_child`], this assumes the walk verified membership.
+#[must_use]
+pub fn box_parent_of_reached_child(dom: &EcsDom, mut node: Entity) -> Option<Entity> {
+    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+        node = dom.parent_of_reached_child(node)?;
+        if !dom
+            .world()
+            .get::<&ComputedStyle>(node)
+            .is_ok_and(|s| s.display == Display::Contents)
+        {
+            return Some(node);
+        }
+    }
+    None
+}
+
 /// Children for box generation, painting and hit testing. A drop-down
 /// substitutes its label for the options (HTML §15.5.16). Even an inline
 /// option without a box would otherwise contribute text to a paint run.

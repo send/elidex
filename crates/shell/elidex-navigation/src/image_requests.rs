@@ -1,5 +1,6 @@
-//! Parsed image publication (B3 §1). One invocation owns the subscription,
-//! completion channel and row numbers. Neither channel survives publication.
+//! Parsed and active image delivery (B3 §1). Each driver owns its channels and rows.
+mod active;
+pub use active::BackgroundRequests;
 mod cpu;
 #[cfg(test)]
 mod tests;
@@ -56,7 +57,30 @@ impl<'a> Parsed<'a> {
     }
 }
 
+trait InputRows {
+    fn fill(&mut self, driver: &mut Driver, dom: &mut EcsDom, main: &NetworkHandle) -> bool;
+    fn retry(&self, driver: &Driver, row: usize) -> Url;
+    fn settled(&mut self, _row: usize) {}
+}
+
+impl InputRows for Parsed<'_> {
+    fn fill(&mut self, driver: &mut Driver, dom: &mut EcsDom, main: &NetworkHandle) -> bool {
+        if self.next == self.sources.len() {
+            return false;
+        }
+        driver.inspect(dom, main, self);
+        true
+    }
+
+    fn retry(&self, driver: &Driver, row: usize) -> Url {
+        self.base
+            .join(&self.sources[driver.rows[row].representative].src)
+            .expect("previously resolved")
+    }
+}
+
 struct Driver {
+    completions: elidex_ecs::ImageCompletions,
     // Clear the table before dropping the owner reference or queued tasks.
     _registration: RetirementRegistration,
     jobs: Arc<cpu::Jobs>,
@@ -88,6 +112,7 @@ impl Driver {
         let (tx, rx) = crossbeam_channel::unbounded();
         let jobs = cpu::Jobs::new(retirement, tx);
         Self {
+            completions: elidex_ecs::ImageCompletions::default(),
             _registration: jobs.retirement.register_table(&jobs),
             jobs,
             rows: Vec::new(),
@@ -229,7 +254,11 @@ impl Driver {
             }
             Notice::Cpu(Event::Finished(row)) => {
                 self.active -= 1;
-                dom.complete_image(&self.rows[row].attempt, self.jobs.image(row));
+                dom.complete_in_batch(
+                    &self.rows[row].attempt,
+                    self.jobs.image(row),
+                    &mut self.completions,
+                );
             }
             Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
@@ -279,9 +308,10 @@ impl Driver {
         &mut self,
         dom: &mut EcsDom,
         main: &NetworkHandle,
-        parsed: &mut Parsed<'_>,
+        input: &mut impl InputRows,
         budget: usize,
     ) -> Progress {
+        self.completions = elidex_ecs::ImageCompletions::default();
         for _ in 0..budget {
             if self.jobs.retirement.retired() {
                 // Publication can still return its document after forced close.
@@ -293,6 +323,7 @@ impl Driver {
             }
             if let Some((row, reason)) = self.failures.pop() {
                 self.fail_fetch(dom, row, reason);
+                input.settled(row);
                 continue;
             }
             if let Some(result) = self.transport.advance(main) {
@@ -304,6 +335,9 @@ impl Driver {
             }
             let before_poll = Instant::now();
             if let Some(event) = self.receive(false) {
+                if let Notice::Cpu(Event::Finished(row)) = &event {
+                    input.settled(*row);
+                }
                 self.apply(dom, event);
                 continue;
             }
@@ -319,18 +353,10 @@ impl Driver {
                 continue;
             }
             if let Some(row) = self.transport.retry() {
-                let url = parsed
-                    .base
-                    .join(&parsed.sources[self.rows[row].representative].src)
-                    .expect("previously resolved");
-                self.submit(main, row, url);
+                self.submit(main, row, input.retry(self, row));
                 continue;
             }
-            if parsed.next < parsed.sources.len()
-                && self.positions < WINDOW
-                && self.transport.can_fill()
-            {
-                self.inspect(dom, main, parsed);
+            if self.positions < WINDOW && self.transport.can_fill() && input.fill(self, dom, main) {
                 continue;
             }
             return if self.positions == 0 && self.active == 0 {

@@ -14,7 +14,7 @@ produce	W15	write	crates/css/elidex-style/src/pseudo.rs	let _ = dom.append_child
 produce	E1	create	crates/layout/elidex-layout-table/src/fixup.rs	let wrapper = dom.create_element_with_owner(tag, Attributes::default(), owner);
 produce	E1	mark	crates/layout/elidex-layout-table/src/fixup.rs	.insert(wrapper, (AnonymousTableMarker, style));
 produce	E4	create	crates/css/elidex-style/src/pseudo.rs	let pe_entity = dom.create_text_with_owner(String::new(), owner);
-produce	E4	mark	crates/css/elidex-style/src/pseudo.rs	let _ = dom.world_mut().insert_one( pe_entity, match pseudo { PseudoElement::Before => PseudoElementMarker::Before, PseudoElement::After => PseudoElementMarker::After, }, );
+produce	E4	mark	crates/css/elidex-style/src/pseudo.rs	let _ = dom.world_mut().insert( pe_entity, match pseudo { PseudoElement::Before => (PseudoElementMarker::Before, BackgroundOwner::before(entity)), PseudoElement::After => (PseudoElementMarker::After, BackgroundOwner::after(entity)), }, );
 produce	E5	content	crates/css/elidex-style/src/generated_content.rs	dom.put_style_output(entity, TextContent(text.into()));
 produce	S1	style	crates/layout/elidex-layout-table/src/fixup.rs	let _ = dom.world_mut().insert_one(source.node, style);
 produce	S1	style	crates/layout/elidex-layout-table/src/fixup.rs	.insert(wrapper, (AnonymousTableMarker, style));

@@ -35,8 +35,24 @@ pub struct ImageAttempt {
     generation: Arc<()>,
 }
 
+impl PartialEq for ImageAttempt {
+    fn eq(&self, other: &Self) -> bool {
+        self.matches(other)
+    }
+}
+
+impl Eq for ImageAttempt {}
+
+impl std::hash::Hash for ImageAttempt {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.generation).hash(state);
+    }
+}
+
 impl ImageAttempt {
     fn matches(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        tests::CHECKS.set(tests::CHECKS.get() + 1);
         Arc::ptr_eq(&self.generation, &other.generation)
     }
 }
@@ -55,8 +71,10 @@ impl ImageRef {
     }
 }
 
-struct BackgroundImages(Vec<Option<ImageAttempt>>);
-type Consumer = (Entity, Option<usize>);
+mod backgrounds;
+pub use backgrounds::{BackgroundChanges, BackgroundOwner};
+use backgrounds::{BackgroundImages, Slot};
+type Consumer = (Entity, Option<Slot>);
 
 enum State {
     Pending,
@@ -68,12 +86,21 @@ struct Entry {
     attempt: ImageAttempt,
     // Do not retain an expanded copy of a long common base for each URL.
     base: Arc<Url>,
-    source: String,
+    source: Option<String>,
     users: HashSet<Consumer>,
     state: State,
 }
 
 impl Entry {
+    // The computed URL is already absolute. Joining an empty relative
+    // reference here would lose fragments and reject data URLs.
+    fn resolved(&self) -> Option<std::borrow::Cow<'_, Url>> {
+        match &self.source {
+            Some(source) => self.base.join(source).ok().map(std::borrow::Cow::Owned),
+            None => Some(std::borrow::Cow::Borrowed(&self.base)),
+        }
+    }
+
     fn image(&self) -> Option<&ImageData> {
         if let State::Ready(image) = &self.state {
             Some(image)
@@ -86,7 +113,12 @@ impl Entry {
 #[derive(Default)]
 struct DocumentImages {
     hash: RandomState,
+    released: Vec<ImageAttempt>,
+    revision: u64,
     buckets: HashMap<u64, Vec<Entry>>,
+    failed: HashMap<ImageAttempt, Entry>,
+    // A failed parsed row is visible only within its original batch.
+    cohorts: HashMap<(usize, u64), Vec<ImageAttempt>>,
 }
 
 impl DocumentImages {
@@ -95,15 +127,29 @@ impl DocumentImages {
         document: Entity,
         user: Consumer,
         base: &Arc<Url>,
-        source: &str,
+        source: Option<&str>,
         url: &Url,
         hash: u64,
     ) -> (ImageRef, bool) {
+        if let Some(ids) = self.cohorts.get(&(Arc::as_ptr(base) as usize, hash)) {
+            if let Some(id) = ids
+                .iter()
+                .find(|id| self.failed[*id].resolved().as_deref() == Some(url))
+            {
+                self.failed.get_mut(id).unwrap().users.insert(user);
+                return (
+                    ImageRef {
+                        attempt: id.clone(),
+                        dimensions: None,
+                    },
+                    false,
+                );
+            }
+        }
         let bucket = self.buckets.entry(hash).or_default();
-        let found = bucket.iter().position(|e| {
-            (!matches!(e.state, State::Failed) || Arc::ptr_eq(base, &e.base))
-                && e.base.join(&e.source).as_ref() == Ok(url)
-        });
+        let found = bucket
+            .iter()
+            .position(|e| e.resolved().as_deref() == Some(url));
         let index = found.unwrap_or_else(|| {
             bucket.push(Entry {
                 attempt: ImageAttempt {
@@ -112,7 +158,7 @@ impl DocumentImages {
                     generation: Arc::new(()),
                 },
                 base: Arc::clone(base),
-                source: source.into(),
+                source: source.map(str::to_owned),
                 users: HashSet::new(),
                 state: State::Pending,
             });
@@ -129,13 +175,47 @@ impl DocumentImages {
         )
     }
 
+    fn fail(&mut self, attempt: &ImageAttempt) {
+        let bucket = self.buckets.get_mut(&attempt.hash).unwrap();
+        let row = bucket.swap_remove(bucket.iter().position(|e| e.attempt == *attempt).unwrap());
+        if bucket.is_empty() {
+            self.buckets.remove(&attempt.hash);
+        }
+        if row.source.is_some() {
+            self.cohorts
+                .entry((Arc::as_ptr(&row.base) as usize, attempt.hash))
+                .or_default()
+                .push(attempt.clone());
+        }
+        self.failed.insert(attempt.clone(), row);
+    }
+
     fn release(&mut self, user: Consumer, attempt: &ImageAttempt) {
+        if let Some(row) = self.failed.get_mut(attempt) {
+            row.users.remove(&user);
+            if row.users.is_empty() {
+                let key = (Arc::as_ptr(&row.base) as usize, attempt.hash);
+                if let Some(ids) = self.cohorts.get_mut(&key) {
+                    ids.retain(|id| id != attempt);
+                    if ids.is_empty() {
+                        self.cohorts.remove(&key);
+                    }
+                }
+                self.failed.remove(attempt);
+            }
+            return;
+        }
         let Some(bucket) = self.buckets.get_mut(&attempt.hash) else {
             return;
         };
         bucket.retain_mut(|entry| {
-            if entry.attempt.matches(attempt) {
-                entry.users.remove(&user);
+            if entry.attempt.matches(attempt)
+                && entry.users.remove(&user)
+                && entry.users.is_empty()
+                && entry.source.is_none()
+                && matches!(entry.state, State::Pending)
+            {
+                self.released.push(attempt.clone());
             }
             !entry.users.is_empty()
         });
@@ -157,15 +237,13 @@ impl BackgroundSource<'_> {
     /// Resolve one layer without changing the positions of missing layers.
     #[must_use]
     pub fn image(self, index: usize) -> Option<ImageData> {
-        let layers = self
-            .dom
-            .world()
-            .get::<&BackgroundImages>(self.entity)
-            .ok()?;
-        self.dom
-            .resolve_image((self.entity, Some(index)), layers.0.get(index)?.as_ref()?)
+        self.dom.resolve_background(self.entity, index)
     }
 }
+
+/// One document's image completions during a finite turn.
+#[derive(Default)]
+pub struct ImageCompletions(Option<Entity>);
 
 impl EcsDom {
     fn bind_image(
@@ -173,7 +251,7 @@ impl EcsDom {
         document: Entity,
         user: Consumer,
         base: &Arc<Url>,
-        source: &str,
+        source: Option<&str>,
         url: &Url,
     ) -> (ImageRef, bool) {
         if self.world().get::<&DocumentImages>(document).is_err() {
@@ -208,7 +286,7 @@ impl EcsDom {
         let url = base
             .join(source)
             .inspect_err(|_| self.release_parsed(entity))?;
-        let (binding, new) = self.bind_image(document, (entity, None), base, source, &url);
+        let (binding, new) = self.bind_image(document, (entity, None), base, Some(source), &url);
         let work = new.then(|| (binding.attempt.clone(), url));
         self.publish_binding(entity, binding);
         Ok(work)
@@ -217,6 +295,16 @@ impl EcsDom {
     /// Publish a terminal result once, only to the original document and
     /// consumers still bound to this attempt.
     pub fn complete_image(&mut self, attempt: &ImageAttempt, image: Option<ImageData>) {
+        self.complete_in_batch(attempt, image, &mut ImageCompletions::default());
+    }
+
+    /// Publish at most one paint revision per document in this turn.
+    pub fn complete_in_batch(
+        &mut self,
+        attempt: &ImageAttempt,
+        image: Option<ImageData>,
+        batch: &mut ImageCompletions,
+    ) {
         let Ok(mut table) = self.world().get::<&mut DocumentImages>(attempt.document) else {
             return;
         };
@@ -232,6 +320,8 @@ impl EcsDom {
         }
         let size = image.as_ref().map(|i| (i.width, i.height));
         entry.state = image.map_or(State::Failed, State::Ready);
+        let repaint =
+            entry.image().is_some() && entry.users.iter().any(|(_, layer)| layer.is_some());
         for &(entity, layer) in &entry.users {
             if layer.is_none() && self.node_document(entity) == Some(attempt.document) {
                 if let Ok(mut binding) = self.world().get::<&mut ImageRef>(entity) {
@@ -240,6 +330,13 @@ impl EcsDom {
                     }
                 }
             }
+        }
+        if size.is_none() {
+            table.fail(attempt);
+        }
+        if repaint && batch.0 != Some(attempt.document) {
+            batch.0 = Some(attempt.document);
+            table.revision = table.revision.wrapping_add(1);
         }
     }
 
@@ -268,10 +365,8 @@ impl EcsDom {
 
     fn release_background(&mut self, entity: Entity) {
         if let Ok(layers) = self.world_mut().remove_one::<BackgroundImages>(entity) {
-            for (index, attempt) in layers.0.into_iter().enumerate() {
-                if let Some(attempt) = attempt {
-                    self.release_use((entity, Some(index)), &attempt);
-                }
+            for (slot, binding) in layers.0 {
+                self.release_use((entity, Some(slot)), &binding.attempt);
             }
         }
     }
@@ -281,7 +376,12 @@ impl EcsDom {
         self.release_background(entity);
         // Detached consumers can outlive their owner document.
         if let Ok(table) = self.world_mut().remove_one::<DocumentImages>(entity) {
-            for entry in table.buckets.into_values().flatten() {
+            for entry in table
+                .buckets
+                .into_values()
+                .flatten()
+                .chain(table.failed.into_values())
+            {
                 for (node, layer) in entry.users {
                     if layer.is_some() {
                         self.release_background(node);
@@ -354,7 +454,12 @@ impl EcsDom {
 
     fn fixture_binding(&mut self, user: Consumer, image: &ImageData) -> (ImageRef, bool) {
         let doc = self.fixture_document(user.0);
-        let url = Arc::new(
+        let url = Self::fixture_url(image);
+        self.bind_image(doc, user, &url, None, &url)
+    }
+
+    fn fixture_url(image: &ImageData) -> Arc<Url> {
+        Arc::new(
             Url::parse(&format!(
                 "https://fixture.invalid/{}/{}x{}",
                 image.pixels.id(),
@@ -362,8 +467,7 @@ impl EcsDom {
                 image.height
             ))
             .unwrap(),
-        );
-        self.bind_image(doc, user, &url, "", &url)
+        )
     }
 
     /// Install or remove a test image using the document's actual request table.
@@ -385,35 +489,8 @@ impl EcsDom {
         entity: Entity,
         images: Vec<Option<ImageData>>,
     ) {
-        let layers: Vec<_> = images
-            .into_iter()
-            .enumerate()
-            .map(|(i, image)| {
-                image.map(|image| {
-                    let (binding, new) = self.fixture_binding((entity, Some(i)), &image);
-                    if new {
-                        self.complete_image(&binding.attempt, Some(image));
-                    }
-                    binding.attempt
-                })
-            })
-            .collect();
-        if let Ok(old) = self.world_mut().remove_one::<BackgroundImages>(entity) {
-            for (index, previous) in old.0.into_iter().enumerate() {
-                if let Some(previous) = previous {
-                    if !layers
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|next| next.matches(&previous))
-                    {
-                        self.release_use((entity, Some(index)), &previous);
-                    }
-                }
-            }
-        }
-        self.world_mut()
-            .insert_one(entity, BackgroundImages(layers))
-            .unwrap();
+        let doc = self.fixture_document(entity);
+        self.fixture_backgrounds(doc, entity, images);
     }
 }
 
