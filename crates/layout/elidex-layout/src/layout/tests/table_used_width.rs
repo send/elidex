@@ -241,6 +241,23 @@ fn a_vertical_table() {
     }
 }
 
+/// A percentage height without a height to resolve against "behaves as auto" (CSS Sizing 3
+/// §5.2.1), so the table is in auto mode (CSS Tables 3 §3.5.1) and as high as its two cells of 40.
+/// With a height of 300 around it, the table is in fixed mode and fills it.
+#[test]
+fn a_vertical_fixed_table_with_a_percentage_height() {
+    const SQUARE: Cell = (Block(10, 40), 1, 1, "");
+    for (height, want) in [("auto", 80.), ("300px", 300.)] {
+        let mut page = Page::new();
+        let holder = page.add(page.body, &format!("width:500px;height:{height}"));
+        let css = format!("{NO_SPACING};writing-mode:vertical-lr;table-layout:fixed;height:100%");
+        let (table, _) = table(&mut page, holder, &css, &[Row(&[SQUARE, SQUARE])]);
+        page.layout();
+        let got = get_layout(&page.dom, table).content.size.height;
+        assert_eq!(got, want, "in a height of {height}");
+    }
+}
+
 #[test]
 fn a_table_in_a_cell_of_an_auto_table() {
     let mut page = Page::new();
