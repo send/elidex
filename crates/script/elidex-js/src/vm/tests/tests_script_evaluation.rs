@@ -603,11 +603,15 @@ mod scopes {
                 "window"
             ]
         );
-        // Setters that convert: `location` navigates, `name` makes a string, an
-        // event handler attribute takes 10 as null.
+        // Setters that convert: `location` navigates, `name` and `status` make a
+        // string, an event handler attribute takes 10 as null.
         keeps.retain(|name| !name.starts_with("on"));
         keeps.sort_unstable();
-        assert_eq!(keeps, ["location", "name"]);
+        let mut converting = vec!["location", "name"];
+        if cfg!(feature = "compat-webapi") {
+            converting.push("status");
+        }
+        assert_eq!(keeps, converting);
     }
 
     /// Readonly attributes of that list keep their value without an initializer;
