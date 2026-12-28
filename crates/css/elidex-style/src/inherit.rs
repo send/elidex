@@ -177,11 +177,11 @@ mod tests {
     fn initial_values_m3_5() {
         assert_eq!(
             get_initial_value("row-gap"),
-            CssValue::Length(0.0, LengthUnit::Px)
+            CssValue::Keyword("normal".into())
         );
         assert_eq!(
             get_initial_value("column-gap"),
-            CssValue::Length(0.0, LengthUnit::Px)
+            CssValue::Keyword("normal".into())
         );
         assert_eq!(
             get_initial_value("text-align"),

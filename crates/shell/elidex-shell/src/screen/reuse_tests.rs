@@ -361,3 +361,36 @@ fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
     assert_eq!(scrolled, format!("{expected:?}"));
     assert_eq!(SCREEN_PASSES.get(), passes);
 }
+
+#[test]
+fn normal_gap_survives_cssom_and_the_cascade() {
+    let mut p =
+        build_pipeline_interactive("<div id=x><span id=y></span></div>", "#x{column-count:2}");
+    eval(
+        &mut p,
+        r"
+        var x=document.getElementById('x'), y=document.getElementById('y');
+        function check(node,row,column) {
+            var style=getComputedStyle(node);
+            void style.width;
+            for (var pair of [['row-gap',row],['column-gap',column]]) {
+                var value=style.getPropertyValue(pair[0]);
+                if(value!==pair[1]) throw Error(pair[0]+' '+value+' != '+pair[1]);
+            }
+        }
+        check(x,'normal','normal');
+        for (var gap of ['normal','normal 10px']) {
+            x.style.setProperty('gap',gap);
+            if(x.style.getPropertyValue('gap')!==gap) throw Error(gap);
+            check(x,'normal',gap==='normal'?'normal':'10px');
+        }
+        y.style.setProperty('gap','inherit');
+        check(y,'normal','10px');
+        for(var keyword of ['initial','unset']) {
+            y.style.setProperty('gap','8px');
+            y.style.setProperty('gap',keyword);
+            check(y,'normal','normal');
+        }
+    ",
+    );
+}

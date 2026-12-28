@@ -52,7 +52,7 @@ fn vertical_columns_share_width_reference_with_relative_insets() {
             width: Dimension::Length(200.),
             height: Dimension::Length(100.),
             column_count: Some(2),
-            column_gap: Dimension::ZERO,
+            column_gap: elidex_plugin::Gap::Value(Dimension::ZERO),
             column_fill: elidex_plugin::ColumnFill::Auto,
             ..vertical()
         },
@@ -465,7 +465,7 @@ fn absolute_grid_edges_use_padding_or_the_correct_side_of_the_gutter() {
                 TrackSize::Length(80.),
                 TrackSize::Length(40.),
             ])),
-            column_gap: Dimension::Length(10.),
+            column_gap: elidex_plugin::Gap::Value(Dimension::Length(10.)),
             ..block()
         };
         style.padding.left = Dimension::Length(20.);

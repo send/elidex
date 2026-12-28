@@ -316,7 +316,7 @@ pub fn compute_flex_intrinsic(
     }
 
     if row {
-        let gap = crate::resolve_gap(&style.column_gap, None);
+        let gap = crate::resolve_gap(&style.column_gap, None, 0.0);
         let gap_total = total_gap(child_sizes_list.len(), gap);
         let sum_min: f32 = child_sizes_list.iter().map(|s| s.min_content).sum();
         let sum_max: f32 = child_sizes_list.iter().map(|s| s.max_content).sum();

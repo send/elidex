@@ -18,9 +18,19 @@ fn breaking(height: f32) -> ComputedStyle {
     }
 }
 
+/// Keep two 2px columns in the 4px test container for break and line wrapping checks.
+fn gapless(dom: &mut EcsDom) -> Entity {
+    let owner = container(dom, HORIZONTAL);
+    dom.world_mut()
+        .get::<&mut ComputedStyle>(owner)
+        .unwrap()
+        .column_gap = elidex_plugin::Gap::Value(Dimension::ZERO);
+    owner
+}
+
 /// A container with `column-fill: auto` and columns of this height.
 fn filled(dom: &mut EcsDom, height: f32) -> Entity {
-    let owner = container(dom, HORIZONTAL);
+    let owner = gapless(dom);
     let mut style = dom.world_mut().get::<&mut ComputedStyle>(owner).unwrap();
     style.column_fill = ColumnFill::Auto;
     style.height = Dimension::Length(f64::from(height));
@@ -39,10 +49,27 @@ fn column(index: u8) -> Point {
 
 // --- Forced break before a block ---
 
+// CSS Multicol 1 §3.4 (11): the width floors at zero, but the normal gap
+// still advances the second column by 1em, beyond the 4px container.
+#[test]
+fn forced_break_with_a_normal_gap_wider_than_the_container() {
+    let mut dom = EcsDom::new();
+    let owner = container(&mut dom, HORIZONTAL);
+    let first = add(&mut dom, Some(owner), sized(10.0));
+    let second = add(&mut dom, Some(owner), breaking(10.0));
+    lay_out(&mut dom, owner);
+    assert_eq!(column_count(&dom, owner), 2);
+    let info = dom.world().get::<&MulticolInfo>(owner).unwrap();
+    assert_eq!(info.column_width, 0.0);
+    assert_eq!(info.column_gap, 16.0);
+    assert_eq!(origin(&dom, first), Some(Point::new(0.0, 0.0)));
+    assert_eq!(origin(&dom, second), Some(Point::new(16.0, 0.0)));
+}
+
 #[test]
 fn forced_break_before_the_second_block_is_taken_once() {
     let mut dom = EcsDom::new();
-    let owner = container(&mut dom, HORIZONTAL);
+    let owner = gapless(&mut dom);
     let first = add(&mut dom, Some(owner), sized(10.0));
     let second = add(&mut dom, Some(owner), breaking(10.0));
     lay_out(&mut dom, owner);

@@ -52,7 +52,7 @@ fn edit(dom: &mut EcsDom, item: Entity, update: impl FnOnce(&mut ComputedStyle))
 fn row_uses_the_resolved_column_span_including_its_gap() {
     let (mut dom, root) = grid(vec![TrackSize::Length(40.), TrackSize::Length(50.)]);
     edit(&mut dom, root, |style| {
-        style.column_gap = Dimension::Length(10.);
+        style.column_gap = elidex_plugin::Gap::Value(Dimension::Length(10.));
     });
     let item = make_grid_child(&mut dom, root, 20.);
     edit(&mut dom, item, |style| {
@@ -97,7 +97,7 @@ fn cyclic_row_gap_is_zero_for_sizing_and_resolved_at_placement() {
     edit(&mut dom, root, |style| {
         style.grid_template_rows =
             GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::Length(50.); 2]));
-        style.row_gap = Dimension::Percentage(10.);
+        style.row_gap = elidex_plugin::Gap::Value(Dimension::Percentage(10.));
     });
     make_grid_child(&mut dom, root, 50.);
     let item = make_grid_child(&mut dom, root, 50.);

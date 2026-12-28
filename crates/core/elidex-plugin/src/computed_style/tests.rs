@@ -73,8 +73,8 @@ fn default_initial_values() {
     assert_eq!(s.opacity, 1.0);
 
     // --- Flex gap ---
-    assert_eq!(s.row_gap, Dimension::ZERO);
-    assert_eq!(s.column_gap, Dimension::ZERO);
+    assert_eq!(s.row_gap, crate::Gap::Normal);
+    assert_eq!(s.column_gap, crate::Gap::Normal);
 
     // --- Flex container ---
     assert_eq!(s.flex_direction, FlexDirection::Row);

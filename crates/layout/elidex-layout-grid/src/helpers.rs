@@ -774,13 +774,14 @@ pub fn compute_grid_intrinsic(
     let col_repeat = repeat(horizontal, None, inline_pb(&wm, &padding, &border));
     let block_edges = block_pb(&wm, &padding, &border);
     let row_repeat = repeat(!horizontal, block_reference, block_edges);
-    let gap = resolve_gap(&style.column_gap, None);
+    let gap = resolve_gap(&style.column_gap, None, 0.0);
     let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
     let col_section = cols.expand_with_names(col_repeat, gap);
     // A percentage row gap resolves where the style makes the block size definite, as in the layout.
     let block_size =
         AxisSizing::new(style, !horizontal).definite_content_size(block_reference, block_edges);
-    let row_section = rows.expand_with_names(row_repeat, resolve_gap(&style.row_gap, block_size));
+    let row_section =
+        rows.expand_with_names(row_repeat, resolve_gap(&style.row_gap, block_size, 0.0));
     // #11-intrinsic-contribution-producer: area-defined tracks are missing from the intrinsic count.
     let explicit_cols = col_section.tracks.len();
     let explicit_rows = row_section.tracks.len();
