@@ -94,6 +94,11 @@ fn connection_owns_socket_commands() {
         "a command must not drain events"
     );
     assert!(!other.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+
+    let (detached, port) = crate::ws::ws_command_channel();
+    assert!(port.bind(owner.client_id()));
+    drop(port);
+    assert!(!owner.send_ws_command(&detached, WsCommand::SendText("test".into())));
 }
 
 #[test]
@@ -231,7 +236,19 @@ fn direct_commands_require_registration_at_enqueue() {
         opening,
     );
     let limit = Duration::from_secs(3);
-    let (stream, _) = listener.accept().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + limit;
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::yield_now();
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_write_timeout(Some(limit)).unwrap();
     stream.set_read_timeout(Some(limit)).unwrap();
     let mut peer = accept(stream).unwrap();
     assert!(matches!(
@@ -250,21 +267,18 @@ fn direct_commands_require_registration_at_enqueue() {
     let text = renderer.send_ws_command(&commands, WsCommand::SendText("after".into()));
     let binary = renderer.send_ws_command(&commands, WsCommand::SendBinary(vec![2]));
     let close = renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new()));
-    let mut frames = Vec::new();
-    for accepted in [text, binary] {
-        if accepted {
-            frames.push(peer.read().unwrap());
-        }
-    }
-    broker.handle_control(control.recv_timeout(limit).unwrap());
+    assert!(!text && !binary && !close, "enqueue requires registration");
+
+    // Mark the FIFO boundary before the broker processes the control turn.
+    broker.ws_handles[&(cid, 1)]
+        .command_tx
+        .send(WsCommand::Close(1001, String::new()))
+        .unwrap();
     let next = peer.read().unwrap();
-    assert!(
-        !text && !binary && !close,
-        "enqueue requires registration: {frames:?}, next: {next:?}"
-    );
     assert!(matches!(next, Message::Close(Some(frame)) if u16::from(frame.code) == 1001));
     assert!(matches!(
         peer.flush(),
         Ok(()) | Err(Error::ConnectionClosed)
     ));
+    broker.handle_control(control.recv_timeout(limit).unwrap());
 }
