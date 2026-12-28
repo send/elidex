@@ -456,3 +456,5 @@ mod tests_position;
 
 #[cfg(test)]
 mod tests_contents;
+#[cfg(test)]
+mod tests_fragments;
