@@ -47,6 +47,10 @@ fn styles(dom: &EcsDom) -> Vec<(Entity, ComputedStyle)> {
 
 #[test]
 fn layout_leaves_every_computed_style_as_it_was() {
+    let fonts = FontDatabase::from_fixture(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../text/elidex-shaping/tests/fixtures/latin.ttf"
+    )));
     for outer in KINDS {
         for inner in KINDS {
             let mut p = Page::new();
@@ -59,7 +63,7 @@ fn layout_leaves_every_computed_style_as_it_was() {
             let before = styles(&p.dom);
             assert!(before.len() > 20, "{}", before.len());
             for pass in 0..2 {
-                layout_tree(&mut p.dom, VIEWPORT, &FontDatabase::new());
+                layout_tree(&mut p.dom, VIEWPORT, &fonts);
                 for (node, style) in &before {
                     let now = p.dom.world().get::<&ComputedStyle>(*node).unwrap();
                     assert!(*now == *style, "{outer} > {inner}, pass {pass}: {node:?}");
