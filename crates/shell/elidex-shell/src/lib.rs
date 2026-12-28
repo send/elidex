@@ -588,7 +588,7 @@ impl PipelineResult {
     /// Non-consuming peek at whether any `<canvas>` is dirty — the render-dirty
     /// signal for a turn whose only visible effect is a canvas draw. A draw
     /// inserts a `CanvasDirty` marker (HTML §4.12.5) but bumps no DOM-tree
-    /// version, so [`needs_update`](Self::needs_update) asks this too. Peek, don't
+    /// version, so `needs_update` asks this too. Peek, don't
     /// consume — an update stays the single drain point
     /// ([`sync_dirty_canvases`](Self::sync_dirty_canvases)). Reads the pipeline's own `dom`
     /// directly (not through a `with_bound` bracket): the marker is a plain
