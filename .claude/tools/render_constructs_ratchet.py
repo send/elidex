@@ -21,7 +21,8 @@ scripts/rust_lex.py, so a call that spans lines is one match):
              named `style` or `..._style`, `remove` / `remove_one` of `ComputedStyle`, and any `&mut ComputedStyle`.
   `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct` or `enum`
              declaration, a `use` item or a `produce` marker match.
-Limits: a computed style inserted from a value of another name, or from a call that takes `&style`, is not seen.
+Limits: a computed style inserted from a value of another name, from a call that takes `&style` or from a `get` in
+the arguments, is not seen.
 Grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
 Production excludes items gated on test or the dev-only fixtures feature, files reached only through such a
 mod (transitively, resolving #[path]), and crate tests/ benches/ examples/. An all needs one test-only branch,
@@ -98,6 +99,9 @@ CONTENT_BINDING = re.compile(r"(?:(?<!:):(?!:)\s*|&\s*mut\s+)(?:\w+\s*::\s*)*Tex
 STYLE_ARG_RE = re.compile(r"\bComputedStyle\b|(?<!&)\b(?:\w*_)?style\b(?!\s*\.(?!\s*clone\b))")
 STYLE_BORROW_RE = re.compile(r"&\s*(?:'\w+\s+)?mut\s+(?:\w+\s*::\s*)*ComputedStyle\b")
 STYLE_REMOVE_RE = re.compile(r"\bremove(?:_one)?\s*::\s*<[^;{}]*?\bComputedStyle\b[^;{}]*?>\s*\(")
+STYLE_INSERT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:insert_one|insert)\s*(?:::\s*<[^;{}]*?>\s*)?\(")
+# In the arguments: a read is no write, and a removal is counted as itself.
+STYLE_INNER_RE = re.compile(r"\b(?:get|remove(?:_one)?)\s*::\s*<[^;{}]*?>(?=\s*\()")
 STYLE_PATH = "crates/layout"
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -616,10 +620,11 @@ def produce_hits(an):
             if TEXTCONTENT_RE.search(args):
                 add("content", m.start(), op)
         if src.path.startswith(STYLE_PATH + "/"):
-            for m in list(INSERT_RE.finditer(mk)) + list(STYLE_OUTPUT_RE.finditer(mk)):
+            for m in list(STYLE_INSERT_RE.finditer(mk)) + list(STYLE_OUTPUT_RE.finditer(mk)):
                 op = m.end() - 1
+                named = m.group() + STYLE_INNER_RE.sub("", mk[op + 1:src.pairs[op]])
                 # A typed closure parameter is counted below.
-                if STYLE_ARG_RE.search(mk[m.start():src.pairs[op]]) and not STYLE_BORROW_RE.search(mk, op, src.pairs[op]):
+                if STYLE_ARG_RE.search(named) and not STYLE_BORROW_RE.search(mk, op, src.pairs[op]):
                     add("style", m.start(), op)
             for m in STYLE_REMOVE_RE.finditer(mk):
                 add("style", m.start(), m.end() - 1)

@@ -346,7 +346,8 @@ line, so a call that spans lines is one match.
   computed style. Layout reads the styles of the style phase and writes none, but for the wrappers of table fixup. A
   match is `insert` / `insert_one` or a style output call whose arguments hold `ComputedStyle` or a value named `style`
   or `..._style`, `remove` / `remove_one` of `ComputedStyle`, or any `&mut ComputedStyle`. A field read from a style and
-  a borrow (`&style`) in the arguments are not writes. A style inserted from a value of another name is not seen; the
+  a borrow (`&style`) in the arguments are not writes, nor is a `get`; a removal there counts once, as itself. A style
+  inserted from a value of another name, or from a `get` in the arguments, is not seen; the
   test `layout_leaves_every_computed_style_as_it_was` compares every style before and after layout.
 - `read` (PM 1833): `crates/**/src/**`, because K1–K5, K7 and K8 sit outside the rendering paths. Every production
   occurrence of the token `PseudoElementMarker` or `AnonymousTableMarker` is classified by its site:

@@ -284,6 +284,8 @@ STYLE_WRITES = (
     "let _ = dom.world_mut().insert_one(e, style);",
     "world.insert(e, (Mark, child_style.clone()));",
     "world.insert_one(e, ComputedStyle::default());",
+    "world.insert_one::<ComputedStyle>(e, s);",
+    "saved.insert(e, world.remove_one::<ComputedStyle>(e)?);",
     "world.insert_one(e, get_style(dom, p));",
     "dom.put_style_output(e, style);",
     "dom.edit_style_output::<ComputedStyle>(e, f);",
@@ -295,6 +297,7 @@ STYLE_WRITES = (
 )
 NO_STYLE_WRITES = (
     "world.insert_one(e, Size(style.width));", "let s = world.get::<&ComputedStyle>(e);", "items.insert(0, run(&style));",
+    "widths.insert(e, world.get::<&ComputedStyle>(e)?.width);",
     "world.insert_one(e, styled);", "let _ = world.remove_one::<Size>(e);",
 )
 
@@ -945,10 +948,12 @@ class Mutants(Scratch):
     def test_M_style(self):
         """Each part of the rule for computed styles is needed."""
         never = re.compile(r"(?!)")
-        for name in ("STYLE_ARG_RE", "STYLE_BORROW_RE", "STYLE_REMOVE_RE"):
+        for name in ("STYLE_ARG_RE", "STYLE_BORROW_RE", "STYLE_REMOVE_RE", "STYLE_INNER_RE"):
             with mock.patch.object(mod, name, never):
                 self.red(c_style)
         with mock.patch.object(mod, "STYLE_ARG_RE", re.compile(r"style")):
+            self.red(c_style)
+        with mock.patch.object(mod, "STYLE_INSERT_RE", mod.INSERT_RE):
             self.red(c_style)
         with mock.patch.object(mod, "STYLE_PATH", "crates"):
             self.red(c_style)

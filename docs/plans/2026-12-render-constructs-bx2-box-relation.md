@@ -99,10 +99,10 @@ tree does not overflow the program stack. Today's limits stay: the one on nested
 
 Three facts make "once, before layout" equal to "at each dispatch":
 
-- **Layout does not change a `display` that fixup reads.** One production site in the layout crates writes it,
-  `collect_grid_items`, and it only blockifies. The style pass already blockified that child: `adjust_display` does it
-  for every child whose effective parent is a flex or grid container. The write is then a no-op. BX-2 deletes it, and
-  a debug assertion in its place shows the claim during the suites.
+- **Layout does not change a `display` that fixup reads.** One production site in the layout crates wrote it,
+  the blockify write of grid layout. The style pass had already blockified that child: `adjust_display` does it for
+  every child whose effective parent is a flex or grid container. The write was a no-op, and the writer-removal PR
+  deleted it (K8). R5 and the ratchet's kind `style` keep layout from writing styles.
 - **`display` is not animatable** (`is_animatable("display")` is asserted false in `elidex-css-anim`), so the sample
   between style and layout does not change it either. `apply_animated_value` ignores the property, which its own test
   `apply_unknown_property_ignored` asserts, so a `display` in an `@keyframes` rule does not reach the style.
@@ -564,7 +564,7 @@ change in this memo's PR.
 | R2 | `none`, `contents`, `contents` in `contents`, a slot with and without assigned nodes, a comment between two Texts | the member lists of §7.4 | BX-2c |
 | R3 | `<tbody><div style="display: contents"><tr>`, with one and with two rows | geometry equal to the base (K3) | BX-2c |
 | R4 | an absolutely positioned `host::before`, and an in-flow one | first: laid out and painted as before; second: absent as before | BX-2c |
-| R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after | the writer-removal PR (PM 2755) |
+| R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after the whole layout. A write in between, undone before the end, is stopped by the ratchet's kind `style` | the writer-removal PR (PM 2755) |
 | R6 | a coloured block below 999 and below 1000 nested `contents` elements in a block; the same with an orphan cell in place of the block | 999: wrapped, laid out, painted and hit; 1000: none of the four, as today | BX-2b (fixup), BX-2c |
 | N6 | an inline run whose first child is a `none` element; the same with a comment; then that child shown, and hidden again. In a plain run and in a relatively positioned inline | the run's flow is on its first member and paint consumes it (the fallback path is not taken); no text painted while it is hidden; the right text after (K9) | BX-2c |
 | S1 | build; then insert, remove, move to another root, change a slot assignment, destroy one member, destroy a subtree; **and change only a detached tree** | no view after each, the last included (it costs a rebuild) | BX-2c |
