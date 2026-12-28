@@ -712,6 +712,11 @@ class Controls(Scratch):
 
     def test_C_verb(self): c_verb(self)
     def test_C_forms(self): c_forms(self)
+    def test_enum_value_is_a_read_but_declaration_is_not(self):
+        code = "pub enum PseudoElementMarker { Before, After }\nfn f() { let _ = PseudoElementMarker::After; }\n"
+        _, reads, _ = fx_hits(self, {CZ: code}, mod)
+        self.assertEqual([h.line for h in reads], [2])
+
     def test_C_read(self): c_read(self)
     def test_C_query(self): c_query(self)
     def test_C_stmt(self): c_stmt(self)
@@ -810,7 +815,7 @@ FROZEN_LITERAL = {
     ]),
     "E4": ("BX-3", [
         ('produce', 'create', 'let pe_entity = dom.create_text_with_owner(String::new(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);'),
+        ('produce', 'mark', 'let _ = dom.world_mut().insert_one( pe_entity, match pseudo { PseudoElement::Before => PseudoElementMarker::Before, PseudoElement::After => PseudoElementMarker::After, }, );'),
     ]),
     "E5": ("BX-3", [
         ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),

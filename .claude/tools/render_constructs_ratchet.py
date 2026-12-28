@@ -16,7 +16,7 @@ scripts/rust_lex.py, so a call that spans lines is one match):
              `TextContent`, a typed TextContent binding or mutable borrow, `set_text_data(`, `replace_text_data(`,
              or `put_style_output` / `edit_style_output` / `take_style_output` naming `TextContent`; the same three
              on another type write a style output and no tree data, and are not counted).
-  `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct`
+  `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct` or `enum`
              declaration, a `use` item or a `produce` marker match.
 Limit: grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
 Production excludes items gated on test or the dev-only fixtures feature, files reached only through such a
@@ -125,7 +125,7 @@ FROZEN = {
     )),
     "E4": ("BX-3", (
         ('produce', 'create', 'let pe_entity = dom.create_text_with_owner(String::new(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);'),
+        ('produce', 'mark', 'let _ = dom.world_mut().insert_one( pe_entity, match pseudo { PseudoElement::Before => PseudoElementMarker::Before, PseudoElement::After => PseudoElementMarker::After, }, );'),
     )),
     "E5": ("BX-3", (
         ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
@@ -635,7 +635,7 @@ def read_hits(an):
             o = m.start()
             if src.in_test(o):
                 continue
-            if re.search(r"(?<![A-Za-z0-9_])struct\s+$", src.masked[max(0, o - 40):o]):
+            if re.search(r"(?<![A-Za-z0-9_])(?:struct|enum)\s+$", src.masked[max(0, o - 40):o]):
                 continue
             if any(a <= o < b for a, b in uses) or any(a < o < b for a, b in arglists):
                 continue

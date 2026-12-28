@@ -380,7 +380,7 @@ fn column_break_before_the_line_of_a_generated_box() {
             style.padding.left = Dimension::Length(1.0);
             let pseudo = add(&mut dom, Some(owner), style);
             let generated = (
-                elidex_ecs::PseudoElementMarker,
+                elidex_ecs::PseudoElementMarker::After,
                 elidex_ecs::TextContent(content.into()),
             );
             dom.world_mut().insert(pseudo, generated).unwrap();

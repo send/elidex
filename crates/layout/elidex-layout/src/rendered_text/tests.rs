@@ -294,7 +294,11 @@ fn generated_before_and_after_are_never_authored_text() {
                     .insert(
                         node,
                         (
-                            elidex_ecs::PseudoElementMarker,
+                            if value == "before" {
+                                elidex_ecs::PseudoElementMarker::Before
+                            } else {
+                                elidex_ecs::PseudoElementMarker::After
+                            },
                             ComputedStyle {
                                 display,
                                 position,
