@@ -730,3 +730,61 @@ fn readonly_selection_rejects_deletion_and_replacement() {
         }
     }
 }
+
+#[test]
+fn navigation_keys_leave_a_selection_at_its_edges() {
+    for (key, expected) in [("ArrowLeft", 1), ("ArrowRight", 3), ("Home", 0), ("End", 4)] {
+        // Backward, then forward.
+        for cursor in [1, 3] {
+            let mut s = text_state("abcd", cursor);
+            (s.selection_start, s.selection_end) = (1, 3);
+            assert_eq!(
+                form_control_key_input_action(&mut s, key, key),
+                KeyAction::Consumed,
+                "{key}"
+            );
+            assert_eq!(s.cursor_pos, expected, "{key}");
+            assert_eq!(
+                (s.selection_start, s.selection_end),
+                (expected, expected),
+                "{key}"
+            );
+        }
+    }
+    // The selection is dropped even where the cursor cannot move.
+    for (key, cursor) in [("Home", 0), ("End", 2)] {
+        let mut s = text_state("ab", cursor);
+        (s.selection_start, s.selection_end) = (0, 2);
+        assert_eq!(
+            form_control_key_input_action(&mut s, key, key),
+            KeyAction::Consumed
+        );
+        assert_eq!((s.selection_start, s.selection_end), (cursor, cursor));
+    }
+}
+
+#[test]
+fn edits_leave_an_empty_selection_at_the_cursor() {
+    for (key, selection, value, cursor) in [
+        ("x", (2, 2), "abxcd", 3),
+        ("Backspace", (2, 2), "acd", 1),
+        ("Delete", (2, 2), "abd", 2),
+        ("x", (1, 3), "axd", 2),
+        ("Backspace", (1, 3), "ad", 1),
+        ("Delete", (1, 3), "ad", 1),
+    ] {
+        let mut s = text_state("abcd", selection.1);
+        (s.selection_start, s.selection_end) = selection;
+        assert_eq!(
+            form_control_key_input_action(&mut s, key, key),
+            KeyAction::Consumed
+        );
+        assert_eq!(s.value, value, "{key}");
+        assert_eq!(s.cursor_pos, cursor, "{key}");
+        assert_eq!(
+            (s.selection_start, s.selection_end),
+            (cursor, cursor),
+            "{key}"
+        );
+    }
+}

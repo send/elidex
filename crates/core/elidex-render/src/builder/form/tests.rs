@@ -165,6 +165,25 @@ fn empty_focused_input_has_a_caret() {
 }
 
 #[test]
+fn empty_focused_input_has_a_caret_over_its_placeholder() {
+    let (db, style, lb) = fixture();
+    let mut state = FormControlState::from_element("input", &Attributes::default()).unwrap();
+    state.placeholder = "あ".into();
+    let mut dl = DisplayList::default();
+    emit_text_input(&lb, &state, &style, &db, &mut dl, true, true);
+    assert_eq!(kana_x(&dl), 0.);
+    assert!(
+        matches!(dl.0.as_slice(), [DisplayItem::Text { .. }, DisplayItem::SolidRect { rect, .. }]
+        if *rect == Rect::new(0.,0.,CARET_WIDTH,30.))
+    );
+    for (is_focused, caret_visible) in [(true, false), (false, true)] {
+        let mut dl = DisplayList::default();
+        emit_text_input(&lb, &state, &style, &db, &mut dl, is_focused, caret_visible);
+        assert!(matches!(dl.0.as_slice(), [DisplayItem::Text { .. }]));
+    }
+}
+
+#[test]
 fn empty_middle_line_has_a_caret() {
     let (db, style, mut lb) = fixture();
     lb.content.size.height = 40.;
