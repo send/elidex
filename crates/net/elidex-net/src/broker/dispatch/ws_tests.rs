@@ -188,7 +188,11 @@ fn gate_established_socket_gets_close_without_renderer_events() {
         broker.handle_control(control.recv_timeout(limit).unwrap());
         let close = peer.read().unwrap();
         assert!(matches!(close, Message::Close(Some(frame)) if u16::from(frame.code)==1001));
-        peer.flush().unwrap();
+        // The server can complete the close handshake while flushing its reply.
+        assert!(matches!(
+            peer.flush(),
+            Ok(()) | Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)
+        ));
         broker.forward_events();
         assert!(renderer.drain_events().is_empty());
     }
