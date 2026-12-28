@@ -247,12 +247,12 @@ R-TREE 4 is applied in `tc` with the device of `ta`: **every child-side accessor
 names**, so every reader fails to compile in `tc` and is listed in its plan with the relation it takes.
 
 - **What is renamed: all of it.** The four raw accessors, `next_exposed_sibling` / `prev_exposed_sibling`, the two
-  iterators (`children_iter`, `children_iter_rev`), `children`, `child_list_uncapped`, `index_in_parent`, and the
+  iterators (`children_iter`, `children_iter_rev`), `children`, `index_in_parent`, and the
   element helpers built on them (census C-4, C-13). Chosen over renaming only the raw four: a reader of
   `children_iter` has also never said which relation it wants, and a partial rename would leave the compiler
   listing only the readers that are wrong today. The scope is 314 non-test lines (§8; `.children(` over-counts).
 - **The one set** reads the tree children: first child, last child, next sibling, previous sibling, the two
-  iterators, the list, the uncapped list, the index. From `tc` to `ts` it holds the interim skip in the accessor
+  iterators, one list (`children` since width PR-2, PM 4252), the index. From `tc` to `ts` it holds the interim skip in the accessor
   layer, in two halves: a shadow-root **result** is skipped, and a shadow-root **receiver** has no siblings and no
   index (the guard the VM natives carry today, census C-5 role R, so `shadowRoot.nextSibling` is null at every
   head). `ts` deletes both halves with the storage.

@@ -665,7 +665,7 @@ READER_ACCESSORS = {
     "get_last_child": CHILD, "get_next_sibling": CHILD, "get_prev_sibling": CHILD, "first_element_child": CHILD,
     "last_element_child": CHILD, "next_element_sibling": CHILD, "prev_element_sibling": CHILD,
     "composed_children": CHILD, "composed_children_flat": CHILD, "compatibility_children": CHILD,
-    "flatten_contents": CHILD, "child_list_uncapped": CHILD, "traverse_descendants": CHILD,
+    "flatten_contents": CHILD, "traverse_descendants": CHILD,
     "walk_structural_children": CHILD, "next_exposed_sibling": CHILD, "prev_exposed_sibling": CHILD,
     "first_child_with_tag": CHILD, "for_each_shadow_inclusive_descendant": CHILD,
     "for_each_uncapped_shadow_inclusive": CHILD, "find_by_id": CHILD, "get_shadow_root": CHILD,
