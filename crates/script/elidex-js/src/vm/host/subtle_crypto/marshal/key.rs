@@ -13,30 +13,22 @@ use super::super::super::super::value::{
     PropertyValue, VmError,
 };
 use super::super::super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
+use super::super::super::crypto_key::crypto_key_of;
 
 /// Brand-check a `CryptoKey` operation argument (NOT `this`).  A wrong
-/// type is a WebIDL conversion `TypeError`, settled on the Promise.
-///
-/// Confirms the side-store entry exists alongside the `ObjectKind` brand
-/// so the subsequent `crypto_key_states[&id]` index cannot panic (a
-/// brand surviving without its entry — e.g. retained across `Vm::unbind`
-/// — surfaces as the same not-a-CryptoKey `TypeError`).
+/// type is a WebIDL conversion `TypeError`, settled on the Promise; so is the
+/// error of a key that is gone ([`crypto_key_of`]).
 pub(in super::super) fn require_crypto_key_arg(
     ctx: &NativeContext<'_>,
     value: JsValue,
     method: &str,
     param: u32,
 ) -> Result<ObjectId, VmError> {
-    if let JsValue::Object(id) = value {
-        if matches!(ctx.vm.get_object(id).kind, ObjectKind::CryptoKey)
-            && ctx.vm.crypto_key_states.contains_key(&id)
-        {
-            return Ok(id);
-        }
-    }
-    Err(VmError::type_error(format!(
-        "Failed to execute '{method}' on 'SubtleCrypto': parameter {param} is not of type 'CryptoKey'."
-    )))
+    crypto_key_of(ctx, value)?.ok_or_else(|| {
+        VmError::type_error(format!(
+            "Failed to execute '{method}' on 'SubtleCrypto': parameter {param} is not of type 'CryptoKey'."
+        ))
+    })
 }
 
 /// Marshal a JS `sequence<KeyUsage>` into a `Vec<KeyUsage>` (WebIDL
@@ -109,7 +101,7 @@ pub(in super::super) fn marshal_format(
 /// `build_jwk_object`), so the two `alloc_crypto_key` calls in the caller
 /// plus this assembly have no mid-collection window; the two wrappers stay
 /// reachable through these own properties (and via `crypto_key_states` /
-/// `crypto_key_js_cache`, traced + unbind-cleared per their `ObjectId`).
+/// `crypto_key_js_cache`, traced per their `ObjectId`).
 pub(in super::super) fn build_crypto_key_pair(
     ctx: &mut NativeContext<'_>,
     public_id: ObjectId,

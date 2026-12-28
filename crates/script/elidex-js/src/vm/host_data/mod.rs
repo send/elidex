@@ -293,8 +293,8 @@ mod engine_feature {
         /// [`Self::install_cache_storage`]; the `caches` natives then
         /// lazily mint an in-memory backend
         /// ([`super::super::VmInner::ensure_cache_backend`], boa parity) so
-        /// headless / unit-test VMs still work (per-VM, lost on
-        /// `Vm::unbind`).
+        /// headless / unit-test VMs still work (per-VM, goes with
+        /// it).
         cache_backend: Option<Arc<CacheBackend>>,
         /// In-memory sessionStorage backing for this document (HTML §12.2.2).
         /// Survives script turns until `Vm::release_document_state`.

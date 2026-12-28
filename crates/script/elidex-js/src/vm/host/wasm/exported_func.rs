@@ -43,6 +43,7 @@ use super::super::super::value::{
 use super::super::super::wasm_payload::{
     WasmExportedFuncPayload, WasmGlobalPayload, WasmMemoryPayload, WasmTablePayload,
 };
+use super::super::dom_exception::released_row_error;
 use super::errors::wasm_error_to_vm_error;
 
 /// PropertyAttrs for an own data property on the frozen exports
@@ -100,8 +101,8 @@ pub(super) fn build_exports_namespace(
         let export_id = match item {
             WasmExportItem::Func(func) => wrap_exported_func(ctx, instance_id, func)?,
             WasmExportItem::Memory(memory) => wrap_exported_memory(ctx, memory),
-            WasmExportItem::Table(table) => wrap_exported_table(ctx, table)?,
-            WasmExportItem::Global(global) => wrap_exported_global(ctx, global),
+            WasmExportItem::Table(table) => wrap_exported_table(ctx, instance_id, table)?,
+            WasmExportItem::Global(global) => wrap_exported_global(ctx, instance_id, global),
         };
         let name_sid = ctx.vm.strings.intern(&name);
         ctx.vm.define_shaped_property(
@@ -202,6 +203,7 @@ fn wrap_exported_memory(
 /// future-proposal HeapType variant (e.g. concrete func types).
 fn wrap_exported_table(
     ctx: &mut NativeContext<'_>,
+    instance_id: ObjectId,
     table: elidex_wasm_runtime::WasmTable,
 ) -> Result<ObjectId, VmError> {
     let element_kind = table
@@ -222,6 +224,7 @@ fn wrap_exported_table(
         WasmTablePayload {
             table,
             element_kind,
+            instance_id: Some(instance_id),
         },
     );
     Ok(table_id)
@@ -233,6 +236,7 @@ fn wrap_exported_table(
 /// §2.2 — no duplicate metadata fields).
 fn wrap_exported_global(
     ctx: &mut NativeContext<'_>,
+    instance_id: ObjectId,
     global: elidex_wasm_runtime::WasmGlobal,
 ) -> ObjectId {
     let proto = ctx
@@ -245,9 +249,13 @@ fn wrap_exported_global(
         prototype: Some(proto),
         extensible: true,
     });
-    ctx.vm
-        .wasm_global_storage
-        .insert(global_id, WasmGlobalPayload { global });
+    ctx.vm.wasm_global_storage.insert(
+        global_id,
+        WasmGlobalPayload {
+            global,
+            instance_id: Some(instance_id),
+        },
+    );
     global_id
 }
 
@@ -273,9 +281,7 @@ pub(in crate::vm) fn call_wasm_exported_function(
             .vm
             .wasm_exported_func_storage
             .get(&func_obj_id)
-            .ok_or_else(|| {
-                VmError::type_error("WebAssembly exported function called on non-exported-function")
-            })?;
+            .ok_or_else(|| released_row_error(ctx.vm, EXPORTED_FUNCTION))?;
         (payload.func.clone(), payload.params.clone())
     };
 
@@ -317,9 +323,32 @@ pub(in crate::vm) fn call_wasm_exported_function(
         )
     });
 
+    // A trap does not undo the growth before it.
+    ctx.vm.charge_wasm_bytes(func.take_grown_bytes());
+
     match result {
         Ok(values) => Ok(wasm_values_to_js_result(ctx, &values)),
         Err(e) => Err(wasm_error_to_vm_error(ctx, &e)),
+    }
+}
+
+const EXPORTED_FUNCTION: &str = "WebAssembly exported function";
+
+/// The function behind `id`, or `None` if that is no exported function.
+///
+/// # Errors
+///
+/// The function is gone: the document has ended ([`released_row_error`]).
+pub(super) fn exported_func_of(
+    ctx: &NativeContext<'_>,
+    id: ObjectId,
+) -> Result<Option<WasmFunc>, VmError> {
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmExportedFunction) {
+        return Ok(None);
+    }
+    match ctx.vm.wasm_exported_func_storage.get(&id) {
+        Some(payload) => Ok(Some(payload.func.clone())),
+        None => Err(released_row_error(ctx.vm, EXPORTED_FUNCTION)),
     }
 }
 
@@ -385,12 +414,12 @@ fn js_value_to_wasm_value(
                             "WebAssembly funcref parameter must be a wasm exported function or null",
                         ));
                     };
-                    let payload = ctx.vm.wasm_exported_func_storage.get(&id).ok_or_else(|| {
+                    let func = exported_func_of(ctx, id)?.ok_or_else(|| {
                         VmError::type_error(
                             "WebAssembly funcref parameter must be a wasm exported function",
                         )
                     })?;
-                    Ok(WasmValue::Ref(WasmRef::Func(payload.func.clone())))
+                    Ok(WasmValue::Ref(WasmRef::Func(func)))
                 }
                 HeapType::Extern => {
                     // Non-null externref: Stage 3 doesn't yet

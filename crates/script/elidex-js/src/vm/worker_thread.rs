@@ -183,6 +183,9 @@ pub(crate) fn run_worker_with_source(
     if let Some(handle) = network_handle {
         vm.install_network_handle(Rc::new(handle));
     }
+    // A PR that installs a shared IndexedDB backend here calls
+    // `VmInner::release_object_stores` at each exit of this function
+    // (`#11-idb-origin-backend-not-installed`).
     // SAFETY: `session` / `dom` outlive `vm` (declared before it) and are not
     // touched via any Rust reference while the VM is bound — all access goes
     // through the VM's raw pointers until it drops at function return.

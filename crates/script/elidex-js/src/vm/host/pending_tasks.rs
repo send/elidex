@@ -116,6 +116,10 @@ pub(crate) enum PendingTask {
     /// 8).
     #[cfg(feature = "engine")]
     IdbBlocked { request_id: ObjectId },
+    /// Nothing but the microtask checkpoint after it, which looks at the connection
+    /// queues again ([`VmInner::idb_recheck_queues`]).
+    #[cfg(feature = "engine")]
+    IdbRecheckQueues,
     /// Delete the database of a `deleteDatabase()` request (IndexedDB §5.3 steps
     /// 10 to 12).  Reserves the backend like [`PendingTask::IdbStartTransaction`].
     #[cfg(feature = "engine")]
@@ -460,6 +464,8 @@ impl VmInner {
             PendingTask::IdbBlocked { request_id } => {
                 super::indexeddb::dispatch::dispatch_idb_blocked(self, request_id);
             }
+            #[cfg(feature = "engine")]
+            PendingTask::IdbRecheckQueues => {}
             #[cfg(feature = "engine")]
             PendingTask::IdbDeleteStep { request_id } => {
                 super::indexeddb::factory::dispatch_idb_delete_step(self, request_id);

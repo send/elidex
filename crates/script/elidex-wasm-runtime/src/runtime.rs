@@ -88,6 +88,11 @@ impl WasmRuntime {
         })
     }
 
+    fn new_store(&self) -> Store<HostState> {
+        HostState::new(self.dom_registry.clone(), self.cssom_registry.clone())
+            .into_store(&self.engine)
+    }
+
     /// Per WASM JS API §5.1 `Module` ctor algorithm — compile wasm
     /// bytes into a reusable `WasmModule`.
     pub fn compile(&self, wasm_bytes: &[u8]) -> Result<WasmModule, WasmError> {
@@ -140,8 +145,7 @@ impl WasmRuntime {
             ));
         }
 
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         // Initial fuel for the new store. This runs at instantiate
         // time, not during wasm execution — surface any error as
         // `Link` (instance-setup failure) rather than `Runtime`
@@ -182,8 +186,7 @@ impl WasmRuntime {
     /// into its own associated store until the host-fn-builder lands
     /// shared-store wiring.
     pub fn new_memory(&self, desc: WasmMemoryDescriptor) -> Result<WasmMemory, WasmError> {
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         // `wasmtime::MemoryType::new` panics if `min > max` (or addressable-
         // size overflow) — its doc explicitly says so. Per WASM JS API §5.3
         // Memory(descriptor) ctor step 5 (RangeError when memtype is not
@@ -213,8 +216,7 @@ impl WasmRuntime {
         desc: WasmTableDescriptor,
         init: WasmRef,
     ) -> Result<WasmTable, WasmError> {
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         let wasmtime::ValType::Ref(element_ty) =
             wasmtime_val_type_from(WasmValueType::Ref(desc.element))
         else {
@@ -245,8 +247,7 @@ impl WasmRuntime {
         desc: WasmGlobalDescriptor,
         init: WasmValue,
     ) -> Result<WasmGlobal, WasmError> {
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         let val_ty = wasmtime_val_type_from(desc.value_type);
         let mutability = if desc.mutable {
             wasmtime::Mutability::Var

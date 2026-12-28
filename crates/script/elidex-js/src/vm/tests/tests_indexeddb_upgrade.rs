@@ -112,12 +112,12 @@ fn backend_swap_before_the_upgrade_task_fires_no_upgradeneeded() {
 }
 
 #[test]
-fn unbind_before_the_upgrade_task_fires_no_upgradeneeded() {
+fn the_end_of_the_document_before_the_upgrade_task_fires_no_upgradeneeded() {
     for started in [false, true] {
         with_vm(|vm| {
             open_leaving_upgrade_queued(vm);
             maybe_start(vm, started);
-            vm.unbind();
+            vm.release_document_state();
             vm.eval("").unwrap();
             assert_eq!(
                 eval_string(vm, "globalThis.__log.join('|')"),

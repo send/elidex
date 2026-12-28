@@ -55,6 +55,17 @@ pub(super) fn invalid_state_error(
     )
 }
 
+/// The `InvalidStateError` of a member that needs the state behind an `interface`
+/// object when that state is gone: its document has ended, or its IndexedDB
+/// backend was replaced.  The object is still of its kind, so this is not the
+/// `TypeError` of a brand check.  VM-defined.
+pub(super) fn released_row_error(vm: &VmInner, interface: &str) -> VmError {
+    VmError::dom_exception(
+        vm.well_known.dom_exc_invalid_state_error,
+        format!("The state of this {interface} has been released"),
+    )
+}
+
 /// Per-instance out-of-band state for a `DOMException`.  Storage
 /// lives on [`super::super::VmInner::dom_exception_states`], keyed
 /// by the instance's `ObjectId` (same pattern as

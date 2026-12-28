@@ -469,7 +469,7 @@ fn global_value_of_mirrors_value() {
 /// Sections: type / func / memory / export (2 exports) / code.
 /// type[0]: `(param i32) -> ()` => 0x60 0x01 0x7f 0x00 (4 bytes
 /// content).  Section body: count(1) + 4 = 5 bytes; section size = 5.
-const MEM_WRITE_MODULE_BYTES: &str = "new Uint8Array([\
+pub(super) const MEM_WRITE_MODULE_BYTES: &str = "new Uint8Array([\
      0,0x61,0x73,0x6d,1,0,0,0,\
      1,5,1,0x60,1,0x7f,0,\
      3,2,1,0,\
