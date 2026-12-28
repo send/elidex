@@ -26,6 +26,8 @@ use super::VmInner;
 /// [`VmInner::resume_generator`].
 ///
 /// Semantics captured here:
+/// - For a coroutine with a wrapper, subscribe the continuation steps to the
+///   awaited Promise, while the frame still runs (Await step 7).
 /// - Pop the current frame out of `vm.frames` and drain its stack slice.
 /// - Close every open upvalue pointing at this frame's locals (save the
 ///   `(uv_id, slot)` pairs so `resume_generator` can reopen).
@@ -50,7 +52,27 @@ pub(crate) fn op_yield_suspend(
     // in the live frame, including raw yields routed through the current
     // async driver. Synchronous generators pass their values through.
     let value = if async_wrapper(vm, gen_id).is_some() {
-        JsValue::Object(super::natives_promise_resolve::promise_resolve(vm, value)?)
+        let awaited = super::natives_promise_resolve::promise_resolve(vm, value)?;
+        // PerformPromiseThen (step 7) runs while this frame is the running
+        // execution context, so the reactions get its script.
+        //
+        // The Promise is held only by a Rust local here, and each step only
+        // by one until `subscribe_then` has attached both to it.  A
+        // collection in this window would reclaim them, so GC is off for the
+        // allocations and the subscription.
+        let saved_gc_enabled = vm.gc_enabled;
+        vm.gc_enabled = false;
+        let fulfill_step = alloc_async_step(vm, gen_id, false);
+        let reject_step = alloc_async_step(vm, gen_id, true);
+        super::natives_promise_reaction::subscribe_then(
+            vm,
+            awaited,
+            fulfill_step,
+            reject_step,
+            ReactionOwner::AsyncFunction { gen: gen_id },
+        );
+        vm.gc_enabled = saved_gc_enabled;
+        JsValue::Object(awaited)
     } else {
         value
     };
@@ -577,8 +599,8 @@ pub(super) fn native_generator_throw(
 /// function call site, and subsequently by Promise `.then` continuations
 /// attached to each awaited Promise.
 ///
-/// On yield: treat the yielded value as a Promise, subscribe continuation
-/// steps (`AsyncDriverStep { is_throw: false/true }`) for fulfil/reject.
+/// On suspension: nothing left to do ([`op_yield_suspend`] has subscribed the
+/// continuation steps, `AsyncDriverStep { is_throw: false/true }`).
 ///
 /// On return: resolve the wrapper Promise with the final return value.
 ///
@@ -606,35 +628,8 @@ pub(crate) fn drive_async_coroutine(
     };
 
     match result {
-        Ok((yielded_value, false)) => {
-            // The live frame already performed PromiseResolve.
-            // `AsyncDriverStep` dispatch in `interpreter_call.rs` does not
-            // save/restore `gc_enabled` (user JS inside the resumed body
-            // needs GC to keep running), so the intervening allocations
-            // below could observe a collection cycle between the first
-            // `alloc_async_step` and the call to `subscribe_then`.  The
-            // first step would then exist only as an `ObjectId` in a Rust
-            // local — not a GC root — and be reclaimed.  Disable GC for
-            // the allocation + linkage window and restore on exit; once
-            // `subscribe_then` has attached the step to the awaited
-            // promise's reaction list, normal reachability takes over.
-            let JsValue::Object(awaited) = yielded_value else {
-                return Err(VmError::internal("missing awaited promise"));
-            };
-            // Attach fulfil + reject continuation steps.
-            let saved_gc_enabled = vm.gc_enabled;
-            vm.gc_enabled = false;
-            let fulfill_step = alloc_async_step(vm, gen_id, false);
-            let reject_step = alloc_async_step(vm, gen_id, true);
-            super::natives_promise_reaction::subscribe_then(
-                vm,
-                awaited,
-                fulfill_step,
-                reject_step,
-                ReactionOwner::AsyncFunction { gen: gen_id },
-            );
-            vm.gc_enabled = saved_gc_enabled;
-        }
+        // `op_yield_suspend` subscribed the continuation steps.
+        Ok((_, false)) => {}
         Ok((return_value, true)) => {
             let _ = super::natives_promise::settle_promise(vm, wrapper, false, return_value);
         }
@@ -688,12 +683,12 @@ fn alloc_async_step(vm: &mut VmInner, gen: ObjectId, is_throw: bool) -> ObjectId
 /// function's return value).
 ///
 /// The coroutine is rooted on the VM stack for the whole initial drive —
-/// once the body suspends its frame has left `frames`, and
-/// `drive_async_coroutine` allocates (the Promise wrapping a non-Promise
-/// `await` operand; the Error object for a non-`ThrowValue` abrupt
+/// after an abrupt completion its frame has left `frames`, and
+/// `drive_async_coroutine` allocates (the Error object for a non-`ThrowValue`
 /// completion) while the coroutine and its wrapper are otherwise held only
-/// by Rust locals.  After a suspension the coroutine is reachable through
-/// the continuation steps subscribed to the awaited Promise.
+/// by Rust locals.  At a suspension [`op_yield_suspend`] subscribes the
+/// continuation steps to the awaited Promise before the frame leaves
+/// `frames`; the coroutine is then reachable through them.
 pub(crate) fn make_async_coroutine_and_drive(
     vm: &mut VmInner,
     gen_id: ObjectId,

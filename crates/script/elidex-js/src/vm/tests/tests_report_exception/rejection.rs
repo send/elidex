@@ -233,6 +233,39 @@ fn a_promise_handled_by_a_muted_script_is_not_reported_as_handled() {
     }
 }
 
+/// ECMA-262 *Await* step 7: *PerformPromiseThen* runs while the async function
+/// is the running execution context, so its script handles the promise.
+#[test]
+fn an_await_handles_the_promise_with_the_script_of_the_async_function() {
+    for muted in [true, false] {
+        with_page(|vm| {
+            run(vm, false, "var p = Promise.reject('x')").unwrap();
+            let define = "async function f() { try { await p } catch {} }";
+            run(vm, muted, define).unwrap();
+            run(vm, !muted, "f()").unwrap();
+            let expected = if muted { "x" } else { "x,handled" };
+            assert_eq!(log(vm), expected, "{muted}");
+        });
+    }
+}
+
+/// The script that the continuation of an `await` keeps is the one which is
+/// active at the `await`: that of the async function.
+#[test]
+fn the_continuation_of_an_await_has_the_script_of_the_async_function() {
+    for muted in [true, false] {
+        with_page(|vm| {
+            let define = "async function f() { \
+                 await 0; return { then: Function.prototype.toString } }";
+            run(vm, muted, define).unwrap();
+            run(vm, !muted, "f()").unwrap();
+            let log = log(vm);
+            assert_eq!(log.is_empty(), muted, "{log}");
+            assert!(muted || log.starts_with("TypeError"), "{log}");
+        });
+    }
+}
+
 /// ECMA-262 *PerformPromiseThen* 11.3: only a rejected promise that nothing has
 /// handled.
 #[test]
