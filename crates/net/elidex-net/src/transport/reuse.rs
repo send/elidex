@@ -575,7 +575,7 @@ async fn cancelling_one_h2_stream_leaves_its_sibling_alive() {
         b.unwrap();
     };
     tokio::time::timeout(Duration::from_secs(7), async {
-        tokio::join!(client, server)
+        tokio::join!(Box::pin(client), server)
     })
     .await
     .unwrap();

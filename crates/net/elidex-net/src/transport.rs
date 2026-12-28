@@ -150,6 +150,43 @@ impl HttpTransport {
             .await
     }
 
+    async fn acquire_guard(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+        fresh: bool,
+        deadline: Option<tokio::time::Instant>,
+        cancel: Option<&crate::CancelHandle>,
+    ) -> Result<(SendGuard, bool), NetError> {
+        let mut budget = crate::pool::WaitBudget::new(deadline);
+        #[cfg(test)]
+        if self.expired_checkout_sends.is_some() {
+            let wait = Duration::from_secs(1);
+            budget.set_wait(wait, Some(tokio::time::Instant::now() + wait));
+        }
+        let (conn, reused) = self
+            .pool
+            .acquire(url, credentials, fresh, &mut budget)
+            .await?;
+        let guard = SendGuard {
+            conn: Some(conn),
+            uploaded: None,
+            pool: self.pool.clone(),
+            url: url.clone(),
+            credentials,
+        };
+        if cancel.is_some_and(crate::CancelHandle::is_cancelled) {
+            return Err(NetError::new(
+                NetErrorKind::Cancelled,
+                "request cancelled before send",
+            ));
+        }
+        // Reuse transfers the reservation directly to the guard. A late
+        // timeout must release it even when no send has started.
+        budget.leave()?;
+        Ok((guard, reused))
+    }
+
     pub(crate) async fn send_with_credentials(
         &self,
         request: &Request,
@@ -186,32 +223,9 @@ impl HttpTransport {
             let mut fresh = false;
             let (hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
-                let mut budget = crate::pool::WaitBudget::new(deadline);
-                #[cfg(test)]
-                if self.expired_checkout_sends.is_some() {
-                    let wait = Duration::from_secs(1);
-                    budget.set_wait(wait, Some(tokio::time::Instant::now() + wait));
-                }
-                let (conn, reused) = self
-                    .pool
-                    .acquire(&url, credentials, fresh, &mut budget)
+                let (mut guard, reused) = self
+                    .acquire_guard(&url, credentials, fresh, deadline, cancel)
                     .await?;
-                let mut guard = SendGuard {
-                    conn: Some(conn),
-                    uploaded: None,
-                    pool: self.pool.clone(),
-                    url: url.clone(),
-                    credentials,
-                };
-                if cancel.is_some_and(crate::CancelHandle::is_cancelled) {
-                    return Err(NetError::new(
-                        NetErrorKind::Cancelled,
-                        "request cancelled before send",
-                    ));
-                }
-                // Reuse transfers the reservation directly to the guard. A late
-                // timeout must release it even when no send has started.
-                budget.leave()?;
                 #[cfg(test)]
                 if let Some(count) = &self.expired_checkout_sends {
                     count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
