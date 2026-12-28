@@ -98,7 +98,7 @@ impl Page {
 
     /// `nodes` are painted side by side, in this order.
     #[track_caller]
-    fn assert_one_row(&self, nodes: &[Entity]) {
+    pub(super) fn assert_one_row(&self, nodes: &[Entity]) {
         self.assert_order(nodes);
         for pair in nodes.windows(2) {
             let (a, b) = (self.origin(pair[0]), self.origin(pair[1]));
