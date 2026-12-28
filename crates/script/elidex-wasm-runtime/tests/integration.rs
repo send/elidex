@@ -18,6 +18,24 @@ fn rt() -> WasmRuntime {
     WasmRuntime::new().expect("WasmRuntime::new failed")
 }
 
+fn instantiate(
+    rt: &WasmRuntime,
+    module: &elidex_wasm_runtime::WasmModule,
+    imports: &ImportObject,
+) -> Result<elidex_wasm_runtime::WasmInstance, elidex_wasm_runtime::WasmError> {
+    let mut dom = elidex_ecs::EcsDom::new();
+    let document = dom.create_document_root();
+    rt.instantiate(
+        module,
+        imports,
+        elidex_wasm_runtime::ScriptHostBinding {
+            session: &mut elidex_script_session::SessionCore::new(),
+            dom: &mut dom,
+            document,
+        },
+    )
+}
+
 fn compile(rt: &WasmRuntime, wat: &str) -> elidex_wasm_runtime::WasmModule {
     let bytes = wat::parse_str(wat).unwrap();
     rt.compile(&bytes).unwrap()
@@ -36,9 +54,7 @@ fn end_to_end_i32_const_returns_42() {
             (func (export "main") (result i32) i32.const 42)
         )"#,
     );
-    let instance = rt
-        .instantiate(&module, &ImportObject::default())
-        .expect("instantiate failed");
+    let instance = instantiate(&rt, &module, &ImportObject::default()).expect("instantiate failed");
 
     let main = instance.get_func("main").expect("export 'main' not found");
 
@@ -116,7 +132,7 @@ fn memory_grow_signals_unconditional_invalidation() {
             (memory (export "mem") 1)
         )"#,
     );
-    let instance = rt.instantiate(&module, &ImportObject::default()).unwrap();
+    let instance = instantiate(&rt, &module, &ImportObject::default()).unwrap();
 
     let mut mem = instance.get_memory("mem").expect("export 'mem' not found");
 
@@ -146,7 +162,7 @@ fn memory_with_data_reads_bytes() {
             (data (i32.const 0) "hello")
         )"#,
     );
-    let instance = rt.instantiate(&module, &ImportObject::default()).unwrap();
+    let instance = instantiate(&rt, &module, &ImportObject::default()).unwrap();
     let mem = instance.get_memory("mem").unwrap();
     let first5: Vec<u8> = mem.with_data(|data| data[0..5].to_vec());
     assert_eq!(&first5, b"hello");
@@ -165,7 +181,7 @@ fn unreachable_trap_maps_to_runtime_error() {
             (func (export "boom") unreachable)
         )"#,
     );
-    let instance = rt.instantiate(&module, &ImportObject::default()).unwrap();
+    let instance = instantiate(&rt, &module, &ImportObject::default()).unwrap();
 
     let boom = instance.get_func("boom").unwrap();
     let mut session = elidex_script_session::SessionCore::new();
@@ -202,7 +218,7 @@ fn instance_exports_yields_engine_indep_items() {
             (global (export "g") i32 (i32.const 0))
         )"#,
     );
-    let instance = rt.instantiate(&module, &ImportObject::default()).unwrap();
+    let instance = instantiate(&rt, &module, &ImportObject::default()).unwrap();
 
     let exports = instance.exports();
     let mut saw_func = false;
@@ -236,7 +252,7 @@ fn instantiate_rejects_non_empty_imports_with_link_error() {
         &rt,
         r#"(module (func (export "f") (result i32) i32.const 0))"#,
     );
-    let donor_inst = rt.instantiate(&donor, &ImportObject::default()).unwrap();
+    let donor_inst = instantiate(&rt, &donor, &ImportObject::default()).unwrap();
     let donor_func = donor_inst.get_func("f").expect("donor 'f' missing");
 
     let mut imports = ImportObject::new();
@@ -249,7 +265,7 @@ fn instantiate_rejects_non_empty_imports_with_link_error() {
             (func (export "wrap") (result i32) call 0)
         )"#,
     );
-    let err = rt.instantiate(&target, &imports).unwrap_err();
+    let err = instantiate(&rt, &target, &imports).unwrap_err();
     assert!(matches!(err.kind(), WasmErrorKind::Link));
     assert!(
         err.message().contains("ImportObject"),

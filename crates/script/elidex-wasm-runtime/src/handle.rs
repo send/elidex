@@ -191,12 +191,7 @@ impl WasmFunc {
         bridge: ScriptHostBinding<'_>,
     ) -> Result<Vec<WasmValue>, WasmError> {
         let mut store_mut = self.store.borrow_mut();
-        let ScriptHostBinding {
-            session,
-            dom,
-            document,
-        } = bridge;
-        let mut guard = UnbindGuard::new(&mut store_mut, session, dom, document);
+        let mut guard = UnbindGuard::new(&mut store_mut, bridge);
 
         // Reset the fuel budget for this call. Without this, cumulative
         // fuel consumption across calls eventually exhausts the budget

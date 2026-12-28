@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::ScriptHostBinding;
 use elidex_dom_api::registry::{CssomHandlerRegistry, DomHandlerRegistry};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_script_session::SessionCore;
@@ -172,13 +173,10 @@ pub(crate) struct UnbindGuard<'a> {
 }
 
 impl<'a> UnbindGuard<'a> {
-    pub(crate) fn new(
-        store: &'a mut Store<HostState>,
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-        document: Entity,
-    ) -> Self {
-        store.data_mut().bind(session, dom, document);
+    pub(crate) fn new(store: &'a mut Store<HostState>, bridge: ScriptHostBinding<'a>) -> Self {
+        store
+            .data_mut()
+            .bind(bridge.session, bridge.dom, bridge.document);
         Self { store }
     }
 
@@ -197,8 +195,8 @@ impl Drop for UnbindGuard<'_> {
 mod tests {
     use super::*;
     use crate::{
-        HeapType, ImportObject, RefType, ScriptHostBinding, WasmError, WasmInstance,
-        WasmMemoryDescriptor, WasmRef, WasmRuntime, WasmTableDescriptor, WasmValue,
+        HeapType, ImportObject, RefType, WasmError, WasmInstance, WasmMemoryDescriptor, WasmRef,
+        WasmRuntime, WasmTableDescriptor, WasmValue,
     };
     use elidex_dom_api::registry::{create_cssom_registry, create_dom_registry};
 
@@ -261,8 +259,18 @@ mod tests {
     fn instance(wat_src: &str) -> WasmInstance {
         let runtime = WasmRuntime::new().unwrap();
         let module = runtime.compile(&wat::parse_str(wat_src).unwrap()).unwrap();
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
         runtime
-            .instantiate(&module, &ImportObject::default())
+            .instantiate(
+                &module,
+                &ImportObject::default(),
+                ScriptHostBinding {
+                    session: &mut SessionCore::new(),
+                    dom: &mut dom,
+                    document,
+                },
+            )
             .unwrap()
     }
 

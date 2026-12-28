@@ -30,7 +30,7 @@ use crate::engine_conv::{
 use crate::error::{WasmError, WasmErrorKind};
 use crate::handle::{WasmGlobal, WasmMemory, WasmStoreHandle, WasmTable};
 use crate::host::funcs::register_host_functions;
-use crate::host::state::HostState;
+use crate::host::state::{HostState, UnbindGuard};
 use crate::imports::ImportObject;
 use crate::instance::WasmInstance;
 use crate::module::WasmModule;
@@ -121,6 +121,7 @@ impl WasmRuntime {
         &self,
         module: &WasmModule,
         imports: &ImportObject,
+        bridge: crate::ScriptHostBinding<'_>,
     ) -> Result<WasmInstance, WasmError> {
         // Deferred to `#11-wasm-user-import-host-fn-builder` (D-16
         // surface): every `instantiate` creates a fresh `Store`, and
@@ -165,9 +166,14 @@ impl WasmRuntime {
                 .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Link))?;
         }
 
-        let inst = linker
-            .instantiate(&mut store, &module.inner)
-            .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Link))?;
+        // WebAssembly JS API §5.2: the start function runs during core
+        // instantiation, with the same host binding as an exported call.
+        let inst = {
+            let mut guard = UnbindGuard::new(&mut store, bridge);
+            linker
+                .instantiate(guard.store(), &module.inner)
+                .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Link))?
+        };
 
         let store_handle = WasmStoreHandle::new(store);
         Ok(WasmInstance::new(inst, store_handle))
@@ -301,11 +307,19 @@ mod tests {
             }
         }
 
-        fn compile_and_instantiate(&self, wat_src: &str) -> WasmInstance {
+        fn compile_and_instantiate(&mut self, wat_src: &str) -> WasmInstance {
             let wasm = wat::parse_str(wat_src).unwrap();
             let module = self.runtime.compile(&wasm).unwrap();
             self.runtime
-                .instantiate(&module, &ImportObject::default())
+                .instantiate(
+                    &module,
+                    &ImportObject::default(),
+                    ScriptHostBinding {
+                        session: &mut self.session,
+                        dom: &mut self.dom,
+                        document: self.doc,
+                    },
+                )
                 .unwrap()
         }
 
@@ -366,7 +380,7 @@ mod tests {
 
     #[test]
     fn instantiate_minimal_module() {
-        let env = TestEnv::new();
+        let mut env = TestEnv::new();
         let _instance = env.compile_and_instantiate("(module)");
     }
 
@@ -844,7 +858,7 @@ mod tests {
         // "refresh the Memory buffer" step 5.1. The instance-level
         // memory cache routes both lookups (and `exports()`) through
         // the same shared wrapper.
-        let env = TestEnv::new();
+        let mut env = TestEnv::new();
         let instance = env.compile_and_instantiate(
             r#"(module
                 (memory (export "mem") 1 4)

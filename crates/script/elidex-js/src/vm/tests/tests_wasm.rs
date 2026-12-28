@@ -77,30 +77,32 @@ pub(super) const ANSWER_MODULE_BYTES_JS: &str = "new Uint8Array([\
 /// for the bytes overload).
 #[test]
 fn instantiate_static_method_exists_and_returns_promise() {
-    let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        "typeof WebAssembly.instantiate === 'function'"
-    ));
-    assert!(eval_bool(
-        &mut vm,
-        &format!("WebAssembly.instantiate({EMPTY_MODULE_BYTES_JS}) instanceof Promise")
-    ));
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            "typeof WebAssembly.instantiate === 'function'"
+        ));
+        assert!(eval_bool(
+            vm,
+            &format!("WebAssembly.instantiate({EMPTY_MODULE_BYTES_JS}) instanceof Promise")
+        ));
+    });
 }
 
 /// WASM JS API §5.2 — `new WebAssembly.Instance(module)` on a
 /// compile-success module produces a brand-checked Instance.
 #[test]
 fn instance_ctor_succeeds_on_empty_module() {
-    let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        &format!(
-            "var m = new WebAssembly.Module({EMPTY_MODULE_BYTES_JS}); \
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            &format!(
+                "var m = new WebAssembly.Module({EMPTY_MODULE_BYTES_JS}); \
              var i = new WebAssembly.Instance(m); \
              i instanceof WebAssembly.Instance"
-        )
-    ));
+            )
+        ));
+    });
 }
 
 /// WASM JS API §5.2 — `new WebAssembly.Instance(non_module)` throws
@@ -120,31 +122,33 @@ fn instance_ctor_throws_type_error_on_non_module() {
 /// (`i.exports === i.exports`) per DR-4 elidex impl choice.
 #[test]
 fn instance_exports_is_frozen_and_identity_stable() {
-    let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        &format!(
-            "var m = new WebAssembly.Module({EMPTY_MODULE_BYTES_JS}); \
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            &format!(
+                "var m = new WebAssembly.Module({EMPTY_MODULE_BYTES_JS}); \
              var i = new WebAssembly.Instance(m); \
              var e1 = i.exports; \
              var e2 = i.exports; \
              e1 === e2 && Object.isFrozen(e1)"
-        )
-    ));
+            )
+        ));
+    });
 }
 
 /// WASM JS API §5.2 — empty module → empty exports namespace.
 #[test]
 fn instance_exports_is_empty_on_empty_module() {
-    let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        &format!(
-            "var m = new WebAssembly.Module({EMPTY_MODULE_BYTES_JS}); \
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            &format!(
+                "var m = new WebAssembly.Module({EMPTY_MODULE_BYTES_JS}); \
              var i = new WebAssembly.Instance(m); \
              Object.keys(i.exports).length === 0"
-        )
-    ));
+            )
+        ));
+    });
 }
 
 /// WASM JS API §5.6 — exported function exists on the namespace,
@@ -182,16 +186,17 @@ fn exported_function_can_be_called() {
 /// TypeError is structurally enforced.
 #[test]
 fn exported_function_is_not_a_constructor() {
-    let mut vm = Vm::new();
-    assert!(eval_bool(
-        &mut vm,
-        &format!(
-            "var m = new WebAssembly.Module({ANSWER_MODULE_BYTES_JS}); \
+    super::super::test_helpers::with_page(|vm| {
+        assert!(eval_bool(
+            vm,
+            &format!(
+                "var m = new WebAssembly.Module({ANSWER_MODULE_BYTES_JS}); \
              var i = new WebAssembly.Instance(m); \
              try {{ new i.exports.main(); false }} \
              catch (e) {{ e instanceof TypeError }}"
-        )
-    ));
+            )
+        ));
+    });
 }
 
 /// WASM JS API §5.2 — `WebAssembly.instantiate(bytes)` overload
@@ -991,4 +996,57 @@ fn table_ctor_requires_new() {
         "WebAssembly.Table({element: 'anyfunc', initial: 0})",
         "Table",
     );
+}
+
+#[test]
+fn worker_instantiates_and_calls_an_export() {
+    super::tests_worker::with_worker_vm("wasm", "https://example.org/w.js", true, |vm| {
+        assert!(eval_bool(vm, &format!("new WebAssembly.Instance(new WebAssembly.Module({ANSWER_MODULE_BYTES_JS})).exports.main() === 42")));
+    });
+}
+
+#[test]
+fn instantiation_requires_a_bound_vm() {
+    let mut vm = Vm::new();
+    vm.eval(&format!(r"
+        var bytes = {EMPTY_MODULE_BYTES_JS}, module = new WebAssembly.Module(bytes);
+        var syncError = false, rejected = 0;
+        try {{ new WebAssembly.Instance(module); }} catch (e) {{ syncError = e instanceof TypeError; }}
+        function check(e) {{ if (e instanceof TypeError) rejected++; }}
+        WebAssembly.instantiate(bytes).catch(check);
+        WebAssembly.instantiate(module).catch(check);
+    ")).unwrap();
+    vm.inner.drain_microtasks();
+    assert!(eval_bool(&mut vm, "syncError && rejected === 2"));
+}
+
+fn start_module(end: &str) -> String {
+    let bytes = wat::parse_str(format!(
+        r#"(module
+        (import "elidex" "get_document" (func $doc (result i64)))
+        (import "elidex" "create_element" (func $create (param i32 i32) (result i64)))
+        (import "elidex" "append_child" (func $append (param i64 i64)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "div")
+        (func $start
+            (call $append (call $doc) (call $create (i32.const 0) (i32.const 3)))
+            {end})
+        (start $start))"#
+    ))
+    .unwrap();
+    format!("new WebAssembly.Module(new Uint8Array({bytes:?}))")
+}
+
+#[test]
+fn start_function_uses_the_document_binding() {
+    let (mut vm, mut session, mut dom, doc) = setup_vm_for_binding();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool(
+        &mut vm,
+        &format!(
+            "new WebAssembly.Instance({}); document.querySelector('div').parentNode === document",
+            start_module("")
+        )
+    ));
+    vm.unbind();
 }

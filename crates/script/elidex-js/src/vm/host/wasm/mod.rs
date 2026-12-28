@@ -46,7 +46,7 @@ use std::sync::Arc;
 
 use elidex_wasm_runtime::{WasmError, WasmModule, WasmRuntime};
 
-use super::super::value::ObjectId;
+use super::super::value::{NativeContext, ObjectId, VmError};
 use super::super::wasm_payload::WasmModulePayload;
 use super::super::VmInner;
 
@@ -111,4 +111,24 @@ impl VmInner {
     fn charge_wasm_bytes(&mut self, bytes: usize) {
         self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(bytes);
     }
+}
+
+/// The start function and exports run with the same host binding.
+/// For the elidex ABI, custom element reactions run once at the enclosing
+/// call's exit (VM-defined).
+fn with_wasm_binding<R>(
+    ctx: &mut NativeContext<'_>,
+    run: impl FnOnce(elidex_wasm_runtime::ScriptHostBinding<'_>) -> R,
+) -> Result<R, VmError> {
+    let host = ctx
+        .host_if_bound()
+        .ok_or_else(|| VmError::type_error("WebAssembly execution requires a bound VM session"))?;
+    let document = host.document();
+    Ok(host.with_session_and_dom(|session, dom| {
+        run(elidex_wasm_runtime::ScriptHostBinding {
+            session,
+            dom,
+            document,
+        })
+    }))
 }
