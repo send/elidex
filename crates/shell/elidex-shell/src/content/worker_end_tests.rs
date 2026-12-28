@@ -3,7 +3,6 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,7 +80,7 @@ fn end_worker(body: &str, navigation: bool) -> bool {
     let (mut state, _browser) = build_test_content_state_with_network(
         "<body></body>",
         server.clone(),
-        Rc::new(process.create_renderer_handle()),
+        &process.create_renderer_handle(),
     );
     state.nav_controller.push(server.clone());
     let body = body.replace('\n', " ");

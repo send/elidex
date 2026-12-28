@@ -442,7 +442,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
     let mut entry = state.iframes.remove(element).unwrap();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(OutOfProcessIframe {
-        generation: crate::DocumentActivation::new(true).generation,
+        generation: crate::DocumentGeneration::fresh(),
         needs_animation_frame: true,
         channel: parent,
         thread: None,

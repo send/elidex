@@ -31,7 +31,7 @@ fn first_document_of_a_tab_loads() {
     let (_browser, content) = crate::ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
     let state = super::load_initial_document(
         crate::content::BrowserChannel::new(content, Box::new(|| {})),
-        Rc::clone(&network),
+        &network,
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         test_web_storage(),
         &page,

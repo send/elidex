@@ -19,7 +19,7 @@ mod content;
 mod document_activation;
 pub(crate) use document_activation::PreEvalFrameInputs;
 pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
-use document_activation::{DocumentActivation, DocumentGeneration};
+use document_activation::{DocumentActivation, DocumentGeneration, DocumentInput};
 mod gpu;
 pub mod ipc;
 mod key_dispatch;
@@ -264,6 +264,9 @@ pub struct PipelineResult {
     /// has. No other document reads it, and it ends with the document.
     /// `disconnected()` when no broker is available (standalone tests).
     pub network_handle: Rc<elidex_net::broker::NetworkHandle>,
+    // Only the owner may retry after registration failed. The error
+    // document and its runtime get an offline endpoint.
+    retry_source: Option<Rc<elidex_net::broker::NetworkHandle>>,
     /// The document's cookie jar (a shared cross-cutting session resource,
     /// CLAUDE.md side-store exception (b)) — retained shell-side so navigation /
     /// iframe builds thread it into the next pipeline WITHOUT reading it back

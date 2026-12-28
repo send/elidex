@@ -461,7 +461,6 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
@@ -501,7 +500,6 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
@@ -546,7 +544,6 @@ fn document_cookie_throws_in_a_sandboxed_frame_with_an_opaque_origin() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts: Vec<_> = run_oop_and_collect_posts(entry)
@@ -581,7 +578,6 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);
@@ -631,7 +627,6 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::opaque(),
     );
     let posts = run_oop_and_collect_posts(entry);

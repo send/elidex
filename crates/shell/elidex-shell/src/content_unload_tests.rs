@@ -41,8 +41,7 @@ const CONTROLS: &str = r#"<a id="link" style="display: block" href="/x">next</a>
 
 /// A state at [`base`] whose document is `html`, over `network`.
 fn page_on(html: &str, network: &Rc<NetworkHandle>) -> (ContentState, Browser) {
-    let (mut state, browser) =
-        build_test_content_state_with_network(html, base(), Rc::clone(network));
+    let (mut state, browser) = build_test_content_state_with_network(html, base(), network);
     state.nav_controller.push(base());
     (state, browser)
 }
@@ -56,11 +55,8 @@ fn silent() -> Rc<NetworkHandle> {
 /// events and then has `html`.
 fn in_the_middle(html: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
     let network = silent();
-    let (mut state, browser) = build_test_content_state_with_network(
-        &format!("{PAGE}{CONTROLS}{html}"),
-        base(),
-        Rc::clone(&network),
-    );
+    let (mut state, browser) =
+        build_test_content_state_with_network(&format!("{PAGE}{CONTROLS}{html}"), base(), &network);
     for at in [url(FIRST), base(), url(LAST)] {
         state.nav_controller.push(at);
     }
@@ -389,7 +385,7 @@ fn controlled_leaving(profile: std::path::PathBuf) -> (ContentState, Browser) {
     let (mut state, browser) = build_test_content_state_with_storage(
         LEAVING,
         base(),
-        silent(),
+        &silent(),
         std::sync::Arc::new(elidex_storage_core::WebStorageManager::new(profile)),
     );
     state.nav_controller.push(base());

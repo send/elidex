@@ -699,7 +699,7 @@ fn interim_guard_buffered_nav_redelivers_on_later_pump_turn() {
     let frag = url::Url::parse("https://example.com/#frag").unwrap();
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::Navigate(frag));
+        .push_back(BrowserToContent::Navigate(frag));
 
     // While buffered, it has mutated NOTHING — the entry list/cursor are unchanged
     // (no mutation between the in-flight traversal's peek and its commit).

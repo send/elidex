@@ -39,7 +39,7 @@ impl BrokerLifetime {
         }
         match &*binding {
             Binding::Active(scope) => scope.clone(),
-            _ => Scope::disconnected(),
+            _ => Scope::unavailable(false),
         }
     }
 
@@ -76,7 +76,7 @@ pub struct NetworkRoot(Scope);
 impl NetworkRoot {
     /// An inert root for use without a broker.
     pub fn disconnected() -> Self {
-        Self(Scope::disconnected())
+        Self(Scope::unavailable(false))
     }
 
     /// Retire this tree. Repeated calls and dropping the root are harmless.
@@ -93,6 +93,7 @@ impl Drop for NetworkRoot {
 
 #[derive(Debug)]
 struct Branch {
+    offline: bool,
     registry: ClientRegistry,
     id: u64,
     // A dedicated broker may outlive its first document.
@@ -122,8 +123,9 @@ impl NetworkHandle {
 }
 
 impl Scope {
-    pub(super) fn disconnected() -> Self {
+    pub(super) fn unavailable(offline: bool) -> Self {
         Self(Arc::new(Branch {
+            offline,
             registry: ClientRegistry::default(),
             id: 0,
             _parent: None,
@@ -133,10 +135,15 @@ impl Scope {
     pub(super) fn new(registry: ClientRegistry) -> Self {
         let id = registry.root().unwrap_or(0);
         Self(Arc::new(Branch {
+            offline: false,
             registry,
             id,
             _parent: None,
         }))
+    }
+
+    pub(super) fn offline(&self) -> bool {
+        self.0.offline
     }
 
     pub(super) fn live(&self) -> bool {
@@ -174,9 +181,10 @@ impl Scope {
 
     pub(super) fn child(&self) -> Self {
         let Some(id) = self.0.registry.branch(self.0.id) else {
-            return Self::disconnected();
+            return Self::unavailable(false);
         };
         Self(Arc::new(Branch {
+            offline: false,
             registry: self.0.registry.clone(),
             id,
             _parent: Some(self.clone()),
@@ -203,21 +211,20 @@ impl Scope {
         &self,
         control: &Arc<Control>,
         lifetime: &BrokerLifetime,
-    ) -> NetworkHandle {
+    ) -> (NetworkHandle, Result<(), RegistrationError>) {
         let Some(id) = self.0.registry.dedicated(self.0.id, control) else {
-            return NetworkHandle::disconnected();
+            return rejected(RegistrationError::Disconnected);
         };
         let child = Self(Arc::new(Branch {
+            offline: false,
             registry: self.0.registry.clone(),
             id,
             _parent: Some(self.clone()),
         }));
         if !lifetime.bind(child.clone()) {
-            return NetworkHandle::disconnected();
+            return rejected(RegistrationError::Disconnected);
         }
-        child
-            .issue(control, None, "create_frame_handle", REGISTER_ACK_TIMEOUT)
-            .0
+        child.issue(control, None, "create_frame_handle", REGISTER_ACK_TIMEOUT)
     }
 
     pub(super) fn issue(

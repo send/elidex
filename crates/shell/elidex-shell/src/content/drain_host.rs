@@ -85,10 +85,8 @@ use super::ContentState;
 /// breaks the SW-wait loop, aborts the in-flight `handle_navigate` before it can
 /// load/commit against the torn-down pipeline, no-ops the remaining Phase-2 apply
 /// seams, and makes `pump_turn` return `ControlFlow::Break` — a prompt exit with no
-/// post-teardown mutation. Because neither is ever buffered, the buffer is
-/// provably free of them — so the single held-message intake never has to carry
-/// an exit signal out of the buffer (the retired replay batch's bespoke
-/// `ControlFlow` exit-propagation is unnecessary).
+/// post-teardown mutation. The navigation lookahead may have held a close at
+/// the front of the queue. A wait outside a traversal consumes it here.
 pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: BrowserToContent) {
     if msg.is_close() {
         // Teardown NOW: ask, unload the frames, unload the document. If the user refuses a
@@ -113,7 +111,7 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
         // silently drops. The correct per-document-delivery ordering during a
         // cross-document apply is the async-SW-fetch canonical (a proper event-loop task
         // model), M4-10-gated + edge-dense → fenced to `#11-session-history-task-queue-model`.
-        state.deferred_reentrant_messages.push(msg);
+        state.deferred_reentrant_messages.push_back(msg);
     } else {
         super::message_dispatch::handle_message_public(msg, state);
     }
