@@ -593,10 +593,10 @@ mod snapshot_tests {
     }
 
     #[test]
-    fn retirement_only_fills_missing_rows_after_gc_collects_a_notice() {
-        let mut handle = NetworkHandle::disconnected();
-        let (tx, rx) = handle.pending.channel();
-        handle.response_rx = rx;
+    fn retirement_preserves_a_notice_collected_by_gc() {
+        let broker = crate::broker::spawn_network_process(crate::NetClient::default());
+        let (owner, handle) = broker.create_root();
+        let tx = handle.local_output.as_ref().unwrap();
         let done = FetchId::next();
         let unread = FetchId::next();
         handle.pending.reserve(done);
@@ -604,14 +604,14 @@ mod snapshot_tests {
         tx.send(NetworkToRenderer::FetchResponse(done, Err("done".into())))
             .unwrap();
         assert!(!handle.has_pending_event_for_conn(42));
-        tx.send(NetworkToRenderer::RendererUnregistered).unwrap();
+        owner.end();
         assert!(
-            matches!(handle.drain_fetch_responses_only().as_slice(),[(a,Err(x)),(b,Err(y))] if *a==done && *b==unread && x=="done" && y=="renderer unregistered")
+            matches!(handle.drain_fetch_responses_only().as_slice(),[(a,Err(x)),(b,Err(y))] if *a==done && *b==unread && x=="done" && y=="aborted")
         );
         assert!(tx
             .send(NetworkToRenderer::FetchResponse(unread, Err("late".into())))
             .is_err());
         assert!(handle.pending.is_empty());
-        assert!(!handle.has_events());
+        assert!(handle.drain_events().is_empty());
     }
 }

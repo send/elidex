@@ -488,13 +488,8 @@ fn unregister_renderer_delivers_synthetic_aborted_for_inflight_fetches() {
 // Promise leak.  The broker emits
 // `NetworkToRenderer::RendererUnregistered` after
 // synthesise / close / cancel, before `clients.remove`.  The
-// renderer-side handle observes the marker on its next drain
-// to (1) flip a synchronous `unregistered` flag short-circuit
-// for `fetch_async` / `fetch_blocking` / `cancel_fetch` /
-// `send`, and (2) synthesise terminal `Err` replies for any
-// `FetchId` still in `outstanding_fetches` — those are
-// race-window submits the broker silently dropped via its
-// stale-cid gate (`dispatch::handle_request` early-return).
+// renderer observes the marker on its next drain. Registry retirement
+// settles pending fetches even before that marker arrives.
 // ---------------------------------------------------------------------------
 
 /// After the renderer-side drain has observed
@@ -638,16 +633,9 @@ fn cancel_fetch_and_send_after_unregister_return_false() {
 /// so it gets the broker-side synthetic aborted reply), then
 /// firing `unregister_renderer` and immediately —
 /// without yielding to the broker — calling `fetch_async`
-/// again on the surviving handle clone.  Whichever layer
-/// catches the second fetch (layer 1 short-circuit if the
-/// broker emitted the marker before the renderer's pre-send
-/// drain, or layer 2 outstanding-tracking synthesis if the
-/// broker's `Fetch` arrived after `UnregisterRenderer` and
-/// hit the stale-cid gate), the test asserts the SAME
-/// observable property: every fetch this renderer issued
-/// settles with a terminal `Err` reply.
+/// again on the surviving handle. Both must settle exactly once.
 #[test]
-fn race_window_fetch_settles_via_outstanding_tracking() {
+fn fetches_on_both_sides_of_retirement_settle() {
     let stall_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let stall_addr = stall_listener.local_addr().unwrap();
     let _stall_keep = stall_listener;
@@ -748,110 +736,24 @@ fn renderer_unregistered_event_is_not_surfaced_to_caller() {
     np.shutdown();
 }
 
-/// Slot #10.6b Copilot R2 HX4 regression: straggler
-/// `FetchResponse` events synthesised on marker observation
-/// must arrive in deterministic ascending `FetchId` order
-/// (which matches submission order because `FETCH_ID_COUNTER`
-/// is monotonic).  Pre-fix the synthesis collected the ids by
-/// `HashSet::drain` whose iteration order is non-deterministic,
-/// which violated the public order contract on
-/// `drain_fetch_responses_only` / `drain_events`.
-///
-/// We exercise the order by submitting several stalled fetches
-/// in sequence, dropping the renderer (broker tears it down,
-/// emits the marker; cancel_inflight + synth_aborted fire on
-/// the broker side first, but the race-window ids never
-/// reach cancel_tokens so they only emerge via the renderer-
-/// side straggler path).  We then assert the synthetic
-/// `Err("renderer unregistered")` tail arrives in ascending
-/// id order.  We bypass cancel_tokens by submitting AFTER
-/// `unregister_renderer` (so the broker's stale-cid gate
-/// drops them and only the renderer-side straggler path emits
-/// terminal events).
+/// Unanswered rows are settled in ascending ID order even when
+/// reservations reached the registered endpoint in a different order.
 #[test]
-fn straggler_synthesis_emits_in_ascending_fetch_id_order() {
-    let np = spawn_network_process(test_client());
-    let renderer = np.create_renderer_handle();
-    let cid = renderer.client_id();
-
-    np.unregister_renderer(cid);
-
-    // Wait for the broker to start processing the unregister
-    // (we want our fetches to land in the race window).  A
-    // brief sleep is sufficient — the assertion below holds
-    // regardless of whether the broker has emitted the marker
-    // yet, because all our submits happen before the next
-    // drain that observes it.
-    std::thread::sleep(Duration::from_millis(20));
-
-    // Submit several fetches.  At least some of these will
-    // land in the race window and be dropped by the broker's
-    // stale-cid gate; their FetchIds remain in
-    // `outstanding_fetches` until the renderer's drain
-    // observes the marker and synthesises terminal Errs in
-    // sorted order.  Even if the layer 1 short-circuit catches
-    // some (after the marker is observed), THOSE go onto
-    // `buffered` directly — order across the
-    // (broker-stalled, layer-1-shortcircuited) split would
-    // matter only if both populated the same drain; here we
-    // collect the FULL set across one or more drains and
-    // assert the IDs we collect are a sorted subsequence.
-    let mut submitted: Vec<FetchId> = Vec::new();
-    for i in 0..6 {
-        let id = renderer.fetch_async(Request {
-            method: "GET".to_string(),
-            url: url::Url::parse(&format!("http://example.invalid/{i}")).unwrap(),
-            headers: Vec::new(),
-            body: bytes::Bytes::new(),
-            ..Default::default()
-        });
-        submitted.push(id);
+fn retirement_settles_unanswered_fetches_in_id_order() {
+    let broker = spawn_network_process(test_client());
+    let (owner, renderer) = broker.create_root();
+    let ids = std::array::from_fn::<_, 6, _>(|_| FetchId::next());
+    for id in ids.into_iter().rev() {
+        renderer.pending.reserve(id);
     }
-    // We submitted in ascending id order (FETCH_ID_COUNTER is
-    // monotonic), so `submitted` is already sorted; this assert
-    // documents that invariant.
-    assert!(submitted.windows(2).all(|w| w[0].0 < w[1].0));
-
-    // Drain until all six terminal Errs arrive, accumulating
-    // arrival order.  Repeat drains absorb the case where the
-    // marker arrives mid-loop.
-    let mut arrived: Vec<FetchId> = Vec::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline && arrived.len() < submitted.len() {
-        for ev in renderer.drain_events() {
-            if let NetworkToRenderer::FetchResponse(rid, Err(_)) = ev {
-                if submitted.contains(&rid) && !arrived.contains(&rid) {
-                    arrived.push(rid);
-                }
-            }
-        }
-        if arrived.len() < submitted.len() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+    owner.end();
+    let replies = renderer.drain_fetch_responses_only();
+    assert_eq!(replies.len(), ids.len());
+    for ((id, result), expected) in replies.into_iter().zip(ids) {
+        assert_eq!(id, expected);
+        assert_eq!(result.unwrap_err(), "aborted");
     }
-    assert_eq!(
-        arrived.len(),
-        submitted.len(),
-        "not every submitted id received a terminal Err — got {arrived:?}, expected {submitted:?}"
-    );
-
-    // Within a single drain (i.e. a single straggler synthesis
-    // pass), ids must be ascending.  Across multiple drains
-    // the layer-1 short-circuit can interleave (each
-    // `fetch_async` call after the flag flips emits ONE synth
-    // entry directly to `buffered` before the next drain).
-    // The strictest invariant we can check across drains is
-    // that the FULL collected sequence is non-decreasing —
-    // that holds because every component (straggler tail
-    // sorted, plus layer-1 short-circuits ordered by
-    // submission) is itself ascending and the components
-    // arrive in sorted-id chunks.
-    assert!(
-        arrived.windows(2).all(|w| w[0].0 < w[1].0),
-        "synthesised terminal Errs not in ascending FetchId order — got {arrived:?}"
-    );
-
-    np.shutdown();
+    assert!(renderer.drain_events().is_empty());
 }
 
 /// Sibling handles

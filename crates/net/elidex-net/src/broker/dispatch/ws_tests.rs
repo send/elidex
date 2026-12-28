@@ -1,24 +1,14 @@
 use super::*;
-use crate::broker::{tests::test_client, NetworkHandle};
+use crate::broker::tests::test_client;
 use std::net::TcpListener;
 
 #[test]
 fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-    let mut renderer = NetworkHandle::disconnected();
-    let cid = renderer.client_id();
     let mut broker = NetworkProcessState::new(1);
-    let (feedback, rx) = crossbeam_channel::unbounded();
-    broker.clients.insert(
-        cid,
-        Client {
-            started: 0,
-            work: Arc::default(),
-            response_tx: feedback.into(),
-        },
-    );
-    renderer.request_tx = broker.requests.register(cid);
+    let (renderer, _control) = request_tests::registered_renderer(&mut broker);
+    let cid = renderer.client_id();
     // Install the loopback worker directly. The production broker disallows private URLs.
     let (commands, port) = crate::ws::ws_command_channel();
     assert!(port.bind(cid));
@@ -37,7 +27,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         .unwrap();
     assert!(stream.peek(&mut [0]).unwrap() > 0);
     broker.forward_events();
-    assert!(rx.is_empty());
+    assert!(renderer.drain_events().is_empty());
     // Keep a broker request pending while the script closes its own connection.
     assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
     assert!(renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
@@ -57,7 +47,9 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     broker.drain_requests(&Arc::new(test_client()));
     broker.forward_events();
     drop(peer);
-    let first = rx.try_recv().expect("failed terminal must survive cleanup");
+    let events = renderer.drain_events();
+    assert_eq!(events.len(), 1);
+    let first = &events[0];
     assert!(
         matches!(
             first,
@@ -73,7 +65,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         ),
         "{first:?}"
     );
-    assert!(rx.is_empty());
+    assert!(renderer.drain_events().is_empty());
     assert!(!broker.ws_handles.contains_key(&(cid, 0)));
 }
 

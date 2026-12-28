@@ -116,7 +116,7 @@ type MockResponses = std::collections::HashMap<String, Result<Response, String>>
 pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
-    /// The family that this handle gives to its siblings.
+    /// The scope that this handle gives to its siblings.
     pub(super) scope: Scope,
     /// Dedicated sender returned by the broker at registration.
     pub(super) request_tx: RequestSender,
@@ -312,7 +312,7 @@ impl NetworkHandle {
     ) -> (Self, Result<(), super::RegistrationError>) {
         let deadline =
             std::time::Instant::now() + timeout.min(super::register::REGISTER_ACK_TIMEOUT);
-        // Failed registration keeps a live family for a later retry.
+        // Failed registration keeps a live scope for a later retry.
         if self.client_id == 0 && !self.scope.live() {
             return (
                 Self::disconnected(),
@@ -347,7 +347,7 @@ impl NetworkHandle {
         }
         let broker = spawn()?;
         let handle = self.scope.attach(&broker.control_tx, &broker.lifetime);
-        // A timed-out first client has ID zero but keeps the live family
+        // A timed-out first client has ID zero but keeps the live scope
         // and control channel for the document's sibling registration.
         Ok(handle.scope.live().then_some((handle, broker)))
     }
@@ -430,8 +430,8 @@ impl NetworkHandle {
     /// embedder that drives its own event loop.
     ///
     /// Mocks and failed submissions queue one local result. Once the
-    /// retirement marker arrives it fills any still-unanswered rows,
-    /// including requests discarded before the broker read them.
+    /// registration ends, the registry settles outstanding fetches,
+    /// including requests the broker has not read yet.
     pub fn fetch_async(&self, request: Request) -> FetchId {
         let fetch_id = FetchId::next();
 
@@ -469,9 +469,7 @@ impl NetworkHandle {
                 .send(BrokerRequest::Fetch(fetch_id, request))
         };
         if self.client_id == 0 {
-            // Standalone endpoints have no registration. A test broker can
-            // still provide an inbox to exercise marker ordering.
-            if submit().is_err() && !self.check_unregistered() {
+            if submit().is_err() {
                 self.local_reply(fetch_id, Err("network process disconnected".into()));
             }
         } else {
@@ -744,7 +742,6 @@ pub(crate) fn spawn_network_process_with_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broker::requests::Requests;
 
     #[test]
     fn queued_completion_cannot_settle_a_timed_out_call_again() {
@@ -765,17 +762,12 @@ mod tests {
     #[test]
     fn unregister_between_check_and_send_settles_each_fetch_once() {
         for blocking in [false, true] {
-            let mut handle = NetworkHandle::disconnected();
-            let mut requests = Requests::new();
-            handle.request_tx = requests.register(1);
-            let (responses, rx) = handle.pending.channel();
-            handle.response_rx = rx;
-            let first = handle.fetch_async(Request::default());
+            let broker = spawn_network_process(NetClient::default());
+            let (owner, handle) = broker.create_root();
+            let first = FetchId::next();
+            handle.pending.reserve(first);
             assert!(!handle.check_unregistered());
-            responses
-                .send(NetworkToRenderer::RendererUnregistered)
-                .unwrap();
-            requests.remove(1);
+            owner.end();
             let last = FetchId::next();
             let mut expected = vec![first];
             if blocking {
@@ -796,7 +788,14 @@ mod tests {
                     let NetworkToRenderer::FetchResponse(id, Err(error)) = event else {
                         panic!("expected a terminal error");
                     };
-                    assert_eq!(error, "renderer unregistered");
+                    assert_eq!(
+                        error,
+                        if id == first {
+                            "aborted"
+                        } else {
+                            "renderer unregistered"
+                        }
+                    );
                     id
                 })
                 .collect();

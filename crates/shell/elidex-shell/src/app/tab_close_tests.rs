@@ -32,7 +32,7 @@ fn threaded_app() -> App {
 /// receiver gets a wake for each message of the thread, and one for its end.
 fn add_tab(
     app: &mut App,
-    family: NetworkRoot,
+    network_root: NetworkRoot,
     page: impl FnOnce(BrowserChannel) + Send + 'static,
 ) -> (TabId, Receiver<()>) {
     let (browser, raw) = channel_pair();
@@ -49,7 +49,7 @@ fn add_tab(
         thread,
         ChromeState::new(None),
         String::new(),
-        family,
+        network_root,
     );
     (id, wakes)
 }
@@ -64,8 +64,8 @@ struct Held {
 /// Adds a [`Held`] tab. Its thread ends with `at_end`.
 fn held_tab(app: &mut App, at_end: impl FnOnce(&BrowserChannel) + Send + 'static) -> Held {
     let (word, wait) = unbounded();
-    let family = NetworkRoot::disconnected();
-    let (id, wakes) = add_tab(app, family, move |endpoint| {
+    let network_root = NetworkRoot::disconnected();
+    let (id, wakes) = add_tab(app, network_root, move |endpoint| {
         let _ = wait.recv_timeout(LIMIT);
         at_end(&endpoint);
     });
@@ -83,8 +83,8 @@ impl Held {
 /// Adds a tab whose page's end stays with the test.
 fn open_tab(app: &mut App) -> (TabId, BrowserChannel) {
     let (hand_over, endpoint) = unbounded();
-    let family = NetworkRoot::disconnected();
-    let (id, _) = add_tab(app, family, move |endpoint| {
+    let network_root = NetworkRoot::disconnected();
+    let (id, _) = add_tab(app, network_root, move |endpoint| {
         hand_over.send(endpoint).unwrap();
     });
     (id, endpoint.recv_timeout(LIMIT).unwrap())
@@ -408,7 +408,7 @@ fn normal_removal_retires_the_retained_network() {
 fn a_tab_keeps_its_last_picture_when_the_content_thread_ends() {
     let mut app = threaded_app();
     let network = NetworkHandle::disconnected();
-    let family = NetworkRoot::disconnected();
+    let network_root = NetworkRoot::disconnected();
     let (browser, content) = channel_pair();
     let (woken, wakes) = unbounded();
     let size = elidex_plugin::Size::new(800., 600.);
@@ -429,7 +429,7 @@ fn a_tab_keeps_its_last_picture_when_the_content_thread_ends() {
         thread,
         ChromeState::new(None),
         String::new(),
-        family,
+        network_root,
     );
     let tab = |app: &App| {
         let tabs = app.tab_manager.as_ref().unwrap();

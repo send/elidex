@@ -1,4 +1,4 @@
-//! `end_family` ends a handle with all of its siblings, and no other handle.
+//! `NetworkRoot::end` ends a handle with all of its siblings, and no other handle.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -49,9 +49,9 @@ fn fetch(
 }
 
 #[test]
-fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
+fn root_end_ends_all_siblings_and_later_ones_and_no_other_handle() {
     let process = spawn_network_process(test_client());
-    let (family, first) = process.create_root();
+    let (owner, first) = process.create_root();
     let sibling = first.create_sibling_handle();
     let nested = sibling.create_sibling_handle();
     let other = process.create_renderer_handle();
@@ -63,7 +63,7 @@ fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
     let answered = fetch(other, &url);
     let mut connection = connections.recv_timeout(LIMIT).unwrap();
 
-    family.end();
+    owner.end();
 
     for member in members {
         let (handle, response) = member.recv_timeout(LIMIT).expect("the fetch must end");
@@ -89,7 +89,7 @@ fn end_family_ends_all_siblings_and_later_ones_and_no_other_handle() {
 #[test]
 fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
     let process = spawn_network_process(test_client());
-    let (family, first) = process.create_root();
+    let (owner, first) = process.create_root();
     let second = first.create_sibling_handle();
     drop(first);
     let (frame, _broker) = second
@@ -99,7 +99,7 @@ fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
     let (url, connections) = unanswered();
     let answered = fetch(frame, &url);
     let _held = connections.recv_timeout(LIMIT).unwrap();
-    family.end();
+    owner.end();
     let (frame, response) = answered.recv_timeout(LIMIT).unwrap();
     assert!(response.is_err());
     assert!(matches!(
@@ -115,10 +115,10 @@ fn a_tab_outlives_its_first_document_and_cancels_a_dedicated_fetch() {
 #[test]
 fn retirement_during_spawn_discards_the_whole_broker() {
     let process = spawn_network_process(test_client());
-    let (family, root) = process.create_root();
+    let (owner, root) = process.create_root();
     let frame = root
         .create_frame_network(|| {
-            family.end();
+            owner.end();
             Ok(spawn_network_process(test_client()))
         })
         .unwrap();

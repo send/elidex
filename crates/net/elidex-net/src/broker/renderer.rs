@@ -174,14 +174,6 @@ impl NetworkHandle {
             Notice::Event(NetworkToRenderer::RendererUnregistered)
         ) {
             self.unregistered.store(true, Ordering::Release);
-            // The broker has committed all earlier replies. Retain those
-            // notifications and only fill the remaining holes in ID order.
-            for (&id, slot) in &mut self.pending.lock().rows {
-                if slot.is_none() {
-                    *slot = Some(Err("renderer unregistered".into()));
-                    buffer.push_back(Notice::Fetch(FetchId(id)));
-                }
-            }
         } else {
             buffer.push_back(notice);
         }

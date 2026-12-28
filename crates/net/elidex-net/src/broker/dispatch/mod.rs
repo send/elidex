@@ -275,9 +275,7 @@ impl NetworkProcessState {
         // #10.6b's renderer-side `unregistered` flag short-
         // circuits `fetch_async` / `fetch_blocking` /
         // `cancel_fetch` / `send` after the marker is observed,
-        // and the retirement marker completes unresolved
-        // replies for dropped asynchronous fetches. Dropping a blocking
-        // request disconnects its private reply channel. This
+        // and registry retirement settles outstanding replies. This
         // broker-side gate stays as the **defensive floor** for
         // (a) stale `NetworkHandle` state captured in background
         // threads before its renderer flag has flipped, (b) any

@@ -348,8 +348,8 @@ mod tests {
     fn end_does_not_wait_for_an_ack_and_the_late_ack_grants_no_sender() {
         let (tx, rx) = crossbeam_channel::unbounded();
         let tx = Arc::new(tx);
-        let family = Scope::new(ClientRegistry::default());
-        let pending = family.clone();
+        let scope = Scope::new(ClientRegistry::default());
+        let pending = scope.clone();
         let timeout = Duration::from_secs(10);
         let waiter = std::thread::spawn(move || pending.issue(&tx, None, "pending", timeout));
         let NetworkProcessControl::RegisterRenderer {
@@ -358,7 +358,7 @@ mod tests {
         else {
             panic!("expected registration");
         };
-        family.clone().end();
+        scope.clone().end();
         assert!(
             matches!(rx.recv_timeout(timeout).unwrap(), NetworkProcessControl::UnregisterRenderer { client_id: id } if id == client_id)
         );
@@ -372,8 +372,8 @@ mod tests {
     #[test]
     fn registration_timeout_does_not_orphan_the_next_document() {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let family = Scope::new(ClientRegistry::default());
-        let (failed, result) = family.issue(&Arc::new(tx), None, "timeout", Duration::ZERO);
+        let scope = Scope::new(ClientRegistry::default());
+        let (failed, result) = scope.issue(&Arc::new(tx), None, "timeout", Duration::ZERO);
         assert_eq!(result, Err(RegistrationError::Timeout));
         assert!(failed.unregistered.load(Ordering::Acquire));
         assert!(rx.is_empty());
@@ -388,7 +388,7 @@ mod tests {
         ack_tx.send(requests.register(client_id)).unwrap();
         let (handle, result) = sibling.join().unwrap();
         assert_eq!(result, Ok(()));
-        assert_eq!(handle.scope.0.id, family.0.id);
+        assert_eq!(handle.scope.0.id, scope.0.id);
     }
 }
 

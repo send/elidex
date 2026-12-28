@@ -9,13 +9,13 @@ pub(super) fn register(
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
 ) {
-    register_family(state, client_id, Arc::default())
+    register_with_work(state, client_id, Arc::default())
 }
 
-fn register_family(
+fn register_with_work(
     state: &mut NetworkProcessState,
     client_id: u64,
-    ended: Arc<ClientWork>,
+    work: Arc<ClientWork>,
 ) -> (
     RequestSender,
     crossbeam_channel::Receiver<NetworkToRenderer>,
@@ -25,7 +25,7 @@ fn register_family(
     assert!(
         state.handle_control(NetworkProcessControl::RegisterRenderer {
             client_id,
-            work: ended,
+            work,
             response_tx: response_tx.into(),
             ack_tx
         })
@@ -98,13 +98,13 @@ fn connection_turn_budget_is_shared_and_includes_retired_requests() {
 }
 
 #[test]
-fn end_family_removes_waiting_and_pending_requests_in_order() {
+fn retirement_removes_waiting_and_pending_requests_in_order() {
     let mut state = NetworkProcessState::new(4);
     state.active_workers = 4;
     let client = Arc::new(NetClient::default());
-    let ended = Arc::new(ClientWork::default());
-    let (a, _ra) = register_family(&mut state, 1, ended.clone());
-    let (b, _rb) = register_family(&mut state, 2, ended.clone());
+    let work = Arc::new(ClientWork::default());
+    let (a, _ra) = register_with_work(&mut state, 1, work.clone());
+    let (b, _rb) = register_with_work(&mut state, 2, work.clone());
     let (other, _rc) = register(&mut state, 3);
     fetch(&a);
     fetch(&b);
@@ -116,7 +116,7 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
         fetch(&b);
     }
     let second = fetch(&other);
-    drop(ended.detach());
+    drop(work.detach());
     for client_id in [1, 2] {
         state.handle_control(NetworkProcessControl::UnregisterRenderer { client_id });
     }
@@ -135,16 +135,16 @@ fn end_family_removes_waiting_and_pending_requests_in_order() {
 }
 
 #[test]
-fn ended_family_declines_registration_without_a_receiver() {
+fn retired_client_declines_registration_without_a_receiver() {
     let mut state = NetworkProcessState::new(1);
-    let ended = Arc::new(ClientWork::default());
-    drop(ended.detach());
+    let work = Arc::new(ClientWork::default());
+    drop(work.detach());
 
     let (response_tx, _responses) = crossbeam_channel::unbounded();
     let (ack_tx, ack) = crossbeam_channel::bounded(1);
     state.handle_control(NetworkProcessControl::RegisterRenderer {
         client_id: 2,
-        work: ended,
+        work,
         response_tx: response_tx.into(),
         ack_tx,
     });
@@ -545,4 +545,36 @@ fn full_broker_resumes_in_client_order_after_retirement() {
     assert!(matches!(rx.try_recv(),Ok(FetchEvent::Started(id,_)) if id!=expired));
     assert!(std::iter::from_fn(|| rx.try_recv().ok())
         .all(|e| matches!(e,FetchEvent::Response(id,_) if id!=expired)));
+}
+
+#[test]
+fn retirement_aborts_an_unread_blocking_request() {
+    let mut state = NetworkProcessState::new(1);
+    let (handle, _control) = registered_renderer(&mut state);
+    let (tx, answer) = crossbeam_channel::bounded(1);
+    let id = FetchId::next();
+    handle
+        .scope
+        .registry()
+        .with_client(handle.client_id(), |dest| {
+            dest.blocking.insert(id, tx.clone());
+            handle
+                .request_tx
+                .send(BrokerRequest::Scheduled(
+                    id,
+                    Request::default(),
+                    None,
+                    Some(tx),
+                ))
+                .unwrap();
+        })
+        .unwrap();
+    handle.scope.end();
+    assert_eq!(
+        handle
+            .wait_for_fetch(id, Instant::now() + Duration::from_secs(5), answer)
+            .unwrap_err(),
+        "aborted"
+    );
+    assert!(handle.drain_events().is_empty());
 }

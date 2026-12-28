@@ -25,8 +25,8 @@ pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), Running
 
 pub(super) type Blocking = crossbeam_channel::Sender<Result<crate::Response, String>>;
 
-/// Only the owner of the cancellation entry can settle a blocking call.
-/// No sender survives removal, even when a worker is still unwinding.
+/// The worker and cancellation path compete for this reply sender.
+/// The registry retains another sender until consumption or retirement.
 pub(super) struct Running {
     pub token: crate::CancelHandle,
     pub blocking: Option<Blocking>,

@@ -3,12 +3,12 @@ use super::{BrokerRequest, FetchId, NetworkHandle, RendererToNetwork, Request, R
 use std::time::{Duration, Instant};
 
 /// A registration timeout permits retry. A disconnected broker or ended
-/// family cannot issue this child.
+/// scope cannot issue this child.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistrationError {
     /// The broker did not acknowledge within the caller's budget.
     Timeout,
-    /// The broker is gone or the family has ended.
+    /// The broker is gone or the scope has ended.
     Disconnected,
 }
 

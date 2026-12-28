@@ -359,7 +359,7 @@ impl App {
             let title = crate::chrome::window_title(&url);
             let chrome = crate::chrome::ChromeState::new(Some(&url));
             if let Some(np) = &self.network_process {
-                let (family, nh) = np.create_root();
+                let (network_root, nh) = np.create_root();
                 let jar = Arc::clone(np.cookie_jar());
                 let web_storage = Arc::clone(self.origin_storage.web_storage());
                 // Mint via the disjoint `wake_proxy` field (an associated fn, not
@@ -374,7 +374,7 @@ impl App {
                     Arc::clone(&self.viewport.viewport_cell),
                     wake,
                 );
-                mgr.create_tab(browser_chan, thread, chrome, title, family);
+                mgr.create_tab(browser_chan, thread, chrome, title, network_root);
             }
         }
 
