@@ -46,7 +46,7 @@ use std::sync::Arc;
 
 use elidex_wasm_runtime::{WasmError, WasmModule, WasmRuntime};
 
-use super::super::value::ObjectId;
+use super::super::value::{NativeContext, ObjectId, VmError};
 use super::super::wasm_payload::WasmModulePayload;
 use super::super::VmInner;
 
@@ -111,4 +111,30 @@ impl VmInner {
     fn charge_wasm_bytes(&mut self, bytes: usize) {
         self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(bytes);
     }
+}
+
+/// The start function and exports run with the same host binding.
+/// For the elidex ABI, custom element reactions run once at the enclosing
+/// call's exit (VM-defined).
+fn with_wasm_binding<R>(
+    ctx: &mut NativeContext<'_>,
+    run: impl FnOnce(elidex_wasm_runtime::ScriptHostBinding<'_>) -> R,
+) -> Result<R, VmError> {
+    let host = ctx
+        .host_if_bound()
+        .ok_or_else(|| VmError::type_error("WebAssembly execution requires a bound VM session"))?;
+    let document = host.document();
+    let result = host.with_session_dom_and_observers(|session, dom, observers| {
+        run(elidex_wasm_runtime::ScriptHostBinding {
+            session,
+            dom,
+            document,
+            effects: Some(observers),
+        })
+    });
+    // The guest cannot reenter JS. Schedule once at return, including traps.
+    if host.mutation_observers.has_pending_observers() {
+        ctx.vm.queue_observer_notification();
+    }
+    Ok(result)
 }

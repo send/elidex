@@ -20,10 +20,15 @@ fn shallow_clone_has_an_independent_attribute_list() {
 fn shallow_clone_copies_text_payload() {
     let mut dom = EcsDom::new();
     let src = dom.create_text_ownerless_fixture("hello");
+    let origin = elem(&mut dom, "div");
+    dom.world_mut()
+        .insert_one(src, crate::BackgroundOwner::before(origin))
+        .unwrap();
     let dst = dom
         .clone_node_shallow(src, dom.node_document_for_new_nodes(src))
         .unwrap();
     assert_ne!(dst, src);
+    assert!(dom.world().get::<&crate::BackgroundOwner>(dst).is_err());
     assert_eq!(dom.node_kind(dst), Some(NodeKind::Text));
     assert_eq!(dom.world().get::<&TextContent>(dst).unwrap().0, "hello");
     assert!(dom.world().get::<&CommentData>(dst).is_err());

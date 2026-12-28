@@ -141,6 +141,7 @@ impl PipelineResult {
     /// Destroy this document without any event (HTML §7.5.10 *destroy a document*).
     /// Idempotent.
     pub(crate) fn destroy(&mut self) {
+        self.backgrounds = None;
         self.dom.mark_destroyed(self.document);
         self.teardown_document();
     }

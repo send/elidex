@@ -18,6 +18,7 @@ thread_local! {
 pub(super) struct RenderInputs {
     base: Option<url::Url>,
     version: u64,
+    images: u64,
     viewport: Size,
     focus: Option<Entity>,
     controls: Vec<Control>,
@@ -45,6 +46,7 @@ struct Control {
 pub(crate) enum TurnRender {
     #[default]
     Idle,
+    Pixels(u64),
     Compare(RenderInputs),
     Required,
 }
@@ -68,8 +70,14 @@ impl TurnRender {
     /// network events and workers' messages. It takes the baseline if the turn has
     /// none.
     pub(crate) fn before_script(&mut self, pipeline: &PipelineResult) {
-        if matches!(self, Self::Idle) {
-            *self = Self::Compare(pipeline.render_inputs());
+        match self {
+            Self::Idle => *self = Self::Compare(pipeline.render_inputs()),
+            Self::Pixels(previous) => {
+                let mut inputs = pipeline.render_inputs();
+                inputs.images = *previous;
+                *self = Self::Compare(inputs);
+            }
+            _ => {}
         }
     }
 
@@ -78,7 +86,7 @@ impl TurnRender {
         match self {
             Self::Idle => false,
             Self::Compare(before) => pipeline.render_changed(&before),
-            Self::Required => true,
+            Self::Required | Self::Pixels(_) => true,
         }
     }
 }
@@ -144,6 +152,7 @@ impl PipelineResult {
         RenderInputs {
             base: elidex_style::uses_document_base(&self.dom, self.document)
                 .then(|| self.api_base_url()),
+            images: self.dom.image_paint_revision(self.document),
             version: self.tree_version(),
             viewport: self.viewport,
             focus: elidex_dom_api::focus::current_focus(&self.dom, self.document),
@@ -159,6 +168,7 @@ impl PipelineResult {
                 .base
                 .as_ref()
                 .is_some_and(|base| !crate::screen::same_base(&self.api_base_url(), base))
+            || self.dom.image_paint_revision(self.document) != before.images
             || self.viewport != before.viewport
             || elidex_dom_api::focus::current_focus(&self.dom, self.document) != before.focus
             || !self.controls_unchanged(&before.controls)
@@ -249,6 +259,15 @@ impl PipelineResult {
         if self.runtime.has_deliveries() {
             render.before_script(self);
             self.deliver_arrivals();
+        }
+        if let Some(requests) = self.backgrounds.as_mut().filter(|b| b.busy()) {
+            let previous = self.dom.image_paint_revision(self.document);
+            requests.step(&mut self.dom, &self.network_handle);
+            if matches!(render, TurnRender::Idle)
+                && previous != self.dom.image_paint_revision(self.document)
+            {
+                *render = TurnRender::Pixels(previous);
+            }
         }
     }
 

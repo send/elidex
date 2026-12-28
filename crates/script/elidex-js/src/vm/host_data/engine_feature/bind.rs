@@ -172,11 +172,23 @@ impl HostData {
     /// no-overlapping-mutable-borrow rule.  This contract mirrors
     /// the boa-side pattern (`HostBridge::with(|session, dom|
     /// ...)`) which the VM is replacing.
-    #[allow(unsafe_code)]
     pub fn with_session_and_dom<F, R>(&mut self, f: F) -> R
     where
         F: FnOnce(&mut elidex_script_session::SessionCore, &mut elidex_ecs::EcsDom) -> R,
     {
+        self.with_session_dom_and_observers(|session, dom, _| f(session, dom))
+    }
+
+    /// The bound allocations are disjoint from the registry field in HostData.
+    #[allow(unsafe_code)]
+    pub(crate) fn with_session_dom_and_observers<R>(
+        &mut self,
+        f: impl FnOnce(
+            &mut elidex_script_session::SessionCore,
+            &mut elidex_ecs::EcsDom,
+            &mut elidex_api_observers::mutation::MutationObserverRegistry,
+        ) -> R,
+    ) -> R {
         assert!(self.is_bound(), "HostData accessed while unbound");
         // Defence-in-depth in debug/test builds: re-check
         // pointer disjointness here so a same-base-address
@@ -198,7 +210,7 @@ impl HostData {
         // catches misuse in test/debug builds.
         let session = unsafe { &mut *self.session_ptr };
         let dom = unsafe { &mut *self.dom_ptr };
-        f(session, dom)
+        f(session, dom, &mut self.mutation_observers)
     }
 
     /// Shared-reference view of the bound DOM — used from
@@ -221,7 +233,7 @@ impl HostData {
     /// Borrow `EcsDom` (shared) and `LiveRangeRegistry`
     /// (exclusive) simultaneously via disjoint field projection.
     ///
-    /// Mirrors [`Self::split_dom_and_observers`] (line 577) —
+    /// Mirrors [`Self::split_dom_mut_and_observers`] —
     /// VM-side Range accessors that need both `finalize_pending`
     /// AND a `Range` read/mutate in one call cannot get
     /// `&EcsDom` and `&mut LiveRangeRegistry` through separate
@@ -240,7 +252,7 @@ impl HostData {
     /// LiveRangeRegistry` cannot alias.
     ///
     /// Plan-v4 §A6 Round 1 Arch CRIT-2 — doc-comment carries
-    /// the same caller-contract as `split_dom_and_observers`.
+    /// the same caller-contract as `split_dom_mut_and_observers`.
     #[allow(unsafe_code)]
     pub(crate) fn split_dom_and_live_ranges(
         &mut self,
@@ -324,57 +336,14 @@ impl HostData {
         )
     }
 
-    /// Borrow the bound DOM (shared) and the
-    /// [`elidex_api_observers::mutation::MutationObserverRegistry`]
-    /// (exclusive) simultaneously via disjoint field projection.
-    ///
-    /// Lets `VmInner::queue_mutation_record` hand
-    /// [`elidex_ecs::EcsDom::is_ancestor_or_self`] to the
-    /// registry's subtree-ancestry callback while keeping the
-    /// `&mut MutationObserverRegistry` borrowed for
-    /// [`elidex_api_observers::mutation::MutationObserverRegistry::notify`].
-    ///
-    /// Without this disjoint projection, the natural form
-    /// `let dom = host.dom(); host.mutation_observers.notify(...)`
-    /// would conflict — `host.dom()` re-borrows `&mut self` to
-    /// hand back a `&mut EcsDom`, and the closure inside `notify`
-    /// would alias that `&mut`.
-    ///
-    /// # Safety
-    ///
-    /// Same `dom_ptr` aliasing contract as [`Self::dom_shared`] —
-    /// callers must not invoke any sibling `host()` / `host().dom()`
-    /// path while either of the returned references is live.  The
-    /// `EcsDom` allocation is disjoint from the `HostData`'s
-    /// registry storage by `bind`'s "disjoint allocations"
-    /// contract, so the `&EcsDom` and `&mut MutationObserverRegistry`
-    /// cannot alias.
-    #[allow(unsafe_code)]
-    pub(crate) fn split_dom_and_observers(
-        &mut self,
-    ) -> (
-        &elidex_ecs::EcsDom,
-        &mut elidex_api_observers::mutation::MutationObserverRegistry,
-    ) {
-        assert!(self.is_bound(), "HostData accessed while unbound");
-        // SAFETY: see method-level safety comment.  `dom_ptr` is
-        // the bound `&mut EcsDom` supplied by the most recent
-        // `bind()`; we only synthesise a shared ref here, and
-        // the returned `&mut MutationObserverRegistry` projects
-        // a disjoint field (the registry lives inside
-        // `HostData` itself, not behind `dom_ptr`).
-        let dom = unsafe { &*self.dom_ptr };
-        (dom, &mut self.mutation_observers)
-    }
-
-    /// Like [`Self::split_dom_and_observers`] but yields an
+    /// Borrow the mutation observer registry and an
     /// exclusive `&mut EcsDom` for observation mutations
     /// (`observe` / `disconnect` insert/remove the per-node
     /// `MutationObservedBy` component on target entities).
     ///
     /// # Safety
     ///
-    /// Same `dom_ptr` aliasing contract as [`Self::split_dom_and_observers`]
+    /// Same `dom_ptr` aliasing contract as [`Self::dom`]
     /// / [`Self::dom_shared`]: callers must not invoke any sibling
     /// `host()` / `host().dom()` path while either returned reference is
     /// live. The `EcsDom` allocation is disjoint from the `HostData`'s

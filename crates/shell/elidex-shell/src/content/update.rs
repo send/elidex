@@ -106,6 +106,40 @@ impl ContentState {
             iframe::rescan_iframes_by_diff(self);
         }
         iframe::check_lazy_iframes(self);
+        self.settle_backgrounds();
+    }
+
+    /// Choose the background images of the list. What script changed after the list was
+    /// built waits for the next update. Script that only read the layout can have published
+    /// boxes that the list does not have; the list is then built again, without an update,
+    /// because a layout observer that reads in each call would have no last one.
+    fn settle_backgrounds(&mut self) {
+        if self.pipeline.backgrounds.is_none() {
+            return;
+        }
+        if self.pipeline.background_inputs_changed() {
+            self.pipeline.update_due = true;
+        } else if !self.pipeline.background_current() {
+            self.pipeline.rebuild_screen_list();
+        }
+        self.pipeline.select_backgrounds();
+    }
+
+    /// Lay out the page as script left it, build the list again and choose its background
+    /// images, for a caller outside an update that needs the new boxes at once. Returns
+    /// whether the list was not current.
+    pub(super) fn refresh_backgrounds(&mut self) -> bool {
+        if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
+            return false;
+        }
+        self.pipeline.update_due |= self.pipeline.background_inputs_changed();
+        self.pipeline.refresh_background_layout();
+        scroll::update_viewport_scroll_dimensions(self);
+        self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;
+        self.echo_viewport_scroll();
+        self.pipeline.rebuild_screen_list();
+        self.pipeline.select_backgrounds();
+        true
     }
 
     /// Style, layout and display list of the page as it is now, with this thread's scroll

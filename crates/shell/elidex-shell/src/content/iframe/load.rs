@@ -38,12 +38,12 @@ impl FrameNetwork {
     /// document, or one of its own for a `credentialless` frame.
     fn choose(iframe_data: &elidex_ecs::IframeData, ctx: &IframeLoadContext<'_>) -> Self {
         if iframe_data.credentialless {
-            return Self::own(ctx.network_handle, || {
+            return Self::own(&ctx.network_handle, || {
                 try_spawn_network_process(elidex_net::NetClient::new_credentialless())
             });
         }
         Self {
-            handle: Rc::clone(ctx.network_handle),
+            handle: Rc::clone(&ctx.network_handle),
             cookie_jar: ctx.cookie_jar.clone(),
             web_storage: ctx.web_storage.clone(),
             broker: None,
@@ -114,223 +114,211 @@ impl<'a> IframeSource<'a> {
     }
 }
 
-/// Load an iframe document from a `src` URL or `srcdoc` content.
-///
-/// 1. Resolves the iframe's origin from its URL (or parent origin for srcdoc/about:blank)
-/// 2. Checks CSP frame-ancestors and X-Frame-Options headers
-/// 3. Creates a `PipelineResult` (DOM, JS runtime, styles, layout)
-/// 4. Wraps it in an `InProcessIframe` (same-origin) or `OutOfProcessIframe` (cross-origin)
-///
-/// If the load fails, the response refuses framing, or the nesting limit is reached, the
-/// entry holds an [`error_document`]. `None` if the answer to a request makes no document
-/// ([`DocumentResponse::accept`](elidex_navigation::DocumentResponse::accept)).
-///
-/// `ctx.depth` is the nesting depth of this iframe (`parent_depth + 1`).
-/// It is stored on the iframe's bridge so nested iframes can compute their own depth.
-pub(super) fn load_iframe(
-    source: IframeSource<'_>,
-    iframe_data: &elidex_ecs::IframeData,
-    ctx: &IframeLoadContext<'_>,
-) -> Option<IframeEntry> {
-    // Parse sandbox flags once, before the depth guard — every path (including
-    // the guard's error document) reuses them without re-parsing.
+/// Accept the answer before retiring the current document. Only the returned
+/// operation may fetch stylesheets, build a pipeline or start a child thread.
+/// Load failures, framing refusals and the nesting limit produce an error document.
+/// Only a response that makes no document returns `None`, keeping the current one.
+pub(super) fn load_iframe<'a>(
+    source: IframeSource<'a>,
+    iframe_data: &'a elidex_ecs::IframeData,
+    ctx: &'a IframeLoadContext<'a>,
+) -> Option<impl FnOnce() -> IframeEntry + 'a> {
     let sandbox_flags = parse_sandbox(iframe_data);
-    // The iframe element's `referrerpolicy` attribute (canonical keyword), read
-    // once and threaded into every referrer computation below.
     let referrer_policy = iframe_referrer_policy(iframe_data);
-    // Chosen once, for the load and for every kind of document it can end in.
     let network = FrameNetwork::choose(iframe_data, ctx);
-
-    // Guard against excessive iframe nesting (DoS prevention).
-    if ctx.depth >= elidex_plugin::MAX_IFRAME_DEPTH {
-        eprintln!("iframe nesting exceeds MAX_IFRAME_DEPTH ({})", ctx.depth);
-        let host = match &source {
-            IframeSource::Url(url) => url.host_str(),
-            IframeSource::Blank(_) | IframeSource::Srcdoc(_) => None,
+    let candidate = if ctx.depth >= elidex_plugin::MAX_IFRAME_DEPTH {
+        let host = match source {
+            IframeSource::Url(url) => url.host_str().map(str::to_owned),
+            _ => None,
         };
-        return Some(error_entry(
-            LoadFailure::NestedTooDeep,
-            host,
-            iframe_data,
-            sandbox_flags,
-            referrer_policy,
-            network,
-            ctx,
-        ));
-    }
-
-    let (content, document_url, about_base_url, srcdoc_referrer_source) = match source {
-        IframeSource::Url(url) => {
-            return load_iframe_from_url(
-                &url,
-                iframe_data,
-                sandbox_flags,
-                referrer_policy,
-                network,
-                ctx,
-            )
+        Candidate::Failure(LoadFailure::NestedTooDeep, host)
+    } else {
+        match source {
+            IframeSource::Url(url) => {
+                match elidex_navigation::receive_document(&url, None, &network.handle)
+                    .and_then(|response| {
+                        response.accept(framed_embedding(ctx.parent_origin, sandbox_flags))
+                    })
+                    .transpose()?
+                {
+                    Ok(response) => Candidate::Response(response),
+                    Err(e) => {
+                        eprintln!("iframe load error: {e}");
+                        Candidate::Failure(LoadFailure::from(&e), url.host_str().map(str::to_owned))
+                    }
+                }
+            }
+            IframeSource::Blank(url) => Candidate::Blank(url),
+            IframeSource::Srcdoc(html) => Candidate::Srcdoc(html),
         }
-        IframeSource::Blank(url) => (
-            std::borrow::Cow::Borrowed(""),
-            Some(url),
-            Some(ctx.creator_base_url.clone()),
-            None,
-        ),
-        // HTML §4.8.5 *process the iframe attributes* step 1.3. The iframe
-        // document loader accepts scalar HTML. Keep the exact srcdoc in the
-        // attribute and the navigation comparison cache.
-        IframeSource::Srcdoc(html) => (
-            html.to_scalar(),
-            Some(elidex_ecs::about_srcdoc_url()),
-            Some(ctx.creator_base_url.clone()),
-            ctx.parent_referrer_source.clone(),
-        ),
     };
-    let mut state = pre_eval_state(
-        parent_inherited_origin(iframe_data, sandbox_flags, ctx),
-        sandbox_flags,
-        iframe_data.credentialless,
-        referrer_policy,
-        ctx,
-    );
-    state.about_base_url = about_base_url;
-    state.srcdoc_referrer_source = srcdoc_referrer_source;
-    let pipeline = build_iframe_pipeline(&content, document_url, network, ctx, state);
+    Some(move || {
+        let (content, document_url, about_base_url, srcdoc_referrer_source) = match candidate {
+            Candidate::Failure(failure, host) => {
+                return error_entry(
+                    failure,
+                    host.as_deref(),
+                    iframe_data,
+                    sandbox_flags,
+                    referrer_policy,
+                    network,
+                    ctx,
+                )
+            }
+            Candidate::Response(response) => {
+                return publish_url(
+                    response,
+                    iframe_data,
+                    sandbox_flags,
+                    referrer_policy,
+                    network,
+                    ctx,
+                )
+            }
+            Candidate::Blank(url) => (
+                std::borrow::Cow::Borrowed(""),
+                Some(url),
+                Some(ctx.creator_base_url.clone()),
+                None,
+            ),
+            // HTML §4.8.5 *process the iframe attributes* step 1.3. The iframe
+            // document loader accepts scalar HTML. Keep the exact srcdoc in the
+            // attribute and the navigation comparison cache.
+            Candidate::Srcdoc(html) => (
+                html.to_scalar(),
+                Some(elidex_ecs::about_srcdoc_url()),
+                Some(ctx.creator_base_url.clone()),
+                ctx.parent_referrer_source.clone(),
+            ),
+        };
+        let mut state = pre_eval_state(
+            parent_inherited_origin(iframe_data, sandbox_flags, ctx),
+            sandbox_flags,
+            iframe_data.credentialless,
+            referrer_policy,
+            ctx,
+        );
+        state.about_base_url = about_base_url;
+        state.srcdoc_referrer_source = srcdoc_referrer_source;
+        let pipeline = build_iframe_pipeline(&content, document_url, network, ctx, state);
 
-    Some(make_in_process_entry(pipeline))
+        make_in_process_entry(pipeline)
+    })
 }
 
-/// Load an iframe from a URL, handling security checks and origin-based dispatch.
-#[allow(clippy::too_many_lines)] // Cohesive load → framing-check → origin-dispatch routine.
-fn load_iframe_from_url(
-    resolved: &url::Url,
+enum Candidate<'a> {
+    Blank(url::Url),
+    Srcdoc(&'a elidex_plugin::DomString),
+    Response(elidex_navigation::AcceptedResponse),
+    Failure(LoadFailure, Option<String>),
+}
+
+fn publish_url(
+    accepted: elidex_navigation::AcceptedResponse,
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
     network: FrameNetwork,
     ctx: &IframeLoadContext<'_>,
-) -> Option<IframeEntry> {
-    let accepted = elidex_navigation::receive_document(resolved, None, &network.handle)
-        .and_then(|response| response.accept(framed_embedding(ctx.parent_origin, sandbox_flags)))
-        .transpose()?;
-    Some(match accepted {
-        Ok(accepted) => {
-            let loaded =
-                elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
-            let doc_origin = SecurityOrigin::from_url(&loaded.url);
-            let origin = apply_sandbox_origin(
-                doc_origin.clone(),
-                sandbox_flags,
-                iframe_data.credentialless,
-            );
+) -> IframeEntry {
+    let loaded = elidex_navigation::publish_document(accepted, &network.handle, sandbox_flags);
+    let doc_origin = SecurityOrigin::from_url(&loaded.url);
+    let origin = apply_sandbox_origin(
+        doc_origin.clone(),
+        sandbox_flags,
+        iframe_data.credentialless,
+    );
 
-            if ctx.parent_origin != &origin {
-                // OOP routing ⟺ the *document* origin differs from the parent's
-                // (cross-origin OR sandboxed/credentialless-opaque), so the frame
-                // needs its own process. But the referrer's cross-origin-ness is
-                // the REQUEST relationship, not this routing decision: it keys on
-                // `parent_origin` vs `doc_origin` (the ACTUAL loaded-URL origin,
-                // BEFORE sandbox opaque-ification), so a same-origin request that
-                // is merely sandboxed-to-opaque still shares the full parent URL
-                // (W3C Referrer Policy §8.3). The whole policy — no-referrer-source
-                // precondition (opaque origin / local scheme), TLS downgrade,
-                // per-policy URL/origin/none selection — is the ONE
-                // `compute_referrer` pipeline applied to every path under the
-                // iframe element's `referrerpolicy` attribute; only the OTHER
-                // per-request ReferrerPolicy sources (meta referrer, rel=noreferrer,
-                // Referrer-Policy header, no-attr parent-policy inheritance) remain
-                // deferred → slot #11-referrer-policy (a new carve; ledger
-                // registration is a landing deliverable).
-                let mut state = pre_eval_state(
-                    origin,
-                    sandbox_flags,
-                    iframe_data.credentialless,
-                    referrer_policy,
-                    ctx,
-                );
-                state.referrer = compute_referrer(
-                    referrer_policy,
-                    ctx.parent_referrer_source.as_ref(),
-                    ctx.parent_origin,
-                    &doc_origin,
-                )
-                // Parse the referrer to `url::Url` at the construction source so
-                // `PreEvalFrameState.referrer` is already typed for the pre-eval
-                // seam (`set_navigation_referrer`). `compute_referrer` emits a
-                // serialized absolute URL (stripped source URL or origin-as-URL),
-                // so this parse never fails in practice.
-                .and_then(|s| url::Url::parse(&s).ok());
-                // `network` served the load and ends here. The thread's document has
-                // a disconnected handle (`#11-oop-iframe-has-no-network-handle`).
-                return match try_make_out_of_process_entry(
-                    loaded,
-                    state,
-                    ctx.device_facts,
-                    ctx.transition_generation.clone(),
-                    ctx.activation,
-                    ctx.parent_origin.clone(),
-                ) {
-                    Ok(entry) => Some(entry),
-                    Err(_) if ctx.network_handle.retirement().retired() => None,
-                    Err(_) => Some(start_failure(iframe_data, ctx)),
-                };
-            }
+    if ctx.parent_origin != &origin {
+        // OOP routing ⟺ the *document* origin differs from the parent's
+        // (cross-origin OR sandboxed/credentialless-opaque), so the frame
+        // needs its own process. But the referrer's cross-origin-ness is
+        // the REQUEST relationship, not this routing decision: it keys on
+        // `parent_origin` vs `doc_origin` (the ACTUAL loaded-URL origin,
+        // BEFORE sandbox opaque-ification), so a same-origin request that
+        // is merely sandboxed-to-opaque still shares the full parent URL
+        // (W3C Referrer Policy §8.3). The whole policy — no-referrer-source
+        // precondition (opaque origin / local scheme), TLS downgrade,
+        // per-policy URL/origin/none selection — is the ONE
+        // `compute_referrer` pipeline applied to every path under the
+        // iframe element's `referrerpolicy` attribute; only the OTHER
+        // per-request ReferrerPolicy sources (meta referrer, rel=noreferrer,
+        // Referrer-Policy header, no-attr parent-policy inheritance) remain
+        // deferred → slot #11-referrer-policy (a new carve; ledger
+        // registration is a landing deliverable).
+        let mut state = pre_eval_state(
+            origin,
+            sandbox_flags,
+            iframe_data.credentialless,
+            referrer_policy,
+            ctx,
+        );
+        state.referrer = compute_referrer(
+            referrer_policy,
+            ctx.parent_referrer_source.as_ref(),
+            ctx.parent_origin,
+            &doc_origin,
+        )
+        // Parse the referrer to `url::Url` at the construction source so
+        // `PreEvalFrameState.referrer` is already typed for the pre-eval
+        // seam (`set_navigation_referrer`). `compute_referrer` emits a
+        // serialized absolute URL (stripped source URL or origin-as-URL),
+        // so this parse never fails in practice.
+        .and_then(|s| url::Url::parse(&s).ok());
+        // `network` served the load and ends here. The thread's document has
+        // a disconnected handle (`#11-oop-iframe-has-no-network-handle`).
+        return try_make_out_of_process_entry(
+            loaded,
+            state,
+            ctx.device_facts,
+            ctx.transition_generation.clone(),
+            ctx.activation,
+            ctx.parent_origin.clone(),
+        )
+        .unwrap_or_else(|_| start_failure(iframe_data, ctx));
+    }
 
-            // iframe initial build: the sub-browsing-context box is not yet known
-            // (the parent lays out the <iframe> element + delivers it via
-            // SetViewport later), so build at DEFAULT *size*. NOTE C1's
-            // `prepare_script_runtime` now also seeds the JS bridge from this
-            // viewport before initial scripts run (the same cascade/bridge
-            // unification F1 applies to top-level), so iframe initial-script
-            // `innerWidth` observes DEFAULT — where pre-C1 the bridge
-            // stayed at its 800x600 default while the cascade used DEFAULT. The
-            // size is a placeholder for the real iframe box; the correct box-at-build
-            // is deferred → slot #11-iframe-build-viewport.
-            let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
-                loaded,
-                network.handle,
-                ctx.font_db.clone(),
-                network.cookie_jar,
-                network.web_storage,
-                elidex_plugin::Size::new(
-                    crate::DEFAULT_VIEWPORT_WIDTH,
-                    crate::DEFAULT_VIEWPORT_HEIGHT,
-                ),
-                // Device facts, unlike the size, ARE known at build: dppx/color-scheme/geometry
-                // are window/display facts the sub-frame shares with its parent (C3), so
-                // seed the parent's real facts (`IframeLoadContext::device_facts`) — the
-                // iframe's `devicePixelRatio`/`matchMedia` are correct from birth instead
-                // of stuck at 1×/Light on a HiDPI/dark display.
-                ctx.device_facts,
-                ctx.activation,
-                // Security installs precede the initial scripts released after registration (see `PreEvalFrameState`).
-                Some(pre_eval_state(
-                    origin,
-                    sandbox_flags,
-                    iframe_data.credentialless,
-                    referrer_policy,
-                    ctx,
-                )),
-                // Iframe load is not a top-level history traversal → no
-                // `history.state` seed (iframe traversal is D7, non-goal).
-                None,
-            );
-            pipeline.broker_keepalive = network.broker;
-            make_in_process_entry(pipeline)
-        }
-        Err(e) => {
-            eprintln!("iframe load error: {e}");
-            error_entry(
-                LoadFailure::from(&e),
-                resolved.host_str(),
-                iframe_data,
-                sandbox_flags,
-                referrer_policy,
-                network,
-                ctx,
-            )
-        }
-    })
+    // iframe initial build: the sub-browsing-context box is not yet known
+    // (the parent lays out the <iframe> element + delivers it via
+    // SetViewport later), so build at DEFAULT *size*. NOTE C1's
+    // `prepare_script_runtime` now also seeds the JS bridge from this
+    // viewport before initial scripts run (the same cascade/bridge
+    // unification F1 applies to top-level), so iframe initial-script
+    // `innerWidth` observes DEFAULT — where pre-C1 the bridge
+    // stayed at its 800x600 default while the cascade used DEFAULT. The
+    // size is a placeholder for the real iframe box; the correct box-at-build
+    // is deferred → slot #11-iframe-build-viewport.
+    let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
+        loaded,
+        network.handle,
+        ctx.font_db.clone(),
+        network.cookie_jar,
+        network.web_storage,
+        elidex_plugin::Size::new(
+            crate::DEFAULT_VIEWPORT_WIDTH,
+            crate::DEFAULT_VIEWPORT_HEIGHT,
+        ),
+        // Device facts, unlike the size, ARE known at build: dppx/color-scheme/geometry
+        // are window/display facts the sub-frame shares with its parent (C3), so
+        // seed the parent's real facts (`IframeLoadContext::device_facts`) — the
+        // iframe's `devicePixelRatio`/`matchMedia` are correct from birth instead
+        // of stuck at 1×/Light on a HiDPI/dark display.
+        ctx.device_facts,
+        ctx.activation,
+        // Security installs precede the initial scripts released after registration (see `PreEvalFrameState`).
+        Some(pre_eval_state(
+            origin,
+            sandbox_flags,
+            iframe_data.credentialless,
+            referrer_policy,
+            ctx,
+        )),
+        // Iframe load is not a top-level history traversal → no
+        // `history.state` seed (iframe traversal is D7, non-goal).
+        None,
+    );
+    pipeline.broker_keepalive = network.broker;
+    make_in_process_entry(pipeline)
 }
 
 // ---------------------------------------------------------------------------
@@ -715,7 +703,7 @@ fn apply_sandbox_origin(
 // The framing check and the post-redirect origin derivation are co-located with
 // the [`apply_sandbox_origin`] policy they apply (rather than in `pipeline.rs` with
 // the [`crate::PreEvalFrameState`] bundle) so the policy stays private to this
-// module — the URL-loading builder (`build_url_with_handle`) invokes them by
+// module — the URL-loading builder (`prepare_url_with_handle`) invokes them by
 // method dispatch instead of reaching up into the origin policy.
 impl crate::PreEvalFrameInputs {
     /// The [`Embedding`] of the document this frame navigates to.

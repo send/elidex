@@ -310,7 +310,7 @@ fn shutting_down_the_frames_empties_the_queue() {
 #[test]
 fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
     let target = url("https://child.example/next");
-    let network = page_with_headers(&target, &[], "<p>x</p>");
+    let network = page_with_headers(&target, &[], "<link rel=stylesheet href=/next.css>");
     let (mut state, _browser) =
         build_test_content_state_with_url("<body></body>", url("https://child.example/"));
     let frame = &mut state.pipeline;
@@ -325,7 +325,7 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
         &capture_routes().0,
         &SecurityOrigin::from_url(&base()),
         |url, viewport, grant, inputs, storage| {
-            crate::document_activation::build_url_with_handle(
+            let candidate = crate::document_activation::prepare_url_with_handle(
                 url,
                 viewport,
                 grant,
@@ -333,10 +333,19 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
                 Rc::clone(&network),
                 std::sync::Arc::default(),
                 storage,
-            )
+            );
+            assert_eq!(
+                crate::net_test_support::sent_requests(&network),
+                [format!("GET {url}")]
+            );
+            candidate
         },
     );
 
+    assert_eq!(
+        crate::net_test_support::sent_requests(&network),
+        ["GET https://child.example/next.css"]
+    );
     assert_eq!(frame.url.as_ref(), Some(&target));
     let loaded: Vec<_> = std::iter::from_fn(|| parent.try_recv().ok())
         .filter_map(|message| match message {

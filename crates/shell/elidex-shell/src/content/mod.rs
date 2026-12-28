@@ -564,7 +564,7 @@ fn load_initial_document(
     let (pipeline, entry_url, manifest_url) = match loaded {
         Ok(loaded) => {
             let (entry_url, manifest_url) = (loaded.url.clone(), loaded.manifest_url.clone());
-            let pipeline = crate::build_pipeline_from_loaded(
+            let mut pipeline = crate::build_pipeline_from_loaded(
                 loaded,
                 nh,
                 font_db,
@@ -577,6 +577,7 @@ fn load_initial_document(
                 // Initial document load (not a traversal) → no `history.state` seed.
                 None,
             );
+            pipeline.backgrounds = Some(Box::default());
             (pipeline, entry_url, manifest_url)
         }
         Err(e) => {
