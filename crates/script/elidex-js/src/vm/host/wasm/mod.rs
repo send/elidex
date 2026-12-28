@@ -133,8 +133,6 @@ fn with_wasm_binding<R>(
         })
     });
     // The guest cannot reenter JS. Schedule once at return, including traps.
-    if host.mutation_observers.has_pending_observers() {
-        ctx.vm.queue_observer_notification();
-    }
+    ctx.vm.schedule_pending_notifications();
     Ok(result)
 }

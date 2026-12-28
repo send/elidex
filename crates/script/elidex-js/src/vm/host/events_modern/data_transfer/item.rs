@@ -194,6 +194,7 @@ fn native_dt_item_get_as_string(
         prototype: ctx.vm.function_prototype,
         extensible: true,
     });
+    ctx.vm.schedule_pending_notifications();
     ctx.vm.microtask_queue.push_back(
         super::super::super::super::natives_promise::Microtask::Callback { func: bound },
     );

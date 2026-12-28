@@ -425,7 +425,7 @@ pub(super) fn mark_roots(
             mark_object(*func, obj_marks, work);
         }
         // No GC-traceable payload — the variant references
-        // `VmInner::pending_slot_change_signals` (entity bits, not
+        // the DOM signal slots (entity bits, not
         // ObjectIds) via the dispatch path, not via the queued
         // task itself.
         #[cfg(feature = "engine")]

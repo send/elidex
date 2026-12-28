@@ -12,7 +12,7 @@ use crate::types::{ComponentKind, JsObjectRef, ReadyState};
 
 /// Synchronous DOM effects, matched before the next operation can change ancestry.
 /// A Wasm host that permits JS reentry (#11-wasm-user-import-host-fn-builder)
-/// must schedule pending notifications before reentering JS.
+/// must schedule pending observer and slot notifications before reentering JS.
 pub trait DomOperationEffects {
     /// DOM §4.3.2. Return whether delivery or transient cleanup is needed.
     fn match_record(&mut self, dom: &mut EcsDom, record: &MutationRecord) -> bool;
@@ -194,7 +194,7 @@ impl SessionCore {
         dom: &mut EcsDom,
         slot: Entity,
         nodes: Vec<Entity>,
-    ) -> Result<Vec<Entity>, elidex_ecs::SlotAssignError> {
+    ) -> Result<(), elidex_ecs::SlotAssignError> {
         dom.slot_assign(slot, nodes)
     }
 

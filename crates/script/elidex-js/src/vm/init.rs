@@ -369,8 +369,6 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 html_slot_prototype: None,
                 #[cfg(feature = "engine")]
-                pending_slot_change_signals: std::collections::VecDeque::new(),
-                #[cfg(feature = "engine")]
                 mutation_observer_microtask_queued: false,
                 #[cfg(feature = "engine")]
                 css_style_declaration_prototype: None,

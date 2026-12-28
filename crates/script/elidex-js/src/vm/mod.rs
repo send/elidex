@@ -632,26 +632,9 @@ pub(crate) struct VmInner {
     /// `assignedElements` methods.  Chains to `HTMLElement.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) html_slot_prototype: Option<ObjectId>,
-    /// Signal-slots set for the `slotchange` event (WHATWG DOM
-    /// §4.2.2.5 "signal a slot change" + §4.3 "notify mutation
-    /// observers").  Each `<slot>` entity appended here gets a
-    /// `slotchange` Event fired at it (bubbles=true, composed=false)
-    /// at the next microtask checkpoint.  Snapshotted by
-    /// [`crate::vm::host::html_slot_proto::snapshot_pending_slot_change_signals`]
-    /// (before observer callbacks) and fired by
-    /// [`crate::vm::host::html_slot_proto::fire_slot_change_signals`]
-    /// during `drain_microtasks`.
-    ///
-    /// `VecDeque` for O(1) front-pop in FIFO drain order; dedup on
-    /// append uses a linear scan because the set is typically tiny
-    /// (a handful per microtask burst — even a list-view re-render
-    /// signals once per slot, not per item).  Order is preserved
-    /// per the spec's "signal slots" ordered-set semantics.
-    #[cfg(feature = "engine")]
-    pub(crate) pending_slot_change_signals: std::collections::VecDeque<elidex_ecs::Entity>,
     /// Coalescing flag for the "notify mutation observers" microtask
     /// (WHATWG DOM §4.3 step 1).  Set to `true` when
-    /// [`Self::signal_slot_change`]
+    /// [`Self::schedule_pending_notifications`]
     /// enqueues the first signal of a tick and resets to `false`
     /// when the microtask dispatches.  Ensures exactly one
     /// `slotchange` checkpoint per microtask burst, ordered at

@@ -286,6 +286,8 @@ pub(super) fn finish_resolution(
     match then {
         Err(err) => reject_claimed(vm, promise, &err),
         Ok(JsValue::Object(then)) if vm.get_object(then).kind.is_callable() => {
+            #[cfg(feature = "engine")]
+            vm.schedule_pending_notifications();
             let [script] = vm.job_script_for([Some(then)]);
             vm.microtask_queue.push_back(Microtask::ResolveThenable {
                 promise,
@@ -385,6 +387,8 @@ fn run_thenable(
 
 /// Enqueue a single reaction as a PromiseReaction microtask.
 pub(super) fn enqueue_reaction(vm: &mut VmInner, reaction: Reaction, resolution: JsValue) {
+    #[cfg(feature = "engine")]
+    vm.schedule_pending_notifications();
     vm.microtask_queue.push_back(Microtask::PromiseReaction {
         kind: reaction.kind,
         handler: reaction.handler,
@@ -413,6 +417,8 @@ impl VmInner {
             return;
         }
         self.microtask_drain_depth += 1;
+        #[cfg(feature = "engine")]
+        self.schedule_pending_notifications();
         // Drain the queue in FIFO order.  `NotifyMutationObservers`
         // microtasks (queued at signal time, not at drain-tail) are
         // interleaved naturally with `PromiseReaction` / `Callback`
@@ -714,6 +720,8 @@ pub(super) fn native_queue_microtask(
             "queueMicrotask argument is not a function",
         ));
     }
+    #[cfg(feature = "engine")]
+    ctx.vm.schedule_pending_notifications();
     ctx.vm
         .microtask_queue
         .push_back(Microtask::Callback { func });
