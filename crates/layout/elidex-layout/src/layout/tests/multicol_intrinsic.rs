@@ -93,6 +93,12 @@ fn check(cases: &[(&str, &[&str], [f32; 2])]) {
 #[test]
 fn a_column_count_adds_the_columns_and_their_gaps() {
     check(&[
+        ("column-count:2;font-size:23px", &[B50, B50], [123., 50.]),
+        (
+            "column-count:2;font-size:23px;column-gap:normal",
+            &[B50, B50],
+            [123., 50.],
+        ),
         ("column-count:2;column-gap:0", &[B50, B50], [100., 50.]),
         ("column-count:3;column-gap:10px", &[B50, B50], [170., 50.]),
         ("column-count:1;column-gap:10px", &[B50], [50., 50.]),

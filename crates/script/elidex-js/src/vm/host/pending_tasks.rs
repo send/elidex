@@ -241,14 +241,13 @@ impl VmInner {
     /// around `pending_tasks.push_back` so the field can stay
     /// `pub(crate)` without letting every module mutate it.
     ///
-    /// Once a dedicated worker's closing flag is set (`worker_close_requested`)
+    /// Once a worker's closing flag is set (`worker_closing`)
     /// the task is dropped: HTML §10.2.2 `dom-workerglobalscope-closing` — "the event
     /// loop's task queues must discard any further tasks that would be added
     /// to them (tasks already on the queue are unaffected ...) ... notifications
-    /// for all pending background operations are dropped". The service-worker
-    /// realm never sets the flag, so it is unaffected.
+    /// for all pending background operations are dropped".
     pub(crate) fn queue_task(&mut self, task: PendingTask) {
-        if self.worker_close_requested {
+        if self.worker_closing.is_set() {
             return;
         }
         if self.task_turn.defers(&task, self.selectionchange_count) {
@@ -321,9 +320,20 @@ impl VmInner {
         true
     }
 
+    /// Discard the tasks that wait, without running them.
+    pub(crate) fn discard_tasks(&mut self) {
+        self.pending_tasks.clear();
+        self.deferred_tasks.clear();
+    }
+
     /// Run the first task and the microtask checkpoint after it (HTML
-    /// §8.1.7.3).  False when there is no task.
+    /// §8.1.7.3).  False when there is no task.  A worker whose closing flag is
+    /// set has none: HTML §10.2.4 *terminate a worker* step 2 discards them.
     fn run_first_task(&mut self) -> bool {
+        if self.worker_closing.is_set() {
+            self.discard_tasks();
+            return false;
+        }
         let Some(task) = self.pending_tasks.pop_front() else {
             return false;
         };

@@ -14,8 +14,8 @@ fn grid_gap_between_items() {
                     TrackSize::Fr(1.0),
                     TrackSize::Fr(1.0),
                 ])),
-                column_gap: Dimension::Length(20.0),
-                row_gap: Dimension::Length(10.0),
+                column_gap: elidex_plugin::Gap::Value(Dimension::Length(20.0)),
+                row_gap: elidex_plugin::Gap::Value(Dimension::Length(10.0)),
                 ..Default::default()
             },
         )

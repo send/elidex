@@ -5,13 +5,13 @@ mod cpu;
 mod tests;
 mod transport;
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, TryRecvError};
 use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
-use elidex_net::broker::{FetchEvent, NetworkHandle};
+use elidex_net::broker::{FamilyRegistration, FetchEvent, NetworkFamily, NetworkHandle};
 use url::Url;
 
 use crate::loader::{display_reference, is_ok_status};
@@ -28,16 +28,48 @@ struct Row {
     http_error: Option<u16>,
 }
 
-struct Driver<'a> {
-    dom: &'a mut EcsDom,
-    document: Entity,
+const BUDGET: usize = 64;
+
+enum Progress {
+    Runnable,
+    Waiting,
+    Done,
+}
+
+struct Parsed<'a> {
+    base: &'a Url,
+    sources: &'a [ImageSource],
+    batch: ParsedImageBatch,
+    next: usize,
+    invalid: HashSet<&'a str>,
+}
+
+impl<'a> Parsed<'a> {
+    fn new(document: Entity, base: &'a Url, sources: &'a [ImageSource]) -> Self {
+        Self {
+            base,
+            sources,
+            batch: ParsedImageBatch::new(document, base),
+            next: 0,
+            invalid: HashSet::new(),
+        }
+    }
+}
+
+struct Driver {
+    // Clear the table before dropping the owner reference or queued tasks.
+    _registration: FamilyRegistration,
+    jobs: Arc<cpu::Jobs>,
     rows: Vec<Row>,
     transport: Transport,
-    parallel: bool,
+    can_claim: bool,
+    inline_first: bool,
+    failures: Vec<(usize, String)>,
+    #[cfg(test)]
+    manual: bool,
     positions: usize,
     active: usize,
-    tasks: HashMap<usize, Arc<Task>>,
-    tx: Sender<Event>,
+    tasks: Vec<Arc<Task>>,
     rx: Receiver<Event>,
     #[cfg(test)]
     events: Option<Receiver<FetchEvent>>,
@@ -51,19 +83,23 @@ enum Notice {
     Timer,
 }
 
-impl<'a> Driver<'a> {
-    fn new(dom: &'a mut EcsDom, document: Entity) -> Self {
+impl Driver {
+    fn new(family: NetworkFamily) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
+        let jobs = cpu::Jobs::new(family, tx);
         Self {
-            dom,
-            document,
+            _registration: jobs.family.register_table(&jobs),
+            jobs,
             rows: Vec::new(),
             transport: Transport::default(),
-            parallel: false,
+            can_claim: false,
+            inline_first: false,
+            failures: Vec::new(),
+            #[cfg(test)]
+            manual: false,
             positions: 0,
             active: 0,
-            tasks: HashMap::new(),
-            tx,
+            tasks: Vec::new(),
             rx,
             #[cfg(test)]
             events: None,
@@ -71,78 +107,100 @@ impl<'a> Driver<'a> {
     }
 
     fn enqueue(&mut self, row: usize, input: Input) {
-        let task = Task::new(input, row, self.tx.clone());
-        if self.parallel {
-            task.schedule();
+        let Some(task) = Task::new(&self.jobs, input, row) else {
+            return;
+        };
+        #[cfg(test)]
+        if self.manual {
+            self.tasks.push(task);
+            return;
         }
-        self.tasks.insert(row, task);
+        self.can_claim = true;
+        task.schedule(self.inline_first);
+        self.tasks.push(task);
     }
 
     // Keep the subscription receiver entirely here. Poll it to Empty
     // before applying timeouts, even after a timer wins the blocking select.
     fn receive(&self, block: bool) -> Option<Notice> {
-        let net = self
-            .transport
-            .subscription
-            .as_ref()
-            .map(elidex_net::broker::FetchSubscription::events);
-        #[cfg(test)]
-        let net = self.events.as_ref().filter(|_| net.is_some()).or(net);
-        if !block {
-            if let Some(net) = net {
-                match net.try_recv() {
-                    Ok(event) => return Some(Notice::Fetch(event)),
-                    Err(TryRecvError::Disconnected) => return Some(Notice::Disconnected),
-                    Err(TryRecvError::Empty) => {}
-                }
+        let net = self.transport.subscription.as_ref();
+        let poll_fetch = || {
+            let sub = net?;
+            #[cfg(test)]
+            if let Some(events) = &self.events {
+                return Some(events.try_recv());
             }
-            return self.rx.try_recv().ok().map(Notice::Cpu);
-        }
-        let never = crossbeam_channel::never();
-        let net = net.unwrap_or(&never);
-        let idle = crossbeam_channel::never();
-        let permits = if self.tasks.is_empty() {
-            &idle
-        } else {
-            cpu::available()
+            Some(sub.try_recv())
         };
-        let timer = self
-            .transport
-            .deadline()
-            .map_or_else(crossbeam_channel::never, crossbeam_channel::at);
-        Some(crossbeam_channel::select! {
-            recv(net)->event=>event.map_or(Notice::Disconnected,Notice::Fetch),
-            recv(self.rx)->event=>Notice::Cpu(event.expect("owner retains sender")),
-            recv(permits)->_=>Notice::Inline(cpu::Permit),
-            recv(timer)->_=>Notice::Timer,
-        })
+        let fetch = || match poll_fetch()? {
+            Ok(event) => Some(Notice::Fetch(event)),
+            Err(TryRecvError::Disconnected) => Some(Notice::Disconnected),
+            Err(TryRecvError::Empty) => None,
+        };
+        if !block {
+            return fetch().or_else(|| self.rx.try_recv().ok().map(Notice::Cpu));
+        }
+
+        let mut select = crossbeam_channel::Select::new();
+        let network = net.map(|sub| {
+            #[cfg(test)]
+            if let Some(events) = &self.events {
+                return select.recv(events);
+            }
+            sub.register(&mut select)
+        });
+        let cpu_event = select.recv(&self.rx);
+        let permit =
+            (self.can_claim && !self.tasks.is_empty()).then(|| select.recv(cpu::available()));
+        let deadline = self.transport.deadline();
+        // Readiness reserves nothing. Another owner can take a permit
+        // first, so retry against the same absolute deadline.
+        loop {
+            let ready = match deadline {
+                None => select.ready(),
+                Some(at) => {
+                    let Ok(index) = select.ready_deadline(at) else {
+                        return Some(Notice::Timer);
+                    };
+                    index
+                }
+            };
+            if Some(ready) == network {
+                if let Some(notice) = fetch() {
+                    return Some(notice);
+                }
+            } else if ready == cpu_event {
+                if let Ok(event) = self.rx.try_recv() {
+                    return Some(Notice::Cpu(event));
+                }
+            } else if Some(ready) == permit && cpu::available().try_recv().is_ok() {
+                return Some(Notice::Inline(cpu::Permit));
+            }
+        }
     }
 
-    fn fail_fetch(&mut self, row: usize, reason: String) {
+    fn fail_fetch(&mut self, dom: &mut EcsDom, row: usize, reason: String) {
         self.positions -= 1;
         self.rows[row].fetch_error = Some(reason);
-        self.dom.complete_image(&self.rows[row].attempt, None);
+        dom.complete_image(&self.rows[row].attempt, None);
     }
 
-    fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
-        if !self.transport.submit(main, row, url) {
-            self.fail_fetch(row, self.transport.submission_error().into());
-        }
-    }
-
-    fn apply(&mut self, notice: Notice) {
+    fn apply(&mut self, dom: &mut EcsDom, notice: Notice) {
         match notice {
-            Notice::Timer => {}
+            Notice::Timer | Notice::Cpu(Event::Retired) => {}
             Notice::Disconnected => {
                 for row in self.transport.disconnect() {
-                    self.fail_fetch(row, "broker disconnected".into());
+                    self.failures.push((row, "broker disconnected".into()));
                 }
             }
             Notice::Fetch(event) => {
                 if let Some((row, body)) = self.transport.apply(event) {
                     let response = match body {
                         Ok(response) => response,
-                        Err(reason) => return self.fail_fetch(row, reason),
+                        Err(reason) => {
+                            self.failures.push((row, reason));
+                            return;
+                        }
                     };
                     if !is_ok_status(response.status) {
                         self.rows[row].http_error = Some(response.status);
@@ -152,96 +210,135 @@ impl<'a> Driver<'a> {
             }
             Notice::Cpu(Event::Started(row)) => {
                 self.positions -= 1;
-                self.tasks.remove(&row);
+                if let Some(index) = self.tasks.iter().position(|task| task.row == row) {
+                    self.tasks.swap_remove(index);
+                }
                 self.active += 1;
             }
-            Notice::Cpu(Event::Finished(row, image)) => {
+            Notice::Cpu(Event::Finished(row)) => {
                 self.active -= 1;
-                self.dom.complete_image(&self.rows[row].attempt, image);
+                dom.complete_image(&self.rows[row].attempt, self.jobs.image(row));
             }
-            Notice::Inline(permit) => {
-                if let Some(row) = self.tasks.keys().next().copied() {
-                    let task = self.tasks.remove(&row).expect("selected task");
-                    task.run(permit);
-                }
-            }
+            Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
     }
 
-    fn drain(&mut self) -> Instant {
-        loop {
-            // The owner may be descheduled immediately after the empty poll.
+    fn submit(&mut self, main: &NetworkHandle, row: usize, url: Url) {
+        if url.scheme() == "data" {
+            self.enqueue(row, Input::Local(url));
+        } else if !self.transport.submit(main, row, url) {
+            self.failures
+                .push((row, self.transport.submission_error().into()));
+        }
+    }
+
+    fn inspect(&mut self, dom: &mut EcsDom, main: &NetworkHandle, parsed: &mut Parsed<'_>) {
+        let i = parsed.next;
+        parsed.next += 1;
+        let source = &parsed.sources[i];
+        let Ok(work) = dom.bind_parsed_image(&parsed.batch, source.entity, &source.src) else {
+            if parsed.invalid.insert(&source.src) {
+                tracing::warn!(
+                    "Failed to fetch image {}: invalid reference",
+                    display_reference(parsed.base, &source.src)
+                );
+            }
+            return;
+        };
+        if let Some((attempt, url)) = work {
+            // Rows are append-only. A reused body position never aliases an attempt.
+            let row = self.rows.len();
+            self.rows.push(Row {
+                representative: i,
+                attempt,
+                fetch_error: None,
+                http_error: None,
+            });
+            self.positions += 1;
+            self.submit(main, row, url);
+        }
+    }
+
+    // Charge a notice, one failure, freezing an expired set, an empty
+    // check, or one inspection/retry including submission. Do not poll
+    // between resolution and submission: the new peer may allow a retry.
+    // Only the blocking adapter waits for a permit or converts inline.
+    fn step(
+        &mut self,
+        dom: &mut EcsDom,
+        main: &NetworkHandle,
+        parsed: &mut Parsed<'_>,
+        budget: usize,
+    ) -> Progress {
+        for _ in 0..budget {
+            if self.jobs.family.retired() {
+                // Publication can still return its document after forced close.
+                // No worker remains responsible for settling these attempts.
+                for row in &self.rows {
+                    dom.complete_image(&row.attempt, None);
+                }
+                return Progress::Done;
+            }
+            if let Some((row, reason)) = self.failures.pop() {
+                self.fail_fetch(dom, row, reason);
+                continue;
+            }
             let before_poll = Instant::now();
-            let Some(event) = self.receive(false) else {
-                return before_poll;
-            };
-            self.apply(event);
-        }
-    }
-
-    fn drive(mut self, base: &Url, main: &NetworkHandle, sources: &[ImageSource]) -> Vec<Row> {
-        self.parallel = sources.len() > 1;
-        let batch = ParsedImageBatch::new(self.document, base);
-        let mut next = 0;
-        let mut invalid = std::collections::HashSet::new();
-        loop {
-            let now = self.drain();
-            let expired = self.transport.expire(now);
+            if let Some(event) = self.receive(false) {
+                self.apply(dom, event);
+                continue;
+            }
+            // Freeze at most WINDOW mappings at the empty poll. Late
+            // notices cannot change this set, even across a budget cut.
+            let expired = self.transport.expire(before_poll);
             if !expired.is_empty() {
-                for row in expired {
-                    self.fail_fetch(row, "request timed out".into());
-                }
+                self.failures.extend(
+                    expired
+                        .into_iter()
+                        .map(|row| (row, "request timed out".into())),
+                );
                 continue;
             }
             if let Some(row) = self.transport.retry() {
-                let url = base
-                    .join(&sources[self.rows[row].representative].src)
+                let url = parsed
+                    .base
+                    .join(&parsed.sources[self.rows[row].representative].src)
                     .expect("previously resolved");
                 self.submit(main, row, url);
                 continue;
             }
-            if next < sources.len() && self.positions < WINDOW && self.transport.can_fill() {
-                let i = next;
-                next += 1;
-                let Ok(work) =
-                    self.dom
-                        .bind_parsed_image(&batch, sources[i].entity, &sources[i].src)
-                else {
-                    if invalid.insert(&sources[i].src) {
-                        tracing::warn!(
-                            "Failed to fetch image {}: invalid reference",
-                            display_reference(base, &sources[i].src)
-                        );
-                    }
-                    continue;
-                };
-                let Some((attempt, url)) = work else {
-                    continue;
-                };
-                let row = self.rows.len();
-                self.rows.push(Row {
-                    representative: i,
-                    attempt,
-                    fetch_error: None,
-                    http_error: None,
-                });
-                self.positions += 1;
-                if url.scheme() == "data" {
-                    self.enqueue(row, Input::Local(url));
-                } else {
-                    self.submit(main, row, url);
-                }
+            if parsed.next < parsed.sources.len()
+                && self.positions < WINDOW
+                && self.transport.can_fill()
+            {
+                self.inspect(dom, main, parsed);
                 continue;
             }
-            if self.positions == 0 && self.active == 0 {
-                break;
-            }
-            let event = self
-                .receive(true)
-                .expect("blocking wait always returns an event");
-            self.apply(event);
+            return if self.positions == 0 && self.active == 0 {
+                Progress::Done
+            } else {
+                Progress::Waiting
+            };
         }
-        self.rows
+        Progress::Runnable
+    }
+
+    fn drive(mut self, dom: &mut EcsDom, main: &NetworkHandle, mut parsed: Parsed<'_>) -> Vec<Row> {
+        // For one source the blocking owner will immediately be available
+        // to help. Keep FIFO order but avoid waking a competing worker.
+        self.inline_first = parsed.sources.len() == 1;
+        loop {
+            match self.step(dom, main, &mut parsed, BUDGET) {
+                Progress::Runnable => {}
+                Progress::Done => return self.rows,
+                Progress::Waiting => {
+                    let notice = self
+                        .receive(true)
+                        .expect("blocking wait always returns a notice");
+                    self.apply(dom, notice);
+                }
+            }
+        }
     }
 }
 
@@ -250,7 +347,11 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
     if sources.is_empty() {
         return;
     }
-    for row in Driver::new(dom, document).drive(base, main, &sources) {
+    let family = main.family();
+    for row in Driver::new(family.clone()).drive(dom, main, Parsed::new(document, base, &sources)) {
+        if family.retired() {
+            break;
+        }
         let failed = dom
             .image_dimensions(sources[row.representative].entity)
             .is_none();

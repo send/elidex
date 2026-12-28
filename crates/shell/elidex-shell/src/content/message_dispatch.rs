@@ -361,23 +361,30 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         }
 
         BrowserToContent::StorageEvent {
+            target,
             key,
             old_value,
             new_value,
             url,
         } => {
-            dispatch_storage_event(state, key, old_value, new_value, url);
+            if state.iframes.inbox.is_for(&state.pipeline, &target) {
+                dispatch_storage_event(state, key, old_value, new_value, url);
+            }
         }
 
         BrowserToContent::IdbVersionChange {
+            target,
             request_id,
             db_name,
             old_version,
             new_version,
         } => {
-            state
-                .pipeline
-                .deliver_idb_versionchange(&db_name, old_version, new_version);
+            if state.iframes.inbox.is_for(&state.pipeline, &target) {
+                state
+                    .pipeline
+                    .deliver_idb_versionchange(&db_name, old_version, new_version);
+            }
+            // Also from a document of another origin: it has no connection to the database.
             let _ = state.channel.send(ContentToBrowser::IdbConnectionsClosed {
                 request_id,
                 db_name,

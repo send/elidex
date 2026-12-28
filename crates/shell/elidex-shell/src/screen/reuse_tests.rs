@@ -110,6 +110,7 @@ fn compare_sees_each_part_of_an_observation() {
         .expect("control: a node with a box");
     differs("style", &|o| o.nodes[index].style.font_size += 1.);
     differs("fragments", &|o| o.nodes[index].fragments.clear());
+    differs("rectangles", &|o| o.nodes[index].rects = Some(Vec::new()));
     differs("text", &|o| o.nodes[index].text = Some("other".into()));
     differs("rendered text", &|o| o.text = None);
     differs("viewport overflow", &|o| {
@@ -336,4 +337,60 @@ fn rule_width_integer_boundary_after_cssom_reload() {
             .unwrap();
         assert_eq!(style.column_rule_width, 5. / 1.5, "{id}");
     }
+}
+
+#[test]
+fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
+    let mut page =
+        build_pipeline_interactive("<div id=x></div>", "#x{height:2000px;background:red}");
+    let initial = format!("{:?}", page.display_list);
+    let expected = elidex_render::build_display_list(&page.dom, &page.font_db);
+    assert_eq!(initial, format!("{expected:?}"));
+    let passes = SCREEN_PASSES.get();
+    page.scroll_offset = elidex_plugin::Vector::new(0., 30.);
+    page.caret_visible = false;
+    page.rebuild_screen_list();
+    let scrolled = format!("{:?}", page.display_list);
+    assert_ne!(initial, scrolled);
+    let expected = elidex_render::build_display_list_with_scroll(
+        &page.dom,
+        &page.font_db,
+        false,
+        page.scroll_offset,
+    );
+    assert_eq!(scrolled, format!("{expected:?}"));
+    assert_eq!(SCREEN_PASSES.get(), passes);
+}
+
+#[test]
+fn normal_gap_survives_cssom_and_the_cascade() {
+    let mut p =
+        build_pipeline_interactive("<div id=x><span id=y></span></div>", "#x{column-count:2}");
+    eval(
+        &mut p,
+        r"
+        var x=document.getElementById('x'), y=document.getElementById('y');
+        function check(node,row,column) {
+            var style=getComputedStyle(node);
+            void style.width;
+            for (var pair of [['row-gap',row],['column-gap',column]]) {
+                var value=style.getPropertyValue(pair[0]);
+                if(value!==pair[1]) throw Error(pair[0]+' '+value+' != '+pair[1]);
+            }
+        }
+        check(x,'normal','normal');
+        for (var gap of ['normal','normal 10px']) {
+            x.style.setProperty('gap',gap);
+            if(x.style.getPropertyValue('gap')!==gap) throw Error(gap);
+            check(x,'normal',gap==='normal'?'normal':'10px');
+        }
+        y.style.setProperty('gap','inherit');
+        check(y,'normal','10px');
+        for(var keyword of ['initial','unset']) {
+            y.style.setProperty('gap','8px');
+            y.style.setProperty('gap',keyword);
+            check(y,'normal','normal');
+        }
+    ",
+    );
 }

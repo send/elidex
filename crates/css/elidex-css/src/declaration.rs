@@ -22,6 +22,7 @@ mod font;
 mod grid;
 mod grid_shorthand;
 mod misc;
+pub use misc::parse_gap_value;
 pub(crate) mod substitution;
 pub use substitution::parse_var_function;
 
@@ -501,7 +502,7 @@ builtin_properties! {
 
     // --- Gap properties ---
     "row-gap" | "column-gap" => {
-        |name, input| parse_value_property(input, name, misc::parse_gap_value)
+        |name, input| parse_value_property(input, name, |i| parse_gap_value(i).map_err(|_| ()))
     },
     "gap" => |_, input| misc::parse_gap_shorthand(input),
 

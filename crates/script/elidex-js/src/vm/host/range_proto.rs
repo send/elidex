@@ -31,9 +31,9 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_dom_api::range::{
-    RangePointError, END_TO_END, END_TO_START, START_TO_END, START_TO_START,
-};
+use super::dom_bridge::dom_api_error_to_vm_error;
+use super::range_proto_mutation::live_range;
+use elidex_dom_api::range::{END_TO_END, END_TO_START, START_TO_END, START_TO_START};
 use elidex_dom_api::{Range, RangeId};
 use elidex_ecs::Entity;
 
@@ -323,15 +323,17 @@ pub(super) fn detached_range_error_on(
     )
 }
 
-/// Run `f` with a shared [`Range`] borrow + `&EcsDom`, returning
-/// `Ok(value)` when the range is still registered.  Throws
-/// `InvalidStateError` if the Range was unregistered (orphaned by GC,
-/// post-`unbind` access of a retained reference).
-///
-/// `finalize_pending` runs internally inside
-/// [`elidex_dom_api::LiveRangeRegistry::with_range`] so dangling-collapse
-/// is applied transparently — VM-side code never calls
-/// `finalize_pending` directly.
+/// Read a repaired snapshot without writing back to any registration.
+fn range_snapshot(
+    ctx: &mut NativeContext<'_>,
+    id: RangeId,
+    method: &'static str,
+) -> Result<Range, VmError> {
+    live_range(ctx, id, method)?
+        .read(ctx.host().dom())
+        .ok_or_else(|| detached_range_error(ctx, method))
+}
+
 fn read_range<F, R>(
     ctx: &mut NativeContext<'_>,
     id: RangeId,
@@ -341,19 +343,7 @@ fn read_range<F, R>(
 where
     F: FnOnce(&mut NativeContext<'_>, &Range) -> Result<R, VmError>,
 {
-    // Copilot R6: retained `Range` wrappers across `Vm::unbind()`
-    // would otherwise panic in `split_dom_and_live_ranges` (which
-    // asserts `is_bound()`).  Surface as the documented detached
-    // semantics — `InvalidStateError` — so JS code can recover.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, method));
-    }
-    let host = ctx.host();
-    let (dom, registry) = host.split_dom_and_live_ranges();
-    let captured = registry.with_range(id, dom, |range, _dom| range.clone());
-    let Some(range) = captured else {
-        return Err(detached_range_error(ctx, method));
-    };
+    let range = range_snapshot(ctx, id, method)?;
     f(ctx, &range)
 }
 
@@ -491,66 +481,6 @@ pub(super) fn arg_node(
     super::node_proto::require_node_arg(ctx, value, method)
 }
 
-/// WHATWG DOM §5.6 "set the start or end of a Range to a boundary point"
-/// — step 1: throw `InvalidNodeTypeError` when `node` is a `DocumentType`,
-/// step 2: throw `IndexSizeError` when `offset > node's length`.
-///
-/// Used by `setStart` / `setEnd` (boundary-point setters with explicit
-/// offset).  `selectNodeContents` reuses the same doctype check but
-/// has no offset arg.
-fn validate_boundary_node_and_offset(
-    ctx: &mut NativeContext<'_>,
-    node: Entity,
-    offset: usize,
-    method: &'static str,
-) -> Result<(), VmError> {
-    // Copilot R11: gate on `host_if_bound` BEFORE `ctx.host().dom()`
-    // call — a retained Range method reaches here via the receiver
-    // brand check (which only requires HostData installed, not
-    // bound).  Surface as detached-range InvalidStateError.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, method));
-    }
-    reject_doctype(ctx, node, method)?;
-    let len = elidex_dom_api::range::node_length(node, ctx.host().dom());
-    if offset > len {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_index_size_error,
-            format!(
-                "Failed to execute '{method}' on 'Range': \
-                 The offset {offset} is larger than the node's length ({len})."
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// WHATWG DOM §5.6 — methods that anchor at `node`'s sibling slot
-/// (`setStartBefore` / `setStartAfter` / `setEndBefore` / `setEndAfter`
-/// / `selectNode`) throw `InvalidNodeTypeError` when `node`'s parent is
-/// null.
-fn require_attached_node(
-    ctx: &mut NativeContext<'_>,
-    node: Entity,
-    method: &'static str,
-) -> Result<(), VmError> {
-    // Copilot R11: same `host_if_bound` gate as
-    // `validate_boundary_node_and_offset`.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, method));
-    }
-    if ctx.host().dom().get_parent(node).is_none() {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_invalid_node_type_error,
-            format!(
-                "Failed to execute '{method}' on 'Range': \
-                 The given node has no parent."
-            ),
-        ));
-    }
-    Ok(())
-}
-
 fn native_range_set_start(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -559,11 +489,9 @@ fn native_range_set_start(
     let id = require_range_receiver(ctx, this, "setStart")?;
     let node = arg_node(ctx, args.first().copied(), "setStart")?;
     let offset = arg_offset_required(ctx, args.get(1).copied(), "setStart")?;
-    validate_boundary_node_and_offset(ctx, node, offset, "setStart")?;
-    // Copilot R2: spec step 4 collapse-on-cross-root / after-end.
-    write_range(ctx, id, "setStart", |r, dom| {
-        r.set_start_to_boundary(node, offset, dom);
-    })?;
+    live_range(ctx, id, "setStart")?
+        .set_start_to_boundary(node, offset, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -575,10 +503,9 @@ fn native_range_set_end(
     let id = require_range_receiver(ctx, this, "setEnd")?;
     let node = arg_node(ctx, args.first().copied(), "setEnd")?;
     let offset = arg_offset_required(ctx, args.get(1).copied(), "setEnd")?;
-    validate_boundary_node_and_offset(ctx, node, offset, "setEnd")?;
-    write_range(ctx, id, "setEnd", |r, dom| {
-        r.set_end_to_boundary(node, offset, dom);
-    })?;
+    live_range(ctx, id, "setEnd")?
+        .set_end_to_boundary(node, offset, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -589,10 +516,9 @@ fn native_range_set_start_before(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "setStartBefore")?;
     let node = arg_node(ctx, args.first().copied(), "setStartBefore")?;
-    require_attached_node(ctx, node, "setStartBefore")?;
-    write_range(ctx, id, "setStartBefore", |r, dom| {
-        r.set_start_before(node, dom);
-    })?;
+    live_range(ctx, id, "setStartBefore")?
+        .set_start_before(node, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -603,10 +529,9 @@ fn native_range_set_start_after(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "setStartAfter")?;
     let node = arg_node(ctx, args.first().copied(), "setStartAfter")?;
-    require_attached_node(ctx, node, "setStartAfter")?;
-    write_range(ctx, id, "setStartAfter", |r, dom| {
-        r.set_start_after(node, dom);
-    })?;
+    live_range(ctx, id, "setStartAfter")?
+        .set_start_after(node, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -617,10 +542,9 @@ fn native_range_set_end_before(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "setEndBefore")?;
     let node = arg_node(ctx, args.first().copied(), "setEndBefore")?;
-    require_attached_node(ctx, node, "setEndBefore")?;
-    write_range(ctx, id, "setEndBefore", |r, dom| {
-        r.set_end_before(node, dom);
-    })?;
+    live_range(ctx, id, "setEndBefore")?
+        .set_end_before(node, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -631,10 +555,9 @@ fn native_range_set_end_after(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "setEndAfter")?;
     let node = arg_node(ctx, args.first().copied(), "setEndAfter")?;
-    require_attached_node(ctx, node, "setEndAfter")?;
-    write_range(ctx, id, "setEndAfter", |r, dom| {
-        r.set_end_after(node, dom);
-    })?;
+    live_range(ctx, id, "setEndAfter")?
+        .set_end_after(node, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -661,9 +584,9 @@ fn native_range_select_node(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "selectNode")?;
     let node = arg_node(ctx, args.first().copied(), "selectNode")?;
-    // DOM §5.6 “select” step 2 rejects a node with a null parent.
-    require_attached_node(ctx, node, "selectNode")?;
-    write_range(ctx, id, "selectNode", |r, dom| r.select_node(node, dom))?;
+    live_range(ctx, id, "selectNode")?
+        .select_node(node, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -674,11 +597,9 @@ fn native_range_select_node_contents(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "selectNodeContents")?;
     let node = arg_node(ctx, args.first().copied(), "selectNodeContents")?;
-    // WHATWG §5.6 selectNodeContents step 1 — node must not be a doctype.
-    reject_doctype(ctx, node, "selectNodeContents")?;
-    write_range(ctx, id, "selectNodeContents", |r, dom| {
-        r.select_node_contents(node, dom);
-    })?;
+    live_range(ctx, id, "selectNodeContents")?
+        .select_node_contents(node, ctx.host().dom())
+        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Undefined)
 }
 
@@ -700,43 +621,11 @@ fn native_range_compare_boundary_points(
     let how = super::super::coerce::to_uint16(ctx.vm, how_val)?;
     let other_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let other_id = require_range_arg(ctx, other_arg, "compareBoundaryPoints")?;
-    // DOM §5.6 compareBoundaryPoints throws NotSupportedError for `how`
-    // outside the four comparison modes, after both argument conversions.
-    if !matches!(
-        how,
-        START_TO_START | START_TO_END | END_TO_END | END_TO_START
-    ) {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_not_supported_error,
-            "Failed to execute 'compareBoundaryPoints' on 'Range': \
-             The value provided is not a valid 'how' constant.",
-        ));
-    }
-    // Copilot R7: gate on `host_if_bound` BEFORE
-    // `split_dom_and_live_ranges` — the latter asserts on unbound
-    // `dom_ptr` and would panic for retained Range refs across
-    // `Vm::unbind()`.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, "compareBoundaryPoints"));
-    }
-    let host = ctx.host();
-    let (dom, registry) = host.split_dom_and_live_ranges();
-    let other_range = registry
-        .with_range(other_id, dom, |r, _| r.clone())
-        .ok_or_else(|| detached_range_error(ctx, "compareBoundaryPoints"))?;
+    let other_range = range_snapshot(ctx, other_id, "compareBoundaryPoints")?;
     let result = read_range(ctx, id, "compareBoundaryPoints", |ctx, r| {
         let dom = ctx.host().dom();
-        // WHATWG §5.6 step 2 — `WrongDocumentError` when the two
-        // Ranges have different roots.
-        if dom.find_tree_root(r.start_container) != dom.find_tree_root(other_range.start_container)
-        {
-            return Err(VmError::dom_exception(
-                ctx.vm.well_known.dom_exc_wrong_document_error,
-                "Failed to execute 'compareBoundaryPoints' on 'Range': \
-                 The two Ranges are in different trees.",
-            ));
-        }
-        Ok(r.compare_boundary_points(how, &other_range, dom))
+        r.compare_boundary_points(how, &other_range, dom)
+            .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))
     })?;
     Ok(JsValue::Number(f64::from(result)))
 }
@@ -754,7 +643,7 @@ fn native_range_is_point_in_range(
     let result = read_range(ctx, id, "isPointInRange", |ctx, r| {
         let dom = ctx.host().dom();
         r.is_point_in_range(node, offset, dom)
-            .map_err(|e| point_error_to_vm(ctx, e, "isPointInRange"))
+            .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))
     })?;
     Ok(JsValue::Boolean(result))
 }
@@ -773,7 +662,7 @@ fn native_range_compare_point(
     let result = read_range(ctx, id, "comparePoint", |ctx, r| {
         let dom = ctx.host().dom();
         r.compare_point(node, offset, dom)
-            .map_err(|e| point_error_to_vm(ctx, e, "comparePoint"))
+            .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))
     })?;
     Ok(JsValue::Number(f64::from(result)))
 }
@@ -790,60 +679,6 @@ fn native_range_intersects_node(
         Ok(r.intersects_node(node, dom))
     })?;
     Ok(JsValue::Boolean(result))
-}
-
-fn reject_doctype(
-    ctx: &mut NativeContext<'_>,
-    node: Entity,
-    method: &'static str,
-) -> Result<(), VmError> {
-    // Copilot R11: ctx.host().dom() panics post-unbind.  Gate first.
-    if ctx.host_if_bound().is_none() {
-        return Err(detached_range_error(ctx, method));
-    }
-    let dom = ctx.host().dom();
-    let is_doctype = dom.is_document_type(node);
-    if is_doctype {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_invalid_node_type_error,
-            format!(
-                "Failed to execute '{method}' on 'Range': \
-                 The given node is a DocumentType."
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn point_error_to_vm(
-    ctx: &NativeContext<'_>,
-    err: RangePointError,
-    method: &'static str,
-) -> VmError {
-    let wk = &ctx.vm.well_known;
-    match err {
-        RangePointError::WrongDocument => VmError::dom_exception(
-            wk.dom_exc_wrong_document_error,
-            format!(
-                "Failed to execute '{method}' on 'Range': \
-                 The two nodes are in different documents."
-            ),
-        ),
-        RangePointError::InvalidNodeType => VmError::dom_exception(
-            wk.dom_exc_invalid_node_type_error,
-            format!(
-                "Failed to execute '{method}' on 'Range': \
-                 The given node is a DocumentType."
-            ),
-        ),
-        RangePointError::IndexSize => VmError::dom_exception(
-            wk.dom_exc_index_size_error,
-            format!(
-                "Failed to execute '{method}' on 'Range': \
-                 The offset is larger than the node's length."
-            ),
-        ),
-    }
 }
 
 // ---------------------------------------------------------------------------

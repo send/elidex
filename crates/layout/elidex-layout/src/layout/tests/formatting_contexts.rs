@@ -191,7 +191,7 @@ fn build(display: Display, columns: bool, replaced: bool) -> (EcsDom, Entity, [E
     let owner = add(ComputedStyle {
         display,
         column_count: columns.then_some(2),
-        column_gap: Dimension::Length(7.),
+        column_gap: elidex_plugin::Gap::Value(Dimension::Length(7.)),
         grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(vec![
             TrackSize::Length(11.),
             TrackSize::Length(13.),

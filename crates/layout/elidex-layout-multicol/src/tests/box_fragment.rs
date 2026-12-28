@@ -68,8 +68,8 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
     let input = make_input(&font_db);
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
-    // Container 600 wide, 2 columns, gap 0 → column width 300. The div's col-0
-    // fragment sits at x≈0, its col-1 fragment at x≈300 (i × (width+gap)).
+    // Container 600 wide, 2 columns, gap 16 → column width 292. The div's col-0
+    // fragment sits at x≈0, its col-1 fragment at x≈308 (i × (width+gap)).
     let frags = box_fragments(&dom, span);
     assert_eq!(
         frags.len(),
@@ -84,8 +84,8 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
         frags[0].1
     );
     assert!(
-        (frags[1].1 - 300.0).abs() < 1.0,
-        "column-1 fragment at the exact column offset x≈300, got {}",
+        (frags[1].1 - 308.0).abs() < 1.0,
+        "column-1 fragment at the exact column offset x≈308, got {}",
         frags[1].1
     );
 
@@ -124,8 +124,8 @@ fn multicol_midbreak_block_spanning_three_columns_populates_three_fragments() {
     let input = make_input(&font_db);
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
-    // Container 600 wide, 3 columns, gap 0 → column width 200. One fragment per
-    // column at x = i × 200, the middle one snapshotted exactly once (no dedup dup).
+    // Container 600 wide, 3 columns, gap 16 → column width 568/3. One fragment per
+    // column at x = i × (616/3), the middle one snapshotted exactly once (no dedup dup).
     let frags = box_fragments(&dom, span);
     assert_eq!(
         frags.len(),
@@ -136,7 +136,7 @@ fn multicol_midbreak_block_spanning_three_columns_populates_three_fragments() {
         #[allow(clippy::cast_possible_truncation)]
         let expected_col = i as u32;
         #[allow(clippy::cast_precision_loss)]
-        let expected_x = i as f32 * 200.0;
+        let expected_x = i as f32 * (616.0 / 3.0);
         assert_eq!(fragmentainer, expected_col, "fragment {i} in column {i}");
         assert!(
             (x - expected_x).abs() < 1.0,

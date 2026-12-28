@@ -121,7 +121,7 @@ struct Client {
     started: usize,
     family: FamilyId,
     ended: Arc<std::sync::atomic::AtomicBool>,
-    response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
+    response_tx: super::renderer::Output,
 }
 
 const TURN_LIMIT: usize = 64;
@@ -151,7 +151,7 @@ struct NetworkProcessState {
     worker_done_tx: crossbeam_channel::Sender<()>,
     worker_done_rx: crossbeam_channel::Receiver<()>,
     waiting: Waiting,
-    subscribers: HashMap<u64, Arc<crossbeam_channel::Sender<FetchEvent>>>,
+    subscribers: HashMap<u64, Arc<super::delivery::Publisher>>,
     /// In-flight fetch cancellation tokens, keyed by
     /// `(client_id, FetchId)` (see [`CancelMap`] for why the
     /// composite key is required for cross-client cancel
@@ -283,7 +283,7 @@ impl NetworkProcessState {
         // #10.6b's renderer-side `unregistered` flag short-
         // circuits `fetch_async` / `fetch_blocking` /
         // `cancel_fetch` / `send` after the marker is observed,
-        // and `outstanding_fetches` synthesises terminal `Err`
+        // and the retirement marker completes unresolved
         // replies for dropped asynchronous fetches. Dropping a blocking
         // request disconnects its private reply channel. This
         // broker-side gate stays as the **defensive floor** for
@@ -769,7 +769,7 @@ mod tests {
                 started: 0,
                 family: FamilyId(cid),
                 ended: Arc::default(),
-                response_tx: tx,
+                response_tx: tx.into(),
             },
         );
 
@@ -816,7 +816,7 @@ mod tests {
                 started: 0,
                 family: FamilyId(cid),
                 ended: Arc::default(),
-                response_tx: tx,
+                response_tx: tx.into(),
             },
         );
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -968,7 +968,7 @@ mod tests {
                 started: 0,
                 family: FamilyId(cid),
                 ended: Arc::default(),
-                response_tx: resp_tx,
+                response_tx: resp_tx.into(),
             },
         );
         state.add_sse((cid, conn_id), handle);

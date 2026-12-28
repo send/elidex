@@ -211,7 +211,7 @@ fn fit_content_grid_counts_empty_explicit_tracks() {
                     grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(
                         vec![TrackSize::Length(30.), TrackSize::Length(20.)],
                     )),
-                    column_gap: Dimension::Length(7.),
+                    column_gap: elidex_plugin::Gap::Value(Dimension::Length(7.)),
                     ..Default::default()
                 },
                 0.,
@@ -253,7 +253,7 @@ fn fit_content_flex_follows_logical_main_axis() {
                 ComputedStyle {
                     justify_self: JustifySelf::Start,
                     flex_direction: direction,
-                    column_gap: Dimension::Length(7.),
+                    column_gap: elidex_plugin::Gap::Value(Dimension::Length(7.)),
                     ..vertical.clone()
                 },
                 0.,
@@ -299,8 +299,8 @@ fn vertical_intrinsic_contributions_use_the_parent_inline_axis() {
                     ComputedStyle {
                         justify_self: JustifySelf::Start,
                         flex_direction: direction,
-                        column_gap: Dimension::Length(7.),
-                        row_gap: Dimension::Length(19.),
+                        column_gap: elidex_plugin::Gap::Value(Dimension::Length(7.)),
+                        row_gap: elidex_plugin::Gap::Value(Dimension::Length(19.)),
                         ..vertical
                     },
                     0.,
@@ -350,7 +350,7 @@ fn empty_vertical_grid_preserves_its_own_rows_and_columns() {
                     grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(
                         vec![TrackSize::Length(30.), TrackSize::Length(20.)],
                     )),
-                    column_gap: Dimension::Length(7.),
+                    column_gap: elidex_plugin::Gap::Value(Dimension::Length(7.)),
                     ..vertical
                 },
                 200.,
@@ -392,7 +392,7 @@ fn empty_auto_fit_tracks_collapse_their_gutters_beside_an_authored_track() {
                             after: TrackSection::from_tracks(vec![]),
                         },
                     )),
-                    column_gap: Dimension::Length(7.),
+                    column_gap: elidex_plugin::Gap::Value(Dimension::Length(7.)),
                     ..Default::default()
                 },
                 200.,
@@ -445,7 +445,7 @@ fn nodes_without_in_flow_boxes_do_not_add_intrinsic_gaps() {
             ComputedStyle::default(),
             ComputedStyle {
                 justify_self: JustifySelf::Start,
-                column_gap: Dimension::Length(17.),
+                column_gap: elidex_plugin::Gap::Value(Dimension::Length(17.)),
                 ..Default::default()
             },
             40.,

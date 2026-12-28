@@ -27,14 +27,14 @@ pub enum FetchEvent {
     Response(FetchId, Result<Response, String>),
 }
 
-/// A fetch-only sibling. Drain queued events before treating disconnection
-/// as terminal for all remaining IDs. Use the receiver in a crossbeam select
-/// to wait without racing an empty check against registration.
+/// A fetch-only sibling. Use [`Self::register`] for non-consuming
+/// readiness. After queued events, outstanding IDs yield one abort
+/// each before the receiver reports disconnection.
 pub struct FetchSubscription {
     handle: NetworkHandle,
-    events: crossbeam_channel::Receiver<FetchEvent>,
+    events: super::delivery::Deliveries,
     #[cfg(feature = "test-hooks")]
-    mock: Option<crossbeam_channel::Sender<FetchEvent>>,
+    mock: Option<super::delivery::Publisher>,
 }
 
 impl NetworkHandle {
@@ -46,7 +46,7 @@ impl NetworkHandle {
     ) -> Result<FetchSubscription, RegistrationError> {
         let (handle, status) =
             self.register_sibling(timeout.min(super::register::REGISTER_ACK_TIMEOUT));
-        let (tx, events) = crossbeam_channel::unbounded();
+        let (tx, events) = super::delivery::for_family(handle.family());
         #[cfg(feature = "test-hooks")]
         if handle.mock_responses.is_some() {
             return Ok(FetchSubscription {
@@ -77,24 +77,33 @@ impl FetchSubscription {
         start_by: Option<Instant>,
     ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
+        if self.handle.family.retired() {
+            return Err(SendFailed(id));
+        }
+        self.events.reserve(id);
+        self.enqueue(id, request, start_by).map_err(|()| {
+            self.events.withdraw(id);
+            SendFailed(id)
+        })?;
+        Ok(id)
+    }
+
+    fn enqueue(&self, id: FetchId, request: Request, start_by: Option<Instant>) -> Result<(), ()> {
         #[cfg(feature = "test-hooks")]
         if let Some(tx) = &self.mock {
             let at = Instant::now();
             let event = if start_by.is_some_and(|end| at >= end) {
                 FetchEvent::NotStarted(id)
             } else {
-                tx.send(FetchEvent::Started(id, at))
-                    .map_err(|_| SendFailed(id))?;
+                tx.send(FetchEvent::Started(id, at))?;
                 FetchEvent::Response(id, self.handle.fetch_blocking(request))
             };
-            tx.send(event).map_err(|_| SendFailed(id))?;
-            return Ok(id);
+            tx.send(event)?;
+            return Ok(());
         }
         self.handle
             .request_tx
             .send(BrokerRequest::Scheduled(id, request, start_by, None))
-            .map_err(|()| SendFailed(id))?;
-        Ok(id)
     }
 
     /// Cancel a waiting or running request on this connection.
@@ -106,9 +115,22 @@ impl FetchSubscription {
             .is_ok()
     }
 
-    /// One FIFO for notices and replies. Empty and disconnected are distinct.
-    #[must_use]
-    pub fn events(&self) -> &crossbeam_channel::Receiver<FetchEvent> {
-        &self.events
+    /// Register with a Select for ready or ready_timeout. Read the
+    /// event with try_recv after checking the returned index.
+    pub fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> usize {
+        self.events.register(select)
+    }
+
+    /// Consume the next event, distinguishing empty from disconnected.
+    pub fn try_recv(&self) -> Result<FetchEvent, crossbeam_channel::TryRecvError> {
+        self.events.try_recv()
+    }
+
+    /// Wait up to the supplied duration for one event.
+    pub fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<FetchEvent, crossbeam_channel::RecvTimeoutError> {
+        self.events.recv_timeout(timeout)
     }
 }

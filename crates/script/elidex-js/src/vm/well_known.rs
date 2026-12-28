@@ -152,7 +152,6 @@ define_well_known_strings! {
         reason => "reason",
         errors => "errors",
         cause => "cause",
-        aggregate_error => "AggregateError",
     }
 
     "Event-dispatch identifiers (PR3)" {

@@ -124,18 +124,18 @@ macro_rules! shapes {
 shapes!(h1a, Host { dom, h, a, .. }, {
     let mut r = span(h, 1, h, 1);
     r.collapse(true);
-    r.set_end_to_boundary(a, 0, &dom);
+    r.assign_end(a, 0, &dom);
     assert_eq!(points(&r), (a, 0, a, 0));
 });
 shapes!(h1b, Host { dom, h, b, .. }, {
     let mut r = span(h, 2, h, 2);
     r.collapse(true);
-    r.set_end_to_boundary(b, 0, &dom);
+    r.assign_end(b, 0, &dom);
     assert_eq!(points(&r), (b, 0, b, 0));
 });
 shapes!(h2, Host { dom, h, b, .. }, {
     let mut r = span(h, 0, h, 2);
-    r.set_start_to_boundary(b, 0, &dom);
+    r.assign_start(b, 0, &dom);
     assert_eq!(points(&r), (b, 0, h, 2));
 });
 shapes!(h3, Host { dom, h, a, b, .. }, {
@@ -143,8 +143,8 @@ shapes!(h3, Host { dom, h, a, b, .. }, {
         let x = span(h, offset, h, offset);
         let y = span(child, 0, child, 0);
         (
-            x.compare_boundary_points(0, &y, &dom),
-            y.compare_boundary_points(0, &x, &dom),
+            x.compare_boundary_points(0, &y, &dom).unwrap(),
+            y.compare_boundary_points(0, &x, &dom).unwrap(),
         )
     });
     assert_eq!(orders, [(1, -1), (1, -1)]);
@@ -301,21 +301,25 @@ fn w2_points() {
 
 #[test]
 fn w3_contents() {
-    let (dom, p, _) = wide_tree(N, false);
-    let mut r = Range::new(p);
-    r.select_node_contents(p, &dom);
+    let (mut dom, p, _) = wide_tree(N, false);
+    let mut live = super::registered(&mut dom, Range::new(p));
+    live.select_node_contents(p, &dom).unwrap();
+    let r = live.read(&dom).unwrap();
     assert_eq!(points(&r), (p, 0, p, N));
 }
 
 #[test]
 fn w4_relative_positions() {
-    let (dom, p, z) = wide_tree(N, false);
-    let mut r = Range::new(p);
-    r.set_start_after(z, &dom);
+    let (mut dom, p, z) = wide_tree(N, false);
+    let mut live = super::registered(&mut dom, Range::new(p));
+    live.set_start_after(z, &dom).unwrap();
+    let r = live.read(&dom).unwrap();
     let start = (r.start_container, r.start_offset);
-    r.set_end_before(z, &dom);
+    live.set_end_before(z, &dom).unwrap();
+    let r = live.read(&dom).unwrap();
     let end = (r.end_container, r.end_offset);
-    r.select_node(z, &dom);
+    live.select_node(z, &dom).unwrap();
+    let r = live.read(&dom).unwrap();
     assert_eq!(
         (start, end, points(&r)),
         ((p, N), (p, N - 1), (p, N - 1, p, N))
@@ -421,9 +425,10 @@ fn w9b_insert() {
 
 #[test]
 fn w10_shadow_and_width() {
-    let (dom, h, y) = wide_tree(MAX_ANCESTOR_DEPTH, true);
-    let mut r = Range::new(h);
-    r.set_start_after(y, &dom);
+    let (mut dom, h, y) = wide_tree(MAX_ANCESTOR_DEPTH, true);
+    let mut live = super::registered(&mut dom, Range::new(h));
+    live.set_start_after(y, &dom).unwrap();
+    let r = live.read(&dom).unwrap();
     assert_eq!(
         (node_length(h, &dom), r.start_container, r.start_offset),
         (MAX_ANCESTOR_DEPTH, h, MAX_ANCESTOR_DEPTH)

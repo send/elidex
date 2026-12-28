@@ -305,7 +305,7 @@ fn nested_formatters_size_descendants_at_the_assigned_width() {
                         vec![TrackSize::Percentage(100.0)],
                     )),
                     column_count: multicol.then_some(2),
-                    column_gap: Dimension::ZERO,
+                    column_gap: elidex_plugin::Gap::Value(Dimension::ZERO),
                     ..style(display)
                 },
             );

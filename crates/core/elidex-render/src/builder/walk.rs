@@ -368,37 +368,31 @@ pub(crate) fn walk(
                     .then(|| ctx.dom.iframe_navigable(entity))
                     .flatten();
                 has_children = frame.is_none();
-                if matches!(ctx.output, Output::Paint { .. }) {
-                    emit_borders(paint_box, style, omit, radii, ctx.dl);
-                    if single_box {
-                        if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {
-                            super::paint::emit_column_rules(lb, style, &info, ctx.dl);
-                        }
-                        if let Some(image_data) = ctx.dom.image_for_paint(entity) {
-                            if image_data.width > 0 && image_data.height > 0 {
-                                ctx.dl.push(DisplayItem::Image {
-                                    painting_area: lb.content,
-                                    pixels: image_data.pixels,
-                                    image_width: image_data.width,
-                                    image_height: image_data.height,
-                                    pattern: crate::TilePattern::new(
-                                        lb.content,
-                                        Size::ZERO,
-                                        [0.; 4],
-                                    ),
-                                });
-                            }
-                        }
-                        if let Some(navigable) = frame {
-                            ctx.dl.push(DisplayItem::Frame {
-                                navigable,
-                                offset: lb.content.origin,
-                                clip: lb.content,
+                emit_borders(paint_box, style, omit, radii, ctx.dl);
+                if single_box {
+                    if let Ok(info) = ctx.dom.world().get::<&MulticolInfo>(entity) {
+                        super::paint::emit_column_rules(lb, style, &info, ctx.dl);
+                    }
+                    if let Some(image_data) = ctx.dom.image_for_paint(entity) {
+                        if image_data.width > 0 && image_data.height > 0 {
+                            ctx.dl.push(DisplayItem::Image {
+                                painting_area: lb.content,
+                                pixels: image_data.pixels,
+                                image_width: image_data.width,
+                                image_height: image_data.height,
+                                pattern: crate::TilePattern::new(lb.content, Size::ZERO, [0.; 4]),
                             });
-                        } else if elidex_layout_block::helpers::is_replaced(ctx.dom, entity) {
-                            if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
-                                emit_form_control(entity, lb, &fcs, style, ctx);
-                            }
+                        }
+                    }
+                    if let Some(navigable) = frame {
+                        ctx.dl.push(DisplayItem::Frame {
+                            navigable,
+                            offset: lb.content.origin,
+                            clip: lb.content,
+                        });
+                    } else if elidex_layout_block::helpers::is_replaced(ctx.dom, entity) {
+                        if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
+                            emit_form_control(entity, lb, &fcs, style, ctx);
                         }
                     }
                 }
@@ -834,9 +828,7 @@ fn walk_child_with_fixed_check(
 /// component by `elidex-style`'s generated-content pass — the single source of
 /// marker text. Render reads it here, owning only the `visibility` paint guard.
 fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
-    let Some(fonts) = ctx.output.fonts() else {
-        return;
-    };
+    let fonts = ctx.output.font_db;
     if let Ok(child_style) = ctx.dom.world().get::<&ComputedStyle>(child) {
         if child_style.display == Display::ListItem
             && child_style.list_style_type != ListStyleType::None

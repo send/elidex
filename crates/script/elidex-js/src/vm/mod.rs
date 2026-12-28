@@ -420,13 +420,8 @@ pub(crate) struct VmInner {
     pub(crate) pending_rejections: Vec<ObjectId>,
     /// Weak: GC removes dead IDs before their slots can be reused.
     pub(crate) outstanding_rejections: HashSet<ObjectId>,
-    /// Error.prototype (§20.5.3) — shared by Error and the built-in
-    /// error subclasses (TypeError, RangeError, …, AggregateError).
-    pub(crate) error_prototype: Option<ObjectId>,
-    /// AggregateError.prototype (§20.5.7) — chains to Error.prototype
-    /// (NOT Object.prototype) so `instanceof Error` is true for
-    /// AggregateError instances.
-    pub(crate) aggregate_error_prototype: Option<ObjectId>,
+    /// The prototype of each [`value::ErrorClass`], addressed by the class.
+    pub(crate) error_prototypes: [Option<ObjectId>; value::ErrorClass::COUNT],
     /// Generator.prototype — shared prototype for generator iterators.
     pub(crate) generator_prototype: Option<ObjectId>,
     /// `EventTarget.prototype` — root of the DOM wrapper chain
@@ -1240,7 +1235,7 @@ pub(crate) struct VmInner {
     ///
     /// `None` until `register_dom_exception_global()` runs during
     /// `register_globals()` (after `register_error_constructors` so
-    /// `error_prototype` is populated).  Engine-gated: every
+    /// %Error.prototype% exists).  Engine-gated: every
     /// consumer (insertAdjacent*, ChildNode / ParentNode mixins,
     /// removeChild, AbortSignal, location) lives behind the
     /// `engine` feature, so the prototype itself is gated too.
@@ -1946,24 +1941,6 @@ pub(crate) struct VmInner {
     /// method.  `None` until `register_wasm_namespace()` runs.
     #[cfg(feature = "engine")]
     pub(crate) wasm_global_prototype: Option<ObjectId>,
-    /// `WebAssembly.CompileError.prototype` (WASM JS API §5.10).
-    /// Chains to `Error.prototype` so `instanceof Error` holds.
-    /// Used by `wasm_error_to_js_value` for the `Compile` arm.
-    /// `None` until `register_wasm_namespace()` runs.
-    #[cfg(feature = "engine")]
-    pub(crate) wasm_compile_error_prototype: Option<ObjectId>,
-    /// `WebAssembly.LinkError.prototype` (WASM JS API §5.10).
-    /// Chains to `Error.prototype`.  Used by `wasm_error_to_js_value`
-    /// for the `Link` arm.  `None` until `register_wasm_namespace()` runs.
-    #[cfg(feature = "engine")]
-    pub(crate) wasm_link_error_prototype: Option<ObjectId>,
-    /// `WebAssembly.RuntimeError.prototype` (WASM JS API §5.10).
-    /// Chains to `Error.prototype`.  Used by `wasm_error_to_js_value`
-    /// for the `Runtime` arm (covers spec §7.1 stack-overflow + §7.2
-    /// runtime OOM impl-defined exceptions — elidex impl convention).
-    /// `None` until `register_wasm_namespace()` runs.
-    #[cfg(feature = "engine")]
-    pub(crate) wasm_runtime_error_prototype: Option<ObjectId>,
     /// `ArrayBuffer.prototype` (ECMA-262 §25.1, minimal Phase 2 form
     /// — `byteLength` getter + `slice` method only; TypedArray
     /// views are deferred to the next tranche).  Chains to
@@ -2697,7 +2674,7 @@ pub(crate) struct VmInner {
     /// `devicePixelRatio`) and setters (`scrollTo` / `scrollBy`).
     /// Phase 2 defaults; shell pushes real values in PR6.
     #[cfg(feature = "engine")]
-    pub(crate) viewport: host::window::ViewportState,
+    pub(crate) viewport: host::window_viewport::ViewportState,
     /// VM-local `window.name` (HTML §7.2.2), initialized to the empty
     /// string for each VM. HTML §7.4.2.2 step 25.4 copies the navigable's
     /// target name into the new document state. In the usual cross-document
@@ -2753,11 +2730,11 @@ pub(crate) struct VmInner {
     /// queue (that is Window-target only).
     #[cfg(feature = "engine")]
     pub(crate) worker_outgoing: Vec<String>,
-    /// Set when the worker scope calls `close()` (WHATWG HTML §10.2.1.2 /
-    /// the §10.2.2 closing flag). The worker thread loop observes it and
-    /// exits after the current tick. Always `false` in a Window VM.
+    /// The closing flag of a worker realm (WHATWG HTML §10.2.2), shared with the
+    /// parent's handle: `close()` sets it here, `terminate()` there. Read before
+    /// each task; the worker thread loop exits on it. Never set in a Window VM.
     #[cfg(feature = "engine")]
-    pub(crate) worker_close_requested: bool,
+    pub(crate) worker_closing: elidex_plugin::ClosingFlag,
     /// Main-side registry of spawned dedicated workers
     /// ([`WorkerId`](elidex_api_workers::WorkerId) → transport handle), keyed
     /// the same as each `Worker` object's `WorkerRef` ECS component (WHATWG

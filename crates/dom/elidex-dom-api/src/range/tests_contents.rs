@@ -87,9 +87,9 @@ fn a8_setter_collapses_before_first_light_child() {
     let a = element(&mut dom, h, "a");
     let b = element(&mut dom, h, "b");
     let mut r = Range::new(h);
-    r.set_start_to_boundary(h, 1, &dom);
+    r.assign_start(h, 1, &dom);
     r.collapse(true);
-    r.set_end_to_boundary(a, 0, &dom);
+    r.assign_end(a, 0, &dom);
     assert!(r.collapsed());
     assert_eq!((r.start_container, r.start_offset), (a, 0));
     let live = super::registered(&mut dom, r);
@@ -377,9 +377,8 @@ fn a12_move() {
     let a = text(&mut dom, p, "a");
     let x = text(&mut dom, p, "x");
     let b = text(&mut dom, p, "b");
-    let mut range = Range::new(p);
-    range.select_node(x, &dom);
-    let live = super::registered(&mut dom, range);
+    let mut live = super::registered(&mut dom, Range::new(p));
+    live.select_node(x, &dom).unwrap();
     let records = live.insert_node(&mut dom, x).unwrap();
     assert_eq!(points(&live.read(&dom).unwrap()), (p, 1, p, 2));
     assert_eq!(dom.child_list_uncapped(p), [a, x, b]);

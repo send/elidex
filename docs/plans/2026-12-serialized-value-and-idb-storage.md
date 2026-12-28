@@ -1085,14 +1085,10 @@ did lives in two places: the serializer's Error branch (the `name` Get, the `mes
 data) and the deserializer's Error branch (the prototype, the attributes). The deserializer picks the prototype by
 calling `error_intrinsic_prototype(name)`, as `clone_error` does today; E2 changes that function's body, so it needs
 almost no edit in the two new files.
-**The clone's `name` until E2.** Today the native errors share one prototype and each constructor defines a hidden
-own `name`. So that `structuredClone(new TypeError('m')).name` stays `"TypeError"`, the deserializer does what those
-constructors do: where the node's name is not `Error`, it defines that name as a hidden own property, before
-`message`. It promises one thing, that looking `name` up on the clone gives the specification's value; whether the
-property is own is not promised. From S2b the key path does not see it, as it reads the record; until then it reads the
-clone and finds it (§5.3, changed results). E2 (`#11-vm-native-error-prototypes`), which gives
-each native error its prototype, deletes this line with the constructors' own, and the code comment says so. An E2 edit that was aimed at `clone_error` goes to whichever of the two
-branches holds the step. The twelve acceptance cells that program handed to whoever moves the clone are taken over
+**The clone's `name`.** While the native errors shared one prototype, the deserializer defined a hidden own
+`name` on the clone, as the constructors did. E2 (`#11-vm-native-error-prototypes`) gave each native error its
+prototype and deleted both, so the clone's `name` is its prototype's. From S2b the key path reads the record.
+An E2 edit that was aimed at `clone_error` goes to whichever of the two branches holds the step. The twelve acceptance cells that program handed to whoever moves the clone are taken over
 by S2a-1 and S2b (§5.3, §5.4).
 **DOMException's kind** is `PlatformObject` with the `error_data` slot (§4.2), agreed with VM P4. A DOMException has
 [[ErrorData]] and is a platform object, so step 18 of HTML §2.7.4 leaves it to the platform-object steps, while the
@@ -1572,7 +1568,7 @@ window arrives as a string. Each child sends or keeps the string-table form; the
 | `#11-idb-structured-clone-storage` | closed by S2b; from KEY's landing it also holds the in-line and index keys of type Date and binary | S2b | 2027-01-31 |
 | `#11-structured-clone-error-record-fidelity` | closed by S2a-1, whose rewrite of the Error branch is its trigger (§4.1, §5.3). Its four points: `message`'s attributes are done; an accompanying value that cannot be cloned fails the clone by choice (§4.1); the own `name` goes to `#11-vm-native-error-prototypes`; [[Stack]] goes to `#11-vm-error-stack-slot` | S2a-1 | 2027-02-28 |
 | `#11-vm-error-stack-slot` (Owner VM P4) | the VM has no [[Stack]] (HTML §2.7.4 steps 18.5 and 18.6, §2.7.7 step 22.12); the PR that gives it one adds the record's field and decides what a `stack` the page set becomes | an error object with a stack | 2027-03-31 |
-| `#11-vm-native-error-prototypes` (Owner VM P4) | its E2 deletes the hidden own `name` the deserializer defines (§4.8) | E2 | per live ledger |
+| `#11-vm-native-error-prototypes` (Owner VM P4) | closed by E2, which deleted the hidden own `name` the deserializer defined (§4.8) | E2 | — |
 | `#11-vm-memory-limit` (Owner VM P4) | the VM has no memory limit (§4.9) | its own plan | 2027-03-31 |
 | `#11-structured-clone-ordinary-platform-objects`, `#11-domrect-serializable`, `#11-imagedata-serializable`, `#11-domexception-serializable` | closed by S2a-2, with the kind | S2a-2 | 2027-01-31 |
 | `#11-vm-ordinary-object-construction-states-its-kind` (Owner CI/tools) | P0: wide, meets every lane that edits `vm/`, and its form is shared with the native-construct work; until it lands a new class-d interface that omits the kind is caught by nothing (§4.2) | S2a-2 landed | 2027-02-28 |

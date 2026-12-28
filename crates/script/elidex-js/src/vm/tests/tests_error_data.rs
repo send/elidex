@@ -254,7 +254,7 @@ fn wasm_errors_have_error_data() {
 #[test]
 fn a_native_constructor_leaves_an_element_receiver_an_element() {
     for (superclass, probe, expected) in [
-        ("TypeError", "el.name", "TypeError"),
+        ("TypeError", "el.name", "undefined"),
         ("DOMException", "Error.isError(el)", "false"),
         (
             "DOMException",
@@ -359,7 +359,7 @@ fn every_kind_of_error_enumerates_alike() {
         }
         var want = '2,a,b,acc#0 2,a,b,acc#0 two,1,2,7#1 2=two,a=1,b=2,acc=7#1 '
             + '2=two,a=1,b=2,acc=7#10 2=two,a=1,b=2,acc=7#10 '
-            + '2,name,message,a,b,hid,acc#0 {"2":"two","a":1,"b":2,"acc":7}#1';
+            + '2,message,a,b,hid,acc#0 {"2":"two","a":1,"b":2,"acc":7}#1';
         for (const [name, e] of [
             ['constructed', new ReferenceError('m')],
             ['subclass', new E('m')],
@@ -565,8 +565,7 @@ fn an_aggregate_error_clones_as_an_error() {
 // Structured clone: the name (HTML §2.7.4 steps 18.1-18.2)
 // ---------------------------------------------------------------------------
 
-/// T-NAME-UNIT. While the native errors share one prototype, no script sees which
-/// name was chosen.
+/// T-NAME-UNIT. Which of the seven names step 18.2 gives for a value.
 #[test]
 fn seven_names_are_serialized_and_every_other_value_is_error() {
     let mut vm = Vm::new();
@@ -607,19 +606,16 @@ fn the_name_is_read_by_get_once() {
                     thrown(() => structuredClone(acc(make(), 'name', () => { throw S; }, enumerable))) === S);
             }
         }
-        // The constructors define an own `name`, which would hide this one.
         class G extends TypeError { get name() { n++; return 'TypeError'; } }
         class T extends TypeError { get name() { throw S; } }
         row('inherited', () => {
             var e = new G('m');
-            delete e.name;
             n = 0;
             structuredClone(e);
             return n === 1 || n;
         });
         row('inherited throws', () => {
             var e = new T('m');
-            delete e.name;
             return thrown(() => structuredClone(e)) === S;
         });
         ",

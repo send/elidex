@@ -84,10 +84,8 @@ fn debug_network_handle() {
 /// its factory returns. A default request fails validation in the worker.
 fn assert_registered(handle: &NetworkHandle) {
     let id = handle.fetch_async(crate::Request::default());
-    assert!(
-        matches!(handle.response_rx.recv_timeout(Duration::from_secs(5)),
-        Ok(NetworkToRenderer::FetchResponse(actual, Err(_))) if actual == id)
-    );
+    assert!(matches!(handle.recv_test(Duration::from_secs(5)),
+        Ok(NetworkToRenderer::FetchResponse(actual, Err(_))) if actual == id));
 }
 
 #[test]

@@ -75,11 +75,11 @@ use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
 mod screen;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
-use elidex_render::{build_display_list_with_scroll, DisplayList};
+use elidex_render::DisplayList;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
-use screen::{FrameDuties, Screen};
+use screen::{FrameDuties, LayoutRun, Screen};
 use winit::event_loop::EventLoop;
 
 use animation::{
@@ -132,7 +132,7 @@ const BLANK_TAB_CSS: &str = "body { background-color: #ffffff; color: #333333; f
 fn resolve_with_mode(
     dom: &mut EcsDom,
     author_stylesheets: &[&Stylesheet],
-    registry: &elidex_plugin::CssPropertyRegistry,
+    base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     engine_mode: EngineMode,
@@ -146,7 +146,7 @@ fn resolve_with_mode(
             &get_presentational_hints,
             viewport,
             media,
-            Some(registry),
+            base,
         )
     } else {
         // Core (BrowserCore/App): modern UA baseline only — no legacy UA sheet,
@@ -163,7 +163,7 @@ fn resolve_with_mode(
             &no_hints,
             viewport,
             media,
-            None,
+            base,
         )
     }
 }
@@ -321,6 +321,7 @@ pub struct PipelineResult {
 }
 
 struct ScreenRead {
+    document_url: url::Url,
     screen: Screen,
     animations: AnimationEngine,
 }
@@ -350,34 +351,34 @@ fn screen_sheets(
 fn screen_cascade(
     dom: &mut EcsDom,
     sheets: &[Arc<Stylesheet>],
-    registry: &elidex_plugin::CssPropertyRegistry,
+    base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
 ) -> ViewportOverflow {
     let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
-    resolve_with_mode(dom, &refs, registry, viewport, media, mode)
+    resolve_with_mode(dom, &refs, base, viewport, media, mode)
 }
 
 impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
-        #[cfg(not(test))]
-        let _ = target;
+        self.screen.base =
+            elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
         capture_before_change(dom, self.screen.document);
-        let reused = self.screen.current(dom, FrameDuties::Open);
-        if !reused {
-            self.run_pass(dom, FrameDuties::Open);
-        }
+        let kept = self.screen.current(dom, FrameDuties::Open)
+            || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
+        #[cfg(not(test))]
+        let _ = (target, kept);
         #[cfg(test)]
-        if reused && screen::check::enabled() {
+        if kept && screen::check::enabled() {
             let document = self.screen.document;
             let rerun = screen::check::Rerun::start(dom, document, Some(target));
-            self.run_pass(dom, rerun.duties());
+            let _ = self.run_pass(dom, rerun.duties());
             rerun.finish(dom, document, Some(target));
         }
     }
 
-    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) {
+    fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
         let screen = &self.screen;
         let pass = screen.begin(dom, &mut self.animations, duties);
         animation::apply_samples(
@@ -388,11 +389,14 @@ impl ScreenRead {
             screen.media.resolution_dppx,
             &self.animations,
         );
-        pass.finish(dom);
+        pass.finish(dom)
     }
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
+    fn document_url_changed(&mut self, url: &url::Url) {
+        self.document_url.clone_from(url);
+    }
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
         self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
@@ -411,6 +415,10 @@ impl elidex_script_session::LayoutReader for ScreenRead {
 impl PipelineResult {
     fn bind_layout_reader(&mut self) {
         self.session.set_layout_reader(ScreenRead {
+            document_url: self
+                .runtime
+                .current_url()
+                .unwrap_or_else(elidex_ecs::about_blank_url),
             screen: Screen::from(&*self),
             animations: self.animation_engine.clone(),
         });
@@ -788,30 +796,43 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Listener JS running mid-render → `#11-fixup-author-js-render-phase`.
     crate::content::focus::focus_fixup(result);
 
-    let reused = Screen::from(&*result).current(&result.dom, FrameDuties::Done);
-    if !reused {
-        style_and_layout(result);
-    }
-    result.display_list = display_list(result);
+    let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
+        || style_and_layout(result) == LayoutRun::Kept;
+    result.rebuild_screen_list();
+    #[cfg(not(test))]
+    let _ = kept;
     #[cfg(test)]
-    if reused && screen::check::enabled() {
+    if kept && screen::check::enabled() {
         screen::check::rerun_frame(result);
     }
 }
 
-/// The display list of the page as style and layout left it.
-fn display_list(page: &PipelineResult) -> Arc<DisplayList> {
-    Arc::new(build_display_list_with_scroll(
-        &page.dom,
-        &page.font_db,
-        page.caret_visible,
-        page.scroll_offset,
-    ))
+impl PipelineResult {
+    fn rebuild_screen_list(&mut self) {
+        let (list, _) = elidex_render::build_screen_list(
+            &self.dom,
+            &self.font_db,
+            self.caret_visible,
+            self.scroll_offset,
+        );
+        self.display_list = Arc::new(list);
+    }
+
+    /// Paint without publishing. The reuse check can replay this part alone.
+    #[cfg(test)]
+    fn paint_screen_list(&self) -> Arc<DisplayList> {
+        Arc::new(elidex_render::build_display_list_with_scroll(
+            &self.dom,
+            &self.font_db,
+            self.caret_visible,
+            self.scroll_offset,
+        ))
+    }
 }
 
 /// The style and layout of one frame, from the transition baseline to the published
 /// pass.
-fn style_and_layout(result: &mut PipelineResult) {
+fn style_and_layout(result: &mut PipelineResult) -> LayoutRun {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
@@ -849,7 +870,7 @@ fn style_and_layout(result: &mut PipelineResult) {
     // Phase 4: Apply animated values from active transitions/animations to ComputedStyle.
     apply_active_animations(result);
 
-    pass.finish(&mut result.dom);
+    pass.finish(&mut result.dom)
 }
 
 /// Run the browser from a URL string, opening a window.

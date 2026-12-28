@@ -210,7 +210,7 @@ fn intersection_observer_init_root_marshals_to_entity() {
 // --- Delivery (deliver_intersection_observations) -------------------------
 
 // VmInner default viewport (window.innerWidth × innerHeight) is 1024 × 768
-// per `vm/host/window.rs::ViewportState::default`.  Tests that exercise
+// per `vm/host/window_viewport.rs::ViewportState::default`.  Tests that exercise
 // rootMargin / cross-viewport positions are anchored against that.
 const VIEWPORT_H: f32 = 768.0;
 

@@ -1,12 +1,13 @@
 //! Inline content measurement (min/max content, segment widths).
 
 use elidex_ecs::Entity;
+use elidex_plugin::WhiteSpace;
 use elidex_text::{
     find_break_opportunities, measure_on_axis, trim_mandatory_break, BreakOpportunity,
     FontDatabase, ShapeAxis, TextMeasureParams,
 };
 
-use super::InlineItem;
+use super::{allows_soft_wraps, is_collapsible_space, InlineItem};
 use crate::IntrinsicSizes;
 
 /// Min-content and max-content inline sizes of the items of one inline run (CSS Sizing 3
@@ -18,9 +19,9 @@ use crate::IntrinsicSizes;
 /// The items are cut into forced lines at each forced break. Max-content is the largest
 /// forced line, a line being the sum of its text and atomics, negative ones included, taken
 /// only where the line ends (a forced break or the end of content). Min-content is the largest
-/// piece, a piece being a stretch in which layout takes no soft wrap opportunity: a word of
-/// text, or an atomic, which has a soft wrap opportunity before and after it (CSS Text 3
-/// §5.5) and is one pack item in layout. An atomic adds its max-content contribution to a
+/// piece, a piece being a stretch in which layout starts no line: a word of text that wraps, a
+/// forced line of text that does not, or an atomic, and what joins it because it cannot start a
+/// line ([`InlineItem::can_start_line`]). An atomic adds its max-content contribution to a
 /// line and its min-content contribution to its piece; a placeholder adds nothing. The
 /// result's max is floored by its min, and both by zero, at the end and not per item, so a
 /// negative margin takes from its line as it does in layout.
@@ -38,33 +39,58 @@ pub(crate) fn inline_content_sizes(
     MEASURE_CALLS.set(MEASURE_CALLS.get() + 1);
     let want_min = wanted == Wanted::Both;
     let mut min = 0.0_f32;
+    // The piece being added up: its width, and that without the white space at its end, which
+    // the end of a line removes (CSS Text 3 §4.1.2).
+    let mut piece = (0.0_f32, 0.0_f32);
     let mut widest = 0.0_f32;
     let mut line = 0.0_f32;
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
+        if item.can_start_line() {
+            min = min.max(std::mem::take(&mut piece).1);
+        }
         match item {
             InlineItem::Text(run) => {
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
-                // Min-content: each word is measured on its own.
-                if want_min {
-                    for word in run.text.split_whitespace() {
-                        #[cfg(test)]
-                        WORD_MEASURES.set(WORD_MEASURES.get() + 1);
-                        if let Some(m) = measure_on_axis(font_db, &params, word, axis) {
-                            min = min.max(m.width);
-                        }
-                    }
-                }
+                let next = items.get(index + 1);
+                let next_joins = next.is_some_and(|next| !next.can_start_line());
+                let width = |text: &str| {
+                    measure_on_axis(font_db, &params, text, axis).map_or(0.0, |m| m.width)
+                };
                 // Max-content: forced breaks stay (CSS Sizing 3 §2.1).
                 let mut measure = |text: &str| {
                     let shown = trim_mandatory_break(text);
-                    if let Some(m) = measure_on_axis(font_db, &params, shown, axis) {
-                        line += m.width;
+                    let full = width(shown);
+                    line += full;
+                    if want_min && allows_soft_wraps(run.white_space) {
+                        // Min-content: each word is measured on its own. The first joins the
+                        // open piece if no space is before it.
+                        let mut joins = !shown.starts_with(is_collapsible_space);
+                        for word in shown.split_whitespace() {
+                            #[cfg(test)]
+                            WORD_MEASURES.set(WORD_MEASURES.get() + 1);
+                            if !std::mem::take(&mut joins) {
+                                min = min.max(std::mem::take(&mut piece).1);
+                            }
+                            piece.0 += width(word);
+                            piece.1 = piece.0;
+                        }
+                        // The space after the last word counts if an item joins that word.
+                        if next_joins {
+                            piece.0 += width(&shown[shown.trim_end().len()..]);
+                        }
+                    } else if want_min && !shown.is_empty() {
+                        // Preserved spaces stay at the end of a line.
+                        let kept = shown.trim_end_matches(is_collapsible_space);
+                        let trims = kept.len() < shown.len() && run.white_space != WhiteSpace::Pre;
+                        piece.1 = piece.0 + if trims { width(kept) } else { full };
+                        piece.0 += full;
                     }
                     // A forced line ends here: only now is its sum final.
                     if shown.len() < text.len() {
                         widest = widest.max(line);
                         line = 0.0;
+                        min = min.max(std::mem::take(&mut piece).1);
                     }
                 };
                 let mut start = 0;
@@ -79,7 +105,8 @@ pub(crate) fn inline_content_sizes(
             InlineItem::Atomic { entity, .. } => {
                 let sizes = atomic(*entity);
                 if want_min {
-                    min = min.max(sizes.min_content);
+                    piece.0 += sizes.min_content;
+                    piece.1 = piece.0;
                 }
                 line += sizes.max_content;
             }
@@ -88,7 +115,7 @@ pub(crate) fn inline_content_sizes(
     }
     // The end of content ends the last forced line.
     let widest = widest.max(line);
-    let min = min.max(0.0);
+    let min = min.max(piece.1);
     IntrinsicSizes {
         min_content: min,
         max_content: widest.max(min),

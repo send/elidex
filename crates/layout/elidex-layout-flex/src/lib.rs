@@ -401,8 +401,8 @@ pub fn layout_flex(
     } else {
         (resolved_height, resolved_width)
     };
-    let column_gap = elidex_layout_block::resolve_gap(&style.column_gap, inline);
-    let row_gap = elidex_layout_block::resolve_gap(&style.row_gap, block);
+    let column_gap = elidex_layout_block::resolve_gap(&style.column_gap, inline, 0.0);
+    let row_gap = elidex_layout_block::resolve_gap(&style.row_gap, block, 0.0);
     let (gap_main, gap_cross) = if matches!(
         style.flex_direction,
         FlexDirection::Row | FlexDirection::RowReverse

@@ -34,9 +34,11 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 249],
+    pub(super) proto_roots: [Option<ObjectId>; 244],
     pub(super) regexp_protocols: &'a [Option<ObjectId>],
     pub(super) regexp_flag_getters: &'a [Option<ObjectId>],
+    /// The error prototypes, addressed by `super::super::value::ErrorClass`.
+    pub(super) error_proto_roots: &'a [Option<ObjectId>],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// `super::super::value::element_kind_index` (engine-only).  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
@@ -305,6 +307,7 @@ pub(super) fn mark_roots(
         .iter()
         .chain(roots.regexp_flag_getters.iter())
         .chain(roots.regexp_protocols.iter())
+        .chain(roots.error_proto_roots.iter())
         .chain(roots.subclass_array_proto_roots.iter())
         .chain(roots.subclass_array_ctor_roots.iter())
         .flatten()

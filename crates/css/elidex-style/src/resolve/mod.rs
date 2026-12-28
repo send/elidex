@@ -18,7 +18,9 @@ use elidex_plugin::{
 
 pub(crate) use helpers::PropertyMap;
 
-pub(crate) use var_resolution::{resolve_candidates, resolve_in_context};
+#[cfg(test)]
+pub(crate) use var_resolution::resolve_candidates;
+pub(crate) use var_resolution::resolve_in_context;
 
 pub(crate) use font::resolve_font_size;
 use font::{resolve_background_color, resolve_color, resolve_font_and_text_properties};
