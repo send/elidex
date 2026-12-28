@@ -251,11 +251,11 @@ Base: main after #1510 (`18574113b` or later). Release, one run at a time; time 
 | a timer changes a frame; page of 2,000 blocks | less: no page render |
 | a timer changes the page; the frame is idle | equal |
 | a turn with nothing to do, 0 and 1,000 observed targets | one pass over the targets more, twice in a turn |
-| a turn with nothing to do, 100 idle frames | one question for each frame |
+| a turn with nothing to do, 100 idle frames | two questions for each frame |
 | a click in the page; a click in a frame | equal; less |
 | the rows of `content/frame_render_timing_tests.rs` | equal |
 
-If the row of 1,000 targets is over the line, the answer is taken once in a turn and handed to the wait; the question itself is not weakened.
+The row of 100 idle frames is judged by its absolute time, not by the ratio: a turn asks each frame twice whether it needs an update, about 0.2 µs each time. The answer is not taken once and handed to the wait: script that runs after the updates makes it old, and the next update would then wait for up to 100 ms.
 
 ## §9. Size and order
 
