@@ -285,6 +285,10 @@ impl VmInner {
                 native_element_set_attribute_node,
             ),
             (
+                self.well_known.set_attribute_node_ns,
+                native_element_set_attribute_node,
+            ),
+            (
                 self.well_known.remove_attribute_node,
                 native_element_remove_attribute_node,
             ),

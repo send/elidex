@@ -728,6 +728,7 @@ fn attr_arm(arm: &str, next: Rows<'_>) -> Result<(), String> {
          if (a.value !== '1' || el.getAttributeNode('x') !== a) throw new Error('attr');",
     );
     page.vm.unbind();
+    page.vm.inner.collect_garbage();
     page.bind();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         check_rows(&mut page.vm, arm, next);
@@ -741,7 +742,6 @@ fn attr_arm(arm: &str, next: Rows<'_>) -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "#11-dom-api-attr-entity-model-unification"]
 fn t14_attr_held_across_turns() {
     let arms = [
         attr_arm(
@@ -800,4 +800,37 @@ fn labels_held_across_brackets_follow_the_control() {
     page.vm.unbind();
     page.bind();
     page.setup("var l=document.createElement('label'); l.append(i); if(held.length!==1 || held[0]!==l) throw Error();");
+}
+
+#[test]
+fn attr_registration_ends_when_owner_is_despawned() {
+    let mut page = Page::new();
+    page.setup("var el = document.createElement('div'); el.setAttribute('x','1'); var a = el.getAttributeNode('x');");
+    let JsValue::Object(id) = page.vm.eval("a").unwrap() else {
+        panic!()
+    };
+    let owner = page.vm.inner.attr_states[&id].owner;
+    page.vm.unbind();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 1);
+    assert!(page.dom.destroy_entity(owner));
+    page.bind();
+    page.vm.unbind();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 0);
+    assert!(!page.vm.inner.attr_states.contains_key(&id));
+}
+
+#[test]
+fn attr_gc_drops_unreachable_state_with_its_weak_registration() {
+    let mut page = Page::new();
+    page.setup("var el = document.createElement('div'); el.setAttribute('x','1'); el.getAttributeNode('x');");
+    let JsValue::Object(id) = page.vm.eval("el.getAttributeNode('x')").unwrap() else {
+        panic!()
+    };
+    let owner = page.vm.inner.attr_states[&id].owner;
+    page.setup("el = null;");
+    assert!(page.vm.host_data().unwrap().remove_wrapper(owner).is_some());
+    page.vm.inner.collect_garbage();
+    assert_eq!(count_wrapper_kind(&page.vm, WrapperKind::Attr), 0);
+    assert!(!page.vm.inner.attr_states.contains_key(&id));
+    page.vm.unbind();
 }

@@ -45,7 +45,7 @@ impl Vm {
         {
             // Retain primary wrapper registrations, including a closed Worker's
             // weak registration, across batches of the same document. The Entity-keyed and
-            // ObjectId-keyed secondaries (classList / dataset / Attr /
+            // ObjectId-keyed secondaries (classList / dataset /
             // inline+CSSOM style / the `[SameObject]` collections /
             // `<input>.files` FileList / DataTransferItem / …) all face
             // the cross-DOM Entity-index aliasing risk (lesson #195):
@@ -54,11 +54,9 @@ impl Vm {
             // previous DOM's cached wrapper.  Clearing them keeps
             // post-rebind lookups allocate-fresh.
             //
-            // `Attr` is dropped here although an algorithm reads its
-            // registration (the freeze of a removed attribute, and
-            // `setAttributeNode` of an attribute the element already has), so
-            // those are not met across batches:
-            // `#11-dom-api-attr-entity-model-unification`.
+            // Attr identity spans turns. A held wrapper must still be
+            // found when its element removes or replaces the attribute.
+            // GC continues to use WeakViaOwnerEntity for this registration.
             //
             // Document teardown releases primary registrations. A bind to
             // another World is refused (`WorldBinding`), so the next bracket
@@ -86,8 +84,15 @@ impl Vm {
             // behaviour regression.
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 use super::wrapper_intern::WrapperKind;
-                hd.wrapper_store.retain(|key, _| {
+                if hd.is_bound() {
+                    let dom = hd.dom_shared();
+                    self.inner.attr_states.retain(|_, state| {
+                        state.detached_value.is_some() || dom.world().contains(state.owner)
+                    });
+                }
+                hd.wrapper_store.retain(|key, id| {
                     key.kind.is_primary()
+                    || (key.kind == WrapperKind::Attr && self.inner.attr_states.contains_key(id))
                     || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                     // IDs allocated after binding start at this VM's watermark.
                     // This assumes sessions have no IDs preallocated by a different VM.
@@ -553,8 +558,11 @@ impl Vm {
         // them, so they end here, also on the unbound path of the engine's
         // `Drop`.
         self.inner.live_collection_states.clear();
+        self.inner.attr_states.clear();
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
-            hd.wrapper_store.retain(|key, _| !key.kind.is_primary());
+            hd.wrapper_store.retain(|key, _| {
+                !key.kind.is_primary() && key.kind != super::wrapper_intern::WrapperKind::Attr
+            });
             hd.tree_walker_states.clear();
             hd.tree_walker_instances.clear();
         }

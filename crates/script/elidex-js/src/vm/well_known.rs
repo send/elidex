@@ -413,6 +413,7 @@ define_well_known_strings! {
         attributes => "attributes",
         get_attribute_node => "getAttributeNode",
         set_attribute_node => "setAttributeNode",
+        set_attribute_node_ns => "setAttributeNodeNS",
         remove_attribute_node => "removeAttributeNode",
         get_named_item => "getNamedItem",
         set_named_item => "setNamedItem",
