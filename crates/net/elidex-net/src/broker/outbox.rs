@@ -54,6 +54,16 @@ pub(super) fn stage<R, N>(
     }))
 }
 
+/// Release unread bodies even when a publisher still holds a strong reference.
+pub(super) fn discard<R, N>(store: &Store<R, N>) {
+    let unread = std::mem::take(
+        &mut *store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    drop(unread);
+}
+
 pub(super) fn flush<R, N>(batch: Option<Flush<R, N>>) -> Result<(), ()> {
     let Some(batch) = batch else { return Ok(()) };
     loop {
@@ -69,13 +79,7 @@ pub(super) fn flush<R, N>(batch: Option<Flush<R, N>>) -> Result<(), ()> {
             notice
         };
         if batch.tx.try_send(notice).is_err() {
-            let discarded = std::mem::take(
-                &mut *batch
-                    .store
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-            drop(discarded);
+            discard(&batch.store);
             return Err(());
         }
     }

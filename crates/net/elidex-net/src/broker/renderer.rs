@@ -85,6 +85,12 @@ impl Output {
 #[derive(Default)]
 pub(super) struct Pending(Arc<Rows>);
 
+impl Drop for Pending {
+    fn drop(&mut self) {
+        outbox::discard(&self.0);
+    }
+}
+
 impl Pending {
     pub(super) fn channel(&self) -> (Output, Receiver<Notice>) {
         let (tx, rx) = crossbeam_channel::unbounded();

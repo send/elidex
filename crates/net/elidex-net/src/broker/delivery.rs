@@ -98,6 +98,12 @@ impl Publisher {
     }
 }
 
+impl Drop for Deliveries {
+    fn drop(&mut self) {
+        outbox::discard(&self.rows);
+    }
+}
+
 impl Deliveries {
     pub(super) fn reserve(&self, id: FetchId) {
         self.rows
@@ -120,11 +126,11 @@ impl Deliveries {
     }
 
     fn consume(&self, notice: Option<Notice>) -> Option<FetchEvent> {
-        let mut rows = self
+        let mut guard = self
             .rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let rows = &mut rows.rows;
+        let rows = &mut guard.rows;
         match notice {
             Some(Notice::Start(id)) => {
                 let at = rows.get_mut(&id.0)?.started.take()?;
@@ -133,9 +139,12 @@ impl Deliveries {
             Some(Notice::Finish(id)) => rows.remove(&id.0)?.terminal,
             // The FIFO is disconnected and empty. This also covers an
             // accepted request discarded before the broker read its inbox.
-            None => rows
-                .pop_first()
-                .map(|(id, _)| FetchEvent::Response(FetchId(id), Err("aborted".into()))),
+            None => {
+                let (id, row) = rows.pop_first()?;
+                drop(guard);
+                drop(row);
+                Some(FetchEvent::Response(FetchId(id), Err("aborted".into())))
+            }
         }
     }
 
@@ -161,6 +170,85 @@ impl Deliveries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retirement_revokes_a_subscription_body_before_consumption() {
+        let (publisher, events) = channel();
+        let a = FetchId::next();
+        let b = FetchId::next();
+        let id = FetchId::next();
+        let late = FetchId::next();
+        events.reserve(a);
+        events.reserve(b);
+        events.reserve(late);
+        publisher.send(FetchEvent::NotStarted(a)).unwrap();
+        publisher
+            .send(FetchEvent::Response(b, Err("refused".into())))
+            .unwrap();
+        events.reserve(id);
+        let body = bytes::Bytes::from(vec![1, 2, 3]);
+        let mut response = super::super::tests::ok_response();
+        response.body = body.clone();
+        let mut other = response.clone();
+        other.body = bytes::Bytes::new();
+        publisher
+            .send(FetchEvent::Response(id, Ok(response)))
+            .unwrap();
+        assert!(!body.is_unique());
+        publisher
+            .send(FetchEvent::Started(late, std::time::Instant::now()))
+            .unwrap();
+        outbox::flush(publisher.retire(&mut Vec::new())).unwrap();
+        assert!(body.is_unique());
+        publisher
+            .send(FetchEvent::Response(late, Ok(other)))
+            .unwrap_err();
+        assert!(matches!(events.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==a));
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e=="refused")
+        );
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+        );
+        assert!(matches!(events.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==late));
+        assert!(
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e=="aborted")
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn departure_empties_rows_even_if_a_publisher_has_upgraded() {
+        let (publisher, events) = channel();
+        let first = FetchId::next();
+        let second = FetchId::next();
+        events.reserve(first);
+        events.reserve(second);
+        let body = bytes::Bytes::from(vec![1, 2, 3]);
+        publisher
+            .send(FetchEvent::Response(
+                first,
+                Ok(crate::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: body.clone(),
+                    url: url::Url::parse("https://example.test/").unwrap(),
+                    version: crate::HttpVersion::H1,
+                    url_list: vec![],
+                    is_redirect_tainted: false,
+                }),
+            ))
+            .unwrap();
+        let paused = publisher.rows.upgrade().unwrap();
+        assert!(!body.is_unique());
+        drop(events);
+        assert!(body.is_unique());
+        assert!(paused.lock().unwrap().rows.is_empty());
+        assert!(publisher.send(FetchEvent::NotStarted(second)).is_err());
+    }
 
     #[test]
     fn retirement_queues_abort_behind_unflushed_start() {
