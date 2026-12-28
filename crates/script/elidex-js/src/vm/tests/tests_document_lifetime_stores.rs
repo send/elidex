@@ -28,7 +28,7 @@ fn unfinished(vm: &Vm) -> (usize, usize) {
 /// Calls `f` as a bracket that has a microtask checkpoint and runs no task.
 fn microtasks_only(vm: &mut Vm, f: ObjectId) {
     vm.inner
-        .invoke_callback(f, JsValue::Undefined, &[])
+        .invoke_callback(f, JsValue::Undefined, &[], |_, v| Ok(v))
         .unwrap();
     vm.inner.drain_microtasks();
 }
