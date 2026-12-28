@@ -205,7 +205,7 @@ fn table_rows_insert_uses_last_tbody_beyond_ten_thousand_children() {
     assert!(dom.insert_before(table, first, front));
     let row = insert_row_into_table(table, &mut dom, 0).unwrap();
     assert_eq!(dom.get_parent(row), Some(last));
-    assert!(dom.child_list_uncapped(first).is_empty());
+    assert!(dom.children(first).is_empty());
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn table_rows_delete_minus_one_on_empty_table_succeeds() {
     let mut dom = EcsDom::new();
     let table = make_table(&mut dom);
     delete_row_from_table(table, &mut dom, -1).unwrap();
-    assert!(dom.child_list_uncapped(table).is_empty());
+    assert!(dom.children(table).is_empty());
     assert!(delete_row_from_table(table, &mut dom, 0).is_err());
 }
 

@@ -69,6 +69,7 @@ fn shadow_fixture_matches_append() {
     let b = elem(&mut dom, "div");
     let root = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
     for (parent, actual, expected) in [(a, b, light), (sr, root, shadow)] {
+        let mut appended = Vec::new();
         for i in 0..expected.len() {
             let child = if i == 0 {
                 elem(&mut dom, "i")
@@ -76,6 +77,7 @@ fn shadow_fixture_matches_append() {
                 dom.create_text_ownerless_fixture("x")
             };
             assert!(dom.append_child(actual, child));
+            appended.push(child);
         }
         assert_eq!(
             dom.exposed_child_count(parent),
@@ -85,9 +87,8 @@ fn shadow_fixture_matches_append() {
             dom.child_element_count(parent),
             dom.child_element_count(actual)
         );
-        for p in [parent, actual] {
-            let children = dom.child_list_uncapped(p);
-            assert_eq!(children.len(), expected.len());
+        for (p, children) in [(parent, expected), (actual, appended)] {
+            assert_eq!(dom.children(p), children);
             let mut chain: Vec<_> = dom.get_shadow_root(p).into_iter().collect();
             chain.extend(children);
             assert_eq!(dom.get_first_child(p), chain.first().copied());
@@ -176,7 +177,7 @@ fn c7_c8_clone_and_equality() {
         .clone_subtree(a, &mut vec![], dom.node_document_for_new_nodes(a))
         .unwrap();
     assert_eq!(
-        (dom.child_list_uncapped(copy).len(), dom.nodes_equal(a, b)),
+        (dom.children(copy).len(), dom.nodes_equal(a, b)),
         (WIDE, false)
     );
 }

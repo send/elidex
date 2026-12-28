@@ -155,7 +155,7 @@ fn validate_document_element_constraint(
     // Step 8 checks the incoming fragment even if every old child is excluded.
     if node_kind == NodeKind::DocumentFragment {
         let mut has_element = false;
-        for child in dom.child_list_uncapped(node) {
+        for child in dom.children(node) {
             match dom.node_kind(child) {
                 Some(NodeKind::Text | NodeKind::CdataSection) => {
                     return Err(hierarchy_error(

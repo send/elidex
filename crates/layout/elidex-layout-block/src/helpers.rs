@@ -340,7 +340,7 @@ pub(crate) fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u3
     flatten_with(dom, children, depth, box_children)
 }
 
-fn flatten_with(
+pub(crate) fn flatten_with(
     dom: &EcsDom,
     children: &[Entity],
     depth: u32,

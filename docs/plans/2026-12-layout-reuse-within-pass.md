@@ -509,9 +509,9 @@ BX-4 are not prerequisites of this stage either (§9.4).
 
 Files and branches the units meet (each unit's plan checks them at its base):
 
-- **Files over 1000 lines** (the touch-time split rule): `.claude/tools/render_constructs_ratchet.py` (1,111) and
-  its test file, which the writer-removal PR extends (§9.4); the unit's plan judges whether there is a real seam
-  and, if so, splits in a commit of its own first.
+- **Files over 1000 lines** (the touch-time split rule): `.claude/tools/render_constructs_ratchet.py` and its
+  test file, which the writer-removal PR extends (§9.4), were over it; the reader census is split off into
+  `render_constructs_reader_census.py` first, in a PR of its own.
 - **Open branches in the same code**: `l1-calc-nested-comparisons` and `bx1-document-root` (named by the plan
   review of draft 3; not read here), and `layout-margin-collapse-positions` (the margin plan; §5.4).
 - **PM 2767's tests** (a table one of whose parts is a slot, which layout's own fixup writes) are K2 (tables)'s:

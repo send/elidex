@@ -384,7 +384,7 @@ fn document_validity_after_wide_comment_prefix() {
             )
         };
         assert!(dom.append_child(doc, existing));
-        let before = dom.child_list_uncapped(doc);
+        let before = dom.children(doc);
         let reject = |node| {
             let error = ensure_pre_insertion_validity(doc, node, None, &dom).unwrap_err();
             assert_eq!(error.kind, DomApiErrorKind::HierarchyRequestError);
@@ -396,6 +396,6 @@ fn document_validity_after_wide_comment_prefix() {
         } else {
             ensure_pre_insertion_validity(doc, element, None, &dom).unwrap();
         }
-        assert_eq!(dom.child_list_uncapped(doc), before);
+        assert_eq!(dom.children(doc), before);
     }
 }

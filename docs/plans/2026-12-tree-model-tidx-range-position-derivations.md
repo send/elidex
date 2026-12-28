@@ -60,18 +60,19 @@ the PM 1384 erratum this plan PR carries (§8).
 
 ### §0.1 In scope
 
-One fact, for every read in Range and Selection that converts between a child and an offset: **the list is
-`EcsDom::child_list_uncapped`** (`crates/core/elidex-ecs/src/dom/tree/navigation.rs:383-397`: the stored children
-without `ShadowRoot` entities, no sibling cap, a `visited` set against a cyclic chain). No new `EcsDom` accessor.
+**Width PR-2 erratum (PM 4252).** In rows 1–6, the list formerly called
+`EcsDom::child_list_uncapped` is now `EcsDom::children`. It skips stored shadow
+roots and covers the full sibling list. The table records the tidx algorithms
+at the time of that change. Later position reads may use a streaming iterator.
 
 | # | Site at `4b2c3e7c` | Base | `tidx` |
 |---|---|---|---|
 | 1 | `child_index_in_ancestor` (`crates/dom/elidex-dom-api/src/range/mod.rs:452-473`), the index step of `compare_points` (`:411-446`) | climbs by `get_parent` (`:455`), then counts **stored** siblings with `get_first_child` / `get_next_sibling` (`:461`, `:467`): a shadow root stored before the child is counted | the climb is unchanged (`ta` / `tr`); the count is `child_index(ancestor, current, dom)` (row 2), so the function keeps one job, the climb |
-| 2 | `child_index` (`range/mod.rs:384-388`) | `children_iter(parent).position(..).unwrap_or(0)`: tree children, capped at `MAX_ANCESTOR_DEPTH` (10,000, `crates/core/elidex-ecs/src/dom/mod.rs:52`) | `child_list_uncapped(parent)`, same `position(..).unwrap_or(0)` |
-| 3 | `node_length`, non-CharacterData branch (`range/mod.rs:406`) | `children_iter(node).count()`: capped | `child_list_uncapped(node).len()` |
-| 4 | the same-container child span of `to_string`, `delete_contents`, `extract_contents` (`crates/dom/elidex-dom-api/src/range/mutation.rs:30-31`, `:190-192`, `:337-339`) | `children_iter(start).collect()`, then `children[start_offset..end_offset.min(len)]`: capped list, the end clamped, the start not | one private helper `children_between_offsets` (NEW: tidx) in `range/mod.rs`: `child_list_uncapped(container)`, both offsets clamped to the list (`end.min(len)`, then `start.min(end)`), returns the span in the list's own allocation |
-| 5 | `insert_node`'s reference child (`range/mutation.rs:450-451`) | `children_iter(start).collect()`, `children.get(start_offset)`: capped | `child_list_uncapped(start_container).get(start_offset)` |
-| 6 | `node_fully_contained` (`crates/dom/elidex-dom-api/src/selection.rs:825-828`), the index of `Selection.containsNode` | `children_iter(parent).collect()`, `position(..)`, `false` when not found: capped | `child_list_uncapped(parent)`, same `position` / `false` |
+| 2 | `child_index` (`range/mod.rs:384-388`) | `children_iter(parent).position(..).unwrap_or(0)`: tree children, capped at `MAX_ANCESTOR_DEPTH` (10,000, `crates/core/elidex-ecs/src/dom/mod.rs:52`) | `children(parent)`, same `position(..).unwrap_or(0)` |
+| 3 | `node_length`, non-CharacterData branch (`range/mod.rs:406`) | `children_iter(node).count()`: capped | `children(node).len()` |
+| 4 | the same-container child span of `to_string`, `delete_contents`, `extract_contents` (`crates/dom/elidex-dom-api/src/range/mutation.rs:30-31`, `:190-192`, `:337-339`) | `children_iter(start).collect()`, then `children[start_offset..end_offset.min(len)]`: capped list, the end clamped, the start not | one private helper `children_between_offsets` (NEW: tidx) in `range/mod.rs`: `children(container)`, both offsets clamped to the list (`end.min(len)`, then `start.min(end)`), returns the span in the list's own allocation |
+| 5 | `insert_node`'s reference child (`range/mutation.rs:450-451`) | `children_iter(start).collect()`, `children.get(start_offset)`: capped | `children(start_container).get(start_offset)` |
+| 6 | `node_fully_contained` (`crates/dom/elidex-dom-api/src/selection.rs:825-828`), the index of `Selection.containsNode` | `children_iter(parent).collect()`, `position(..)`, `false` when not found: capped | `children(parent)`, same `position` / `false` |
 
 Rows 1-3 are the three derivations PM 1384 names. Rows 4-6 are the rest of the same population, found by measuring
 it (§5.2); rows 4-5 are required for rows 2-3 to be safe (§11 P-1). **PM 1386** (2026-12-03) approved them as scope:

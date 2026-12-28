@@ -106,7 +106,7 @@ impl EcsDom {
     /// (`elidex-script-session`) and `elidex-form`'s clone form-state sweep
     /// (`apply_clone_form_state`, `crates/dom/elidex-form/src/clone.rs`;
     /// order-insensitive — it only collects marked entities). Breadth uses the uncapped
-    /// [`Self::child_list_uncapped`], depth an explicit work-list; a `visited`
+    /// [`Self::children`], depth an explicit work-list; a `visited`
     /// set replaces the caps as the corruption/cycle termination guard (each
     /// entity is enumerated once, however malformed the links).
     pub fn for_each_uncapped_shadow_inclusive<F: FnMut(Entity)>(
@@ -123,7 +123,7 @@ impl EcsDom {
             }
             visit(node);
             // Light children in reverse, so `pop()` returns them in order.
-            for child in self.child_list_uncapped(node).into_iter().rev() {
+            for child in self.children(node).into_iter().rev() {
                 stack.push(child);
             }
             // The shadow-root entity is attached out-of-band (not a light
@@ -162,7 +162,7 @@ impl EcsDom {
     /// visits a host's shadow tree before its light children).
     ///
     /// Iterative with an explicit work-list (no Rust recursion); breadth uses the
-    /// uncapped [`Self::child_list_uncapped`]. Termination: a `visited` set
+    /// [`Self::children`]. Termination: a `visited` set
     /// enumerates each entity once, however malformed the links. There is no
     /// `MAX_ANCESTOR_DEPTH` cap because the cloner (`clone_children_recursive`
     /// in `tree_clone.rs`) copies with no depth cap, so a capped walk would leave
@@ -210,13 +210,13 @@ impl EcsDom {
     /// them in order.
     fn push_shadow_children(&self, node: Entity, stack: &mut Vec<Entity>) {
         if let Some(sr) = self.get_shadow_root(node) {
-            stack.extend(self.child_list_uncapped(sr).into_iter().rev());
+            stack.extend(self.children(sr).into_iter().rev());
         }
     }
 
     /// Push `node`'s light children so `pop()` yields them in order.
     fn push_light_children(&self, node: Entity, stack: &mut Vec<Entity>) {
-        stack.extend(self.child_list_uncapped(node).into_iter().rev());
+        stack.extend(self.children(node).into_iter().rev());
     }
 
     /// Returns `true` if `entity`'s shadow-including root is a

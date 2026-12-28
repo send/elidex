@@ -422,7 +422,7 @@ fn replace_children_excludes_both_old_doctype_and_element() {
     ReplaceChildren
         .invoke(doc, &[JsValue::ObjectRef(id)], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(doc), [next]);
+    assert_eq!(dom.children(doc), [next]);
 }
 
 #[test]
