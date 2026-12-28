@@ -87,9 +87,11 @@ pub struct Normalize;
 
 impl Normalize {
     pub(crate) fn normalize_entity(entity: Entity, dom: &mut EcsDom) {
-        let mut current = dom.get_first_child(entity);
-        while let Some(child) = current {
-            current = dom.get_next_sibling(child);
+        let mut children = Vec::new();
+        dom.visit_authored_children(entity, |child| children.push(child));
+        let mut current = children.as_slice();
+        while let Some((&child, rest)) = current.split_first() {
+            current = rest;
             match dom.node_kind(child) {
                 Some(NodeKind::Text) => {
                     current = Self::normalize_run(dom, entity, child, current);
@@ -104,12 +106,12 @@ impl Normalize {
 
     // DOM §4.4 normalize() steps 1–5. Prepare every append under
     // shared borrows before even an empty sibling can trigger dispatch.
-    fn normalize_run(
+    fn normalize_run<'a>(
         dom: &mut EcsDom,
         parent: Entity,
         first: Entity,
-        mut current: Option<Entity>,
-    ) -> Option<Entity> {
+        current: &'a [Entity],
+    ) -> &'a [Entity] {
         let survivor = dom.world().get::<&TextContent>(first).ok();
         let Some(survivor) = survivor.filter(|t| !t.0.is_empty()) else {
             Self::remove_text(dom, parent, first);
@@ -118,11 +120,12 @@ impl Normalize {
         let mut appends = Vec::new();
         let mut units = Vec::new();
         let mut cuts = Vec::new();
-        while let Some(child) = current {
-            if dom.node_kind(child) != Some(NodeKind::Text) {
-                break;
-            }
-            current = dom.get_next_sibling(child);
+        let count = current
+            .iter()
+            .take_while(|&&child| dom.node_kind(child) == Some(NodeKind::Text))
+            .count();
+        let (followers, current) = current.split_at(count);
+        for &child in followers {
             let text = dom.world().get::<&TextContent>(child).ok();
             if let Some(text) = text.filter(|t| !t.0.is_empty()) {
                 if units.is_empty() {
@@ -151,11 +154,7 @@ impl Normalize {
             values
         };
         let mut pending = appends.into_iter().zip(prefixes).peekable();
-        // The remaining siblings stay linked until their own removal.
-        // Walk to the saved boundary, including empty nodes between appends.
-        let mut next = dom.get_next_sibling(first);
-        while let Some(child) = next.filter(|&id| Some(id) != current) {
-            next = dom.get_next_sibling(child);
+        for &child in followers {
             if let Some(((_, length), prefix)) = pending.next_if(|((id, _), _)| *id == child) {
                 let index = dom.index_in_parent(child);
                 // Step 5. The survivor still holds the previous value here
@@ -172,7 +171,7 @@ impl Normalize {
 
     fn remove_text(dom: &mut EcsDom, parent: Entity, child: Entity) {
         let ok = dom.remove_child(parent, child);
-        debug_assert!(ok, "remove_child: child from get_first_child walk");
+        debug_assert!(ok, "remove_child: child from authored snapshot");
         dom.rev_version_preserving_assignment(parent);
     }
 }
