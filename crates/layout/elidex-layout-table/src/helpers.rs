@@ -318,8 +318,9 @@ fn inline_width(style: &ComputedStyle, flow: WritingModeContext) -> (&Dimension,
 }
 
 /// Whether a table is "laid out in fixed mode": its width is not `auto` (CSS Tables 3 §3.5.1).
-/// `flow` is the flow of its cells. `resolves`: whether a percentage has something to resolve against. The measure has not: a
-/// contribution "is calculated as if its width were auto" (CSS Sizing 3 §5.2.1).
+/// `flow` is the flow of its cells. `resolves`: whether a percentage has something to resolve
+/// against. The measure has not: a contribution "is calculated as if its width were auto" (CSS
+/// Sizing 3 §5.2.1). §3.5.1 leaves out `max-content` too, which [`Dimension`] does not have.
 pub(crate) fn is_fixed(style: &ComputedStyle, flow: WritingModeContext, resolves: bool) -> bool {
     let (width, _) = inline_width(style, flow);
     let auto = width.is_auto() || (!resolves && width.depends_on_percentage());

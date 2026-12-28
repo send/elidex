@@ -260,9 +260,8 @@ pub fn layout_table(
         // CSS Tables 3 §3.9.1. An `auto` width is at most what the margins, border and padding
         // leave of the containing block: §3.9.1 does not name the margins, and they are those of
         // the wrapper box (CSS 2 §17.4). The maximum limits the width before the content does.
-        let content = table_sizes(
-            dom, &style, fixed_mode, child_flow, &structure, &sizes, &table_env,
-        );
+        let sizes = (!fixed_mode).then_some(&sizes[..]);
+        let content = table_sizes(dom, &style, i_pb, child_flow, &structure, sizes, &table_env);
         let axis = AxisSizing::for_box(&style, input.assigned, is_horizontal_wm);
         if axis.specified(inline_reference, i_pb).is_none() {
             let auto = content_inline.min(content.max_content);

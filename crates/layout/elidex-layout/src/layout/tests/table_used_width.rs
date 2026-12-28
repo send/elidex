@@ -107,6 +107,21 @@ fn a_caption_widens_the_table() {
     ]);
 }
 
+/// The caption asks its parent for 100. A tenth of that on each side is padding, for which the
+/// parent has no room (CSS Sizing 3 §5.2.1), so the content is 80 and the caption 100 wide.
+#[test]
+fn percentage_padding_beside_a_caption() {
+    let mut page = Page::new();
+    let holder = page.add(page.body, "display:inline-block");
+    let css = format!("{NO_SPACING};padding:0 10%");
+    let (table, _) = table(&mut page, holder, &css, &[Caption(100, 10)]);
+    page.layout();
+    let caption = page.dom.get_first_child(table).unwrap();
+    let widths =
+        [holder, table, caption].map(|node| get_layout(&page.dom, node).border_box().size.width);
+    assert_eq!(widths, [100.; 3]);
+}
+
 /// §3.9.1 does not name the margins. They are those of the wrapper box (CSS 2 §17.4), so what is
 /// available is "the width of the containing block minus" margins, border and padding (§10.3.5).
 #[test]
@@ -332,7 +347,45 @@ fn a_fixed_table_with_a_percentage_width() {
     assert!(wrong.is_empty(), "parent, table, columns:{wrong}");
 }
 
-/// Lays out a table with two captions and three rows on pages of 70. Returns how often the
+/// The content width of each fragment of `table`, on pages 70 high that are as wide as `widths`
+/// says, the last of them for all that follow.
+fn fragments(page: &mut Page, table: Entity, widths: &[f32]) -> Vec<f32> {
+    page.resolve_styles();
+    let fonts = FontDatabase::new();
+    let env = elidex_layout_block::LayoutEnv {
+        font_db: &fonts,
+        dispatch: crate::formatting::DISPATCH,
+        depth: 0,
+        scroll_limits: elidex_layout_block::ScrollLimits::default(),
+        viewport: None,
+        layout_generation: 0,
+        is_probe: false,
+        no_probe: elidex_layout_block::NoProbe::Off,
+        in_cell_question: false,
+        measures_cell: false,
+    };
+    let page_of_70 = elidex_layout_block::FragmentainerContext {
+        available_block_size: 70.0,
+        fragmentation_type: elidex_layout_block::FragmentationType::Page,
+    };
+    let chain = crate::layout::fragment_chain(|number, token| {
+        let width = widths[number.min(widths.len()) - 1];
+        let basis = elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(width));
+        let input = elidex_layout_block::LayoutInput {
+            is_probe: false,
+            fragmentainer: Some(&page_of_70),
+            break_token: token,
+            ..elidex_layout_block::LayoutInput::probe(&env, basis, width)
+        };
+        Some(dispatch_layout_child(&mut page.dom, table, &input))
+    });
+    let fragments = chain.0.iter();
+    fragments
+        .map(|one| one.layout_box.content.size.width)
+        .collect()
+}
+
+/// Lays out a table with two captions and three rows on three pages. Returns how often the
 /// content sizes of part `target` were asked, the captions before the cells, and the width of
 /// each fragment.
 fn fragmented(target: usize) -> (usize, Vec<f32>) {
@@ -343,44 +396,47 @@ fn fragmented(target: usize) -> (usize, Vec<f32>) {
     let rows = [Row(&rows[0]), Row(&rows[1]), Row(&rows[2])];
     let parts = [captions.as_slice(), &rows].concat();
     let (table, cells) = table(&mut page, body, NO_SPACING, &parts);
-    page.resolve_styles();
     let first = page.dom.get_first_child(table).unwrap();
     let second = page.dom.get_next_sibling(first).unwrap();
     let target = [first, second, cells[0][0], cells[1][0], cells[2][0]][target];
-    let fonts = FontDatabase::new();
-    let mut input = elidex_layout_block::LayoutInput::probe(
-        &elidex_layout_block::LayoutEnv {
-            font_db: &fonts,
-            dispatch: crate::formatting::DISPATCH,
-            depth: 0,
-            scroll_limits: elidex_layout_block::ScrollLimits::default(),
-            viewport: None,
-            layout_generation: 0,
-            is_probe: false,
-            no_probe: elidex_layout_block::NoProbe::Off,
-            in_cell_question: false,
-            measures_cell: false,
-        },
-        elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(500.)),
-        500.,
-    );
-    input.is_probe = false;
-    let page_of_70 = elidex_layout_block::FragmentainerContext {
-        available_block_size: 70.0,
-        fragmentation_type: elidex_layout_block::FragmentationType::Page,
-    };
     TRACK_MEASURES.set((Some(target), 0));
-    let fragments = layout_fragmented(&mut page.dom, table, &input, page_of_70);
-    let questions = TRACK_MEASURES.replace((None, 0)).1;
-    let width =
-        |fragment: &elidex_layout_block::LayoutOutcome| fragment.layout_box.content.size.width;
-    (questions, fragments.iter().map(width).collect())
+    let widths = fragments(&mut page, table, &[500.]);
+    (TRACK_MEASURES.replace((None, 0)).1, widths)
 }
 
-/// Every fragment reads all rows, so it has the width of the whole table.
+/// Every fragment reads all rows, so on pages of one width it has the width of the whole table.
 #[test]
-fn the_fragments_of_a_table_have_one_width() {
+fn the_fragments_of_a_table_on_pages_of_one_width_have_one_width() {
     assert_eq!(fragmented(0).1, [120.; 3]);
+}
+
+/// The header row, 120 by 10, belongs to both pages, with a row 60 high on each. Heights are not
+/// compared: the second fragment lays out all rows (`#11-table-fragment-source-cursor`).
+#[test]
+fn a_repeated_header_counts_in_the_width_of_each_fragment() {
+    let mut page = Page::new();
+    let body = page.body;
+    let row = [(Block(40, 60), 1, 1, "")];
+    let parts = [Row(&[cell(120)]), Row(&row), Row(&row)];
+    let (table, cells) = table(&mut page, body, NO_SPACING, &parts);
+    let header = page.add(table, "display:table-header-group");
+    let first = page.dom.get_parent(cells[0][0]).unwrap();
+    assert!(page.dom.insert_before(table, header, first));
+    assert!(page.dom.append_child(header, first));
+    assert_eq!(fragments(&mut page, table, &[500.]), [120.; 2]);
+}
+
+/// Each fragment has the width that §3.9.1 gives it on its page: min(GRIDMAX 400, the page), at
+/// least GRIDMIN 200.
+#[test]
+fn the_fragments_of_a_table_on_pages_of_different_widths() {
+    let mut page = Page::new();
+    let body = page.body;
+    let row = [(Pair(200), 1, 1, "height:60px")];
+    let parts = [Row(&row), Row(&row), Row(&row)];
+    let (table, _) = table(&mut page, body, NO_SPACING, &parts);
+    let widths = fragments(&mut page, table, &[300., 250., 150.]);
+    assert_eq!(widths, [300., 250., 200.]);
 }
 
 /// Each of the three fragments asks a cell once, as before the used width read the cells, and a
