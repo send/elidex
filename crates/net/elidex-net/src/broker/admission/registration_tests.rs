@@ -8,6 +8,14 @@ use crate::broker::{
 use crossbeam_channel::{unbounded, Receiver, Select};
 use std::sync::Arc;
 
+fn expire(attempt: &mut PendingSubscription) {
+    let Some(Registration::Broker(issue)) = &mut attempt.state else {
+        panic!("expected a pending broker reply");
+    };
+    attempt.deadline = Instant::now() - Duration::from_secs(1);
+    issue.registration.expire_at(attempt.deadline);
+}
+
 struct Broker {
     commands: Receiver<NetworkProcessControl>,
     requests: Requests,
@@ -84,15 +92,17 @@ fn selecting_or_waiting_installs_one_private_fifo_and_retires_once() {
         };
         assert_eq!(owner, id);
         let key = sub.submit(Request::default(), None).unwrap();
-        assert!(matches!(broker.next(),(cid,BrokerRequest::Scheduled(k,..)) if cid==id && k==key));
+        assert!(
+            matches!(broker.next(), (cid, BrokerRequest::Scheduled(k, ..)) if cid == id && k == key)
+        );
         events
             .send(FetchEvent::Started(key, Instant::now()))
             .unwrap();
         events
             .send(FetchEvent::Response(key, Err("ended".into())))
             .unwrap();
-        assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(k,_)) if k==key));
-        assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(k,Err(_))) if k==key));
+        assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(k, _)) if k == key));
+        assert!(matches!(sub.try_recv(), Ok(FetchEvent::Response(k, Err(_))) if k == key));
         drop(sub);
         assert_eq!(broker.withdrawn(id), 1);
     }
@@ -101,8 +111,8 @@ fn selecting_or_waiting_installs_one_private_fifo_and_retires_once() {
 #[test]
 fn unrelated_wakeups_do_not_renew_the_budget_or_publish_a_late_ack() {
     let (mut broker, parent) = Broker::parent();
-    let end = Instant::now() + Duration::from_millis(50);
-    let mut attempt = parent.begin_subscribe_fetches(end).unwrap();
+    let mut attempt = parent.begin_subscribe_fetches(deadline()).unwrap();
+    let end = attempt.deadline();
     let (tx, other) = unbounded();
     tx.send(()).unwrap();
     for _ in 0..8 {
@@ -110,6 +120,8 @@ fn unrelated_wakeups_do_not_renew_the_budget_or_publish_a_late_ack() {
         attempt.register(&mut wait).unwrap();
         let index = wait.recv(&other);
         assert_eq!(wait.ready_deadline(end).unwrap(), index);
+        drop(wait);
+        assert!(attempt.try_finish().unwrap().is_none());
         assert_eq!(attempt.deadline(), end);
     }
     let id = broker.ack();
@@ -117,14 +129,14 @@ fn unrelated_wakeups_do_not_renew_the_budget_or_publish_a_late_ack() {
     let index = attempt.register(&mut wait).unwrap();
     assert_eq!(wait.ready_deadline(deadline()).unwrap(), index);
     drop(wait);
-    crossbeam_channel::at(end).recv().unwrap();
+    expire(&mut attempt);
     assert!(matches!(
         attempt.try_finish(),
         Err(RegistrationError::Timeout)
     ));
     assert_eq!(broker.withdrawn(id), 1);
     assert!(matches!(
-        parent.begin_subscribe_fetches(end),
+        parent.begin_subscribe_fetches(attempt.deadline()),
         Err(RegistrationError::Timeout)
     ));
     assert!(broker.commands.is_empty());
@@ -166,16 +178,14 @@ fn abandoning_a_buffered_reply_leaves_the_next_attempt_usable() {
 fn timeout_with_or_without_a_late_reply_withdraws_the_reserved_child() {
     for reply in [true, false] {
         let (mut broker, parent) = Broker::parent();
-        let end = Instant::now() + Duration::from_millis(50);
-        let mut attempt = parent.begin_subscribe_fetches(end).unwrap();
-        assert_eq!(attempt.deadline(), end);
+        let mut attempt = parent.begin_subscribe_fetches(deadline()).unwrap();
         let NetworkProcessControl::RegisterRenderer {
             client_id, ack_tx, ..
         } = broker.commands.try_recv().unwrap()
         else {
             panic!("expected registration")
         };
-        crossbeam_channel::at(end).recv().unwrap();
+        expire(&mut attempt);
         if reply {
             ack_tx.send(broker.requests.register(client_id)).unwrap();
         }
@@ -188,4 +198,27 @@ fn timeout_with_or_without_a_late_reply_withdraws_the_reserved_child() {
             assert!(ack_tx.send(broker.requests.register(client_id)).is_err());
         }
     }
+}
+
+#[test]
+fn dropping_only_the_reply_sender_wakes_and_withdraws_once() {
+    let (broker, parent) = Broker::parent();
+    let mut attempt = parent.begin_subscribe_fetches(deadline()).unwrap();
+    let NetworkProcessControl::RegisterRenderer {
+        client_id, ack_tx, ..
+    } = broker.commands.try_recv().unwrap()
+    else {
+        panic!("expected registration")
+    };
+    let mut wait = Select::new();
+    let index = attempt.register(&mut wait).unwrap();
+    drop(ack_tx);
+    assert_eq!(wait.ready_deadline(attempt.deadline()).unwrap(), index);
+    drop(wait);
+    assert!(matches!(
+        attempt.try_finish(),
+        Err(RegistrationError::Disconnected)
+    ));
+    drop(attempt);
+    assert_eq!(broker.withdrawn(client_id), 1);
 }

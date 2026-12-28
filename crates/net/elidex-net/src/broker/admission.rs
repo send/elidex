@@ -103,8 +103,10 @@ impl PendingSubscription {
     }
 
     /// Register the ack for non-consuming readiness with `Select::ready_deadline`.
-    /// Call [`Self::try_finish`] before waiting and after any wake or timeout.
-    /// An immediate mock or a completed attempt has no receiver.
+    /// Wait only after [`Self::try_finish`] returns `Ok(None)`, up to [`Self::deadline`].
+    /// If registration returns `None` (immediate mock or completed attempt), skip the wait.
+    /// Drop the select and call `try_finish` again after any wake, even a spurious
+    /// one, or if the wait timed out or was skipped.
     pub fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> Option<usize> {
         match self.state.as_ref()? {
             Registration::Broker(issue) => Some(issue.registration.register(select)),

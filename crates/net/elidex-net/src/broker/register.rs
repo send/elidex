@@ -154,6 +154,11 @@ impl PendingRegistration {
         self.complete(result)
     }
 
+    #[cfg(test)]
+    pub(super) fn expire_at(&mut self, deadline: Instant) {
+        self.deadline = deadline;
+    }
+
     pub(super) fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> usize {
         select.recv(&self.ack)
     }
