@@ -20,11 +20,11 @@ The program is seven PRs. Each replaces the old writer or entry in the same PR; 
 |---|---|---|
 | Q1 | an entity captured before a possible document replacement cannot be used after it | unchanged but for §8 D1 |
 | Q2 | one outbound-request component per Document; all writers and readers move to it | unchanged |
-| Q3 | one node-dispatch procedure for both node entries; dispatch flag and GC root separated; the event's interface kind reaches the dispatch | unchanged |
+| Q3 | one node-dispatch procedure for both node entries; dispatch flag and GC root separated; a `once` registration is taken in one step | unchanged |
 | Q4 | the shell's submit / reset synchronous part becomes one function of the new crate | unchanged |
 | P0 | the four "press → mousedown, mouseup, click" sites become one entry per document | unchanged but for §8 D2 |
 | E | pure state transitions and request builders move to the new crate, called by the old shell code | unchanged |
-| SW | the switch: §2.9 activation for every node entry; link, submit / reset, label, checkbox, radio, Enter / Space move; the shell's selection, toggles and forwarding go | changes: §8 D3–D11 |
+| SW | the switch: §2.9 activation for every node entry; link, submit / reset, label, checkbox, radio, Enter / Space move; the shell's selection, toggles and forwarding go | changes: §8 D3–D13 |
 
 **What SW fixes** — the 11 rows that are red on main (measured on 6952e28dd):
 - mouse (4): a press on a `<span>`, a `<b><span>` or an `<img>` inside a submit button submits; on a `<span>` inside a reset button resets;
@@ -131,7 +131,7 @@ Numbering is that of `webref body dom concept-event-dispatch` on 2026-12-29. The
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | WHATWG DOM §2.9 Dispatching events | 1, 10 | dispatch flag set / unset | Q3: flag field of the event object, `dispatch_node_event` (NEW) | ✓ | yes |
-| WHATWG DOM §2.9 Dispatching events | 6.4 | event is a MouseEvent and type is `click` | Q3: `DispatchEvent::is_activation_event` (NEW) | ✓ | yes |
+| WHATWG DOM §2.9 Dispatching events | 6.4 | event is a MouseEvent and type is `click` | SW: `DispatchEvent::is_activation_event` (NEW) | ✓ | yes |
 | WHATWG DOM §2.9 Dispatching events | 6.5 | target has activation behavior | SW: `build_propagation_path` | ✓ | yes |
 | WHATWG DOM §2.9 Dispatching events | 6.9.6.1 | plain ancestor; needs `bubbles` and no target yet | SW: `build_propagation_path` | ✓ | yes |
 | WHATWG DOM §2.9 Dispatching events | 6.9.8.2 | new shadow-adjusted target; no `bubbles` condition | SW: `build_propagation_path` | ✓ | yes |
@@ -151,7 +151,7 @@ Numbering is that of `webref body dom concept-event-dispatch` on 2026-12-29. The
 | WHATWG HTML §4.6.5 Following hyperlinks | 11 | navigate | Q2: `OutboundRequests` (NEW); performed by the owner | ✓ | yes |
 | WHATWG HTML §4.10.4 The label element | activation | event targeted at an interactive-content descendant → nothing (a must); the rest is left to the platform's label behavior → elidex keeps main's: focus the labeled control and fire `click` at it | SW: label behavior reads `ActivationEvent::target`, then `fire` | ✓ | yes |
 | WHATWG HTML §4.10.5 The input element | activation 1 | not mutable and neither checkbox nor radio | SW: input behavior | ✓ | yes |
-| WHATWG HTML §4.10.5 The input element | activation 2 | input activation behavior of the type state | SW: checkbox, radio, submit, reset, image, button rows | ✗ (file, color: absent, not added) | yes |
+| WHATWG HTML §4.10.5 The input element | activation 2 | input activation behavior of the type state | SW: checkbox, radio, submit, reset, button rows | ✗ (file, color, image: absent, not added) | yes |
 | WHATWG HTML §4.10.5 The input element | activation 3–4 | form owner and not Button state → return; popover target | popover target: absent on main; not added | ✗ | yes |
 | WHATWG HTML §4.10.5 The input element | legacy-pre 1–2 | checkbox: flip checkedness, indeterminate false; radio: remember the checked member, check this | SW; E moves the transitions | ✓ | yes |
 | WHATWG HTML §4.10.5 The input element | legacy-canceled 1–2 | checkbox restore; radio restore or uncheck | SW | ✓ | yes |
@@ -192,7 +192,7 @@ Numbering is that of `webref body dom concept-event-dispatch` on 2026-12-29. The
 
 | DOM §2.9 | Today | After SW |
 |---|---|---|
-| 3, 6.4 | none | `DispatchEvent::is_activation_event` (NEW, Q3): type is `click` and the event is a MouseEvent. The VM sets the bit from `ObjectKind::implements_event_interface` with `EventInterface::Mouse` (true for PointerEvent, false for `new Event("click")`); a shell-built event answers from `EventPayload::Mouse` |
+| 3, 6.4 | none | `DispatchEvent::is_activation_event` (NEW, SW): type is `click` and the event is a MouseEvent. The VM sets the bit from `ObjectKind::implements_event_interface` with `EventInterface::Mouse` (true for PointerEvent, false for `new Event("click")`); a shell-built event answers from `EventPayload::Mouse` |
 | 6.5, 6.9.6.1, 6.9.8.2 | `find_link_ancestor_with_target` and `find_label_ancestor` walk up after the dispatch; controls are read at `hit_entity` only | `build_propagation_path` returns the path and `activation_target: Option<Entity>`; the first match wins |
 | 6.12 | none (checkbox / radio change after the listeners) | `legacy_pre_activation`; the record stays in the frame |
 | 6.13–6.14 | `run_phases` | same |
@@ -209,10 +209,10 @@ Numbering is that of `webref body dom concept-event-dispatch` on 2026-12-29. The
 |---|---|---|
 | Hyperlink (`a`, `area`, SVG `a`) | no `href` → return; build the request (E) and append it | `OutboundRequests` |
 | Button (`button`) | disabled → return; form owner: submit button → `activation_submit`; Reset → `activation_reset`; else return | Q4 |
-| Input | checkbox / radio: pre-activation, then `input` and `change` if connected; submit / image → `activation_submit`; reset → `activation_reset`; other states nothing | E, Q4 |
-| Label | target inside an interactive-content descendant → nothing; labeled control missing or disabled → nothing; else `focus` the control and `fire` a `click` at it | `find_label_target` |
+| Input | checkbox / radio: pre-activation, then `input` and `change` if connected; submit → `activation_submit`; reset → `activation_reset`; other states nothing (an image button does not submit on main; `#11-input-image-state` adds it) | E, Q4 |
+| Label | target at or inside an interactive-content descendant → nothing (a must of HTML §4.10.4; main forwards the click); labeled control missing or disabled → nothing; else `focus` the control and `fire` a `click` at it, for every event that activates the label (no `isTrusted` branch; the code comment says that focusing is elidex's choice) | `find_label_target` |
 
-The form owner is found as main finds it (`find_form_ancestor`; the form-owner component is another slot's). "Disabled" is read with the predicate the moved shell code reads on main; the per-PR plan pins that the answer is the same.
+The form owner is found as main finds it (`find_form_ancestor`; the form-owner component is another slot's). `is_submit_button` answers neither disabledness nor ownership, so the button behavior checks both itself. "Disabled" is read with the predicate the moved shell code reads on main; the per-PR plan pins that the answer is the same.
 
 ### §4.3 The label counterexamples (tests of SW)
 
@@ -287,7 +287,7 @@ Why the result equals main: writers keep their call order and gain a `seq`; the 
 
 ### §5.4 Frames
 
-On main nothing reads a frame document's navigation or window-open requests, and a frame document runs no default action. Q2 gives each frame document the same component, and its owner takes it once per frame turn (`run_frame_turn` in `crates/shell/elidex-shell/src/content/iframe/turn.rs`; the thread loop `iframe_thread_main` in `crates/shell/elidex-shell/src/content/iframe/thread.rs`). Until the frame-navigation work gives that owner a performer, the taken requests are not performed — the observable result of main — and the list does not grow. The top document's actions are not copied into a frame. After SW a frame document runs every in-document behavior (checkbox, radio, label, `submit` / `reset` events, reset); its outbound requests reach its owner and stop there. This is the part of `#11-frame-click-and-key-default-actions-missing` that stays open, with that work as receiver.
+On main nothing reads a frame document's navigation or window-open requests, and a frame document runs no default action. Q2 gives each frame document the same component, and its owner takes it once per frame turn (`run_frame_turn` in `crates/shell/elidex-shell/src/content/iframe/turn.rs`; the thread loop `iframe_thread_main` in `crates/shell/elidex-shell/src/content/iframe/thread.rs`). Until a frame owner can perform them, the taken requests are not performed — the observable result of main — and the list does not grow. The receiver is the program in which a frame document navigates its own frame (`#11-oop-iframe-navigate-completeness`, separate plan): it makes this owner the performer. The owner's take returns how many requests it did not perform, tests read that count, and a comment at the take says that the requests stop there and names the receiver. The top document's actions are not copied into a frame. After SW a frame document runs every in-document behavior (checkbox, radio, label, `submit` / `reset` events, reset); its outbound requests reach its owner and stop there. So SW closes the in-document half of `#11-frame-click-and-key-default-actions-missing`; the half that leaves the frame stays open with that receiver.
 
 ## §6. The PRs
 
@@ -308,19 +308,19 @@ Stop line = added production lines; passing it means the PR is cut again before 
 
 - **Touches**: the files of §5.3; `crates/shell/elidex-navigation/src/traversal_queue/host.rs` (the `DrainHost` comments name the old interface).
 - **Removes**: `pending_navigation`, `pending_window_open`, both `take_pending_*` trait methods and their two engine implementations.
-- **Tests**: the VM tests that read the fields read the component; order cells: `window.open` then `location`, `location` then `window.open`, two `location` writes (last wins), popup cap, a `_blank` link in a turn with a `window.open` popup (tab order), frame document writes are taken and not performed, a request of an older generation is dropped.
+- **Tests**: the VM tests that read the fields read the component; order cells: `window.open` then `location`, `location` then `window.open`, two `location` writes (last wins), popup cap, a `_blank` link in a turn with a `window.open` popup (tab order), frame document writes are taken, counted and not performed (both kinds of frame), a request of an older generation is dropped.
 - **Red proof**: a structural cell — no `take_pending_navigation` symbol in `crates`; and a mutant that performs navigations before opens fails the order cells.
 - **Stop line**: 550.
 
 ### §6.3 Q3 — the dispatch side
 
-Written on top of two changes that land first in the same VM files (the object-listener fix and the public `EventTarget` change); it has no data dependency on them.
+Cut after the object-listener fix, which lands first in the same VM files. The public `EventTarget` change edits the same files with no data dependency: whichever is ready second merges the other.
 
 - **One procedure**: `dispatch_node_event` (NEW) with path construction, `final_targets`, path publication, `run_phases`, steps 7–11 and the return. `script_dispatch_event_core` and `dispatch_script_event` become its two callers through a driver trait `NodeDispatchDriver` (NEW); `finish_node_dispatch` is reached from one place.
 - **Flag and root**: `dispatched_events` (a `HashSet<ObjectId>` on `VmInner`) is both the dispatch flag and a GC root. It is replaced by (i) a `dispatching` field in the event object's state, set at step 1 and cleared at step 10, and (ii) a root scope, `DispatchRoot` (NEW), a guard that roots the event for the whole call. Insert/remove bracket sites to convert: 11 (verified 2026-12-29 via `git grep -n -w dispatched_events -- crates/script/elidex-js/src ':!*tests*'`: `vm/host/event_target.rs` 706/716, `vm/host/event_target_dispatch.rs` 400/402, `vm/host/event_target_dispatch_vm.rs` 267/269, `vm/host/events_extras.rs` 184/190, `vm/host/indexeddb/dispatch.rs` 244/246, `vm/host/pending_tasks.rs` 602/605, `vm/host/service_worker/event.rs` 149/154, `vm/host/worker.rs` 260/264, `vm/host/worker_scope.rs` 361/364, `vm/host/dom_selection_proto.rs` 678/687, and the lazy pair in `engine.rs` 395/308). Flag readers: 3 sites (`vm/host/event_target.rs` 686; `vm/host/service_worker/event.rs` 202 and 245). GC readers: `vm/gc/roots.rs`, `vm/gc/collect.rs`, `vm/gc/prune.rs`. Targets that are not nodes (IndexedDB, workers, service worker, messages, selection) use the same guard and keep their timing.
-- **Interface kind**: `DispatchEvent::is_activation_event` (NEW) as in §4.1. Its only production reader arrives in SW; Q3 pins the bit with cells for `new MouseEvent("click")`, `new PointerEvent("click")`, `new Event("click")` and a shell-built click.
+- **Return value**: DOM step 13 returns true when the event was not canceled. The shell entry returns "prevented", `finish_node_dispatch` returns "not prevented", and the VM's UA helpers (`dispatch_ua_event`, `dispatch_simple_event`, `dispatch_submit_event`) return "canceled". `dispatch_node_event` returns one named outcome type, `DispatchOutcome` (NEW: `Canceled` / `NotCanceled`), and each existing entry converts once at its boundary.
 - **Once listeners**: `ListenerDriver::remove_once` returns whether the registration was still present; a missing one is skipped without a second lookup.
-- **Tests**: re-dispatch of an event from its own listener throws; sequential re-dispatch succeeds; the event survives a GC forced inside a listener for each of the 11 sites' kinds; a listener that throws leaves no flag; `waitUntil` outside a dispatch still throws; the 4 interface-kind cells.
+- **Tests**: re-dispatch of an event from its own listener throws; sequential re-dispatch succeeds; the event survives a GC forced inside a listener for each of the 11 sites' kinds; a listener that throws leaves no flag; `waitUntil` outside a dispatch still throws; a `once` registration already removed by an earlier listener is skipped.
 - **Red proof**: a mutant that clears the root at step 10 fails the GC cell; a mutant that keeps the flag until the guard drops is caught in SW's re-dispatch cell (named there, since on Q3's head no script runs between step 10 and the return).
 - **Stop line**: 450.
 
@@ -357,6 +357,7 @@ The four sites, after the pending caret change (differences stay; none is copied
 
 The entry takes the scroll offset as an argument and one caller step that runs between the caret and `set_focus` (the top document's blur of a focused frame). User activation, `:active`, rendering and the drain stay in the callers, in their current order. App mode calls the same entry, which moves its focus after `mousedown` (§8 D2); app mode has no production caller (`git grep -n -w new_interactive_with_url -- crates` hits the definition, comments and `crates/shell/elidex-shell/src/app_test_support.rs` only), and keeping a second order for it would be a second entry in all but name.
 
+- **Frame thread message**: `BrowserToIframe::MouseClick` carries no document generation. The per-PR plan pins whether the thread that receives it can hold a later document than the one that was pressed; if it can, the message carries the generation and a stale press is dropped, as a named difference.
 - **Removes**: the four event loops; `click_event_types` and `mouse_event_init_from_click` become private to the entry.
 - **Tests**: one "press" helper replaces direct `handle_click` use in tests; a cell per column of the table above pins each kept difference.
 - **Red proof**: structural — one construction site of a `mousedown` event in `crates/shell`.
@@ -364,33 +365,33 @@ The entry takes the scroll offset as an argument and one caller step that runs b
 
 ### §6.6 E — transitions and builders
 
-Moves into `elidex-html-interaction`, each with the shell as its caller: the checkbox transition (`toggle_checkbox_if_needed`), the radio check with the remembered member (around `toggle_radio`), both returning the `Saved` value that SW will keep; the hyperlink request builder (target, scheme filter, `_blank` / `_top` / `_parent` / named-frame resolution and their sandbox and activation reads, from `perform_link_default_navigation`); the key decision table of §6.7 as a pure function (its caller arrives in SW; until then the checkbox Space branch of `handle_key_widget` calls it). `find_link_ancestor_with_target` and `find_label_ancestor` stay until SW deletes them.
+Moves into `elidex-html-interaction`, each with the shell as its caller: the checkbox transition (`toggle_checkbox_if_needed`), the radio check with the remembered member (around `toggle_radio`), both returning the `Saved` value that SW will keep. Neither reads disabledness: today's functions stop at a disabled control, and §8 D11 needs the transition without that stop, so the caller decides (E's shell caller keeps the check, SW's input entry replaces it); the hyperlink request builder (target, scheme filter, `_blank` / `_top` / `_parent` / named-frame resolution and their sandbox and activation reads, from `perform_link_default_navigation`); the key decision table of §6.7 as a pure function (its caller arrives in SW; until then the checkbox Space branch of `handle_key_widget` calls it). `find_link_ancestor_with_target` and `find_label_ancestor` stay until SW deletes them.
 
 - **Tests**: unit tests of each function; existing shell tests unchanged.
 - **Stop line**: 400. E exists so that SW stays under its own stop line; if SW's per-PR plan counts less than 600 without E, E is folded back and not opened.
 
 ### §6.7 SW — the switch (one PR)
 
-- **Adds**: `activation_target` in `build_propagation_path`; steps 6.12, 12 and 13 in `dispatch_node_event`; `ActivationBehaviors` and `HtmlActivation`; the declaration and three handlers (§1.2); the VM driver's `ActivationHost`; the label behavior; `no click at a disabled control` in the input entry; key activation.
+- **Adds**: `DispatchEvent::is_activation_event` (NEW, §4.1), with cells for `new MouseEvent("click")`, `new PointerEvent("click")` and `new WheelEvent("click")` (true: PointerEvent and WheelEvent inherit from MouseEvent), `new Event("click")` (false) and a shell-built click (true); `activation_target` in `build_propagation_path`; steps 6.12, 12 and 13 in `dispatch_node_event`; `ActivationBehaviors` and `HtmlActivation`; the declaration and three handlers (§1.2); the VM driver's `ActivationHost`; the label behavior; `no click at a disabled control` in the input entry; key activation.
 - **Key activation** (`#11-keyboard-activation-missing` closes here). After the key event's dispatch, the input side asks one function whether to fire a `click` at the focused element:
 
 | Focused | Enter (`keydown`) | Space (`keyup`) |
 |---|---|---|
 | `a` / `area` with `href` | yes | no |
-| `button`, `input` submit / reset / button / image | yes | yes |
+| `button`, `input` submit / reset / button | yes | yes |
 | `input` checkbox / radio | no | yes |
 
 Not with Ctrl, Alt or Meta; not on a repeated Enter; not on a disabled control. Space arms on `keydown` (which then counts as used and does not scroll) and fires on `keyup` if the same element still has focus; the armed element is a Document component, `KeyActivationState` (NEW), cleared by a canceled `keydown` / `keyup`, a focus move or a replacement. The table is elidex's (HTML §6.5 names no keys). `dispatch_key_event` keeps skipping a key event nobody listens to, but the activation decision runs whether or not it was skipped.
 - **Removes**, in the same PR: the checkbox, radio, select, submit / reset and label blocks and the link call of `handle_click`; `handle_label_click`, `toggle_checkbox_if_needed`, `dispatch_state_change_events`' shell callers; `perform_link_default_navigation`; the app-mode link block, `find_link_ancestor` and `find_link_ancestor_with_target`; the checkbox and radio Space branches of `handle_key_widget`; the early `return` under `suppress_default` (the reader drops the hyperlink request instead). Old call sites to delete in production shell code: 14 (verified 2026-12-29 via `git grep -n -P '\b(handle_form_submit|handle_form_reset|handle_label_click|toggle_checkbox_if_needed|perform_link_default_navigation|find_link_ancestor_with_target|find_link_ancestor)\(' -- crates/shell ':!*tests*'`, definitions excluded; the text-field Enter call of the submit function stays, §10).
 - **Select**: the dropdown toggle leaves the post-click block and becomes part of the `mousedown` default step of the press entry (§8 D9). Nothing else of `<select>` changes.
-- **Acceptance**: the 11 red rows of §0 green; the green rows of §0 still green; a script-dispatched `MouseEvent` click runs each behavior and `new Event("click")` runs none; every behavior with zero listeners; both kinds of frame run the in-document behaviors; app mode follows a link through the same path; the label cells of §4.3; the disabled cells of §4.5; the checkbox / radio cancel cells of §2 (PRE rows); re-dispatch of the click from an `input` listener.
+- **Acceptance**: the 11 red rows of §0 green; the green rows of §0 still green; a script-dispatched `MouseEvent` click runs each behavior and `new Event("click")` runs none; every behavior with zero listeners; both kinds of frame run the in-document behaviors (nothing that leaves the frame, §5.4); app mode follows a link through the same path; the label cells of §4.3; the disabled cells of §4.5; the checkbox / radio cancel cells of §2 (PRE rows); re-dispatch of the click from an `input` listener.
 - **Red proof**: the 11 rows are red on main (log of 6952e28dd); mutants: skip step 6.12; run step 12 before step 10; pick the label on the inner path; restore by inverse toggle.
 - **Stop line**: 800 added production lines (expected about 750 added, 400 removed, with E).
 
 ## §7. Edges and parallel work
 
 - Edges: {Q1, Q2, Q3, Q4, P0, E} → SW. Q2 → Q4 (Q4 writes the request type). Q4 → E (the crate). P0 → E (E's callers sit in the press entry's callers). The pending caret change → Q1 and P0. The frame display-list turn PR (`docs/plans/2026-12-frame-display-lists.md` PR 3) → P0.
-- Landing order in shared VM files: Q3 is written on top of the two changes that land first in `vm/host/event_target*.rs`; if they are not on main when Q3 is cut, the order is asked again.
+- Landing order in the shared files `vm/host/event_target*.rs`: the object-listener fix → Q3. The public `EventTarget` change has no fixed order with Q3; the later one merges the earlier.
 - Can run side by side: Q3 (VM and `elidex-script-session`) with any of Q1, Q2-shell-part, P0; Q1 with Q2. Not side by side: Q1 / P0 / E / SW with each other (all edit `handle_click` and `handle_key`); Q2 and Q4 (both edit `form_input.rs`).
 - The slot-path and closed-tree work is recommended before or with SW, and is not an edge: without it SW is correct for every page that has no assigned slot on the click path.
 
@@ -406,7 +407,7 @@ File sizes at the base: `content/event_handlers.rs` 977 lines (936 after the car
 
 ## §8. Differences from main, by PR
 
-Q1–Q4, P0 and E change nothing observable except D1 and D2, which need a ruling before their PR is cut.
+Q1–Q4, P0 and E change nothing observable except D1 and D2, which are accepted.
 
 | # | PR | Difference | Basis |
 |---|---|---|---|
@@ -420,7 +421,11 @@ Q1–Q4, P0 and E change nothing observable except D1 and D2, which need a rulin
 | D8 | SW | a press inside a button, at any depth, activates the button; a control inside a link activates the control only (nearest wins) | spec (DOM §2.9 step 6) |
 | D9 | SW | a `<select>` opens on an uncancelled `mousedown`; cancelling `click` no longer keeps it closed | spec direction (the picker is not an activation behavior); input side |
 | D10 | SW | Space on a checkbox fires `click` on `keyup` and honours its cancellation; Space on a radio fires `click` (on main the checkbox changes on `keydown` regardless, and a radio fires none) | spec (HTML §6.5) |
-| D11 | SW | a script-dispatched click at a disabled checkbox or radio toggles it | spec (HTML §4.10.5 activation step 1) |
+| D11 | SW | a script-dispatched click at a disabled checkbox or radio toggles it | spec (HTML §4.10.5 legacy-pre-activation has no disabled condition; activation step 1 exempts both) |
+| D12 | SW | a script-dispatched click that activates a label moves focus to the labeled control | principle: what a script-made event also triggers lives in the dispatch, what only user input triggers lives in the input entry; HTML §4.10.4 leaves the label's behavior to the platform |
+| D13 | SW | a label no longer acts on a click at, or inside, its interactive-content descendants | spec (HTML §4.10.4, must) |
+
+Each PR's body carries its rows of this table verbatim. The tests of D5, D7, D11 and D13 name the spec step in the test name or a comment.
 
 ## §9. Text to fix later (not in this program's PRs)
 
@@ -450,4 +455,4 @@ Q1–Q4, P0 and E change nothing observable except D1 and D2, which need a rulin
 
 ## §11. Not verified
 
-Read only, nothing built or run. Not read: the bodies of `try_route_key_to_iframe` and `dispatch_key_in_pipeline`; `find_iframe_by_name` (whether a tree lookup by `iframe_navigable` gives the same answer); the VM's `focus()` operation; whether `FormControlState::disabled` already includes a disabling fieldset; how a frame thread renders after a press; the old `EcsDom`'s drop order at a replacement; the file lists of the layout PRs named in §7. The counts of §5.3 and §6 were produced by the quoted commands on 2026-12-29; the line numbers of §6.3 come from a read of each site at the base and move with the two changes that land first.
+Read only, nothing built or run. Not read: the bodies of `try_route_key_to_iframe` and `dispatch_key_in_pipeline`; `find_iframe_by_name` (whether a tree lookup by `iframe_navigable` gives the same answer); the VM's `focus()` operation; whether `FormControlState::disabled` already includes a disabling fieldset; how a frame thread renders after a press; the old `EcsDom`'s drop order at a replacement; the file lists of the layout PRs named in §7. The counts of §5.3 and §6 were produced by the quoted commands on 2026-12-29; the line numbers of §6.3 come from a read of each site at the base and move with the changes that land before Q3.
