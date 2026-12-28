@@ -436,3 +436,55 @@ pub(super) fn native_window_get_visual_viewport(
 pub(super) fn window_has_fully_active_document(_ctx: &NativeContext<'_>) -> bool {
     true
 }
+
+/// CSSOM View "Extensions to the Window Interface": `moveTo`, `moveBy`,
+/// `resizeTo` and `resizeBy` start with "Optionally, return." elidex returns
+/// there: a page does not move or resize the user's window. Web IDL converts the
+/// two required `long` arguments before the steps.
+fn return_at_step_1(
+    ctx: &mut NativeContext<'_>,
+    args: &[JsValue],
+    method: &str,
+) -> Result<JsValue, VmError> {
+    let &[first, second, ..] = args else {
+        return Err(VmError::type_error(format!(
+            "Failed to execute '{method}' on 'Window': 2 arguments required, but only {} present.",
+            args.len()
+        )));
+    };
+    coerce::to_int32(ctx.vm, first)?;
+    coerce::to_int32(ctx.vm, second)?;
+    Ok(JsValue::Undefined)
+}
+
+pub(super) fn native_window_move_to(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    return_at_step_1(ctx, args, "moveTo")
+}
+
+pub(super) fn native_window_move_by(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    return_at_step_1(ctx, args, "moveBy")
+}
+
+pub(super) fn native_window_resize_to(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    return_at_step_1(ctx, args, "resizeTo")
+}
+
+pub(super) fn native_window_resize_by(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    return_at_step_1(ctx, args, "resizeBy")
+}

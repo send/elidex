@@ -323,6 +323,7 @@ mod tests_window_attributes;
 mod tests_window_global;
 mod tests_window_iframe_props;
 mod tests_window_open_modals;
+mod tests_window_operations;
 mod tests_window_replaceable;
 mod tests_with_call_mode;
 mod tests_worker;

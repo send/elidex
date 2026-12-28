@@ -22,6 +22,7 @@ pub mod css_serialization;
 mod dom_string;
 mod error;
 mod event_types;
+mod forgiving_base64;
 pub mod handlers;
 pub mod html_integer;
 pub mod ipc_channel;
@@ -72,6 +73,7 @@ pub use event_types::{
     PageTransitionEventInit, PointerEventData, ProgressEventData, TouchModifiers,
     TransitionEventData, TransitionEventInit, UiEventData, WheelEventInit,
 };
+pub use forgiving_base64::{forgiving_base64_decode, forgiving_base64_encode};
 pub use ipc_channel::{IpcChannel, IpcRecvTimeoutError, IpcSendError, IpcTryRecvError};
 pub use js_value::JsValue;
 pub use layout_types::{
