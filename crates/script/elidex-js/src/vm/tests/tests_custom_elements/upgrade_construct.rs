@@ -6,14 +6,20 @@ use super::super::super::value::{JsValue, NativeContext, ObjectKind};
 use elidex_ecs::Entity;
 
 /// Run `setup`, which defines `x-e`, then upgrade `el`, an `x-e` that is in no
-/// document. Gives the error's name (or `ok`) and the string value of `read`.
+/// document and has a property and a listener of its own. Gives the error's name
+/// (or `ok`) and, after the reactions, the string value of `read`; `kept()` in it
+/// says whether `el` is still that element.
 fn upgrade(setup: &str, read: &str) -> String {
     let mut out = String::new();
     with_page(|vm| {
         let el = vm
             .eval(&format!(
                 "var el = document.createElement('x-e'); el.id = 'i'; \
-                 var before = Object.getPrototypeOf(el); var log = []; \
+                 var before = Object.getPrototypeOf(el); var log = []; var pings = 0; \
+                 el.own = 7; el.addEventListener('ping', () => pings++); \
+                 var kept = () => {{ pings = 0; el.dispatchEvent(new Event('ping')); \
+                     return [el.tagName, el.getAttribute('id'), el.own, pings].join() \
+                         === 'X-E,i,7,1'; }}; \
                  {setup}; el"
             ))
             .expect("setup");
@@ -30,6 +36,7 @@ fn upgrade(setup: &str, read: &str) -> String {
             |()| JsValue::Undefined,
         );
         vm.set_global("error", error);
+        vm.eval("0").expect("the reactions");
         let text = vm
             .eval(&format!(
                 "(error === undefined ? 'ok' : error.name) + ' ' + ({read})"
@@ -43,6 +50,24 @@ fn upgrade(setup: &str, read: &str) -> String {
     out
 }
 
+#[test]
+fn the_constructor_gets_the_element() {
+    for parents in [
+        "class X extends HTMLElement",
+        "class A extends HTMLElement { constructor() { super(); log.push(this === el); } } \
+         class X extends A",
+    ] {
+        let out = upgrade(
+            &format!(
+                "{parents} {{ constructor() {{ super(); log.push(this === el); }} }} \
+                 customElements.define('x-e', X)"
+            ),
+            "[log.length > 0 && !log.includes(false), el instanceof X, kept()].join()",
+        );
+        assert_eq!(out, "ok true,true,true", "{parents}");
+    }
+}
+
 /// The parent of the class is replaced after `define`: its constructor makes an
 /// object of its own, so step 11.4 throws, and the element is as it was.
 #[test]
@@ -50,6 +75,7 @@ fn a_constructor_that_does_not_reach_html_element_fails_the_upgrade() {
     for parent in [
         "AbortController",
         "Array",
+        "Blob",
         "FileReader",
         "Map",
         "TypeError",
@@ -63,12 +89,24 @@ fn a_constructor_that_does_not_reach_html_element_fails_the_upgrade() {
                  customElements.define('x-e', X); \
                  Object.setPrototypeOf(X, {parent})"
             ),
-            "[log.includes(true), log.length > 0, el.tagName, el.getAttribute('id'), \
+            "[log.includes(true), log.length > 0, kept(), \
               Object.getPrototypeOf(el) === before, \
               document.body.appendChild(el) === document.getElementById('i')].join()",
         );
-        assert_eq!(out, "TypeError false,true,X-E,i,true,true", "{parent}");
+        assert_eq!(out, "TypeError false,true,true,true,true", "{parent}");
     }
+}
+
+/// Step 11.4 compares the result only: a constructor that returns the element
+/// passes, whatever its parent is.
+#[test]
+fn a_constructor_that_returns_the_element_upgrades_it() {
+    let out = upgrade(
+        "class X extends HTMLElement { constructor() { super(); return el; } } \
+         customElements.define('x-e', X); Object.setPrototypeOf(X, Array)",
+        "[kept(), Object.getPrototypeOf(el) === before, el.matches(':defined')].join()",
+    );
+    assert_eq!(out, "ok true,true,true");
 }
 
 #[test]
@@ -159,4 +197,26 @@ fn another_element_of_the_class_cannot_be_constructed_during_the_upgrade() {
         );
         assert_eq!(out, expected, "{constructor}");
     }
+}
+
+/// The same with the error caught: the upgrade goes on with its element, and the
+/// class makes other elements once the upgrade has ended.
+#[test]
+fn a_refused_inner_construction_leaves_the_upgrade_alone() {
+    let out = upgrade(
+        "var first = true; \
+         class X extends HTMLElement { \
+             static get observedAttributes() { return ['id']; } \
+             constructor() { \
+                 const outer = first; first = false; \
+                 try { super(); } catch (e) { log.push('inner ' + e.name); throw e; } \
+                 if (outer) { try { new X(); } catch (e) {} log.push(this === el); } \
+             } \
+             attributeChangedCallback() { log.push('callback'); } \
+         } \
+         customElements.define('x-e', X)",
+        "(() => { const other = new X(); \
+             return [...log, kept(), el instanceof X, other !== el, other instanceof X].join(); })()",
+    );
+    assert_eq!(out, "ok inner TypeError,true,callback,true,true,true,true");
 }
