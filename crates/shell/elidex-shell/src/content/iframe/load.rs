@@ -292,7 +292,7 @@ fn load_iframe_from_url(
                     crate::DEFAULT_VIEWPORT_WIDTH,
                     crate::DEFAULT_VIEWPORT_HEIGHT,
                 ),
-                // Device facts, unlike the size, ARE known at build: dppx/color-scheme
+                // Device facts, unlike the size, ARE known at build: dppx/color-scheme/geometry
                 // are window/display facts the sub-frame shares with its parent (C3), so
                 // seed the parent's real facts (`IframeLoadContext::device_facts`) — the
                 // iframe's `devicePixelRatio`/`matchMedia` are correct from birth instead
@@ -422,7 +422,7 @@ pub(in crate::content) fn make_out_of_process_entry(
                 crate::DEFAULT_VIEWPORT_HEIGHT,
             ),
             // Device facts inherited from the parent (C3) — `DeviceFacts` is `Copy + Send`,
-            // captured into this thread. dppx/color-scheme are window/display facts shared
+            // captured into this thread. They are window/display facts shared
             // across origins on the same display, so a cross-origin OOP frame inherits them
             // too (they carry no origin-private information — already exposed via matchMedia).
             device_facts,
@@ -598,7 +598,7 @@ fn build_iframe_pipeline(
             crate::DEFAULT_VIEWPORT_HEIGHT,
         ),
         // Device facts ARE known: window/display facts inherited from the parent (C3),
-        // not box facts — so seed the real dppx/color-scheme, not a 1×/Light placeholder.
+        // not box facts — so seed the real ones, not the 1×/Light/no-window placeholder.
         ctx.device_facts,
         ctx.activation,
         Some(state),

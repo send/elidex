@@ -668,30 +668,20 @@ pub trait HostDriver {
     /// [`deliver_resize_observations`](Self::deliver_resize_observations)).
     fn deliver_media_query_changes(&mut self);
 
-    // ── monitor-dimensions transport (per-window; S5-2 window parity) ───────
+    // ── window-geometry transport (per-window) ──────────────────────────────
     //
-    // `screen.width` / `.height` / `.availWidth` / `.availHeight` (CSSOM-View
-    // §4.3) report the MONITOR (display) CSS-px size — a device fact DISTINCT
-    // from the layout viewport (`innerWidth`). Unlike `set_media_environment`,
-    // monitor dims are NOT a media-query input and have NO `change` event, so
-    // this is a pure state push with NO paired delivery turn (the shell observes
-    // `current_monitor()` and pushes; the producer wiring rides the boa→VM
-    // cutover, S5-6; the VM path is exercised by VM tests).
+    // The client window's place and size and the monitor's size are device
+    // facts beside the viewport. Unlike those of `set_media_environment` they
+    // are not a media-query input and have no `change` event, so this is a pure
+    // state push with no paired delivery turn.
 
-    /// Push the monitor (display) dimensions in CSS px (CSSOM-View §4.3) so
-    /// `screen.width` / `.height` / `.availWidth` / `.availHeight` read the new
-    /// values. A pure state push — there is no `change` event for `screen` and
-    /// monitor dims are not a media input, so (unlike
-    /// [`set_media_environment`](Self::set_media_environment)) there is no paired
-    /// delivery method. `avail_*` is the OS-chrome-excluded available area (the
-    /// full monitor dims until a work-area source lands).
-    fn set_screen_dimensions(
-        &mut self,
-        width: f64,
-        height: f64,
-        avail_width: f64,
-        avail_height: f64,
-    );
+    /// Push where the client window is, how big it is and how big its monitor
+    /// is, so that `screenX` / `screenLeft` / `screenY` / `screenTop` /
+    /// `outerWidth` / `outerHeight` and `screen.width` / `.height` /
+    /// `.availWidth` / `.availHeight` read the new values. The monitor's size is
+    /// also the available size until a work-area source lands
+    /// (`#11-screen-available-area-workarea-source`).
+    fn set_window_geometry(&mut self, geometry: crate::WindowGeometry);
 
     /// Run the CSSOM-View §13.1 `VisualViewport` report-changes pass: diff the
     /// current viewport size against the producer's stored prior and fire

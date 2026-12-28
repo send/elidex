@@ -278,11 +278,8 @@ fn prepare_script_runtime(
     // `set_color_scheme`). The VM model INVERTS this into ONE fused push, so the
     // first paint's `matchMedia`/`devicePixelRatio`/`innerWidth` read the real facts
     // (not the VM default environment — the C3 regression this closes).
-    // `set_screen_dimensions` (monitor dims) + the `VisualViewport` producer stay
-    // DEFERRED to slot `#11-screen-monitor-dimensions-producer`: no monitor-dimension
-    // source is plumbed (winit's `current_monitor` is not wired), boa never had a
-    // screen setter either, and the flip-gate §A parity audit closed `window.screen`
-    // — so `window.screen` reading the VM default IS boa parity.
+    // The window's geometry is a construction input too. The `VisualViewport`
+    // producer is not wired (`#11-screen-monitor-dimensions-producer`).
     runtime.set_media_environment(
         f64::from(viewport.width),
         f64::from(viewport.height),
@@ -290,6 +287,7 @@ fn prepare_script_runtime(
         device_facts.color_scheme,
         device_facts.reduced_motion,
     );
+    runtime.set_window_geometry(device_facts.geometry);
 
     // Seed `history.state` from the session-history entry BEFORE the initial
     // scripts run (WHATWG HTML §7.4.6.2 step 7.3 "restore the history object

@@ -2,7 +2,7 @@
 //! minor-window-parity.
 //!
 //! Screen reports **monitor** dimensions (a dedicated `ViewportState` device
-//! fact pushed by `set_screen_dimensions`), DISTINCT from the layout viewport
+//! fact pushed by `set_window_geometry`), DISTINCT from the layout viewport
 //! (`window.innerWidth`). `screen` is a dedicated `ObjectKind::Screen` brand
 //! (T4: `structuredClone(screen)` throws DataCloneError). The `window.screen`
 //! accessor returns a cached `[SameObject]` singleton (T3: assigning
@@ -14,6 +14,13 @@ use elidex_css::media::{ColorScheme, ReducedMotion};
 
 use super::super::value::JsValue;
 use super::super::Vm;
+
+fn set_monitor(vm: &mut Vm, width: f64, height: f64) {
+    vm.set_window_geometry(elidex_script_session::WindowGeometry {
+        screen: Some((width, height)),
+        ..Default::default()
+    });
+}
 
 fn eval_number(vm: &mut Vm, source: &str) -> f64 {
     match vm.eval(source).unwrap() {
@@ -95,15 +102,15 @@ fn screen_color_depth_is_24() {
 }
 
 #[test]
-fn set_screen_dimensions_moves_screen_attrs() {
-    // T1 + M1: the dedicated `set_screen_dimensions` endpoint drives
+fn window_geometry_moves_screen_attrs() {
+    // T1 + M1: the monitor size of `set_window_geometry` drives
     // `screen.width` / `.height` / `.availWidth` / `.availHeight`.
     let mut vm = Vm::new();
-    vm.set_screen_dimensions(2560.0, 1440.0, 2560.0, 1400.0);
+    set_monitor(&mut vm, 2560.0, 1440.0);
     assert!((eval_number(&mut vm, "screen.width") - 2560.0).abs() < f64::EPSILON);
     assert!((eval_number(&mut vm, "screen.height") - 1440.0).abs() < f64::EPSILON);
     assert!((eval_number(&mut vm, "screen.availWidth") - 2560.0).abs() < f64::EPSILON);
-    assert!((eval_number(&mut vm, "screen.availHeight") - 1400.0).abs() < f64::EPSILON);
+    assert!((eval_number(&mut vm, "screen.availHeight") - 1440.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -111,7 +118,7 @@ fn screen_is_not_aliased_to_media_environment() {
     // M1 coupling: monitor dims are NOT a `MediaEnvironment` input, so a
     // `set_media_environment` (viewport) push must NOT move `screen.*`.
     let mut vm = Vm::new();
-    vm.set_screen_dimensions(1920.0, 1080.0, 1920.0, 1080.0);
+    set_monitor(&mut vm, 2560.0, 1440.0);
     vm.set_media_environment(
         800.0,
         600.0,
@@ -120,7 +127,7 @@ fn screen_is_not_aliased_to_media_environment() {
         ReducedMotion::NoPreference,
     );
     // `screen.*` stays at the monitor dims; `innerWidth` tracks the viewport.
-    assert!((eval_number(&mut vm, "screen.width") - 1920.0).abs() < f64::EPSILON);
+    assert!((eval_number(&mut vm, "screen.width") - 2560.0).abs() < f64::EPSILON);
     assert!((eval_number(&mut vm, "window.innerWidth") - 800.0).abs() < f64::EPSILON);
 }
 
@@ -128,7 +135,7 @@ fn screen_is_not_aliased_to_media_environment() {
 fn screen_width_is_integer_long() {
     // WebIDL `long`: a fractional transported width is truncated.
     let mut vm = Vm::new();
-    vm.set_screen_dimensions(1920.6, 1080.4, 1920.6, 1080.4);
+    set_monitor(&mut vm, 1920.6, 1080.4);
     assert!((eval_number(&mut vm, "screen.width") - 1920.0).abs() < f64::EPSILON);
     assert!((eval_number(&mut vm, "screen.height") - 1080.0).abs() < f64::EPSILON);
 }
