@@ -13,7 +13,7 @@ use crate::helpers::{cell_sizes, collect_col_info, column_spacing, fixed_sum, is
 use crate::structure::{table_structure, TableStructure};
 
 /// The min-content and max-content sizes of a table's content box on its inline axis: the
-/// [`table_sizes`] that layout reads.
+/// `table_sizes` that layout reads.
 pub fn compute_table_intrinsic(
     dom: &mut EcsDom,
     question: &ContentQuestion<'_>,
