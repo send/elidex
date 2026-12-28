@@ -1617,7 +1617,6 @@ dependencies = [
 name = "elidex-cache-api"
 version = "0.1.0"
 dependencies = [
- "elidex-plugin",
  "elidex-storage-core",
  "rusqlite",
  "serde_json",

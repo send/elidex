@@ -1,4 +1,4 @@
-//! Forgiving base64 (Infra §7), the one base64 of web content.
+//! Forgiving base64 (Infra §7).
 
 use base64::alphabet::STANDARD as ALPHABET;
 use base64::engine::general_purpose::STANDARD;
@@ -13,10 +13,10 @@ const FORGIVING: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::RequireNone),
 );
 
-/// Forgiving-base64 encode: the base64 of RFC 4648 §4, with its padding.
-#[must_use]
-pub fn forgiving_base64_encode(data: &[u8]) -> String {
-    STANDARD.encode(data)
+/// Forgiving-base64 encode: append the base64 of RFC 4648 §4, with its padding,
+/// to `out`.
+pub fn forgiving_base64_encode(data: &[u8], out: &mut String) {
+    STANDARD.encode_string(data, out);
 }
 
 /// Forgiving-base64 decode, for data given as the bytes of its code points;
@@ -62,8 +62,8 @@ mod tests {
             ("YQ=", None),
             ("YWJj=", None),
             ("YWJj==", None),
-            ("YWJj====", None),
             // At most two, and only at the end.
+            ("YWJj====", None),
             ("Y===", None),
             ("YQ==YQ==", None),
             // Step 3.
@@ -88,13 +88,16 @@ mod tests {
     fn every_byte_goes_round() {
         let all: Vec<u8> = (0..=255).collect();
         for data in [&all[..], &all[1..], &all[2..], &[]] {
-            let encoded = forgiving_base64_encode(data);
+            let mut encoded = String::new();
+            forgiving_base64_encode(data, &mut encoded);
             assert!(encoded.len().is_multiple_of(4));
             assert_eq!(
                 forgiving_base64_decode(encoded.as_bytes()).as_deref(),
                 Some(data)
             );
         }
-        assert_eq!(forgiving_base64_encode(b"\xFB\xFF"), "+/8=");
+        let mut out = "data:,".to_owned();
+        forgiving_base64_encode(b"\xFB\xFF", &mut out);
+        assert_eq!(out, "data:,+/8=");
     }
 }

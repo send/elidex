@@ -3,6 +3,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::test_helpers::with_page;
 use super::super::Vm;
 use super::assert_eval_string;
 use super::tests_worker::{with_service_worker_vm, with_worker_vm, WORKER_URL};
@@ -81,14 +82,21 @@ fn moving_and_resizing_convert_their_arguments_and_return() {
 /// the latest in step 1 of the printing steps, before the `beforeprint` event.
 #[test]
 fn blur_and_print_return_without_an_event() {
-    assert_eval_string(
-        &mut Vm::new(),
-        "const log = [];
-         for (const type of ['blur', 'beforeprint', 'afterprint'])
-             window.addEventListener(type, () => log.push(type));
-         [blur(), print(), window.blur(), window.print(), log.length].join()",
-        ",,,,0",
-    );
+    // Without a bound page `addEventListener` registers nothing.
+    with_page(|vm| {
+        assert_eval_string(
+            vm,
+            "const log = [];
+             const types = ['blur', 'beforeprint', 'afterprint'];
+             for (const type of types) window.addEventListener(type, () => log.push(type));
+             const results = [blur(), print(), window.blur(), window.print()].join();
+             const calls = log.length;
+             // The listeners do run for an event.
+             for (const type of types) window.dispatchEvent(new Event(type));
+             [results, calls, log.join()].join(' ')",
+            ",,, 0 blur,beforeprint,afterprint",
+        );
+    });
 }
 
 #[test]

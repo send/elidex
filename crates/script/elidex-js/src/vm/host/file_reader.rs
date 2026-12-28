@@ -741,7 +741,7 @@ fn encode_data_url(vm: &VmInner, bytes: &Arc<[u8]>, type_sid: StringId) -> Strin
     out.push_str("data:");
     out.push_str(&mime);
     out.push_str(";base64,");
-    out.push_str(&elidex_plugin::forgiving_base64_encode(bytes));
+    elidex_plugin::forgiving_base64_encode(bytes, &mut out);
     out
 }
 

@@ -50,7 +50,8 @@ fn native_btoa(
             "Failed to execute 'btoa': the string contains a character above U+00FF.",
         ));
     };
-    let encoded = forgiving_base64_encode(&bytes);
+    let mut encoded = String::new();
+    forgiving_base64_encode(&bytes, &mut encoded);
     Ok(JsValue::String(ctx.vm.strings.intern(&encoded)))
 }
 

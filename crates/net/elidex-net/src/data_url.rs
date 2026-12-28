@@ -21,7 +21,7 @@ pub struct DataUrl {
 /// Parse a `data:` URL into its media type and body.
 ///
 /// Supports both plain text (percent-encoded) and base64 encoding.
-/// Default media type is `text/plain;charset=US-ASCII` per RFC 2397.
+/// Default media type is `text/plain;charset=US-ASCII` (Fetch §6 step 13).
 /// Decoded body is limited to 2 MB.
 pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
     if url.scheme() != "data" {
@@ -188,6 +188,7 @@ mod tests {
         // "AB" in base64 = "QUI="
         let url = url::Url::parse("data:;base64,QUI=").unwrap();
         let result = parse_data_url(&url).unwrap();
+        assert_eq!(result.media_type, "text/plain;charset=US-ASCII");
         assert_eq!(result.body.as_ref(), b"AB");
     }
 
@@ -208,6 +209,7 @@ mod tests {
             "data:text/plain;  base64,SGVsbG8=",
             "data:text/plain;BASE64,SGVsbG8=",
             "data:text/plain;base64 ,SGVsbG8=",
+            "data: text/plain;base64,SGVsbG8=",
         ] {
             let result = parse(url).unwrap_or_else(|error| panic!("{url}: {error:?}"));
             assert_eq!(result.media_type, "text/plain", "{url}");
