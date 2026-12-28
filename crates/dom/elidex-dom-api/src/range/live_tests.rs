@@ -596,7 +596,9 @@ fn preflight_repairs_the_copy_only() {
     assert!(live.delete_contents(&mut dom).is_empty());
     assert_eq!(stored(), before);
     assert_eq!(
-        live.extract_contents(&mut dom).unwrap_err().kind,
+        live.extract_contents(&mut dom, &mut Vec::new())
+            .unwrap_err()
+            .kind,
         elidex_script_session::DomApiErrorKind::InvalidStateError
     );
     assert_eq!(stored(), before);

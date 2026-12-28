@@ -5,6 +5,7 @@
 
 mod boundary;
 mod containment;
+mod contents;
 pub mod live;
 mod mutation;
 mod static_range;

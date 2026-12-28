@@ -47,8 +47,8 @@ fn tidx_f1_w7b_delete() {
 #[test]
 fn tidx_f1_w7b_extract() {
     let (mut dom, range, z) = shifted_tail();
-    let (fragment, _) = crate::range::registered(&mut dom, range)
-        .extract_contents(&mut dom)
+    let fragment = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
     assert_eq!(dom.child_list_uncapped(fragment), vec![z]);
 }
@@ -205,7 +205,7 @@ shapes!(h7b, Host{mut dom,h,body,a,b,..}, {
     assert!(records.is_empty());
 });
 shapes!(h8, Host{mut dom,h,body,a,b,..}, {
-    let (fragment,_) = crate::range::registered(&mut dom,span(h,1,body,2)).extract_contents(&mut dom).unwrap();
+    let fragment = crate::range::registered(&mut dom,span(h,1,body,2)).extract_contents(&mut dom, &mut Vec::new()).unwrap();
     // Allow the partially contained host's clone to wrap b.
     assert_eq!(dom.find_tree_root(b),fragment);
     assert_ne!(dom.get_parent(b),Some(h));
@@ -356,8 +356,8 @@ fn w7a_delete() {
 #[test]
 fn w7a_extract() {
     let (mut dom, p, z) = wide_tree(N, false);
-    let (f, _) = crate::range::registered(&mut dom, span(p, N - 1, p, N))
-        .extract_contents(&mut dom)
+    let f = crate::range::registered(&mut dom, span(p, N - 1, p, N))
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
     assert_eq!(dom.child_list_uncapped(f), [z]);
 }
@@ -372,7 +372,7 @@ fn empty_span(start: usize, end: usize) {
         .delete_contents(&mut dom)
         .is_empty());
     let count = dom.world().len();
-    let result = super::registered(&mut dom, range()).extract_contents(&mut dom);
+    let result = super::registered(&mut dom, range()).extract_contents(&mut dom, &mut Vec::new());
     if start > end {
         assert_eq!(
             result.unwrap_err().kind,
@@ -380,7 +380,7 @@ fn empty_span(start: usize, end: usize) {
         );
         assert_eq!(dom.world().len(), count);
     } else {
-        assert!(dom.child_list_uncapped(result.unwrap().0).is_empty());
+        assert!(dom.child_list_uncapped(result.unwrap()).is_empty());
     }
     assert_eq!(dom.child_list_uncapped(p), children);
 }
