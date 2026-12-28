@@ -781,7 +781,7 @@ fn remove_event_listener_no_op_for_unknown_pair() {
 #[test]
 fn remove_event_listener_no_op_for_null_listener() {
     // DOM §2.7 removeEventListener() step 2 finds no matching null callback.
-    // (A non-null non-callable listener throws TypeError in the shared
+    // (A string listener throws TypeError in the shared
     // core, symmetric with addEventListener — the bespoke shim was lax.)
     with_es_vm(|vm| {
         vm.eval(
@@ -796,9 +796,9 @@ fn remove_event_listener_no_op_for_null_listener() {
 #[test]
 fn add_event_listener_null_undefined_listener_is_no_op() {
     // WHATWG DOM §2.7 add an event listener step 3: a null/undefined callback returns
-    // silently and registers nothing.  (A non-null non-callable
+    // silently and registers nothing.  (A string
     // listener throws TypeError in the shared core — see
-    // `add_event_listener_non_callable_throws_type_error`; the bespoke
+    // `add_event_listener_string_throws_type_error`; the bespoke
     // SSE shim silently dropped those, which was not spec-faithful.)
     with_es_vm(|vm| {
         vm.eval(
@@ -822,9 +822,9 @@ fn add_event_listener_null_undefined_listener_is_no_op() {
 }
 
 #[test]
-fn add_event_listener_non_callable_throws_type_error() {
-    // Shared EventTarget core (WebIDL `EventListener?`): a non-null,
-    // non-callable listener is a conversion failure → TypeError,
+fn add_event_listener_string_throws_type_error() {
+    // Shared EventTarget core (WebIDL `EventListener?`): a string
+    // listener is a conversion failure → TypeError,
     // matching browsers.  EventSource now inherits this from
     // EventTarget.prototype (the bespoke shim was lax).
     with_es_vm(|vm| {

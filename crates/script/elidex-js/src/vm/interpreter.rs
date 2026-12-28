@@ -129,13 +129,21 @@ impl VmInner {
         args: &[JsValue],
         convert: impl FnOnce(&mut Self, JsValue) -> Result<JsValue, VmError>,
     ) -> Result<JsValue, VmError> {
-        // The conversion and the microtasks run page code, which may collect:
-        // the scope keeps the value that each of them must not lose.
+        self.with_callback_cleanup(|vm| {
+            let value = vm.call(callback, this, args)?;
+            convert(&mut vm.push_temp_root(value), value)
+        })
+    }
+
+    /// Web IDL §3.12: the cleanup covers abrupt completion during operation
+    /// lookup as well as during the call and return conversion.
+    #[cfg(any(test, feature = "engine"))]
+    pub(crate) fn with_callback_cleanup(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> Result<JsValue, VmError>,
+    ) -> Result<JsValue, VmError> {
         let mut roots = self.push_stack_scope();
-        let result = roots.call(callback, this, args).and_then(|value| {
-            roots.stack.push(value);
-            convert(&mut roots, value)
-        });
+        let result = run(&mut roots);
         if roots.execution_context_stack_is_empty() {
             let kept = result.as_ref().map_or_else(VmError::thrown_value, |v| *v);
             roots.stack.push(kept);
