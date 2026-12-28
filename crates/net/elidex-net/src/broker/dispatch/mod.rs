@@ -368,12 +368,14 @@ impl NetworkProcessState {
                     crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands, end);
                 self.add_ws((cid, conn_id), handle);
             }
-            RendererToNetwork::WebSocketClose(conn_id) => {
-                // WebSockets §7: disappearance of the owning document.
+            RendererToNetwork::WebSocketClose(conn_id)
+            | RendererToNetwork::WebSocketCollected(conn_id) => {
+                // WebSockets §7 distinguishes document disappearance from collection.
+                let code = matches!(msg, RendererToNetwork::WebSocketClose(_)).then_some(1001);
                 if let Some(handle) = self.ws_handles.get(&(cid, conn_id)) {
                     let _ = handle
                         .command_tx
-                        .send(WsCommand::Close(1001, String::new()));
+                        .send(WsCommand::Close(code, String::new()));
                 }
             }
             RendererToNetwork::EventSourceOpen {

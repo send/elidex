@@ -29,7 +29,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     assert!(renderer.drain_events().is_empty());
     // Keep a broker request pending while the script closes its own connection.
     assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
-    assert!(renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+    assert!(renderer.send_ws_command(&commands, WsCommand::Close(Some(1000), String::new())));
     // Release a valid 101 while the broker is still paused. A client that
     // already failed the opening handshake can disconnect before the reply.
     let peer = tokio_tungstenite::tungstenite::accept(stream);
@@ -86,13 +86,13 @@ fn connection_owns_socket_commands() {
         .response_tx
         .send(NetworkToRenderer::WebSocketEvent(1, WsEvent::BytesSent(1)))
         .unwrap();
-    assert!(owner.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+    assert!(owner.send_ws_command(&commands, WsCommand::Close(Some(1000), String::new())));
     assert_eq!(
         owner.response_rx.len(),
         1,
         "a command must not drain events"
     );
-    assert!(!other.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+    assert!(!other.send_ws_command(&commands, WsCommand::Close(Some(1000), String::new())));
 
     let (detached, port) = crate::ws::ws_command_channel();
     assert!(port.bind(owner.client_id()));
@@ -267,13 +267,13 @@ fn direct_commands_require_registration_at_enqueue() {
     renderer.scope.end();
     let text = renderer.send_ws_command(&commands, WsCommand::SendText("after".into()));
     let binary = renderer.send_ws_command(&commands, WsCommand::SendBinary(vec![2]));
-    let close = renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new()));
+    let close = renderer.send_ws_command(&commands, WsCommand::Close(Some(1000), String::new()));
     assert!(!text && !binary && !close, "enqueue requires registration");
 
     // Mark the FIFO boundary before the broker processes the control turn.
     broker.ws_handles[&(cid, 1)]
         .command_tx
-        .send(WsCommand::Close(1001, String::new()))
+        .send(WsCommand::Close(Some(1001), String::new()))
         .unwrap();
     let next = peer.read().unwrap();
     assert!(matches!(next, Message::Close(Some(frame)) if u16::from(frame.code) == 1001));

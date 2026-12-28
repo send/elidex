@@ -5,7 +5,7 @@
 //! only by its listeners (callbacks rooted in `listener_store`, the wrapper
 //! itself NOT a GC root). Before this arm, the GC sweep
 //! (`gc/prune.rs`) pruned its state row AND emitted a broker
-//! `WebSocketClose` / `EventSourceClose` — force-closing a connection a page
+//! `WebSocketCollected` / `EventSourceClose` — force-closing a connection a page
 //! was still listening on. The seam (`gc::keepalive::keepalive_survivors`)
 //! marks a listener-held non-CLOSED WS (pure §7 tier), or a listener-held OR
 //! buffer-window (`has_queued_task`, §9.2.9) non-CLOSED ES, BEFORE the sweep, so
@@ -44,7 +44,7 @@ fn build_min_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 
 /// Run `body` against a VM bound to a fresh session with a mock
 /// `NetworkHandle`, exposing the handle so the test can drain the recorded
-/// `WebSocketClose` / `EventSourceClose` outgoing log. `https` selects the page
+/// `WebSocketCollected` / `EventSourceClose` outgoing log. `https` selects the page
 /// scheme (`false` = `http`, so `ws://` is not mixed-content blocked; `true` =
 /// `https`, for `EventSource`). Mirrors `tests_websocket::with_ws_vm` +
 /// `tests_realtime`'s handle-keeping setup.
@@ -168,7 +168,7 @@ fn ws_listener_held_open_survives_gc_no_force_close_and_keeps_delivering() {
             "a listener-held OPEN WebSocket must survive GC via the keepalive seam",
         );
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             0,
             "a survived connection must NOT be force-closed",
         );
@@ -196,9 +196,9 @@ fn ws_orphan_open_collected_and_force_closed() {
             "an orphan OPEN WebSocket must be collected"
         );
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             1,
-            "a swept orphan must be force-closed (WebSocketClose emitted)",
+            "a swept orphan must be force-closed (WebSocketCollected emitted)",
         );
     });
 }
@@ -223,7 +223,7 @@ fn ws_open_with_only_open_listener_collected() {
             0,
             "an OPEN WebSocket with only an out-of-tier `open` listener must be collected",
         );
-        assert_eq!(outgoing_count(handle, "WebSocketClose("), 1);
+        assert_eq!(outgoing_count(handle, "WebSocketCollected("), 1);
     });
 }
 
@@ -253,7 +253,7 @@ fn ws_closing_no_listener_collected_f1_regression() {
              data-queued clause must not root it (F1)",
         );
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             1,
             "the collected CLOSING socket must be force-closed",
         );
@@ -307,7 +307,7 @@ fn ws_onmessage_handler_only_survives_gc() {
             1,
             "an onmessage-handler-only OPEN WebSocket must survive GC",
         );
-        assert_eq!(outgoing_count(handle, "WebSocketClose("), 0);
+        assert_eq!(outgoing_count(handle, "WebSocketCollected("), 0);
     });
 }
 
@@ -640,7 +640,7 @@ fn ws_open_window_target_rooted_during_dispatch_gc_f1_regression() {
     // that alloc sees an OPEN socket whose only listener (`open`) is NOT in the
     // OPEN keepalive tier — so WITHOUT the dispatch-window root it is swept
     // mid-dispatch and the resume panics. WITH the root: the `open` callback
-    // runs, no `WebSocketClose` is emitted, no panic.
+    // runs, no `WebSocketCollected` is emitted, no panic.
     with_realtime_vm(false, |vm, handle| {
         vm.eval(
             "globalThis.opened = 0; \
@@ -656,7 +656,7 @@ fn ws_open_window_target_rooted_during_dispatch_gc_f1_regression() {
         // The `open` handler ran — the target survived the dispatch-window GC.
         assert_eval_number(vm, "opened", 1.0);
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             0,
             "the dispatch target must NOT be force-closed by a mid-dispatch GC (F1)",
         );

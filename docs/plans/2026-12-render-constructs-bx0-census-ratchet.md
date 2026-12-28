@@ -342,6 +342,13 @@ line, so a call that spans lines is one match.
   A match's key text is every line its call spans, from the line of the verb token to the line of the closing
   parenthesis, with whitespace runs collapsed. At the base each of the 24 calls spans one line (each read
   2026-12-13), so every key is the line, as in rev 2.
+- `style` in `produce`, under `crates/layout` alone (PM 2755, added by the writer-removal PR): a production write of a
+  computed style. Layout reads the styles of the style phase and writes none, but for the wrappers of table fixup. A
+  match is `insert` / `insert_one` or a style output call whose arguments hold `ComputedStyle` or a value named `style`
+  or `..._style`, `remove` / `remove_one` of `ComputedStyle`, or any `&mut ComputedStyle`. A field read from a style and
+  a borrow (`&style`) in the arguments are not writes, nor is a `get`; a removal there counts once, as itself. A style
+  inserted from a value of another name, or from a `get` in the arguments, is not seen; the
+  test `layout_leaves_every_computed_style_as_it_was` compares every style before and after layout.
 - `read` (PM 1833): `crates/**/src/**`, because K1–K5, K7 and K8 sit outside the rendering paths. Every production
   occurrence of the token `PseudoElementMarker` or `AnonymousTableMarker` is classified by its site:
   - its `struct` or `enum` declaration;
@@ -379,7 +386,7 @@ Comment-only lines are dropped, as in `layout-box-reader-trip-wire.sh`'s `strip_
 
 **Allowlist format.** It follows the ECS-mission precedent, a header of `#` lines and TAB-separated rows:
 `section id kind path normalised_text`. `section` ∈ {`produce`, `read`}; `id` ∈ the frozen set; `kind` ∈ {`write`,
-`create`, `mark`, `content`} in `produce` and `read` in `read`; `normalised_text` is the key text: the call's
+`create`, `mark`, `content`, `style`} in `produce` and `read` in `read`; `normalised_text` is the key text: the call's
 lines in `produce` (Population above), the token's line in `read`, with whitespace runs collapsed. There are 28 rows after BF-1, with 12 in `produce` and 16 in `read`. W14 and W15 have equal text,
 as do two K2 rows. The multiset preserves both occurrences. The header says: edited by hand only to delete
 rows; a deletion lands in the commit that deletes or rewrites the line; BX-3 and BX-4 empty the file, and BX-5
@@ -390,13 +397,16 @@ caught either.
 
 K1a adds P1 once (29 rows, 12 producers and 17 reads) because BX-2 §6.1 requires positioned layout and paint to keep visiting the generated pair around shadow and assigned content until BX-3 removes the marker and P1 together. No further growth is allowed.
 
+The writer-removal PR adds S1 with the kind `style` (31 rows, 14 producers and 17 reads; PM 2755): the two styles that
+table fixup gives its wrappers. They were there before; only the population is wider. BX-4 deletes them with W1–W3 and E1.
+
 **Check (both directions, J-shrink).** It exits 0 only when all six hold:
 1. In each section, the live multiset of (kind, path, key text) equals the allowlist's.
    - A live match without a row fails, naming file:line, the section and the umbrella's "Exit criterion (ruling,
      adopted)" (§0, umbrella `:41` at `b0a270cd`); the rest of the message is the checker's own wording.
    - A row without a live line fails as "stale row: delete it in this commit", naming the row's ID.
-2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 19 IDs to the multiset of its rows' (section, kind,
-   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5, K1–K8 and P1, BX-4 for W1–W3 and E1 (§1.3,
+2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 20 IDs to the multiset of its rows' (section, kind,
+   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5, K1–K8 and P1, BX-4 for W1–W3, E1 and S1 (§1.3,
    "How producer slices delete rows" below). `FROZEN` is where the corrected BX-3 Removes column lives (K1–K8, not
    "K1–K5 and K7"). The umbrella's column is not edited, because the umbrella is at 999 lines.
 3. An ID is present whole or not at all: for every ID the allowlist holds, the multiset of its rows' (section,
@@ -484,8 +494,8 @@ zero or two cell tables.
 That is the same "2 = unscanned, not clean" convention as `plan-memo-umbrella-check.py`.
 
 **How producer slices delete rows.** BX-3 deletes seven production rows (W12–W15, E4, E5)
-and 15 reads (K1–K8, W12 and E5). BX-4 deletes five production rows (W1–W3 and E1)
-and the E1 read. Together these remove 22 + 6 = 28 rows. BX-2 changes the invocation of
+and 15 reads (K1–K8, W12 and E5). BX-4 deletes seven production rows (W1–W3, E1 and S1)
+and the E1 read. Together these remove 22 + 8 = 30 rows, and BX-3 also P1. BX-2 changes the invocation of
 table fixup and deletes no rows. If BX-2's hoist moves a
 W-line to another file, the row's path changes in the same commit. That is a path edit of an existing row, not an
 addition, so the test pins that the ID and text stay equal (T-move, §4.2). After BX-3 and BX-4 the file is present

@@ -391,9 +391,8 @@ mod tests {
         // `open` / `message` are NOT in the CLOSING tier.
         assert!(!ws_keepalive(WsReadyState::Closing, false, |e| e == "open"));
         assert!(!ws_keepalive(WsReadyState::Closing, false, |e| e == "message"));
-        // A listener-less CLOSING socket is collectible — the §7 data-queued
-        // clause is OMITTED (no `buffered_amount` over-root, the F1 guard at the
-        // unit level).
+        // A listener-less CLOSING socket with no accepted data awaiting
+        // transmission can be collected (WebSockets §7).
         assert!(!ws_keepalive(WsReadyState::Closing, false, |_| false));
     }
 

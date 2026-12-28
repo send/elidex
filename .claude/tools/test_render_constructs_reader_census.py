@@ -99,12 +99,12 @@ def c_census_repo(case, m=census, an=None):
     for path, line, names, text, _ in m.reader_census_lines(an):
         by_key.setdefault((path, text), []).append(line)
     base.chk(len(rows) > 0 and len({(r[0], r[1]) for r in rows}) == len(rows), "rows are one per line")
-    # the 13 remaining known members (#1062 took some; the painter takes the columns' axis from their container, not
+    # the 12 remaining known members (#1062 took some; the painter takes the columns' axis from their container, not
     # from a walk up the tree), the 3 accessibility lines and the 5 hit-result consumers: each once
     for cls, path, text in m.KNOWN_MEMBERS:
         base.chk(len(by_key.get((path, text), [])) == 1, "known member %s %s %r: %r" % (cls, path, text, by_key.get((path, text))))
     classes = collections.Counter(c for c, _, _ in m.KNOWN_MEMBERS)
-    base.chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [3, 6, 4], classes)
+    base.chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [2, 6, 4], classes)
     base.chk(classes["accessibility"] == 3 and classes["hit-result-consumer"] == 5, classes)
     base.chk(sum(known.values()) == len(m.KNOWN_MEMBERS), known)
     for path, text in RETIRED_POSITIONED_READS:

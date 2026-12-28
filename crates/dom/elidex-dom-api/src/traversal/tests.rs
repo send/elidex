@@ -277,6 +277,7 @@ fn step_with_filter_accept_returns_immediately() {
 #[test]
 fn normalize_merges_adjacent_text_full_tree() {
     use elidex_ecs::TextContent;
+    use elidex_script_session::DomApiHandler;
 
     let mut dom = EcsDom::new();
     let root = dom.create_element_ownerless_fixture("div", Attributes::default());
@@ -291,7 +292,14 @@ fn normalize_merges_adjacent_text_full_tree() {
     dom.append_child(p, t3);
 
     // normalize via the handler
-    crate::node_methods::Normalize::normalize_entity(root, &mut dom);
+    crate::node_methods::Normalize
+        .invoke(
+            root,
+            &[],
+            &mut elidex_script_session::SessionCore::new(),
+            &mut dom,
+        )
+        .unwrap();
 
     // p should have one text child: "hello world"
     let children: Vec<_> = dom.children_iter(p).collect();

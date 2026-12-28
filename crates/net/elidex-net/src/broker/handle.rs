@@ -663,7 +663,9 @@ impl NetworkHandle {
             RendererToNetwork::EventSourceOpen { conn_id, .. } => {
                 return self.open_stream(Operation::EventSource(*conn_id), msg);
             }
-            RendererToNetwork::WebSocketClose(id) => self.abandon(Some(Operation::WebSocket(*id))),
+            RendererToNetwork::WebSocketClose(id) | RendererToNetwork::WebSocketCollected(id) => {
+                self.abandon(Some(Operation::WebSocket(*id)));
+            }
             RendererToNetwork::EventSourceClose(id) => {
                 self.abandon(Some(Operation::EventSource(*id)));
             }

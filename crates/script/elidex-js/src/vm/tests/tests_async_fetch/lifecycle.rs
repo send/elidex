@@ -93,7 +93,7 @@ fn tick_network_consumes_ws_sse_events_for_dispatch() {
     //
     // Events for conn_ids with no live wrapper (e.g. this test
     // never instantiates a WebSocket) are silently dropped —
-    // the GC sweep tail emitted the matching `WebSocketClose`
+    // the GC sweep tail emitted the matching `WebSocketCollected`
     // already so a late-arrival event is benign.  Verifies the
     // post-#6.8-superseded behaviour: the partition still
     // happens, but VM owns the realtime consumption now (no

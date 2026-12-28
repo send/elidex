@@ -47,7 +47,7 @@ impl NetworkHandle {
                 }
                 release.send(()).unwrap();
                 assert_eq!(rx.recv().await.unwrap(), Message::Text("abc".into()));
-                assert!(rx.recv().await.unwrap().is_close());
+                assert_eq!(rx.recv().await.unwrap(), Message::Close(None));
                 if silent {
                     tokio::time::advance(std::time::Duration::from_secs(30)).await;
                 } else {

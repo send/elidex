@@ -54,57 +54,123 @@ fn descendant_text_with_unpaired_prefix_allocates_linearly() {
     );
 }
 
-fn check_normalize_growth(unit_at: impl Fn(usize) -> Option<u16>) {
+fn normalize_sample(
+    width: usize,
+    registered: bool,
+    units: &impl Fn(usize) -> Vec<u16>,
+) -> [usize; 2] {
+    use elidex_api_observers::mutation::{MutationObserverInit, MutationObserverRegistry};
     use elidex_dom_api::Normalize;
-    use elidex_script_session::{DomApiHandler, SessionCore};
+    use elidex_script_session::{DomApiHandler, MutationKind, SessionCore};
 
-    let samples = [512, 1024, 2048].map(|width| {
-        let mut session = SessionCore::new();
-        let mut dom = EcsDom::new();
-        let root = dom.create_element_ownerless_fixture("div", Attributes::default());
-        let mut expected = Vec::new();
-        for index in 0..width {
-            let unit = unit_at(index);
-            expected.extend(unit);
-            let text = DomString::from_units(unit.into_iter().collect());
-            let child = dom.create_text_ownerless_fixture(text);
-            assert!(dom.append_child(root, child));
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let mut expected = Vec::new();
+    let mut lengths = Vec::new();
+    for index in 0..width {
+        let data = units(index);
+        if index != 0 && !data.is_empty() {
+            lengths.push(expected.len());
         }
-        let first = dom.get_first_child(root).unwrap();
-
-        BYTES.with(|n| n.set(0));
-        Normalize.invoke(root, &[], &mut session, &mut dom).unwrap();
-        let bytes = BYTES.with(Cell::get);
-
-        assert_eq!(dom.children(root), [first]);
-        assert!(collect_text_content(root, &dom).units().eq(expected));
-        bytes
-    });
-    eprintln!("normalize requested bytes for 512, 1024, 2048 nodes: {samples:?}");
-    for pair in samples.windows(2) {
-        assert!(
-            pair[1] * 2 <= pair[0] * 5,
-            "doubling exceeded 2.5x: {samples:?}"
+        expected.extend_from_slice(&data);
+        let child = dom.create_text_ownerless_fixture(DomString::from_units(data));
+        assert!(dom.append_child(root, child));
+    }
+    let first = dom.get_first_child(root).unwrap();
+    let mut registry = MutationObserverRegistry::new();
+    let id = registry.register();
+    if registered {
+        registry.observe(
+            &mut dom,
+            id,
+            root,
+            MutationObserverInit {
+                child_list: true,
+                subtree: true,
+                character_data: true,
+                character_data_old_value: true,
+                ..Default::default()
+            },
         );
+    }
+
+    BYTES.with(|n| n.set(0));
+    Normalize.invoke(root, &[], &mut session, &mut dom).unwrap();
+    let producer = BYTES.with(Cell::get);
+    let records = session.take_notify_records();
+    for record in &records {
+        if record.kind == MutationKind::ChildList {
+            registry.add_transient_observers(&mut dom, record.target, &record.removed_nodes);
+        }
+        registry.notify(&dom, record);
+    }
+    let cumulative = BYTES.with(Cell::get);
+
+    assert_eq!(records.len(), width - 1 + lengths.len());
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r.kind == MutationKind::ChildList)
+            .count(),
+        width - 1
+    );
+    let delivered = registry.take_records(id);
+    assert_eq!(delivered.len(), if registered { records.len() } else { 0 });
+    for (sent, received) in records.iter().zip(&delivered) {
+        assert_eq!(sent.target, received.target);
+        assert_eq!(sent.removed_nodes, received.removed_nodes);
+        assert_eq!(sent.old_value, received.old_value);
+    }
+    let mut old = records.iter().filter_map(|r| r.old_value.as_ref());
+    for len in lengths {
+        let data = old.next().unwrap();
+        assert_eq!(data.len(), len);
+        assert_eq!(data.units().next(), Some(expected[0]));
+        assert_eq!(data.units().last(), Some(expected[len - 1]));
+    }
+    assert!(old.next().is_none());
+    assert_eq!(dom.children(root), [first]);
+    assert!(collect_text_content(root, &dom).units().eq(expected));
+    [producer, cumulative]
+}
+
+fn check_normalize_growth(units: impl Fn(usize) -> Vec<u16>) {
+    for registered in [false, true] {
+        let samples = [512, 1024, 2048].map(|width| normalize_sample(width, registered, &units));
+        eprintln!("normalize registered={registered} [producer, cumulative] for 512, 1024, 2048: {samples:?}");
+        for pair in samples.windows(2) {
+            for (smaller, larger) in pair[0].into_iter().zip(pair[1]) {
+                assert!(
+                    larger * 2 <= smaller * 5,
+                    "doubling exceeded 2.5x: {samples:?}"
+                );
+            }
+        }
     }
 }
 
 #[test]
 fn normalize_growth_scalar() {
-    check_normalize_growth(|_| Some(120));
+    check_normalize_growth(|_| vec![120]);
+}
+
+#[test]
+fn normalize_growth_long_scalar() {
+    check_normalize_growth(|_| vec![120; 16]);
 }
 
 #[test]
 fn normalize_growth_unpaired_prefix() {
-    check_normalize_growth(|i| Some(if i == 0 { 0xd800 } else { 120 }));
+    check_normalize_growth(|i| vec![if i == 0 { 0xd800 } else { 120 }]);
 }
 
 #[test]
 fn normalize_growth_split_pairs() {
-    check_normalize_growth(|i| Some(if i % 2 == 0 { 0xd83d } else { 0xde00 }));
+    check_normalize_growth(|i| vec![if i % 2 == 0 { 0xd83d } else { 0xde00 }]);
 }
 
 #[test]
 fn normalize_growth_empty_followers() {
-    check_normalize_growth(|i| (i == 0).then_some(120));
+    check_normalize_growth(|i| if i == 0 { vec![120] } else { Vec::new() });
 }

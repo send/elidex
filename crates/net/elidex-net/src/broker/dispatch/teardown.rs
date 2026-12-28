@@ -223,7 +223,7 @@ impl NetworkProcessState {
                 }
                 let _ = handle
                     .command_tx
-                    .send(WsCommand::Close(1001, "navigated away".into()));
+                    .send(WsCommand::Close(Some(1001), "navigated away".into()));
                 drop(handle.command_tx);
                 if let Some(thread) = handle.thread.take() {
                     pending.push((thread, handle.cancel));

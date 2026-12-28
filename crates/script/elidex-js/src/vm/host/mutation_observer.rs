@@ -621,13 +621,12 @@ fn parse_mutation_observer_init(
     let wk_attribute_old_value = ctx.vm.well_known.attribute_old_value;
     let wk_character_data_old_value = ctx.vm.well_known.character_data_old_value;
     let wk_attribute_filter = ctx.vm.well_known.attribute_filter;
-    let wk_length = ctx.vm.well_known.length;
 
     // Web IDL §3.2.17 step 4.1: Get and convert each member in
     // lexicographical order before invoking the next getter.
     if let Some(value) = super::observer_common::read_dict_field(ctx, opts_id, wk_attribute_filter)?
     {
-        init.attribute_filter = Some(parse_attribute_filter(ctx, value, wk_length)?);
+        init.attribute_filter = Some(parse_attribute_filter(ctx, value)?);
     }
 
     let mut read_bool = |key| -> Result<Option<bool>, VmError> {
@@ -679,65 +678,33 @@ fn parse_mutation_observer_init(
     Ok(init)
 }
 
-/// Cap on the number of `attributeFilter` items accepted; matches
-/// the IntersectionObserver `threshold` cap.  A hostile `length`
-/// (e.g. `4_000_000_000`) would otherwise loop billions of times,
-/// interning each numeric index into the permanent `StringPool` —
-/// unbounded CPU + memory growth on a single observe() call.
-const MAX_ATTRIBUTE_FILTER_LEN: f64 = 65_536.0;
+/// Bound the number of yielded filter entries, including for infinite iterators.
+const MAX_ATTRIBUTE_FILTER_LEN: usize = 65_536;
 
-/// Coerce a JS `attributeFilter` value into a `Vec<String>` per
-/// WebIDL §3.2.21 sequence conversion.  Phase 2 simplification —
-/// accepts any Object with a numeric `length` (covers Array,
-/// NodeList, arguments-shaped objects); non-Object values raise
-/// TypeError so misconfigured observers fail loudly.  Full
-/// `Symbol.iterator`-protocol support is tracked at
-/// `#11-mutation-observer-extras`.
-///
-/// For this array-like path, NaN and nonpositive lengths become zero and
-/// positive lengths are truncated, as in ECMA-262 ToLength. ToLength caps
-/// the result at 2^53 − 1. The VM instead throws RangeError when the
-/// truncated length exceeds the VM-defined limit of 65,536.
+/// Web IDL §3.2.21 and §3.2.21.1 convert each yielded item to DOMString
+/// before advancing the iterator or reading the next dictionary member.
 fn parse_attribute_filter(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
-    wk_length: super::super::value::StringId,
 ) -> Result<Vec<elidex_plugin::DomString>, VmError> {
-    let JsValue::Object(arr_id) = value else {
-        return Err(VmError::type_error(
-            "Failed to execute 'observe' on 'MutationObserver': \
-             'attributeFilter' is not iterable",
-        ));
+    use super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
+
+    let messages = SeqMessages {
+        not_iterable: "Failed to execute 'observe' on 'MutationObserver': \
+                       'attributeFilter' is not iterable",
+        iter_not_object: "Failed to execute 'observe' on 'MutationObserver': \
+                          'attributeFilter' iterator must return an object",
+        cap_exceeded: "Failed to execute 'observe' on 'MutationObserver': \
+                       'attributeFilter' length exceeds the supported maximum",
     };
-    let len_val = ctx.get_property_value(arr_id, PropertyKey::String(wk_length))?;
-    let len_f = ctx.to_number(len_val)?;
-    let len_clamped = if len_f.is_nan() || len_f <= 0.0 {
-        0.0
-    } else {
-        len_f.trunc()
-    };
-    if len_clamped > MAX_ATTRIBUTE_FILTER_LEN {
-        return Err(VmError::range_error(
-            "Failed to execute 'observe' on 'MutationObserver': \
-             'attributeFilter' length exceeds the supported maximum",
-        ));
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let len = len_clamped as u32;
-    let mut filter = Vec::new();
-    for i in 0..len {
-        // Numeric key path through `get_element` — the Array /
-        // arguments / TypedArray fast paths in `ops_element` short-
-        // circuit on a `Number` key without ever stringifying it.
-        // The previous `intern(&i.to_string())` flow leaked an
-        // entry into the permanent `StringPool` per index (up to
-        // 65k under the worst-case cap); the same convention used
-        // by `typed_array_ctor` / `natives_json` avoids that.
-        let item = ctx
-            .vm
-            .get_element(JsValue::Object(arr_id), JsValue::Number(f64::from(i)))?;
-        let sid = ctx.to_string_val(item)?;
-        filter.push(ctx.vm.strings.dom_string(sid));
-    }
-    Ok(filter)
+    webidl_sequence_to_vec(
+        ctx,
+        value,
+        MAX_ATTRIBUTE_FILTER_LEN,
+        &messages,
+        |ctx, _, item| {
+            let sid = ctx.to_string_val(item)?;
+            Ok(ctx.vm.strings.dom_string(sid))
+        },
+    )
 }

@@ -406,7 +406,8 @@ async fn send_close_frame_returns_true_when_write_blocks() {
         cancel_for_trigger.cancel();
     });
     let started = std::time::Instant::now();
-    let cancelled = send_close_frame(&mut sink, 1001, "navigated away".to_string(), &cancel).await;
+    let cancelled =
+        send_close_frame(&mut sink, Some(1001), "navigated away".to_string(), &cancel).await;
     let elapsed = started.elapsed();
     assert!(
         cancelled,
@@ -432,7 +433,8 @@ async fn send_close_frame_returns_true_when_write_blocks() {
 async fn send_close_frame_returns_true_on_write_timeout() {
     let mut sink = HangingSink;
     let cancel = CancelHandle::new();
-    let cancelled = send_close_frame(&mut sink, 1001, "navigated away".to_string(), &cancel).await;
+    let cancelled =
+        send_close_frame(&mut sink, Some(1001), "navigated away".to_string(), &cancel).await;
     assert!(
         cancelled,
         "send_close_frame must return true when WS_OP_TIMEOUT elapses with the write still pending"
@@ -459,7 +461,7 @@ fn feedback_order_close_during_pending_upgrade() {
     handle
         .worker
         .command_tx
-        .send(WsCommand::Close(1000, String::new()))
+        .send(WsCommand::Close(Some(1000), String::new()))
         .unwrap();
     let terminal = handle.recv_timeout(Duration::from_secs(2));
     handle.worker.cancel.cancel();
@@ -485,7 +487,7 @@ fn feedback_order_worker_reports_closing_before_peer_reply() {
     handle
         .worker
         .command_tx
-        .send(WsCommand::Close(1000, String::new()))
+        .send(WsCommand::Close(Some(1000), String::new()))
         .unwrap();
     assert!(peer.read().unwrap().is_close());
     let started = handle.recv_timeout(Duration::from_secs(3)).unwrap();
