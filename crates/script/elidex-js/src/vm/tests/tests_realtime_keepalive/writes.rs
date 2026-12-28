@@ -32,7 +32,12 @@ fn close_waits_for_the_write_or_its_deadline() {
 
 #[test]
 fn peer_observes_the_vm_close_reason() {
-    for (cause, expected) in [("document", Some(1001)), ("drop", Some(1001))] {
+    for (cause, expected) in [
+        ("document", Some(1001)),
+        ("drop", Some(1001)),
+        ("gc", None),
+        ("script", None),
+    ] {
         let mut session = SessionCore::new();
         let mut dom = EcsDom::new();
         let doc = build_min_doc(&mut dom);
@@ -54,7 +59,14 @@ fn peer_observes_the_vm_close_reason() {
         match cause {
             "document" => vm.teardown_document(),
             "drop" => drop(vm),
-            _ => unreachable!(),
+            "gc" => {
+                vm.eval("s=null;").unwrap();
+                vm.inner.collect_garbage();
+            }
+            _ => {
+                vm.eval("s.close();").unwrap();
+                vm.teardown_document();
+            }
         }
         assert_eq!(peer(), expected, "{cause}");
         assert!(!keep.has_events());

@@ -86,8 +86,8 @@ pub enum WsCommand {
     SendText(String),
     /// Send a binary frame.
     SendBinary(Vec<u8>),
-    /// Initiate close handshake with code + reason.
-    Close(u16, String),
+    /// Initiate the closing handshake. None sends an empty body.
+    Close(Option<u16>, String),
 }
 
 /// The command queue transferred to the broker with the open request.
