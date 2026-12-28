@@ -81,68 +81,6 @@ pub struct MatchOptions {
 }
 
 impl CachedEntry {
-    /// Serialize the entry to bytes for storage.
-    pub fn serialize(&self) -> Vec<u8> {
-        serde_json::to_vec(&self.to_json()).unwrap_or_default()
-    }
-
-    /// Deserialize from stored bytes.
-    pub fn deserialize(data: &[u8]) -> Option<Self> {
-        let json: serde_json::Value = serde_json::from_slice(data).ok()?;
-        Self::from_json(&json)
-    }
-
-    fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "request_url": self.request_url,
-            "request_method": self.request_method,
-            "request_headers": self.request_headers,
-            "response_status": self.response_status,
-            "response_status_text": self.response_status_text,
-            "response_headers": self.response_headers,
-            "response_body": base64_encode(&self.response_body),
-            "response_url_list": self.response_url_list,
-            "response_type": self.response_type.as_str(),
-            "vary_headers": self.vary_headers,
-            "is_opaque": self.is_opaque,
-        })
-    }
-
-    fn from_json(json: &serde_json::Value) -> Option<Self> {
-        Some(Self {
-            request_url: json.get("request_url")?.as_str()?.to_owned(),
-            request_method: json.get("request_method")?.as_str()?.to_owned(),
-            request_headers: parse_header_pairs(json.get("request_headers")),
-            response_status: u16::try_from(json.get("response_status")?.as_u64()?).ok()?,
-            response_status_text: json
-                .get("response_status_text")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_owned(),
-            response_headers: parse_header_pairs(json.get("response_headers")),
-            response_body: base64_decode(json.get("response_body")?.as_str()?),
-            response_url_list: json
-                .get("response_url_list")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            response_type: ResponseType::from_str_lossy(
-                json.get("response_type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("basic"),
-            ),
-            vary_headers: parse_header_pairs(json.get("vary_headers")),
-            is_opaque: json
-                .get("is_opaque")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
-        })
-    }
-
     /// Compute the storage key for this entry (url + method).
     pub fn storage_key(&self) -> Vec<u8> {
         format!("{}|{}", self.request_method, self.request_url).into_bytes()
@@ -279,58 +217,9 @@ pub fn compute_vary_key(
     Ok(out)
 }
 
-/// Parse a JSON array of [name, value] pairs into `Vec<(String, String)>`.
-fn parse_header_pairs(val: Option<&serde_json::Value>) -> Vec<(String, String)> {
-    val.and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|pair| {
-                    let a = pair.as_array()?;
-                    Some((
-                        a.first()?.as_str()?.to_owned(),
-                        a.get(1)?.as_str()?.to_owned(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-use base64::{engine::general_purpose::STANDARD, Engine};
-
-fn base64_encode(data: &[u8]) -> String {
-    STANDARD.encode(data)
-}
-
-fn base64_decode(s: &str) -> Vec<u8> {
-    STANDARD.decode(s).unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn serialize_roundtrip() {
-        let entry = CachedEntry {
-            request_url: "https://example.com/page".into(),
-            request_method: "GET".into(),
-            request_headers: vec![],
-            response_status: 200,
-            response_status_text: "OK".into(),
-            response_headers: vec![("content-type".into(), "text/html".into())],
-            response_body: b"<h1>Hello</h1>".to_vec(),
-            response_url_list: vec![],
-            response_type: ResponseType::Basic,
-            vary_headers: vec![],
-            is_opaque: false,
-        };
-        let bytes = entry.serialize();
-        let restored = CachedEntry::deserialize(&bytes).unwrap();
-        assert_eq!(restored.request_url, entry.request_url);
-        assert_eq!(restored.response_status, 200);
-        assert_eq!(restored.response_body, b"<h1>Hello</h1>");
-    }
 
     #[test]
     fn storage_key() {
@@ -609,14 +498,6 @@ mod tests {
     fn compute_vary_key_no_vary_header_is_empty() {
         let resp = vec![("content-type".to_owned(), "text/html".to_owned())];
         assert!(compute_vary_key(&resp, &[]).unwrap().is_empty());
-    }
-
-    #[test]
-    fn base64_roundtrip() {
-        let data = b"Hello, World! \x00\xFF";
-        let encoded = base64_encode(data);
-        let decoded = base64_decode(&encoded);
-        assert_eq!(decoded, data);
     }
 
     #[test]

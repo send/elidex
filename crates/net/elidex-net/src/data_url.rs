@@ -1,4 +1,4 @@
-//! `data:` URL parser (RFC 2397).
+//! `data:` URL processor (Fetch §6).
 //!
 //! Parses `data:[<mediatype>][;base64],<data>` URLs into their components.
 
@@ -21,7 +21,7 @@ pub struct DataUrl {
 /// Parse a `data:` URL into its media type and body.
 ///
 /// Supports both plain text (percent-encoded) and base64 encoding.
-/// Default media type is `text/plain;charset=US-ASCII` per RFC 2397.
+/// Default media type is `text/plain;charset=US-ASCII` (Fetch §6 step 13).
 /// Decoded body is limited to 2 MB.
 pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
     if url.scheme() != "data" {
@@ -31,9 +31,9 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
         ));
     }
 
-    // data: URL path is everything after "data:"
-    // The url crate stores the "path" as the part after the scheme
-    let raw = &url.as_str()["data:".len()..];
+    // Step 2: the serialization without the scheme and the fragment. An
+    // authority (`data://host/`) stays.
+    let raw = &url[..url::Position::AfterQuery]["data:".len()..];
 
     // Split at the first comma
     let comma_pos = raw.find(',').ok_or_else(|| {
@@ -43,20 +43,19 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
         )
     })?;
 
-    let header = &raw[..comma_pos];
+    // Step 5: only a space can be there, as a URL holds no other whitespace.
+    let header = raw[..comma_pos].trim_matches(' ');
     let data_part = &raw[comma_pos + 1..];
 
-    // Check for base64 encoding
-    let is_base64 = header.ends_with(";base64");
-    let media_type_part = if is_base64 {
-        &header[..header.len() - ";base64".len()]
-    } else {
-        header
-    };
+    let before_base64 = strip_base64_suffix(header);
+    let media_type_part = before_base64.unwrap_or(header);
 
     // Default media type
     let media_type = if media_type_part.is_empty() {
         "text/plain;charset=US-ASCII".to_string()
+    } else if media_type_part.starts_with(';') {
+        // Step 11.
+        format!("text/plain{media_type_part}")
     } else {
         media_type_part.to_string()
     };
@@ -72,12 +71,13 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
         ));
     }
 
-    // Decode body
-    let body = if is_base64 {
-        decode_base64(data_part)?
-    } else {
-        decode_percent(data_part)
-    };
+    // Steps 9 and 10: percent-decoding comes first for base64 too.
+    let mut body = decode_percent(data_part);
+    if before_base64.is_some() {
+        body = elidex_plugin::forgiving_base64_decode(&body).ok_or_else(|| {
+            NetError::new(NetErrorKind::InvalidDataUrl, "data URL has invalid base64")
+        })?;
+    }
 
     if body.len() > MAX_DATA_URL_BYTES {
         return Err(NetError::new(
@@ -95,46 +95,13 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
     })
 }
 
-/// Decode base64 data (ignoring whitespace).
-///
-/// Uses a minimal inline decoder (RFC 4648 standard alphabet) to avoid
-/// adding the `base64` crate as a dependency for this single use case.
-/// If the crate is needed elsewhere in the future, this should be replaced.
-fn decode_base64(data: &str) -> Result<Vec<u8>, NetError> {
-    // Strip whitespace (some data URLs contain spaces/newlines)
-    let cleaned: String = data.chars().filter(|c| !c.is_whitespace()).collect();
-
-    // Simple base64 decoder (RFC 4648)
-    let mut out = Vec::new();
-    let mut buf = 0u32;
-    let mut bits = 0u32;
-
-    for ch in cleaned.bytes() {
-        let val = match ch {
-            b'A'..=b'Z' => ch - b'A',
-            b'a'..=b'z' => ch - b'a' + 26,
-            b'0'..=b'9' => ch - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break, // padding
-            _ => {
-                return Err(NetError::new(
-                    NetErrorKind::InvalidDataUrl,
-                    format!("invalid base64 character: {}", ch as char),
-                ));
-            }
-        };
-        buf = (buf << 6) | u32::from(val);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            #[allow(clippy::cast_possible_truncation)]
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-
-    Ok(out)
+/// Step 10's condition and its substeps 4 to 6: the MIME type before a final `;`,
+/// any spaces and "base64" in any case.
+fn strip_base64_suffix(mime_type: &str) -> Option<&str> {
+    let (before, last) = mime_type.rsplit_once(';')?;
+    last.trim_start_matches(' ')
+        .eq_ignore_ascii_case("base64")
+        .then_some(before)
 }
 
 /// Decode percent-encoded data.
@@ -221,6 +188,72 @@ mod tests {
         // "AB" in base64 = "QUI="
         let url = url::Url::parse("data:;base64,QUI=").unwrap();
         let result = parse_data_url(&url).unwrap();
+        assert_eq!(result.media_type, "text/plain;charset=US-ASCII");
         assert_eq!(result.body.as_ref(), b"AB");
+    }
+
+    fn parse(url: &str) -> Result<DataUrl, NetError> {
+        parse_data_url(&url::Url::parse(url).unwrap())
+    }
+
+    /// Fetch §6 steps 2, 9 and 10.
+    #[test]
+    fn base64_body_is_percent_decoded_first_and_then_forgiving() {
+        for url in [
+            "data:text/plain;base64,SGVsbG8=",
+            "data:text/plain;base64,SGVsbG8",
+            "data:text/plain;base64,SGVsbG8%3D",
+            "data:text/plain;base64,SGVs%0AbG8=",
+            "data:text/plain;base64,SGVs bG8=",
+            "data:text/plain;base64,SGVsbG8=#fragment",
+            "data:text/plain;  base64,SGVsbG8=",
+            "data:text/plain;BASE64,SGVsbG8=",
+            "data:text/plain;base64 ,SGVsbG8=",
+            "data: text/plain;base64,SGVsbG8=",
+        ] {
+            let result = parse(url).unwrap_or_else(|error| panic!("{url}: {error:?}"));
+            assert_eq!(result.media_type, "text/plain", "{url}");
+            assert_eq!(result.body.as_ref(), b"Hello", "{url}");
+        }
+        // Not the last parameter, or not one: the body is text.
+        for url in ["data:text/plain;base64;x=y,YQ==", "data:base64,YQ=="] {
+            assert_eq!(parse(url).unwrap().body.as_ref(), b"YQ==", "{url}");
+        }
+    }
+
+    #[test]
+    fn malformed_base64_is_a_failure() {
+        for body in ["YWJjZ", "YQ=", "YQ==YQ==", "-_-_", "%FF%FF"] {
+            let error = parse(&format!("data:;base64,{body}")).unwrap_err();
+            assert_eq!(error.kind, NetErrorKind::InvalidDataUrl, "{body}");
+        }
+    }
+
+    /// Fetch §6 step 11.
+    #[test]
+    fn parameters_alone_are_those_of_text_plain() {
+        for url in ["data:;charset=utf-8,YQ", "data:;charset=utf-8;base64,WVE="] {
+            let result = parse(url).unwrap();
+            assert_eq!(result.media_type, "text/plain;charset=utf-8", "{url}");
+            assert_eq!(result.body.as_ref(), b"YQ", "{url}");
+        }
+    }
+
+    /// Fetch §6 step 2 excludes the scheme and no more.
+    #[test]
+    fn an_authority_is_part_of_the_input() {
+        let url = url::Url::parse("data://a,b/c").unwrap();
+        assert_eq!(url.as_str(), "data://a,b/c");
+        let result = parse_data_url(&url).unwrap();
+        assert_eq!(result.media_type, "//a");
+        assert_eq!(result.body.as_ref(), b"b/c");
+    }
+
+    #[test]
+    fn a_fragment_is_not_part_of_the_body() {
+        assert_eq!(
+            parse("data:text/plain,a?b#c").unwrap().body.as_ref(),
+            b"a?b"
+        );
     }
 }

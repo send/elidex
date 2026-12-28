@@ -136,9 +136,9 @@ struct ContentState {
     /// separately because facts are orthogonal to the size `seq` (D3). Set to the
     /// `facts_seq` the current document **built** at, then advanced by each applied
     /// `SetDeviceFacts`. A delivery with `facts_seq ≤` this is dropped as stale (a
-    /// dppx/color-scheme already folded into the facts the build read from the cell),
-    /// so a navigation racing rapid DPI/theme changes does not replay an obsolete
-    /// color-scheme/dppx backward.
+    /// device fact already folded into the facts the build read from the cell),
+    /// so a navigation racing rapid DPI/theme changes or window moves does not
+    /// replay an obsolete fact backward.
     applied_facts_seq: u64,
     /// The document-root `inclusive_descendants_version` as of the last completed
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
@@ -607,7 +607,7 @@ fn content_thread_main(
     // becomes the document's high-water mark so the resume-time
     // `broadcast_viewport(seq)` re-delivery — and any queued resize at
     // `seq ≤ build_seq` — is dropped instead of double-painting. The device facts
-    // (dppx / color-scheme) seed the bridge before initial scripts (C3), so a tab on
+    // (dppx / color-scheme / geometry) seed the bridge before initial scripts (C3), so a tab on
     // a HiDPI / dark display is born with the right `devicePixelRatio` / `matchMedia`.
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
@@ -703,7 +703,7 @@ fn load_initial_document(
     // see the real size, never the spawn-time snapshot). `build_seq` is the document's
     // high-water mark: queued `SetViewport`s at `seq ≤ build_seq` (the resizes already
     // folded into this read) are dropped instead of flashing the document backward.
-    // Device facts (dppx / color-scheme) ride the same construction read (C3).
+    // Device facts (dppx / color-scheme / geometry) ride the same construction read (C3).
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());

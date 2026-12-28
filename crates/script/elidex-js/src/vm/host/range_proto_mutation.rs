@@ -7,7 +7,7 @@
 //! `range_proto.rs`.
 //!
 //! Mutations operate directly on the registered live range.
-//! `cloneContents`, `surroundContents`, and `createContextualFragment` are stubs
+//! `surroundContents` and `createContextualFragment` are stubs
 //! tracked by `#11-range-full-impl`.
 
 #![cfg(feature = "engine")]
@@ -46,12 +46,33 @@ pub(super) fn native_range_extract_contents(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let id = require_range_receiver(ctx, this, "extractContents")?;
-    let range = live_range(ctx, id, "extractContents")?;
-    let (fragment, records) = range
-        .extract_contents(ctx.host().dom())
-        .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
+    contents(ctx, this, "extractContents", LiveRangeRef::extract_contents)
+}
+
+pub(super) fn native_range_clone_contents(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    contents(ctx, this, "cloneContents", LiveRangeRef::clone_contents)
+}
+
+fn contents(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &'static str,
+    run: impl FnOnce(
+        &LiveRangeRef,
+        &mut elidex_ecs::EcsDom,
+        &mut Vec<elidex_script_session::MutationRecord>,
+    ) -> Result<elidex_ecs::Entity, elidex_script_session::DomApiError>,
+) -> Result<JsValue, VmError> {
+    let id = require_range_receiver(ctx, this, method)?;
+    let range = live_range(ctx, id, method)?;
+    let mut records = Vec::new();
+    let result = run(&range, ctx.host().dom(), &mut records);
     ctx.vm.commit_notify_records(records);
+    let fragment = result.map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     Ok(JsValue::Object(ctx.vm.create_element_wrapper(fragment)))
 }
 
@@ -68,26 +89,6 @@ pub(super) fn native_range_insert_node(
         .map_err(|e| dom_api_error_to_vm_error(ctx.vm, e))?;
     ctx.vm.commit_notify_records(records);
     Ok(JsValue::Undefined)
-}
-
-// ---------------------------------------------------------------------------
-// Stubs: cloneContents / surroundContents / createContextualFragment
-// ---------------------------------------------------------------------------
-
-/// VM-defined stub for DOM §5.6 cloneContents(), which returns the result
-/// of cloning the range contents into a DocumentFragment.
-/// Full impl tracked at `#11-range-full-impl`.
-pub(super) fn native_range_clone_contents(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let _ = require_range_receiver(ctx, this, "cloneContents")?;
-    Err(VmError::dom_exception(
-        ctx.vm.well_known.dom_exc_not_supported_error,
-        "Failed to execute 'cloneContents' on 'Range': \
-         deep-clone of Range contents is not yet implemented.",
-    ))
 }
 
 /// VM-defined stub for DOM §5.6 surroundContents(). On success, steps 5–7
@@ -123,4 +124,40 @@ pub(super) fn native_range_create_contextual_fragment(
         "Failed to execute 'createContextualFragment' on 'Range': \
          HTML-parser wiring for fragment parsing is not yet implemented.",
     ))
+}
+
+#[test]
+fn contents_commits_removal_before_error() {
+    use crate::vm::test_helpers::{eval_str, with_page};
+    use elidex_script_session::{apply_remove_child, DomApiError, DomApiErrorKind};
+
+    with_page(|vm| {
+        let fail = vm.inner.create_native_function("fail", |ctx, this, _| {
+            contents(ctx, this, "extractContents", |live, dom, records| {
+                let parent = live.read(dom).unwrap().start_container;
+                let child = dom.get_first_child(parent).unwrap();
+                records.push(apply_remove_child(dom, parent, child).unwrap());
+                Err(DomApiError {
+                    kind: DomApiErrorKind::InvalidStateError,
+                    message: "failure after removal".into(),
+                })
+            })
+        });
+        vm.set_global("fail", JsValue::Object(fail));
+        let got = eval_str(
+            vm,
+            r"
+            var p=document.createElement('p'), i=document.createElement('i');
+            p.appendChild(i);
+            var r=document.createRange(); r.selectNodeContents(p);
+            var observer=new MutationObserver(function(){});
+            observer.observe(p,{childList:true});
+            var error='';
+            try {fail.call(r)} catch(e){error=e.name}
+            var records=observer.takeRecords();
+            [error,records.length,records.length===1 && records[0].removedNodes[0]===i].join(':')
+        ",
+        );
+        assert_eq!(got, "InvalidStateError:1:true");
+    });
 }

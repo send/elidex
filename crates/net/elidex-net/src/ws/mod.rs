@@ -104,6 +104,11 @@ pub struct WsCommandPort {
 /// Renderer capability for one socket's command FIFO.
 #[derive(Clone, Debug)]
 pub struct WsCommandSender {
+    #[cfg(test)]
+    pub(crate) before_enqueue: Option<(
+        crossbeam_channel::Sender<()>,
+        crossbeam_channel::Receiver<()>,
+    )>,
     owner: std::sync::Arc<std::sync::OnceLock<u64>>,
     tx: mpsc::UnboundedSender<WsCommand>,
 }
@@ -116,8 +121,16 @@ impl WsCommandPort {
 }
 
 impl WsCommandSender {
-    pub(crate) fn send(&self, client: u64, command: WsCommand) -> bool {
-        self.owner.get() == Some(&client) && self.tx.send(command).is_ok()
+    pub(crate) fn send(&self, client: u64, command: WsCommand) -> Result<(), WsCommand> {
+        if self.owner.get() != Some(&client) {
+            return Err(command);
+        }
+        #[cfg(test)]
+        if let Some((entered, resume)) = &self.before_enqueue {
+            entered.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        self.tx.send(command).map_err(|error| error.0)
     }
 }
 
@@ -128,6 +141,8 @@ pub fn ws_command_channel() -> (WsCommandSender, WsCommandPort) {
     let owner = std::sync::Arc::new(std::sync::OnceLock::new());
     (
         WsCommandSender {
+            #[cfg(test)]
+            before_enqueue: None,
             owner: owner.clone(),
             tx: tx.clone(),
         },

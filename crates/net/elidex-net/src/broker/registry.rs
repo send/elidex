@@ -402,6 +402,39 @@ mod tests {
     }
 
     #[test]
+    fn direct_command_holds_registration_through_enqueue() {
+        use crate::ws::{ws_command_channel, WsCommand};
+        use std::time::Duration;
+
+        let broker = crate::broker::spawn_network_process(crate::NetClient::default());
+        let (root, handle) = broker.create_root();
+        let registry = handle.scope.registry().clone();
+        let (mut commands, port) = ws_command_channel();
+        assert!(port.bind(handle.client_id()));
+        let (entered, ready) = crossbeam_channel::bounded(1);
+        let (resume, wait) = crossbeam_channel::bounded(1);
+        commands.before_enqueue = Some((entered, wait));
+        let limit = Duration::from_secs(3);
+        let (finished, done) = crossbeam_channel::bounded(1);
+        let retiring = std::thread::spawn(move || {
+            ready.recv_timeout(limit).unwrap();
+            // Probe the exact gap between the ownership check and enqueue.
+            let held = matches!(
+                registry.0.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            );
+            resume.send(()).unwrap();
+            root.end();
+            finished.send(held).unwrap();
+        });
+        assert!(handle.send_ws_command(&commands, WsCommand::SendBinary(vec![1])));
+        assert!(done.recv_timeout(limit).unwrap());
+        retiring.join().unwrap();
+        commands.before_enqueue = None;
+        assert!(!handle.send_ws_command(&commands, WsCommand::SendBinary(vec![2])));
+    }
+
+    #[test]
     fn exhausted_ids_never_wrap() {
         let counter = AtomicU64::new(u64::MAX - 1);
         assert_eq!(allocate(&counter), Some(u64::MAX - 1));

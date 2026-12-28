@@ -1,6 +1,6 @@
 //! `origin`, `isSecureContext`, `crossOriginIsolated`, `originAgentCluster`,
-//! `status` and `clientInformation` of a Window, and the `origin` and
-//! `crossOriginIsolated` of a worker.
+//! `status`, `clientInformation` and the client window's geometry attributes of a
+//! Window, and the `origin` and `crossOriginIsolated` of a worker.
 
 #![cfg(feature = "engine")]
 #![allow(unsafe_code)]
@@ -14,6 +14,7 @@ use super::super::test_helpers::bind_vm;
 use super::super::Vm;
 use super::assert_eval_string;
 use super::tests_worker::{with_service_worker_vm, with_worker_vm, WORKER_URL};
+use elidex_script_session::WindowGeometry;
 
 /// Run `f` against a VM bound to one document whose URL is `url`.
 fn with_window_at(url: &str, f: impl FnOnce(&mut Vm)) {
@@ -50,6 +51,67 @@ const HELPERS: &str = "'use strict';
 /// `source` runs in a block, so that one page can run several.
 fn check(vm: &mut Vm, source: &str, expected: &str) {
     assert_eval_string(vm, &format!("{HELPERS}{{ {source} }}"), expected);
+}
+
+const GEOMETRY_NAMES: [&str; 6] = [
+    "screenX",
+    "screenLeft",
+    "screenY",
+    "screenTop",
+    "outerWidth",
+    "outerHeight",
+];
+
+const GEOMETRY: &str = "[screenX, screenLeft, screenY, screenTop, outerWidth, outerHeight].join()";
+
+/// CSSOM View: the client window's place and size in CSS px, zero without a
+/// client window; `long`, and zero is positive zero. An unknown monitor
+/// leaves the screen's size as it was.
+#[test]
+fn geometry_attributes_follow_the_host() {
+    with_window(|vm| {
+        check(vm, GEOMETRY, "0,0,0,0,0,0");
+        vm.set_window_geometry(WindowGeometry {
+            x: 10.7,
+            y: -20.7,
+            outer_width: 900.5,
+            outer_height: 700.0,
+            screen: Some((2560.0, 1440.0)),
+        });
+        check(vm, GEOMETRY, "10,10,-20,-20,900,700");
+        check(vm, "[screen.width, screen.availHeight].join()", "2560,1440");
+        vm.set_window_geometry(WindowGeometry {
+            x: -0.4,
+            y: -0.4,
+            ..Default::default()
+        });
+        check(
+            vm,
+            "[screenX, screenY].map((v) => Object.is(v, 0)).join()",
+            "true,true",
+        );
+        check(vm, "[screen.width, screen.height].join()", "2560,1440");
+    });
+}
+
+/// `screenLeft` and `screenTop` share a value with `screenX` and `screenY`; each
+/// getter names its own attribute for a wrong receiver.
+#[test]
+fn a_wrong_receiver_error_names_the_attribute_read() {
+    with_window(|vm| {
+        check(
+            vm,
+            "['screenX', 'screenLeft', 'screenY', 'screenTop', 'outerWidth', 'outerHeight']
+                .filter((name) => {
+                    const { get } = Object.getOwnPropertyDescriptor(window, name);
+                    try { get.call({}); } catch (e) {
+                        return !(e instanceof TypeError && e.message.includes(`'${name}'`));
+                    }
+                    return true;
+                }).join()",
+            "",
+        );
+    });
 }
 
 const VALUES: &str = "[origin, isSecureContext, crossOriginIsolated, originAgentCluster].join()";
@@ -102,6 +164,7 @@ fn attributes_are_accessors() {
             ("crossOriginIsolated", false),
             ("originAgentCluster", false),
         ];
+        names.extend(GEOMETRY_NAMES.map(|name| (name, true)));
         if cfg!(feature = "compat-webapi") {
             names.extend([("status", true), ("clientInformation", true)]);
         }
@@ -148,6 +211,7 @@ fn accessors_check_the_receiver() {
             "crossOriginIsolated",
             "originAgentCluster",
         ];
+        names.extend(GEOMETRY_NAMES);
         if cfg!(feature = "compat-webapi") {
             names.extend(["status", "clientInformation"]);
         }
@@ -161,7 +225,8 @@ fn accessors_check_the_receiver() {
                  }}
                  out.join()"
             );
-            let settable = matches!(name, "origin" | "status" | "clientInformation");
+            let settable = matches!(name, "origin" | "status" | "clientInformation")
+                || GEOMETRY_NAMES.contains(&name);
             let expected = if settable {
                 "TypeError,nothing,nothing,TypeError"
             } else {
@@ -178,6 +243,7 @@ fn accessors_check_the_receiver() {
 fn replaceable_attributes_become_data_properties() {
     with_window(|vm| {
         let mut names = vec!["origin"];
+        names.extend(GEOMETRY_NAMES);
         if cfg!(feature = "compat-webapi") {
             names.push("clientInformation");
         }
@@ -200,6 +266,11 @@ fn a_var_declaration_reaches_the_setter() {
         check(
             vm,
             "var origin = 5; [origin === 5, own('origin').configurable].join()",
+            "true,true",
+        );
+        check(
+            vm,
+            "var outerWidth = 5; [outerWidth === 5, own('outerWidth').configurable].join()",
             "true,true",
         );
         #[cfg(feature = "compat-webapi")]

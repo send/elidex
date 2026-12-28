@@ -9,11 +9,12 @@ const SURFACE_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// egui-winit 0.34 also sets repaint on RedrawRequested. That frame is
 /// already being serviced. Only its output can ask for another egui frame.
+/// It sets repaint on a window move too, which changes nothing drawn.
 pub(super) fn request_from_event(event: &WindowEvent, repaint: bool) -> bool {
     repaint
         && !matches!(
             event,
-            WindowEvent::RedrawRequested | WindowEvent::Occluded(_)
+            WindowEvent::RedrawRequested | WindowEvent::Occluded(_) | WindowEvent::Moved(_)
         )
 }
 
@@ -99,6 +100,8 @@ mod tests {
         assert!(request_from_event(&event, true));
         assert!(!request_from_event(&event, false));
         assert!(!request_from_event(&WindowEvent::RedrawRequested, true));
+        let moved = WindowEvent::Moved(winit::dpi::PhysicalPosition::new(1, 2));
+        assert!(!request_from_event(&moved, true));
     }
 
     #[test]

@@ -75,6 +75,8 @@ pub(super) mod abort_statics;
 pub(crate) mod array_buffer;
 #[cfg(feature = "engine")]
 pub(crate) mod attr_proto;
+#[cfg(feature = "engine")]
+pub(super) mod base64_utility;
 pub(crate) mod blob;
 #[cfg(feature = "engine")]
 pub(super) mod body_mixin;

@@ -434,7 +434,7 @@ fn an_edit_of_a_generated_node_advances_only_the_generated_revision() {
     assert!(dom.append_child(doc, parent));
     let generated = dom.create_text_ownerless_fixture("a");
     dom.world_mut()
-        .insert_one(generated, crate::PseudoElementMarker)
+        .insert_one(generated, crate::PseudoElementMarker::Before)
         .unwrap();
     let counters = |dom: &EcsDom| (dom.authored_revision(), dom.generated_revision());
 

@@ -8,14 +8,8 @@
 //!   [`elidex_net::broker::NetworkHandle::visit_fetches`]
 //!   (which settles `response_rx` into the handle's internal buffer,
 //!   fetch replies partitioned out), then consumes the realtime WS/SSE
-//!   batch itself as a COUNT-BOUNDED drain — snapshot
-//!   [`buffered_len`](elidex_net::broker::NetworkHandle::buffered_len)
-//!   once and pop exactly that many via
-//!   [`pop_buffered_front`](elidex_net::broker::NetworkHandle::pop_buffered_front)
-//!   (Codex R4: hard-bounds the tick against a busy-stream livelock;
-//!   a fetch reply that reaches the realtime arm is SETTLED there, not
-//!   dropped — Codex R5-F1, see `dispatch_realtime_event`).  Each
-//!   settled reply and each realtime event is a task of its own,
+//!   prefix fixed before the first callback. Nested ticks share the cursor.
+//!   Each settled reply and each realtime event is a task of its own,
 //!   followed by its microtask checkpoint (HTML §8.1.7.3 step 2.8).
 //!   One more checkpoint always runs at the end, even when no handle
 //!   is installed (R4.1).
@@ -56,20 +50,9 @@ impl VmInner {
     /// [`elidex_net::broker::NetworkHandle::visit_fetches`]
     /// to settle fetch replies (it drains `response_rx` into the
     /// handle's internal buffer and partitions the fetch replies out),
-    /// then consumes the residual WS/SSE events itself as a
-    /// COUNT-BOUNDED batch: snapshot
-    /// [`buffered_len`](elidex_net::broker::NetworkHandle::buffered_len)
-    /// once and pop exactly that many via
-    /// [`pop_buffered_front`](elidex_net::broker::NetworkHandle::pop_buffered_front)
-    /// — buffered-only, NO per-iteration channel re-settle.  That hard-
-    /// bounds the tick under a busy stream and leaves any event arriving
-    /// mid-loop (channel or GC-time settle, both landing at the BACK)
-    /// for the next tick (Codex R4 F1).  A `FetchResponse` that a GC-time
-    /// keepalive settle drags into the batch is SETTLED by
-    /// `dispatch_realtime_event`, not dropped (Codex R5-F1), so fetch-
-    /// reply safety no longer depends on the count bound.  Non-fetch
-    /// event ordering across the handle is preserved by the broker API —
-    /// see that method's doc for the order guarantee.
+    /// then consumes the realtime prefix captured before fetch callbacks.
+    /// Nested ticks advance the same cursor. GC may collect later arrivals,
+    /// but the outer tick stops at its original boundary.
     ///
     /// Each reply and each event is a task (HTML §8.1.7.3 step 2.8): its
     /// microtask checkpoint runs before the next one.  A reaction can
@@ -84,21 +67,25 @@ impl VmInner {
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
         if let Some(handle) = self.network_handle.clone() {
-            // Snapshot both counts before running script. GC may collect
-            // more notices during a reaction, but they belong to a later tick.
+            // A callback can replace the client. Its successor owns a different
+            // routing table even when both clients start their IDs at zero.
+            let active = |vm: &Self| {
+                !vm.worker_closing.is_set()
+                    && vm
+                        .network_handle
+                        .as_ref()
+                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &handle))
+            };
             let batch = handle.visit_fetches(|fetch_id, result| {
-                if self.worker_closing.is_set() {
+                if !active(self) {
                     return false;
                 }
                 self.settle_fetch(fetch_id, result);
                 self.drain_microtasks();
-                !self.worker_closing.is_set()
+                active(self)
             });
-            for _ in 0..batch {
-                if self.worker_closing.is_set() {
-                    break;
-                }
-                let Some(event) = handle.pop_buffered_front() else {
+            while active(self) {
+                let Some(event) = batch.pop_front() else {
                     break;
                 };
                 self.dispatch_realtime_event(event);
@@ -273,10 +260,7 @@ impl VmInner {
                     }
                 }
             }
-            // visit_fetches counts realtime events before settling fetches.
-            // GC appends later notices beyond that count for the next tick.
-            // Reentry can consume earlier events and shift the boundary.
-            // Settle any reply reached here so its Promise still resolves.
+            // A fetch reply passed directly to this dispatcher still owns a Promise.
             NetworkToRenderer::FetchResponse(id, result) => {
                 self.settle_fetch(id, result);
                 self.drain_microtasks();
@@ -544,7 +528,7 @@ mod tests {
             }
             // A GC probe collects the notice without consuming the value.
             assert!(!handle.has_pending_event_for_conn(1));
-            assert_eq!(handle.buffered_len(), 1);
+            assert!(handle.has_events());
             if retire_first {
                 root.end();
             }
@@ -577,7 +561,7 @@ mod tests {
     /// this arm is not reachable through a full `tick_network` today
     /// (`visit_fetches` partitions every fetch reply out
     /// before the batch snapshot, and the step-3 GC-settle lands past
-    /// the batch boundary — both proven by the count-bounded broker
+    /// the batch boundary — both proven by the realtime batch broker
     /// tests in `elidex-net`), so the cleanest feasible level is a
     /// direct call to the private `dispatch_realtime_event` with a
     /// pending fetch registered.  If the arm dropped the reply (the

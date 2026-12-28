@@ -5,6 +5,7 @@
 
 mod boundary;
 mod containment;
+mod contents;
 pub mod live;
 mod mutation;
 mod static_range;
@@ -456,3 +457,5 @@ mod tests_position;
 
 #[cfg(test)]
 mod tests_contents;
+#[cfg(test)]
+mod tests_fragments;

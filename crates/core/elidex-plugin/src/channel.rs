@@ -56,6 +56,12 @@ impl<S, R> LocalChannel<S, R> {
         self.rx.try_recv()
     }
 
+    /// Watch for input or disconnection without reserving a message.
+    /// After readiness, use [`Self::try_recv`] and retry an empty read against the original deadline.
+    pub fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> usize {
+        select.recv(&self.rx)
+    }
+
     /// Receive a message with a timeout.
     pub fn recv_timeout(&self, timeout: Duration) -> Result<R, RecvTimeoutError> {
         self.rx.recv_timeout(timeout)
@@ -109,6 +115,23 @@ pub fn channel_pair<A: Send, B: Send>() -> (LocalChannel<A, B>, LocalChannel<B, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_observes_input_and_disconnect_without_consuming() {
+        let (a, b) = channel_pair::<u32, ()>();
+        let mut select = crossbeam_channel::Select::new();
+        let index = b.register(&mut select);
+        assert!(select.try_ready().is_err());
+        a.send(17).unwrap();
+        assert_eq!(select.try_ready(), Ok(index));
+        assert_eq!(b.try_recv(), Ok(17));
+        drop(a);
+        assert_eq!(select.try_ready(), Ok(index));
+        assert_eq!(
+            b.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected)
+        );
+    }
 
     #[test]
     fn channel_pair_roundtrip() {

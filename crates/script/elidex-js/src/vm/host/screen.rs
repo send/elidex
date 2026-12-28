@@ -26,9 +26,9 @@
 //!   NOT the layout viewport (`inner_width`). A non-maximized window legitimately
 //!   has `screen.width > window.innerWidth` (the boa parity: boa reads
 //!   `bridge.monitor_width()`, not the viewport). The dims arrive over the
-//!   dedicated [`set_screen_dimensions`](crate::vm::Vm::set_screen_dimensions)
-//!   transport endpoint (a device-fact push with no delivery turn — there is no
-//!   `change` event for `screen`); the live shell observe rides the S5-6 flip.
+//!   [`set_window_geometry`](crate::vm::Vm::set_window_geometry) transport
+//!   endpoint (a device-fact push with no delivery turn — there is no `change`
+//!   event for `screen`).
 //!   `availWidth`/`availHeight` use the full monitor dims until a work-area
 //!   source lands (`#11-screen-available-area-workarea-source`).
 //! - `colorDepth` / `pixelDepth` report `24` (8 bits per RGB
@@ -165,8 +165,8 @@ fn require_screen_this(ctx: &NativeContext<'_>, this: JsValue, attr: &str) -> Re
 }
 
 /// `screen.width` (CSSOM-View §4.3) — the **monitor** CSS-px width truncated to
-/// a WebIDL `long` (integer-valued; the shell pushes integer CSS px, `.trunc()`
-/// honours the IDL type if a fractional value ever arrives). Reads the dedicated
+/// a WebIDL `long` (the shell pushes physical px over the scale factor, which may have
+/// a fraction). Reads the dedicated
 /// `screen_width` device fact, NOT `inner_width` (T1: a non-maximized window's
 /// `screen.width` is the display size, not the window size).
 fn native_screen_get_width(

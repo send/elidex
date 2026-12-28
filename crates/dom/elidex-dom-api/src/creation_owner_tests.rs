@@ -126,8 +126,8 @@ fn u12_dom_api_creation_sites_stamp_the_domparser_document() {
     let mut range = Range::new(ab);
     range.set_start(ab, 1);
     range.set_end(para, 2);
-    let (frag, _records) = crate::range::registered(&mut dom, range)
-        .extract_contents(&mut dom)
+    let frag = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
     created.push(("extract fragment", frag));
     created.push((

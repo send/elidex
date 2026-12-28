@@ -708,7 +708,7 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
     // F3 (`keepalive.rs:175` drained-window): an OPEN EventSource whose ONLY
     // listener is a NAMED event (`'foo'`, NOT in the ES tier {message,error}),
     // with TWO buffered `'foo'` events. `tick_network` pulls them ONE at a time
-    // (count-bounded batch via `pop_buffered_front`) — event 2 stays IN the
+    // (via `RealtimeBatch::pop_front`) — event 2 stays IN the
     // broker buffer while event 1 dispatches.
     // A GC armed during event 1's dispatch (event-object alloc) must keep the
     // target alive via BOTH mechanisms working together: the dispatch-window
@@ -756,8 +756,8 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
     });
 
     // Sibling-conn variant: while conn 0's event 1 dispatches (GC armed), a
-    // SECOND conn's event stays buffered. The count-bounded batch
-    // (`pop_buffered_front`) keeps it in the broker buffer, so
+    // SECOND conn's event stays buffered. The realtime batch
+    // (`RealtimeBatch::pop_front`) keeps it in the broker buffer, so
     // `has_pending_event_for_conn(conn 1)` stays true and the sibling
     // wrapper is kept alive; both conns then deliver.
     with_realtime_vm(true, |vm, handle| {
@@ -806,5 +806,67 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
             2,
             "both sibling EventSources must survive the mid-dispatch GC (F3 sibling-conn)",
         );
+    });
+}
+
+mod connection_ids;
+
+#[test]
+fn nested_tick_consumes_the_shared_prefix_once() {
+    use crate::vm::value::JsValue;
+
+    with_realtime_vm(false, |vm, handle| {
+        let nested = vm.inner.create_native_function("nestedTick", |ctx, _, _| {
+            ctx.vm.tick_network();
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("nestedTick", JsValue::Object(nested));
+        let append = vm.inner.create_native_function("queueNext", |ctx, _, _| {
+            // The inner tick has consumed the entire prefix. Simulate a GC
+            // probe making the next event visible in the empty buffer.
+            let client = ctx.vm.network_handle.as_ref().unwrap();
+            assert!(!client.has_events());
+            client.rebuffer_events(vec![NetworkToRenderer::WebSocketEvent(
+                0,
+                WsEvent::TextMessage("c".into()),
+            )]);
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("queueNext", JsValue::Object(append));
+        vm.eval(
+            "globalThis.trace = 0;
+                 globalThis.socket = new WebSocket('ws://example.com/socket');
+                 globalThis.source = new EventSource('/events');
+                 socket.onmessage = function (e) {
+                     if (e.data === 'a') {
+                         trace = trace * 10 + 1;
+                         nestedTick();
+                         trace = trace * 10 + 3;
+                     } else { trace = trace * 10 + 4; }
+                 };
+                 source.onmessage = function () {
+                     trace = trace * 10 + 2;
+                     queueNext();
+                 };",
+        )
+        .unwrap();
+        inject_ws(vm, 0, ws_connected());
+        inject_sse(vm, 0, sse_connected());
+        handle.rebuffer_events(vec![
+            NetworkToRenderer::WebSocketEvent(0, WsEvent::TextMessage("a".into())),
+            NetworkToRenderer::EventSourceEvent(
+                0,
+                SseEvent::Event {
+                    event_type: "message".into(),
+                    data: "b".into(),
+                    last_event_id: String::new(),
+                },
+            ),
+        ]);
+        vm.tick_network();
+        assert_eval_number(vm, "trace", 123.0);
+        vm.tick_network();
+        vm.tick_network();
+        assert_eval_number(vm, "trace", 1234.0);
     });
 }

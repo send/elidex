@@ -116,6 +116,9 @@ type MockResponses = std::collections::HashMap<String, Result<Response, String>>
 pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
+    // A renderer can keep this handle across multiple documents.
+    pub(super) next_ws: std::cell::Cell<u64>,
+    pub(super) next_sse: std::cell::Cell<u64>,
     /// The scope that this handle gives to its siblings.
     pub(super) scope: Scope,
     /// Dedicated sender returned by the broker at registration.
@@ -125,13 +128,10 @@ pub struct NetworkHandle {
     /// Dedicated response channel (Network Process → this renderer).
     pub(super) local_output: Option<super::renderer::Output>,
     pub(super) response_rx: crossbeam_channel::Receiver<Notice>,
-    /// Events buffered while checking for retirement (drained by `drain_events()`).
-    /// Uses `RefCell` for interior mutability (content thread is single-threaded).
-    /// `VecDeque` for O(1) front-pop: the elidex-js VM's `tick_network`
-    /// realtime drain pops `batch` events off the FRONT
-    /// ([`pop_buffered_front`](Self::pop_buffered_front)); with a `Vec`
-    /// each `remove(0)` was O(n), making the drain O(n²) per tick on a
-    /// busy WS/SSE stream (Codex R5-F2).
+    /// Number of realtime positions removed from the shared buffer by all drains.
+    pub(super) realtime_consumed: std::cell::Cell<u64>,
+    /// A callback may collect new arrivals while the current prefix is being
+    /// dispatched. Keep the unconsumed events visible to GC and pop in O(1).
     pub(super) buffered: std::cell::RefCell<VecDeque<Notice>>,
     /// Slot #10.6b: set to `true` once this handle's drain has
     /// observed the [`NetworkToRenderer::RendererUnregistered`]
@@ -210,6 +210,20 @@ pub struct NetworkHandle {
 }
 
 impl NetworkHandle {
+    /// Allocate the next WebSocket ID for this client across document changes.
+    pub fn alloc_ws_conn_id(&self) -> u64 {
+        let id = self.next_ws.get();
+        self.next_ws.set(id + 1);
+        id
+    }
+
+    /// Allocate the next EventSource ID in this client's independent SSE sequence.
+    pub fn alloc_sse_conn_id(&self) -> u64 {
+        let id = self.next_sse.get();
+        self.next_sse.set(id + 1);
+        id
+    }
+
     /// Create a disconnected `NetworkHandle` for tests and contexts where
     /// no Network Process is available (standalone pipelines, OOP iframes
     /// before proper handle wiring).
@@ -224,11 +238,14 @@ impl NetworkHandle {
         let (_response_tx, response_rx) = crossbeam_channel::unbounded();
         Self {
             client_id: 0,
+            next_ws: std::cell::Cell::default(),
+            next_sse: std::cell::Cell::default(),
             scope: Scope::disconnected(),
             request_tx,
             control_tx: Arc::new(control_tx),
             local_output: None,
             response_rx,
+            realtime_consumed: std::cell::Cell::default(),
             buffered: std::cell::RefCell::new(VecDeque::new()),
             // Disconnected handles never see a broker-side
             // marker (the response channel is closed at
@@ -658,7 +675,12 @@ impl NetworkHandle {
         socket: &crate::ws::WsCommandSender,
         cmd: crate::ws::WsCommand,
     ) -> bool {
-        !self.check_unregistered() && socket.send(self.client_id, cmd)
+        // Retirement and enqueue share one ordering point. A rejected
+        // payload returns across the registry lock before being dropped.
+        self.scope
+            .registry()
+            .with_client(self.client_id, |_| socket.send(self.client_id, cmd))
+            .is_some_and(|result| result.is_ok())
     }
 
     fn check_unregistered(&self) -> bool {

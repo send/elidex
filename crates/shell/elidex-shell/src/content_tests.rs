@@ -502,6 +502,7 @@ fn content_thread_viewport_resize_updates_scroll() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
 
@@ -826,6 +827,7 @@ fn iframe_inherits_parent_device_facts_at_build() {
             color_scheme: ColorScheme::Dark,
             dppx: 2.0,
             facts_seq: 1,
+            geometry: elidex_script_session::WindowGeometry::default(),
         },
         &mut state,
     );

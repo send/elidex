@@ -136,7 +136,7 @@ fn generated_empty_string_has_an_inline_box() {
         .insert(
             before,
             (
-                PseudoElementMarker,
+                PseudoElementMarker::Before,
                 ComputedStyle {
                     display: Display::Inline,
                     ..Default::default()

@@ -26,9 +26,20 @@ pub(super) struct ChildPartition {
     pub last_partial: Option<Entity>,
 }
 
+pub(super) struct Span {
+    pub source: Entity,
+    pub children: std::ops::Range<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static RESOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Resolved {
+    pub first: Vec<Span>,
+    pub last: Vec<Span>,
     pub bounds: Bounds,
-    pub common_ancestor: Entity,
     pub partition: ChildPartition,
     roots: Vec<Entity>,
     collapse: Point,
@@ -138,7 +149,11 @@ fn terminal(point: &mut Point, start: bool, dom: &EcsDom, roots: &mut Vec<Entity
 /// Reject missing paths (including a stored host → shadow root edge)
 /// and inverted positions without exposing any partial result.
 pub(super) fn resolve(mut bounds: Bounds, dom: &EcsDom) -> Option<Resolved> {
+    #[cfg(test)]
+    RESOLVES.with(|n| n.set(n.get() + 1));
     let common = common_ancestor(&bounds, dom)?;
+    let mut first = Vec::new();
+    let mut last = Vec::new();
     let mut roots = Vec::new();
     let (partition, collapse) = if let Some(len) = data_len(common, dom) {
         if bounds.start.1 > bounds.end.1 {
@@ -166,24 +181,49 @@ pub(super) fn resolve(mut bounds: Bounds, dom: &EcsDom) -> Option<Resolved> {
         // then cross the common list and descend through the prefixes.
         if partition.first_partial.is_some() {
             terminal(&mut bounds.start, true, dom, &mut roots);
+            if data_len(bounds.start.0, dom).is_none() {
+                first.push(Span {
+                    source: bounds.start.0,
+                    children: 0..roots.len(),
+                });
+            }
             for pair in start.windows(2) {
-                let list = dom.child_list_uncapped(pair[1]);
-                roots.extend_from_slice(&list[index(&list, pair[0])? + 1..]);
+                let siblings = dom.child_list_uncapped(pair[1]);
+                let lo = roots.len();
+                roots.extend_from_slice(&siblings[index(&siblings, pair[0])? + 1..]);
+                first.push(Span {
+                    source: pair[1],
+                    children: lo..roots.len(),
+                });
             }
         }
         roots.extend_from_slice(&partition.contained);
         if partition.last_partial.is_some() {
             for pair in end.windows(2).rev() {
-                let list = dom.child_list_uncapped(pair[1]);
-                roots.extend_from_slice(&list[..index(&list, pair[0])?]);
+                let siblings = dom.child_list_uncapped(pair[1]);
+                let lo = roots.len();
+                roots.extend_from_slice(&siblings[..index(&siblings, pair[0])?]);
+                last.push(Span {
+                    source: pair[1],
+                    children: lo..roots.len(),
+                });
             }
+            let lo = roots.len();
             terminal(&mut bounds.end, false, dom, &mut roots);
+            if data_len(bounds.end.0, dom).is_none() {
+                last.push(Span {
+                    source: bounds.end.0,
+                    children: lo..roots.len(),
+                });
+            }
         }
         (partition, collapse)
     };
+    first.reverse();
     Some(Resolved {
+        first,
+        last,
         bounds,
-        common_ancestor: common,
         partition,
         roots,
         collapse,

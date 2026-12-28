@@ -154,9 +154,7 @@ impl PaintContext<'_> {
     }
 
     /// How many of the innermost clips are of boxes between `entity` and its containing block.
-    /// None further out than an open transform, so that the two stay nested, and none further
-    /// out than the clip of a shadow tree that `entity` is slotted into: layout does not say if
-    /// a box there contains it (`#11-layout-physical-children-in-shadow-hosts`).
+    /// None further out than an open transform, so that the two stay nested.
     fn clips_to_leave(&self, entity: Entity, position: Position) -> usize {
         if !matches!(self.open.last(), Some(Open::Clip(..))) {
             return 0;
