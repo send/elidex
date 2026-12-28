@@ -58,10 +58,10 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	pub(cr
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	cell: &dyn BoxModel,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	track: &dyn BoxModel,
 import	crates/core/elidex-render/src/builder/paint/track.rs	use elidex_plugin::{BoxModel, ComputedStyle, Vector};
-type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for SlicedBox {
-type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for TestBox {
-pending-migration:C-3e	crates/core/elidex-render/src/builder/slice.rs	pub(super) fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
-import	crates/core/elidex-render/src/builder/slice.rs	use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
+type-def	crates/layout/elidex-layout-block/src/slice.rs	impl BoxModel for SlicedBox {
+type-def	crates/layout/elidex-layout-block/src/slice.rs	impl BoxModel for TestBox {
+pending-migration:C-3e	crates/layout/elidex-layout-block/src/slice.rs	pub fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
+import	crates/layout/elidex-layout-block/src/slice.rs	use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/transform.rs	lb: &LayoutBox,
 import	crates/core/elidex-render/src/builder/transform.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	&& world.get::<&LayoutBox>(row).is_ok()

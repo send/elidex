@@ -220,7 +220,7 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/walk.rs` `emit_row_group` | get<&LayoutBox> of cell | check page membership via `.layout_generation`, forward to transform and track paint before row opacity | N=1 only, local borrow outside child recursion | pending-migration | C-3e |
 | `builder/walk.rs` `with_track_transform` | helper-param `&LayoutBox` of row or cell | forward to `element_transform` while painting ancestor layers | N=1 only, no recursive walk | pending-migration | C-3e |
 | `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | forwards track to layer geometry, `.border_box()` of the cell | | pending-migration | C-3e |
-| `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
+| `elidex-layout-block/src/slice.rs` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:725` `emit_column_rules` | helper-param `&LayoutBox` | multicol column rules | | pending-migration | C-3e |
@@ -248,7 +248,7 @@ and the `#[cfg(test)] mod tests` are infrastructure/test, not readers.)
 | `elidex-plugin/src/layout_types/boxes.rs:170-191` | inherent forwarders `padding_box`/`border_box`/`margin_box` → `BoxModel::*` | type-def |
 | `elidex-plugin/src/layout_types/mod.rs:7`, `src/lib.rs:55` | `pub use ... {BoxModel, LayoutBox}` re-exports | type-def |
 | `elidex-ecs/src/fragment_tree.rs:151,164` | `pub struct BoxFragment`, `impl BoxModel for BoxFragment` | type-def |
-| `elidex-render/src/builder/slice.rs:55` | `impl BoxModel for SlicedBox` (paint-time slice adapter) | type-def |
+| `elidex-layout-block/src/slice.rs` | `impl BoxModel for SlicedBox` (paint-time slice adapter) | type-def |
 
 ### Producers — `elidex-layout-*` (grouped, terse)
 

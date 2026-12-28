@@ -4,6 +4,9 @@ use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_D
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{fragments_to_paint, BoxEffects, InColumns};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
+use elidex_layout_block::slice::{
+    block_axis_extent, break_edges, slice_bg_offset, sliced_box, square_broken_corners,
+};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
 use elidex_plugin::Vector;
 use elidex_plugin::{
@@ -19,9 +22,6 @@ use super::clips::{ClippedGroup, Open};
 use super::columns::PaintColumns;
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
-use super::slice::{
-    block_axis_extent, break_edges, slice_bg_offset, sliced_box, square_broken_corners,
-};
 use super::transform::{element_transform, TransformResult};
 use super::{emit_background, emit_borders, emit_inline_run, emit_list_marker_with_counter};
 
