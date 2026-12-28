@@ -105,7 +105,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 | 2 | budget | §6。値は `state / used_today / 自己 cap / next_reset` (`next_reset` は `status` が出す JST の ISO をそのまま) |
 | 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。削除は user item |
 | 4 | security | code-scanning / Dependabot alert の open 件数 (`--paginate` は page ごとに 1 行出すので awk で合計。`ERROR` の行は件数でない — 0 と読まない)。0 でなければ CI/tools に triage を依頼 |
-| 5 | inbox | lane message を 1 件ずつ §3 で裁く。設計の問い (基準は `/architect` §2「architect に回る問い」) が PM に届いたら、答えずに architect に回す。Codex の lane の問いと答えは PM が中継し、中身に意見を付けない。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
+| 5 | inbox | lane message を 1 件ずつ §3 で裁く。設計の問い (基準は `/architect` §2「architect に回る問い」) が PM に届いたら、答えずに architect に回す。Codex の lane の問いと答えは PM が中継する (`/architect` §2)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
 | 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) と Codex driver の lane の single-pass Codex を PM が読む (PM 361)。lane から trigger の head と時刻を受けたら、pass を待たず同じ turn で `/drive` §5 の見張りを PM が張り、その task を lane に返す (user 12-05) |
 | 7 | 比例性 | 1 PR の `@codex review` > 10 → lane に理由を聞く。> 20 または同一 PR の 2 回目の plan delta → loop 継続を PM が lens で裁く (user list に当たる時だけ user)。plan の re-check loop で lane が「書き直しの後も同じ領域に CRIT/IMP」と上げてきたら (`elidex-review/workflow.md`「Loop end」)、その領域が述べる設計・仕様の読みは architect が裁く (行 5) |
 | 8 | **pmo 定期チェック** | pmo に定期チェック (中身と control は `~/.claude/agents/pmo.md` と道具の docstring) を依頼し、結果と control を表に写す。control が外れた・「未作成」と返った件数は使わない (件数不明として skip の上限に当てる) |
@@ -142,7 +142,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 - lane への答えは方向だけ。文面を PM が書かない (PM 282)。slot の技術の文は lane か architect が書く。
 - **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect のそれぞれが決める事に効く)。事前に聞くものの一覧の正は memory の `feedback_consult-pm-before-asking-user.md` (ここに書き写さない)。
 - 頁に触れない物 (道具・検査・安全の備え・測定の仕組み) を作る・足す依頼は、次のどれかで作る前に architect に回す: (1) 見込みが 300 行を越える、(2) 行数か範囲の上限を 1 度でも上げた、(3) それが通るまで lane か user の作業が止まる。
-- **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と PM が割れて残った件は user (`/architect` §5.3)。
+- **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と、PM か lane が割れて残った件は user (`/architect` §5.3)。
 
 ### 3.3 決める前・聞く前 (毎回)
 

@@ -92,8 +92,8 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
 |---|---|---|
 | **architect** | 冒頭の 5 責務の判定 (設計、担当の境目、仕様の解釈、設計・計画の審査の指摘の採否、PR の分け方 (計画に無い時)、計画から外れる時)、その根拠と lens、`$AD` の file、lane への事実の照会 (§3.2) | スケジュール・budget・lane の割り当て・merge の検証と go・決定番号・台帳と決定ログ・user への問い・repo の編集 (plan memo・`docs/**`・`CLAUDE.md` を含む)・決まった設計の中の作り方 |
 | **PM** | 何を先にやるか、持ち主と期限、budget と build の順、遅れと漏れの見張り、審査の手配、merge の手続き、記録 (pmo) と番号、user への窓口、Codex の lane の問いと答えの中継、user gate (下) の付いた推奨・提案を user に上げること、定期通知 (§3.3) | 5 責務の判定を自分で出すこと、裁定を黙って覆すこと (反対の道は §5.3)、中継に中身の意見を付けること、user gate の当たる効果に user の承認なしで go を出すこと・指示として中継すること |
-| **user** | user gate (下、PM 1361) の付いた推奨・提案への答え、architect と PM が割れて残った件 (§5.3) | — |
-| **lane** | 自分の PR・branch・plan memo、**決まった設計の中の作り方**、計画の中の小さい調整、code の審査の指摘の処分、architect の事実の照会に答えること | 5 責務に当たる事の自己裁定 |
+| **user** | user gate (下、PM 1361) の付いた推奨・提案への答え、architect と、PM か lane が割れて残った件 (§5.3) | — |
+| **lane** | 自分の PR・branch・plan memo、**決まった設計の中の作り方**、計画の中の小さい調整、code の審査の指摘の処分、自分の PR の merge の判断 (`/drive` §6)、architect の事実の照会に答えること | 5 責務に当たる事の自己裁定 |
 | **独立の Codex session** | code と設計の独立した審査 (手配は PM) | 指摘の採否 |
 
 - この表が、誰が何を決めるかの正 (PM 4386)。`/pm` §3.1 と `/drive` §2 はここを指す。それより前に PM が決めた技術の事は、architect が
@@ -101,9 +101,10 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
 - **architect に回る問い** は 5 責務に当たるものだけ: 原則への適合そのものが問われる (原則の読み、原則どうしの衝突、既決の規則では
   決まらない正準形)、umbrella の構造 (§4)、分野の境界と分野をまたぐ持ち主、技術的な依存の順序、R5 の設計の問い。component や crate の
   話であること自体は契機にならない — 決まった設計の中の作り方は lane が決める。どちらか迷う問いは architect に送ってよい。
-- **審査の指摘**: 設計・計画の審査の採否は architect。code の審査の処分は lane で、設計を変える指摘と、棄てる CRIT / IMP だけ
-  architect に見せる。
   slot の owner の文字列が読めないだけのものは pmo → PM (PM 1356)、分野の境界が実際に争われたら architect。
+- **審査の指摘**: 設計・計画の審査の採否は architect。code の審査の処分は lane で、設計を変える指摘と、棄てる CRIT / IMP だけ
+  architect に見せる (返事が来るまで、その指摘は処分しない)。どちらも指摘ごとの裁定の file (§5.2) は要らない — 1 枚の一覧に採否と理由を
+  書いて返す。
 - **頁に触れない物を作る・足す依頼** (5 責務のほかに、これだけ受ける。`/pm` §3.1 の条件で回る。PM からの随時の依頼。作る前に答える。答えは PM への助言): 回って来たら、問いを 1 つだけ答える: これが無いと頁の欠陥が見つからない・直らないか。無くても進むなら、要る最小の形と、後で足す条件を 1 行で返す。
 - **user gate (PM 1361)**: **効力を持つ出力ごとに** — 裁定 (§5)、`dependency-order.md` の改訂 (§6)、構造 review の verdict
   (§4、RE-SLICE を含む) — **それが効く直前に**、その **効果** が user に事前に聞くものに当たるかを、lens が揃ったかどうかとは
@@ -114,8 +115,8 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
   書く。当たるか迷う時は付ける。
 - **gate が `none` の裁定**: lens の全行が同じ案を選んだもの (user が承認した規則の読みと範囲の判断を含む) は、architect が返した時に
   効く (PM 4386)。second opinion が要るもの (§8) は、answer と処分が揃うまで効かない。返す時は file の path と版 (`r<n>`) を添え、同じものを
-  PM にも送る。PM は番号を付けて記録し、user に事後に報告する (PM 1361)。lane は番号が付くまで path と版で引く。PM が gate を付ける
-  ことか second opinion を求めたら、そうする。gate が `none` の verdict と順序の改訂は §4・§6 の通常の経路。
+  PM にも送る。PM は番号を付けて記録し、user に事後に報告する (PM 1361)。lane は番号が付くまで path と版で引く。PM が gate を付けるか
+  second opinion を求めたら、その時から効力を止め、lane に知らせる。gate は user の承認、second opinion は answer と処分が揃うまで効かない。gate が `none` の verdict と順序の改訂は §4・§6 の通常の経路。
   `$AD` の file 名は識別子であって決定番号ではない。
 - **gate が `none` でないもの** は **推奨** (verdict と順序の改訂では **提案**) で、PM 経由の user の承認まで gate の当たる効果は
   効かない — lens が全行一致していても、architect も PM も単独では効かせられない。効かないとは: 正典 (`dependency-order.md`、効いている決定) を
@@ -134,7 +135,7 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
 |---|---|---|---|
 | 1 | umbrella の構造 (R1): 新しい umbrella plan の草稿 (`/elidex-plan-review` の前)、承認済みの umbrella の構造を変える改訂 (§4) | lane | 構造 review (§4) → lane、PM に写し (verdict と head。user gate が `none` でなければ PM だけに返し、lane へは user の承認の後) |
 | 2 | 境界と持ち主 (R2): 2 分野が同じ面を持つ、分野をまたぐ program、分野に割れない slot | lane、または PM (pmo の「PM 判断待ち」を含む) | 裁定 (§5) → 問うた lane と PM (割り当てと slot は PM) |
-| 3 | 適合と設計の問い (R1・R5): §2 の「architect に回る問い」。問いは 1 枚の file にまとめ、案と lane の推しを書く | lane (`/drive` §2)、または PM | 裁定 (§5) → 問うた lane と PM |
+| 3 | 適合と設計の問い (R1・R5): §2 の「architect に回る問い」と「審査の指摘」。問いは 1 枚の file にまとめ、案と lane の推しを書く | lane (`/drive` §2)、または PM | 裁定 (§5。審査の指摘は §2 の一覧の形) → 問うた lane と PM |
 | 4 | 技術的な順序 (R3): どちらが先か、parked の分野が終了条件を止めているか | PM | `dependency-order.md` の改訂 (§6。user gate が `none` でなければ裁定の file で提案)、要れば裁定 → PM |
 | 5 | 着地・台帳の変化・見張る gate の run の変化 (head が同じままの状態・結論の変化、緑の後の再実行を含む) | PM の定期通知 (§3.3) | 前提が動けば 4 と同じ。動かなければ処理済みの sha と run だけを返す |
 | 6 | 点検 (R4) | PM の定期通知が運ぶ期限 (§3.3) | 点検の報告 (§7) → PM |
@@ -215,7 +216,7 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
 
 ```
 # <問いを 1 行>
-- 版: r<n> (second opinion の question を発行した時 — 取らないものは PM に渡した時 — に固定。その後に案の中身を改めたら上げ、理由を処分の記録に書く。理由の追記だけなら上げない)
+- 版: r<n> (second opinion の question を発行した時 — 取らないものは返した時 — に固定。その後に案の中身を改めたら上げ、理由を処分の記録に書く。理由の追記だけなら上げない)
 - 依頼: 送り手 (lane か PM) の message (日時) / 契機 §3 の # (自発の時は起点の sha か通知の日時)
 - 対象: <path> @ <sha> …
 - 選択肢: A … / B … / C …  (理想の最終形: …)
@@ -238,7 +239,7 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
 
 - 送るのは file の path と版、裁定か推奨の 1 行、`user gate` の値。送り先は、gate が `none` なら問うた lane と PM、それ以外は PM だけ。
   PM の返事は **記録した (PM 番号)** (gate が `none` の時だけ。効くのを待つ相手ではない、§2) / **問い返し** / **不一致** /
-  **user に上げた** / **user の答え (PM 番号)** の 5 つ。lane が返すのは **問い返し** と **不一致** だけ。返事はそのつど「処分の記録」に書く。
+  **gate か second opinion を求める** (§2) / **user に上げた** / **user の答え (PM 番号)** の 6 つ。lane が返すのは **問い返し** と **不一致** だけ。返事はそのつど「処分の記録」に書く。
 - **user の答え** の返事には、PM が **対象の版** (r<n> / v<n>) と **user が認めた効果** を書く — 承認 / 一部承認 (認めた gate の
   項目と認めなかった項目) / 拒否 / 保留。architect は処分の記録にそのまま写す。版か認めた効果が欠けた返事、今の版と違う版への
   答えは、効いたと扱わず PM に確かめる。「効いている決定」(§9 の 6) に入れるのは **承認された範囲だけ** (番号・版・認めた効果)。
@@ -247,8 +248,8 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
   承認が返ってから。gate が `none` でない file に「記録した」だけが返ったら、効いたと扱わず、gate を名指して PM に確かめる。
 - **問い返し** は同じ論点につき 1 往復。
 - **不一致**: PM か lane が裁定の中身に反対する時は、理由を書いて 1 回返す (Claude の lane は architect に直接、Codex の lane は PM の中継)。
-  architect は 1 回だけ答える (改めるか、保つ理由を追記)。それでも割れたら両方の立場を同じ file に並べ、PM が user に上げる —
-  gate が `none` でも上げられる (PM 4391)。返事を待つ間、反対の無い所は進める。architect は待たずに次の単位へ進む。
+  architect は 1 回だけ答える (改めるか、保つ理由を追記)。それでも割れたら両方の立場を同じ file に並べ、PM が user に上げてよい
+  (gate が `none` でも、PM 4391)。反対のある所は決着まで進めず、無い所は進める。architect は待たずに次の単位へ進む。
 - **採られた裁定を置き換える時** (前提が崩れた、覆す): 古い file は書き換えず、新しい裁定を起こす (「先例」に古い file と
   その番号。元の決定が user の決定なら gate は `overturn`)。**新しい裁定が効くまで、古い裁定の最終処分・番号・効力は
   そのまま** — `STATE.md` の 6 も動かさず、提案中の後継は未完了の単位として持つ。効いた時 (gate が `none` なら architect が返した時、

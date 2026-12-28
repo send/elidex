@@ -7,8 +7,8 @@ argument-hint: <lane>
 
 # drive — elidex lane driver session
 
-lane driver は **1 つの lane を持つ長命 session**。lane の PR・branch・plan memo を進め、確認はすべて PM に
-送り、記録は自分の lane SSoT の冒頭 block だけに書く。
+lane driver は **1 つの lane を持つ長命 session**。lane の PR・branch・plan memo を進め、人間への確認はすべて PM に、
+設計の問いは architect に送り (§2)、記録は自分の lane SSoT の冒頭 block だけに書く。
 
 **lane は `/drive <lane>` の起動だけで始め・再開できること**が本 skill の要件。PM の kickoff brief が持つのは
 lane 固有の事実 (lane 名、持つ PR / branch / memo、最初の成果物、今日の自己 cap と disk の下限、先に読むもの) だけ。
@@ -39,6 +39,7 @@ lane 固有の事実 (lane 名、持つ PR / branch / memo、最初の成果物�
 | PM folder (`$PMD`) | `/Users/kazuaki/repos/send.sh/elidex-pm-trial/` |
 | lane SSoT | MEMORY.md「Active state」の自分の lane の行が `→ [[…]]` で指す `$MEM/project_*.md` の冒頭 block |
 | PM の session 名 | MEMORY.md「Active state」冒頭の `PM session = <名> [<ref>]` |
+| architect の session 名 | 同じ場所 (`/architect` §0) |
 | landing リスト | `$PMD/handoff/pending-at-landing/<name>.md` |
 | git の共有元 | `/Users/kazuaki/repos/send.sh/elidex` |
 
@@ -74,13 +75,13 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 ## 2. 問いの送り先 (人間への確認はすべて PM へ)
 
 - **送り先** (誰が何を決めるかの正は `/architect` §2 の表、PM 4386):
-  - 設計、担当の境目、仕様と ratify 済み規則の読み、PR の分け方 (計画に無い時)、計画から外れる時 → **architect**。Claude の lane は
+  - 設計、担当の境目、仕様の解釈、設計の規則の読み、PR の分け方 (計画に無い時)、計画から外れる時 → **architect**。Claude の lane は
     `SendMessage` で直接、Codex の lane は PM の中継。問いは 1 枚の file にまとめ、案と自分の推しを書く。迷ったら architect。
   - 決まった設計の中の作り方、計画の中の小さい調整 → **lane が決め**、報告に 1 行書く。PM の返事を待たない。
   - 順、持ち主、期限、枠、着地の手続き、slot の登録、user への確認 → **PM**。slot の技術の文は lane か architect が書く。
   - architect の裁定は、返ってきた時に効く (user gate と second opinion の付いたものは別)。反対する時の道は `/architect` §5.3。
-- **PM に出すもの**: push / PR の作成 / GitHub への書き込み (`@codex review`、thread の返信・resolve を含む) /
-  terminator の帰結 / **repo `CLAUDE.md` の文言の承認**。
+- **PM に出すもの**: 2 回目以降の `@codex review`、thread の返信・resolve などの GitHub への書き込み (push・PR の作成・最初の
+  `@codex review` は §3 の 4) / terminator の帰結 / **repo `CLAUDE.md` の文言の承認**。
   選択肢と推奨を付けて PM に `SendMessage` する。PM が決めるか user に上げるかの一覧は memory
   `feedback_consult-pm-before-asking-user.md`。merge は §6 (基準が通れば PM に聞かない)。
 - **umbrella plan は plan-review の前に architect へ** (PM 1355 / 4386): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を architect に出し (Codex の lane は PM の中継)、PM に 1 行で知らせる。verdict は architect から返る。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
@@ -101,13 +102,15 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 
 ## 3. Push gate
 
-1. `/pre-push` を通す (段と各段の判定は skill が正)。skill の「On completion」の提案先は PM (§2)。
+1. `/pre-push` を通す (段と各段の判定は skill が正)。skill の「On completion」の扱いは下の 4。
 2. **手元の検査は repo `CLAUDE.md`「Push 前」の項**、判定は log で: `EXIT=0` かつ log に `ERROR task failed` が無いこと。背景タスクの通知の exit code は
    最後の文の値なので判定に使わない (memory `feedback_background-task-exit-code-is-the-last-command.md`)。
    手元の検査が赤いまま push しない。signal で死んだ run は void — pass でも失敗でもなく、走らせ直す (§8)。
 3. **review の段**: `/pre-push` Stage 4 の表が正。表から外れる段は `/pm` §2 の review の段の行に従う。
-4. push の go を PM に求める: gate の結果 (段ごとの結果と skip の理由)、head の sha、
-   `git log --oneline origin/main..HEAD` を添える。
+4. **審査が済んだ設計の中の PR は、1〜3 が全部緑なら PM の go を待たずに** push し、PR を作り、最初の `@codex review` まで進めて、PM に 1 行
+   送る (head の sha、PR 番号、trigger の時刻、gate の段ごとの結果と skip の理由。PM 4395)。先に PM に聞くのは次の時だけ: 非公開の扱いに
+   触れる公開の文がある / 着地の順がほかの PR とぶつかる / 同時に CI に出す自分の lane の PR が 2 本を超える / 設計の審査が済んでいない。
+   聞く時は head の sha と `git log --oneline origin/main..HEAD` を添える。
 5. **commit / push の直前**: repo `CLAUDE.md` Workflow の「並行セッション / worktree 隔離」に従う (branch・スコープの目視と明示 ref の push)。
 
 ## 4. PR body
@@ -125,7 +128,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 - **指摘の処分**: 誰が決めるかは `/architect` §2「審査の指摘」。直しの差分は PM に読ませない: 設計が変わらず小さければ lane の試験と PR の `@codex review` で足り、設計が変わるか大きければ
   独立の審査をもう 1 回 PM に頼む (PM 4386)。
 - post-push の review は `/external-review` (既定の single-pass) か、合意した PR だけ `/external-converge`。
-  手順は各 skill が正。`@codex review` を撃つのも PM の go の後 (§2)。
+  手順は各 skill が正。2 回目以降の `@codex review` を撃つのは PM の go の後 (§2。最初の 1 回は §3 の 4)。
 - **回数の報告**: review loop の round の報告と merge の報告に、その PR の **`@codex review` の回数** と
   **plan delta の回数** を書く。閾値と判定は PM が持つ (`/pm` §2 行 7) — driver は閾値で自分を止めない代わりに、
   PM が理由を問うたら答え、loop 継続の判定が出るまで次の round を撃たない。
@@ -228,6 +231,6 @@ lane SSoT の冒頭に、次の 10 項目を書く (冒頭が今これでない�
 
 - 規則 (`止まる理由`、Stop hook、「次は X」を書かずに tool call を出す、待ち以外が残れば同じ turn で続ける) は
   `~/.claude/CLAUDE.md`「止まり方と引き継ぎ」。driver は残作業の有無によらず **毎 turn** の最後の段落を
-  `止まる理由: <…>` にする (PM の go 待ち / PM の判定待ち / Codex 待ち (head <sha>, <JST 時刻>) / CI 待ち /
+  `止まる理由: <…>` にする (PM の go 待ち / PM の判定待ち / architect の裁定待ち / Codex 待ち (head <sha>, <JST 時刻>) / CI 待ち /
   user の操作待ち / budget の cap)。
 - **budget の停止**: 正は `/pm` §6 (新しい単位だけ止める、走行中の agent は止めない)。単位の境界で済 / 残を PM に報告して止まる。

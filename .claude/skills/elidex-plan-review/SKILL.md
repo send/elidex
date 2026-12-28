@@ -193,11 +193,13 @@ Plan-memo size > 1000 行なら user 確認 (通常 ~200-500 行)。
 
 `workflow.md` § "Step 3" / "Step 3.5" / "Step 4" / "Step 4.5" 参照。Step 3.5 の `Fix decision F<N>` block の `Concrete action` 欄は plan-memo edit OR prerequisite PR carve-out のいずれか。
 
+lane の plan では、指摘の採否を決めるのは architect (`/architect` §2「審査の指摘」): CRIT / IMP の Step 3.5 の block を 1 枚の file にまとめて architect に送り (`/drive` §2)、採否が返ってから Step 5 に進む。clerical な指摘 (`workflow.md` Step 4.5) と MIN は lane が処分する。
+
 ### Step 5 (plan-review specific) — Plan-memo edit + re-review
 
 Step 4 通過後 (lens 収束 → そのまま進行 / genuinely user-owned な fork があった場合はその回答後):
 
-1. Plan-memo edit (Step 3.5 block の `Concrete action` に従って)。lane の plan では、指摘の採否は architect が決める (`/architect` §2)
+1. Plan-memo edit (Step 3.5 block の `Concrete action` に従って)
 2. 適用した各 fix を `workflow.md` § "Step 4.5" の 2 trigger (A: design-affecting / B: symptom-shaped) で screen。**plan-stage は blast-radius 最大ゆえ即時** (workflow.md "Placement" 節参照、plan fix は後続 design 判断が乗って compound する)。
 3. 変更タイプによる分岐:
    - **clerical のみ** (citation / wording / scope-doc) → re-review skip 可、implementation 着手 OR prereq PR carve-out
