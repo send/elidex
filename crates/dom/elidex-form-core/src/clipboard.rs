@@ -45,14 +45,8 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
         return;
     }
     // Only the scalars outside the selection count against the budget for new text.
-    let selection_chars = if selection::has_selection(state) {
-        let (s, e) = state.safe_selection_range();
-        state.value()[s..e].chars().count()
-    } else {
-        0
-    };
     let limit = state.maxlength.unwrap_or(MAX_PASTE_CHARS);
-    let available = limit.saturating_sub(state.char_count.saturating_sub(selection_chars));
+    let available = limit.saturating_sub(selection::chars_outside_selection(state));
     if available == 0 {
         return;
     }

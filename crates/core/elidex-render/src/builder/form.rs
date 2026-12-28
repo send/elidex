@@ -289,6 +289,9 @@ struct FieldLine {
 struct FieldLayout<'a> {
     field: FieldText<'a>,
     lines: Vec<FieldLine>,
+    /// Whether `word-spacing` or `letter-spacing` is negative. An advance can then be
+    /// negative too, so x can go back and forth in a line.
+    has_negative_spacing: bool,
 }
 
 impl<'a> FieldLayout<'a> {
@@ -331,7 +334,13 @@ impl<'a> FieldLayout<'a> {
                 rect,
             });
         }
-        Self { field, lines }
+        let is_negative = |spacing: Option<f32>| spacing.is_some_and(|spacing| spacing < 0.);
+        Self {
+            field,
+            lines,
+            has_negative_spacing: is_negative(style.word_spacing)
+                || is_negative(style.letter_spacing),
+        }
     }
 
     /// The x of a byte position of the painted text, or of the end of the line next to it.
@@ -379,22 +388,28 @@ impl<'a> FieldLayout<'a> {
             let painted = painted(&value, composition, byte);
             (self.x(line, painted.start), self.x(line, painted.end))
         };
-        // In a line x only grows with the position, or only shrinks. Each x adds up the
+        // Without a negative spacing, x only grows with the position in a line or only
+        // shrinks, so the nearest is next to where x passes the point. Each x adds up the
         // glyphs of the line, so ask for few of them.
-        let is_rtl = xs(part.end).1 < xs(part.start).0;
-        let next = boundaries.partition_point(|&byte| {
-            let (x, _) = xs(byte);
-            if is_rtl {
-                x > point.x
-            } else {
-                x < point.x
-            }
-        });
+        let candidates = if self.has_negative_spacing {
+            0..boundaries.len()
+        } else {
+            let is_rtl = xs(part.end).1 < xs(part.start).0;
+            let next = boundaries.partition_point(|&byte| {
+                let (x, _) = xs(byte);
+                if is_rtl {
+                    x > point.x
+                } else {
+                    x < point.x
+                }
+            });
+            next.saturating_sub(1)..boundaries.len().min(next + 1)
+        };
         let distance = |byte| {
             let (a, b) = xs(byte);
             (a.min(b) - point.x).max(point.x - a.max(b)).max(0.)
         };
-        boundaries[next.saturating_sub(1)..boundaries.len().min(next + 1)]
+        boundaries[candidates]
             .iter()
             .copied()
             .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))

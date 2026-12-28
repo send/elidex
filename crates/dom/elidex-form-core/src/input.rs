@@ -591,7 +591,7 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
 /// (`#11-form-length-utf16-units`).
 fn would_exceed_maxlength(state: &FormControlState) -> bool {
     if let Some(max) = state.maxlength {
-        state.char_count >= max
+        crate::selection::chars_outside_selection(state) >= max
     } else {
         false
     }
@@ -610,7 +610,14 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "Backspace" | "Delete" => KeyAction::None,
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
-                state.insert_at_cursor("\n");
+                if would_exceed_maxlength(state) {
+                    return KeyAction::None;
+                }
+                if crate::selection::has_selection(state) {
+                    state.replace_selection("\n");
+                } else {
+                    state.insert_at_cursor("\n");
+                }
                 KeyAction::Consumed
             } else if state.kind.is_single_line_text() || state.kind == FormControlKind::Number {
                 // Implicit form submission.

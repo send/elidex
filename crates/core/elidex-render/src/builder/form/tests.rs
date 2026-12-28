@@ -298,6 +298,30 @@ fn points_and_positions_agree() {
     check_positions(&field(TextInput, "אבג"), true);
 }
 
+/// The x of the boundaries goes forward and back, so none of them is found by halving.
+#[test]
+fn negative_spacing_finds_the_nearest_boundary() {
+    let (db, style, lb) = fixture();
+    for (value, word_spacing, letter_spacing) in
+        [("A A", Some(-16.), None), ("AAA", None, Some(-12.))]
+    {
+        let style = ComputedStyle {
+            word_spacing,
+            letter_spacing,
+            ..style.clone()
+        };
+        let state = field(FormControlKind::TextInput, value);
+        let layout = FieldLayout::new(&lb.content, &state, &style, &db);
+        let xs: Vec<f32> = (0..=3).map(|at| layout.x(&layout.lines[0], at)).collect();
+        assert!(!xs.is_sorted(), "{xs:?}");
+        assert!(!xs.iter().rev().is_sorted(), "{xs:?}");
+        for (at, &x) in xs.iter().enumerate() {
+            let found = layout.position_at(&state, Point::new(x, 1.));
+            assert_eq!(found, Some(at), "{value} {xs:?}");
+        }
+    }
+}
+
 #[test]
 fn a_point_on_ime_text_gives_the_insertion_point() {
     for (kind, value, cursor, ime) in [

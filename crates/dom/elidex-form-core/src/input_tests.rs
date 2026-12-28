@@ -1,5 +1,5 @@
 use super::*;
-use crate::FormControlKind;
+use crate::{FormControlKind, SelectionDirection};
 
 fn text_state(value: &str, cursor: usize) -> FormControlState {
     FormControlState {
@@ -734,10 +734,9 @@ fn readonly_selection_rejects_deletion_and_replacement() {
 #[test]
 fn navigation_keys_leave_a_selection_at_its_edges() {
     for (key, expected) in [("ArrowLeft", 1), ("ArrowRight", 3), ("Home", 0), ("End", 4)] {
-        // Backward, then forward.
-        for cursor in [1, 3] {
-            let mut s = text_state("abcd", cursor);
-            (s.selection_start, s.selection_end) = (1, 3);
+        for direction in [SelectionDirection::Backward, SelectionDirection::Forward] {
+            let mut s = text_state("abcd", 0);
+            s.set_selection_range(1, 3, direction);
             assert_eq!(
                 form_control_key_input_action(&mut s, key, key),
                 KeyAction::Consumed,
@@ -786,5 +785,30 @@ fn edits_leave_an_empty_selection_at_the_cursor() {
             (cursor, cursor),
             "{key}"
         );
+    }
+}
+
+#[test]
+fn enter_in_a_textarea_replaces_the_selection() {
+    use SelectionDirection::{Backward, Forward};
+    for (selection, maxlength, expected, value, cursor) in [
+        ((0, 1, Forward), None, KeyAction::Consumed, "\nbé", 1),
+        ((0, 1, Backward), None, KeyAction::Consumed, "\nbé", 1),
+        ((1, 4, Forward), None, KeyAction::Consumed, "a\n", 2),
+        // Only the text outside the selection counts, in characters.
+        ((1, 4, Forward), Some(3), KeyAction::Consumed, "a\n", 2),
+        ((1, 4, Forward), Some(1), KeyAction::None, "abé", 4),
+        ((4, 4, Forward), Some(4), KeyAction::Consumed, "abé\n", 5),
+        ((4, 4, Forward), Some(3), KeyAction::None, "abé", 4),
+    ] {
+        let mut s = textarea_state("abé", 0);
+        s.set_selection_range(selection.0, selection.1, selection.2);
+        s.maxlength = maxlength;
+        let case = format!("{selection:?} {maxlength:?}");
+        let action = form_control_key_input_action(&mut s, "Enter", "Enter");
+        assert_eq!(action, expected, "{case}");
+        assert_eq!(s.value, value, "{case}");
+        assert_eq!(s.cursor_pos, cursor, "{case}");
+        assert_eq!(s.char_count, value.chars().count(), "{case}");
     }
 }

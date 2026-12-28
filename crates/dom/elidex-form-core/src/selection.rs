@@ -33,6 +33,24 @@ impl FormControlState {
         };
     }
 
+    /// HTML §4.10.20, `selectionStart` setter, steps 2 to 4, with a byte offset: an end
+    /// before `start` moves there, and the direction stays.
+    pub fn set_selection_start(&mut self, start: usize) {
+        let end = self.selection_end.max(start);
+        self.set_selection_range(start, end, self.selection_direction);
+    }
+
+    /// HTML §4.10.20, `selectionEnd` setter, step 2, with a byte offset: the direction
+    /// stays, and a start behind `end` moves there.
+    pub fn set_selection_end(&mut self, end: usize) {
+        self.set_selection_range(self.selection_start, end, self.selection_direction);
+    }
+
+    /// HTML §4.10.20, `selectionDirection` setter, step 2: both ends stay.
+    pub fn set_selection_direction(&mut self, direction: SelectionDirection) {
+        self.set_selection_range(self.selection_start, self.selection_end, direction);
+    }
+
     /// Put the text entry cursor at `pos`, with no selection.
     pub fn set_cursor(&mut self, pos: usize) {
         self.set_selection_range(pos, pos, SelectionDirection::None);
@@ -104,6 +122,13 @@ pub fn select_all(state: &mut FormControlState) {
 #[must_use]
 pub fn has_selection(state: &FormControlState) -> bool {
     state.selection_start != state.selection_end
+}
+
+/// The count of Unicode scalars of the value that an edit over the selection keeps.
+pub(crate) fn chars_outside_selection(state: &FormControlState) -> usize {
+    let (start, end) = state.safe_selection_range();
+    let selected = state.value()[start..end].chars().count();
+    state.char_count.saturating_sub(selected)
 }
 
 /// Get the selected text.
@@ -349,6 +374,26 @@ mod tests {
             let mut s = text_state("aébc");
             s.set_selection_range(range.0, range.1, range.2);
             assert_eq!(ends(&s), expected, "{range:?}");
+        }
+    }
+
+    #[test]
+    fn setting_one_part_of_the_selection_keeps_the_others() {
+        use SelectionDirection::{Backward, Forward, None};
+        type Set = fn(&mut FormControlState);
+        let cases: [(Set, _); 6] = [
+            (|s| s.set_selection_start(2), (2, 3, Backward, 2)),
+            (|s| s.set_selection_start(4), (4, 4, Backward, 4)),
+            (|s| s.set_selection_end(4), (1, 4, Backward, 1)),
+            (|s| s.set_selection_end(0), (0, 0, Backward, 0)),
+            (|s| s.set_selection_direction(Forward), (1, 3, Forward, 3)),
+            (|s| s.set_selection_direction(None), (1, 3, None, 3)),
+        ];
+        for (index, (set, expected)) in cases.into_iter().enumerate() {
+            let mut s = text_state("abcdef");
+            s.set_selection_range(1, 3, Backward);
+            set(&mut s);
+            assert_eq!(ends(&s), expected, "case {index}");
         }
     }
 

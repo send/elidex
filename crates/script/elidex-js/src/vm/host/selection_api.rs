@@ -183,9 +183,7 @@ pub(super) fn set_selection_start(
         // to `value.len()` for over-length input (= spec "set it to the
         // length"), so no separate UTF-16-length clamp is needed.
         let byte = utf16_to_byte_offset(&state.value(), n);
-        let end = state.selection_end().max(byte);
-        let direction = state.selection_direction();
-        state.set_selection_range(byte, end, direction);
+        state.set_selection_start(byte);
     }
     Ok(())
 }
@@ -213,8 +211,7 @@ pub(super) fn set_selection_end(
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         // `n` is a UTF-16 code-unit offset (HTML §4.10.20) → byte.
         let byte = utf16_to_byte_offset(&state.value(), n);
-        let (start, direction) = (state.selection_start(), state.selection_direction());
-        state.set_selection_range(start, byte, direction);
+        state.set_selection_end(byte);
     }
     Ok(())
 }
@@ -249,8 +246,7 @@ pub(super) fn set_selection_direction(
     });
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        let (start, end) = (state.selection_start(), state.selection_end());
-        state.set_selection_range(start, end, dir);
+        state.set_selection_direction(dir);
     }
 }
 

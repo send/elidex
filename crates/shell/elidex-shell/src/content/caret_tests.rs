@@ -4,8 +4,9 @@ use elidex_ecs::Entity;
 use elidex_form::FormControlState;
 use elidex_plugin::{LayoutBox, Point, Rect, Vector};
 
-use super::iframe::{self, IframeHandle};
+use super::iframe::{self, BrowserToIframe, IframeHandle};
 use super::test_support::{build_test_content_state, by_id, eval, user_key, Browser};
+use super::user_activation_tests::move_to_thread;
 use super::{event_handlers, scroll, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
 use crate::PipelineResult;
@@ -189,6 +190,19 @@ fn a_press_acts_on_what_the_mousedown_listener_left() {
 }
 
 #[test]
+fn a_press_leaves_the_cursor_of_a_control_whose_fieldset_its_listener_disables() {
+    let (mut state, _browser) = setup(&format!("<fieldset id=set>{INPUT}</fieldset>"));
+    let point = after(field(&state.pipeline));
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('f').addEventListener('mousedown', () => \
+         document.getElementById('set').setAttribute('disabled', ''));",
+    );
+    press(&mut state, point);
+    assert_eq!(cursor(&state.pipeline), 0);
+}
+
+#[test]
 fn a_press_in_a_textarea_picks_the_line() {
     let (mut state, _browser) = setup("<textarea id=f>ab\ncd</textarea>");
     let first = after(field(&state.pipeline));
@@ -322,6 +336,40 @@ fn a_press_in_a_frame_of_another_thread_moves_the_cursor() {
         assert_eq!((control.selection_start(), control.selection_end()), (0, 9));
         assert_eq!(control.cursor_pos(), 0);
     });
+}
+
+/// The parent maps the press through the transform of the frame before it sends it.
+#[test]
+fn a_press_in_a_transformed_frame_of_another_thread_moves_the_cursor() {
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><body><iframe id=frame style='display: block; width: 400px; \
+         height: 200px; border: 0; transform-origin: 0 0; \
+         transform: translate(100px, 50px) scale(2)' srcdoc=''></iframe>",
+        CSS,
+    );
+    let child = move_to_thread(&mut state, "frame");
+    let (mut thread, _browser) = setup(INPUT);
+    let field = field(&thread.pipeline);
+    for (point, expected) in [(after(field), 9), (before(field), 0)] {
+        press(
+            &mut state,
+            Point::new(100. + 2. * point.x, 50. + 2. * point.y),
+        );
+        let clicks = std::iter::from_fn(|| child.try_recv().ok());
+        let sent = clicks.filter_map(|message| match message {
+            BrowserToIframe::MouseClick(click) => Some(click),
+            _ => None,
+        });
+        let [sent] = &sent.collect::<Vec<_>>()[..] else {
+            panic!("one click is sent to the frame thread")
+        };
+        let error = sent.point - point;
+        assert!(error.x.abs() < 0.01 && error.y.abs() < 0.01, "{sent:?}");
+        let error = sent.client_point - point.to_f64();
+        assert!(error.x.abs() < 0.01 && error.y.abs() < 0.01, "{sent:?}");
+        iframe::dispatch_click_in_pipeline(&mut thread.pipeline, sent);
+        assert_eq!(cursor(&thread.pipeline), expected);
+    }
 }
 
 /// Run `script`, then press behind the text of the first of two controls, `f` and `g`: in
