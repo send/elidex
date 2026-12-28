@@ -72,6 +72,13 @@ def git_env():
 
 
 class Scratch(unittest.TestCase):
+    scan_error = mod.ScanError
+
+    def red(self, control, *a, **kw):
+        """The control fails: a wrong classification, or a scan that stops (ScanError)."""
+        with self.assertRaises((AssertionError, self.scan_error)):
+            control(self, *a, **kw)
+
     def repo(self, files):
         d = tempfile.mkdtemp(prefix="rcr-")
         self.addCleanup(shutil.rmtree, d, True)
@@ -752,11 +759,6 @@ def regex_without(verb):
 
 
 class Mutants(Scratch):
-    def red(self, control, *a, **kw):
-        """The control fails: a wrong classification, or a scan that stops (ScanError)."""
-        with self.assertRaises((AssertionError, mod.ScanError)):
-            control(self, *a, **kw)
-
     def test_M_extent(self):
         with mock.patch.object(mod.Src, "cfg_is_test", lambda self, body: False):
             self.red(c_inline)

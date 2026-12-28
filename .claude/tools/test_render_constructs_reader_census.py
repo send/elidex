@@ -181,10 +181,7 @@ class Controls(base.Scratch):
 
 
 class Mutants(base.Scratch):
-    def red(self, control, *a, **kw):
-        """The control fails: a wrong classification, or a scan that stops (ScanError)."""
-        with self.assertRaises((AssertionError, census.ratchet.ScanError)):
-            control(self, *a, **kw)
+    scan_error = census.ratchet.ScanError
 
     def test_M_census(self):
         """Mutants of the census: each turns its control red."""

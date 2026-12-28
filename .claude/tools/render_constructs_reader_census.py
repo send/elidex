@@ -55,8 +55,7 @@ READER_ACCESSORS = {
 CHECKED_CHILDREN_DIRECTION = CHILD  # `checked_[a-z_]*children`
 # The umbrella's expression takes these names after `.` or `:`, and the three helpers bare.
 _BARE_HELPERS = ("composed_children_flat", "compatibility_children", "flatten_contents")
-_PREFIXED = sorted((n for n in READER_ACCESSORS if n not in ("composed_children_flat", "compatibility_children", "flatten_contents")),
-                   key=len, reverse=True)
+_PREFIXED = sorted((n for n in READER_ACCESSORS if n not in _BARE_HELPERS), key=len, reverse=True)
 READER_RE = re.compile(r"[.:]\s*(%s|checked_[a-z_]*children)\s*\(|(?<![A-Za-z0-9_])(%s)\s*\(" % (
     "|".join(_PREFIXED), "|".join(_BARE_HELPERS)))
 
