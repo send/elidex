@@ -444,8 +444,10 @@ fn t8_closed_connections_leave_the_list() {
         assert!(vm.inner.connections_to("many").0.is_empty());
         vm.inner.idb_unfinished.connections.push(many);
 
-        call_only(vm, "many.close();");
-        assert_eq!(finish(vm), "2:upgradeneeded 1,2:success");
+        assert_eq!(
+            run_logged(vm, "many.close();"),
+            "2:upgradeneeded 1,2:success"
+        );
         assert!(eval_bool(vm, "keep.every((db) => db.name === 'many')"));
     });
 }
@@ -455,7 +457,9 @@ fn t8_closed_connections_leave_the_list() {
 #[test]
 fn t8_a_listed_connection_is_collected_and_its_id_listed_once() {
     with_vm(|vm| {
-        open_stores(vm, "d", "'s'");
+        // The listener does not refer to the request, which would keep both.
+        vm.eval("indexedDB.open('d', 1).onsuccess = (e) => { globalThis.d = e.target.result; };")
+            .unwrap();
         let old = signal_id(vm, "d");
         assert_eq!(vm.inner.idb_unfinished.connections, [old], "control");
         vm.eval("d = undefined;").unwrap();
