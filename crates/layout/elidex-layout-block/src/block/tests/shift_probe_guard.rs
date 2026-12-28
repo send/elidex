@@ -90,3 +90,40 @@ fn probe_shift_moves_only_what_a_probe_wrote() {
         assert!((y - moved_by).abs() < 0.01, "{written:?}: {y}");
     }
 }
+
+#[test]
+fn box_parent_projects_a_shift_on_the_container_axes() {
+    use elidex_ecs::Attributes;
+    use elidex_plugin::{ComputedStyle, Display, WritingMode};
+    for vertical in [false, true] {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let wrapper = dom.create_element_ownerless_fixture("span", Attributes::default());
+        let text = dom.create_text_ownerless_fixture("x");
+        assert!(dom.append_child(parent, wrapper));
+        assert!(dom.append_child(wrapper, text));
+        for (node, display, is_vertical) in [
+            (parent, Display::Block, vertical),
+            (wrapper, Display::Contents, !vertical),
+        ] {
+            let style = ComputedStyle {
+                display,
+                writing_mode: if is_vertical {
+                    WritingMode::VerticalRl
+                } else {
+                    WritingMode::HorizontalTb
+                },
+                ..Default::default()
+            };
+            dom.world_mut().insert_one(node, style).unwrap();
+        }
+        dom.put_output(text, flow_at(100., 200., text), Placement::Definitive);
+        shift_descendants(&mut dom, &[text], Vector::new(40., 70.), false);
+        let (block, inline) = flow_coords(&dom, text);
+        let (b, i) = if vertical { (140., 270.) } else { (170., 240.) };
+        assert!(
+            (block - b).abs() < 0.01 && (inline - i).abs() < 0.01,
+            "{block}/{inline}"
+        );
+    }
+}
