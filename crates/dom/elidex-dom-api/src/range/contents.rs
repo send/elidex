@@ -30,7 +30,13 @@ struct Cut {
     data: DomString,
 }
 
-fn cut(dom: &EcsDom, source: Entity, from: usize, to: Option<usize>) -> Result<Option<Cut>> {
+fn cut(
+    dom: &EcsDom,
+    source: Entity,
+    from: usize,
+    to: Option<usize>,
+    collapsed: bool,
+) -> Result<Option<Cut>> {
     let kind = dom.node_kind(source).ok_or_else(invalid_range)?;
     match kind {
         NodeKind::ProcessingInstruction => {
@@ -47,6 +53,9 @@ fn cut(dom: &EcsDom, source: Entity, from: usize, to: Option<usize>) -> Result<O
     let comment = dom.world().get::<&CommentData>(source).is_ok();
     if text == comment || comment != (kind == NodeKind::Comment) {
         return Err(invalid_range());
+    }
+    if collapsed {
+        return Ok(None);
     }
     let old = crate::char_data::get_char_data(source, dom)?;
     let data = old
@@ -103,11 +112,18 @@ impl Output<'_> {
         let resolved = resolve((&range).into(), self.dom).ok_or_else(invalid_range)?;
         let (start, from) = resolved.bounds.start;
         let (end, to) = resolved.bounds.end;
-        let first = cut(self.dom, start, from, (start == end).then_some(to))?;
+        let collapsed = resolved.bounds.start == resolved.bounds.end;
+        let first = cut(
+            self.dom,
+            start,
+            from,
+            (start == end).then_some(to),
+            collapsed,
+        )?;
         let last = if start == end {
             None
         } else {
-            cut(self.dom, end, 0, Some(to))?
+            cut(self.dom, end, 0, Some(to), false)?
         };
         let roots = contained_roots(&resolved);
         // Step 11 in both algorithms. Do not publish the collapse on rejection.
@@ -121,7 +137,7 @@ impl Output<'_> {
             });
         }
         let fragment = self.fragment(start);
-        if resolved.bounds.start == resolved.bounds.end {
+        if collapsed {
             return Ok(fragment);
         }
         if start == end {
@@ -161,8 +177,16 @@ impl Output<'_> {
     fn data(&mut self, fragment: Entity, cut: Cut) -> Result<()> {
         let copy = self.copy(cut.source, false)?;
         let len = cut.data.len();
-        apply_replace_data(self.dom, copy, 0, cut.old.len(), &cut.data, cut.old.clone())
-            .ok_or_else(invalid_range)?;
+        // The new copy is still private. Its initialization record is discarded.
+        apply_replace_data(
+            self.dom,
+            copy,
+            0,
+            cut.old.len(),
+            &cut.data,
+            DomString::default(),
+        )
+        .ok_or_else(invalid_range)?;
         self.append(fragment, copy)?;
         if self.mode == Mode::Extract {
             let record = apply_replace_data(

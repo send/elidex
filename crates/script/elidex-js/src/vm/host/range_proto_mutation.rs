@@ -125,3 +125,39 @@ pub(super) fn native_range_create_contextual_fragment(
          HTML-parser wiring for fragment parsing is not yet implemented.",
     ))
 }
+
+#[test]
+fn contents_commits_removal_before_error() {
+    use crate::vm::test_helpers::{eval_str, with_page};
+    use elidex_script_session::{apply_remove_child, DomApiError, DomApiErrorKind};
+
+    with_page(|vm| {
+        let fail = vm.inner.create_native_function("fail", |ctx, this, _| {
+            contents(ctx, this, "extractContents", |live, dom, records| {
+                let parent = live.read(dom).unwrap().start_container;
+                let child = dom.get_first_child(parent).unwrap();
+                records.push(apply_remove_child(dom, parent, child).unwrap());
+                Err(DomApiError {
+                    kind: DomApiErrorKind::InvalidStateError,
+                    message: "failure after removal".into(),
+                })
+            })
+        });
+        vm.set_global("fail", JsValue::Object(fail));
+        let got = eval_str(
+            vm,
+            r"
+            var p=document.createElement('p'), i=document.createElement('i');
+            p.appendChild(i);
+            var r=document.createRange(); r.selectNodeContents(p);
+            var observer=new MutationObserver(function(){});
+            observer.observe(p,{childList:true});
+            var error='';
+            try {fail.call(r)} catch(e){error=e.name}
+            var records=observer.takeRecords();
+            [error,records.length,records.length===1 && records[0].removedNodes[0]===i].join(':')
+        ",
+        );
+        assert_eq!(got, "InvalidStateError:1:true");
+    });
+}

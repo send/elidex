@@ -471,3 +471,37 @@ fn one_resolution_per_call() {
         }
     }
 }
+
+#[test]
+fn right_prefix_precedes_empty_partial_child() {
+    for extract in [false, true] {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let left = el(&mut dom, parent, "a");
+        let x = el(&mut dom, left, "x");
+        let middle = el(&mut dom, parent, "m");
+        let right = el(&mut dom, parent, "b");
+        let y = el(&mut dom, right, "y");
+        let end = el(&mut dom, right, "c");
+        let live = registered(&mut dom, span(left, 0, end, 0));
+        let mut records = Vec::new();
+        let fragment = if extract {
+            live.extract_contents(&mut dom, &mut records)
+        } else {
+            live.clone_contents(&mut dom, &mut records)
+        }
+        .unwrap();
+        let [first, center, last]: [Entity; 3] = dom.children(fragment).try_into().unwrap();
+        let [prefix, terminal]: [Entity; 2] = dom.children(last).try_into().unwrap();
+        let [child]: [Entity; 1] = dom.children(first).try_into().unwrap();
+        for (copy, source, tag) in [(first, left, "a"), (last, right, "b"), (terminal, end, "c")] {
+            assert!(dom.has_tag(copy, tag));
+            assert_ne!(copy, source);
+        }
+        assert!(dom.children(terminal).is_empty());
+        for (node, source, tag) in [(child, x, "x"), (center, middle, "m"), (prefix, y, "y")] {
+            assert!(dom.has_tag(node, tag));
+            assert_eq!(node == source, extract);
+        }
+    }
+}
