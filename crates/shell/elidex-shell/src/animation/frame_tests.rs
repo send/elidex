@@ -729,6 +729,25 @@ fn call_setup_listener(p: &mut PipelineResult) {
     }
 }
 
+/// Calls the global function `setup` in the middle of a frame. It is no callback
+/// of the page, so its microtasks stay pending.
+#[allow(unsafe_code)]
+fn call_setup_function(p: &mut PipelineResult) {
+    use elidex_js::vm::value::JsValue;
+    use elidex_script_session::{HostDriver, ScriptContext};
+    let mut ctx = ScriptContext::new(&mut p.session, &mut p.dom, p.document);
+    // SAFETY: the exclusive pipeline borrow is held throughout this bracket.
+    unsafe {
+        p.runtime.with_bound(&mut ctx, |engine, _| {
+            let vm = engine.vm();
+            let Some(JsValue::Object(setup)) = vm.get_global("setup") else {
+                panic!("setup is a function");
+            };
+            vm.call(setup, JsValue::Undefined, &[]).unwrap();
+        });
+    }
+}
+
 #[test]
 fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
     let mut p = build_pipeline_interactive("<main></main>", "");
@@ -766,9 +785,9 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     );
     let origin = clock(&mut p);
     p.advance_animation_frame(origin + Duration::from_millis(500));
-    eval(&mut p,"var t=document.getElementById('t'); t.addEventListener('setup',()=>queueMicrotask(()=>{document.body.append('x','y')})); t.addEventListener('animationend',()=>{t.setAttribute('ended','1');document.body.append('a','b')});");
+    eval(&mut p,"var t=document.getElementById('t'); globalThis.setup=()=>queueMicrotask(()=>{document.body.append('x','y')}); t.addEventListener('animationend',()=>{t.setAttribute('ended','1');document.body.append('a','b')});");
     p.dom.set_before_despawn(capture);
-    p.after_animation_production(call_setup_listener);
+    p.after_animation_production(call_setup_function);
     let end = origin + Duration::from_secs(1);
     assert!(p.advance_animation_frame(end));
     let first = frames(&p);

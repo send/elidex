@@ -16,9 +16,7 @@
 
 use crate::vm::event_state::EventInterface;
 use elidex_plugin::EventPhase;
-use elidex_script_session::event_dispatch::phases::{
-    run_phases, Checkpoint, ListenerDriver, PhaseDriver,
-};
+use elidex_script_session::event_dispatch::phases::{run_phases, ListenerDriver, PhaseDriver};
 use elidex_script_session::event_dispatch::{
     build_propagation_path, final_targets, DispatchEvent, DispatchFlags, EventPathItem,
     FinalTargets, ListenerPlanEntry, RelatedEndpoint,
@@ -215,8 +213,6 @@ impl<S> VmDriver<'_, '_, S> {
 }
 
 impl PhaseDriver<EventPathItem> for VmDriver<'_, '_, NodeState> {
-    const CHECKPOINT: Checkpoint = Checkpoint::AfterPrune;
-
     fn halted(&self) -> bool {
         let flags = self.state.local.flags;
         flags.propagation_stopped || flags.immediate_propagation_stopped
@@ -339,13 +335,7 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
         callable: ObjectId,
     ) -> Result<(), ScriptFailure> {
         let vm = &mut *self.ctx.vm;
-        let result = vm.call_event_listener(
-            callable,
-            current,
-            self.event_id,
-            entry.is_handler,
-            super::super::VmInner::invoke_callback,
-        );
+        let result = vm.call_event_listener(callable, current, self.event_id, entry.is_handler);
         result.map_err(|error| {
             vm.report_exception("JS Listener Error", &error);
             ScriptFailure
@@ -354,10 +344,6 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
 
     fn prune(&mut self, id: ListenerId) {
         self.ctx.vm.remove_listener_and_prune_back_ref(id);
-    }
-
-    fn checkpoint(&mut self) {
-        self.ctx.vm.drain_microtasks();
     }
 }
 

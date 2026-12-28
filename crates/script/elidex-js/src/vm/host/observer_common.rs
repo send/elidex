@@ -281,13 +281,12 @@ pub(crate) fn deliver_to_observer_callbacks<R, L, P, B>(
         // between `build` and the call, and nothing reads it after.  The
         // batch root already covers `instance` + `callback`.
         let records_arr = build(&mut frame, prepared);
-        if let Err(err) = frame.call(binding.callback, observer_val, &[records_arr, observer_val]) {
+        let args = [records_arr, observer_val];
+        if let Err(err) = frame.invoke_callback(binding.callback, observer_val, &args, |_, v| Ok(v))
+        {
             // Embedder-side diagnostic channel is deferred to
-            // `#11-embedder-diagnostic-channel`; until then this
-            // matches the boa-side stderr report path so the
-            // four observer-family callsites (Mutation / Resize
-            // / Intersection / MediaQuery) stay consistent.
-            eprintln!("[JS Observer Error] {err:?}");
+            // `#11-embedder-diagnostic-channel`.
+            frame.write_to_console(&format!("[JS Observer Error] {err:?}"));
         }
     }
     drop(frame);

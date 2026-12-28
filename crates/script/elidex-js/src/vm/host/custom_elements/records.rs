@@ -36,23 +36,24 @@ use std::sync::PoisonError;
 use super::super::super::VmInner;
 
 impl VmInner {
-    /// Convert externally-delivered `MutationRecord`s into custom-element
-    /// reactions and enqueue them on their elements, using the
-    /// single [`elidex_custom_elements`] classification (H1). Enqueue
-    /// only — the caller (`deliver_mutation_records`) leaves draining to
-    /// the shell's post-deliver `drain_reactions`.
+    /// Convert one externally-delivered `MutationRecord` into custom-element
+    /// reactions, using the single [`elidex_custom_elements`] classification
+    /// (H1), and put them on the backup element queue (HTML §4.13.7 "enqueue
+    /// an element on the appropriate element queue" step 2: no operation of a
+    /// script is running). Its microtask runs them.
     ///
     /// A silent no-op when unbound (mirrors the sibling `notify_one` /
     /// `flush_ce_reactions` guards).
     pub(crate) fn enqueue_ce_reactions_from_records(
         &mut self,
-        records: &[elidex_script_session::MutationRecord],
+        record: &elidex_script_session::MutationRecord,
     ) {
         use elidex_script_session::MutationKind;
 
         if !self.is_bound() {
             return;
         }
+        let mark = self.element_queue_length();
         let host = self
             .host_data
             .as_deref_mut()
@@ -66,76 +67,76 @@ impl VmInner {
 
         let registry = registry_arc.lock().unwrap_or_else(PoisonError::into_inner);
         let mut reactions = Vec::new();
-        for record in records {
-            match record.kind {
-                // BOTH directions gate on the target's connectivity captured
-                // SYNCHRONOUSLY at mutation time (`record.parent_was_connected`),
-                // NOT re-derived at batch-final delivery — matching WHATWG DOM's
-                // insert/remove steps, which enqueue the reaction during the
-                // mutation itself:
-                //
-                // - added_nodes → connectedCallback: §4.2.3 insertion steps
-                //   "if parent is connected" is evaluated AT INSERTION. A
-                //   delivery-time `is_connected(target)` would miss a transient
-                //   connected insert whose parent a LATER same-batch record
-                //   detaches (the add-side twin of the remove-side bug).
-                // - removed_nodes → disconnectedCallback: `#concept-node-remove`
-                //   step 12 `isParentConnected`, captured pre-removal.
-                //
-                // The parent's own connectedness is unchanged by adding/removing
-                // its children, so ONE captured value (`is_connected(parent)` at
-                // the apply site) serves both gates. A `parent_was_connected ==
-                // false` ChildList record enqueues nothing (falls to `_` below).
-                // The subtree classification itself is shared (H1); only this
-                // connectivity gate lives here.
-                //
-                // Order: `disconnectedCallback` (removed) BEFORE `connectedCallback`
-                // (added). A coalesced record carrying both (`innerHTML` /
-                // `replaceChild` / `replaceChildren`) mirrors §4.2.3 "replace",
-                // which removes the old children (step 11 → disconnected) BEFORE
-                // inserting the new ones (step 13 → connected); a page must not
-                // observe the replacement connected before the replaced element is
-                // disconnected.
-                MutationKind::ChildList if record.parent_was_connected => {
-                    for &removed in &record.removed_nodes {
-                        reactions.extend(elidex_custom_elements::classify_disconnected_subtree(
-                            removed, dom,
-                        ));
-                    }
-                    for &added in &record.added_nodes {
-                        reactions.extend(elidex_custom_elements::classify_connected_subtree(
-                            added, dom, &registry,
-                        ));
-                    }
+        match record.kind {
+            // BOTH directions gate on the target's connectivity captured
+            // SYNCHRONOUSLY at mutation time (`record.parent_was_connected`),
+            // NOT re-derived at batch-final delivery — matching WHATWG DOM's
+            // insert/remove steps, which enqueue the reaction during the
+            // mutation itself:
+            //
+            // - added_nodes → connectedCallback: §4.2.3 insertion steps
+            //   "if parent is connected" is evaluated AT INSERTION. A
+            //   delivery-time `is_connected(target)` would miss a transient
+            //   connected insert whose parent a LATER same-batch record
+            //   detaches (the add-side twin of the remove-side bug).
+            // - removed_nodes → disconnectedCallback: `#concept-node-remove`
+            //   step 12 `isParentConnected`, captured pre-removal.
+            //
+            // The parent's own connectedness is unchanged by adding/removing
+            // its children, so ONE captured value (`is_connected(parent)` at
+            // the apply site) serves both gates. A `parent_was_connected ==
+            // false` ChildList record enqueues nothing (falls to `_` below).
+            // The subtree classification itself is shared (H1); only this
+            // connectivity gate lives here.
+            //
+            // Order: `disconnectedCallback` (removed) BEFORE `connectedCallback`
+            // (added). A coalesced record carrying both (`innerHTML` /
+            // `replaceChild` / `replaceChildren`) mirrors §4.2.3 "replace",
+            // which removes the old children (step 11 → disconnected) BEFORE
+            // inserting the new ones (step 13 → connected); a page must not
+            // observe the replacement connected before the replaced element is
+            // disconnected.
+            MutationKind::ChildList if record.parent_was_connected => {
+                for &removed in &record.removed_nodes {
+                    reactions.extend(elidex_custom_elements::classify_disconnected_subtree(
+                        removed, dom,
+                    ));
                 }
-                MutationKind::Attribute => {
-                    if let Some(name) = record.attribute_name.as_ref() {
-                        // The record carries `old_value`; the new value is
-                        // the current DOM state (the record is delivered
-                        // post-mutation).
-                        let new_value = dom
-                            .world()
-                            .get::<&elidex_ecs::Attributes>(record.target)
-                            .ok()
-                            .and_then(|attrs| attrs.get(name).cloned());
-                        if let Some(reaction) = elidex_custom_elements::classify_attribute_change(
-                            record.target,
-                            name,
-                            record.old_value.as_ref(),
-                            new_value.as_ref(),
-                            dom,
-                            &registry,
-                        ) {
-                            reactions.push(reaction);
-                        }
-                    }
+                for &added in &record.added_nodes {
+                    reactions.extend(elidex_custom_elements::classify_connected_subtree(
+                        added, dom, &registry,
+                    ));
                 }
-                // CharacterData / CssRule carry no CE lifecycle reaction.
-                _ => {}
             }
+            MutationKind::Attribute => {
+                if let Some(name) = record.attribute_name.as_ref() {
+                    // The record carries `old_value`; the new value is
+                    // the current DOM state (the record is delivered
+                    // post-mutation).
+                    let new_value = dom
+                        .world()
+                        .get::<&elidex_ecs::Attributes>(record.target)
+                        .ok()
+                        .and_then(|attrs| attrs.get(name).cloned());
+                    if let Some(reaction) = elidex_custom_elements::classify_attribute_change(
+                        record.target,
+                        name,
+                        record.old_value.as_ref(),
+                        new_value.as_ref(),
+                        dom,
+                        &registry,
+                    ) {
+                        reactions.push(reaction);
+                    }
+                }
+            }
+            // CharacterData / CssRule carry no CE lifecycle reaction.
+            _ => {}
         }
         for reaction in reactions {
             elidex_custom_elements::enqueue_reaction(dom, &queues, &registry, reaction);
         }
+        drop(registry);
+        self.defer_ce_reactions(mark);
     }
 }

@@ -47,7 +47,7 @@ pub(super) fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
     .unwrap();
     let go = signal_id(vm, "go");
     vm.inner
-        .invoke_callback(go, JsValue::Undefined, &[])
+        .invoke_callback(go, JsValue::Undefined, &[], |_, v| Ok(v))
         .unwrap();
     assert!(!vm.inner.pending_tasks.is_empty(), "control: task queued");
     arm_gc_at_alloc(vm, k);

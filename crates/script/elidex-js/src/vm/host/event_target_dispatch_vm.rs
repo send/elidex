@@ -20,7 +20,7 @@
 
 use crate::vm::event_state::EventData;
 use elidex_plugin::EventPhase;
-use elidex_script_session::event_dispatch::phases::{run_phases, Checkpoint, PhaseDriver};
+use elidex_script_session::event_dispatch::phases::{run_phases, PhaseDriver};
 use elidex_script_session::event_dispatch::ListenerPlanEntry;
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
@@ -132,7 +132,6 @@ fn vm_propagation_halted(vm: &VmInner, event_id: ObjectId) -> bool {
 }
 
 impl PhaseDriver<ObjectId> for VmDriver<'_, '_, String> {
-    const CHECKPOINT: Checkpoint = Checkpoint::CallbackOnly;
     const ENTER_EMPTY: bool = true;
 
     fn halted(&self) -> bool {

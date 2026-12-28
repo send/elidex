@@ -315,12 +315,7 @@ impl ScriptEngine for ElidexJsEngine {
         invoke(frame.0);
     }
 
-    fn finish_event_listener(&mut self, event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
-        // HTML §8.1.4.4 clean up after running script, step 3. The callback's
-        // Promise jobs still run in the passive listener when the stack empties.
-        if self.vm.inner.execution_context_stack_is_empty() {
-            self.run_microtasks(ctx);
-        }
+    fn finish_event_listener(&mut self, event: &mut DispatchEvent) {
         if let Some(&Some(id)) = self.dispatches.last() {
             self.vm.inner.leave_ua_listener(id, event);
         }
@@ -404,20 +399,16 @@ impl ScriptEngine for ElidexJsEngine {
             id
         };
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let called = g.call_event_listener(
-            listener_obj_id,
-            current_wrapper,
-            event_obj_id,
-            is_handler,
-            crate::vm::VmInner::call,
-        );
+        let called =
+            g.call_event_listener(listener_obj_id, current_wrapper, event_obj_id, is_handler);
         drop(g);
-        // A standalone call has no dispatch frame or listener checkpoint.
+        // A standalone call has no dispatch frame that keeps the event for
+        // `finish_event_listener`.
         if self.dispatches.is_empty() {
             self.vm.inner.leave_ua_listener(event_obj_id, event);
         }
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
-        // is reported through `VmInner::report_exception`.
+        // is reported, after the microtask checkpoint of its own cleanup.
         called.map_err(|err| {
             self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure

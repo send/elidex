@@ -310,6 +310,9 @@ pub(crate) struct VmInner {
     /// the cleanup restore to write back. Pre-D-17b-r2 the analogous
     /// root was `CallFrame::saved_completion`.
     pub(crate) saved_completion_stack: Vec<JsValue>,
+    /// What [`Self::write_to_console`] wrote, and the marks of a test's script.
+    #[cfg(test)]
+    pub(crate) console_lines: Vec<String>,
     /// The most recently thrown/caught exception value (for PushException).
     pub(crate) current_exception: JsValue,
     /// xorshift64 PRNG state for `Math.random()`.
