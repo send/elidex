@@ -121,3 +121,50 @@ fn offset_size_unions_line_fragments_and_counts_the_border() {
         },
     );
 }
+
+#[test]
+fn offsets_use_the_first_fragment_and_parent_padding_edge() {
+    with_layout(
+        |_, dom, doc| {
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+            let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+            assert!(dom.append_child(doc, html));
+            assert!(dom.append_child(html, body));
+            assert!(dom.append_child(body, span));
+            dom.screen_layout_pass(|dom| {
+                assert!(dom.put_output(
+                    body,
+                    LayoutBox {
+                        content: Rect::new(20., 30., 100., 80.),
+                        padding: EdgeSizes::new(3., 0., 0., 4.),
+                        border: EdgeSizes::new(9., 0., 0., 8.),
+                        ..Default::default()
+                    },
+                    elidex_ecs::Placement::Definitive
+                ));
+                assert!(dom.put_output(
+                    span,
+                    InlineClientRects(vec![
+                        Rect::new(40., 32., 40., 8.),
+                        Rect::new(5., 42., 15., 9.),
+                    ]),
+                    elidex_ecs::Placement::Definitive
+                ));
+            });
+        },
+        |vm| {
+            assert_eq!(eval_str(vm, "var b=document.body,s=b.firstChild;
+                [s.offsetParent===b,s.offsetLeft,s.offsetTop,b.offsetParent===null,b.offsetTop,b.offsetLeft].join(',')"),
+                "true,24,5,true,0,0");
+            assert_eq!(
+                eval_str(
+                    vm,
+                    "var n=document.createElement('i');b.appendChild(n);
+                [n.offsetParent===null,n.offsetLeft,n.offsetTop].join(',')"
+                ),
+                "true,0,0"
+            );
+        },
+    );
+}

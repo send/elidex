@@ -5,7 +5,7 @@ use elidex_plugin::{BoxModel, Display};
 use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
 use elidex_plugin::{InlineClientRects, Rect};
 
-use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
+use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
 // ---------------------------------------------------------------------------
 // getBoundingClientRect
@@ -93,21 +93,21 @@ impl_layout_handler!(GetOffsetHeight, "offsetHeight.get", |dom, entity| {
     JsValue::Number(f64::from(offset_bounds(dom, entity).size.height.round()))
 });
 
-/// `element.offsetTop` — distance from top of offsetParent's content.
+/// `element.offsetTop` — distance from top of the offset parent's padding edge.
 pub struct GetOffsetTop;
 impl_layout_handler!(GetOffsetTop, "offsetTop.get", |dom, entity| {
     let (_, offset_y) = offset_from_parent(dom, entity);
-    JsValue::Number(f64::from(offset_y))
+    JsValue::Number(f64::from(offset_y.round()))
 });
 
-/// `element.offsetLeft` — distance from left of offsetParent's content.
+/// `element.offsetLeft` — distance from left of the offset parent's padding edge.
 pub struct GetOffsetLeft;
 impl_layout_handler!(GetOffsetLeft, "offsetLeft.get", |dom, entity| {
     let (offset_x, _) = offset_from_parent(dom, entity);
-    JsValue::Number(f64::from(offset_x))
+    JsValue::Number(f64::from(offset_x.round()))
 });
 
-/// `element.offsetParent` — nearest positioned ancestor, or null.
+/// CSSOM View §7, `HTMLElement.offsetParent`.
 pub struct GetOffsetParent;
 
 impl DomApiHandler for GetOffsetParent {
@@ -119,11 +119,15 @@ impl DomApiHandler for GetOffsetParent {
         &self,
         this: Entity,
         _args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         match find_offset_parent(dom, this) {
-            Some(parent) => Ok(JsValue::ObjectRef(parent.to_bits().get())),
+            Some(parent) => Ok(JsValue::ObjectRef(
+                session
+                    .get_or_create_wrapper(parent, ComponentKind::Element)
+                    .to_raw(),
+            )),
             None => Ok(JsValue::Null),
         }
     }
@@ -135,6 +139,18 @@ impl DomApiHandler for GetOffsetParent {
 
 // CSSOM View §§6–7 read the last layout until #11-forced-style-layout-flush-on-script-read.
 // elidex paints no scrollbars, so the scrollbar contribution on every edge is zero.
+fn is_document_body(dom: &EcsDom, entity: Entity) -> bool {
+    dom.has_tag(entity, "body")
+        && dom.is_html_namespace(entity)
+        && dom.get_parent(entity).is_some_and(|html| {
+            dom.has_tag(html, "html")
+                && dom
+                    .get_parent(html)
+                    .is_some_and(|p| dom.is_document_root(p))
+                && crate::char_data::first_body_or_frameset_child(dom, html) == Some(entity)
+        })
+}
+
 fn client_box(dom: &EcsDom, entity: Entity) -> Option<elidex_ecs::BoxFragment> {
     if dom
         .world()
@@ -388,43 +404,97 @@ fn get_padding_box(dom: &EcsDom, entity: Entity) -> (f32, f32, f32, f32) {
         })
 }
 
-/// Find the nearest positioned ancestor (offsetParent) per CSSOM View §6.
-///
-/// Returns `Some(body)` if no positioned ancestor is found, or `None` if the
-/// element has no parent (i.e., it is the root).
-fn find_offset_parent(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let mut current = dom.get_parent(entity)?;
-    let mut depth = 0;
-    loop {
-        if depth > elidex_ecs::MAX_ANCESTOR_DEPTH {
-            return None;
+// DOM §4.2.2: a slotted node must not expose a closed root's internal boxes.
+fn hidden_from(dom: &EcsDom, mut ancestor: Entity, entity: Entity) -> bool {
+    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+        let root = dom.find_tree_root(ancestor);
+        let Some(host) = dom.shadow_host(root) else {
+            return false;
+        };
+        if dom.is_host_including_ancestor_or_self(root, entity) {
+            return false;
         }
-        // Check if this ancestor is positioned (not static).
-        if let Ok(style) = dom.world().get::<&ComputedStyle>(current) {
-            if style.position != Position::Static {
-                return Some(current);
-            }
+        if dom
+            .world()
+            .get::<&elidex_ecs::ShadowRoot>(root)
+            .is_ok_and(|s| s.mode == elidex_ecs::ShadowRootMode::Closed)
+        {
+            return true;
         }
-        // Check if this is the body/html element (fallback offsetParent).
-        if let Ok(tag) = dom.world().get::<&elidex_ecs::TagType>(current) {
-            if tag.0 == "body" || tag.0 == "html" {
-                return Some(current);
-            }
-        }
-        current = dom.get_parent(current)?;
-        depth += 1;
+        ancestor = host;
     }
+    true
 }
 
-/// Compute offset from the offsetParent's border box origin.
-fn offset_from_parent(dom: &EcsDom, entity: Entity) -> (f32, f32) {
-    let (ex, ey, _, _) = get_border_box(dom, entity);
-    let parent = find_offset_parent(dom, entity);
-    let (px, py) = parent.map_or((0.0, 0.0), |p| {
-        let (x, y, _, _) = get_border_box(dom, p);
-        (x, y)
-    });
-    (ex - px, ey - py)
+fn first_border_box(dom: &EcsDom, entity: Entity) -> Option<Rect> {
+    let screen = dom.screen_geometry()?;
+    dom.output::<InlineClientRects>(entity)
+        .and_then(|lines| lines.0.first().copied())
+        .or_else(|| screen.principal_fragment(entity).map(|b| b.border_box()))
+}
+
+// CSSOM View §7, offsetParent steps 1–2. Layout records transforms but
+// does not yet publish the full fixed containing-block chain or effective zoom.
+fn find_offset_parent(dom: &mut EcsDom, entity: Entity) -> Option<Entity> {
+    first_border_box(dom, entity)?;
+    if is_document_body(dom, entity)
+        || dom
+            .get_parent(entity)
+            .is_some_and(|p| dom.is_document_root(p))
+    {
+        return None;
+    }
+    let position = dom
+        .world()
+        .get::<&ComputedStyle>(entity)
+        .map_or(Position::Static, |s| s.position);
+    let mut current = entity;
+    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+        current = dom.prepare_flat_tree_parent(current)?;
+        if dom.is_document_root(current) {
+            return None;
+        }
+        let (positioned, transformed) = dom
+            .world()
+            .get::<&ComputedStyle>(current)
+            .map_or((false, false), |s| {
+                (s.position != Position::Static, s.has_transform)
+            });
+        let table = position == Position::Static
+            && dom.is_html_namespace(current)
+            && dom.with_tag_name(current, |tag| matches!(tag, Some("td" | "th" | "table")));
+        if (transformed
+            || (position != Position::Fixed
+                && (positioned || table || is_document_body(dom, current))))
+            && first_border_box(dom, current).is_some()
+            && !hidden_from(dom, current, entity)
+        {
+            return Some(current);
+        }
+    }
+    None
+}
+
+// CSSOM View §7, offsetTop/Left steps 1–3, in untransformed document coordinates.
+fn offset_from_parent(dom: &mut EcsDom, entity: Entity) -> (f32, f32) {
+    let Some(first) = first_border_box(dom, entity) else {
+        return (0., 0.);
+    };
+    if is_document_body(dom, entity) {
+        return (0., 0.);
+    }
+    let Some(parent) = find_offset_parent(dom, entity) else {
+        return (first.origin.x, first.origin.y);
+    };
+    let origin = first_border_box(dom, parent).unwrap_or_default().origin;
+    let (left, top) = dom
+        .screen_geometry()
+        .and_then(|s| s.principal_fragment(parent))
+        .map_or((0., 0.), |lb| (lb.border.left, lb.border.top));
+    (
+        first.origin.x - origin.x - left,
+        first.origin.y - origin.y - top,
+    )
 }
 
 /// Compute accumulated scroll offset from all ancestor scroll containers.
@@ -515,6 +585,17 @@ mod tests {
         assert!((h - 64.0).abs() < f32::EPSILON);
     }
 
+    fn place_boxes(dom: &mut EcsDom, entities: &[Entity]) {
+        dom.screen_layout_pass(|d| {
+            for &node in entities {
+                let lb = LayoutBox {
+                    ..Default::default()
+                };
+                assert!(d.put_output(node, lb, elidex_ecs::Placement::Definitive));
+            }
+        });
+    }
+
     #[test]
     fn offset_parent_finds_positioned_ancestor() {
         let mut dom = EcsDom::new();
@@ -535,7 +616,8 @@ mod tests {
             },
         );
 
-        let op = find_offset_parent(&dom, child);
+        place_boxes(&mut dom, &[positioned, child]);
+        let op = find_offset_parent(&mut dom, child);
         assert_eq!(op, Some(positioned));
     }
 
@@ -544,13 +626,98 @@ mod tests {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
         let body = dom.create_element_ownerless_fixture("body", Attributes::default());
-        let _ = dom.append_child(root, body);
+        let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+        assert!(dom.append_child(root, html));
+        assert!(dom.append_child(html, body));
         let child = dom.create_element_ownerless_fixture("div", Attributes::default());
         let _ = dom.append_child(body, child);
 
         // No positioned ancestor — should fall back to body.
-        let op = find_offset_parent(&dom, child);
+        place_boxes(&mut dom, &[body, child]);
+        let op = find_offset_parent(&mut dom, child);
         assert_eq!(op, Some(body));
+    }
+
+    #[test]
+    fn offset_parent_table_fixed_and_transformed_cases() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let mut parent = doc;
+        let [html, body, table, child] = ["html", "body", "table", "div"].map(|tag| {
+            let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(dom.append_child(parent, node));
+
+            parent = node;
+            node
+        });
+        place_boxes(&mut dom, &[html, body, table, child]);
+        assert_eq!(find_offset_parent(&mut dom, html), None);
+        assert_eq!(find_offset_parent(&mut dom, body), None);
+        assert_eq!(find_offset_parent(&mut dom, child), Some(table));
+        dom.world_mut()
+            .insert_one(
+                child,
+                ComputedStyle {
+                    position: Position::Absolute,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(find_offset_parent(&mut dom, child), Some(body));
+        dom.world_mut()
+            .insert_one(
+                child,
+                ComputedStyle {
+                    position: Position::Fixed,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(find_offset_parent(&mut dom, child), None);
+        dom.world_mut()
+            .insert_one(
+                table,
+                ComputedStyle {
+                    has_transform: true,
+                    display: Display::Table,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(find_offset_parent(&mut dom, child), Some(table));
+    }
+
+    #[test]
+    fn offset_parent_never_exposes_a_closed_slot_ancestor() {
+        use elidex_ecs::ShadowRootMode;
+        for mode in [ShadowRootMode::Open, ShadowRootMode::Closed] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(doc, host));
+            let shadow = dom.attach_shadow(host, mode).unwrap();
+            let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+            assert!(dom.append_child(shadow, parent));
+            assert!(dom.append_child(parent, slot));
+            assert!(dom.append_child(host, child));
+            place_boxes(&mut dom, &[parent, child]);
+            dom.world_mut()
+                .insert_one(
+                    parent,
+                    ComputedStyle {
+                        position: Position::Relative,
+                        display: Display::Block,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                find_offset_parent(&mut dom, child),
+                (mode == ShadowRootMode::Open).then_some(parent)
+            );
+        }
     }
 
     #[test]

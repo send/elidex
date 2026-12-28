@@ -105,6 +105,15 @@ impl VmInner {
         self.install_ro_accessors(
             proto_id,
             &[
+                ("offsetParent", |ctx, this, _| {
+                    offset_metric(ctx, this, "offsetParent.get")
+                }),
+                ("offsetTop", |ctx, this, _| {
+                    offset_metric(ctx, this, "offsetTop.get")
+                }),
+                ("offsetLeft", |ctx, this, _| {
+                    offset_metric(ctx, this, "offsetLeft.get")
+                }),
                 ("offsetWidth", |ctx, this, _| {
                     offset_metric(ctx, this, "offsetWidth.get")
                 }),
