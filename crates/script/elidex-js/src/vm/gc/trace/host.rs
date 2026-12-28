@@ -572,6 +572,34 @@ pub(super) fn wasm_memory(
     }
 }
 
+// `WebAssembly.Table` (WASM JS API §5.4).  An exported table keeps its
+// instance, whose exports keep the wrappers of the functions the table holds:
+// `t.get(i)` finds them by looking them up, and refers to none itself.
+pub(super) fn wasm_table(
+    obj_idx: u32,
+    wasm_table_storage: &HashMap<ObjectId, crate::vm::wasm_payload::WasmTablePayload>,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    let payload = wasm_table_storage.get(&ObjectId(obj_idx));
+    if let Some(instance_id) = payload.and_then(|p| p.instance_id) {
+        mark_object(instance_id, obj_marks, work);
+    }
+}
+
+// `WebAssembly.Global` (WASM JS API §5.5), as `wasm_table`.
+pub(super) fn wasm_global(
+    obj_idx: u32,
+    wasm_global_storage: &HashMap<ObjectId, crate::vm::wasm_payload::WasmGlobalPayload>,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    let payload = wasm_global_storage.get(&ObjectId(obj_idx));
+    if let Some(instance_id) = payload.and_then(|p| p.instance_id) {
+        mark_object(instance_id, obj_marks, work);
+    }
+}
+
 // D-16 `#11-wasm-vm` (WASM JS API §5.6) — exported function.
 // Mark `instance_id` so the parent `WasmInstance` (and
 // through it the wasm module + linker state) survives for

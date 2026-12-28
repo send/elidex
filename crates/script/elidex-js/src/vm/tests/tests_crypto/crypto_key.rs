@@ -213,11 +213,10 @@ fn crypto_key_js_cache_pruned_on_gc() {
 }
 
 #[test]
-fn crypto_key_accessor_with_missing_side_store_entry_is_illegal_invocation() {
-    // Copilot #1 regression: a `CryptoKey` brand surviving WITHOUT its
-    // side-store entry (e.g. a reference retained across `Vm::unbind`,
-    // which clears the side-store) must surface as a TypeError, not a
-    // panic / stale-material read.
+fn crypto_key_accessor_with_missing_side_store_entry_is_invalid_state() {
+    // A `CryptoKey` whose side-store entry is gone (the release of the
+    // document clears the side-store) is still a `CryptoKey`: an
+    // InvalidStateError, not a TypeError, a panic or a stale-material read.
     use elidex_api_crypto::key::{CryptoKeyData, KeyAlgorithm, KeyMaterial, KeyType, KeyUsage};
     use elidex_api_crypto::HashAlgorithm;
 
@@ -242,7 +241,7 @@ fn crypto_key_accessor_with_missing_side_store_entry_is_illegal_invocation() {
         .eval("(() => { try { globalThis.k.type; return 'no-throw'; } catch (e) { return e.name; } })();")
         .unwrap();
     match r {
-        JsValue::String(sid) => assert_eq!(vm.get_string(sid), "TypeError"),
-        other => panic!("expected TypeError name, got {other:?}"),
+        JsValue::String(sid) => assert_eq!(vm.get_string(sid), "InvalidStateError"),
+        other => panic!("expected the name of an error, got {other:?}"),
     }
 }

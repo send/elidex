@@ -93,8 +93,15 @@ impl PipelineResult {
             return QueuedForOthers::default();
         }
         self.fire_unload();
-        let queued = self.take_queued_for_others();
+        // Each queue is taken after the last thing that adds to it. For the storage
+        // changes and the service worker requests that is the event, and the release
+        // empties the latter. The release runs the deletions that still wait, and each
+        // sends a `versionchange` (IndexedDB §5.3 step 6).
+        let mut queued = self.take_queued_for_others();
         self.destroy();
+        queued
+            .idb_versionchange_requests
+            .extend(self.runtime.take_pending_idb_versionchange_requests());
         queued
     }
 

@@ -347,4 +347,55 @@ impl CryptoKeyData {
     pub fn has_usage(&self, usage: KeyUsage) -> bool {
         self.usages.contains(&usage)
     }
+
+    /// The bytes of the key material.
+    pub fn retained_bytes(&self) -> usize {
+        match &self.material {
+            KeyMaterial::Raw(bytes) => bytes.len(),
+            KeyMaterial::Ec {
+                public_point: public,
+                private_scalar: private,
+            }
+            | KeyMaterial::Rsa {
+                public_spki_der: public,
+                private_pkcs8_der: private,
+            } => public.len() + private.as_ref().map_or(0, Vec::len),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_bytes_counts_every_part_of_the_material() {
+        let retained = |material| {
+            CryptoKeyData {
+                key_type: KeyType::Private,
+                extractable: false,
+                algorithm: KeyAlgorithm::Hkdf,
+                usages: Vec::new(),
+                material,
+            }
+            .retained_bytes()
+        };
+        assert_eq!(retained(KeyMaterial::Raw(vec![0; 5])), 5);
+        for (private, want) in [(None, 65), (Some(vec![0; 32]), 97)] {
+            assert_eq!(
+                retained(KeyMaterial::Ec {
+                    public_point: vec![0; 65],
+                    private_scalar: private.clone(),
+                }),
+                want
+            );
+            assert_eq!(
+                retained(KeyMaterial::Rsa {
+                    public_spki_der: vec![0; 65],
+                    private_pkcs8_der: private,
+                }),
+                want
+            );
+        }
+    }
 }

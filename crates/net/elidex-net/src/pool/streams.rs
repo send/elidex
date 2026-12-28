@@ -77,18 +77,32 @@ impl Flow {
         })
     }
 
+    #[cfg(test)]
+    pub(super) async fn first_unlimited(&self) -> Result<(), NetError> {
+        self.first(&mut super::WaitBudget::new(None)).await
+    }
+
     // Subscribe before checking so a concurrent SETTINGS or EOF cannot be lost.
-    pub(super) async fn first(&self) -> Result<(), NetError> {
+    pub(super) async fn first(&self, budget: &mut super::WaitBudget) -> Result<(), NetError> {
         let mut changes = self.state.subscribe();
-        while !self.reserve() {
-            if self.ended() || changes.changed().await.is_err() {
+        loop {
+            budget.check()?;
+            if self.reserve() {
+                return budget.leave();
+            }
+            budget.start();
+            if self.ended()
+                || tokio::select! {
+                    error = budget.timer() => return Err(error),
+                    result = changes.changed() => result.is_err(),
+                }
+            {
                 return Err(NetError::new(
                     NetErrorKind::Other,
                     "HTTP/2 closed before the first request",
                 ));
             }
         }
-        Ok(())
     }
     pub(crate) fn release(&self) {
         self.state.send_modify(|s| s.active -= 1);
@@ -131,7 +145,7 @@ mod tests {
             let flow = Arc::new(Flow::new());
             let observer = Observer(flow.clone());
             flow.publish(0, false);
-            let mut first = std::pin::pin!(flow.first());
+            let mut first = std::pin::pin!(flow.first_unlimited());
             assert!(first.as_mut().now_or_never().is_none());
             if closed {
                 drop(observer);
@@ -168,7 +182,7 @@ mod tests {
                 .await
                 .unwrap();
             changes.wait_for(|s| s.limit == 0).await.unwrap();
-            let mut first = std::pin::pin!(h.flow.first());
+            let mut first = std::pin::pin!(h.flow.first_unlimited());
             assert!(first.as_mut().now_or_never().is_none());
             peer.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1])
                 .await

@@ -21,7 +21,7 @@ use elidex_indexeddb::{HeadDecision, IdbBackend, IdbDatabaseHandle};
 use super::super::super::value::{JsValue, ObjectId};
 use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
-use super::{database, factory, request, value, DeferredOutcome, IdbTxnState};
+use super::{database, factory, request, value, DeferredOutcome, IdbTransactionState, IdbTxnState};
 
 /// The place of an open request (§2.8.1) in its connection queue.
 #[derive(Debug)]
@@ -98,45 +98,54 @@ impl VmInner {
             .collect()
     }
 
-    /// The connections to `db_name`, with what decides whether each is closed.
-    /// One without an entry is closed: it was collected (§4.4), or its document
-    /// or backend is gone.
-    fn connections_to(&self, db_name: &str) -> (Vec<ObjectId>, Vec<ConnFact>) {
+    /// The transactions that are not settled, and maybe some that are.
+    fn unfinished_transactions(&self) -> impl Iterator<Item = &IdbTransactionState> {
+        let ids = self.idb_unfinished.transactions.iter();
+        ids.filter_map(|id| self.idb_transaction_states.get(id))
+    }
+
+    /// The connections to `db_name` that are not closed, in the order in which
+    /// they get their events, with what decides whether each still blocks.  One
+    /// without an entry is closed: it was collected (§4.4), or its document or
+    /// backend is gone.
+    pub(in crate::vm) fn connections_to(
+        &mut self,
+        db_name: &str,
+    ) -> (Vec<ObjectId>, Vec<ConnFact>) {
         let in_use: HashSet<ObjectId> = self
-            .idb_transaction_states
-            .values()
+            .unfinished_transactions()
             .filter(|t| t.state != IdbTxnState::Finished)
             .filter_map(|t| t.db)
             .collect();
-        let ids = self.connections_named(db_name);
-        let facts = ids
-            .iter()
-            .map(|id| ConnFact {
-                close_pending: self.idb_close_pending(*id),
+        let rows = &self.idb_database_states;
+        let listed = &mut self.idb_unfinished.connections;
+        // VM-defined: the specification gives the events no order.  By id, which
+        // is not the order of creation: a collected object's id is given out again.
+        listed.sort_unstable_by_key(|id| id.0);
+        let mut ids = Vec::with_capacity(listed.len());
+        let mut facts = Vec::with_capacity(listed.len());
+        // A closed one stays closed: `transaction()` refuses it.
+        listed.retain(|id| {
+            let Some(row) = rows.get(id) else {
+                return false;
+            };
+            let fact = ConnFact {
+                close_pending: row.closed,
                 has_unfinished_txn: in_use.contains(id),
-            })
-            .collect();
+            };
+            let open = !fact.is_closed();
+            if open && row.db_name == db_name {
+                ids.push(*id);
+                facts.push(fact);
+            }
+            open
+        });
         (ids, facts)
-    }
-
-    /// The connections to `db_name` that have an entry, closing ones included,
-    /// in the order in which they get their events.
-    pub(super) fn connections_named(&self, db_name: &str) -> Vec<ObjectId> {
-        let mut ids: Vec<ObjectId> = self
-            .idb_database_states
-            .iter()
-            .filter_map(|(id, st)| (st.db_name == db_name).then_some(*id))
-            .collect();
-        // VM-defined: the specification gives the events no order.  By id,
-        // because the order of the table differs from run to run.
-        ids.sort_unstable_by_key(|id| id.0);
-        ids
     }
 
     /// Whether an upgrade still owes `request_id` its outcome.
     fn has_running_upgrade(&self, request_id: ObjectId) -> bool {
-        self.idb_transaction_states
-            .values()
+        self.unfinished_transactions()
             .any(|t| t.upgrade_request == Some(request_id))
     }
 
@@ -147,7 +156,7 @@ impl VmInner {
     }
 
     /// The entry of `request_id` if `task`, which has been queued for it, still
-    /// applies.  It does not after an unbind or a backend swap.
+    /// applies.  It does not after a backend swap.
     pub(super) fn conn_queue_entry_for(
         &self,
         request_id: ObjectId,
@@ -166,7 +175,9 @@ impl VmInner {
 /// changed anything.
 fn advance_head(vm: &mut VmInner, backend: &IdbBackend, request_id: ObjectId) -> bool {
     // Its entry is taken out while the step is carried out, and does not come
-    // back if the request is processed.
+    // back if the request is processed.  Nothing in a step walks
+    // `IdbUnfinished::open_requests`, which would drop the request meanwhile; a
+    // collection keeps it there, because the stack marks the request.
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(request_id));
     let vm = &mut *scope;

@@ -133,8 +133,9 @@ pub(super) fn trace_work_list(
     // (SameObject-style identity, plan-memo DR-11).  ExportedFunction
     // arms mark `instance_id` so the parent `WasmInstance` (and through
     // it the wasm module + linker state keeping the function callable)
-    // survives.  Module / Table / Global arms are no-ops (no internal
-    // `ObjectId` references).
+    // survives.  Table / Global arms mark `instance_id` if `Some` (an
+    // export), which keeps the wrappers of the functions they hold.  The
+    // Module arm is a no-op (no internal `ObjectId` references).
     #[cfg(feature = "engine")] wasm_instance_storage: &std::collections::HashMap<
         ObjectId,
         super::super::wasm_payload::WasmInstancePayload,
@@ -142,6 +143,14 @@ pub(super) fn trace_work_list(
     #[cfg(feature = "engine")] wasm_memory_storage: &std::collections::HashMap<
         ObjectId,
         super::super::wasm_payload::WasmMemoryPayload,
+    >,
+    #[cfg(feature = "engine")] wasm_table_storage: &std::collections::HashMap<
+        ObjectId,
+        super::super::wasm_payload::WasmTablePayload,
+    >,
+    #[cfg(feature = "engine")] wasm_global_storage: &std::collections::HashMap<
+        ObjectId,
+        super::super::wasm_payload::WasmGlobalPayload,
     >,
     #[cfg(feature = "engine")] wasm_exported_func_storage: &std::collections::HashMap<
         ObjectId,
@@ -910,13 +919,14 @@ pub(super) fn trace_work_list(
             ObjectKind::WasmMemory => {
                 host::wasm_memory(obj_idx, wasm_memory_storage, obj_marks, work);
             }
-            // D-16 `#11-wasm-vm` (WASM JS API §5.4 / §5.5) —
-            // `WebAssembly.Table` / `WebAssembly.Global`.  No internal
-            // `ObjectId` references; element / value reads flow through
-            // the engine-bridge handle's internal store.  Sweep tail
-            // prunes the matching storage map.
             #[cfg(feature = "engine")]
-            ObjectKind::WasmTable | ObjectKind::WasmGlobal => {}
+            ObjectKind::WasmTable => {
+                host::wasm_table(obj_idx, wasm_table_storage, obj_marks, work);
+            }
+            #[cfg(feature = "engine")]
+            ObjectKind::WasmGlobal => {
+                host::wasm_global(obj_idx, wasm_global_storage, obj_marks, work);
+            }
             #[cfg(feature = "engine")]
             ObjectKind::WasmExportedFunction => {
                 host::wasm_exported_function(obj_idx, wasm_exported_func_storage, obj_marks, work);

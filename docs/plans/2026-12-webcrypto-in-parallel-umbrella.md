@@ -122,7 +122,7 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
   という *Concurrency by ownership and phases* を、Web API の操作で初めて端から端まで通す。lock を 1 つも足さずに済むことが、
   ECS-native な ownership の設計が script の非同期 API にも及ぶことの検証になる。
 - 終了条件 (PM 118) との関係: core の supported surface の仕様に対する欠陥の解消。B1 (agent-scoped World) を前提にしない
-  (§4 U-D6 の L3 だけが B1 の受け手に乗る)。未着地の前提は無い (rsa 0.10 は #934 で着地済み)。
+  (§4 U-D6 の L3 だけが B1 の受け手に乗る)。PR-0b の前提は origin を宛先に持つ通知 (#1517、着地済み。rsa 0.10 も #934 で着地済み)。
 
 ---
 
@@ -354,7 +354,8 @@ observer registry・callback の登録・共有の可変状態は足さない。
 
 | PR | 範囲 (1 行) | 不変条件の軸 | 依存 | 主な場所 |
 |---|---|---|---|---|
-| PR-0 | `Vm::unbind` が文書の終わりとして clear している状態 (`CryptoKey` の 2 つと wasm の storage 7 つ) を文書の寿命にする (F2 とその兄弟の修正)。`teardown_document` の bind を guard に通す | I4×I6 | 前提の PR (PM 1709) | `vm/lifecycle.rs`、`vm/host/crypto_key.rs`、`vm/host/` の wasm の wrapper、`engine.rs` |
+| PR-0a | `teardown_document` の bind を guard に通す (着地済み) | I4×I6 | 前提の PR (PM 1709) | `engine.rs` |
+| PR-0b | `Vm::unbind` が文書の終わりとして clear していた状態 (`CryptoKey` の 2 つ、wasm の storage 7 つ、IDB の 6 つ、`cache_handle_states`) を文書の寿命にする (F2 とその兄弟の修正)。plan = [`2026-12-webcrypto-pr0-document-lifetime-stores.md`](2026-12-webcrypto-pr0-document-lifetime-stores.md) | I4×I6 | PR-0a、#1517 | `vm/lifecycle.rs`、`vm/host/` の鍵・wasm・IDB・Cache の wrapper |
 | PR-1 | 12 メソッドを S / P / T に分け、P を `CryptoJob` にする (実行はまだ同じ thread で inline、settle は今と同じ) | I1、I8、I9 | PR-0 | `elidex-api-crypto` (job と outcome)、`vm/host/subtle_crypto/` |
 | PR-2 | 共有 pool の crate・VM ごとの結果の道・loop ごとの合図・task での settle・5 つの loop への接続・破棄時の安全 (L1 / L2 / L4 の表と receiver、その document の task すべてと `timer_queue` の破棄、PM 1711)。12 メソッドを同時に切り替える | I2、I3、I5、I6 (構造の部分) | PR-1 | `crates/core` の新しい crate、`vm/host/subtle_crypto/mod.rs`、`vm/host/pending_tasks.rs`、shell と worker / SW の loop |
 | PR-3 | 協調的な取り消し (L5) と同時実行数の上限 (pool 全体、pool の crate が持つ) | I6×I7 | PR-2 (直後) | `elidex-api-crypto` (検査点)、pool の crate |
@@ -393,9 +394,8 @@ observer registry・callback の登録・共有の可変状態は足さない。
     (wasm の症状は scout の静的な読みで、実行では未確認)。形: bind → 得る → unbind → bind → 使う。`Vm::new()` だけの test は
     unbind が no-op なので、`with_bound` を 2 回通す harness で書く (fixture は実物の形)。
   - **(d) umbrella の早い位置。** panic する欠陥を含むので PR-1 より前 (上の順序)。
-  ほかに plan が決めること: wasm の instance / export 関数の adapter は outgoing の bind から取った
-  `ScriptHostBinding { session, dom, document }` を持つ (`lifecycle.rs:465-469` の comment) ので、storage を残すだけでは古い pointer が
-  残る — bracket をまたいで binding をどう張り直すか。`wasm_backed_buffers` の key の扱い。`teardown_document` の bind を
+  ほかに plan が決めること: wasm の `ScriptHostBinding { session, dom, document }` は export 関数の呼び出しごとに作られ、
+  storage に残らない (張り直しは要らない)。`wasm_backed_buffers` の key の扱い。`teardown_document` の bind を
   `UnbindGuard` に通す形 (`engine.rs:418-427`)。`crypto_key.rs:167` の brand check の doc。worker と SW の VM (unbind しない) で
   同じ寿命になること。1000 行を超える file を触る場合の prereq split。
 - **PR-1**: メソッドごとの S / P / T の step の表 (§3 を step 単位に展開)。`CryptoJob` / `CryptoOutcome` の variant、`Send` の静的な
@@ -491,8 +491,8 @@ PR-4 の plan に入れる (台帳の反映は PM)。
 
 ## §6. Risks
 
-- **PR-0 が広がった**: `CryptoKey` の 2 つに加えて wasm の storage 7 つと `teardown_document` の guard (PM 1709 / PM 1710)。wasm の
-  adapter が bind ごとの `ScriptHostBinding` を持つので、clear の場所を移すだけでは済まない見込み。PR-0 の plan-review で M≥20 か
+- **PR-0 が広がった**: `CryptoKey` の 2 つに加えて wasm の storage 7 つ、IDB の 6 つ、`cache_handle_states` と
+  `teardown_document` の guard (PM 1709 / PM 1710 / PM 1714)。`ScriptHostBinding` は export 関数の呼び出しごとに作られる。PR-0 の plan-review で M≥20 か
   交点が 3 軸以上なら、`CryptoKey` と wasm を同じ規則の 2 つの commit に切る (規則の決定は 1 つ、PR は 1 つ)。
 - **PR-2 が大きい**: pool の導入・5 つの loop・12 メソッドの切り替え・test の harness が 1 つの PR に入る。PR-1 で段の分割を先に
   済ませること、切り替えが harness の 1 か所であることで抑える。PR-2 の plan-review で M≥20 なら、pool の crate を prereq の commit に

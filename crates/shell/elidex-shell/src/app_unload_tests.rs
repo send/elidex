@@ -9,7 +9,7 @@ use elidex_net::broker::NetworkHandle;
 use elidex_script_session::NavigationType;
 use elidex_storage_core::WebStorageManager;
 
-use super::test_support::{base, serve_page, url};
+use super::test_support::{attr_value, base, serve_page, url};
 use super::App;
 
 /// A page that logs both events, and writes a key while it is unloaded.
@@ -71,6 +71,24 @@ fn each_app_navigation_fires_each_event_once() {
         item(&storage, "log").as_deref(),
         Some("beforeunload,unload,beforeunload,unload,beforeunload,unload,")
     );
+}
+
+/// The next document of the window does not see the globals of the last: a new document
+/// has a new `Vm`, as `idb_document_end_tests` pins for a tab and a frame.
+#[test]
+fn a_navigation_leaves_no_global() {
+    fn mark(app: &mut App) -> Option<String> {
+        let pipeline = &mut app.interactive.as_mut().unwrap().pipeline;
+        pipeline.eval_script("document.body.setAttribute('mark', typeof mark);");
+        attr_value(app, "body", "mark")
+    }
+    let (mut app, _storage, _profile) = app_on("<script>globalThis.mark = 1;</script>", silent());
+    assert_eq!(mark(&mut app).as_deref(), Some("number"), "control");
+
+    let next = url("https://example.com/next");
+    serve_page(&mut app, &next, PAGE);
+    app.navigate(&next, NavigationType::Push);
+    assert_eq!(mark(&mut app).as_deref(), Some("undefined"));
 }
 
 /// The close of the window asks and unloads, and what `unload` stored is on the disk.

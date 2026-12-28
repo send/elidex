@@ -27,7 +27,18 @@ impl App {
             self.cursor_pos = Some(elidex_plugin::Point::new(position.x, position.y));
         }
 
-        // Pass to egui first.
+        // Before egui, which takes every key while a control of the chrome has the focus. A
+        // key that is a shortcut does nothing else.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            let (name, _) = crate::key_map::winit_key_to_dom(&key.logical_key, key.physical_key);
+            if key.state == ElementState::Pressed && self.press_shortcut(&name) {
+                if let Some(state) = &self.render_state {
+                    state.window.request_redraw();
+                }
+                return;
+            }
+        }
+
         let egui_consumed = self.forward_to_egui(&event);
         self.handle_window_event_after_egui(event, egui_consumed);
     }
@@ -38,11 +49,7 @@ impl App {
         event: WindowEvent,
         egui_consumed: bool,
     ) {
-        let address_focused = self
-            .tab_manager
-            .as_ref()
-            .and_then(|mgr| mgr.active_tab())
-            .is_some_and(|tab| tab.chrome.address_focused);
+        let address_focused = self.address_focused();
 
         // Content-area origin + scale for input mapping come from the cached
         // placement SoT — no second `chrome_content_offset` call (the builder
@@ -431,7 +438,29 @@ impl App {
         self.handle_key(key, code, pressed, key_event.repeat, address_focused);
     }
 
-    /// Handle a key: a shortcut of the browser, or input for the page.
+    fn address_focused(&self) -> bool {
+        self.tab_manager
+            .as_ref()
+            .and_then(|mgr| mgr.active_tab())
+            .is_some_and(|tab| tab.chrome.address_focused)
+    }
+
+    /// Do what the press of `key` asks for if it is a shortcut of the browser that has an
+    /// effect now. Returns whether it was. In the address bar, Alt with an arrow moves the
+    /// text cursor and is no shortcut.
+    pub(super) fn press_shortcut(&mut self, key: &str) -> bool {
+        let mods = Self::to_modifier_state(self.modifiers.state());
+        let action = browser_shortcut(key, mods)
+            .filter(|shortcut| !(shortcut.is_history() && self.address_focused()))
+            .and_then(|shortcut| self.shortcut_action(shortcut));
+        let Some(action) = action else {
+            return false;
+        };
+        self.handle_chrome_action_threaded(action);
+        true
+    }
+
+    /// Handle a key that is no shortcut: input for the page.
     pub(super) fn handle_key(
         &mut self,
         key: String,
@@ -442,13 +471,6 @@ impl App {
     ) {
         let mods = Self::to_modifier_state(self.modifiers.state());
 
-        if pressed {
-            let action = browser_shortcut(&key, mods).and_then(|s| self.shortcut_action(s));
-            if let Some(action) = action {
-                self.handle_chrome_action_threaded(action);
-                return;
-            }
-        }
         if address_focused {
             return;
         }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use elidex_dom_api::registry::{CssomHandlerRegistry, DomHandlerRegistry};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_script_session::SessionCore;
-use wasmtime::Store;
+use wasmtime::{Engine, ResourceLimiter, Store};
 
 /// User data stored in `wasmtime::Store<HostState>`.
 ///
@@ -21,6 +21,48 @@ pub struct HostState {
     pub(crate) dom_registry: Arc<DomHandlerRegistry>,
     #[allow(dead_code)] // Will be used for CSSOM host functions in a future milestone.
     pub(crate) cssom_registry: Arc<CssomHandlerRegistry>,
+    growth: GrowthCounter,
+}
+
+/// The bytes by which the linear memories and tables of a store have grown since
+/// they were last taken. It permits every growth. A growth that fails after it is
+/// permitted stays counted (VM-defined).
+///
+/// wasmtime tells it of each creation (`current` = 0) and growth, also of a memory
+/// that no export names and of one that grows from within wasm. Only shared
+/// memories do not come here.
+#[derive(Default)]
+struct GrowthCounter {
+    bytes: usize,
+}
+
+impl GrowthCounter {
+    fn add(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+}
+
+impl ResourceLimiter for GrowthCounter {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.add(desired.saturating_sub(current));
+        Ok(true)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let entries = desired.saturating_sub(current);
+        self.add(entries.saturating_mul(size_of::<*const ()>()));
+        Ok(true)
+    }
 }
 
 // Raw pointers (`*mut T`) are `!Send` and `!Sync` in Rust by default, so
@@ -42,7 +84,21 @@ impl HostState {
             document_entity: None,
             dom_registry,
             cssom_registry,
+            growth: GrowthCounter::default(),
         }
+    }
+
+    /// A store with `self` as its data, which counts the growth of its memories
+    /// and tables.
+    pub(crate) fn into_store(self, engine: &Engine) -> Store<Self> {
+        let mut store = Store::new(engine, self);
+        store.limiter(|state| &mut state.growth);
+        store
+    }
+
+    /// The bytes counted since the last call.
+    pub(crate) fn take_grown_bytes(&mut self) -> usize {
+        std::mem::take(&mut self.growth.bytes)
     }
 
     /// Bind the host state to live `SessionCore` and `EcsDom` references.
@@ -140,6 +196,10 @@ impl Drop for UnbindGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        HeapType, ImportObject, RefType, ScriptHostBinding, WasmError, WasmInstance,
+        WasmMemoryDescriptor, WasmRef, WasmRuntime, WasmTableDescriptor, WasmValue,
+    };
     use elidex_dom_api::registry::{create_cssom_registry, create_dom_registry};
 
     fn make_registries() -> (Arc<DomHandlerRegistry>, Arc<CssomHandlerRegistry>) {
@@ -193,5 +253,104 @@ mod tests {
         let (dom_r, cssom_r) = make_registries();
         let mut state = HostState::new(dom_r, cssom_r);
         state.with(|_, _| {});
+    }
+
+    const PAGE: usize = 65536;
+    const ENTRY: usize = size_of::<usize>();
+
+    fn instance(wat_src: &str) -> WasmInstance {
+        let runtime = WasmRuntime::new().unwrap();
+        let module = runtime.compile(&wat::parse_str(wat_src).unwrap()).unwrap();
+        runtime
+            .instantiate(&module, &ImportObject::default())
+            .unwrap()
+    }
+
+    fn call(instance: &WasmInstance, name: &str) -> Result<Vec<WasmValue>, WasmError> {
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let bridge = ScriptHostBinding {
+            session: &mut SessionCore::new(),
+            dom: &mut dom,
+            document,
+        };
+        instance.get_func(name).unwrap().call(&[], bridge)
+    }
+
+    #[test]
+    fn growth_of_constructed_memories_and_tables_is_taken_once() {
+        let runtime = WasmRuntime::new().unwrap();
+        let mut memory = runtime
+            .new_memory(WasmMemoryDescriptor {
+                initial: 2,
+                maximum: None,
+            })
+            .unwrap();
+        assert_eq!(memory.take_grown_bytes(), 2 * PAGE);
+        assert_eq!(memory.take_grown_bytes(), 0);
+        memory.grow(3).unwrap();
+        assert_eq!(memory.take_grown_bytes(), 3 * PAGE);
+        assert_eq!(memory.take_grown_bytes(), 0);
+
+        let element = RefType {
+            nullable: true,
+            heap: HeapType::Func,
+        };
+        let descriptor = WasmTableDescriptor {
+            element,
+            initial: 10,
+            maximum: None,
+        };
+        let null = || WasmRef::Null(HeapType::Func);
+        let mut table = runtime.new_table(descriptor, null()).unwrap();
+        assert_eq!(table.take_grown_bytes(), 10 * ENTRY);
+        assert_eq!(table.take_grown_bytes(), 0);
+        table.grow(5, null()).unwrap();
+        assert_eq!(table.take_grown_bytes(), 5 * ENTRY);
+        assert_eq!(table.take_grown_bytes(), 0);
+    }
+
+    /// Neither the memory nor the table is exported, and the start function makes
+    /// the memory larger.
+    #[test]
+    fn growth_of_an_instance_includes_what_it_does_not_export() {
+        let instance = instance(
+            r"(module (memory 1) (table 10 funcref)
+                (func $start (drop (memory.grow (i32.const 2))))
+                (start $start))",
+        );
+        assert_eq!(instance.take_grown_bytes(), 3 * PAGE + 10 * ENTRY);
+        assert_eq!(instance.take_grown_bytes(), 0);
+    }
+
+    /// Every handle of the store takes from the same count.
+    #[test]
+    fn growth_in_a_call_is_counted_also_when_it_traps() {
+        let instance = instance(
+            r#"(module (memory (export "m") 1)
+                (func (export "grow") (drop (memory.grow (i32.const 2))))
+                (func (export "trap") (drop (memory.grow (i32.const 4))) unreachable))"#,
+        );
+        let memory = instance.get_memory("m").unwrap();
+        assert_eq!(memory.take_grown_bytes(), PAGE);
+        assert_eq!(instance.take_grown_bytes(), 0);
+        call(&instance, "grow").unwrap();
+        assert_eq!(
+            instance.get_func("grow").unwrap().take_grown_bytes(),
+            2 * PAGE
+        );
+        call(&instance, "trap").unwrap_err();
+        assert_eq!(instance.take_grown_bytes(), 4 * PAGE);
+        assert_eq!(memory.take_grown_bytes(), 0);
+    }
+
+    #[test]
+    fn a_module_retains_its_source_and_its_image() {
+        let source = wat::parse_str("(module (func (export \"f\")))").unwrap();
+        let module = WasmRuntime::new().unwrap().compile(&source).unwrap();
+        let image = module.inner.image_range();
+        let image = image.end.addr() - image.start.addr();
+        assert!(image > 0);
+        assert_eq!(module.retained_bytes(), source.len() + image);
     }
 }
