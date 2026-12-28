@@ -270,16 +270,77 @@ fn a_table_with_text_is_as_wide_as_an_inline_block() {
     assert!(0. < widths[1] && widths[1] < widths[0] / 2., "{widths:?}");
 }
 
-/// Every fragment reads all rows, so it has the width of the whole table; and it asks each cell
-/// for its content sizes once.
+/// A percentage width of a fixed table: a parent that takes its width from the table asks as if
+/// the width were `auto` (CSS Sizing 3 §5.2.1), so for the content. Layout honors the percentage,
+/// so the table is in fixed mode there (CSS Tables 3 §3.5.1): its columns share the width without
+/// their content.
 #[test]
-fn the_fragments_of_a_table_have_one_width() {
+fn a_fixed_table_with_a_percentage_width() {
+    const STATED: Cell = (Block(30, 10), 1, 1, "width:40px");
+    let content: Part<'_> = Row(&[cell(30), cell(70)]);
+    let stated: Part<'_> = Row(&[STATED, cell(70)]);
+    let shrinks = [
+        "display:inline-block",
+        "display:inline-flex",
+        "display:inline-grid",
+        "display:inline-grid;grid-template-columns:max-content",
+        "display:inline-grid;justify-items:start",
+    ];
+    let shrinks = shrinks.map(|css| (css.to_owned(), 100., [50., 50.], 110., [40., 70.]));
+    let wide = ["block", "flex", "grid"].map(|display| {
+        let css = format!("display:{display};width:300px");
+        (css, 300., [150., 150.], 300., [40., 260.])
+    });
+    let narrow = ["block", "flex", "grid"].map(|display| {
+        let css = format!("display:{display};width:90px");
+        (css, 90., [45., 45.], 90., [40., 50.])
+    });
+    let mut wrong = String::new();
+    for (holder_css, width, columns, stated_width, stated_columns) in
+        shrinks.into_iter().chain(wide).chain(narrow)
+    {
+        for (row, width, columns) in [
+            (content, width, columns),
+            (stated, stated_width, stated_columns),
+        ] {
+            for percentage in ["100%", "calc(100% - 0px)"] {
+                let mut page = Page::new();
+                let around = page.add(page.body, "width:1000px");
+                let holder = page.add(around, &holder_css);
+                let css = format!("{NO_SPACING};table-layout:fixed;width:{percentage}");
+                let (table, rows) = table(&mut page, holder, &css, &[row]);
+                page.layout();
+                let got = [holder, table, rows[0][0], rows[0][1]]
+                    .map(|node| get_layout(&page.dom, node).border_box().size.width);
+                let want = [width, width, columns[0], columns[1]];
+                if !got.iter().zip(want).all(|(&got, want)| near(got, want)) {
+                    write!(
+                        wrong,
+                        "\n  {holder_css}, {percentage}: {got:?}, want {want:?}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "parent, table, columns:{wrong}");
+}
+
+/// Lays out a table with two captions and three rows on pages of 70. Returns how often the
+/// content sizes of part `target` were asked, the captions before the cells, and the width of
+/// each fragment.
+fn fragmented(target: usize) -> (usize, Vec<f32>) {
     let mut page = Page::new();
     let body = page.body;
     let rows = [40, 40, 120].map(|width| [(Block(width, 60), 1, 1, "")]);
-    let parts = [Row(&rows[0]), Row(&rows[1]), Row(&rows[2])];
+    let captions = [Caption(20, 10), Caption(30, 10)];
+    let rows = [Row(&rows[0]), Row(&rows[1]), Row(&rows[2])];
+    let parts = [captions.as_slice(), &rows].concat();
     let (table, cells) = table(&mut page, body, NO_SPACING, &parts);
     page.resolve_styles();
+    let first = page.dom.get_first_child(table).unwrap();
+    let second = page.dom.get_next_sibling(first).unwrap();
+    let target = [first, second, cells[0][0], cells[1][0], cells[2][0]][target];
     let fonts = FontDatabase::new();
     let mut input = elidex_layout_block::LayoutInput::probe(
         &elidex_layout_block::LayoutEnv {
@@ -302,14 +363,44 @@ fn the_fragments_of_a_table_have_one_width() {
         available_block_size: 70.0,
         fragmentation_type: elidex_layout_block::FragmentationType::Page,
     };
-    TRACK_MEASURES.set((Some(cells[0][0]), 0));
+    TRACK_MEASURES.set((Some(target), 0));
     let fragments = layout_fragmented(&mut page.dom, table, &input, page_of_70);
     let questions = TRACK_MEASURES.replace((None, 0)).1;
-    let widths: Vec<f32> = fragments
-        .iter()
-        .map(|fragment| fragment.layout_box.content.size.width)
-        .collect();
-    assert!(widths.len() > 1, "{widths:?}");
-    assert!(widths.iter().all(|&width| width == 120.), "{widths:?}");
-    assert_eq!(questions, widths.len());
+    let width =
+        |fragment: &elidex_layout_block::LayoutOutcome| fragment.layout_box.content.size.width;
+    (questions, fragments.iter().map(width).collect())
+}
+
+/// Every fragment reads all rows, so it has the width of the whole table.
+#[test]
+fn the_fragments_of_a_table_have_one_width() {
+    assert_eq!(fragmented(0).1, [120.; 3]);
+}
+
+/// Each of the three fragments asks a cell once, as before the used width read the cells, and a
+/// caption at most once.
+#[test]
+fn a_fragment_measures_each_cell_and_caption_once() {
+    let questions = [0, 1, 2, 3, 4].map(|target| fragmented(target).0);
+    let (captions, cells) = questions.split_at(2);
+    assert_eq!(cells, [3, 3, 3]);
+    assert!(captions.iter().all(|&count| count <= 3), "{captions:?}");
+}
+
+/// The caption of the innermost of `depth` tables, each in the caption of the one around it: one
+/// question from the layout of each table.
+#[test]
+fn tables_in_captions_measure_once_per_level() {
+    let questions = [1, 2, 3, 4].map(|depth| {
+        let mut page = Page::new();
+        let mut parent = page.body;
+        for _ in 0..depth {
+            let (table, _) = table(&mut page, parent, NO_SPACING, &[Caption(20, 10), TWO]);
+            parent = page.dom.get_first_child(table).unwrap();
+        }
+        TRACK_MEASURES.set((Some(parent), 0));
+        page.layout();
+        TRACK_MEASURES.replace((None, 0)).1
+    });
+    assert_eq!(questions, [1, 2, 3, 4]);
 }

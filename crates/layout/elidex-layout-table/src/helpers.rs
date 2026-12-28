@@ -242,16 +242,16 @@ pub(crate) fn column_spacing(style: &ComputedStyle) -> f32 {
 
 /// The sizes of each cell on the inline axis of the table, whose flow is `flow`, as
 /// the columns read them (CSS Tables 3 §3.8.2), but no percentages ([`compute_column_widths`]).
-/// `style` and `env` are those of the table. In fixed mode "the content of its table-cells is
+/// `env` is that of the table. In fixed mode ([`is_fixed`]) "the content of its table-cells is
 /// ignored" (§3.5.1): there are none.
 pub(crate) fn cell_sizes(
     dom: &mut EcsDom,
-    style: &ComputedStyle,
+    fixed: bool,
     cells: &[CellInfo],
     flow: WritingModeContext,
     env: &LayoutEnv<'_>,
 ) -> Vec<CellSizes> {
-    if is_fixed(style) {
+    if fixed {
         return Vec::new();
     }
     let env = env.deeper_for_cells();
@@ -293,7 +293,8 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
 
 /// Parameters for column width computation.
 pub(crate) struct TableColumnInput<'a> {
-    pub(crate) style: &'a ComputedStyle,
+    /// Whether the table is in fixed mode ([`is_fixed`]).
+    pub(crate) fixed: bool,
     /// The flow the table has as its cells' containing block.
     pub(crate) cell_flow: elidex_plugin::WritingModeContext,
     pub(crate) cells: &'a [CellInfo],
@@ -306,9 +307,12 @@ pub(crate) struct TableColumnInput<'a> {
     pub(crate) is_collapse: bool,
 }
 
-/// Whether a table is "laid out in fixed mode" (CSS Tables 3 §3.5.1).
-pub(crate) fn is_fixed(style: &ComputedStyle) -> bool {
-    style.table_layout == TableLayout::Fixed && !style.width.is_auto()
+/// Whether a table is "laid out in fixed mode": its width is not `auto` (CSS Tables 3 §3.5.1).
+/// `resolves`: whether a percentage has something to resolve against. The measure has not: a
+/// contribution "is calculated as if its width were auto" (CSS Sizing 3 §5.2.1).
+pub(crate) fn is_fixed(style: &ComputedStyle, resolves: bool) -> bool {
+    let auto = style.width.is_auto() || (!resolves && style.width.depends_on_percentage());
+    style.table_layout == TableLayout::Fixed && !auto
 }
 
 /// The sum of the column widths that the first row and `columns` specify for a fixed table (CSS
@@ -343,7 +347,7 @@ pub(crate) fn compute_column_widths(
     let is_collapse = params.is_collapse;
     let num_cols = params.num_cols;
     let available_for_cols = params.available_for_cols;
-    if is_fixed(params.style) {
+    if params.fixed {
         // Fixed table layout: use first row cell widths.
         // Collect (index, &CellInfo) pairs to avoid re-searching for indices.
         let first_row: Vec<(usize, &CellInfo)> = cells

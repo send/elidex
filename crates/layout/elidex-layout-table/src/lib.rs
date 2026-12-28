@@ -55,7 +55,7 @@ pub(crate) use grid::{
 };
 use helpers::{
     build_table_layout_box, cell_sizes, collect_col_info, column_spacing, compute_column_widths,
-    layout_caption, TableColumnInput,
+    is_fixed, layout_caption, TableColumnInput,
 };
 pub use intrinsic::compute_table_intrinsic;
 use intrinsic::table_sizes;
@@ -254,12 +254,15 @@ pub fn layout_table(
     let structure = structure::table_structure(dom, entity, fixes);
     // The cells are measured once, for the width of the table and for its columns.
     let table_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
-    let sizes = cell_sizes(dom, &style, &structure.cells, child_flow, &table_env);
+    let fixed = is_fixed(&style, true);
+    let sizes = cell_sizes(dom, fixed, &structure.cells, child_flow, &table_env);
     if assigned_inline.is_none() {
         // CSS Tables 3 §3.9.1. An `auto` width is at most what the margins, border and padding
         // leave of the containing block: §3.9.1 does not name the margins, and they are those of
         // the wrapper box (CSS 2 §17.4). The maximum limits the width before the content does.
-        let content = table_sizes(dom, &style, child_flow, &structure, &sizes, &table_env);
+        let content = table_sizes(
+            dom, &style, fixed, child_flow, &structure, &sizes, &table_env,
+        );
         let axis = AxisSizing::for_box(&style, input.assigned, is_horizontal_wm);
         if axis.specified(inline_reference, i_pb).is_none() {
             let auto = content_inline.min(content.max_content);
@@ -461,7 +464,7 @@ pub fn layout_table(
 
     // Determine column widths.
     let col_input = TableColumnInput {
-        style: &style,
+        fixed,
         cell_flow: child_flow,
         cells: &cells,
         cell_styles: &cell_styles,

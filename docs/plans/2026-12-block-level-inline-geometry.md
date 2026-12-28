@@ -82,9 +82,10 @@ pub fn inline_geometry(style: &ComputedStyle, input: &LayoutInput<'_>, pb: f32, 
 2. `space` = `containing.width`; in a vertical mode `available_height()`, or `containing.width` if that is indefinite. This is
    the block formatter's rule; grid's and multicol's own fallbacks go.
 3. `size` = `solved`, or the assigned size, or `AxisSizing::constrained` of the preferred size, where `auto` is `space` less margins and `pb`, at least 0.
-   For a table this fill is main's behaviour, kept under `#11-auto-width-table-fills-container`: by the spec the `auto` inline
-   size of a table is that of its content, in every writing mode (CSS 2 §17.5.2). The one table it does not fill is an empty
-   one with `auto` height in a vertical mode: main answers 0 there already, the right value, and that stays.
+   A table does not fill its space: its `auto` inline size is that of its columns and captions, at most the space and at least
+   their minimum, in every writing mode (CSS Tables 3 §3.9.1). The table formatter hands that size over as `solved`.
+   The space of an `auto` table is the containing block less margins, border and padding: §3.9.1 does not name the margins, and
+   they are those of the wrapper box (CSS 2 §17.4).
 4. Return `margin` as it is if any of these holds: the box is not block-level; its context is not `NormalFlow`; its inline
    axis is not the CB's; both inline margins are assigned; the size came from `space` (not `solved`, not assigned, not stated) and neither the
    limits nor the floor of 0 changed it.
