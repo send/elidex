@@ -703,8 +703,7 @@ impl ApplicationHandler<crate::WakeEvent> for App {
             return;
         }
         // A move is read once a turn of the event loop, however often it came.
-        let size = self.render_state.as_ref().map(|s| s.window.inner_size());
-        if size.is_some_and(|s| self.viewport.take_move((s.width, s.height))) {
+        if std::mem::take(&mut self.viewport.moved) {
             self.refresh_viewport_cell();
         }
         let runnable = self.pump_inline_tasks();

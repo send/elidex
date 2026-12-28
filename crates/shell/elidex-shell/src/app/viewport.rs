@@ -57,18 +57,6 @@ impl ViewportProducer {
             moved: false,
         }
     }
-
-    /// Whether the window moved since its place was last read and can be read
-    /// now; `inner_size` is the window's, in physical px.
-    /// A window without a size (minimized) is not read: a zero size must not
-    /// be delivered, so the move stays pending.
-    pub(super) fn take_move(&mut self, inner_size: (u32, u32)) -> bool {
-        let take = self.moved && inner_size.0 > 0 && inner_size.1 > 0;
-        if take {
-            self.moved = false;
-        }
-        take
-    }
 }
 
 /// Convert a physical-pixel extent to CSS logical px, dividing in `f64` before the
@@ -366,7 +354,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{logical_px, window_geometry, ViewportProducer};
+    use super::{logical_px, window_geometry};
     use elidex_script_session::WindowGeometry;
 
     /// Physical px become CSS px by the scale factor, and the window's place is
@@ -419,18 +407,6 @@ mod tests {
             window_geometry(Some((10, 10)), (800, 600), None, 2.0),
             size(None)
         );
-    }
-
-    /// A move is read once, and not while the window has no size.
-    #[test]
-    fn a_move_waits_for_a_window_with_a_size() {
-        let mut viewport = ViewportProducer::new(800.0, 600.0);
-        assert!(!viewport.take_move((800, 600)));
-        viewport.moved = true;
-        assert!(!viewport.take_move((0, 600)));
-        assert!(!viewport.take_move((800, 0)));
-        assert!(viewport.take_move((800, 600)));
-        assert!(!viewport.take_move((800, 600)));
     }
 
     #[test]

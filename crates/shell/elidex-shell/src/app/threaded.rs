@@ -505,12 +505,20 @@ impl App {
     /// in one message → one content re-eval, no intermediate. `broadcast_device_facts` is
     /// sent **only** for a facts-only change (mutually exclusive). Size bumps `seq` (the C2
     /// input-drop discipline); facts ride their own `facts_seq` (orthogonal, D3).
+    ///
+    /// A window without a size (minimized) keeps what was published: its size and its
+    /// place are not those of a window anyone sees. The size it gets back asks for a
+    /// redraw, which comes here.
     pub(super) fn refresh_viewport_cell(&mut self) {
         if let Some(window) = self
             .render_state
             .as_ref()
             .map(|s| std::sync::Arc::clone(&s.window))
         {
+            let inner = window.inner_size();
+            if inner.width == 0 || inner.height == 0 {
+                return;
+            }
             let prev = self.viewport.placement;
             let placement = self.content_area_placement(&window);
             self.viewport.placement = Some(placement);
