@@ -275,7 +275,7 @@ pub fn layout_multicol(
     );
     let is_cb = !input.is_probe
         && !cell
-        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
+        && (is_root || elidex_ecs::containing_box::owns_positioned_descendants(&style));
     if is_cb {
         let pb = lb.padding_box();
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);

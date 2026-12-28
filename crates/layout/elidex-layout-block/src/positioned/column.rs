@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 
+use elidex_ecs::containing_box::containing_box_of;
 use elidex_ecs::{EcsDom, Entity, InColumn, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, Display};
 
-use super::{containing_box_of, is_absolutely_positioned};
+use super::is_absolutely_positioned;
 use crate::block::is_block_level;
 use crate::inline::{inline_child, InlineChild};
 

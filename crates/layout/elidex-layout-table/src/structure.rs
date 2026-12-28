@@ -140,7 +140,7 @@ pub(crate) fn positioned_row_owners(
     num_rows: usize,
 ) -> Vec<RowOwner> {
     let owns = |style: &elidex_plugin::ComputedStyle, range: &std::ops::Range<usize>| {
-        elidex_layout_block::positioned::owns_positioned_descendants(style)
+        elidex_ecs::containing_box::owns_positioned_descendants(style)
             && range.start < range.end
             && range.end <= num_rows
     };

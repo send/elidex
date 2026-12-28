@@ -619,7 +619,8 @@ pub fn layout_block_inner(
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)
-        && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
+        && (standalone
+            || (!document && elidex_ecs::containing_box::owns_positioned_descendants(&style)))
     {
         let pb = if document {
             Rect::new(

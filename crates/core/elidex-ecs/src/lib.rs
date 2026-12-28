@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod components;
+pub mod containing_box;
 mod dom;
 mod fragment_tree;
 mod images;

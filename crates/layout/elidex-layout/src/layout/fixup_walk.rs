@@ -131,7 +131,8 @@ fn dispatch_children(
         depth,
         viewport,
     } = visit;
-    let owns = dom.get_parent(entity).is_none() || positioned::owns_positioned_descendants(style);
+    let owns = dom.get_parent(entity).is_none()
+        || elidex_ecs::containing_box::owns_positioned_descendants(style);
     match formatting_context(style) {
         FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
@@ -206,7 +207,8 @@ fn dispatch_children(
                     atomic_inlines(dom, &children, depth + 1, next);
                 }
             }
-            standalone || (!document && positioned::owns_positioned_descendants(style))
+            standalone
+                || (!document && elidex_ecs::containing_box::owns_positioned_descendants(style))
         }
     }
 }
