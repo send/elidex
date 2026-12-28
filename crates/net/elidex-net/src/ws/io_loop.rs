@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::broker::realtime::Feedback;
 use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite;
 
 use super::{WsCommand, WsEvent, WS_OP_TIMEOUT};
 use crate::CancelHandle;
@@ -143,8 +144,7 @@ pub(super) async fn ws_io_loop(
     (opening, cancel): (CancelHandle, CancelHandle),
     dial: crate::connector::TcpDial,
 ) {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite;
+    use futures_util::StreamExt;
 
     // Renderer input crosses a trust boundary. Enforce WebSockets §3.1
     // constructor step 9 here too, before joining offers into a header.
@@ -249,7 +249,19 @@ pub(super) async fn ws_io_loop(
     }
 
     // Split the stream into read and write halves.
-    let (mut write, mut read) = ws_stream.split();
+    let (write, read) = ws_stream.split();
+    established(write, read, cmd_rx, evt_tx, cancel).await;
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) async fn established(
+    mut write: impl futures_util::Sink<tungstenite::Message, Error = tungstenite::Error> + Unpin,
+    mut read: impl futures_util::Stream<Item = tungstenite::Result<tungstenite::Message>> + Unpin,
+    mut cmd_rx: mpsc::UnboundedReceiver<WsCommand>,
+    evt_tx: impl Feedback<WsEvent>,
+    cancel: CancelHandle,
+) {
+    use futures_util::{SinkExt, StreamExt};
 
     let mut close_sent = false;
     let mut close_sent_at = tokio::time::Instant::now();

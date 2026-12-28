@@ -1,5 +1,5 @@
 //! One rotation shared by WebSocket and EventSource feedback.
-use super::{NetworkProcessState, NetworkToRenderer, SseHandle, WsHandle, TURN_LIMIT};
+use super::{NetworkProcessState, SseHandle, WsHandle, TURN_LIMIT};
 use crossbeam_channel::TryRecvError;
 
 pub(super) type Connection = (u64, u64);
@@ -67,39 +67,21 @@ impl NetworkProcessState {
             };
             self.scan_left -= 1;
             let (cid, op, result) = match source {
-                Source::Ws(key @ (cid, id)) => {
-                    let handle = &self.ws_handles[&key];
-                    let event = match &handle.ready {
-                        Some(rx) => rx.try_recv().map(|()| None),
-                        None => handle
-                            .event_rx
-                            .try_recv()
-                            .map(|event| Some(NetworkToRenderer::WebSocketEvent(id, event))),
-                    };
-                    (cid, super::Operation::WebSocket(id), event)
-                }
-                Source::Sse(key @ (cid, id)) => {
-                    let handle = &self.sse_handles[&key];
-                    let event = match &handle.ready {
-                        Some(rx) => rx.try_recv().map(|()| None),
-                        None => handle
-                            .event_rx
-                            .try_recv()
-                            .map(|event| Some(NetworkToRenderer::EventSourceEvent(id, event))),
-                    };
-                    (cid, super::Operation::EventSource(id), event)
-                }
+                Source::Ws(key @ (cid, id)) => (
+                    cid,
+                    super::Operation::WebSocket(id),
+                    self.ws_handles[&key].event_rx.try_recv(),
+                ),
+                Source::Sse(key @ (cid, id)) => (
+                    cid,
+                    super::Operation::EventSource(id),
+                    self.sse_handles[&key].event_rx.try_recv(),
+                ),
             };
             match result {
-                Ok(event) => {
+                Ok(()) => {
                     if let Some(client) = self.clients.get(&cid) {
-                        if let Some(event) = event {
-                            if client.work.active() {
-                                let _ = client.response_tx.send(event);
-                            }
-                        } else {
-                            client.response_tx.advance(op, false);
-                        }
+                        client.response_tx.advance(op, false);
                     }
                     self.scan_left = self.sources.len() + 1;
                 }

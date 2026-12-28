@@ -268,6 +268,8 @@ impl NetworkHandle {
     #[cfg(any(test, feature = "test-hooks"))]
     /// Inject test events ahead of the next batch.
     pub fn rebuffer_events(&self, events: Vec<NetworkToRenderer>) {
+        #[cfg(feature = "test-hooks")]
+        let events = self.inject(events);
         let mut buffer = self.buffered.borrow_mut();
         for event in events.into_iter().rev() {
             let notice = match event {

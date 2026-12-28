@@ -52,6 +52,8 @@ mod buffered;
 mod cancel;
 mod delivery;
 mod dispatch;
+#[cfg(test)]
+pub(crate) use dispatch::realtime_tests::{fixture, Reader};
 mod handle;
 mod issuer;
 mod outbox;

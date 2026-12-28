@@ -1,5 +1,5 @@
 use super::*;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use url::Url;
 
 fn set(client: &NetClient, url: &Url, value: &str) {
@@ -139,7 +139,7 @@ async fn retry_get_waits_for_the_renderer_and_preserves_the_last_id() {
         state.drain_requests(&Arc::new(NetClient::default()));
         let key = (renderer.client_id(), 1);
         let mut worker = state.sse_handles.remove(&key).unwrap();
-        let ready = worker.ready.take().unwrap();
+        let ready = worker.event_rx.clone();
         let receive = || {
             ready.recv_timeout(Duration::from_secs(4)).unwrap();
             state.clients[&key.0]
@@ -158,6 +158,12 @@ async fn retry_get_waits_for_the_renderer_and_preserves_the_last_id() {
         let EventSourceRetry(1, RetryTask::Error, error) = receive() else {
             panic!("expected error")
         };
+        let mut request = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), first.read_to_end(&mut request))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(request.starts_with(b"GET /events "));
         tokio::time::sleep(Duration::from_millis(5)).await;
         assert!(ready.is_empty());
         error.send(()).unwrap();

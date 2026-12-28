@@ -3,9 +3,6 @@
 //! Spawns a dedicated thread with a current-thread tokio runtime for each
 //! `EventSource` connection. Handles auto-reconnection with `retry` delay.
 //!
-//! **Architecture note**: In M4-7 (Sandbox Hardening), `spawn_sse_thread` will
-//! migrate from direct thread spawning to Network Process IPC. The JS API layer
-//! and drain logic are unchanged (channel abstraction is the same).
 
 mod connect;
 mod framing;
@@ -78,9 +75,8 @@ pub struct SseHandle {
     pub id: SseId,
     /// Send commands to the I/O thread.
     pub command_tx: Sender<SseCommand>,
-    /// Receive events from the I/O thread.
-    pub event_rx: Receiver<SseEvent>,
-    pub(crate) ready: Option<crossbeam_channel::Receiver<()>>,
+    /// Wake the broker once per reserved position.
+    pub(crate) event_rx: crossbeam_channel::Receiver<()>,
     /// Thread join handle.
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal triggered by the broker
@@ -103,51 +99,23 @@ pub struct SseHandle {
     pub(crate) cancel: CancelHandle,
 }
 
-/// Spawn an SSE I/O thread.
-///
-/// Creates a background thread that makes an HTTP GET request with
-/// `Accept: text/event-stream` and parses the SSE stream. Auto-reconnects
-/// on network errors with the configured retry delay.
-///
-/// If `origin` is `Some`, an `Origin` header is sent and CORS validation is
-/// performed on the response.
-///
-/// # Security
-///
-/// The caller is responsible for SSRF validation before calling this.
-#[must_use]
-pub fn spawn_sse_thread(
-    url: url::Url,
-    last_event_id: Option<String>,
-    cookie_jar: Option<Arc<CookieJar>>,
-    origin: Option<String>,
-    with_credentials: bool,
-) -> SseHandle {
-    spawn_cancellable(
-        url,
-        last_event_id,
-        cookie_jar,
-        origin,
-        with_credentials,
-        CancelHandle::new(),
-    )
-}
-
 pub(crate) fn spawn_cancellable(
     url: url::Url,
     last_event_id: Option<String>,
     cookie_jar: Option<Arc<CookieJar>>,
     origin: Option<String>,
     with_credentials: bool,
-    cancel: impl Into<crate::broker::realtime::Launch>,
+    cancel: Box<crate::broker::realtime::Completion>,
 ) -> SseHandle {
     let id = SseId::next();
 
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<SseCommand>();
-    let (cancel, evt_tx, evt_rx, ready) = cancel.into().channel::<SseEvent>();
+    let mut evt_tx = cancel;
+    let cancel = evt_tx.cancel.clone();
+    let evt_rx = evt_tx.attach();
 
     let worker_cancel = cancel.clone();
-    let thread = std::thread::Builder::new().spawn(move || {
+    let thread = crate::broker::realtime::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -168,7 +136,6 @@ pub(crate) fn spawn_cancellable(
         id,
         command_tx: cmd_tx,
         event_rx: evt_rx,
-        ready,
         thread: thread.ok(),
         cancel,
     }
@@ -455,6 +422,7 @@ async fn sse_io_loop(
         if !read_response(&mut reader, &mut parser, &cmd_rx, &evt_tx, &cancel).await {
             return;
         }
+        drop(reader);
         if !retry(
             &evt_tx,
             "SSE stream ended".into(),

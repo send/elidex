@@ -108,19 +108,8 @@ enum KeepaliveClass {
     /// from `listener_store`, so the registration metadata lingers but fires
     /// nobody).
     MediaQueryList,
-    /// `WebSocket` (WebSockets §7 Garbage collection).  **Pure state-tiered
-    /// listener check**: kept while readyState ∈ {CONNECTING, OPEN, CLOSING} with
-    /// the per-state listener subset.  The §7 no-listener `data-queued` clause is
-    /// **OMITTED as vacuous** in elidex (F1): outbound bytes are broker-owned FIFO
-    /// once `send()` emits (they transmit ahead of any GC-emitted close whether the
-    /// wrapper survives or not), and `buffered_amount` is incremented
-    /// unconditionally (incl. never-transmitted CLOSING/CLOSED sends) so keying on
-    /// it would over-root a listener-less CLOSING socket into an indefinite leak.
-    /// The arm marshals **only** the readyState from `HostData::websocket_states` +
-    /// a typed-listener closure over [`vm_path_has_listener`], and delegates the
-    /// tier rule to [`elidex_api_ws::ws_keepalive`].  A genuine orphan (no
-    /// in-tier listener) or a CLOSED wrapper is NOT kept → the `gc/prune.rs` sweep
-    /// prunes it and force-closes the connection (the spec's GC-while-open close).
+    /// Supply the current state, pending writes and listeners to
+    /// [`elidex_api_ws::ws_keepalive`] (WebSockets §7).
     WebSocket,
     /// `EventSource` (HTML §9.2.9 Garbage collection).  **State-tiered OR
     /// task-queued**: kept while readyState ∈ {CONNECTING, OPEN} with the per-state
@@ -154,8 +143,6 @@ impl KeepaliveClass {
         match self {
             KeepaliveClass::MediaQueryList => vm_path_has_listener(vm, target, "change", false),
             KeepaliveClass::WebSocket => {
-                // WebSockets §7 keeps a socket with data awaiting transmission.
-                // Script-visible bufferedAmount also counts unsent additions.
                 // KNOWN divergence (deferred — slot `#11-keepalive-event-loop-step1-snapshot`,
                 // plan-memo §8/§10): WebSockets §7 keys these tiers to the readyState "as of the
                 // last time the event loop reached step 1", but this reads the LIVE `ready_state`.
@@ -173,10 +160,9 @@ impl KeepaliveClass {
                 else {
                     return false;
                 };
-                pending != 0
-                    || elidex_api_ws::ws_keepalive(ready_state, |t| {
-                        vm_path_has_listener(vm, target, t, false)
-                    })
+                elidex_api_ws::ws_keepalive(ready_state, pending != 0, |t| {
+                    vm_path_has_listener(vm, target, t, false)
+                })
             }
             KeepaliveClass::EventSource => {
                 // Marshal readyState + conn_id from `EventSourceState`, then derive

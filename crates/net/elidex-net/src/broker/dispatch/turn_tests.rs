@@ -2,9 +2,18 @@ use super::request_tests::register;
 use super::*;
 use crate::broker::issuer::test_client_id;
 
-fn sockets(state: &mut NetworkProcessState, cid: u64, id: u64, count: u64) {
-    let (ws, event_rx) = crossbeam_channel::unbounded();
-    let (sse, events) = crossbeam_channel::unbounded();
+fn sockets(
+    state: &mut NetworkProcessState,
+    renderer: &crate::broker::NetworkHandle,
+    id: u64,
+    count: u64,
+) {
+    use crate::broker::realtime::Feedback;
+    let cid = renderer.client_id();
+    let (_, _, mut ws) = realtime_tests::socket(state, renderer, id);
+    let mut sse = realtime_tests::sse(state, renderer, id);
+    let event_rx = ws.attach();
+    let events = sse.attach();
     for n in 0..count {
         ws.send(WsEvent::BytesSent(n)).unwrap();
         sse.send(SseEvent::Error(n.to_string())).unwrap();
@@ -15,7 +24,6 @@ fn sockets(state: &mut NetworkProcessState, cid: u64, id: u64, count: u64) {
             id: crate::ws::WsId(id),
             command_tx: tokio::sync::mpsc::unbounded_channel().0,
             event_rx,
-            ready: None,
             thread: None,
             cancel: crate::CancelHandle::new(),
         },
@@ -26,7 +34,6 @@ fn sockets(state: &mut NetworkProcessState, cid: u64, id: u64, count: u64) {
             id: crate::sse::SseId(id),
             command_tx: crossbeam_channel::unbounded().0,
             event_rx: events,
-            ready: None,
             thread: None,
             cancel: crate::CancelHandle::new(),
         },
@@ -38,22 +45,24 @@ fn sockets(state: &mut NetworkProcessState, cid: u64, id: u64, count: u64) {
 fn turns_rotate_and_drain_before_disconnect() {
     let mut state = NetworkProcessState::new(1);
     let client = Arc::new(NetClient::default());
-    let cid = test_client_id();
-    let (_sender, events) = register(&mut state, cid);
+    let (renderer, _ctl) = request_tests::registered_renderer(&mut state);
     let (_tx, control) = crossbeam_channel::unbounded();
     for id in 0..40 {
-        sockets(&mut state, cid, id, 3);
+        sockets(&mut state, &renderer, id, 3);
     }
     let mut counts = HashMap::new();
-    for _ in 0..6 {
+    for _ in 0..8 {
         assert!(state.turn(&control, &client));
+        let events = renderer.drain_events();
         assert!(events.len() <= 64);
-        for event in events.try_iter() {
+        for event in events {
             let (key, n) = match event {
                 NetworkToRenderer::WebSocketEvent(id, WsEvent::BytesSent(n)) => ((id, false), n),
                 NetworkToRenderer::EventSourceEvent(id, SseEvent::Error(n)) => {
                     ((id, true), n.parse().unwrap())
                 }
+                NetworkToRenderer::WebSocketEvent(_, WsEvent::Closed { .. })
+                | NetworkToRenderer::EventSourceEvent(_, SseEvent::FatalError(_)) => continue,
                 _ => panic!("unexpected event"),
             };
             if n != 0 {
@@ -73,15 +82,17 @@ fn turns_rotate_and_drain_before_disconnect() {
 fn turns_advance_fetch_with_ready_sockets() {
     let mut state = NetworkProcessState::new(1);
     let client = Arc::new(NetClient::default());
-    let busy = test_client_id();
+    let (renderer, _ctl) = request_tests::registered_renderer(&mut state);
+    let busy = renderer.client_id();
     let cid = test_client_id();
-    let (_busy, events) = register(&mut state, busy);
+    let events = &renderer.response_rx;
     let (sender, _ordinary) = register(&mut state, cid);
     let (tx, control) = crossbeam_channel::unbounded();
     let (sub, replies) = crate::broker::delivery::channel();
+    sockets(&mut state, &renderer, 0, 129);
     sender.send(BrokerRequest::Subscribe(sub)).unwrap();
     // More than both turns can consume. Neither source can run dry.
-    sockets(&mut state, busy, 0, 129);
+
     state.active_workers = 1;
     let cancel = FetchId::next();
     let start = FetchId::next();
@@ -130,16 +141,23 @@ fn turns_advance_fetch_with_ready_sockets() {
 
 #[test]
 fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
+    use crate::broker::renderer::{Notice, Output};
     let mut state = NetworkProcessState::new(1);
-    let busy = test_client_id();
+    let (renderer, _ctl) = request_tests::registered_renderer(&mut state);
+    let busy = renderer.client_id();
     let other = test_client_id();
-    let (_keep, _) = register(&mut state, busy);
+
     let (sender, _ordinary) = register(&mut state, other);
     let (tx, control) = crossbeam_channel::unbounded();
     let (sub, replies) = crate::broker::delivery::channel();
     let (gate, events) = crossbeam_channel::bounded(0);
-    state.clients.get_mut(&busy).unwrap().response_tx = gate.into();
-    sockets(&mut state, busy, 0, 200);
+    sockets(&mut state, &renderer, 0, 200);
+    let Output::Renderer { tx: output, .. } =
+        &mut state.clients.get_mut(&busy).unwrap().response_tx
+    else {
+        panic!()
+    };
+    *output = gate;
     let ws = state.ws_handles[&(busy, 0)].event_rx.clone();
     let sse = state.sse_handles[&(busy, 0)].event_rx.clone();
     let (done, stopped) = crossbeam_channel::bounded(1);
@@ -161,7 +179,10 @@ fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
     }
     tx.send(NetworkProcessControl::Shutdown).unwrap();
     assert!(matches!(replies.try_recv(),Ok(FetchEvent::Started(key,_)) if key==id));
-    assert!((0..=64).any(|_| matches!(next(), NetworkToRenderer::RendererUnregistered)));
+    assert!((0..=402).any(|_| matches!(
+        next(),
+        Notice::Event(NetworkToRenderer::RendererUnregistered)
+    )));
     stopped.recv_timeout(Duration::from_secs(5)).unwrap();
     thread.join().unwrap();
     assert!(!ws.is_empty() && !sse.is_empty());
@@ -174,12 +195,11 @@ fn retirement_counts_branch_replies_map_scans_and_queue_filtering_separately() {
     for (target, backlog, other_pairs) in [(1, 1, 1), (128, 1, 1), (1, 128, 1), (1, 1, 64)] {
         let mut state = NetworkProcessState::new(1);
         let (root, control) = super::request_tests::registered_renderer(&mut state);
-        let cid = root.client_id();
-        let other = test_client_id();
-        let (sender, _rx) = register(&mut state, other);
-        sockets(&mut state, cid, 1, 0);
+        let (other, _ctl) = request_tests::registered_renderer(&mut state);
+        let sender = &other.request_tx;
+        sockets(&mut state, &root, 1, 0);
         for id in 0..other_pairs {
-            sockets(&mut state, other, id, 0);
+            sockets(&mut state, &other, id, 0);
         }
         take();
         for _ in 0..target {

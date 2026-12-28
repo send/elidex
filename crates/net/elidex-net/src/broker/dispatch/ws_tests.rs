@@ -17,7 +17,7 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
         "http://example.com".into(),
         port,
         crate::connector::TcpDial::LOOPBACK,
-        crate::broker::realtime::Launch::Registered(end),
+        end,
     );
     broker.add_ws((cid, 0), worker);
     let (stream, _) = listener.accept().unwrap();
@@ -107,19 +107,15 @@ fn parent_retirement_stops_a_silent_upgrade_before_broker_teardown() {
     let cid = renderer.client_id();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-    let (_commands, port) = crate::ws::ws_command_channel();
-    assert!(port.bind(cid));
-    let cancel = broker.clients[&cid]
-        .work
-        .start(Operation::WebSocket(1))
-        .unwrap();
+    let (_commands, port, end) = realtime_tests::socket(&mut broker, &renderer, 1);
+    let cancel = end.cancel.clone();
     let worker = crate::ws::spawn_with_dial(
         url,
         vec![],
         "http://example.com".into(),
         port,
         crate::connector::TcpDial::LOOPBACK,
-        cancel.clone(),
+        end,
     );
     broker.add_ws((cid, 1), worker);
     let limit = Duration::from_secs(3);
@@ -157,14 +153,14 @@ fn established_socket_preserves_only_an_owned_terminal() {
             "http://example.com".into(),
             port,
             crate::connector::TcpDial::LOOPBACK,
-            crate::broker::realtime::Launch::Registered(end),
+            end,
         );
         let limit = Duration::from_secs(3);
         let (stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(limit)).unwrap();
         let mut peer = accept(stream).unwrap();
         let deadline = Instant::now() + limit;
-        while worker.ready.as_ref().unwrap().is_empty() {
+        while worker.event_rx.is_empty() {
             assert!(Instant::now() < deadline, "no upgrade event");
             std::thread::yield_now();
         }
@@ -184,11 +180,7 @@ fn established_socket_preserves_only_an_owned_terminal() {
         renderer.scope.end();
         if forward_first {
             broker.forward_events();
-            assert!(broker.ws_handles[&(cid, 1)]
-                .ready
-                .as_ref()
-                .unwrap()
-                .is_empty());
+            assert!(broker.ws_handles[&(cid, 1)].event_rx.is_empty());
             assert!(renderer.drain_events().is_empty());
         }
         broker.handle_control(control.recv_timeout(limit).unwrap());
@@ -228,19 +220,14 @@ fn direct_commands_require_registration_at_enqueue() {
     let cid = renderer.client_id();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-    let (commands, port) = crate::ws::ws_command_channel();
-    assert!(port.bind(cid));
-    let opening = broker.clients[&cid]
-        .work
-        .start(Operation::WebSocket(1))
-        .unwrap();
+    let (commands, port, end) = realtime_tests::socket(&mut broker, &renderer, 1);
     let worker = crate::ws::spawn_with_dial(
         url,
         vec![],
         "http://example.com".into(),
         port,
         crate::connector::TcpDial::LOOPBACK,
-        opening,
+        end,
     );
     let limit = Duration::from_secs(3);
     listener.set_nonblocking(true).unwrap();
@@ -258,9 +245,16 @@ fn direct_commands_require_registration_at_enqueue() {
     stream.set_write_timeout(Some(limit)).unwrap();
     stream.set_read_timeout(Some(limit)).unwrap();
     let mut peer = accept(stream).unwrap();
+    worker.event_rx.recv_timeout(limit).unwrap();
+    broker.clients[&cid]
+        .response_tx
+        .advance(Operation::WebSocket(1), false);
     assert!(matches!(
-        worker.event_rx.recv_timeout(limit).unwrap(),
-        WsEvent::Connected { .. }
+        renderer.drain_events().as_slice(),
+        [NetworkToRenderer::WebSocketEvent(
+            1,
+            WsEvent::Connected { .. }
+        )]
     ));
     broker.add_ws((cid, 1), worker);
 
@@ -288,4 +282,64 @@ fn direct_commands_require_registration_at_enqueue() {
         Ok(()) | Err(Error::ConnectionClosed)
     ));
     broker.handle_control(control.recv_timeout(limit).unwrap());
+}
+
+#[test]
+fn abandoned_delivery_does_not_interrupt_data_or_close() {
+    use tokio_tungstenite::tungstenite::{accept, Message};
+    {
+        let mut broker = NetworkProcessState::new(1);
+        let (renderer, _control) = request_tests::registered_renderer(&mut broker);
+        let cid = renderer.client_id();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+        let (commands, port, end) = realtime_tests::socket(&mut broker, &renderer, 1);
+        let worker = crate::ws::spawn_with_dial(
+            url,
+            vec![],
+            "http://example.com".into(),
+            port,
+            crate::connector::TcpDial::LOOPBACK,
+            end,
+        );
+        let limit = Duration::from_secs(3);
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(limit)).unwrap();
+        stream.set_write_timeout(Some(limit)).unwrap();
+        let mut peer = accept(stream).unwrap();
+        worker.event_rx.recv_timeout(limit).unwrap();
+        broker.add_ws((cid, 1), worker);
+        assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
+        {
+            // Keep the broker paused. A Pong proves that the worker consumed
+            // the preceding Text despite having no delivery destination.
+            peer.send(Message::Text("discard".into())).unwrap();
+            peer.send(Message::Ping(vec![1].into())).unwrap();
+            assert_eq!(peer.read().unwrap(), Message::Pong(vec![1].into()));
+        }
+        assert!(renderer.send_ws_command(&commands, WsCommand::SendText("abc".into())));
+        broker.drain_requests(&Arc::new(test_client()));
+        assert_eq!(peer.read().unwrap(), Message::Text("abc".into()));
+        let Message::Close(frame) = peer.read().unwrap() else {
+            panic!("expected close")
+        };
+        assert_eq!(frame.map(|f| u16::from(f.code)), Some(1001));
+        let _ = peer.flush();
+        let thread = broker
+            .ws_handles
+            .get_mut(&(cid, 1))
+            .unwrap()
+            .thread
+            .take()
+            .unwrap();
+        let deadline = Instant::now() + limit;
+        while !thread.is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        thread.join().unwrap();
+        broker.forward_events();
+        assert!(!renderer.has_events());
+        assert!(renderer.scope.registry().live(cid));
+    }
 }

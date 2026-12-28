@@ -5,7 +5,7 @@ use super::{
     outbox, BrokerRequest, NetworkHandle, NetworkToRenderer as Event, RendererToNetwork as Request,
 };
 use crate::{sse::SseEvent, ws::WsEvent, CancelHandle};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -74,7 +74,13 @@ impl Streams {
     pub(super) fn pending(&self, id: u64) -> bool {
         self.routes
             .get(&Operation::EventSource(id))
-            .is_some_and(|row| row.read < row.end)
+            .is_some_and(|row| {
+                row.read < row.end
+                    && (!self.retired
+                        || self
+                            .values
+                            .contains_key(&Position(Operation::EventSource(id), row.end - 1)))
+            })
     }
 
     pub(super) fn retire(&mut self, notices: &mut VecDeque<Notice>, discard: &mut Vec<Event>) {
@@ -218,7 +224,15 @@ impl Feedback<WsEvent> for Box<Completion> {
         let Operation::WebSocket(id) = self.op else {
             return Err(());
         };
-        self.emit(Event::WebSocketEvent(id, event))
+        if self.finished.get() {
+            return Err(());
+        }
+        // Losing the consumer must not interrupt accepted sends or the handshake.
+        let _ = self.emit(Event::WebSocketEvent(id, event));
+        Ok(())
+    }
+    fn connection(&self) -> Option<&Completion> {
+        Some(self)
     }
 }
 
@@ -234,16 +248,10 @@ impl Feedback<SseEvent> for Box<Completion> {
     }
 }
 
-impl NetworkHandle {
-    /// Queue a synthetic retry task and probe whether its receiver authorized it.
-    #[cfg(feature = "test-hooks")]
-    #[must_use]
-    pub fn mock_retry_task(&self, id: u64, task: super::RetryTask) -> impl FnOnce() -> bool {
-        let (tx, mut rx) = tokio::sync::oneshot::channel();
-        self.rebuffer_events(vec![Event::EventSourceRetry(id, task, tx)]);
-        move || rx.try_recv().is_ok()
-    }
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
 
+impl NetworkHandle {
     pub(super) fn open_stream(&self, op: Operation, msg: Request) -> bool {
         let registry = self.scope.registry();
         let Some(output) = self.local_output.clone() else {
@@ -315,59 +323,15 @@ impl NetworkHandle {
     }
 }
 
-/// Standalone callers consume events directly. A broker receives only wakeups.
-pub(crate) enum Launch {
-    Direct(CancelHandle),
-    Registered(Box<Completion>),
-}
+#[cfg(test)]
+thread_local! { pub(crate) static FAIL_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
-impl From<CancelHandle> for Launch {
-    fn from(cancel: CancelHandle) -> Self {
-        Self::Direct(cancel)
+pub(crate) fn spawn(
+    worker: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    #[cfg(test)]
+    if FAIL_SPAWN.replace(false) {
+        return Err(std::io::Error::other("test spawn failure"));
     }
-}
-
-pub(crate) enum Sink<T> {
-    Direct(Sender<T>),
-    Registered(Box<Completion>),
-}
-
-impl<T> Feedback<T> for Sink<T>
-where
-    Box<Completion>: Feedback<T>,
-{
-    fn send(&self, event: T) -> Result<(), ()> {
-        match self {
-            Self::Direct(tx) => tx.send(event).map_err(|_| ()),
-            Self::Registered(owner) => owner.send(event),
-        }
-    }
-
-    fn connection(&self) -> Option<&Completion> {
-        match self {
-            Self::Registered(owner) => Some(owner),
-            Self::Direct(_) => None,
-        }
-    }
-}
-
-type Channels<T> = (CancelHandle, Sink<T>, Receiver<T>, Option<Receiver<()>>);
-impl Launch {
-    pub(crate) fn channel<T>(self) -> Channels<T> {
-        match self {
-            Self::Direct(cancel) => {
-                let (tx, rx) = crossbeam_channel::unbounded();
-                (cancel, Sink::Direct(tx), rx, None)
-            }
-            Self::Registered(mut end) => {
-                let wake = end.attach();
-                (
-                    end.cancel.clone(),
-                    Sink::Registered(end),
-                    crossbeam_channel::never(),
-                    Some(wake),
-                )
-            }
-        }
-    }
+    std::thread::Builder::new().spawn(worker)
 }

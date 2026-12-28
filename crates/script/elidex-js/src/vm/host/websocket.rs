@@ -408,16 +408,13 @@ fn native_websocket_constructor(
 
     // The request owns asynchronous failure delivery even on rejection.
     if let Some(handle) = ctx.vm.realtime_handle() {
-        let accepted = handle.send(RendererToNetwork::WebSocketOpen {
+        let _ = handle.send(RendererToNetwork::WebSocketOpen {
             conn_id,
             url,
             protocols,
             origin: page_origin_str,
             commands: port,
         });
-        if !accepted {
-            return Ok(JsValue::Object(inst_id));
-        }
     }
 
     Ok(JsValue::Object(inst_id))
@@ -832,10 +829,8 @@ fn native_ws_close(
     }
 
     if let Some(handle) = ctx.vm.network_handle.as_ref() {
-        if !handle.send_ws_command(&commands, WsCommand::Close(code, reason)) {
-            // The open request owns the terminal notification.
-            return Ok(JsValue::Undefined);
-        }
+        // Only the open request owns the terminal, including on rejection.
+        let _ = handle.send_ws_command(&commands, WsCommand::Close(code, reason));
     }
 
     Ok(JsValue::Undefined)

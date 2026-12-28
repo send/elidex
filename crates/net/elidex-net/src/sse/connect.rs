@@ -569,19 +569,26 @@ mod tests {
         b.write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
             .await
             .unwrap();
-        let mut handle = crate::sse::spawn_sse_thread(
+        let (reader, end) = crate::broker::fixture(false);
+        let mut handle = crate::sse::spawn_cancellable(
             first,
             None,
             None,
             Some("https://example.test".into()),
             false,
+            end,
         );
-        let result = handle
-            .event_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
+        let result = reader
+            .recv(&handle.event_rx, std::time::Duration::from_secs(5))
             .unwrap();
         let unused = crate::sse::test_io::remove(&next);
-        assert!(matches!(result, crate::sse::SseEvent::FatalError(_)));
+        assert!(matches!(
+            result,
+            crate::broker::NetworkToRenderer::EventSourceEvent(
+                _,
+                crate::sse::SseEvent::FatalError(_)
+            )
+        ));
         handle.thread.take().unwrap().join().unwrap();
         assert!(handle.event_rx.is_empty());
         assert!(unused.is_some());

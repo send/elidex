@@ -83,10 +83,12 @@ impl NetworkHandle {
     #[must_use]
     pub fn has_pending_event_for_conn(&self, conn_id: u64) -> bool {
         self.collect_arrivals();
-        if self.pending.lock().rows.streams.pending(conn_id) {
-            return true;
+        let pending = self.pending.lock().rows.streams.pending(conn_id);
+        #[cfg(any(test, feature = "test-hooks"))]
+        if self.client_id == 0 {
+            return self.buffered.borrow().iter().any(|evt| matches!(evt, Notice::Event(NetworkToRenderer::EventSourceEvent(id, _)) if *id == conn_id)) || pending;
         }
-        self.buffered.borrow().iter().any(|evt| matches!(evt, Notice::Event(NetworkToRenderer::EventSourceEvent(id, _)) if *id == conn_id))
+        pending
     }
 }
 

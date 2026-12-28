@@ -307,16 +307,13 @@ fn native_event_source_constructor(
 
     // The request owns asynchronous failure delivery even on rejection.
     if let Some(handle) = ctx.vm.realtime_handle() {
-        let accepted = handle.send(RendererToNetwork::EventSourceOpen {
+        let _ = handle.send(RendererToNetwork::EventSourceOpen {
             conn_id,
             url,
             last_event_id: None,
             origin: Some(page_origin_str),
             with_credentials,
         });
-        if !accepted {
-            return Ok(JsValue::Object(inst_id));
-        }
     }
 
     Ok(JsValue::Object(inst_id))

@@ -5,7 +5,7 @@ use request_tests::registered_renderer;
 use NetworkToRenderer::{EventSourceEvent, EventSourceRetry, WebSocketEvent};
 use RendererToNetwork::{EventSourceClose, EventSourceOpen, WebSocketClose, WebSocketOpen};
 
-fn source(conn_id: u64) -> RendererToNetwork {
+pub(super) fn source(conn_id: u64) -> RendererToNetwork {
     EventSourceOpen {
         conn_id,
         url: url::Url::parse("https://example.org/events").unwrap(),
@@ -116,7 +116,7 @@ fn dropped_worker_recovers_after_poison_and_finishes_once() {
         let _lock = renderer.pending.lock();
         panic!("poison pending");
     }));
-    for id in 0..4 {
+    for id in 0..3 {
         let (_, _, mut end) = socket(&mut state, &renderer, id);
         let ready = end.attach();
         let client = &state.clients[&renderer.client_id()];
@@ -131,8 +131,6 @@ fn dropped_worker_recovers_after_poison_and_finishes_once() {
             .is_err());
         } else if id == 1 {
             drop(async move { drop(end) });
-        } else if id == 2 {
-            drop(move || drop(end));
         } else {
             end.send(WsEvent::failure()).unwrap();
             assert!(end.send(WsEvent::failure()).is_err());
@@ -264,4 +262,102 @@ async fn retry_requires_two_tasks_and_stops_on_close() {
         assert_eq!(renderer.drain_events().len(), usize::from(allowed));
         empty(&renderer);
     }
+}
+
+pub(super) fn sse(
+    state: &mut NetworkProcessState,
+    renderer: &NetworkHandle,
+    id: u64,
+) -> Box<Completion> {
+    assert!(renderer.send(source(id)));
+    receive(state).1
+}
+
+pub(crate) struct Reader(NetworkHandle, Operation);
+
+impl Reader {
+    pub(crate) fn recv(
+        &self,
+        rx: &crossbeam_channel::Receiver<()>,
+        timeout: Duration,
+    ) -> Result<NetworkToRenderer, crossbeam_channel::RecvTimeoutError> {
+        rx.recv_timeout(timeout)?;
+        self.0.local_output.as_ref().unwrap().advance(self.1, false);
+        self.0.recv_test(timeout)
+    }
+}
+
+pub(crate) fn fixture(ws: bool) -> (Reader, Box<Completion>) {
+    let mut state = NetworkProcessState::new(1);
+    let (renderer, _control) = registered_renderer(&mut state);
+    let (op, end) = if ws {
+        (Operation::WebSocket(1), socket(&mut state, &renderer, 1).2)
+    } else {
+        (Operation::EventSource(1), sse(&mut state, &renderer, 1))
+    };
+    (Reader(renderer, op), end)
+}
+
+#[test]
+fn spawn_failure_releases_both_kinds_of_operation() {
+    use crate::broker::realtime::FAIL_SPAWN;
+    let mut state = NetworkProcessState::new(1);
+    let (renderer, _control) = registered_renderer(&mut state);
+    let cid = renderer.client_id();
+    for id in 0..3 {
+        let (_, commands) = crate::ws::ws_command_channel();
+        for (op, msg) in [
+            (
+                Operation::WebSocket(id),
+                WebSocketOpen {
+                    conn_id: id,
+                    url: url::Url::parse("ws://example.org/").unwrap(),
+                    commands,
+                    protocols: vec![],
+                    origin: String::new(),
+                },
+            ),
+            (Operation::EventSource(id), source(id)),
+        ] {
+            assert!(renderer.send(msg));
+            FAIL_SPAWN.set(true);
+            state.drain_requests(&Arc::new(NetClient::default()));
+            assert!(!FAIL_SPAWN.get());
+            state.forward_events();
+            assert!(!state.clients[&cid].work.permits(op));
+            let events = renderer.drain_events();
+            assert!(matches!(
+                events.as_slice(),
+                [WebSocketEvent(_, WsEvent::Closed { code: 1006, .. })]
+                    | [EventSourceEvent(_, SseEvent::FatalError(_))]
+            ));
+            empty(&renderer);
+        }
+    }
+    let (_, _, end) = socket(&mut state, &renderer, 4);
+    end.send(WsEvent::BytesSent(2)).unwrap();
+    assert!(matches!(
+        renderer.drain_events().as_slice(),
+        [WebSocketEvent(4, WsEvent::BytesSent(2))]
+    ));
+}
+
+#[test]
+fn retired_source_counts_only_the_terminal_until_consumption() {
+    let mut state = NetworkProcessState::new(1);
+    let (renderer, _control) = registered_renderer(&mut state);
+    let mut end = sse(&mut state, &renderer, 1);
+    let _ready = end.attach();
+    end.send(SseEvent::Error("retry".into())).unwrap();
+    assert!(renderer.has_pending_event_for_conn(1));
+    renderer.scope.end();
+    assert!(!renderer.has_pending_event_for_conn(1));
+    drop(end);
+    assert!(renderer.has_pending_event_for_conn(1));
+    assert!(matches!(
+        renderer.drain_events().as_slice(),
+        [EventSourceEvent(1, SseEvent::FatalError(_))]
+    ));
+    assert!(!renderer.has_pending_event_for_conn(1));
+    empty(&renderer);
 }

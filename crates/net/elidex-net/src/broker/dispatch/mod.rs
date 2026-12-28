@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 mod events;
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
 mod waiting;
 use super::work::{ClientWork, Operation};
 use super::FetchEvent;
@@ -35,7 +37,7 @@ use super::{
 };
 
 #[cfg(test)]
-mod realtime_tests;
+pub(crate) mod realtime_tests;
 #[cfg(test)]
 mod request_tests;
 #[cfg(test)]
@@ -84,18 +86,10 @@ fn run_broker(
             sel.recv(control_rx);
             state.requests.listen(&mut sel);
             for handle in state.ws_handles.values() {
-                if let Some(rx) = &handle.ready {
-                    sel.recv(rx);
-                } else {
-                    sel.recv(&handle.event_rx);
-                }
+                sel.recv(&handle.event_rx);
             }
             for handle in state.sse_handles.values() {
-                if let Some(rx) = &handle.ready {
-                    sel.recv(rx);
-                } else {
-                    sel.recv(&handle.event_rx);
-                }
+                sel.recv(&handle.event_rx);
             }
             // Block until at least one channel is ready, or timeout for
             // periodic cleanup of finished I/O threads.
@@ -370,22 +364,16 @@ impl NetworkProcessState {
                     return;
                 }
                 let Some(end) = end else { return };
-                let handle = crate::ws::spawn_ws_thread_with_port(
-                    url,
-                    protocols,
-                    origin,
-                    commands,
-                    super::realtime::Launch::Registered(end),
-                );
+                let handle =
+                    crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands, end);
                 self.add_ws((cid, conn_id), handle);
             }
             RendererToNetwork::WebSocketClose(conn_id) => {
-                // Close with code 1000 (normal). JS-level close() uses
-                // the socket's command FIFO directly.
+                // WebSockets §7: disappearance of the owning document.
                 if let Some(handle) = self.ws_handles.get(&(cid, conn_id)) {
                     let _ = handle
                         .command_tx
-                        .send(WsCommand::Close(1000, String::new()));
+                        .send(WsCommand::Close(1001, String::new()));
                 }
             }
             RendererToNetwork::EventSourceOpen {
@@ -410,7 +398,7 @@ impl NetworkProcessState {
                     cookie_jar,
                     origin,
                     with_credentials,
-                    super::realtime::Launch::Registered(end),
+                    end,
                 );
                 self.add_sse((cid, conn_id), handle);
             }
@@ -944,26 +932,13 @@ mod tests {
         // dispatch-site `cancel.cancel()` call we're testing.
         let url = url::Url::parse("http://127.0.0.1:1/stream").unwrap();
         let conn_id = 99_u64;
-        let work = Arc::new(ClientWork::default());
-        let cancel = work.start(Operation::EventSource(conn_id)).unwrap();
-        let handle = crate::sse::spawn_cancellable(url, None, None, None, false, cancel);
-        let observer = handle.cancel.clone();
-        assert!(
-            !observer.is_cancelled(),
-            "cancel handle must start in the un-cancelled state"
-        );
-
         let mut state = NetworkProcessState::new(MAX_CONCURRENT_FETCHES);
-        let (resp_tx, _resp_rx) = crossbeam_channel::unbounded::<NetworkToRenderer>();
-        let cid = 7_u64;
-        state.clients.insert(
-            cid,
-            Client {
-                started: 0,
-                work,
-                response_tx: resp_tx.into(),
-            },
-        );
+        let (renderer, _control) = request_tests::registered_renderer(&mut state);
+        let cid = renderer.client_id();
+        let end = realtime_tests::sse(&mut state, &renderer, conn_id);
+        let handle = crate::sse::spawn_cancellable(url, None, None, None, false, end);
+        let observer = handle.cancel.clone();
+        assert!(!observer.is_cancelled());
         state.add_sse((cid, conn_id), handle);
 
         let client = std::sync::Arc::new(crate::NetClient::default());
