@@ -409,3 +409,6 @@ mod tests {
         assert_eq!(result, JsValue::String("block".into()));
     }
 }
+
+#[cfg(test)]
+mod foreign_display;

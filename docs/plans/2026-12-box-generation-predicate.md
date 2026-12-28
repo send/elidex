@@ -254,7 +254,7 @@ Both are style facts that S and B read. They go first so that BX-2 stays behavio
    | Order | Subject | `contents` computes to | Ground |
    |---|---|---|---|
    | 1 | the document element, in any namespace | `block` | Display 3 §2.8, normative. Appendix B names the root `svg` as `none`; §2.8 wins, or a standalone SVG or MathML document would have no root box |
-   | 2 | an SVG element with CSS box layout: an `svg` whose parent is an HTML element, and an `svg` whose parent is a `foreignObject` | `none` | Appendix B; the second by its "has CSS box layout" |
+   | 2 | an `svg` with CSS box layout, including one under HTML, MathML, a shadow root or `foreignObject`. Only an `svg` whose parent is an SVG element other than `foreignObject` passes to row 3 | `none` | Appendix B, SVG elements with CSS box layout |
    | 3 | another SVG element that is a container and renderable (`a`, `g`, `switch`, a nested `svg`), a text content child (`tspan`, `textPath`), or `use` | stays `contents` | Appendix B |
    | 4 | any other SVG element (`text`, `defs`, `symbol`, shapes, …) | `none` | Appendix B |
    | 5 | any MathML element | `none` | Appendix B |
