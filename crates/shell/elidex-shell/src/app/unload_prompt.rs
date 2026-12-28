@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use crossbeam_channel::Sender;
 
-use super::tab::{Tab, TabId};
+use super::tab::{Tab, TabId, TabManager};
 use super::App;
 use crate::ipc::{UnloadAnswer, UnloadPurpose};
 
@@ -142,16 +142,18 @@ impl Tab {
     /// Answer the open prompt at `now`, and return what it was about. Every answer goes
     /// through here.
     ///
-    /// The address bar shows the URL of the page again, unless the user is typing. After Stay
-    /// to a close, the tab is not closing any more. After Leave, the page gets
-    /// [`CLOSE_GRACE`](super::tab_close::CLOSE_GRACE) from now on to end by itself.
+    /// After Stay, the address bar shows the URL of the page again, unless the user is typing,
+    /// and a tab that asked about its close is not closing any more. After Leave to a close,
+    /// the page gets [`CLOSE_GRACE`](super::tab_close::CLOSE_GRACE) from now on to end by itself.
     pub(super) fn answer_unload_prompt(
         &mut self,
         answer: UnloadAnswer,
         now: Instant,
     ) -> Option<UnloadPurpose> {
         let prompt = self.unload_prompt.take()?;
-        self.chrome.restore_url();
+        if answer == UnloadAnswer::Stay {
+            self.chrome.restore_url();
+        }
         if prompt.purpose == UnloadPurpose::Close {
             self.closing = match answer {
                 UnloadAnswer::Leave => Some(now),
@@ -190,7 +192,7 @@ impl App {
 
     /// Show the first tab with the open prompt of a close ([`Self::show_close_prompt`]).
     pub(super) fn show_next_close_prompt(&mut self) {
-        let mut tabs = self.tab_manager.iter().flat_map(|mgr| mgr.tabs());
+        let mut tabs = self.tab_manager.iter().flat_map(TabManager::tabs);
         if let Some(id) = tabs.find(|tab| tab.asks_about_close()).map(|tab| tab.id) {
             self.show_close_prompt(id);
         }

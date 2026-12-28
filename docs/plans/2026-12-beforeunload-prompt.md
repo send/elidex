@@ -230,7 +230,7 @@ The rows are those of the umbrella's §1.1 for which `beforeunload` is fired.
 
 | Way | Who asks, over which documents | After Stay |
 |---|---|---|
-| address bar | the tab's thread; all | `begin` has run, as in the spec. The text of the address bar goes back to the URL shown: `ChromeState` keeps the last URL of `set_url`, and the browser restores it when it gives the answer. Not if the user is typing |
+| address bar | the tab's thread; all | `begin` has run, as in the spec. The text of the address bar goes back to the URL shown: `ChromeState` keeps the last URL of `set_url`, and the browser restores it when it gives this answer. Not if the user is typing |
 | link; form GET; form POST; `location.href`, `assign`, `replace` | the tab's thread; all | nothing to undo: no entry, no fetch, no POST. The `submit` event has fired and stays fired. `take_pending_navigation` emptied the slot, so it does not come back in the next turn |
 | `location.reload()`, `history.go(0)`, reload button | the tab's thread; the top document | nothing to undo. The offset that `capture_scroll_on_leave` wrote is the current one of the current entry |
 | `history.back()`, `go(n)`, back and forward buttons, to a new document | the tab's thread; the top document | the cursor has not moved (peek, then commit). `apply_traversal` returns false, so the synchronous updates behind it in the queue apply, as for a traversal without a document |

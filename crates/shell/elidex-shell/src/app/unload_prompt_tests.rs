@@ -439,10 +439,14 @@ fn the_end_of_the_application_waits_for_no_answer() {
     }
 }
 
-/// C23: the address bar shows the page again, unless the user is typing.
+/// C23: after Stay the address bar shows the page again, unless the user is typing.
 #[test]
-fn an_answer_restores_the_address_bar() {
-    for (typing, expected) in [(false, "https://example.com/page"), (true, "x.example")] {
+fn a_refusal_restores_the_address_bar() {
+    for (answer, typing, expected) in [
+        (Stay, false, "https://example.com/page"),
+        (Stay, true, "x.example"),
+        (Leave, false, "x.example"),
+    ] {
         let mut it = prompted();
         let told = ContentToBrowser::UrlChanged {
             url: url("https://user:pw@example.com/page"),
@@ -454,8 +458,8 @@ fn an_answer_restores_the_address_bar() {
         chrome.address_text = "x.example".to_owned();
         chrome.address_focused = typing;
 
-        it.app.answer_active_prompt(Stay, Instant::now());
-        assert_eq!(it.answered.try_recv(), Ok(Stay));
+        it.app.answer_active_prompt(answer, Instant::now());
+        assert_eq!(it.answered.try_recv(), Ok(answer));
         assert_eq!(tab(&mut it.app, it.id).chrome.address_text, expected);
     }
 }
