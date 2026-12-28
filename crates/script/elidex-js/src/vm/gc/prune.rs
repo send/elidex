@@ -605,7 +605,11 @@ impl VmInner {
             // connections.  Best-effort: a disconnected handle
             // silently no-ops via `send`'s bool return.
             if !dead_ws_conns.is_empty() || !dead_sse_conns.is_empty() {
-                if let Some(handle) = self.network_handle.as_ref() {
+                if let Some(handle) = self
+                    .network_handle
+                    .as_ref()
+                    .or_else(|| hd.standalone_realtime.get())
+                {
                     for conn_id in dead_ws_conns {
                         let _ = handle.send(elidex_net::broker::RendererToNetwork::WebSocketClose(
                             conn_id,

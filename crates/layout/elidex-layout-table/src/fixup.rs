@@ -10,8 +10,10 @@
 //! children of a shadow host. [`Run::foreign`] is the one exception. Where that gives
 //! another shape than §2.2.1, the shape comes with BX-4.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
+use crate::structure::climb;
 use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, TagType};
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
@@ -161,6 +163,13 @@ impl Run {
     }
 }
 
+/// Whether [`fixup`] of `parent` would move a child into a wrapper.
+pub(crate) fn has_loose_children(dom: &EcsDom, parent: Entity, container: Container) -> bool {
+    let mut sources = Vec::new();
+    collect(dom, container, parent, 0, &mut sources);
+    !runs(container, &sources, &boxes(dom, container, &sources)).is_empty()
+}
+
 /// Give the children of `parent` the anonymous wrappers they need, and return all its
 /// wrappers.
 pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
@@ -229,42 +238,53 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     if written {
         dom.prepare_slot_projections();
     }
-    let after_walk = AFTER_WALK.get();
     #[cfg(feature = "fixtures")]
-    trace::record(parent, after_walk);
+    trace::record(parent, AFTER_WALK.with_borrow(Option::is_some), false);
     debug_assert!(
-        !(written && after_walk && !crate::in_left_out_table(dom, parent, None)),
+        !written || fixes_inside_layout(dom, parent),
         "table fixup inside layout wrote to {parent:?}, a parent the fixup walk did not visit"
     );
     wrappers
 }
 
 thread_local! {
-    static AFTER_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The tables the fixup walk left out, while layout after it runs.
+    static AFTER_WALK: std::cell::RefCell<Option<BTreeSet<Entity>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Marks, while it lives, the layout that follows the fixup walk of `elidex-layout`. The
-/// fixup calls inside layout then find nothing to do, and a debug build asserts that they
-/// write nothing, except on the parents that [`crate::in_left_out_table`] names. BX-2b (`docs/plans/2026-12-render-constructs-bx2-box-relation.md`)
-/// deletes them.
+/// Marks, while it lives, the layout that follows the fixup walk of `elidex-layout`. Table
+/// layout then only reads the rows and cells, except where `fixes_inside_layout` says the
+/// walk did not fix them, and a debug build asserts that fixup writes nothing anywhere else.
 #[must_use = "the mark ends when the guard is dropped"]
 pub struct LayoutAfterWalk {
-    previous: bool,
+    previous: Option<BTreeSet<Entity>>,
 }
 
 impl LayoutAfterWalk {
-    /// Start the mark. Call after the walk, before layout.
-    pub fn begin() -> Self {
+    /// Start the mark, with the tables the walk left out. Call after the walk, before layout.
+    pub fn begin(left_out: BTreeSet<Entity>) -> Self {
         Self {
-            previous: AFTER_WALK.replace(true),
+            previous: AFTER_WALK.replace(Some(left_out)),
         }
     }
 }
 
 impl Drop for LayoutAfterWalk {
     fn drop(&mut self) {
-        AFTER_WALK.set(self.previous);
+        AFTER_WALK.set(self.previous.take());
     }
+}
+
+/// Whether layout or the measure has to run fixup on `parent`, a table or a node below one,
+/// itself: there was no walk, or the walk left out `parent` or a table above it. The set of the
+/// walk answers, not the slots that are there now: fixup of a row moves its slot into a cell.
+pub(crate) fn fixes_inside_layout(dom: &EcsDom, parent: Entity) -> bool {
+    AFTER_WALK.with_borrow(|mark| match mark {
+        None => true,
+        Some(left_out) if left_out.is_empty() => false,
+        Some(left_out) => climb(dom, parent, None, |node| left_out.contains(&node)).is_some(),
+    })
 }
 
 /// A record of the parents table fixup runs on, for tests that compare the walk before
@@ -285,6 +305,8 @@ pub mod trace {
         pub parent: Entity,
         /// Whether it ran inside layout, after the walk ([`super::LayoutAfterWalk`]).
         pub in_layout: bool,
+        /// Whether table layout only read the parent's children, without running fixup.
+        pub read_only: bool,
     }
 
     /// Start recording on this thread, dropping what was recorded before.
@@ -298,10 +320,23 @@ pub mod trace {
         CALLS.take().unwrap_or_default()
     }
 
-    pub(super) fn record(parent: Entity, in_layout: bool) {
+    /// Record that layout read a table, its row groups and its rows without running fixup.
+    pub(crate) fn record_read(table: Entity, row_groups: &[Entity], rows: &[crate::RowInfo]) {
+        let rows = rows.iter().map(|row| row.entity);
+        let groups = row_groups.iter().copied();
+        for parent in std::iter::once(table).chain(groups).chain(rows) {
+            record(parent, true, true);
+        }
+    }
+
+    pub(super) fn record(parent: Entity, in_layout: bool, read_only: bool) {
         CALLS.with_borrow_mut(|calls| {
             if let Some(calls) = calls {
-                calls.push(FixupCall { parent, in_layout });
+                calls.push(FixupCall {
+                    parent,
+                    in_layout,
+                    read_only,
+                });
             }
         });
     }

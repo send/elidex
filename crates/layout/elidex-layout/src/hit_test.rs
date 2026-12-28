@@ -280,7 +280,6 @@ fn cell_is_hit(dom: &EcsDom, track: Entity, pass: &HitTestPass) -> bool {
 }
 
 /// Hit test children in stacking context layer order.
-#[allow(clippy::similar_names)] // layer6 vs layers — intentional CSS layer numbering
 fn hit_test_sc_layers(
     dom: &EcsDom,
     entity: Entity,
@@ -289,7 +288,7 @@ fn hit_test_sc_layers(
     depth: u32,
     ctx: TransformContext,
 ) {
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
+    let children = elidex_layout_block::paint_order::paint_children(dom, entity);
     let parent_display = elidex_layout_block::try_get_style(dom, entity).map(|s| s.display);
     let layers = collect_sc_participants(dom, &children, parent_display);
 
@@ -306,20 +305,13 @@ fn hit_test_sc_layers(
         hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
     // Layer 5: inline (DOM order, non-positioned).
-    for &child in &layers.all_children {
+    for &child in &children {
         if !is_positioned(dom, child) && !is_block_or_float(dom, child) {
             hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
         }
     }
-    // Layer 6: positioned auto + z:0 (DOM order interleave).
-    let mut layer6: Vec<Entity> = layers
-        .positioned_auto
-        .iter()
-        .chain(layers.zero_z.iter())
-        .copied()
-        .collect();
-    layer6.sort_by(|&a, &b| dom.tree_order_cmp(a, b));
-    for &child in &layer6 {
+    // Layer 6: collection already interleaves auto and zero in box order.
+    for &child in &layers.layer6 {
         hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
     // Layer 7: positive z (z ascending).

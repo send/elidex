@@ -39,7 +39,7 @@ fn y1_y2_y3_flow_position_and_paint_order() {
             last,
             parent.size.height >= 10_002.0,
             dom.world().get::<&LayoutBox>(nodes[10_002]).is_ok(),
-            layers.positioned_auto.contains(&nodes[10_001])
+            layers.layer6.contains(&nodes[10_001])
         ),
         (Some(10_001.0), true, true, true)
     );

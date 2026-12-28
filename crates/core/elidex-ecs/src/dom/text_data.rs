@@ -26,7 +26,7 @@ impl EcsDom {
     /// Visit authored children in tree order. Once BX-3 moves generated
     /// nodes out of the tree, this becomes an ordinary child traversal.
     pub fn visit_authored_children(&self, parent: Entity, mut visit: impl FnMut(Entity)) {
-        for child in self.child_list_uncapped(parent) {
+        for child in self.children(parent) {
             if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
                 continue;
             }

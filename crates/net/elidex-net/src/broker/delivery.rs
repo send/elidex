@@ -12,8 +12,9 @@ pub(super) struct Row {
     terminal: Option<FetchEvent>,
 }
 
-type Rows = Store<Row, Notice>;
-pub(super) type Batch = Flush<Row, Notice>;
+type Slots = std::collections::BTreeMap<u64, Row>;
+type Rows = Store<Slots, Notice>;
+pub(super) type Batch = Flush<Slots, Notice>;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Notice {

@@ -471,7 +471,7 @@ impl Vm {
                 }
             });
         if let Some((ws_conns, sse_conns)) = realtime_teardown {
-            if let Some(handle) = self.inner.network_handle.as_ref() {
+            if let Some(handle) = self.inner.realtime_handle() {
                 for conn_id in ws_conns {
                     let _ = handle.send(elidex_net::broker::RendererToNetwork::WebSocketClose(
                         conn_id,
@@ -684,6 +684,22 @@ impl super::VmInner {
             host.selectionchange_pending = None;
             // The closing bracket must not requeue a discarded boundary edit.
             host.selection_state = None;
+        }
+    }
+}
+
+#[cfg(feature = "engine")]
+impl Drop for super::VmInner {
+    fn drop(&mut self) {
+        // An embedder can retain the client after dropping the VM.
+        if let (Some(host), Some(client)) = (self.host_data.as_deref(), self.realtime_handle()) {
+            use elidex_net::broker::RendererToNetwork;
+            for &id in host.ws_conn_to_object.keys() {
+                let _ = client.send(RendererToNetwork::WebSocketClose(id));
+            }
+            for &id in host.sse_conn_to_object.keys() {
+                let _ = client.send(RendererToNetwork::EventSourceClose(id));
+            }
         }
     }
 }

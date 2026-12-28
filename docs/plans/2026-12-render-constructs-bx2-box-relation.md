@@ -314,8 +314,8 @@ pair entities among the physical children of a shadow host or an assigned slot**
 `::after` behind them. Each PR has a cell for an absolutely positioned `host::before` that is green before and after.
 BX-3 removes that branch together with the marker.
 
-**The sort (K6)** needs the flat-tree parent of each ancestor. `flat_tree_parent` answers `None` for exactly those
-marked pairs, so the comparison takes their DOM parent, the origin, and places them before or after its children.
+**Layer 6 (K6)** follows the same flat-tree edges as collection. Generated siblings appear around projected
+children in their originating element's list. Neither painting nor hit testing needs to reconstruct their ancestors.
 
 **K4 reaches `bubble_up` and `collect_inner` too.** `bubble_up` takes a `position` on a `contents` element at face value
 and pushes the element into layer 6. `collect_inner` stops at an absolutely positioned or fixed one. Moving it to the
@@ -323,17 +323,15 @@ direct composed children (K1a) would keep that stop, and BX-2c would then place 
 both belong to K4's PR: they look through a `contents` element whatever its `position`. Cell K4p checks the set that
 BF-2's walk visits and the placement; the two ask the same collector, so K4's PR and BF-2 have no order between them.
 
-**`order` (PM 1934): `#11-flex-grid-order-lost-in-layer6-sort`, in the K1b + K6 PR with its own red test.** For a flex
-or grid container, `collect_sc_participants` sorts by `order`, and then paint and hit test sort layer 6 again by tree
-order, which undoes it (CSS Flexbox 1 §4.3 asks for order-modified document order). Dropping the second sort is not
-the fix, for two reasons:
+**`order` (PM 1934): `#11-flex-grid-order-lost-in-layer6-sort`, in the K1b + K6 PR with its own red test.**
 
-- `positioned_auto` and `zero_z` are two lists, and layer 6 interleaves them. Something has to merge them.
-- The first sort reads each collected box's **own** `order`. A box that bubbled up from inside an item is not an item,
-  so its `order` has no effect; its place is that of the item it is in.
+Collect one layer-6 list for paint and hit testing (CSS 2 Appendix E). Before descending into a flex or grid
+container, open its slots and `display: contents` wrappers and stably order the direct box children (CSS Flexbox 1
+§4.3 and Grid 1 §6.5). Skip sorting when all keys are zero. Depth-first collection keeps each descendant at
+its item's position even when its own `order` differs. A second DOM sort would lose that position. Collect
+in-flow blocks and floats in this order too. For negative and positive levels, stably sort by z-index alone.
 
-The comparison is one: flat-tree order, except that two boxes under different children of the same flex or grid container
-compare first by the key of those children. **The key is the child's `order` if it is an item, and 0 if it is absolutely
+**The key is the child's `order` if it is an item, and 0 if it is absolutely
 positioned or fixed**: CSS Display 3 §3 treats such a child as having `order: 0` for its painting order. Every child of the
 container therefore has a key. With a key for items only, A (item, `order: 1`), B (absolute) and C (item, `order: -1`)
 would give A before B, B before C and C before A, and `sort_by` needs a total order. Cells: two positioned items with reversed `order`; one `z-index: 0` and one `auto`
@@ -606,7 +604,7 @@ Three PRs, each with its own gate:
 | | PR | Why it can land alone | Waits for |
 |---|---|---|---|
 | BX-2a | the publishing entry (§7.5): `re_render` and the initial build call one function. No hit change | it has two callers at once | nothing. If X01 has created the entry, BX-2a adds these callers only |
-| BX-2b | the rest of the hoist, for the parents the walk visits: table layout's own fixup calls stop running for a table the walk did not leave out (confirmed by PM 2775; the form is BX-2b's plan's), with the re-prepares inside table layout if W3 passes. **Not in it (PM 2767, PM 2755):** the call in `dispatch_inner` stays and goes with BX-4, together with the left-out exception, and it is not narrowed; the blockify write and the style save and restore (K8) go earlier, in the writer-removal PR (docs/plans/2026-12-layout-reuse-within-pass.md §9.4) | the seam the umbrella admits. For the parents the walk visits, the calls write nothing after BF-2 (the debug assertion in `fixup`). Below a table one of whose parts is a slot they are the first and only fixup and do write (`in_left_out_table`), so "it removes calls that write nothing" was false as a whole | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
+| BX-2b | the rest of the hoist, for the parents the walk visits: table layout's own fixup calls stop running for a table the walk did not leave out (confirmed by PM 2775; the form is BX-2b's plan's), with the re-prepares inside table layout if W3 passes. **Done:** table layout and the measure only read after the walk, except without a walk and for a left-out table and what is below it, which the walk returns as a set. **Not in it (PM 2767, PM 2755):** the call in `dispatch_inner` stays and goes with BX-4, together with the left-out exception, and it is not narrowed; the blockify write and the style save and restore (K8) go earlier, in the writer-removal PR (docs/plans/2026-12-layout-reuse-within-pass.md §9.4) | the seam the umbrella admits. For the parents the walk visits, the calls write nothing after BF-2 (the debug assertion in `fixup`). Below a table one of whose parts is a slot they are the first and only fixup and do write (`in_left_out_table`), so "it removes calls that write nothing" was false as a whole | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
 | BX-2c | crate, predicate, relation, stamp, all readers of class A, the hit boundary, the paged entry | readers must not be split over two relations | BX-2a **landed, with the frame and the initial build calling the entry**; BX-2b; BF-3, BF-4, BF-5; PG-1 of the predicate memo, because construction asks about a pair; §10 |
 
 **It is not enough for BX-2c that the entry exists.** If X01 makes it first, the frame and the initial build still lay

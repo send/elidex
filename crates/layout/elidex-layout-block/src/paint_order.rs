@@ -16,16 +16,12 @@ use crate::try_get_style;
 pub struct StackingContextLayers {
     /// Layer 2: negative z-index stacking contexts, sorted (z asc, tree order).
     pub negative_z: Vec<Entity>,
-    /// Layer 3: in-flow non-positioned blocks (DOM order).
+    /// Layer 3: in-flow non-positioned blocks in item order.
     pub in_flow_blocks: Vec<Entity>,
-    /// Layer 4: non-positioned floats (DOM order).
+    /// Layer 4: non-positioned floats in item order.
     pub floats: Vec<Entity>,
-    /// Layer 5: all children (for inline run reconstruction).
-    pub all_children: Vec<Entity>,
-    /// Layer 6: z-index: auto positioned (DOM order).
-    pub positioned_auto: Vec<Entity>,
-    /// Layer 6: z-index: 0 stacking contexts.
-    pub zero_z: Vec<Entity>,
+    /// Layer 6: positioned auto and zero-level stacking contexts, interleaved.
+    pub layer6: Vec<Entity>,
     /// Layer 7: positive z-index stacking contexts, sorted (z asc, tree order).
     pub positive_z: Vec<Entity>,
 }
@@ -36,9 +32,7 @@ impl StackingContextLayers {
             negative_z: Vec::new(),
             in_flow_blocks: Vec::new(),
             floats: Vec::new(),
-            all_children: Vec::new(),
-            positioned_auto: Vec::new(),
-            zero_z: Vec::new(),
+            layer6: Vec::new(),
             positive_z: Vec::new(),
         }
     }
@@ -48,8 +42,8 @@ impl StackingContextLayers {
 ///
 /// Walks through z-index: auto positioned elements to collect bubbled-up descendants.
 ///
-/// When `parent_display` is a flex or grid container, all layers use order-modified
-/// document order (CSS Flexbox §5.4 / CSS Grid §8.3).
+/// Flex and grid items use order-modified document order. Layer 5 still
+/// reconstructs inline runs from the original child slice used by layout.
 #[must_use]
 pub fn collect_sc_participants(
     dom: &EcsDom,
@@ -57,10 +51,12 @@ pub fn collect_sc_participants(
     parent_display: Option<Display>,
 ) -> StackingContextLayers {
     let mut layers = StackingContextLayers::new();
-    layers.all_children = children.to_vec();
-
-    for &child in children {
-        let Some(style) = try_get_style(dom, child) else {
+    let mut ordered = std::borrow::Cow::Borrowed(children);
+    if parent_display.is_some_and(orders_items) {
+        order_items(dom, &mut ordered);
+    }
+    for &child in ordered.iter() {
+        let Ok(style) = dom.world().get::<&ComputedStyle>(child) else {
             continue;
         };
         if style.display == Display::None {
@@ -76,14 +72,14 @@ pub fn collect_sc_participants(
             }
             // Bubble up through non-SC static elements.
             if !style.creates_stacking_context() {
-                bubble_up(dom, child, &mut layers, 0);
+                bubble_up(dom, child, style.display, &mut layers, 0);
             }
         } else if style.creates_stacking_context() {
             classify_by_z(&style, child, &mut layers);
         } else {
             // z-index: auto → Layer 6
-            layers.positioned_auto.push(child);
-            bubble_up(dom, child, &mut layers, 0);
+            layers.layer6.push(child);
+            bubble_up(dom, child, style.display, &mut layers, 0);
         }
     }
 
@@ -91,35 +87,48 @@ pub fn collect_sc_participants(
     layers.negative_z.sort_by_key(|&e| get_z_index(dom, e));
     layers.positive_z.sort_by_key(|&e| get_z_index(dom, e));
 
-    // CSS Flexbox §5.4 / CSS Grid §8.3: order-modified document order.
-    if matches!(
-        parent_display,
-        Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
-    ) {
-        let order_key = |e: &Entity| get_order(dom, *e);
-        layers.in_flow_blocks.sort_by_key(order_key);
-        layers.floats.sort_by_key(order_key);
-        layers.positioned_auto.sort_by_key(order_key);
-        // zero_z: all have z-index=0, so sort by order only (stable sort preserves DOM order).
-        layers.zero_z.sort_by_key(order_key);
-        layers.negative_z.sort_by(|a, b| {
-            get_z_index(dom, *a)
-                .cmp(&get_z_index(dom, *b))
-                .then_with(|| get_order(dom, *a).cmp(&get_order(dom, *b)))
-        });
-        layers.positive_z.sort_by(|a, b| {
-            get_z_index(dom, *a)
-                .cmp(&get_z_index(dom, *b))
-                .then_with(|| get_order(dom, *a).cmp(&get_order(dom, *b)))
-        });
-    }
-
     layers
 }
 
-/// Get order for sorting (defaults to 0).
-fn get_order(dom: &EcsDom, entity: Entity) -> i32 {
-    try_get_style(dom, entity).map_or(0, |s| s.order)
+fn orders_items(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+    )
+}
+
+// CSS Display 3 §3, Flexbox 1 §4.3 and Grid 1 §6.5. Sort siblings before
+// descending so a descendant cannot override the place of its containing item.
+fn order_items(dom: &EcsDom, children: &mut std::borrow::Cow<'_, [Entity]>) {
+    let key = |&child: &Entity| {
+        dom.world()
+            .get::<&ComputedStyle>(child)
+            .map_or(0, |style| match style.position {
+                Position::Absolute | Position::Fixed => 0,
+                _ => style.order,
+            })
+    };
+    if children.len() > 1 && children.iter().any(|child| key(child) != 0) {
+        children.to_mut().sort_by_key(key);
+    }
+}
+
+/// Direct box children for stacking contexts. Preserve the generated pair
+/// around projected content, including when a contents slot is transparent.
+#[must_use]
+pub fn paint_children(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
+    fn direct(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
+        if elidex_form::is_drop_down_select(dom, parent) {
+            Vec::new()
+        } else {
+            crate::positioned::children_with_generated(dom, parent, |child| {
+                is_positioned(dom, child)
+            })
+            .collect()
+        }
+    }
+    let raw = direct(dom, parent);
+    crate::helpers::flatten_with(dom, &raw, 0, direct)
 }
 
 /// Classify a stacking context entity by z-index into the appropriate layer.
@@ -127,7 +136,7 @@ fn classify_by_z(style: &ComputedStyle, entity: Entity, layers: &mut StackingCon
     let z = style.z_index.unwrap_or(0);
     match z.cmp(&0) {
         std::cmp::Ordering::Less => layers.negative_z.push(entity),
-        std::cmp::Ordering::Equal => layers.zero_z.push(entity),
+        std::cmp::Ordering::Equal => layers.layer6.push(entity),
         std::cmp::Ordering::Greater => layers.positive_z.push(entity),
     }
 }
@@ -136,15 +145,46 @@ fn classify_by_z(style: &ComputedStyle, entity: Entity, layers: &mut StackingCon
 ///
 /// Depth-limited to `MAX_ANCESTOR_DEPTH` to prevent stack overflow on
 /// pathologically deep DOM trees.
-fn bubble_up(dom: &EcsDom, entity: Entity, layers: &mut StackingContextLayers, depth: usize) {
+fn bubble_up(
+    dom: &EcsDom,
+    entity: Entity,
+    display: Display,
+    layers: &mut StackingContextLayers,
+    depth: usize,
+) {
     if depth >= MAX_ANCESTOR_DEPTH || elidex_form::is_drop_down_select(dom, entity) {
         return;
     }
-    for child in dom.children_iter(entity) {
-        let Some(style) = try_get_style(dom, child) else {
+    if orders_items(display) {
+        let mut children = std::borrow::Cow::Owned(paint_children(dom, entity));
+        order_items(dom, &mut children);
+        bubble_children(dom, children.iter().copied(), layers, depth);
+    } else {
+        bubble_children(
+            dom,
+            crate::positioned::positioned_children(dom, entity),
+            layers,
+            depth,
+        );
+    }
+}
+
+fn bubble_children(
+    dom: &EcsDom,
+    children: impl IntoIterator<Item = Entity>,
+    layers: &mut StackingContextLayers,
+    depth: usize,
+) {
+    for child in children {
+        let Ok(style) = dom.world().get::<&ComputedStyle>(child) else {
             continue;
         };
         if style.display == Display::None {
+            continue;
+        }
+        // CSS Display 3 §2.5: only the descendants generate boxes.
+        if style.display == Display::Contents {
+            bubble_up(dom, child, style.display, layers, depth + 1);
             continue;
         }
         if style.position != Position::Static {
@@ -152,11 +192,11 @@ fn bubble_up(dom: &EcsDom, entity: Entity, layers: &mut StackingContextLayers, d
                 classify_by_z(&style, child, layers);
                 // SC isolates — don't descend further.
             } else {
-                layers.positioned_auto.push(child);
-                bubble_up(dom, child, layers, depth + 1);
+                layers.layer6.push(child);
+                bubble_up(dom, child, style.display, layers, depth + 1);
             }
         } else if !style.creates_stacking_context() {
-            bubble_up(dom, child, layers, depth + 1);
+            bubble_up(dom, child, style.display, layers, depth + 1);
         }
     }
 }
@@ -249,7 +289,7 @@ mod tests {
         let layers = collect_sc_participants(&dom, &[child], None);
         assert_eq!(layers.in_flow_blocks.len(), 1);
         assert!(layers.floats.is_empty());
-        assert!(layers.positioned_auto.is_empty());
+        assert!(layers.layer6.is_empty());
     }
 
     #[test]
@@ -273,7 +313,7 @@ mod tests {
         // Inline is neither block nor float nor positioned.
         assert!(layers.in_flow_blocks.is_empty());
         assert!(layers.floats.is_empty());
-        assert!(layers.positioned_auto.is_empty());
+        assert!(layers.layer6.is_empty());
     }
 
     #[test]
@@ -293,7 +333,7 @@ mod tests {
         set_positioned(&mut dom, child, Position::Relative, None);
 
         let layers = collect_sc_participants(&dom, &[child], None);
-        assert_eq!(layers.positioned_auto.len(), 1);
+        assert_eq!(layers.layer6.len(), 1);
     }
 
     #[test]
@@ -303,7 +343,7 @@ mod tests {
         set_positioned(&mut dom, child, Position::Absolute, Some(0));
 
         let layers = collect_sc_participants(&dom, &[child], None);
-        assert_eq!(layers.zero_z.len(), 1);
+        assert_eq!(layers.layer6.len(), 1);
     }
 
     #[test]
@@ -328,8 +368,8 @@ mod tests {
         set_positioned(&mut dom, inner_sc, Position::Absolute, Some(5));
 
         let layers = collect_sc_participants(&dom, &[auto_pos], None);
-        // auto_pos is in positioned_auto
-        assert_eq!(layers.positioned_auto.len(), 1);
+        // auto_pos is in layer 6
+        assert_eq!(layers.layer6.len(), 1);
         // inner_sc (z:5) bubbles up to positive_z
         assert_eq!(layers.positive_z.len(), 1);
         assert_eq!(layers.positive_z[0], inner_sc);
@@ -345,8 +385,8 @@ mod tests {
         set_positioned(&mut dom, inner, Position::Absolute, Some(5));
 
         let layers = collect_sc_participants(&dom, &[sc], None);
-        // sc (z:0) is in zero_z. inner is INSIDE sc's stacking context.
-        assert_eq!(layers.zero_z.len(), 1);
+        // sc (z:0) is in layer 6. inner is INSIDE sc's stacking context.
+        assert_eq!(layers.layer6.len(), 1);
         // inner should NOT bubble up.
         assert!(layers.positive_z.is_empty());
     }

@@ -1,5 +1,5 @@
 //! One rotation shared by WebSocket and EventSource feedback.
-use super::{NetworkProcessState, NetworkToRenderer, SseHandle, WsHandle, TURN_LIMIT};
+use super::{NetworkProcessState, SseHandle, WsHandle, TURN_LIMIT};
 use crossbeam_channel::TryRecvError;
 
 pub(super) type Connection = (u64, u64);
@@ -12,6 +12,26 @@ pub(super) enum Source {
 }
 
 impl NetworkProcessState {
+    // A broker can unwind after a worker published its last wakeup.
+    pub(super) fn detach_streams(&self) {
+        for (&(cid, id), socket) in &self.ws_handles {
+            if let Some(client) = self.clients.get(&cid) {
+                client
+                    .response_tx
+                    .advance(super::Operation::WebSocket(id), true);
+            }
+            socket.cancel.cancel();
+        }
+        for (&(cid, id), source) in &self.sse_handles {
+            if let Some(client) = self.clients.get(&cid) {
+                client
+                    .response_tx
+                    .advance(super::Operation::EventSource(id), true);
+            }
+            source.cancel.cancel();
+        }
+    }
+
     pub(super) fn remove_sources(&mut self, client_id: u64) {
         self.sources.retain(|source| match source {
             Source::Ws((cid, _)) | Source::Sse((cid, _)) => *cid != client_id,
@@ -46,26 +66,22 @@ impl NetworkProcessState {
                 break;
             };
             self.scan_left -= 1;
-            let (cid, result) = match source {
+            let (cid, op, result) = match source {
                 Source::Ws(key @ (cid, id)) => (
                     cid,
-                    self.ws_handles[&key]
-                        .event_rx
-                        .try_recv()
-                        .map(|event| NetworkToRenderer::WebSocketEvent(id, event)),
+                    super::Operation::WebSocket(id),
+                    self.ws_handles[&key].event_rx.try_recv(),
                 ),
                 Source::Sse(key @ (cid, id)) => (
                     cid,
-                    self.sse_handles[&key]
-                        .event_rx
-                        .try_recv()
-                        .map(|event| NetworkToRenderer::EventSourceEvent(id, event)),
+                    super::Operation::EventSource(id),
+                    self.sse_handles[&key].event_rx.try_recv(),
                 ),
             };
             match result {
-                Ok(event) => {
-                    if let Some(client) = self.clients.get(&cid).filter(|c| c.work.active()) {
-                        let _ = client.response_tx.send(event);
+                Ok(()) => {
+                    if let Some(client) = self.clients.get(&cid) {
+                        client.response_tx.advance(op, false);
                     }
                     self.scan_left = self.sources.len() + 1;
                 }
@@ -75,13 +91,13 @@ impl NetworkProcessState {
                         Source::Ws(key) => {
                             self.ws_handles.remove(&key);
                             if let Some(client) = self.clients.get(&cid) {
-                                client.work.finish(super::Operation::WebSocket(key.1));
+                                client.response_tx.advance(op, true);
                             }
                         }
                         Source::Sse(key) => {
                             self.sse_handles.remove(&key);
                             if let Some(client) = self.clients.get(&cid) {
-                                client.work.finish(super::Operation::EventSource(key.1));
+                                client.response_tx.advance(op, true);
                             }
                         }
                     }

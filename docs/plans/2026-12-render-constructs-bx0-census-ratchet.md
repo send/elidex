@@ -303,6 +303,8 @@ breaks, the error class §1.1's first probe run showed. The precedent for a shri
 - `.claude/tools/test_render_constructs_ratchet.py` (NEW): a unittest module that loads the checker by path with
   `importlib.util` and runs it in process, as `test_ecs_mission_ratchet.py:19-20` does. It is not a
   command-shaped self-test.
+- `.claude/tools/render_constructs_reader_census.py` and `test_render_constructs_reader_census.py`: the reader census of
+  §4.5 and its tests of §4.2, split off by a move after BX-0. They load the checker's classifier and the test skeleton by path.
 - `scripts/rust_lex.py` (NEW): the one Rust scanner (below).
 
 **One lexer.** `scripts/test_ci_paths_complement.py:399-445` already scans Rust source. `_RS_TOKEN`, `_RS_STRING`,
@@ -780,8 +782,8 @@ child direction or the parent direction of the tree. BX-0 runs both:
 `tree_order_cmp` is a third class, order, kept apart because it answers neither direction alone.
 
 **Procedure.**
-1. The checker's classifier runs over the widened expression of §1.4 and the five paths. Its `--reader-census`
-   mode (NEW) writes `docs/audits/2026-12-render-constructs-reader-census.tsv` (NEW). The precedent for an audit
+1. The checker's classifier runs over the widened expression of §1.4 and the five paths. Its reader census
+   (`.claude/tools/render_constructs_reader_census.py`, in BX-0 the checker's `--reader-census` mode) writes `docs/audits/2026-12-render-constructs-reader-census.tsv` (NEW). The precedent for an audit
    record beside a gate is `docs/audits/2026-07-layoutbox-reader-inventory.md`.
 2. One row per production line, with the columns `path`, `line`, `accessor`, `direction` (child / parent / order),
    `crate`, `family` (layout / paint / hit / style / a11y / shell) and `known_member`. The last column holds the

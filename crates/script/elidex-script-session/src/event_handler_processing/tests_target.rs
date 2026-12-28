@@ -23,7 +23,7 @@ use crate::EVENT_HANDLER_ATTRS;
 
 /// The only child of `parent`.
 fn only_child(dom: &EcsDom, parent: Entity) -> Entity {
-    let children = dom.child_list_uncapped(parent);
+    let children = dom.children(parent);
     assert_eq!(children.len(), 1, "one child expected");
     children[0]
 }
@@ -445,7 +445,7 @@ fn ut7_clone_walk_set() {
             } else {
                 (false, Entry::Absent)
             };
-            let children = dom.child_list_uncapped(wide);
+            let children = dom.children(wide);
             assert_eq!(children.len(), n, "{ctx}: control: (i)'s width");
             for child in children {
                 assert_eq!(state(child), light, "{ctx}: (i)");
@@ -526,12 +526,12 @@ fn ut9_fragment_walk_set() {
             let contents = dom
                 .template_contents_fragment(template)
                 .unwrap_or_else(|| panic!("{tier}: step 1: {what} has contents"));
-            let children = dom.child_list_uncapped(contents);
+            let children = dom.children(contents);
             assert_eq!(children.len(), count, "{tier}: step 1: {what}");
             children
         };
         assert_eq!(roots.len(), 4, "{tier}: step 1: the returned roots");
-        let wide = dom.child_list_uncapped(roots[0]);
+        let wide = dom.children(roots[0]);
         assert_eq!(wide.len(), n, "{tier}: step 1: (i)");
         let outer = contents_children(&dom, roots[1], 2, "(ii)'s template");
         let inner = contents_children(&dom, outer[1], 1, "(ii)'s nested template");
@@ -539,7 +539,7 @@ fn ut9_fragment_walk_set() {
         let shadow_root = dom
             .get_shadow_root(host)
             .unwrap_or_else(|| panic!("{tier}: step 1: (iii)'s host has a shadow root"));
-        let in_shadow = dom.child_list_uncapped(shadow_root);
+        let in_shadow = dom.children(shadow_root);
         assert_eq!(in_shadow.len(), 2, "{tier}: step 1: (iii)'s shadow root");
         let shadow_contents = contents_children(&dom, in_shadow[1], 1, "(iii)'s template");
 

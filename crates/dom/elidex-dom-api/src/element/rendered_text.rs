@@ -186,7 +186,7 @@ mod tests {
         RenderedText::SetInner
             .invoke(root, &[JsValue::String(input)], &mut session, &mut dom)
             .unwrap();
-        let children = dom.child_list_uncapped(root);
+        let children = dom.children(root);
         assert_eq!(children.len(), 3);
         assert!(dom.has_tag(children[1], "br"));
         assert!(dom.is_html_namespace(children[1]));

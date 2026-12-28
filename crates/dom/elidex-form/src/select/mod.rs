@@ -393,7 +393,7 @@ pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
 
 fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString {
     let mut units = Vec::new();
-    let mut pending = dom.child_list_uncapped(entity);
+    let mut pending = dom.children(entity);
     pending.reverse();
     while let Some(node) = pending.pop() {
         if dom
@@ -425,7 +425,7 @@ fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString
             _ => false,
         });
         if !ignored {
-            pending.extend(dom.child_list_uncapped(node).into_iter().rev());
+            pending.extend(dom.children(node).into_iter().rev());
         }
     }
     DomString::from_units(units).collapse_ascii_whitespace()

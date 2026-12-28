@@ -196,6 +196,16 @@ pub fn collect_positioned_descendants(dom: &EcsDom, entity: Entity) -> (Vec<Enti
 /// Direct flat-tree edges (CSS Shadow 1 §4.1) for positioned layout and paint.
 /// CSS Pseudo 4 §4.1 places the generated pair around the actual content.
 pub fn positioned_children(dom: &EcsDom, parent: Entity) -> impl Iterator<Item = Entity> + '_ {
+    children_with_generated(dom, parent, |_| true)
+}
+
+// A stacking context only restores positioned siblings. Adding in-flow
+// generated boxes to its ordinary inline runs belongs to BX-3.
+pub(crate) fn children_with_generated(
+    dom: &EcsDom,
+    parent: Entity,
+    include: impl Fn(Entity) -> bool,
+) -> impl Iterator<Item = Entity> + '_ {
     use elidex_ecs::PseudoElementMarker::{self, After, Before};
 
     let mut physical = dom.children_iter(parent);
@@ -206,6 +216,9 @@ pub fn positioned_children(dom: &EcsDom, parent: Entity) -> impl Iterator<Item =
         // BX-3 removes this branch together with the marker.
         for child in physical.by_ref() {
             if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {
+                if !include(child) {
+                    continue;
+                }
                 match *marker {
                     Before => children.insert(0, child),
                     After => children.push(child),
@@ -232,6 +245,11 @@ fn collect_inner(
             continue;
         };
         if style.display == Display::None {
+            continue;
+        }
+        // CSS Display 3 §2.5: only the descendants generate boxes.
+        if style.display == Display::Contents {
+            collect_inner(dom, child, abs, fixed, depth + 1);
             continue;
         }
         match style.position {
