@@ -193,12 +193,22 @@ impl NetworkHandle {
         }
     }
 
+    // Call only after releasing the delivery lock. Retirement holds the
+    // registry lock across the sweep of every client in this branch.
+    pub(super) fn checked_result(&self, result: Value) -> Value {
+        if result.is_ok() && self.client_id != 0 && !self.scope.registry().live(self.client_id) {
+            Err("aborted".into())
+        } else {
+            result
+        }
+    }
+
     pub(super) fn consume(&self, notice: Notice) -> Option<NetworkToRenderer> {
         match notice {
             Notice::Fetch(id) => self
                 .pending
                 .take(id)
-                .map(|r| NetworkToRenderer::FetchResponse(id, r)),
+                .map(|r| NetworkToRenderer::FetchResponse(id, self.checked_result(r))),
             Notice::Event(event) => Some(event),
         }
     }
@@ -239,7 +249,7 @@ impl NetworkHandle {
         for id in guard.remaining.by_ref() {
             if let Some(value) = self.pending.take(id) {
                 if active {
-                    active = visit(id, value);
+                    active = visit(id, self.checked_result(value));
                 }
             }
         }

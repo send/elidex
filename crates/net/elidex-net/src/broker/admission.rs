@@ -127,9 +127,20 @@ impl FetchSubscription {
         self.events.register(select)
     }
 
+    fn checked_event(&self, event: FetchEvent) -> FetchEvent {
+        match event {
+            FetchEvent::Response(id, result) => {
+                FetchEvent::Response(id, self.handle.checked_result(result))
+            }
+            other => other,
+        }
+    }
+
     /// Consume the next event, distinguishing empty from disconnected.
     pub fn try_recv(&self) -> Result<FetchEvent, crossbeam_channel::TryRecvError> {
-        self.events.try_recv()
+        self.events
+            .try_recv()
+            .map(|event| self.checked_event(event))
     }
 
     /// Wait up to the supplied duration for one event.
@@ -137,7 +148,9 @@ impl FetchSubscription {
         &self,
         timeout: Duration,
     ) -> Result<FetchEvent, crossbeam_channel::RecvTimeoutError> {
-        self.events.recv_timeout(timeout)
+        self.events
+            .recv_timeout(timeout)
+            .map(|event| self.checked_event(event))
     }
 }
 
@@ -178,5 +191,51 @@ mod retry_tests {
         assert!(sub.submit(Request::default(), None).is_err());
         drop((failed, sibling, sub));
         broker.join().unwrap();
+    }
+}
+
+#[cfg(all(test, feature = "test-hooks"))]
+mod consumption_tests {
+    use super::*;
+
+    #[test]
+    fn gate_success_cannot_escape_between_two_subscription_retirements() {
+        let reply = super::super::tests::ok_response();
+        let mut second_reply = reply.clone();
+        second_reply.url.set_path("/two");
+        let parent = NetworkHandle::mock_with_responses(vec![
+            (reply.url.clone(), Ok(reply.clone())),
+            (second_reply.url.clone(), Ok(second_reply.clone())),
+        ]);
+        let subscribe = |url| {
+            let sub = parent.subscribe_fetches(Duration::from_secs(1)).unwrap();
+            let id = sub
+                .submit(
+                    Request {
+                        url,
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(key, _)) if key == id));
+            (sub, id)
+        };
+        let (first, a) = subscribe(reply.url);
+        let (second, b) = subscribe(second_reply.url);
+        // Hold back the second publisher to model the pause before its sweep.
+        let paused = parent
+            .scope
+            .registry()
+            .with_client(second.handle.client_id, |dest| dest.subscriber.take())
+            .flatten()
+            .unwrap();
+        parent.scope.end();
+        for (sub, id) in [(&first, a), (&second, b)] {
+            assert!(
+                matches!(sub.try_recv(),Ok(FetchEvent::Response(key,Err(e))) if key==id && e=="aborted")
+            );
+        }
+        drop(paused);
     }
 }
