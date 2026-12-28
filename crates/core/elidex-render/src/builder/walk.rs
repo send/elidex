@@ -213,7 +213,9 @@ pub(crate) fn walk(
         .filter(|_| ctx.screen_root != Some(entity));
     let skip_cell_paint = is_visible
         && style_ref.as_deref().is_some_and(|style| {
-            style.display == Display::TableCell && hidden_empty_cell(ctx.dom, entity, style)
+            style.display == Display::TableCell
+                && hides_empty_cells(style)
+                && is_cell_empty(ctx.dom, &children)
         });
     // CSS Tables 3 §5.3.2 and CSS Color 4 §3.3: draw each ancestor layer
     // before the first descendant opacity group, retaining the transforms.
@@ -484,10 +486,8 @@ pub(crate) fn walk(
     ctx.counter_state.pop_scope();
 }
 
-fn hidden_empty_cell(dom: &EcsDom, cell: Entity, style: &ComputedStyle) -> bool {
-    style.empty_cells == EmptyCells::Hide
-        && style.border_collapse == BorderCollapse::Separate
-        && is_cell_empty(dom, cell)
+fn hides_empty_cells(style: &ComputedStyle) -> bool {
+    style.empty_cells == EmptyCells::Hide && style.border_collapse == BorderCollapse::Separate
 }
 
 fn with_track_transform(
@@ -525,7 +525,11 @@ fn emit_row_group(ctx: &mut PaintContext, children: &[Entity], perspective: &Per
             || ctx
                 .expected_generation
                 .is_some_and(|generation| generation != lb.layout_generation)
-            || hidden_empty_cell(ctx.dom, cell, &style)
+            || (hides_empty_cells(&style)
+                && is_cell_empty(
+                    ctx.dom,
+                    &elidex_layout_block::composed_children_flat(ctx.dom, cell),
+                ))
             || ctx.dom.fragment_tree().is_consumable(cell)
         {
             continue;
@@ -857,18 +861,33 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
     }
 }
 
-/// Check if a table cell is empty (CSS 2.1 §17.5.1).
-///
-/// A cell is considered empty if it has no children or all children are
-/// whitespace-only text nodes.
-fn is_cell_empty(dom: &EcsDom, entity: Entity) -> bool {
-    let children: Vec<_> = dom.children_iter(entity).collect();
-    if children.is_empty() {
-        return true;
-    }
+/// CSS 2 §17.6.1.1: floats and in-flow boxes count even when empty.
+/// The caller has already expanded slots and display: contents (CSS Display 3 §2.5).
+fn is_cell_empty(dom: &EcsDom, children: &[Entity]) -> bool {
+    let world = dom.world();
     children.iter().all(|&child| {
-        dom.world()
-            .get::<&elidex_ecs::TextContent>(child)
-            .is_ok_and(|text| text.0.to_scalar().trim().is_empty())
+        // Generated boxes have both style and text, including for content: "".
+        if let Ok(style) = world.get::<&ComputedStyle>(child) {
+            return style.display == Display::None
+                || elidex_layout_block::positioned::is_absolutely_positioned(&style);
+        }
+        let Ok(text) = world.get::<&elidex_ecs::TextContent>(child) else {
+            return true;
+        };
+        // The text can inherit from a slot or a contents element with no box.
+        // This text already came from a composed child list. Its parent can
+        // differ only at a shadow boundary. Avoid rechecking the entire
+        // sibling list for each ordinary text node.
+        let parent = dom.get_parent(child).and_then(|parent| {
+            if dom.is_shadow_root(parent) || dom.get_shadow_root(parent).is_some() {
+                dom.flat_tree_parent(child)
+            } else {
+                Some(parent)
+            }
+        });
+        let white_space = parent
+            .and_then(|parent| world.get::<&ComputedStyle>(parent).ok())
+            .map_or_else(Default::default, |style| style.white_space);
+        elidex_layout_block::inline::collapses_away(&text.0.to_scalar(), white_space)
     })
 }
