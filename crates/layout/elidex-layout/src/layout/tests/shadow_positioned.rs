@@ -107,7 +107,11 @@ fn generated(dom: &mut EcsDom, owner: Entity, before: bool) -> Entity {
     dom.world_mut()
         .insert(node, (marker, style(Position::Absolute)))
         .unwrap();
-    assert!(dom.append_child(owner, node));
+    if let Some(first) = dom.get_first_child(owner).filter(|_| before) {
+        assert!(dom.insert_before(owner, node, first));
+    } else {
+        assert!(dom.append_child(owner, node));
+    }
     node
 }
 
@@ -170,4 +174,58 @@ fn assigned_slot_pair_order() {
 #[test]
 fn ordinary_pair_appears_once() {
     check_order(Owner::Ordinary);
+}
+
+#[test]
+fn a_slotted_inner_host_reaches_the_outer_shadow_containing_block() {
+    let (mut dom, outer) = host();
+    let root = dom.attach_shadow(outer, ShadowRootMode::Open).unwrap();
+    let owner = add(&mut dom, root, "div", style(Position::Relative));
+    add(&mut dom, owner, "slot", style(Position::Static));
+    let inner = add(&mut dom, outer, "div", style(Position::Static));
+    let nested = dom.attach_shadow(inner, ShadowRootMode::Open).unwrap();
+    let absolute = add(&mut dom, nested, "div", style(Position::Absolute));
+    dom.prepare_slot_projections();
+    assert_eq!(positioned::containing_box_of(&dom, absolute), Some(owner));
+    layout(&mut dom);
+    assert!(origin(&dom, owner).is_some());
+    assert_eq!(origin(&dom, absolute), origin(&dom, owner));
+}
+
+#[test]
+fn positioned_edges_round_trip_through_the_containing_box_walk() {
+    let (mut dom, outer) = host();
+    let root = dom.attach_shadow(outer, ShadowRootMode::Open).unwrap();
+    let ordinary = add(&mut dom, root, "div", style(Position::Static));
+    let assigned = add(&mut dom, ordinary, "slot", style(Position::Static));
+    // The first default slot takes the inner host. The second shows fallback.
+    let fallback = add(&mut dom, ordinary, "slot", style(Position::Static));
+    let inner = add(&mut dom, outer, "div", style(Position::Static));
+    let nested = dom.attach_shadow(inner, ShadowRootMode::Closed).unwrap();
+    let leaf = add(&mut dom, nested, "span", style(Position::Static));
+    let spare = add(&mut dom, fallback, "span", style(Position::Static));
+    let mut cases = [
+        (outer, vec![ordinary]),
+        (ordinary, vec![assigned, fallback]),
+        (assigned, vec![inner]),
+        (fallback, vec![spare]),
+        (inner, vec![leaf]),
+    ];
+    for (parent, children) in &mut cases {
+        let before = generated(&mut dom, *parent, true);
+        let after = generated(&mut dom, *parent, false);
+        children.insert(0, before);
+        children.push(after);
+    }
+    dom.prepare_slot_projections();
+    for (parent, expected) in cases {
+        let children: Vec<_> = positioned::positioned_children(&dom, parent).collect();
+        assert_eq!(children, expected);
+        for child in children {
+            // None of these ancestors is transformed, so the first step is visible.
+            let mut ancestors =
+                positioned::nodes_inside_containing_box(&dom, child, Position::Fixed);
+            assert_eq!(ancestors.next(), Some(parent));
+        }
+    }
 }

@@ -126,7 +126,7 @@ fn containing_box(
 }
 
 /// The box that contains this absolutely positioned box; `None` for the viewport and the
-/// initial containing block. It is for readers after layout. It goes up the node tree: an
+/// initial containing block. It is for readers after layout. It goes up the flat tree: an
 /// absolute box is in the first owner of positioned descendants, a fixed one in the first that
 /// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
 /// without a transform: layout places that one against the viewport, also if a box further out
@@ -156,9 +156,16 @@ fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Op
     nodes_around(dom, entity).find(|&node| contains_box(dom, node, position))
 }
 
-/// The nodes above `entity`, without the document.
+/// Inverse of [`super::positioned_children`] up to the document (CSS Shadow 1 §4.1).
+/// Only generated siblings stop using their physical parent in BX-3.
 fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
-    std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node))
+    let parent = |node| {
+        dom.current_assigned_slot(node, false).or_else(|| {
+            let physical = dom.get_parent(node)?;
+            Some(dom.shadow_host(physical).unwrap_or(physical))
+        })
+    };
+    std::iter::successors(parent(entity), move |&node| parent(node))
         .take(MAX_ANCESTOR_DEPTH)
         .take_while(|&node| !dom.is_document_root(node))
 }

@@ -194,31 +194,25 @@ pub fn collect_positioned_descendants(dom: &EcsDom, entity: Entity) -> (Vec<Enti
 
 /// Direct flat-tree edges (CSS Shadow 1 §4.1) for positioned layout and paint.
 /// CSS Pseudo 4 §4.1 places the generated pair around the actual content.
-#[must_use]
-pub fn positioned_children(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
+pub fn positioned_children(dom: &EcsDom, parent: Entity) -> impl Iterator<Item = Entity> + '_ {
     use elidex_ecs::PseudoElementMarker::{self, After, Before};
 
-    let mut children = dom.composed_children(parent);
-    // Only a host or a slot displaying assigned nodes replaces its physical
-    // children. Fallback and ordinary child lists already include the pair.
-    let assigned = dom.is_slot_element(parent)
-        && children
-            .first()
-            .is_some_and(|&first| dom.get_parent(first) != Some(parent));
-    if !assigned && dom.get_shadow_root(parent).is_none() {
-        return children;
-    }
-
-    // BX-3 removes this branch together with the marker.
-    for child in dom.children_iter(parent) {
-        if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {
-            match *marker {
-                Before => children.insert(0, child),
-                After => children.push(child),
+    let mut physical = dom.children_iter(parent);
+    let mut projected = dom.projected_children(parent);
+    // Ordinary and fallback children stream directly. Only a projection
+    // consumes the physical iterator here to recover generated siblings.
+    if let Some(children) = &mut projected {
+        // BX-3 removes this branch together with the marker.
+        for child in physical.by_ref() {
+            if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {
+                match *marker {
+                    Before => children.insert(0, child),
+                    After => children.push(child),
+                }
             }
         }
     }
-    children
+    physical.chain(projected.into_iter().flatten())
 }
 
 fn collect_inner(

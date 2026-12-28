@@ -699,8 +699,8 @@ def reader_direction(name):
 # (below), not listed here.
 _HELPERS = "crates/layout/elidex-layout-block/src/"
 KNOWN_MEMBERS = (
-    # Until BX-3 this scan only recovers generated siblings on shadow hosts and slots with assigned nodes.
-    ("raw-child", _HELPERS + "positioned/mod.rs", "for child in dom.children_iter(parent) {"),
+    # Stream ordinary children. On hosts and assigned slots recover generated siblings only until BX-3.
+    ("raw-child", _HELPERS + "positioned/mod.rs", "let mut physical = dom.children_iter(parent);"),
     ("raw-child", _HELPERS + "paint_order.rs", "for child in dom.children_iter(entity) {"),
     ("raw-child", _HELPERS + "helpers.rs", "let mut child = dom.get_first_child(entity);"),
     ("raw-child", "crates/layout/elidex-layout-table/src/helpers.rs", "let mut col_child = dom.get_first_child(child);"),
