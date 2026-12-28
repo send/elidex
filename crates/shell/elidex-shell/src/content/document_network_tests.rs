@@ -289,3 +289,26 @@ fn a_failure_follows_the_navigation_once() {
         assert_eq!(notices, ["navigation", "failure"]);
     }
 }
+
+#[test]
+fn a_retry_source_has_no_unread_document_replies() {
+    use crate::document_activation::{publish_top_level, REJECT_NEXT};
+    let source = mock(&[("https://example.com/old", "old"), (base().as_str(), "new")]);
+    let _ = source.fetch_async(elidex_net::Request {
+        url: url("https://example.com/old"),
+        ..Default::default()
+    });
+    assert!(source.has_events());
+    arrive(&source, "old");
+    let accepted = elidex_navigation::receive_document(&base(), None, &source)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .transpose()
+        .unwrap();
+    assert!(accepted.is_ok());
+    REJECT_NEXT.set(Some(elidex_net::broker::RegistrationError::Timeout));
+    let published = publish_top_level(&source, accepted).unwrap();
+    let retained = published.retry_source.unwrap();
+    assert!(Rc::ptr_eq(&source, &retained));
+    assert!(!retained.has_events());
+    assert!(retained.drain_events().is_empty());
+}

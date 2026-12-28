@@ -127,6 +127,9 @@ fn intake(
     last_frame: Instant,
     max_wait: Duration,
 ) -> ControlFlow<(), Option<BrowserToContent>> {
+    if let Some(message) = state.looked_ahead.take() {
+        return ControlFlow::Continue(Some(message));
+    }
     let queue = &mut state.deferred_reentrant_messages;
     if queue.is_empty() {
         let now = Instant::now();
@@ -170,11 +173,16 @@ fn latest_navigation(state: &mut ContentState, mut held: BrowserToContent) -> Br
     let queue = &mut state.deferred_reentrant_messages;
     let bound = queue.len() + state.channel.len();
     for _ in 0..bound {
+        let deferred = !queue.is_empty();
         let Some(next) = queue.pop_front().or_else(|| state.channel.try_recv().ok()) else {
             break;
         };
         if !rebuilds(&next) {
-            queue.push_front(next);
+            if deferred {
+                queue.push_front(next);
+            } else {
+                state.looked_ahead = Some(next);
+            }
             break;
         }
         held = next;

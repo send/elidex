@@ -103,6 +103,9 @@ struct ContentState {
     /// interim guard; the FULL canonical serialization (routing every nav-mutating
     /// step through the traversal queue) is Slice 4.
     deferred_reentrant_messages: std::collections::VecDeque<BrowserToContent>,
+    // We read ahead on the channel only after exhausting the deferred queue,
+    // so this message precedes anything deferred subsequently.
+    looked_ahead: Option<BrowserToContent>,
     /// Number of the navigation or traversal that started last
     /// ([`navigation::OngoingNavigation`]).
     last_navigation: u64,
@@ -266,6 +269,7 @@ impl ContentState {
             nav_controller,
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: std::collections::VecDeque::new(),
+            looked_ahead: None,
             last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
@@ -787,6 +791,11 @@ fn load_initial_document(
     let mut nav_controller = NavigationController::new();
     nav_controller.push(entry_url);
 
+    #[cfg(test)]
+    drop(error_document_tests::RETIRE_BEFORE_INSTALL.take());
+    if nh.retirement().retired() {
+        return None;
+    }
     let mut state = ContentState::new(
         channel,
         nav_controller,

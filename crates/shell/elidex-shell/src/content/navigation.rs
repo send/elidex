@@ -287,7 +287,10 @@ pub(super) fn handle_navigate(
                 let next = if state.traversal_queue.is_applying() {
                     None
                 } else {
-                    state.deferred_reentrant_messages.pop_front()
+                    state
+                        .looked_ahead
+                        .take()
+                        .or_else(|| state.deferred_reentrant_messages.pop_front())
                 };
                 match next.map_or_else(|| state.channel.recv_timeout(remaining), Ok) {
                     Ok(crate::ipc::BrowserToContent::SwFetchResponse {
@@ -351,18 +354,7 @@ pub(super) fn handle_navigate(
     if network_handle.retirement().retired() || !ongoing.still_applies(state) {
         return false;
     }
-    let failed = accepted.as_ref().err().map(ToString::to_string);
-    if !replace_document(state, url, accepted, ongoing.target_index(), replace) {
-        return false;
-    }
-    if let Some(error) = failed {
-        eprintln!("Content thread navigation error: {error}");
-        state.notify_browser(ContentToBrowser::NavigationFailed {
-            url: url.clone(),
-            error,
-        });
-    }
-    true
+    replace_document(state, url, accepted, ongoing.target_index(), replace)
 }
 
 /// Replace the current document with the result of a load of `requested`: the accepted
@@ -396,6 +388,7 @@ fn replace_document(
     else {
         return false;
     };
+    let failed = loaded.as_ref().err().map(ToString::to_string);
     // The entry has the committed document's URL, which is the post-redirect
     // `LoadedDocument::url` and not the requested one. An error document has no URL, and
     // its entry has the requested one. Read here, before `loaded` moves into the builder.
@@ -530,6 +523,13 @@ fn replace_document(
         state.pipeline.select_backgrounds();
     }
     state.notify_navigation();
+    if let Some(error) = failed {
+        eprintln!("Content thread navigation error: {error}");
+        state.notify_browser(ContentToBrowser::NavigationFailed {
+            url: requested.clone(),
+            error,
+        });
+    }
     true
 }
 

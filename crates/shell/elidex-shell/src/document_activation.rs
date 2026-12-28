@@ -105,7 +105,7 @@ pub(crate) fn publish_top_level(
     if retirement.retired() {
         return None;
     }
-    let retry_source = candidate.is_err().then(|| Rc::clone(source));
+    let retry_source = candidate.is_err().then(|| retain_source(Rc::clone(source)));
     let loaded = candidate.flatten().map(|accepted| {
         elidex_navigation::publish_document(accepted, source, SandboxingFlagSet::unsandboxed())
     });
@@ -114,6 +114,13 @@ pub(crate) fn publish_top_level(
         loaded,
         retry_source,
     })
+}
+
+fn retain_source(source: Rc<NetworkHandle>) -> Rc<NetworkHandle> {
+    // Only events sent before cancellation can still arrive, and the next
+    // successful navigation or tab close releases them.
+    drop(source.drain_events());
+    source
 }
 
 impl PipelineResult {
@@ -153,7 +160,7 @@ pub(crate) fn registration_failure(
         device_facts,
         activation,
     );
-    result.retry_source = Some(source);
+    result.retry_source = Some(retain_source(source));
     result
 }
 

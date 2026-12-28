@@ -697,3 +697,27 @@ fn text_subresources_not_found() {
 fn text_subresources_redirect_without_location() {
     check_text_subresources(302);
 }
+
+thread_local! {
+    pub(super) static RETIRE_BEFORE_INSTALL: std::cell::Cell<Option<elidex_net::broker::NetworkRoot>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn a_first_document_is_installed_only_in_a_live_tab() {
+    let process = elidex_net::broker::spawn_network_process(crate::net_test_support::client(true));
+    let (owner, source) = process.create_root();
+    let (browser, content) = crate::ipc::channel_pair();
+    RETIRE_BEFORE_INSTALL.set(Some(owner));
+    let state = super::load_initial_document(
+        super::BrowserChannel::new(content, Box::new(|| {})),
+        &Rc::new(source),
+        std::sync::Arc::new(elidex_net::CookieJar::new()),
+        test_web_storage(),
+        &url("data:text/html,hello"),
+        default_viewport(),
+    );
+    assert!(RETIRE_BEFORE_INSTALL.take().is_none());
+    assert!(state.is_none());
+    assert!(browser.try_recv().is_err());
+}

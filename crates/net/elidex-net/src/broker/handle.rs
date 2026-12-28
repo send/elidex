@@ -870,19 +870,34 @@ mod tests {
         let root = process.create_renderer_handle();
         let (tx, rx) = crossbeam_channel::unbounded();
         let client = Arc::new(NetClient::new_credentialless());
-        // Leave the dedicated control queue unread through the first timeout.
+        let (done, finished) = crossbeam_channel::bounded(1);
+        let thread = std::thread::spawn(move || {
+            let receive = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            let NetworkProcessControl::RegisterRenderer {
+                client_id, ack_tx, ..
+            } = receive()
+            else {
+                panic!("expected registration");
+            };
+            // The withdrawal proves the deadline passed without a scheduling assumption.
+            assert!(
+                matches!(receive(), NetworkProcessControl::UnregisterRenderer { client_id: withdrawn } if withdrawn == client_id)
+            );
+            assert!(matches!(receive(), NetworkProcessControl::Shutdown));
+            let mut requests = crate::broker::requests::Requests::new();
+            assert!(ack_tx.send(requests.register(client_id)).is_err());
+            done.send(()).unwrap();
+        });
         let result = root.create_frame_network(|| {
             Ok(NetworkProcessHandle {
                 lifetime: BrokerLifetime::default(),
                 control_tx: Arc::new(tx),
                 cookie_jar: client.cookie_jar_arc(),
-                thread: None,
+                thread: Some(thread),
             })
         });
         assert!(result.is_err());
-        assert!(rx
-            .try_iter()
-            .any(|event| matches!(event, NetworkProcessControl::UnregisterRenderer { .. })));
+        finished.try_recv().unwrap();
         assert!(!root.retirement().retired());
     }
 

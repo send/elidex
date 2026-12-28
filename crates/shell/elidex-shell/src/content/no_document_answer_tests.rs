@@ -315,7 +315,19 @@ fn an_intervening_message_preserves_both_navigations() {
             super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue()
         );
         assert_eq!(sent_requests(&network), [format!("GET {FIRST}")]);
-        assert_eq!(state.deferred_reentrant_messages.len(), 1);
+        assert!(state.looked_ahead.is_some());
         assert_eq!(state.channel.len(), 1);
+        for _ in 0..2 {
+            assert!(
+                super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now())
+                    .is_continue()
+            );
+        }
+        let requests = sent_requests(&network);
+        let last = format!("GET {LAST}");
+        assert_eq!(
+            requests.iter().filter(|request| *request == &last).count(),
+            1
+        );
     }
 }
