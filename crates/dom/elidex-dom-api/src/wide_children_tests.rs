@@ -80,7 +80,9 @@ fn k1_clone_node_copies_light_shadow_and_template_tails(tag: &str) {
         _ => copy,
     };
     let nodes = dom.child_list_uncapped(cloned);
-    assert_eq!(nodes.len(), dom.child_list_uncapped(target).len(), "{tag}");
+    let expected = if tag == "b" { WIDE - 1 } else { WIDE };
+    assert_eq!(dom.children(target).len(), expected, "{tag}");
+    assert_eq!(nodes.len(), expected, "{tag}");
     let last = *nodes.last().unwrap();
     assert!(dom.has_tag(last, "input"));
     assert_ne!(last, input);

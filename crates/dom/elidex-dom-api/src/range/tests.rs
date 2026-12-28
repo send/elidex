@@ -577,10 +577,7 @@ fn shadow_contents_c() {
     live.select_node_contents(t.sr, &t.dom).unwrap();
     let r = live.read(&t.dom).unwrap();
     let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
-    assert_eq!(
-        containment::contained_roots(&resolved),
-        t.dom.child_list_uncapped(t.sr)
-    );
+    assert_eq!(containment::contained_roots(&resolved), [inside]);
     assert_eq!(
         containment::contained_text_nodes(&resolved, &t.dom),
         [t.sp_text]

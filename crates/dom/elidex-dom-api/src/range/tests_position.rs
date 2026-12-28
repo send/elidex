@@ -248,6 +248,11 @@ fn ps_shadow_deletion_stays_in_tree() {
 const N: usize = MAX_ANCESTOR_DEPTH + 2;
 
 fn wide_tree(count: usize, shadow: bool) -> (EcsDom, Entity, Entity) {
+    let (dom, parent, nodes) = wide_nodes(count, shadow);
+    (dom, parent, *nodes.last().unwrap())
+}
+
+fn wide_nodes(count: usize, shadow: bool) -> (EcsDom, Entity, Vec<Entity>) {
     let mut dom = EcsDom::new();
     let p = dom.create_element_ownerless_fixture("div", Attributes::default());
     if shadow {
@@ -256,31 +261,33 @@ fn wide_tree(count: usize, shadow: bool) -> (EcsDom, Entity, Entity) {
     let z = dom.create_text_ownerless_fixture("Z");
     assert!(dom.append_child(p, z));
     // Prepend in one batch, keeping the stored shadow root ahead of it.
-    let prefix: Vec<_> = (1..count)
+    let mut prefix: Vec<_> = (1..count)
         .map(|_| dom.create_text_ownerless_fixture("x"))
         .collect();
     assert!(dom.insert_children_before(p, &prefix, Some(z)));
-    (dom, p, z)
+    prefix.push(z);
+    (dom, p, prefix)
 }
 
 #[test]
 fn index_matches_every_exposed_position() {
-    fn check(dom: &EcsDom, parent: Entity, expected_len: usize) {
-        let children = dom.child_list_uncapped(parent);
-        assert_eq!(children.len(), expected_len);
+    fn check(dom: &EcsDom, parent: Entity, children: &[Entity]) {
+        assert_eq!(dom.children(parent), children);
         assert_eq!(node_length(parent, dom), children.len());
-        for (position, child) in children.into_iter().enumerate() {
+        for (position, &child) in children.iter().enumerate() {
             assert_eq!(super::child_index(child, dom), position);
         }
     }
 
     for slot in 0..=2 {
-        let Host { dom, h, sr, .. } = host(slot);
-        check(&dom, h, 2);
+        let Host {
+            dom, h, sr, a, b, ..
+        } = host(slot);
+        check(&dom, h, &[a, b]);
         assert_eq!(super::child_index(sr, &dom), 0);
     }
-    let (dom, p, _) = wide_tree(N, false);
-    check(&dom, p, N);
+    let (dom, p, nodes) = wide_nodes(N, false);
+    check(&dom, p, &nodes);
 }
 
 #[test]
@@ -364,8 +371,7 @@ fn w7a_extract() {
 
 // elidex-defined behavior for invalid raw offsets.
 fn empty_span(start: usize, end: usize) {
-    let (mut dom, p, _) = wide_tree(3, false);
-    let children = dom.child_list_uncapped(p);
+    let (mut dom, p, children) = wide_nodes(3, false);
     let range = || span(p, start, p, end);
     assert_eq!(range().to_string(&dom), "");
     assert!(crate::range::registered(&mut dom, range())
@@ -395,8 +401,9 @@ fn w8b_reversed() {
 }
 
 fn check_insert(offset: usize) {
-    let (mut dom, p, z) = wide_tree(N, false);
-    let before = dom.child_list_uncapped(p)[offset];
+    let (mut dom, p, nodes) = wide_nodes(N, false);
+    let before = nodes[offset];
+    let z = nodes[N - 1];
     let x = dom.create_text_ownerless_fixture("x");
     let mut r = Range::new(p);
     if offset == MAX_ANCESTOR_DEPTH {

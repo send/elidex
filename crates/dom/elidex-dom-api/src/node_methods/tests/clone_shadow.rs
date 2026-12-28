@@ -451,9 +451,11 @@ fn slot_free_shadow_insert_and_clone_visit_linear_edges() {
         let host = dom.create_element_ownerless_fixture("div", Attributes::default());
         let root = dom.attach_shadow_with_init(host, clonable_init()).unwrap();
         let before = dom.slot_work_fixture()[0];
+        let mut original = Vec::new();
         for i in 0..width {
             let text = dom.create_text_ownerless_fixture(i.to_string());
             assert!(dom.append_child(root, text));
+            original.push(text);
         }
         let inserted = dom.slot_work_fixture()[0] - before;
         assert!(
@@ -474,7 +476,7 @@ fn slot_free_shadow_insert_and_clone_visit_linear_edges() {
         let copy = dom
             .get_shadow_root(cloned_entity(&result, &session))
             .unwrap();
-        let original = dom.child_list_uncapped(root);
+        assert_eq!(dom.children(root), original);
         let clones = dom.child_list_uncapped(copy);
         assert_eq!(original.len(), width);
         assert_eq!(clones.len(), width);
