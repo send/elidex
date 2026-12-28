@@ -441,29 +441,13 @@ fn clone_node_document_fragment_deep_preserves_children() {
 }
 
 #[test]
-fn clone_node_attribute_kind_yields_not_supported_error() {
-    // Pin Copilot R2 vLY2J: ECS cloners snapshot only TagType /
-    // TextContent / CommentData / DocTypeData / Attributes — they
-    // don't carry AttrData, so dispatching an Attribute entity
-    // through them would produce a structurally invalid clone
-    // (NodeKind=Attribute, AttrData missing).  Refuse early.
-    let (mut dom, mut session) = setup();
-    let attr = dom.create_attribute("id", elidex_ecs::NewNodeOwner::ownerless_fixture());
-    wrap(attr, &mut session);
-    let err = CloneNode
-        .invoke(attr, &[JsValue::Bool(false)], &mut session, &mut dom)
-        .expect_err("Attribute kind must surface as DomApiError");
-    assert_eq!(err.kind, DomApiErrorKind::NotSupportedError);
-}
-
-#[test]
 fn clone_node_window_kind_yields_type_error() {
     // Pin Copilot R3 vLknj: Window is not a Node per WHATWG DOM
     // (EventTarget mixin only, no nodeType).  Calling cloneNode on
     // a Window receiver is a WebIDL §3.6.5 "illegal invocation",
     // which must surface as a plain TypeError, NOT a DOMException
     // (the latter is reserved for Node receivers whose operation
-    // can't be performed — Attribute / ProcessingInstruction above).
+    // can't be performed).
     let (mut dom, mut session) = setup();
     let window = dom.create_window_root();
     wrap(window, &mut session);

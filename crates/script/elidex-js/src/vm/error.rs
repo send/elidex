@@ -178,12 +178,13 @@ impl VmInner {
     /// callers use, for an error that has no caller to surface to: a
     /// classic script that failed (`ElidexJsEngine::eval`), a
     /// listener that threw, an event handler whose source does not parse, a promise reaction whose owner is already settled,
-    /// an `unhandledrejection` listener that threw.  Reporters that still
-    /// print directly are the remainder of `#11-html-report-an-exception`: the
-    /// `queueMicrotask` callback (`natives_promise.rs` `run_callback`), the
-    /// timer callback (`natives_timer.rs`), custom-element callbacks
-    /// (`host/custom_elements/flush.rs`), observer callbacks
-    /// (`host/observer_common.rs`) and the `Uncaught (in promise)` line.
+    /// an `unhandledrejection` listener that threw.  Reporters that do not
+    /// come here are the remainder of `#11-html-report-an-exception`: the timer
+    /// callback (`natives_timer.rs`) and observer callbacks
+    /// (`host/observer_common.rs`), which call [`Self::write_to_console`], and
+    /// the `queueMicrotask` callback (`natives_promise.rs` `run_callback`),
+    /// custom-element callbacks (`host/custom_elements/flush.rs`) and the
+    /// `Uncaught (in promise)` line, which print directly.
     ///
     /// Implements step 7.3 only in part: the developer-console report, whose
     /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on
@@ -200,7 +201,19 @@ impl VmInner {
         #[cfg(test)]
         report_count::bump();
         let text = self.exception_text(error);
-        eprintln!("[{origin}] {text}");
+        self.write_to_console(&format!("[{origin}] {text}"));
+    }
+
+    /// Write one line about a page's error to the stand-in of the developer
+    /// console, stderr (`#11-embedder-diagnostic-channel`).
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "the line belongs to one VM")
+    )]
+    pub(crate) fn write_to_console(&mut self, text: &str) {
+        #[cfg(test)]
+        self.console_lines.push(text.to_owned());
+        eprintln!("{text}");
     }
 
     /// The diagnostic text of `error`, running NO user script (the report
@@ -428,6 +441,35 @@ fn join_name_message(name: String, message: String) -> String {
         (true, _) => message,
         (false, true) => name,
         (false, false) => format!("{name}: {message}"),
+    }
+}
+
+/// Test-only: read [`VmInner::write_to_console`] and script in one order.
+#[cfg(test)]
+impl VmInner {
+    /// Define the global function `mark(text)`, which adds `text` to the lines.
+    pub(crate) fn install_console_mark(&mut self) {
+        use super::shape::PropertyAttrs;
+        use super::value::PropertyValue;
+
+        let mark = self.create_native_function("mark", |ctx, _, args| {
+            let text = args.first().copied().unwrap_or(JsValue::Undefined);
+            let id = coerce::to_string(ctx.vm, text)?;
+            let text = ctx.vm.strings.get_utf8(id);
+            ctx.vm.console_lines.push(text);
+            Ok(JsValue::Undefined)
+        });
+        let name = self.strings.intern("mark");
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(mark)),
+            PropertyAttrs::DATA,
+        );
+    }
+
+    /// The lines and marks since the last call, in order.
+    pub(crate) fn take_console_lines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.console_lines)
     }
 }
 

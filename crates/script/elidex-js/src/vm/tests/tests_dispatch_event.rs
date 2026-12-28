@@ -788,3 +788,21 @@ fn event_getters_follow_both_dispatch_paths_under_shadows() {
     vm.unbind();
     assert_eq!(out, JsValue::Boolean(true));
 }
+
+/// HTML §8.1.4.4 clean up after running script, step 3: the checkpoint runs only if the JavaScript execution context
+/// stack is empty. `dispatchEvent` called by a script returns to that script, so no microtask runs before it ends.
+#[test]
+fn no_microtask_runs_between_listeners_of_a_dispatch_made_by_script() {
+    let log = eval_tree_string(
+        "var log = []; \
+         el.addEventListener('x', function () { \
+             log.push('a'); \
+             Promise.resolve().then(function () { log.push('micro'); }); \
+         }); \
+         el.addEventListener('x', function () { log.push('b'); }); \
+         el.dispatchEvent(new Event('x')); \
+         log.push('end'); \
+         log.join(',');",
+    );
+    assert_eq!(log, "a,b,end");
+}

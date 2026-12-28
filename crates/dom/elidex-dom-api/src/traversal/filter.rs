@@ -14,8 +14,7 @@ use super::accepts;
 pub const SHOW_ALL: u32 = 0xFFFF_FFFF;
 /// Show only Element nodes.
 pub const SHOW_ELEMENT: u32 = 0x1;
-/// Show only Attr nodes (legacy; Attr is not a Node in modern DOM but
-/// the constant is preserved for spec-conformance).
+/// NodeFilter.SHOW_ATTRIBUTE (nodeType 2).
 pub const SHOW_ATTRIBUTE: u32 = 0x2;
 /// Show only Text nodes.
 pub const SHOW_TEXT: u32 = 0x4;

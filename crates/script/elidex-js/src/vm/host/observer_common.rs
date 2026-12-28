@@ -11,7 +11,7 @@
 //! - delivery resolves every observer's `(callback, instance)` pair
 //!   and **batch-roots** them across the whole delivery (a batch is a
 //!   single GC snapshot), then per observer builds the records array +
-//!   invokes the callback, and ends with a microtask checkpoint,
+//!   invokes the callback with its cleanup, and ends with a microtask checkpoint,
 //! - records / entries are marshalled into a JS Array of plain
 //!   shaped Objects with `WEBIDL_RO` member properties.
 //!
@@ -30,8 +30,9 @@
 //!   delivery loop: resolve + **batch-root** every observer's
 //!   `(instance, callback)` this delivery will touch, then per observer
 //!   run the registry `prepare`, marshal the records/entries Array with
-//!   `build`, invoke the JS callback with `(records, observer)`, report
-//!   exceptions via `eprintln!`, and drain microtasks at end.  Each
+//!   `build`, invoke the JS callback with `(records, observer)` and its
+//!   microtask checkpoint, report exceptions, and drain microtasks at
+//!   end.  Each
 //!   per-kind `deliver_*` method on `VmInner` is now a thin shell that
 //!   supplies (a) a `lookup` closure resolving the binding for the batch
 //!   root, (b) a `prepare` closure doing registry work ONLY (record
@@ -176,10 +177,10 @@ where
 
 /// Iterate `observer_ids` and invoke each observer's JS callback with
 /// the records array `build` produces for it.  Handles the temp-root
-/// discipline, callback-exception reporting (matches the boa-side
-/// `eprintln!("[JS … Observer Error] {err}")` form), and the trailing
-/// microtask checkpoint (HTML §8.1.7.3 — perform a microtask checkpoint; chained `.then` reactions
-/// fire before this call returns).
+/// discipline, each callback's cleanup ([`VmInner::invoke_callback`]: a
+/// microtask checkpoint, except inside a microtask or under script), the
+/// report of its exception after that, and the trailing microtask checkpoint
+/// (HTML §8.1.7.3).
 ///
 /// **GC-keepalive invariant (S5-3c data-loss fix): a delivery batch is a
 /// single GC snapshot — *every* binding this delivery will touch must
@@ -236,7 +237,7 @@ where
 ///   records/entries Array, run with the whole batch already rooted.
 ///
 /// The microtask drain runs **unconditionally** post-loop — matches
-/// `deliver_mutation_records`' embedder-API parity contract: even an
+/// `deliver_mutation_records`' embedder-API contract: even an
 /// empty `observer_ids` slice yields a microtask checkpoint so
 /// chained promises queued from earlier in the same frame fire on
 /// the same boundary.
@@ -281,13 +282,12 @@ pub(crate) fn deliver_to_observer_callbacks<R, L, P, B>(
         // between `build` and the call, and nothing reads it after.  The
         // batch root already covers `instance` + `callback`.
         let records_arr = build(&mut frame, prepared);
-        if let Err(err) = frame.call(binding.callback, observer_val, &[records_arr, observer_val]) {
+        let args = [records_arr, observer_val];
+        if let Err(err) = frame.invoke_callback(binding.callback, observer_val, &args, |_, v| Ok(v))
+        {
             // Embedder-side diagnostic channel is deferred to
-            // `#11-embedder-diagnostic-channel`; until then this
-            // matches the boa-side stderr report path so the
-            // four observer-family callsites (Mutation / Resize
-            // / Intersection / MediaQuery) stay consistent.
-            eprintln!("[JS Observer Error] {err:?}");
+            // `#11-embedder-diagnostic-channel`.
+            frame.write_to_console(&format!("[JS Observer Error] {err:?}"));
         }
     }
     drop(frame);

@@ -8,8 +8,7 @@
 //! [`remove_attribute`](EcsDom::remove_attribute) are the only sanctioned
 //! `Attributes`-mutation entry points (each routes through the private
 //! `write_attribute_no_dispatch` core, fires the derived-component reconcile
-//! seam in [`super::attribute_reconcile`], syncs any materialized `Attr`
-//! node, and — except the `_without_dispatch` variant — dispatches a
+//! seam in [`super::attribute_reconcile`], and — except the `_without_dispatch` variant — dispatches a
 //! `MutationEvent`), and `get_attribute` / `with_attribute` / `has_attribute`
 //! are their read siblings. Rust permits the inherent `impl EcsDom` to be
 //! split across files in the same module.
@@ -18,8 +17,8 @@ use elidex_plugin::DomString;
 use hecs::Entity;
 use std::borrow::Cow;
 
-use super::{EcsDom, MutationEvent, NewNodeOwner};
-use crate::components::{AttrData, AttrEntityCache, AttributeKey, Attributes, Namespace, NodeKind};
+use super::{EcsDom, MutationEvent};
+use crate::components::{AttributeKey, Attributes, Namespace, NodeKind};
 
 /// Outcome of an [`EcsDom::set_attribute`] chokepoint write, surfacing the
 /// data the MutationObserver "attributes" record needs — WHATWG DOM §4.9
@@ -41,22 +40,6 @@ pub struct AttributeWrite {
 }
 
 impl EcsDom {
-    /// Create an attribute node whose node document is `owner` (WHATWG DOM
-    /// §4.5 `createAttribute`, `#dom-document-createattribute`: "creating an
-    /// attribute given this").
-    pub fn create_attribute(
-        &mut self,
-        local_name: impl Into<DomString>,
-        owner: NewNodeOwner,
-    ) -> Entity {
-        let data = AttrData {
-            local_name: local_name.into(),
-            value: DomString::default(),
-            owner_element: None,
-        };
-        self.spawn_node(NodeKind::Attribute, (data,), owner)
-    }
-
     /// WHATWG DOM §4.9 — the HTML-namespace-gated ASCII-lowercase applied by
     /// get-an-attribute-by-name step 1 / setAttribute() step 2 / hasAttribute()
     /// step 1 (and transitively remove-an-attribute-by-name) — the single
@@ -316,7 +299,6 @@ impl EcsDom {
         };
         self.reconcile_attribute_derived_components(entity, name);
         self.advance_attribute_version(entity, name, old_value.as_ref(), Some(value));
-        self.sync_cached_attr_value(entity, name, value);
         self.slot_attribute_changed(entity, name, old_value.as_ref(), Some(value));
         (true, old_value)
     }
@@ -334,31 +316,6 @@ impl EcsDom {
             self.rev_version(entity);
         } else {
             self.rev_version_preserving_assignment(entity);
-        }
-    }
-
-    /// Keep any materialized `Attr` node (the entity `getAttributeNode(name)`
-    /// returns) in sync with a chokepoint attribute write, so a captured
-    /// `attr.value` reflects the new value without breaking Attr-node
-    /// identity (WHATWG DOM §4.9 — the same object is returned across reads).
-    ///
-    /// This belongs in the [`set_attribute`](Self::set_attribute) chokepoint
-    /// (not only the IDL `Element.setAttribute` handler) so that EVERY
-    /// attribute write routed through the chokepoint — reflected IDL setters
-    /// (`input.value` default mode, `defaultValue`, `formMethod`, …), the
-    /// parser, and the reconciler's non-dispatching writes — keeps cached
-    /// Attr nodes consistent.  A no-op when no Attr node was materialized for
-    /// `name` (the common case).
-    fn sync_cached_attr_value(&mut self, entity: Entity, name: &DomString, value: &DomString) {
-        let cached_attr = self
-            .world
-            .get::<&AttrEntityCache>(entity)
-            .ok()
-            .and_then(|cache| cache.entries.get(name).copied());
-        if let Some(attr_entity) = cached_attr {
-            if let Ok(mut ad) = self.world.get::<&mut AttrData>(attr_entity) {
-                ad.value.clone_from(value);
-            }
         }
     }
 

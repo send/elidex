@@ -50,13 +50,11 @@ mod xml_serialization_tests;
 
 // Re-export handlers for convenient access.
 pub use char_data::{
-    AppendData, CreateAttribute as CreateAttributeHandler, CreateComment as CreateCommentHandler,
-    CreateDocumentFragment as CreateDocumentFragmentHandler, DeleteData, GetAttrName,
-    GetAttrSpecified, GetAttrValue, GetAttributeNode, GetBody, GetCharacterSet, GetCompatMode,
-    GetData, GetDoctype, GetDoctypeName, GetDoctypePublicId, GetDoctypeSystemId,
-    GetDocumentElement, GetDocumentUrl, GetHead, GetLength, GetOwnerElement, GetReadyState,
-    GetTitle, InsertData, RemoveAttributeNode, ReplaceData, SetAttrValue, SetAttributeNode,
-    SetData, SetTitle, SplitText, SubstringData,
+    AppendData, CreateComment as CreateCommentHandler,
+    CreateDocumentFragment as CreateDocumentFragmentHandler, DeleteData, GetBody, GetCharacterSet,
+    GetCompatMode, GetData, GetDoctype, GetDoctypeName, GetDoctypePublicId, GetDoctypeSystemId,
+    GetDocumentElement, GetDocumentUrl, GetHead, GetLength, GetReadyState, GetTitle, InsertData,
+    ReplaceData, SetData, SetTitle, SplitText, SubstringData,
 };
 pub use child_node::{
     After, Append, Before, ChildNodeRemove, Closest, Matches, Prepend, ReplaceChildren, ReplaceWith,

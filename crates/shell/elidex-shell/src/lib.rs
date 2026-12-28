@@ -521,9 +521,10 @@ impl PipelineResult {
     /// §4.3.1).
     ///
     /// `deliver_mutation_records` runs the record→CE enqueue (S5-6b §4.3.1,
-    /// the single `elidex_custom_elements` classification) followed by
-    /// `MutationObserver` delivery; `drain_reactions` then drains the CE queue
-    /// (callbacks the enqueue produced). Both are assume-bound, so they run
+    /// the single `elidex_custom_elements` classification) and
+    /// `MutationObserver` delivery in one microtask checkpoint; `drain_reactions`
+    /// then runs the tasks and reactions that its callbacks left. Both are
+    /// assume-bound, so they run
     /// inside the `with_bound` bracket. `records` is external data (the flush
     /// output) — the driving-order invariant only forbids touching
     /// `ctx.session` / `ctx.dom` while bound, which neither method does.
@@ -747,8 +748,9 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
     // they never enter `SessionCore::pending`. The flushed records are the
     // EXTERNAL (shell-buffered / layout-derived) case; each bracketed
     // `deliver_mutation_records` runs the record→CE enqueue (the single
-    // `elidex_custom_elements` classification) + `MutationObserver` delivery,
-    // and `drain_reactions` drains the CE reactions those callbacks produce. CE
+    // `elidex_custom_elements` classification) + `MutationObserver` delivery
+    // with the reactions of the records, and `drain_reactions` runs what those
+    // callbacks left. CE
     // callbacks may record further mutations, so re-flush (unbound) → bracket
     // until stable, bounded.
     let mutation_records: Vec<elidex_script_session::MutationRecord> =

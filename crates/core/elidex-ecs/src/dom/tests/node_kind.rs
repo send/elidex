@@ -76,16 +76,6 @@ fn create_document_type_has_node_kind() {
 }
 
 #[test]
-fn create_attribute_has_node_kind() {
-    let mut dom = EcsDom::new();
-    let a = dom.create_attribute("class", NewNodeOwner::NONE);
-    assert_eq!(dom.node_kind(a), Some(NodeKind::Attribute));
-    let data = dom.world().get::<&AttrData>(a).unwrap();
-    assert_eq!(data.local_name, "class");
-    assert!(data.owner_element.is_none());
-}
-
-#[test]
 fn node_type_round_trip() {
     for kind in [
         NodeKind::Element,

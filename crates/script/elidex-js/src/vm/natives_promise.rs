@@ -55,10 +55,9 @@ pub(crate) enum Microtask {
     Callback { func: ObjectId },
     /// WHATWG DOM §4.3 "notify mutation observers" microtask —
     /// coalesced per-tick by [`VmInner::mutation_observer_microtask_queued`].
-    /// When dispatched, snapshots the signal-slots set and fires a
-    /// `slotchange` Event at each (D-15 PR-A wires the slotchange
-    /// half; MutationObserver callbacks remain embedder-driven via
-    /// `Vm::deliver_mutation_records`).  Ordering relative to
+    /// When dispatched, snapshots the signal-slots set, delivers the pending
+    /// records to the mutation observers and fires a `slotchange` Event at
+    /// each slot of the snapshot.  Ordering relative to
     /// `Promise.then` reactions matches the spec: the microtask is
     /// enqueued at signal time, not at drain-tail.
     #[cfg(feature = "engine")]
