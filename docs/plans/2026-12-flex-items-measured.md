@@ -186,7 +186,7 @@ body`. No specification says how often an item is laid out: P and Q are engine-d
 | CSS WRITING MODES 4 §7.3.1 Available Space in Orthogonal Flows | the fallback constraint, "the smallest of" three sizes; the clamp is §7.3.2's and §7.3.3's | a block-main item in an orthogonal flow with no known cross space takes the engine's stand-in | `hypothetical_cross` (PR 5-C) | ✗ (`#11-orthogonal-flow-indefinite-available-space`) | yes |
 | CSS GAPS 1 §2.1 Row and Column Gutters: the row-gap and column-gap properties | which gap lies on which axis | row 7 of the intrinsic umbrella: right on main by reading | `layout_flex` (read, unchanged; pinned) | ✓ | yes |
 | CSS TABLES 3 §3.8.2 Computing Cell Measures | total horizontal border spacing: "times one plus the number of columns in the table" | separated borders; collapsed | `compute_table_intrinsic` (PR 5-0a, with §3.8.3 and §3.9.1) | ✗ (row T of the intrinsic umbrella: its PR 2) | yes |
-| CSS TABLES 3 §3.9.3 Distribution algorithm | the sizing guesses; §3.9.3.2, the excess by the columns' measures | `table-layout: auto`; not percentage columns | the column widths of layout (PR 5-0a) | ✗ (percentage columns: its PR 2) | yes |
+| CSS TABLES 3 §3.9.3 Distribution algorithm | the sizing guesses; §3.9.3.2, the excess by the columns' measures | `table-layout: auto`, percentage columns included | the column widths of layout (PR 5-0a) | ✗ (the percentage of a cell that spans several columns: its PR 2) | yes |
 
 **Breadth**: K=5 specs, M=24 entries (verified 2026-12-27 by `.claude/tools/webref coverage-map`, 17 sections).
 **Split decision**: the breadth asks for a split, and so do the six axes of §1.1. The unit is the pull requests of
@@ -642,11 +642,11 @@ measured, the item on main is 300 wide in each.
 - **W8 is a part of `#11-button-layout`**: `content_sizes_for` (elidex-layout-block, intrinsic/mod.rs) answers with the natural size before it looks at the
   formatter; its comment says that for a `<button>` with flex or grid the measure is the wrong side. PR 5-B asks the formatter for those two, and "replaced" in this
   plan leaves such a button out: it is sized as any flex or grid container, and keeps its probe. A button with another `display` keeps its natural size on both sides, until that slot.
-- **Two table shapes stay short of the specification**: a `<colgroup>` with a width and no `<col>` child gives no column width
-  (`#11-colgroup-width-without-col-children`), and in a vertical table layout and the measure read different values of `border-spacing`
-  (`#11-vertical-table-physical-axes`). In the first both agree, so the item is as wide as the table is placed. In the second a table with two unequal
-  values can be placed wider than its measure. PR 5-0a makes both read one function for the spacing, so that the difference
+- **Two table shapes stay short of the specification**. The first: in a vertical table layout and the measure read different values of `border-spacing`
+  (`#11-vertical-table-physical-axes`). A table with two unequal values can be placed wider than its measure. PR 5-0a makes both read one function for the spacing, so that the difference
   is gone before PR 5-A (the test is a row item with such a table); the wrong axis stays with the slot.
+  The second: an orthogonal cell that is a multi-column container keeps its stated size as its minimum, because multi-column layout does not report the size of its contents
+  (`#11-orthogonal-multicol-cell-minimum-is-its-width`); layout and the measure agree there.
 - A grid whose tracks are named only by `grid-template-areas` was on this list. It is not short: 100 needed, 100
   measured.
 - **One shape keeps a number too small by definition**: a container with `column-width` and no `column-count` whose content is

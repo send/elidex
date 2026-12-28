@@ -331,11 +331,8 @@ impl EcsDom {
     /// descendant set is snapshotted from the intact tree first, then each node
     /// is destroyed deepest-first; the snapshot makes the destroy order
     /// independent of the link mutations [`Self::destroy_entity`] performs as it
-    /// goes. The enumeration is **uncapped in both depth and breadth**
-    /// ([`Self::child_list_uncapped`], not the `MAX_ANCESTOR_DEPTH`-capped
-    /// `children` / `for_each_shadow_inclusive_descendant`) — a complete
-    /// teardown must reach every node or it leaks; a `visited` set replaces the
-    /// caps as the corruption/cycle termination guard.
+    /// goes. [`Self::child_list_uncapped`] covers every sibling. A visited set
+    /// prevents cycles across levels without restricting tree depth.
     ///
     /// **Raw structural teardown — fires no mutation events.** The walk runs
     /// inside a `TeardownWindow`, which suppresses dispatch, so this is *not* a

@@ -12,6 +12,7 @@ mod selector_is;
 mod serialization;
 mod specificity;
 mod typed;
+mod wide_children;
 
 fn parse_sel(css: &str) -> Result<Selector, ()> {
     let mut input = ParserInput::new(css);

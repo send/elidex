@@ -11,6 +11,7 @@ mod dispatch;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
+mod no_probe;
 pub mod paint_order;
 pub mod positioned;
 pub mod source_progress;
@@ -37,6 +38,7 @@ pub use helpers::{
     sanitize, sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
     save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
+pub use no_probe::NoProbe;
 
 // ---------------------------------------------------------------------------
 // Fragmentation types (CSS Fragmentation Level 3)
@@ -699,12 +701,12 @@ pub struct LayoutEnv<'a> {
     /// laid by `layout_atomic_items` during an ancestor's intrinsic-sizing /
     /// balanced-fill probe) suppresses its fragment-tree store write.
     pub is_probe: bool,
-    /// The "no probe" mark of the intrinsic measure: set on the measure of an atomic inline
-    /// that main's measure did not reach, and carried by [`Self::deeper`]. Under it the
-    /// orthogonal branch of the measure, its one way into layout, gives zero instead of a
-    /// probe layout, so the atomic term adds no way into a probe. Layout entries start with
-    /// it off ([`Self::from_input`]).
-    pub no_probe: bool,
+    /// Whether the intrinsic measure may lay out a box.
+    pub no_probe: NoProbe,
+    /// Whether the measure is of the outer min-content width of a table cell, for what it holds:
+    /// a width that depends on the cell's width is "considered to have an auto width" there
+    /// (CSS Tables 3 §3.8.3). It ends with the environment.
+    pub in_cell_question: bool,
     /// Whether the boxes laid out in this environment are children of a cell being measured
     /// ([`LayoutInput::measures_cell`]).
     pub measures_cell: bool,
@@ -722,7 +724,8 @@ impl<'a> LayoutEnv<'a> {
             viewport: input.viewport,
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
-            no_probe: false,
+            no_probe: NoProbe::Off,
+            in_cell_question: false,
             measures_cell: input.measures_cell(),
         }
     }
@@ -731,16 +734,6 @@ impl<'a> LayoutEnv<'a> {
     #[must_use]
     pub fn placement(&self) -> Placement {
         Placement::from_probe(self.is_probe)
-    }
-
-    /// Return a copy with `depth` incremented by 1 and the "no probe" mark set
-    /// ([`Self::no_probe`]).
-    #[must_use]
-    pub fn deeper_without_probes(&self) -> Self {
-        Self {
-            no_probe: true,
-            ..self.deeper()
-        }
     }
 
     /// Return a copy with `depth` incremented by 1.

@@ -16,6 +16,8 @@
 mod creation_owner_tests;
 #[cfg(test)]
 pub(crate) mod test_util;
+#[cfg(test)]
+mod wide_children_tests;
 
 pub mod abort;
 pub mod char_data;
