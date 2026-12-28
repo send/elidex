@@ -567,19 +567,46 @@ mod tests {
     fn sse_parser_id_field() {
         let mut parser = SseParserState::new(None);
         parser.process_field("id: 42");
+        assert_eq!(parser.last_event_id, "");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
 
         // ID with NUL character is ignored.
         parser.process_field("id: bad\0id");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
 
         // ID with CR or LF is rejected (header injection prevention).
         parser.process_field("id: evil\r\nX-Injected: yes");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
         parser.process_field("id: evil\nX-Injected: yes");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
         parser.process_field("id: evil\rX-Injected: yes");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
+    }
+
+    #[test]
+    fn sse_parser_commits_id_only_at_a_blank_line() {
+        let mut parser = SseParserState::new(None);
+        for line in ["id: first", "id: 42", "", "id: 43", "data: unfinished"] {
+            assert!(parser.process_line(line).is_none());
+        }
+        parser.discard_pending_block();
+        assert_eq!(parser.last_event_id, "42");
+        for expected in ["42", ""] {
+            if expected.is_empty() {
+                assert!(parser.process_line("id").is_none());
+                assert!(parser.process_line("").is_none());
+            }
+            assert!(parser.process_line("data: next").is_none());
+            assert!(matches!(
+                parser.process_line(""),
+                Some(SseEvent::Event { last_event_id, .. }) if last_event_id == expected
+            ));
+        }
     }
 
     #[test]
