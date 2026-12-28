@@ -223,6 +223,9 @@ Cells T1 to T24 and W1 to W3 of §9 of the umbrella, each with its mutant. T9's 
 
 | U10 | the page's focused button takes the focus back in its `blur`; a click on an `<input>` of the frame | in the message of the click the frame is without focus and caret; page +0 | no reconcile without an update of the page |
 | U11 | two buttons; A is disabled; its `blur` listener focuses B and disables B | B gets its `blur` in the next update, and then nothing asks | the settling does not ask step 17's question again |
+| U12 | a page with background images; a resize observer makes no change and reads the layout | the list is built again in the same turn; page +0 in the next one | a read of the layout raises the flag |
+| U13 | the same page; the observer makes an element outside the document and reads the layout | one more update, then none | `settle_backgrounds` does not raise the flag |
+| U14 | a relative background URL; a `hashchange` listener calls `history.pushState` | page +1 in the next turn, with the images of the new base, then +0 | the comparison of a turn does not look at the base |
 
 **Tests that change**
 - `in_process_iframe_late_needs_render_skips_idle_wait` states the zero wait. It becomes `a_frame_that_needs_an_update_waits_for_the_next_frame`: above zero, at most the frame interval; after one turn the frame needs nothing.
