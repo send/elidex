@@ -35,6 +35,20 @@ pub struct ImageAttempt {
     generation: Arc<()>,
 }
 
+impl PartialEq for ImageAttempt {
+    fn eq(&self, other: &Self) -> bool {
+        self.matches(other)
+    }
+}
+
+impl Eq for ImageAttempt {}
+
+impl std::hash::Hash for ImageAttempt {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.generation).hash(state);
+    }
+}
+
 impl ImageAttempt {
     fn matches(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.generation, &other.generation)

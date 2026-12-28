@@ -187,6 +187,27 @@ impl Transport {
         Some((row, body))
     }
 
+    pub(super) fn withdraw(&mut self, row: usize) -> bool {
+        if self.opening.as_ref().is_some_and(|op| op.row == row) {
+            self.opening = None;
+            return true;
+        }
+        if self.deferred.remove(&row) {
+            return true;
+        }
+        let Some(id) = self
+            .waits
+            .iter()
+            .find_map(|(&id, &(r, _))| (r == row).then_some(id))
+        else {
+            return false;
+        };
+        self.waits.remove(&id);
+        self.peer_settled = !self.deferred.is_empty();
+        let _ = self.subscription.as_ref().expect("live fetch").cancel(id);
+        true
+    }
+
     pub(super) fn disconnect(&mut self) -> Vec<usize> {
         self.closed = true;
         self.subscription = None;
