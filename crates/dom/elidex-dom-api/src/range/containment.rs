@@ -100,7 +100,7 @@ fn partition_children(
     last_partial: Option<Entity>,
     dom: &EcsDom,
 ) -> Option<(ChildPartition, Point)> {
-    let list = dom.child_list_uncapped(common);
+    let list = dom.children(common);
     let lo = match first {
         Some(child) => index(&list, child)? + 1,
         None => bounds.start.1,
@@ -136,7 +136,7 @@ fn terminal(point: &mut Point, start: bool, dom: &EcsDom, roots: &mut Vec<Entity
     if let Some(len) = data_len(point.0, dom) {
         point.1 = point.1.min(len);
     } else {
-        let list = dom.child_list_uncapped(point.0);
+        let list = dom.children(point.0);
         point.1 = point.1.min(list.len());
         roots.extend_from_slice(if start {
             &list[point.1..]
@@ -188,7 +188,7 @@ pub(super) fn resolve(mut bounds: Bounds, dom: &EcsDom) -> Option<Resolved> {
                 });
             }
             for pair in start.windows(2) {
-                let siblings = dom.child_list_uncapped(pair[1]);
+                let siblings = dom.children(pair[1]);
                 let lo = roots.len();
                 roots.extend_from_slice(&siblings[index(&siblings, pair[0])? + 1..]);
                 first.push(Span {
@@ -200,7 +200,7 @@ pub(super) fn resolve(mut bounds: Bounds, dom: &EcsDom) -> Option<Resolved> {
         roots.extend_from_slice(&partition.contained);
         if partition.last_partial.is_some() {
             for pair in end.windows(2).rev() {
-                let siblings = dom.child_list_uncapped(pair[1]);
+                let siblings = dom.children(pair[1]);
                 let lo = roots.len();
                 roots.extend_from_slice(&siblings[..index(&siblings, pair[0])?]);
                 last.push(Span {
@@ -247,7 +247,7 @@ pub(super) fn contained_text_nodes(range: &Resolved, dom: &EcsDom) -> Vec<Entity
         if is_text_node(node, dom) {
             text.push(node);
         } else {
-            stack.extend(dom.child_list_uncapped(node).into_iter().rev());
+            stack.extend(dom.children(node).into_iter().rev());
         }
     }
     text

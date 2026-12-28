@@ -137,7 +137,7 @@ impl EcsDom {
     // ---- Tree navigation ----
 
     /// Number of direct children in DOM order, excluding internal shadow
-    /// roots, as for [`Self::child_list_uncapped`]. A missing node has none.
+    /// roots, as for [`Self::children`]. A missing node has none.
     #[must_use]
     pub fn exposed_child_count(&self, parent: Entity) -> usize {
         self.read_rel(parent, |rel| rel.exposed_child_count as usize)
@@ -425,11 +425,6 @@ impl EcsDom {
             current = self.read_rel(entity, |rel| rel.next_sibling);
         }
         result
-    }
-
-    /// Collect tree children in order.
-    pub fn child_list_uncapped(&self, parent: Entity) -> Vec<Entity> {
-        self.children(parent)
     }
 
     /// Iterate over all direct tree children in order (WHATWG DOM §1.1 Trees),

@@ -177,7 +177,7 @@ fn c7_c8_clone_and_equality() {
         .clone_subtree(a, &mut vec![], dom.node_document_for_new_nodes(a))
         .unwrap();
     assert_eq!(
-        (dom.child_list_uncapped(copy).len(), dom.nodes_equal(a, b)),
+        (dom.children(copy).len(), dom.nodes_equal(a, b)),
         (WIDE, false)
     );
 }

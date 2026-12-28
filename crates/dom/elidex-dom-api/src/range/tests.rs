@@ -591,7 +591,7 @@ fn shadow_contents_c() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].target, t.sr);
     assert_eq!(records[0].removed_nodes, [inside]);
-    assert!(t.dom.child_list_uncapped(t.sr).is_empty());
+    assert!(t.dom.children(t.sr).is_empty());
     let adjusted = registry.range_ref(other).unwrap().read(&t.dom).unwrap();
     assert!(adjusted.collapsed());
     assert_eq!((adjusted.start_container, adjusted.start_offset), (t.sr, 0));

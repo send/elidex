@@ -477,7 +477,7 @@ fn slot_free_shadow_insert_and_clone_visit_linear_edges() {
             .get_shadow_root(cloned_entity(&result, &session))
             .unwrap();
         assert_eq!(dom.children(root), original);
-        let clones = dom.child_list_uncapped(copy);
+        let clones = dom.children(copy);
         assert_eq!(original.len(), width);
         assert_eq!(clones.len(), width);
         for (source, clone) in original.into_iter().zip(clones) {

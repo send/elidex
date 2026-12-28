@@ -419,13 +419,10 @@ fn exposed_child_count_tracks_links_not_subtree_changes() {
     let leaf = elem(&mut dom, "span");
     let check = |dom: &EcsDom| {
         for id in [p, other, root, fragment, a] {
-            assert_eq!(
-                dom.exposed_child_count(id),
-                dom.child_list_uncapped(id).len()
-            );
+            assert_eq!(dom.exposed_child_count(id), dom.children(id).len());
             assert_eq!(
                 dom.child_element_count(id),
-                dom.child_list_uncapped(id)
+                dom.children(id)
                     .into_iter()
                     .filter(|&child| dom.is_element(child))
                     .count()
@@ -477,7 +474,7 @@ fn exposed_child_count_rejects_attribute_before_any_edit() {
     assert!(!dom.replace_child(parent, attr, child));
     assert_eq!(dom.inclusive_descendants_version(parent), version);
     assert_eq!(dom.exposed_child_count(parent), 1);
-    assert_eq!(dom.child_list_uncapped(parent), [child]);
+    assert_eq!(dom.children(parent), [child]);
     assert_eq!(dom.get_parent(child), Some(parent));
     assert_eq!(dom.get_parent(attr), None);
 }
@@ -498,7 +495,7 @@ fn exposed_child_count_rejects_foreign_shadow_roots_at_either_end() {
         assert!(!dom.replace_child(parent, root, b));
         assert_eq!(dom.get_parent(root), None);
     }
-    assert_eq!(dom.child_list_uncapped(parent), [a, b]);
+    assert_eq!(dom.children(parent), [a, b]);
     assert_eq!(dom.exposed_child_count(parent), 2);
     assert_eq!(dom.first_exposed_child(parent), Some(a));
     assert_eq!(dom.last_exposed_child(parent), Some(b));
@@ -514,7 +511,7 @@ fn exposed_indices_across_shadow_attachment_and_teardown() {
     let events = install_mock(&mut dom);
     let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     let check = |dom: &EcsDom, expected: &[Entity]| {
-        assert_eq!(dom.child_list_uncapped(host), expected);
+        assert_eq!(dom.children(host), expected);
         assert_eq!(dom.exposed_child_count(host), expected.len());
         for (i, &child) in expected.iter().enumerate() {
             assert_eq!(dom.index_in_parent(child), Some(i));

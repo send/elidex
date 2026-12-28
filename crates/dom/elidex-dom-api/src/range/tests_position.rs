@@ -50,7 +50,7 @@ fn tidx_f1_w7b_extract() {
     let fragment = crate::range::registered(&mut dom, range)
         .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(fragment), vec![z]);
+    assert_eq!(dom.children(fragment), vec![z]);
 }
 
 fn span(start: Entity, from: usize, end: Entity, to: usize) -> Range {
@@ -193,7 +193,7 @@ shapes!(
 );
 shapes!(h7a, Host{mut dom,h,body,a,b,sr,..}, {
     let records = crate::range::registered(&mut dom,span(h,1,body,2)).delete_contents(&mut dom);
-    assert_eq!(dom.child_list_uncapped(h),[a]);
+    assert_eq!(dom.children(h),[a]);
     assert_eq!(dom.get_shadow_root(h),Some(sr));
     assert_eq!(records.len(),1);
     assert_eq!(records[0].target,h);
@@ -201,7 +201,7 @@ shapes!(h7a, Host{mut dom,h,body,a,b,sr,..}, {
 });
 shapes!(h7b, Host{mut dom,h,body,a,b,..}, {
     let records = crate::range::registered(&mut dom,span(h,2,body,2)).delete_contents(&mut dom);
-    assert_eq!(dom.child_list_uncapped(h),[a,b]);
+    assert_eq!(dom.children(h),[a,b]);
     assert!(records.is_empty());
 });
 shapes!(h8, Host{mut dom,h,body,a,b,..}, {
@@ -219,7 +219,7 @@ shapes!(d13, Host{mut dom,h,a,b,..}, {
     let records = crate::range::registered(&mut dom,r).delete_contents(&mut dom);
     assert_eq!(records.len(),1);
     assert_eq!(records[0].removed_nodes,[b]);
-    assert_eq!(dom.child_list_uncapped(h),[a]);
+    assert_eq!(dom.children(h),[a]);
 });
 
 #[test]
@@ -242,7 +242,7 @@ fn ps_shadow_deletion_stays_in_tree() {
     assert!(dom.insert_children_before(sr, &[t1, t2], None));
     let _ = crate::range::registered(&mut dom, span(t1, 0, sr, 2)).delete_contents(&mut dom);
     assert_eq!(dom.get_parent(t2), None);
-    assert_eq!(dom.child_list_uncapped(h), [a, b]);
+    assert_eq!(dom.children(h), [a, b]);
 }
 
 const N: usize = MAX_ANCESTOR_DEPTH + 2;
@@ -366,7 +366,7 @@ fn w7a_extract() {
     let f = crate::range::registered(&mut dom, span(p, N - 1, p, N))
         .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(f), [z]);
+    assert_eq!(dom.children(f), [z]);
 }
 
 // elidex-defined behavior for invalid raw offsets.
@@ -386,9 +386,9 @@ fn empty_span(start: usize, end: usize) {
         );
         assert_eq!(dom.world().len(), count);
     } else {
-        assert!(dom.child_list_uncapped(result.unwrap()).is_empty());
+        assert!(dom.children(result.unwrap()).is_empty());
     }
-    assert_eq!(dom.child_list_uncapped(p), children);
+    assert_eq!(dom.children(p), children);
 }
 
 #[test]
@@ -414,7 +414,7 @@ fn check_insert(offset: usize) {
     super::registered(&mut dom, r)
         .insert_node(&mut dom, x)
         .unwrap();
-    let children = dom.child_list_uncapped(p);
+    let children = dom.children(p);
     assert_eq!(
         (children[offset], children[offset + 1], children[N]),
         (x, before, z)

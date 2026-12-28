@@ -79,7 +79,7 @@ fn k1_clone_node_copies_light_shadow_and_template_tails(tag: &str) {
         "template" => dom.template_contents_fragment(copy).unwrap(),
         _ => copy,
     };
-    let nodes = dom.child_list_uncapped(cloned);
+    let nodes = dom.children(cloned);
     let expected = if tag == "b" { WIDE - 1 } else { WIDE };
     assert_eq!(dom.children(target).len(), expected, "{tag}");
     assert_eq!(nodes.len(), expected, "{tag}");
@@ -265,7 +265,7 @@ fn t3_replace_whole_title() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(title).len(), 1);
+    assert_eq!(dom.children(title).len(), 1);
 }
 
 #[test]
