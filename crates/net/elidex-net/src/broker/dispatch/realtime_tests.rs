@@ -327,9 +327,10 @@ fn spawn_failure_releases_both_kinds_of_operation() {
             assert!(!state.clients[&cid].work.permits(op));
             let events = renderer.drain_events();
             assert!(matches!(
-                events.as_slice(),
-                [WebSocketEvent(_, WsEvent::Closed { code: 1006, .. })]
-                    | [EventSourceEvent(_, SseEvent::FatalError(_))]
+                (op, events.as_slice()),
+                (Operation::WebSocket(_), [WebSocketEvent(n, WsEvent::Closed { code: 1006, .. })])
+                    | (Operation::EventSource(_), [EventSourceEvent(n, SseEvent::FatalError(_))])
+                    if *n == id
             ));
             empty(&renderer);
         }

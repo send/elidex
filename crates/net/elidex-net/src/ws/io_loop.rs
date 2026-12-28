@@ -201,7 +201,7 @@ pub(super) async fn ws_io_loop(
         .await
         .ok()
     };
-    let established = tokio::select! {
+    let upgrade = tokio::select! {
         biased;
         () = opening.cancelled() => None,
         () = cancel.cancelled() => None,
@@ -211,7 +211,7 @@ pub(super) async fn ws_io_loop(
         () = tokio::time::sleep(WS_OP_TIMEOUT) => None,
         result = connect_fut => result,
     };
-    let Some((ws_stream, response)) = established else {
+    let Some((ws_stream, response)) = upgrade else {
         send_abnormal_close(&evt_tx);
         return;
     };
