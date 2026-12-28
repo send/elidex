@@ -225,10 +225,9 @@ impl ClientRegistry {
         // when its clients are withdrawn.
         let branch = removed.len() > 1;
         let mut affected = HashMap::new();
+        let mut callbacks = Vec::new();
         for (client_id, row, operations, replies, notices) in removed.into_iter().rev() {
-            for table in row.tables.into_iter().filter_map(|weak| weak.upgrade()) {
-                table.retire();
-            }
+            callbacks.extend(row.tables);
             let _ = outbox::flush(replies);
             let _ = outbox::flush(notices);
             for tx in row.destinations.blocking.into_values() {
@@ -258,6 +257,10 @@ impl ClientRegistry {
         }
         for target in affected.into_values() {
             let _ = target.send(NetworkProcessControl::PruneRetired);
+        }
+        // No external code can interrupt cancellation or strand a reserved notice.
+        for table in callbacks.into_iter().filter_map(|weak| weak.upgrade()) {
+            table.retire();
         }
     }
 }
