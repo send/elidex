@@ -19,17 +19,20 @@ fn resolve(dom: &mut EcsDom, css: &str) {
     elidex_style::resolve_styles(dom, &[&sheet], Size::new(300., 200.));
 }
 
-fn check(dom: &mut EcsDom, node: Entity, expected: &str) {
-    let value = GetComputedStyle
+fn display(dom: &mut EcsDom, node: Entity) -> JsValue {
+    GetComputedStyle
         .invoke(
             node,
             &[JsValue::String("display".into())],
             &mut SessionCore::new(),
             dom,
         )
-        .unwrap();
+        .unwrap()
+}
+
+fn check(dom: &mut EcsDom, node: Entity, expected: &str) {
     assert_eq!(
-        value,
+        display(dom, node),
         JsValue::String(expected.into()),
         "{:?}",
         dom.get_tag_name(node)
@@ -54,14 +57,26 @@ fn foreign_contents_svg_parent_changes() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
     let html = append(&mut dom, doc, "html", Namespace::Html);
+    let host = append(&mut dom, html, "div", Namespace::Html);
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let math = append(&mut dom, html, "math", Namespace::MathMl);
     let outer = append(&mut dom, html, "svg", Namespace::Svg);
     let foreign = append(&mut dom, outer, "foreignObject", Namespace::Svg);
     let inner = append(&mut dom, outer, "svg", Namespace::Svg);
     let child = append(&mut dom, inner, "g", Namespace::Svg);
-    for (parent, expected) in [
+    // Inline declarations still apply when document selectors cannot cross the shadow root.
+    dom.set_attribute(inner, "style", "display: contents");
+    dom.set_attribute(child, "style", "display: inherit");
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (parent, value) in [
         (outer, "contents"),
         (html, "none"),
         (foreign, "none"),
+        (shadow, "none"),
+        (math, "none"),
         (outer, "contents"),
     ] {
         if dom.get_parent(inner) != Some(parent) {
@@ -69,9 +84,13 @@ fn foreign_contents_svg_parent_changes() {
         }
         resolve(&mut dom, "svg { display: contents } g { display: inherit }");
         check(&mut dom, outer, "none");
-        check(&mut dom, inner, expected);
-        check(&mut dom, child, expected);
+        actual.push([display(&mut dom, inner), display(&mut dom, child)]);
+        expected.push([JsValue::String(value.into()), JsValue::String(value.into())]);
     }
+    assert_eq!(
+        actual, expected,
+        "SVG, HTML, foreignObject, ShadowRoot, MathML, SVG"
+    );
 }
 
 #[test]
