@@ -131,7 +131,9 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         self.with_callback_cleanup(|vm| {
             let value = vm.call(callback, this, args)?;
-            convert(&mut vm.push_temp_root(value), value)
+            // The cleanup scope keeps the result alive while conversion runs page code.
+            vm.stack.push(value);
+            convert(vm, value)
         })
     }
 
