@@ -118,9 +118,13 @@ impl VmInner {
             .filter_map(|t| t.db)
             .collect();
         let rows = &self.idb_database_states;
-        let mut found: Vec<(ObjectId, ConnFact)> = Vec::new();
+        let listed = &mut self.idb_unfinished.connections;
+        // VM-defined: the specification gives the events no order.  By id, which
+        // is not the order of creation: a collected object's id is given out again.
+        listed.sort_unstable_by_key(|id| id.0);
+        let (mut ids, mut facts) = (Vec::new(), Vec::new());
         // A closed one stays closed: `transaction()` refuses it.
-        self.idb_unfinished.connections.retain(|id| {
+        listed.retain(|id| {
             let Some(row) = rows.get(id) else {
                 return false;
             };
@@ -130,14 +134,12 @@ impl VmInner {
             };
             let open = !fact.is_closed();
             if open && row.db_name == db_name {
-                found.push((*id, fact));
+                ids.push(*id);
+                facts.push(fact);
             }
             open
         });
-        // VM-defined: the specification gives the events no order.  By id, which
-        // is not the order of the list: a collected object's id is given out again.
-        found.sort_unstable_by_key(|(id, _)| id.0);
-        found.into_iter().unzip()
+        (ids, facts)
     }
 
     /// Whether an upgrade still owes `request_id` its outcome.
