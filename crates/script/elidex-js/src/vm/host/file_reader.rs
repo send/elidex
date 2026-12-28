@@ -663,70 +663,21 @@ fn fire_fr_progress(
 // Decoders
 // ---------------------------------------------------------------------------
 
-/// `readAsText` decoder — FileAPI §6.3 encoding-determination
-/// 4-step fallback chain.
+/// File API §6.3, package data as Text. Encoding decode gives the BOM priority.
 fn decode_as_text(
     vm: &VmInner,
     bytes: &Arc<[u8]>,
     arg_encoding: Option<StringId>,
     blob_type_sid: StringId,
 ) -> ReaderResult {
-    // Step 1: user-provided arg label.
-    if let Some(label_sid) = arg_encoding {
-        let label = vm.strings.get_utf8(label_sid);
-        if let Some(enc) = encoding_rs::Encoding::for_label_no_replacement(label.as_bytes()) {
-            let (text, _, _) = enc.decode(bytes);
-            return ReaderResult::Text(text.into_owned());
-        }
-    }
-    // Step 2: parse Blob.type for `charset=…`.
-    let blob_type = vm.strings.get_utf8(blob_type_sid);
-    if let Some(charset) = parse_charset_from_mime(&blob_type) {
-        if let Some(enc) = encoding_rs::Encoding::for_label_no_replacement(charset.as_bytes()) {
-            let (text, _, _) = enc.decode(bytes);
-            return ReaderResult::Text(text.into_owned());
-        }
-    }
-    // Step 3: BOM sniff (first 3 bytes for UTF-8, first 2 for UTF-16).
-    let bom_enc = sniff_bom(bytes);
-    if let Some(enc) = bom_enc {
-        let (text, _, _) = enc.decode(bytes);
-        return ReaderResult::Text(text.into_owned());
-    }
-    // Step 4: fallback UTF-8.
-    let (text, _, _) = encoding_rs::UTF_8.decode(bytes);
-    ReaderResult::Text(text.into_owned())
-}
-
-/// Extract `charset=…` parameter from a MIME type string (case-insensitive
-/// key match).  Returns the value verbatim (encoding_rs lookup is
-/// case-insensitive).  Tolerates whitespace / quoted values minimally.
-fn parse_charset_from_mime(mime: &str) -> Option<&str> {
-    for param in mime.split(';').skip(1) {
-        let param = param.trim();
-        if let Some(eq) = param.find('=') {
-            let (k, v) = param.split_at(eq);
-            if k.trim().eq_ignore_ascii_case("charset") {
-                let v = v[1..].trim().trim_matches('"');
-                if !v.is_empty() {
-                    return Some(v);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn sniff_bom(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        Some(encoding_rs::UTF_8)
-    } else if bytes.starts_with(&[0xFE, 0xFF]) {
-        Some(encoding_rs::UTF_16BE)
-    } else if bytes.starts_with(&[0xFF, 0xFE]) {
-        Some(encoding_rs::UTF_16LE)
-    } else {
-        None
-    }
+    let encoding = arg_encoding
+        .and_then(|id| encoding_rs::Encoding::for_label(vm.strings.get_utf8(id).as_bytes()))
+        .or_else(|| {
+            let mime = elidex_plugin::MimeType::parse(&vm.strings.get_utf8(blob_type_sid))?;
+            encoding_rs::Encoding::for_label(mime.parameter("charset")?.as_bytes())
+        })
+        .unwrap_or(encoding_rs::UTF_8);
+    ReaderResult::Text(encoding.decode(bytes).0.into_owned())
 }
 
 /// `readAsDataURL` encoder — `data:<type>;base64,<base64>` per
