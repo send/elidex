@@ -444,28 +444,6 @@ fn join_name_message(name: String, message: String) -> String {
     }
 }
 
-/// Test-only count of [`VmInner::report_exception`] calls on this thread, so a
-/// cell can assert a report happened (or, for a non-final owner, did not).
-#[cfg(test)]
-pub(crate) mod report_count {
-    use std::cell::Cell;
-
-    thread_local! {
-        static REPORTS: Cell<u32> = const { Cell::new(0) };
-    }
-
-    pub(super) fn bump() {
-        REPORTS.with(|n| n.set(n.get() + 1));
-    }
-
-    /// Run `body` and return its value with the number of reports it made.
-    pub(crate) fn count<R>(body: impl FnOnce() -> R) -> (R, u32) {
-        let before = REPORTS.with(Cell::get);
-        let value = body();
-        (value, REPORTS.with(Cell::get) - before)
-    }
-}
-
 /// Test-only: read [`VmInner::write_to_console`] and script in one order.
 #[cfg(test)]
 impl VmInner {
@@ -492,5 +470,27 @@ impl VmInner {
     /// The lines and marks since the last call, in order.
     pub(crate) fn take_console_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.console_lines)
+    }
+}
+
+/// Test-only count of [`VmInner::report_exception`] calls on this thread, so a
+/// cell can assert a report happened (or, for a non-final owner, did not).
+#[cfg(test)]
+pub(crate) mod report_count {
+    use std::cell::Cell;
+
+    thread_local! {
+        static REPORTS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub(super) fn bump() {
+        REPORTS.with(|n| n.set(n.get() + 1));
+    }
+
+    /// Run `body` and return its value with the number of reports it made.
+    pub(crate) fn count<R>(body: impl FnOnce() -> R) -> (R, u32) {
+        let before = REPORTS.with(Cell::get);
+        let value = body();
+        (value, REPORTS.with(Cell::get) - before)
     }
 }

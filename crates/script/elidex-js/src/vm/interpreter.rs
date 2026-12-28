@@ -102,6 +102,7 @@ impl VmInner {
     /// Every entry goes through [`Self::with_call_mode`], which keeps one saved
     /// value for as long as it runs.  `frames` would not do: a built-in function
     /// pushes none.
+    #[cfg(any(test, feature = "engine"))]
     pub(crate) fn execution_context_stack_is_empty(&self) -> bool {
         self.saved_completion_stack.is_empty()
     }
@@ -120,6 +121,7 @@ impl VmInner {
     /// them.  Callbacks that only ever run under script or inside a microtask
     /// (`forEach`, NodeFilter, the stream algorithms) use [`Self::call`]: the
     /// cleanup would do nothing there.
+    #[cfg(any(test, feature = "engine"))]
     pub(crate) fn invoke_callback(
         &mut self,
         callback: ObjectId,

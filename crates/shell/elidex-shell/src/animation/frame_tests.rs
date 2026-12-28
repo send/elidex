@@ -729,10 +729,11 @@ fn call_setup_function(p: &mut PipelineResult) {
 fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
     let mut p = build_pipeline_interactive("<main></main>", "");
     let origin = clock(&mut p);
-    eval(&mut p, "var m=document.querySelector('main'); globalThis.setup=()=>{Promise.reject(1)}; window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
+    eval(&mut p, "var m=document.querySelector('main'); globalThis.setup=()=>{Promise.reject(1);queueMicrotask(()=>m.setAttribute('checkpoint','1'))}; window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
     p.after_animation_production(call_setup_function);
     assert!(!p.advance_animation_frame(origin + Duration::from_millis(16)));
     let m = p.dom.query_by_tag("main")[0];
+    assert_eq!(p.dom.get_attribute(m, "checkpoint"), Some("1".into()));
     assert_eq!(p.dom.get_attribute(m, "reported"), None, "a later task");
     assert!(p.run_queued_tasks());
     assert_eq!(p.dom.get_attribute(m, "reported"), Some("1".into()));
