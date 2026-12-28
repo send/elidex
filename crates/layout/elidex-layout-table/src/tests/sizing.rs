@@ -911,6 +911,7 @@ fn col_element_width_integrated() {
     );
 }
 
+#[derive(Clone, Copy)]
 enum ColumnSource {
     Contents,
     Assigned,
@@ -958,7 +959,9 @@ fn check_fixed_group_widths(source: ColumnSource) {
         Display::TableColumnGroup,
         Dimension::Auto,
     );
-    let parent = if !matches!(source, ColumnSource::Contents) {
+    let parent = if matches!(source, ColumnSource::Contents) {
+        add(&mut dom, group, "span", Display::Contents, Dimension::Auto)
+    } else {
         let shadow = dom.attach_shadow(group, ShadowRootMode::Open).unwrap();
         let slot = add(&mut dom, shadow, "slot", Display::Contents, Dimension::Auto);
         let ignored = add(
@@ -981,8 +984,6 @@ fn check_fixed_group_widths(source: ColumnSource) {
         } else {
             slot
         }
-    } else {
-        add(&mut dom, group, "span", Display::Contents, Dimension::Auto)
     };
     add(
         &mut dom,
