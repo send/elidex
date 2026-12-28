@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{base, build_test_content_state_with_url, test_web_storage, url};
-use crate::document_activation::{build_url_with_handle, UrlLoadTarget};
+use crate::document_activation::{prepare_url_with_handle, UrlLoadTarget};
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 use crate::net_test_support::{
     page_with_headers, requests_of_resource_page, sent_requests, REFUSING_HEADERS, RESOURCE_PAGE,
@@ -81,7 +81,7 @@ fn post_navigation_loads_and_keeps_its_request() {
 fn standalone_document_loads() {
     let page = url("https://example.com/page");
     let network = page_with_headers(&page, REFUSING_HEADERS, RESOURCE_PAGE);
-    let pipeline = build_url_with_handle(
+    let pipeline = prepare_url_with_handle(
         &page,
         default_viewport(),
         crate::DocumentActivation::new(true),
@@ -91,7 +91,7 @@ fn standalone_document_loads() {
         Some(crate::content::test_support::test_web_storage()),
     )
     .expect("the page loads")
-    .expect("the answer makes a document");
+    .expect("the answer makes a document")();
     assert_loaded(&pipeline, &page);
     assert_eq!(sent_requests(&network), requests_of_resource_page(&page));
 }

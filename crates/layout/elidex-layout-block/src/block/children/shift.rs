@@ -88,10 +88,9 @@ fn shift_descendants_inner(
             // persist): `block_start` = physical y (horizontal) / x (vertical),
             // `inline_start` = physical x (horizontal) / y (vertical) — so the physical
             // `delta` projects onto each field by the IFC's writing mode (the run-start
-            // entity carrying the flow is a direct child of the IFC element).
+            // entity can be separated from the IFC by boxless ancestors).
             if dom.output::<InlineFlow>(child).is_some() {
-                let is_vertical = dom
-                    .get_parent(child)
+                let is_vertical = crate::helpers::box_parent_of_reached_child(dom, child)
                     .and_then(|p| crate::try_get_style(dom, p))
                     .is_some_and(|s| !s.writing_mode.is_horizontal());
                 if let Some(mut flow) = dom.output_mut::<InlineFlow>(child, placement) {

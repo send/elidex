@@ -15,7 +15,7 @@ use elidex_plugin::{SandboxingFlagSet, Size};
 use std::{rc::Rc, sync::Arc};
 
 /// Deferred inputs for deriving a (sub-)frame's [`PreEvalFrameState`] **after** the
-/// document loads — used by the URL-loading rebuild (`build_url_with_handle`,
+/// document loads — used by the URL-loading rebuild (`prepare_url_with_handle`,
 /// the OOP iframe `Navigate` path) where the origin must come from the final
 /// post-redirect `loaded.url`, not the requested URL (S5-4b F-a/F-c). The
 /// srcdoc / inherited-origin paths derive their origin before the build and
@@ -44,7 +44,7 @@ pub(crate) struct PreEvalFrameInputs {
 // derivation) live in `content/iframe/load.rs`, beside the `apply_sandbox_origin`
 // policy they apply — see that module. Keeping them next to their policy
 // lets `apply_sandbox_origin` stay private to `content/iframe`; the URL-loading
-// builder below (`build_url_with_handle`) invokes them by method
+// builder below (`prepare_url_with_handle`) invokes them by method
 // dispatch rather than reaching up into the sandbox-origin policy.
 
 /// What a URL is loaded into.
@@ -99,16 +99,19 @@ pub fn build_pipeline_from_url(
             None
         }
     };
-    build_pipeline_from_url_for_activation(
+    prepare_url_for_activation(
         url,
         viewport,
         DocumentActivation::new(true),
         UrlLoadTarget::TopLevel,
         web_storage,
     )
+    .map(|candidate| candidate.map(|publish| publish()))
 }
 
-pub(crate) fn build_url_with_handle(
+/// Accept a response without starting any subresource requests. The returned
+/// operation owns the response and the resources needed to publish it.
+pub(crate) fn prepare_url_with_handle(
     url: &url::Url,
     viewport: elidex_plugin::Size,
     activation: crate::DocumentActivation,
@@ -116,7 +119,7 @@ pub(crate) fn build_url_with_handle(
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: Arc<elidex_net::CookieJar>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
-) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
+) -> Result<Option<impl FnOnce() -> PipelineResult>, elidex_navigation::LoadError> {
     let (embedding, sandbox_flags) = match &target {
         UrlLoadTarget::TopLevel => (Embedding::TopLevel, SandboxingFlagSet::unsandboxed()),
         UrlLoadTarget::Framed(inputs) => (inputs.embedding(), inputs.sandbox_flags),
@@ -126,30 +129,31 @@ pub(crate) fn build_url_with_handle(
     else {
         return Ok(None);
     };
-    let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
-    // Derive the frame security from the post-redirect loaded URL: the origin
-    // (and its credentialless/sandbox opaqueness) is a property of the document
-    // that actually loaded, not of the requested URL (F-a/F-c).
-    let pre_eval_state = match target {
-        UrlLoadTarget::TopLevel => None,
-        UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(&loaded.url)),
-    };
-    let font_db = Arc::clone(elidex_text::FontDatabase::system());
-    let pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
-        loaded,
-        network_handle,
-        font_db,
-        Some(cookie_jar),
-        web_storage,
-        viewport,
-        // Standalone (no window) → default device facts (1× / Light).
-        crate::ipc::DeviceFacts::default(),
-        activation,
-        pre_eval_state,
-        // Standalone URL load → no traversal → no `history.state` seed.
-        None,
-    );
-    Ok(Some(pipeline))
+    Ok(Some(move || {
+        let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
+        // Derive the frame security from the post-redirect loaded URL: the origin
+        // (and its credentialless/sandbox opaqueness) is a property of the document
+        // that actually loaded, not of the requested URL (F-a/F-c).
+        let pre_eval_state = match target {
+            UrlLoadTarget::TopLevel => None,
+            UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(&loaded.url)),
+        };
+        let font_db = Arc::clone(elidex_text::FontDatabase::system());
+        crate::pipeline::build_pipeline_from_loaded_for_activation(
+            loaded,
+            network_handle,
+            font_db,
+            Some(cookie_jar),
+            web_storage,
+            viewport,
+            // Standalone (no window) → default device facts (1× / Light).
+            crate::ipc::DeviceFacts::default(),
+            activation,
+            pre_eval_state,
+            // Standalone URL load → no traversal → no `history.state` seed.
+            None,
+        )
+    }))
 }
 
 /// Build a pipeline from a URL.
@@ -166,20 +170,20 @@ pub(crate) fn build_url_with_handle(
 /// credentialless)` — the same derivation the initial OOP load performs — before
 /// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]). Standalone
 /// top-level callers pass [`UrlLoadTarget::TopLevel`].
-pub(crate) fn build_pipeline_from_url_for_activation(
+pub(crate) fn prepare_url_for_activation(
     url: &url::Url,
     viewport: Size,
     activation: crate::DocumentActivation,
     target: UrlLoadTarget,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
-) -> Result<Option<PipelineResult>, elidex_navigation::LoadError> {
+) -> Result<Option<impl FnOnce() -> PipelineResult>, elidex_navigation::LoadError> {
     // Standalone mode: use a disconnected handle for pipeline (no broker).
     // receive_document still routes through NetworkHandle::fetch_blocking which
     // returns "network process disconnected" for disconnected handles, so
     // we create a temporary broker for standalone URL loading.
     let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
     let network_handle = Rc::new(np.create_renderer_handle());
-    let mut result = crate::document_activation::build_url_with_handle(
+    let result = prepare_url_with_handle(
         url,
         viewport,
         activation,
@@ -188,10 +192,13 @@ pub(crate) fn build_pipeline_from_url_for_activation(
         Arc::clone(np.cookie_jar()),
         web_storage,
     )?;
-    if let Some(pipeline) = &mut result {
-        pipeline.broker_keepalive = Some(np);
-    }
-    Ok(result)
+    Ok(result.map(|publish| {
+        move || {
+            let mut pipeline = publish();
+            pipeline.broker_keepalive = Some(np);
+            pipeline
+        }
+    }))
 }
 
 impl DocumentActivation {

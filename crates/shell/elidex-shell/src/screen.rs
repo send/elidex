@@ -52,13 +52,13 @@ impl From<&PipelineResult> for Screen {
 // Attaching derived components can move entities between archetypes. Compare
 // by full entity identity, never by query order. The count catches additions
 // and lookup catches removals, including a replacement at the same count.
-struct Snapshot<C, V> {
+pub(super) struct Snapshot<C, V> {
     rows: Vec<(Entity, V)>,
     project: fn(&C) -> V,
 }
 
 impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
-    fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
+    pub(super) fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
         let rows = dom
             .world()
             .query::<(Entity, &C)>()
@@ -68,7 +68,7 @@ impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
         Self { rows, project }
     }
 
-    fn matches(&self, dom: &EcsDom) -> bool
+    pub(super) fn matches(&self, dom: &EcsDom) -> bool
     where
         V: PartialEq,
     {
@@ -178,7 +178,6 @@ struct Published {
     duties: FrameDuties,
     screen: Screen,
     inputs: Inputs,
-    #[cfg(test)]
     overflow: ViewportOverflow,
 }
 
@@ -230,6 +229,13 @@ impl Screen {
                 || same_base(&self.base, &last.screen.base))
             && last.layout_inputs_hold(dom, self)
             && last.inputs.states.matches(dom)
+    }
+
+    pub(super) fn open_overflow(&self, dom: &EcsDom) -> Option<ViewportOverflow> {
+        if !self.current(dom, FrameDuties::Open) {
+            return None;
+        }
+        Some(dom.world().get::<&Published>(self.document).ok()?.overflow)
     }
 
     pub fn begin(
@@ -304,7 +310,6 @@ impl Pass {
                     duties: self.duties,
                     screen,
                     inputs,
-                    #[cfg(test)]
                     overflow: self.overflow,
                 },
             );

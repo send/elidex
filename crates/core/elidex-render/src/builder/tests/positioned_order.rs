@@ -422,3 +422,19 @@ fn contents_position_first_in_relative_inline_matches_unwrapped_glyphs() {
         assert_eq!(draw(Some(position)), expected, "{position:?}");
     }
 }
+
+#[test]
+fn box_parent_of_an_assigned_inline_finds_the_shadow_container() {
+    let (mut dom, root) = context(Display::Block);
+    let host = add(&mut dom, root, "div", Display::Block, 0);
+    let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let block = add(&mut dom, shadow, "div", Display::Block, 0);
+    dom.world().get::<&mut LayoutBox>(block).unwrap().content = Rect::new(11., 12., 13., 14.);
+    let slot = add(&mut dom, block, "slot", Display::Contents, 0);
+    let inline = add(&mut dom, host, "span", Display::Inline, 0);
+    dom.world_mut().remove_one::<LayoutBox>(inline).unwrap();
+    dom.prepare_slot_projections();
+    assert_eq!(dom.flat_tree_parent(inline), Some(slot));
+    let nearest = super::super::find_nearest_layout_box(&dom, inline).unwrap();
+    assert_eq!(nearest.content, Rect::new(11., 12., 13., 14.));
+}

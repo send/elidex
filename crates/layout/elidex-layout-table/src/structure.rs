@@ -159,7 +159,7 @@ pub(crate) fn positioned_row_owners(
         if !owns(&group.style, &range) {
             continue;
         }
-        if let Some(entity) = dom.get_parent(rows[group.start_row].entity) {
+        if let Some(entity) = rows[group.start_row].group {
             owners.push(RowOwner {
                 entity,
                 rows: range,

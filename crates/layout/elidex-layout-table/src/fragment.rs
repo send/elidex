@@ -71,14 +71,14 @@ pub(crate) fn compute_table_fragmentation(
         // Estimate thead/tfoot height from row heights of their contained rows.
         if let Some(thead) = thead_entity {
             for (idx, ri) in all_rows.iter().enumerate() {
-                if dom.get_parent(ri.entity) == Some(thead) {
+                if ri.group == Some(thead) {
                     thead_height += row_heights.get(idx).copied().unwrap_or(0.0) + spacing_v;
                 }
             }
         }
         if let Some(tfoot) = tfoot_entity {
             for (idx, ri) in all_rows.iter().enumerate() {
-                if dom.get_parent(ri.entity) == Some(tfoot) {
+                if ri.group == Some(tfoot) {
                     tfoot_height += row_heights.get(idx).copied().unwrap_or(0.0) + spacing_v;
                 }
             }
