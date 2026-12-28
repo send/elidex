@@ -64,8 +64,8 @@ const GEOMETRY_NAMES: [&str; 6] = [
 
 const GEOMETRY: &str = "[screenX, screenLeft, screenY, screenTop, outerWidth, outerHeight].join()";
 
-/// CSSOM View: the client window's place and size in CSS px, "or zero if there
-/// is no such thing"; `long`, and zero is positive zero. An unknown monitor
+/// CSSOM View: the client window's place and size in CSS px, zero without a
+/// client window; `long`, and zero is positive zero. An unknown monitor
 /// leaves the screen's size as it was.
 #[test]
 fn geometry_attributes_follow_the_host() {
@@ -91,6 +91,26 @@ fn geometry_attributes_follow_the_host() {
             "true,true",
         );
         check(vm, "[screen.width, screen.height].join()", "2560,1440");
+    });
+}
+
+/// `screenLeft` and `screenTop` share a value with `screenX` and `screenY`; each
+/// getter names its own attribute for a wrong receiver.
+#[test]
+fn a_wrong_receiver_error_names_the_attribute_read() {
+    with_window(|vm| {
+        check(
+            vm,
+            "['screenX', 'screenLeft', 'screenY', 'screenTop', 'outerWidth', 'outerHeight']
+                .filter((name) => {
+                    const { get } = Object.getOwnPropertyDescriptor(window, name);
+                    try { get.call({}); } catch (e) {
+                        return !(e instanceof TypeError && e.message.includes(`'${name}'`));
+                    }
+                    return true;
+                }).join()",
+            "",
+        );
     });
 }
 

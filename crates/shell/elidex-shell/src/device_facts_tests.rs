@@ -29,7 +29,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Light,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
     );
     assert!(!delta.size_changed, "preserved size must not bump seq");
@@ -48,7 +48,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Dark,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
     );
     assert!(!delta.size_changed);
@@ -63,7 +63,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Dark,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
     );
     assert!(!delta.size_changed);
@@ -76,7 +76,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Dark,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
     );
     assert!(delta.size_changed);
@@ -113,7 +113,7 @@ fn set_device_facts_activates_device_pixel_ratio_and_color_scheme() {
             dppx: 2.0,
             // First real-facts generation after the seed (build high-water mark = 0).
             facts_seq: 1,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -155,7 +155,7 @@ fn supports_keyframes_follow_live_device_facts() {
                 color_scheme,
                 dppx,
                 facts_seq,
-                geometry: Default::default(),
+                geometry: WindowGeometry::default(),
             },
             &mut state,
         );
@@ -204,7 +204,7 @@ fn device_facts_restyle_open_pages_without_resizing() {
                     color_scheme,
                     dppx,
                     facts_seq,
-                    geometry: Default::default(),
+                    geometry: WindowGeometry::default(),
                 },
                 &mut state,
             );
@@ -289,7 +289,7 @@ fn check_grouping_repaint(link: bool) {
             color_scheme: ColorScheme::Dark,
             dppx: 2.,
             facts_seq: 1,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -360,7 +360,7 @@ fn set_device_facts_flips_matchmedia_and_fires_change() {
             dppx: 1.0,
             // First real-facts generation after the seed (build high-water mark = 0).
             facts_seq: 1,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -393,7 +393,7 @@ fn stale_device_facts_delivery_is_dropped() {
             color_scheme: ColorScheme::Dark,
             dppx: 2.0,
             facts_seq: 2,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -416,7 +416,7 @@ fn stale_device_facts_delivery_is_dropped() {
             color_scheme: ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 1,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -441,7 +441,7 @@ fn stale_device_facts_delivery_is_dropped() {
             color_scheme: ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 3,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -506,7 +506,7 @@ fn atomic_size_and_facts_delivery_fires_no_intermediate_mql_change() {
             color_scheme: ColorScheme::Dark,
             dppx: 2.0,
             facts_seq: 1,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -538,7 +538,7 @@ fn atomic_size_and_facts_delivery_fires_no_intermediate_mql_change() {
             color_scheme: ColorScheme::Light,
             dppx: 2.0,
             facts_seq: 2,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );
@@ -588,7 +588,7 @@ fn fractional_dppx_is_lossless_to_devicepixelratio_and_media() {
             color_scheme: ColorScheme::Light,
             dppx: 1.2,
             facts_seq: 1,
-            geometry: Default::default(),
+            geometry: WindowGeometry::default(),
         },
         &mut state,
     );

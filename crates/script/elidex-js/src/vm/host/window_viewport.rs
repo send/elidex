@@ -321,7 +321,7 @@ fn window_long(value: f64) -> JsValue {
     JsValue::Number(value.trunc() + 0.0)
 }
 
-/// `screenX` / `screenLeft` (CSSOM View "Extensions to the Window Interface").
+/// `screenX` (CSSOM View "Extensions to the Window Interface").
 pub(super) fn native_window_get_screen_x(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -331,13 +331,33 @@ pub(super) fn native_window_get_screen_x(
     Ok(window_long(ctx.vm.viewport.window_x))
 }
 
-/// `screenY` / `screenTop`.
+/// `screenLeft`: the same value as `screenX`.
+pub(super) fn native_window_get_screen_left(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "screenLeft")?;
+    Ok(window_long(ctx.vm.viewport.window_x))
+}
+
+/// `screenY`.
 pub(super) fn native_window_get_screen_y(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     require_window_receiver(ctx, this, "screenY")?;
+    Ok(window_long(ctx.vm.viewport.window_y))
+}
+
+/// `screenTop`: the same value as `screenY`.
+pub(super) fn native_window_get_screen_top(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "screenTop")?;
     Ok(window_long(ctx.vm.viewport.window_y))
 }
 

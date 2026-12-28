@@ -4,21 +4,22 @@
 //! 1000-line guideline (Axis 5): this is the cohesive cluster that builds the
 //! [`ContentAreaPlacement`] SoT, fans the viewport out to content threads, and
 //! performs the window-deferred initial-tab spawn. [`ViewportProducer`] groups
-//! the three state fields; the placement type, `PendingSpawn` intent, and `App`
+//! the state fields; the placement type, `PendingSpawn` intent, and `App`
 //! struct itself stay in `app/mod.rs`.
 
 use std::sync::Arc;
 
 use elidex_plugin::Size;
+use winit::dpi::PhysicalSize;
 use winit::window::{Theme, Window};
 
 use crate::chrome;
-use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::ipc::{BrowserToContent, ContentToBrowser, DeviceDelta, DeviceFacts};
 
 use super::tab::Tab;
 use super::{App, ContentAreaPlacement, PendingSpawn};
 
-/// Viewport-producer state: the three fields that the viewport mechanism methods
+/// Viewport-producer state: the fields that the viewport mechanism methods
 /// act on, sub-structured from [`super::App`] to keep `app/mod.rs` under the
 /// project's 1000-line guideline.
 pub(super) struct ViewportProducer {
@@ -57,6 +58,31 @@ impl ViewportProducer {
             moved: false,
         }
     }
+
+    /// Cache the settled placement and publish it with the device facts; `None`
+    /// when there is nothing to publish.
+    ///
+    /// A window without a size (minimized) keeps what was published: its size and
+    /// its place are not those of a window anyone sees. The size it gets back asks
+    /// for a redraw, which comes here. A monitor that cannot be told now leaves the
+    /// screen's last known size.
+    pub(super) fn publish(
+        &mut self,
+        inner_size: PhysicalSize<u32>,
+        placement: ContentAreaPlacement,
+        mut facts: DeviceFacts,
+    ) -> Option<DeviceDelta> {
+        if inner_size.width == 0 || inner_size.height == 0 {
+            return None;
+        }
+        let known = self.viewport_cell.read().facts.geometry.screen;
+        facts.geometry.screen = facts.geometry.screen.or(known);
+        self.placement = Some(placement);
+        Some(
+            self.viewport_cell
+                .publish_device_state(placement.size_logical, facts),
+        )
+    }
 }
 
 /// Convert a physical-pixel extent to CSS logical px, dividing in `f64` before the
@@ -86,8 +112,8 @@ fn window_geometry(
 ) -> elidex_script_session::WindowGeometry {
     let css = |physical: f64| physical / scale_factor;
     let from = |position: i32, origin: i32| {
-        #[allow(clippy::cast_precision_loss)]
-        css((i64::from(position) - i64::from(origin)) as f64)
+        // Exact: `f64` holds every `i32` and every difference of two.
+        css(f64::from(position) - f64::from(origin))
     };
     // A place on the screen needs both the window's and the monitor's.
     let (x, y) = match (outer_position, monitor) {
@@ -127,9 +153,12 @@ impl App {
     // Window dimensions (< 2^23 px) and the scale factor lose no meaningful
     // precision narrowing to the `f32` the layout/CSS coordinate space uses.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    pub(super) fn content_area_placement(&self, window: &Window) -> ContentAreaPlacement {
+    pub(super) fn content_area_placement(
+        &self,
+        window: &Window,
+        phys: PhysicalSize<u32>,
+    ) -> ContentAreaPlacement {
         let scale_factor = window.scale_factor();
-        let phys = window.inner_size();
         // Divide in f64 so a logical-preserving DPI change recovers the same logical
         // size (an f32 division round-trips e.g. 960px@1.2 to 799.99994 ≠ 800.0, a
         // phantom seq generation — see `logical_px`). The scale is **kept as f64** in the
@@ -354,8 +383,77 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{logical_px, window_geometry};
+    use super::{
+        logical_px, window_geometry, ContentAreaPlacement, DeviceFacts, PhysicalSize, Size,
+        ViewportProducer,
+    };
     use elidex_script_session::WindowGeometry;
+
+    /// Minimized, moved and restored: the place the window ends at is published
+    /// once, and nothing is published while the window has no size.
+    #[test]
+    fn a_minimized_window_publishes_its_new_place_once_when_restored() {
+        let mut producer = ViewportProducer::new(800.0, 600.0);
+        let mut refresh = |inner: (u16, u16), x: f64| {
+            let content = crate::chrome::content_size(
+                f32::from(inner.0),
+                f32::from(inner.1),
+                crate::chrome::TabBarPosition::Top,
+            );
+            let placement = ContentAreaPlacement {
+                origin_logical: elidex_plugin::Point::new(0.0, 0.0),
+                size_logical: content,
+                scale_factor: 1.0,
+            };
+            let facts = DeviceFacts {
+                geometry: WindowGeometry {
+                    x,
+                    ..WindowGeometry::default()
+                },
+                ..DeviceFacts::default()
+            };
+            let delta = producer.publish(
+                PhysicalSize::new(inner.0.into(), inner.1.into()),
+                placement,
+                facts,
+            );
+            let cell = producer.viewport_cell.read();
+            let changed = delta.map(|d| (d.size_changed, d.facts_changed));
+            let placed = producer.placement.map(|p| p.size_logical);
+            assert_eq!(placed, Some(cell.size));
+            (changed, cell.facts.geometry.x, cell.seq, cell.facts_seq)
+        };
+        assert_eq!(refresh((900, 700), 10.0), (Some((true, true)), 10.0, 1, 1));
+        assert_eq!(refresh((0, 0), -32000.0), (None, 10.0, 1, 1));
+        assert_eq!(refresh((0, 0), 70.0), (None, 10.0, 1, 1));
+        assert_eq!(refresh((900, 700), 70.0), (Some((false, true)), 70.0, 1, 2));
+        assert_eq!(
+            refresh((900, 700), 70.0),
+            (Some((false, false)), 70.0, 1, 2)
+        );
+    }
+
+    /// A tab built while the monitor cannot be told reads the screen that the
+    /// others hold.
+    #[test]
+    fn an_unknown_monitor_keeps_the_last_screen_size() {
+        let mut producer = ViewportProducer::new(800.0, 600.0);
+        let mut refresh = |screen| {
+            let placement = ContentAreaPlacement {
+                origin_logical: elidex_plugin::Point::new(0.0, 0.0),
+                size_logical: Size::new(800.0, 600.0),
+                scale_factor: 1.0,
+            };
+            let mut facts = DeviceFacts::default();
+            facts.geometry.screen = screen;
+            producer.publish(PhysicalSize::new(800, 600), placement, facts);
+            producer.viewport_cell.read().facts.geometry.screen
+        };
+        assert_eq!(refresh(None), None);
+        assert_eq!(refresh(Some((2560.0, 1440.0))), Some((2560.0, 1440.0)));
+        assert_eq!(refresh(None), Some((2560.0, 1440.0)));
+        assert_eq!(refresh(Some((1920.0, 1080.0))), Some((1920.0, 1080.0)));
+    }
 
     /// Physical px become CSS px by the scale factor, and the window's place is
     /// taken from the monitor's origin, before the division.

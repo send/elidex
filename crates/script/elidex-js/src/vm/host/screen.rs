@@ -165,8 +165,8 @@ fn require_screen_this(ctx: &NativeContext<'_>, this: JsValue, attr: &str) -> Re
 }
 
 /// `screen.width` (CSSOM-View §4.3) — the **monitor** CSS-px width truncated to
-/// a WebIDL `long` (integer-valued; the shell pushes integer CSS px, `.trunc()`
-/// honours the IDL type if a fractional value ever arrives). Reads the dedicated
+/// a WebIDL `long` (the shell pushes physical px over the scale factor, which may have
+/// a fraction). Reads the dedicated
 /// `screen_width` device fact, NOT `inner_width` (T1: a non-maximized window's
 /// `screen.width` is the display size, not the window size).
 fn native_screen_get_width(

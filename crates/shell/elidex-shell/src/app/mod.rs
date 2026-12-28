@@ -750,14 +750,14 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         // gate sees a built placement. The deferred initial tab is not yet
         // spawned, so `tab_bar_position` falls back to its default (`Top`) —
         // identical to the initial tab's default chrome, so the size is correct.
-        let placement = self.content_area_placement(&state.window);
+        let placement = self.content_area_placement(&state.window, state.window.inner_size());
         self.viewport.placement = Some(placement);
         let facts = Self::device_facts(placement, &state.window);
         // Publish the real size + device facts to the viewport cell **before**
         // spawning, so the deferred initial tab's build reads them by construction
         // (the cell is the pull source the spawn reads, not a snapshot): size →
-        // cascade/layout + bridge `innerWidth`; dppx/color-scheme → bridge
-        // `devicePixelRatio`/`matchMedia` before initial scripts (C3). Normally bumps
+        // cascade/layout + bridge `innerWidth`; device facts → bridge
+        // `devicePixelRatio`/`matchMedia`/`screenX` before initial scripts (C3). Normally bumps
         // seq 0 → 1 (DEFAULT → real) and flips facts off the 1×/Light baseline; the
         // returned `DeviceDelta` gates the re-resume fan-out below.
         let delta = self

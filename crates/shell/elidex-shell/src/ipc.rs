@@ -23,8 +23,9 @@ pub use elidex_plugin::{channel_pair, LocalChannel};
 /// [`ViewportCell`] beside `{ size, seq }` but are change-detected independently of
 /// `seq` (C3 D3). Content-agnostic CSS px / preference values, never winit types.
 ///
-/// There is no `device-width` / `device-height` media feature, so a change of the
-/// screen's size re-evaluates nothing; whoever adds one changes that too.
+/// elidex-css does not evaluate `device-width` / `device-height` (Media Queries L5
+/// §A), so a change of the screen's size re-evaluates nothing; whoever adds them
+/// changes that too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeviceFacts {
     /// Device pixel ratio (`window.scale_factor()`), the `@media (resolution)` dppx.
@@ -100,7 +101,7 @@ pub struct ViewportSnapshot {
     /// change bumps `facts_seq` but not `seq`, D3). It is the high-water mark a
     /// content build records so a queued *older* `SetDeviceFacts` — already folded
     /// into the `facts` this build read from the cell — is dropped instead of
-    /// replaying a stale color-scheme/dppx backward (the facts analog of the `seq`
+    /// replaying a stale fact backward (the facts analog of the `seq`
     /// staleness guard `SetViewport` carries).
     pub facts_seq: u64,
 }
@@ -373,7 +374,7 @@ pub enum BrowserToContent {
     /// size `seq`): the content thread drops a delivery whose `facts_seq` is `≤` its
     /// build-time facts high-water mark — a queued older fact already folded into the
     /// facts the build read from the cell — so a navigation racing rapid DPI/theme
-    /// changes does not replay an obsolete color-scheme/dppx backward (the facts analog
+    /// changes or window moves does not replay an obsolete fact backward (the facts analog
     /// of `SetViewport`'s `seq`). One unified variant (not one per fact, D5): a single
     /// content re-eval + repaint when a `ScaleFactorChanged` co-occurs with a theme
     /// toggle. A future `prefers-reduced-motion` producer extends this variant rather

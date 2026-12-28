@@ -38,13 +38,13 @@ fn input_placement_stale(placement_seq: u64, state: &ContentState) -> bool {
 /// unchanged one and a change of the geometry alone.
 ///
 /// Two guards, mirroring `SetViewport`'s pair:
-/// - **Staleness** (`facts_seq ≤ applied_facts_seq`): an older DPI/theme change already
+/// - **Staleness** (`facts_seq ≤ applied_facts_seq`): an older change already
 ///   folded into the facts the build read from the cell. Re-applying would flash the
 ///   document backward (and fire a spurious MQL `change`) before a later queued fact
 ///   restores the latest. The value-guard cannot catch this — an older fact that
 ///   *differs* from the freshly-seeded bridge passes it.
 /// - **Value-guard**: a construction-seeded tab's resume-time fan-out repeats facts it
-///   was born with; only a real change needs a re-eval.
+///   was born with; only a real change of dppx or color-scheme needs a re-eval.
 ///
 /// The high-water mark advances on **any** fresh generation (even a value-unchanged one)
 /// so a later equal-`facts_seq` delivery is correctly judged stale (the `SetViewport`
@@ -211,7 +211,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 && (width != state.pipeline.viewport.width
                     || height != state.pipeline.viewport.height);
 
-            // Nothing to apply (a same-size, same-facts fan-out) → no re-eval, no repaint.
+            // Same size, and no fact that a media query reads changed → no re-eval, no repaint.
             if !size_changed && !facts_changed {
                 return true;
             }

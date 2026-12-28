@@ -56,7 +56,7 @@ fn content_thread_setviewport_flips_width_media_query() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     let resized = next_page_list(&browser);
@@ -190,7 +190,7 @@ fn content_thread_resize_listener_sees_fresh_matchmedia() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     let resized = next_page_list(&browser);
@@ -271,7 +271,7 @@ fn content_thread_same_size_setviewport_is_idempotent() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     browser
@@ -293,7 +293,7 @@ fn content_thread_same_size_setviewport_is_idempotent() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     let resized = next_page_list(&browser);
@@ -439,7 +439,7 @@ fn content_thread_drops_stale_seq_viewport() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     browser
@@ -460,7 +460,7 @@ fn content_thread_drops_stale_seq_viewport() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     let resized = next_page_list(&browser);
@@ -532,7 +532,7 @@ fn content_thread_drops_input_mapped_against_stale_placement() {
             color_scheme: elidex_css::media::ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 0,
-            geometry: Default::default(),
+            geometry: elidex_script_session::WindowGeometry::default(),
         })
         .unwrap();
     let _resize_frame = browser.recv_timeout(Duration::from_secs(5)).unwrap();

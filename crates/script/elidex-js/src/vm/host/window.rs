@@ -51,9 +51,10 @@ use super::super::VmInner;
 use super::window_viewport::{
     native_window_get_device_pixel_ratio, native_window_get_inner_height,
     native_window_get_inner_width, native_window_get_outer_height, native_window_get_outer_width,
-    native_window_get_screen, native_window_get_screen_x, native_window_get_screen_y,
-    native_window_get_scroll_x, native_window_get_scroll_y, native_window_get_visual_viewport,
-    native_window_scroll_by, native_window_scroll_to,
+    native_window_get_screen, native_window_get_screen_left, native_window_get_screen_top,
+    native_window_get_screen_x, native_window_get_screen_y, native_window_get_scroll_x,
+    native_window_get_scroll_y, native_window_get_visual_viewport, native_window_scroll_by,
+    native_window_scroll_to,
 };
 
 /// `window.focus()` — WHATWG HTML §6.6.6 Focus management APIs, the `Window`
@@ -556,13 +557,12 @@ impl VmInner {
             &WindowSetter::Native(native_window_set_name),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        // `screenLeft` and `screenTop` answer as `screenX` and `screenY` do.
         let replaceable: [(&str, super::super::NativeFn); 7] = [
             ("origin", native_window_get_origin),
             ("screenX", native_window_get_screen_x),
-            ("screenLeft", native_window_get_screen_x),
+            ("screenLeft", native_window_get_screen_left),
             ("screenY", native_window_get_screen_y),
-            ("screenTop", native_window_get_screen_y),
+            ("screenTop", native_window_get_screen_top),
             ("outerWidth", native_window_get_outer_width),
             ("outerHeight", native_window_get_outer_height),
         ];

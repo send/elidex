@@ -2,8 +2,7 @@
 
 /// The geometry a host gives a document's Window, in CSS px (CSSOM View
 /// "Extensions to the Window Interface"). The default is the answer of a host
-/// without a window: every one of the client window's attributes is zero "if
-/// there is no such thing".
+/// without a client window, for which the section makes all six zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowGeometry {
     /// The left of the client window from the origin of the screen

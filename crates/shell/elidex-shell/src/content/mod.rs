@@ -136,9 +136,9 @@ struct ContentState {
     /// separately because facts are orthogonal to the size `seq` (D3). Set to the
     /// `facts_seq` the current document **built** at, then advanced by each applied
     /// `SetDeviceFacts`. A delivery with `facts_seq ≤` this is dropped as stale (a
-    /// dppx/color-scheme already folded into the facts the build read from the cell),
-    /// so a navigation racing rapid DPI/theme changes does not replay an obsolete
-    /// color-scheme/dppx backward.
+    /// device fact already folded into the facts the build read from the cell),
+    /// so a navigation racing rapid DPI/theme changes or window moves does not
+    /// replay an obsolete fact backward.
     applied_facts_seq: u64,
     /// The document-root `inclusive_descendants_version` as of the last completed
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
