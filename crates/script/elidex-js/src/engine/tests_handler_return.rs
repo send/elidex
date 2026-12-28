@@ -125,7 +125,7 @@ fn ua_window_error_uses_five_arguments_and_true_cancels() {
                 engine
                     .call_listener(listener, &mut event, window, false, true, ctx)
                     .unwrap();
-                engine.finish_event_listener(&mut event, ctx);
+                engine.finish_event_listener(&mut event);
             },
         );
         check(engine, "argsOK && failure.defaultPrevented");
@@ -396,4 +396,72 @@ fn message_and_error_family_window_error_ignores_shadowing_descriptors() {
         ",
         );
     });
+}
+
+/// A `beforeunload` handler that queues a microtask and returns an object whose
+/// `toString` marks, and then runs `after`. `fire` dispatches; returns the lines.
+fn beforeunload_lines(
+    after: &str,
+    fire: impl FnOnce(&mut ElidexJsEngine, &mut ScriptContext<'_>, Entity),
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    page(|engine, ctx, window, _| {
+        engine.vm().inner.install_console_mark();
+        engine
+            .vm()
+            .eval(&format!(
+                "window.onbeforeunload = (e) => {{
+                     globalThis.saved = e;
+                     queueMicrotask(() => mark('micro'));
+                     return {{ toString() {{ mark('toString'); {after} }} }};
+                 }};"
+            ))
+            .unwrap();
+        fire(engine, ctx, window);
+        lines = engine.vm().inner.take_console_lines();
+    });
+    lines
+}
+
+/// Web IDL §3.12: the conversion of the result is a step of the call, before
+/// the cleanup.
+#[test]
+fn ua_beforeunload_converts_before_the_microtasks() {
+    let lines = beforeunload_lines("return 'text';", |engine, ctx, window| {
+        assert!(fire_before_unload(engine, ctx, window));
+    });
+    assert_eq!(lines, ["toString", "micro"]);
+}
+
+#[test]
+fn ua_beforeunload_reports_a_failed_conversion_after_the_microtasks() {
+    let lines = beforeunload_lines("throw new Error('boom');", |engine, ctx, window| {
+        assert!(!fire_before_unload(engine, ctx, window));
+    });
+    assert_eq!(
+        lines,
+        [
+            "toString",
+            "micro",
+            "[JS Listener Error] Uncaught Error: boom"
+        ]
+    );
+}
+
+/// The script that dispatches is on the stack, so its end runs the microtasks.
+#[test]
+fn script_beforeunload_reports_a_failed_conversion_before_the_microtasks() {
+    let lines = beforeunload_lines("throw new Error('boom');", |engine, ctx, window| {
+        fire_before_unload(engine, ctx, window);
+        engine.vm().inner.take_console_lines();
+        engine.vm().eval("window.dispatchEvent(saved);").unwrap();
+    });
+    assert_eq!(
+        lines,
+        [
+            "toString",
+            "[JS Listener Error] Uncaught Error: boom",
+            "micro"
+        ]
+    );
 }

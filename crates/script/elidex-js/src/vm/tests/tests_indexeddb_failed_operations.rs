@@ -47,7 +47,7 @@ fn call(vm: &mut Vm, script: &str) {
         .unwrap();
     let go = signal_id(vm, "go");
     vm.inner
-        .invoke_callback(go, JsValue::Undefined, &[])
+        .invoke_callback(go, JsValue::Undefined, &[], |_, v| Ok(v))
         .unwrap();
     assert!(!vm.inner.pending_tasks.is_empty(), "control: task queued");
 }

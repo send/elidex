@@ -140,7 +140,7 @@ pub(super) fn iframe_thread_main(
                         channel,
                         routes,
                         parent_origin,
-                        crate::document_activation::build_pipeline_from_url_for_activation,
+                        crate::document_activation::prepare_url_for_activation,
                     );
                     if replaced {
                         awaiting_frame = false;
@@ -319,20 +319,20 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
 /// way the new document replaces the old one and has `activation`'s generation. If the
 /// answer makes no document, the old one stays and nothing is reported. Returns whether
 /// the document was replaced.
-pub(in crate::content) fn handle_navigate(
+pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
     pipeline: &mut crate::PipelineResult,
     url: &url::Url,
     activation: crate::DocumentActivation,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
     routes: &elidex_script_session::WindowRoutes,
     parent_origin: &SecurityOrigin,
-    build: impl FnOnce(
+    prepare: impl FnOnce(
         &url::Url,
         Size,
         crate::DocumentActivation,
         UrlLoadTarget,
         Option<std::sync::Arc<elidex_storage_core::WebStorageManager>>,
-    ) -> Result<Option<crate::PipelineResult>, elidex_navigation::LoadError>,
+    ) -> Result<Option<P>, elidex_navigation::LoadError>,
 ) -> bool {
     // Rebuild at the iframe's current box (tracked in `pipeline.viewport` via
     // SetViewport), not DEFAULT — consistent with the top-level navigation fix (C1).
@@ -352,7 +352,7 @@ pub(in crate::content) fn handle_navigate(
     //     its URL: it is not a `srcdoc` document;
     //   - top-level creation URL: that of the old Document.
     // The origin itself is NOT precomputed here: it must derive from the
-    // POST-redirect `loaded.url`, which only `build_url_with_handle` knows
+    // POST-redirect `loaded.url`, which only `prepare_url_with_handle` knows
     // after resolving the fetch (F-a). Passing [`crate::PreEvalFrameInputs`]
     // defers that derivation to the builder, which then installs the resulting
     // [`crate::PreEvalFrameState`] at the pre-eval chokepoint so the navigated
@@ -383,7 +383,7 @@ pub(in crate::content) fn handle_navigate(
     //       frame's PREVIOUS document URL (per-navigation referrer chain,
     //       HTML §7.4.2 Navigation),
     //       not the embedder's original referrer.
-    //   (b) cookies: `build_pipeline_from_url_for_activation` spawns a fresh standalone broker
+    //   (b) cookies: `prepare_url_for_activation` spawns a fresh standalone broker
     //       with an EMPTY cookie jar (relocated verbatim, pre-existing) — a real
     //       navigation must hand off the frame's existing cookie jar / network
     //       handle instead of starting cookie-less.
@@ -394,13 +394,13 @@ pub(in crate::content) fn handle_navigate(
     // The navigation goes on whatever the document answers.
     let _ = pipeline.fire_beforeunload();
     // The new document also keeps Web Storage in its own VM.
-    let Some(outcome) = build(url, viewport, activation, target, None).transpose() else {
+    let Some(outcome) = prepare(url, viewport, activation, target, None).transpose() else {
         return false;
     };
     // What a frame's document queues for others has no reader.
     let _ = pipeline.unload();
     let mut new_pipeline = match outcome {
-        Ok(new_pipeline) => new_pipeline,
+        Ok(publish) => publish(),
         Err(e) => {
             eprintln!(
                 "OOP iframe navigate to {} failed: {e}",

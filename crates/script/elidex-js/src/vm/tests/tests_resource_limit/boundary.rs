@@ -558,8 +558,8 @@ fn rl_unhandledrejection_once_listener_threw_is_removed() {
 /// consumed, its body did not run, and the wrapper rejects with the
 /// `RangeError`, which reaches `unhandledrejection` (D-15's loop).
 ///
-/// §9 item 6: the session loop runs a microtask checkpoint after each
-/// listener (`script_dispatch_event_core`), so the `unhandledrejection`
+/// §9 item 6: `call_listener` runs a microtask checkpoint after the listener
+/// (`invoke_callback`), so the `unhandledrejection`
 /// dispatch runs inside `script_dispatch_event`, before the cell's own
 /// checkpoint; the cell reads `r` right after the dispatch and also reads
 /// the wrapper's state directly (`e.promise`: rejected, reason a

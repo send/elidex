@@ -5,19 +5,21 @@ use super::super::{coerce, VmInner};
 use crate::vm::event_state::EventData;
 
 impl VmInner {
-    /// Both dispatch drivers keep the event rooted and handle exceptions
-    /// and the listener checkpoint. Normal listeners discard their result.
+    /// Call a listener or an event handler through [`Self::invoke_callback`].
+    /// Both dispatch drivers keep the event rooted and report an exception
+    /// after this returns. Normal listeners discard their result.
     pub(crate) fn call_event_listener(
         &mut self,
         callback: ObjectId,
         current: ObjectId,
         event: ObjectId,
         is_handler: bool,
-        invoke: impl FnOnce(&mut Self, ObjectId, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
     ) -> Result<(), VmError> {
         let this = JsValue::Object(current);
         if !is_handler {
-            return invoke(self, callback, this, &[JsValue::Object(event)]).map(|_| ());
+            return self
+                .invoke_callback(callback, this, &[JsValue::Object(event)], |_, v| Ok(v))
+                .map(|_| ());
         }
         // Web IDL §3.12 Invoke step 3: a non-callable handler returns
         // undefined (null for nullable DOMString). Neither cancels the event.
@@ -43,6 +45,13 @@ impl VmInner {
                 .iter()
                 .copied()
                 .eq("beforeunload".encode_utf16());
+        // Web IDL nullable DOMString: the conversion can run script and throw.
+        // Even a plain Event goes through it.
+        let convert = |vm: &mut Self, value| match value {
+            JsValue::Null | JsValue::Undefined => Ok(value),
+            _ if before => coerce::to_string(vm, value).map(JsValue::String),
+            _ => Ok(value),
+        };
         let result = if special {
             // HTML §8.1.8.1 reads the event even under page shadows.
             let EventData::Error { fields, error } = &state.data else {
@@ -55,16 +64,14 @@ impl VmInner {
                 JsValue::Number(fields.colno),
                 *error,
             ];
-            invoke(self, callback, this, &args)?
+            self.invoke_callback(callback, this, &args, convert)?
         } else {
-            invoke(self, callback, this, &[JsValue::Object(event)])?
+            self.invoke_callback(callback, this, &[JsValue::Object(event)], convert)?
         };
         if before {
-            // Web IDL nullable DOMString conversion can run script and throw.
-            // Even a plain Event goes through conversion, but only the
-            // BeforeUnloadEvent interface has the string-valued returnValue.
-            if !matches!(result, JsValue::Null | JsValue::Undefined) {
-                let value = coerce::to_string(&mut self.push_temp_root(result), result)?;
+            // Only the BeforeUnloadEvent interface has the string-valued
+            // returnValue.
+            if let JsValue::String(value) = result {
                 if let EventInterface::BeforeUnload(old) = self.event_state_mut(event).interface {
                     self.cancel_from_handler(event);
                     if old == self.well_known.empty {

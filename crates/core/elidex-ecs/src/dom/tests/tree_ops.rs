@@ -466,7 +466,11 @@ fn exposed_child_count_rejects_attribute_before_any_edit() {
         dom.node_document_for_new_nodes(doc),
     );
     let child = dom.create_text_with_owner("b", dom.node_document_for_new_nodes(doc));
-    let attr = dom.create_attribute("x", dom.node_document_for_new_nodes(doc));
+    let attr = dom.spawn_node(
+        NodeKind::Attribute,
+        (),
+        dom.node_document_for_new_nodes(doc),
+    );
     assert!(dom.append_child(parent, child));
     let version = dom.inclusive_descendants_version(parent);
     assert!(!dom.insert_before(parent, attr, child));

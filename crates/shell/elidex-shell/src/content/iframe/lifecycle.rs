@@ -317,7 +317,7 @@ fn try_load_iframe_entity(
         let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
             if let Some(initial) = load_iframe(source, &data, &ctx) {
-                register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
+                register_iframe_entry(state, entity, &data, initial(), FrameLoadEvent::Now);
             }
             return;
         }
@@ -327,7 +327,7 @@ fn try_load_iframe_entity(
             &ctx,
         );
         if let Some(initial) = initial {
-            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
+            register_iframe_entry(state, entity, &data, initial(), FrameLoadEvent::Never);
         }
     }
     if matches!(request, FrameLoad::Attributes)
@@ -351,15 +351,28 @@ fn try_load_iframe_entity(
         return;
     }
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
-    let Some(entry) = load_iframe(source, &data, &ctx) else {
+    let from_url = matches!(source, IframeSource::Url(_));
+    let Some(publish) = load_iframe(source, &data, &ctx) else {
         keep_document(state, entity, &data);
         return;
     };
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable) {
+        return;
+    }
     // Keep the navigable while this connection changes documents.
     if let Some(previous) = state.iframes.remove(entity) {
         unload_entries(vec![previous]);
         release_frame_focus(state, entity);
     }
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable) {
+        return;
+    }
+    let mut entry = publish();
+    if from_url && state.pipeline.network_handle.retirement().retired() {
+        destroy_iframe_handle(entry.handle);
+        return;
+    }
+    entry.navigable = Some(navigable);
     register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
 }
 
@@ -489,7 +502,7 @@ pub(in crate::content) fn navigate_iframe(
 /// bridge) plus 1, ensuring correct tracking across separate `EcsDom` instances
 /// for nested same-origin iframes.
 fn build_load_context<'a>(
-    state: &'a crate::content::ContentState,
+    state: &crate::content::ContentState,
     _entity: Entity,
     parent_origin: &'a elidex_plugin::SecurityOrigin,
     creator_base_url: url::Url,
@@ -513,17 +526,17 @@ fn build_load_context<'a>(
     );
     IframeLoadContext {
         activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
-        transition_generation: &state.pipeline.transition_generation,
+        transition_generation: state.pipeline.transition_generation.clone(),
         parent_origin,
         parent_referrer_source,
         creator_base_url,
         top_level_creation_url,
-        font_db: &state.pipeline.font_db,
-        network_handle: &state.pipeline.network_handle,
+        font_db: state.pipeline.font_db.clone(),
+        network_handle: state.pipeline.network_handle.clone(),
         cookie_jar: state.pipeline.cookie_jar.clone(),
         web_storage: Some(std::sync::Arc::clone(&state.web_storage)),
         depth: parent_depth + 1,
-        registry: &state.pipeline.registry,
+        registry: state.pipeline.registry.clone(),
         // Inherit the parent's live device facts — window/display facts the sub-frame
         // shares (C3). Read from the shell-owned `ContentState` SoT (B20 — the parent's
         // `SetDeviceFacts`/`SetViewport` arms fold every device-fact change into
@@ -558,16 +571,41 @@ fn register_iframe_entry(
     mut entry: IframeEntry,
     load_event: FrameLoadEvent,
 ) {
-    if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-        ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
+    let Some(id) = state.pipeline.dom.iframe_navigable(entity) else {
+        destroy_iframe_handle(entry.handle);
+        return;
+    };
+    if entry
+        .navigable
+        .as_ref()
+        .is_some_and(|expected| expected != &id)
+        || (matches!(entry.handle, IframeHandle::OutOfProcess(_))
+            && state.pipeline.network_handle.retirement().retired())
+    {
+        destroy_iframe_handle(entry.handle);
+        return;
     }
-
-    entry.navigable = state.pipeline.dom.iframe_navigable(entity);
+    entry.navigable = Some(id.clone());
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
-    state
+    if !state
         .iframes
-        .insert(entity, entry, state.system_visible, &mut state.pipeline);
+        .insert(entity, entry, state.system_visible, &mut state.pipeline)
+    {
+        // Joining the failed thread precedes any replacement. Never attach a
+        // failure document to a later connection of the same element.
+        if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&id)
+            || state.pipeline.network_handle.retirement().retired()
+        {
+            return;
+        }
+        let origin = state.pipeline.runtime.origin();
+        let ctx = build_load_context(state, entity, &origin, state.pipeline.api_base_url());
+        let mut replacement = super::load::start_failure(data, &ctx);
+        replacement.navigable = Some(id);
+        register_iframe_entry(state, entity, data, replacement, load_event);
+        return;
+    }
     let entry = state
         .iframes
         .get_mut(entity)
@@ -575,6 +613,7 @@ fn register_iframe_entry(
     let mut first_list = None;
     let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
+        ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
         ip.pipeline.run_initial_scripts();
         first_list = Some(std::sync::Arc::clone(&ip.pipeline.display_list));
         // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).

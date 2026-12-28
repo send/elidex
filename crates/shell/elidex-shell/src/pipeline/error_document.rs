@@ -10,6 +10,8 @@ use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
 /// Why a navigation has no document to load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoadFailure {
+    /// The frame thread could not start its document.
+    FrameStart,
     /// The network gave no response.
     NoResponse,
     /// elidex loads no documents with the scheme of the URL.
@@ -37,6 +39,7 @@ impl LoadFailure {
     fn sentence(self, host: Option<&str>) -> String {
         let of_host = host.map(|host| format!(" of {host}")).unwrap_or_default();
         match self {
+            Self::FrameStart => "The frame could not start its document.".into(),
             Self::NoResponse => {
                 format!("The page{of_host} could not be loaded: there was no answer.")
             }

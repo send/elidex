@@ -94,8 +94,8 @@ pub struct PreEvalFrameState {
 }
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
-/// engine (record→CE enqueue + `MutationObserver` delivery) and drain the CE
-/// reactions — S5-6b §4.3.1 CE-loop dissolve.
+/// engine (CE reactions + `MutationObserver` delivery) and drain what their
+/// callbacks left — S5-6b §4.3.1 CE-loop dissolve.
 ///
 /// `session.flush` runs OUTSIDE any batch bracket (it takes `&mut dom`, which
 /// the bound `*mut dom` aliasing contract forbids overlapping). Only when it
@@ -545,6 +545,8 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: Arc::default(),
+        backgrounds: None,
+        background_frame: None,
         dom,
         document,
         session,
@@ -630,6 +632,8 @@ pub(crate) fn build_pipeline_interactive_with_network(
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: Arc::default(),
+        backgrounds: None,
+        background_frame: None,
         dom,
         document,
         session,
@@ -729,6 +733,8 @@ pub(crate) fn build_pipeline_interactive_shared(
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: Arc::default(),
+        backgrounds: None,
+        background_frame: None,
         dom,
         document,
         session,
@@ -828,6 +834,8 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: Arc::default(),
+        backgrounds: None,
+        background_frame: None,
         dom,
         document,
         session,

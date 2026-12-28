@@ -636,3 +636,45 @@ fn resize_observer_callback_survives_gc_via_root_chain() {
 fn resize_observer_ctor_requires_new() {
     super::assert_ctor_requires_new("ResizeObserver(function(){})", "ResizeObserver");
 }
+
+/// Broadcasting active resize observations (Resize Observer §3.4.5) invokes each callback on its own, and the stack is
+/// empty after each (HTML §8.1.4.4 clean up after running script, step 3): the first callback's microtask runs before
+/// the second callback.
+#[test]
+fn microtasks_run_between_the_callbacks_of_two_observers() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let body = dom
+        .first_child_with_tag(dom.first_child_with_tag(doc, "html").unwrap(), "body")
+        .unwrap();
+    let target = dom.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
+    assert!(dom.append_child(body, target));
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(target);
+    vm.set_global("target", JsValue::Object(wrapper));
+
+    vm.eval(
+        "globalThis.log = []; \
+         globalThis.roA = new ResizeObserver(function () { \
+             log.push('a'); \
+             Promise.resolve().then(function () { log.push('micro'); }); \
+         }); \
+         globalThis.roB = new ResizeObserver(function () { log.push('b'); }); \
+         roA.observe(target); roB.observe(target);",
+    )
+    .unwrap();
+    set_layout_box(&mut vm, target, Rect::new(0.0, 0.0, 100.0, 50.0));
+    vm.deliver_resize_observations();
+
+    let out = vm.eval("log.join(',')").unwrap();
+    let JsValue::String(sid) = out else {
+        panic!("expected string, got {out:?}")
+    };
+    assert_eq!(vm.inner.strings.get_utf8(sid), "a,micro,b");
+    vm.unbind();
+}

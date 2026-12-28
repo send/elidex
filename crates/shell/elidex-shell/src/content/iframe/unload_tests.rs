@@ -261,10 +261,14 @@ fn serve(log: &Log) -> url::Url {
             {}
             let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
             log.lock().unwrap().push(format!("GET {path}"));
-            let body = "<script>fetch('/n')</script>";
+            let (mime, body) = match path.as_str() {
+                "/styled" => ("text/html", "<link rel=stylesheet href='/child.css'>"),
+                "/child.css" => ("text/css", "body { color: red }"),
+                _ => ("text/html", "<script>fetch('/n')</script>"),
+            };
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
+                "HTTP/1.1 200 OK\r\ncontent-type: {mime}\r\ncontent-length: {}\r\n\
                  connection: close\r\n\r\n{body}",
                 body.len()
             );
@@ -561,7 +565,7 @@ fn a_navigation_in_a_frame_thread_fires_both_events() {
             &routes,
             &SecurityOrigin::from_url(&base()),
             |url, viewport, grant, inputs, storage| {
-                crate::document_activation::build_url_with_handle(
+                crate::document_activation::prepare_url_with_handle(
                     url,
                     viewport,
                     grant,
@@ -882,4 +886,38 @@ fn a_held_frame_thread_is_released_before_its_unload() {
         let asked = usize::from(way != "forced end");
         assert_eq!(answering.prompts().len(), asked, "{way}");
     }
+}
+
+#[test]
+fn stylesheet_publication_waits_for_the_old_frame_thread_to_exit() {
+    let log = Log::default();
+    let server = serve(&log);
+    let (mut state, _browser, _process) = page_on_the_network("<iframe id=f></iframe>", &server);
+    let (held, waiting) = crossbeam_channel::bounded(1);
+    let (resume, ready) = crossbeam_channel::bounded(1);
+    let old = stub_frame(&mut state, "f", move |end| {
+        while let Ok(message) = end.recv_timeout(Duration::from_secs(20)) {
+            match message {
+                BrowserToIframe::BeforeUnload(answer) => {
+                    answer.send(FrameAnswer::Continue).unwrap();
+                }
+                BrowserToIframe::Unload => {
+                    held.send(()).unwrap();
+                    ready.recv_timeout(Duration::from_secs(20)).unwrap();
+                    return;
+                }
+                _ => {}
+            }
+        }
+    });
+    let observed = log.clone();
+    let during = std::thread::spawn(move || {
+        waiting.recv_timeout(Duration::from_secs(20)).unwrap();
+        let before = observed.lock().unwrap().clone();
+        resume.send(()).unwrap();
+        before
+    });
+    navigate_iframe(&mut state, old, &server.join("/styled").unwrap());
+    assert_eq!(during.join().unwrap(), ["GET /styled"]);
+    assert_eq!(*log.lock().unwrap(), ["GET /styled", "GET /child.css"]);
 }

@@ -427,30 +427,36 @@ impl VmInner {
         &mut self,
         records: &[elidex_script_session::MutationRecord],
     ) {
+        use elidex_script_session::MutationKind;
+
         // Embedder / `HostDriver`-trait entry: the host pushes externally-built
-        // records (e.g. layout-derived) AND drives the "notify mutation
-        // observers" checkpoint in the same call — the embedder's call site *is*
-        // the checkpoint (this mirrors how the shell drives the boa runtime's
-        // delivery post-layout). Internal JS mutations instead use
-        // `queue_mutation_record` (deferred to the engine's own §4.3 microtask).
-        // Both share `notify_one` + `deliver_pending_mutation_records`; they
-        // differ only in *when* the callbacks run (embedder-chosen vs microtask).
+        // records (e.g. layout-derived). Each record queues what the DOM
+        // algorithm that makes such a record queues, and the checkpoint at the
+        // end runs it, so observers and reactions run in the same microtasks as
+        // for a script's mutation.
         if !self.is_bound() {
             return;
         }
-        // S5-6b §4.3.1: the external-records entry OWNS the record→CE
-        // conversion. Enqueue CE reactions for these records BEFORE the
-        // observer delivery below (marshalling + call-through only — the
-        // classification lives in `elidex_custom_elements`, reached via
-        // `enqueue_ce_reactions_from_records`). Enqueue only: the shell's
-        // post-deliver `drain_reactions` drains the CE queue.
-        self.enqueue_ce_reactions_from_records(records);
+        // Reactions that are pending already keep their place before the new ones.
+        self.defer_ce_reactions(0);
         for record in records {
-            self.notify_one(record);
+            if record.kind == MutationKind::Attribute {
+                // DOM §4.9 *handle attribute changes*: step 1 queues the
+                // record, step 2 the reaction.
+                self.queue_mutation_record(record);
+                self.enqueue_ce_reactions_from_records(record);
+            } else {
+                // DOM §4.2.3 *insert* and *remove*: the reactions, then the
+                // record.
+                self.enqueue_ce_reactions_from_records(record);
+                self.queue_mutation_record(record);
+            }
         }
-        self.deliver_pending_mutation_records();
+        self.drain_microtasks();
     }
 
+    /// Queue a record of a script's change or of
+    /// [`Self::deliver_mutation_records`], and the microtask that delivers it.
     /// DOM §4.3 add transient registered observers step 1.8 and §4.3.2
     /// queue a mutation record step 6 share the agent flag with slotchange.
     pub(crate) fn queue_mutation_record(&mut self, record: &elidex_script_session::MutationRecord) {
@@ -459,7 +465,13 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
-        if self.notify_one(record) && !self.mutation_observer_microtask_queued {
+        if self.notify_one(record) {
+            self.queue_observer_notification();
+        }
+    }
+
+    pub(super) fn queue_observer_notification(&mut self) {
+        if !self.mutation_observer_microtask_queued {
             self.mutation_observer_microtask_queued = true;
             self.microtask_queue
                 .push_back(super::super::natives_promise::Microtask::NotifyMutationObservers);
@@ -539,34 +551,16 @@ impl VmInner {
         );
     }
 
-    /// Both the external batch and synchronous producers need a checkpoint
-    /// for either transient cleanup or record delivery (DOM §4.3).
+    /// Whether the record needs the microtask of DOM §4.3: an observer is
+    /// interested, or a transient observer has to be removed.
     fn notify_one(&mut self, record: &elidex_script_session::MutationRecord) -> bool {
-        use elidex_script_session::MutationKind;
-
+        use elidex_script_session::DomOperationEffects;
         let host = self
             .host_data
             .as_deref_mut()
-            .expect("notify_one: HostData required when bound");
-        // §4.2.3 "remove" step 15: append transient registered observers to the
-        // removed nodes (so an ancestor's `subtree:true` observer keeps seeing
-        // mutations in the now-detached subtree until the next microtask). Keyed
-        // on the removal record — `record.target` is the parent the nodes left
-        // (for a move-adopt, the source-removal record's target is the *old*
-        // parent, §4.5), `record.removed_nodes` the detached set (covers
-        // coalesced replace / replace-all removals too). Not gated by
-        // `suppressObservers` (step 15 ≠ step 16).
-        let installed =
-            if record.kind == MutationKind::ChildList && !record.removed_nodes.is_empty() {
-                let (dom, observers) = host.split_dom_mut_and_observers();
-                observers.add_transient_observers(dom, record.target, &record.removed_nodes)
-            } else {
-                false
-            };
-        // Always match the removal itself, even when cleanup is scheduled.
-        let (dom, observers) = host.split_dom_and_observers();
-        let enqueued = observers.notify(dom, record);
-        installed || enqueued
+            .expect("HostData required when bound");
+        let (dom, observers) = host.split_dom_mut_and_observers();
+        observers.match_record(dom, record)
     }
 }
 

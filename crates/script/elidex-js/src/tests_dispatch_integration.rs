@@ -159,7 +159,7 @@ fn dispatch_drains_same_window_tasks_enqueued_by_listeners() {
         script_dispatch_event(engine, &mut event, ctx, active);
 
         // The click listener enqueued a `postMessage` task (a same-window task, not
-        // a microtask — the per-listener `run_microtasks` does not drain it); the
+        // a microtask — the listener's own checkpoint does not run it); the
         // post-dispatch `drain_reactions` must deliver it. Read directly — `eval`
         // would self-drain and hide the gap.
         assert!(
