@@ -193,7 +193,7 @@ fn render_and_send(
     pipeline: &mut crate::PipelineResult,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
 ) {
-    pipeline.render_after_tasks();
+    pipeline.update_frame();
     send_list(pipeline, channel);
 }
 

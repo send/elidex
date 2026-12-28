@@ -13,7 +13,7 @@ pub(in crate::content) fn re_render_all_iframes(state: &mut crate::content::Cont
     for (&entity, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
             if ip.needs_render {
-                ip.pipeline.render_after_tasks();
+                ip.pipeline.update_frame();
                 ip.needs_render = false;
                 updated.push((entity, Arc::clone(&ip.pipeline.display_list)));
             }

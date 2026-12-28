@@ -172,6 +172,14 @@ impl PipelineResult {
         crate::re_render(self);
     }
 
+    /// The update of a frame's document, in both kinds of thread: what
+    /// [`Self::render_after_tasks`] does, then its layout observations (HTML §8.1.7.3
+    /// "update the rendering" steps 16 and 19).
+    pub(crate) fn update_frame(&mut self) {
+        self.render_after_tasks();
+        self.deliver_layout_observations();
+    }
+
     fn runnable(&self) -> bool {
         self.runtime.has_queued_tasks()
             || self
