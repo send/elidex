@@ -36,7 +36,7 @@ fn collision_does_not_alias_distinct_urls() {
             None,
         );
         let url = base.join(src).unwrap();
-        assert_eq!(table.bind(document, user, &base, src, &url, 0).1, new);
+        assert_eq!(table.bind(document, user, &base, Some(src), &url, 0).1, new);
     }
     assert_eq!(table.buckets[&0][0].users.len(), 2);
 }
@@ -263,4 +263,263 @@ fn an_attempt_cannot_publish_into_the_same_entity_numbers_in_another_world() {
     assert!(dom.image_for_paint(img).is_none());
     dom.complete_image(&current, Some(picture(3)));
     assert_eq!(dom.image_for_paint(img).unwrap().pixels.data(), &[3; 4]);
+}
+
+fn background(dom: &mut EcsDom, entity: Entity, urls: &[&str]) {
+    use elidex_plugin::{
+        background::{BackgroundImage, BackgroundList, BackgroundLists},
+        ComputedStyle,
+    };
+    let mut lists = BackgroundLists::initial().clone();
+    lists.images = BackgroundList::from_values(urls.iter().map(|&url| {
+        if url == "none" {
+            BackgroundImage::None
+        } else {
+            BackgroundImage::Url(url.to_owned())
+        }
+    }))
+    .unwrap();
+    let style = ComputedStyle {
+        background_lists: Some(Arc::new(lists)),
+        ..ComputedStyle::default()
+    };
+    dom.world_mut().insert_one(entity, style).unwrap();
+}
+
+#[test]
+fn background_reorder_keeps_failed_attempts_and_retries_only_new_uses() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let row = add(&mut dom, doc, "div");
+    let url = "https://example.test/tile";
+    background(
+        &mut dom,
+        row,
+        &[url, "none", url, "", "#local", "http://[", "unresolved"],
+    );
+    let mut first = dom.reconcile_backgrounds(doc, [0, 0, 2, 3, 4, 5, 6].map(|i| (row, i)));
+    assert_eq!(first.pending.len(), 1);
+    let (old, _) = first.pending.pop().unwrap();
+    dom.complete_image(&old, None);
+    background(&mut dom, row, &[url, url, url]);
+    let mut second = dom.reconcile_backgrounds(doc, [(row, 0), (row, 1), (row, 2)]);
+    assert_eq!(second.pending.len(), 1);
+    let (new, _) = second.pending.pop().unwrap();
+    let before = dom.image_paint_revision(doc);
+    dom.complete_image(&new, Some(picture(9)));
+    assert_eq!(dom.image_paint_revision(doc), before + 1);
+    background(&mut dom, row, &["none", url, "none", url]);
+    let changes = dom.reconcile_backgrounds(doc, [(row, 3), (row, 1), (row, 1)]);
+    assert!(changes.pending.is_empty());
+    assert!(dom.background_source(row).image(3).is_none());
+    assert!(dom.background_source(row).image(1).is_some());
+}
+
+#[test]
+fn regenerated_boxes_share_work_until_the_origin_moves() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let origin = add(&mut dom, doc, "div");
+    dom.attach_shadow(origin, crate::ShadowRootMode::Open)
+        .unwrap();
+    let generated = |dom: &mut EcsDom| {
+        [
+            crate::BackgroundOwner::before(origin),
+            crate::BackgroundOwner::after(origin),
+        ]
+        .map(|kind| {
+            let node = add(dom, origin, "span");
+            dom.world_mut().insert_one(node, kind).unwrap();
+            background(dom, node, &["https://example.test/tile"]);
+            (node, 0)
+        })
+    };
+    let old = generated(&mut dom);
+    let mut changes = dom.reconcile_backgrounds(doc, old);
+    let (work, _) = changes.pending.pop().unwrap();
+    // Keep both sets alive so an origin-only lookup would paint the old boxes.
+    let current = generated(&mut dom);
+    let changes = dom.reconcile_backgrounds(doc, current);
+    assert!(changes.pending.is_empty() && changes.released.is_empty());
+    assert_eq!(dom.image_paint_revision(doc), 0);
+    dom.complete_image(&work, Some(picture(2)));
+    dom.complete_image(&work, Some(picture(3)));
+    assert_eq!(dom.image_paint_revision(doc), 1);
+    for (node, _) in old {
+        assert!(dom.background_source(node).image(0).is_none());
+    }
+    for (node, _) in current {
+        assert!(dom.background_source(node).image(0).is_some());
+    }
+    let current = generated(&mut dom);
+    let changes = dom.reconcile_backgrounds(doc, current);
+    assert!(changes.pending.is_empty() && changes.released.is_empty());
+    for (node, _) in current {
+        assert_eq!(
+            dom.background_source(node).image(0).unwrap().pixels.data(),
+            &[2; 4]
+        );
+    }
+    let next = dom.create_document_node();
+    assert!(dom.append_child(next, origin));
+    let changes = dom.reconcile_backgrounds(next, current);
+    assert_eq!(changes.pending.len(), 1);
+    assert!(dom.despawn_subtree(origin));
+    let released = dom.reconcile_backgrounds(next, []).released;
+    assert_eq!(released.len(), 1);
+    assert!(released[0].matches(&changes.pending[0].0));
+}
+
+#[test]
+fn opaque_and_fragment_urls_keep_their_full_request_identity() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let node = add(&mut dom, doc, "div");
+    background(
+        &mut dom,
+        node,
+        &[
+            "data:,a",
+            "https://example.test/a#1",
+            "https://example.test/a#2",
+        ],
+    );
+    let sites = [(node, 0), (node, 1), (node, 2)];
+    let first = dom.reconcile_backgrounds(doc, sites);
+    assert_eq!(first.pending.len(), 3);
+    let revision = dom.image_paint_revision(doc);
+    let next = dom.reconcile_backgrounds(doc, sites);
+    assert!(next.pending.is_empty() && next.released.is_empty());
+    assert_eq!(dom.image_paint_revision(doc), revision);
+}
+
+#[test]
+fn replacing_a_fixture_only_updates_its_own_kind() {
+    use crate::BackgroundOwner;
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let origin = add(&mut dom, doc, "p");
+    let before = add(&mut dom, origin, "span");
+    let after = add(&mut dom, origin, "span");
+    dom.world_mut()
+        .insert_one(before, BackgroundOwner::before(origin))
+        .unwrap();
+    dom.world_mut()
+        .insert_one(after, BackgroundOwner::after(origin))
+        .unwrap();
+    for (node, pixel) in [(origin, 1), (before, 2), (after, 3), (before, 4)] {
+        dom.set_background_images_fixture(node, vec![Some(picture(pixel))]);
+    }
+    for (node, pixel) in [(origin, 1), (before, 4), (after, 3)] {
+        assert_eq!(
+            dom.background_source(node).image(0).unwrap().pixels.data(),
+            &[pixel; 4]
+        );
+    }
+    assert_eq!(dom.image_paint_revision(doc), 4);
+}
+
+#[test]
+fn moving_pending_background_releases_once_even_across_fixture_updates() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let node = add(&mut dom, doc, "div");
+    background(&mut dom, node, &["https://example.test/tile"]);
+    let work = dom
+        .reconcile_backgrounds(doc, [(node, 0)])
+        .pending
+        .pop()
+        .unwrap()
+        .0;
+    let next = dom.create_document_node();
+    assert!(dom.append_child(next, node));
+    assert!(dom
+        .world()
+        .get::<&DocumentImages>(doc)
+        .unwrap()
+        .buckets
+        .is_empty());
+    let another = add(&mut dom, doc, "span");
+    dom.set_background_images_fixture(another, vec![Some(picture(1))]);
+    let released = dom.reconcile_backgrounds(doc, []).released;
+    assert_eq!(released.len(), 1);
+    assert!(released[0].matches(&work));
+    assert!(dom.reconcile_backgrounds(doc, []).released.is_empty());
+    let new = dom.reconcile_backgrounds(next, [(node, 0)]);
+    assert_eq!(new.pending.len(), 1);
+    dom.complete_image(&work, Some(picture(2)));
+    assert!(dom.background_source(node).image(0).is_none());
+}
+
+#[test]
+fn only_requests_started_by_backgrounds_emit_release_notices() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let batch = ParsedImageBatch::new(doc, &base());
+    let img = add(&mut dom, doc, "img");
+    let tile = add(&mut dom, doc, "div");
+    background(&mut dom, tile, &["https://example.test/a/tile"]);
+    let _ = dom
+        .bind_parsed_image(&batch, img, "first")
+        .unwrap()
+        .unwrap();
+    let _ = dom.bind_parsed_image(&batch, img, "tile").unwrap().unwrap();
+    let shared = dom.reconcile_backgrounds(doc, [(tile, 0)]);
+    assert!(shared.pending.is_empty() && shared.released.is_empty());
+    dom.release_parsed(img);
+    assert!(dom.reconcile_backgrounds(doc, []).released.is_empty());
+    let started = dom.reconcile_backgrounds(doc, [(tile, 0)]);
+    assert!(dom
+        .bind_parsed_image(&batch, img, "tile")
+        .unwrap()
+        .is_none());
+    assert!(dom.reconcile_backgrounds(doc, []).released.is_empty());
+    dom.release_parsed(img);
+    let released = dom.reconcile_backgrounds(doc, []).released;
+    assert_eq!(released.len(), 1);
+    assert!(released[0].matches(&started.pending[0].0));
+    assert_eq!(dom.image_paint_revision(doc), 0);
+}
+
+#[test]
+fn normalized_site_survives_an_interrupted_selection() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let node = add(&mut dom, doc, "div");
+    background(&mut dom, node, &["https://EXAMPLE.test:443/a"]);
+    let first = dom.reconcile_backgrounds(doc, [(node, 0)]);
+    dom.complete_image(&first.pending[0].0, Some(picture(1)));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let sites = std::iter::once((node, 0)).chain(std::iter::from_fn(|| panic!("interrupted")));
+        let _ = dom.reconcile_backgrounds(doc, sites);
+    }));
+    assert!(interrupted.is_err());
+    assert!(dom.background_source(node).image(0).is_some());
+    assert!(dom
+        .reconcile_backgrounds(doc, [(node, 0)])
+        .pending
+        .is_empty());
+    assert!(dom.background_source(node).image(0).is_some());
+    let _ = dom.reconcile_backgrounds(doc, []);
+    assert!(dom.background_source(node).image(0).is_none());
+}
+
+#[test]
+fn a_shared_list_cannot_keep_a_different_pending_image() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let a = add(&mut dom, doc, "div");
+    let b = add(&mut dom, doc, "div");
+    background(&mut dom, a, &["data:,a"]);
+    background(&mut dom, b, &["data:,b"]);
+    let sites = [(a, 0), (b, 0)];
+    let first = dom.reconcile_backgrounds(doc, sites);
+    let shared = (*dom.world().get::<&elidex_plugin::ComputedStyle>(a).unwrap()).clone();
+    dom.world_mut().insert_one(b, shared).unwrap();
+    let next = dom.reconcile_backgrounds(doc, sites);
+    assert!(next.pending.is_empty());
+    assert_eq!(next.released.len(), 1);
+    assert!(next.released[0].matches(&first.pending[1].0));
+    dom.complete_image(&first.pending[0].0, Some(picture(3)));
+    assert!(dom.background_source(b).image(0).is_some());
 }

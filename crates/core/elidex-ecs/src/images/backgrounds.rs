@@ -1,0 +1,361 @@
+//! Reconcile the union of painted sites before dropping any old use.
+use super::{Arc, DocumentImages, EcsDom, Entity, HashMap, ImageAttempt, ImageData, Url};
+use elidex_plugin::{
+    background::{BackgroundImage, BackgroundLists},
+    ComputedStyle,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Element,
+    Before,
+    After,
+}
+
+/// Persistent identity of a background slot across generated box replacements.
+/// Only background_origin reads it. Use the pseudo-element marker to identify generated boxes.
+pub struct BackgroundOwner(Entity, Kind);
+
+impl BackgroundOwner {
+    /// Background slots belonging to the originating element's ::before.
+    #[must_use]
+    pub fn before(origin: Entity) -> Self {
+        Self(origin, Kind::Before)
+    }
+
+    /// Background slots belonging to the originating element's ::after.
+    #[must_use]
+    pub fn after(origin: Entity) -> Self {
+        Self(origin, Kind::After)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Slot(Kind, usize);
+
+pub(super) struct Binding {
+    url: Arc<Url>,
+    visit: Arc<()>,
+    source: Entity,
+    pub(super) attempt: ImageAttempt,
+}
+
+#[derive(Default)]
+pub(super) struct BackgroundImages(pub(super) HashMap<Slot, Binding>);
+
+/// Work for the owner of this document's transport.
+#[derive(Default)]
+pub struct BackgroundChanges {
+    /// Attempts whose final consumer left before completion.
+    pub released: Vec<ImageAttempt>,
+    /// First requests only, in selection order.
+    pub pending: Vec<(ImageAttempt, Arc<Url>)>,
+}
+
+struct Demand {
+    origin: Entity,
+    source: Entity,
+    slot: Slot,
+    url: Arc<Url>,
+    #[cfg(any(test, feature = "fixtures"))]
+    pixels: Option<ImageData>,
+}
+
+type Key = (Entity, Slot);
+
+// The last verified layer is local to this read of the computed styles.
+// Both allocations stay alive, including while a generated box is replaced.
+struct Verified {
+    lists: Arc<BackgroundLists>,
+    index: usize,
+    url: Arc<Url>,
+}
+
+impl Verified {
+    fn matches(&self, lists: &Arc<BackgroundLists>, index: usize, url: &Arc<Url>) -> bool {
+        self.index == index && Arc::ptr_eq(&self.lists, lists) && Arc::ptr_eq(&self.url, url)
+    }
+}
+
+impl EcsDom {
+    fn background_origin(&self, source: Entity) -> (Entity, Kind) {
+        self.world()
+            .get::<&BackgroundOwner>(source)
+            .map_or((source, Kind::Element), |owner| (owner.0, owner.1))
+    }
+
+    pub(super) fn resolve_background(&self, source: Entity, index: usize) -> Option<ImageData> {
+        let (origin, kind) = self.background_origin(source);
+        let slot = Slot(kind, index);
+        let layers = self.world().get::<&BackgroundImages>(origin).ok()?;
+        let binding = layers.0.get(&slot)?;
+        if binding.source != source || self.node_document(source) != Some(binding.attempt.document)
+        {
+            return None;
+        }
+        self.resolve_image((origin, Some(slot)), &binding.attempt)
+    }
+
+    /// Revision of document pixels needed by the screen list.
+    #[must_use]
+    pub fn image_paint_revision(&self, document: Entity) -> u64 {
+        self.world()
+            .get::<&DocumentImages>(document)
+            .map_or(0, |table| table.revision)
+    }
+
+    /// Replace all screen references. CSS Values 4 §§4.5.1–2: only resolved,
+    /// nonempty URLs can start work. A failed join is never tried again here.
+    #[must_use]
+    pub fn reconcile_backgrounds(
+        &mut self,
+        document: Entity,
+        sites: impl IntoIterator<Item = (Entity, usize)>,
+    ) -> BackgroundChanges {
+        let visit = Arc::new(());
+        let mut demand = Vec::new();
+        {
+            let mut styles = self.world().query::<&ComputedStyle>();
+            let view = styles.view();
+            let mut parsed = HashMap::new();
+            let mut verified: Option<Verified> = None;
+            let mut changed = super::HashSet::new();
+            for (source, index) in sites {
+                let (origin, kind) = self.background_origin(source);
+                let slot = Slot(kind, index);
+                if self.node_document(source) != Some(document)
+                    || self.node_document(origin) != Some(document)
+                    || changed.contains(&(origin, slot))
+                {
+                    continue;
+                }
+                let Some(style) = view.get(source) else {
+                    continue;
+                };
+                let Some(lists) = &style.background_lists else {
+                    continue;
+                };
+                let Some(BackgroundImage::Url(value)) = lists.images.values().get(index) else {
+                    continue;
+                };
+                if self.keep_background((origin, slot), source, &visit, |url| {
+                    if verified
+                        .as_ref()
+                        .is_some_and(|known| known.matches(lists, index, url))
+                    {
+                        return true;
+                    }
+                    if url.as_str() != value {
+                        return false;
+                    }
+                    if value.starts_with("data:") {
+                        verified = Some(Verified {
+                            lists: lists.clone(),
+                            index,
+                            url: url.clone(),
+                        });
+                    }
+                    true
+                }) {
+                    continue;
+                }
+                let Some(url) = parsed
+                    .entry(value.as_str())
+                    .or_insert_with(|| Url::parse(value).ok().map(Arc::new))
+                else {
+                    continue;
+                };
+                // A valid absolute spelling can still normalize to the
+                // existing key. Do not detach and reattach the same user.
+                if url.as_str() != value
+                    && self.keep_background((origin, slot), source, &visit, |old| {
+                        old.as_ref() == url.as_ref()
+                    })
+                {
+                    continue;
+                }
+                changed.insert((origin, slot));
+                demand.push(Demand {
+                    origin,
+                    source,
+                    slot,
+                    url: Arc::clone(url),
+                    #[cfg(any(test, feature = "fixtures"))]
+                    pixels: None,
+                });
+            }
+        }
+        self.replace_backgrounds(document, demand, None, &visit)
+    }
+
+    // A fresh token also distinguishes a traversal abandoned by an unwinding
+    // iterator. Never detach a row while looking up its replacement.
+    fn keep_background(
+        &self,
+        (origin, slot): Key,
+        source: Entity,
+        visit: &Arc<()>,
+        matches: impl FnOnce(&Arc<Url>) -> bool,
+    ) -> bool {
+        let Ok(mut layers) = self.world().get::<&mut BackgroundImages>(origin) else {
+            return false;
+        };
+        let Some(binding) = layers.0.get_mut(&slot) else {
+            return false;
+        };
+        if Arc::ptr_eq(&binding.visit, visit) {
+            return true;
+        }
+        if !matches(&binding.url) {
+            return false;
+        }
+        binding.visit = Arc::clone(visit);
+        binding.source = source;
+        true
+    }
+
+    fn move_background(&self, user: super::Consumer, attempt: &ImageAttempt) {
+        let mut table = self
+            .world()
+            .get::<&mut DocumentImages>(attempt.document)
+            .expect("live document");
+        let entry = table
+            .buckets
+            .get_mut(&attempt.hash)
+            .and_then(|bucket| bucket.iter_mut().find(|e| e.attempt.matches(attempt)))
+            .expect("live use");
+        entry.users.insert(user);
+    }
+
+    fn replace_backgrounds(
+        &mut self,
+        document: Entity,
+        demand: Vec<Demand>,
+        only: Option<(Entity, Kind)>,
+        visit: &Arc<()>,
+    ) -> BackgroundChanges {
+        let mut changes = BackgroundChanges::default();
+        // Exact matches are already marked. Pair the others one-to-one
+        // before removing any users so a move cannot restart a request.
+        let mut old = Vec::new();
+        let mut moved = HashMap::<_, Vec<_>>::new();
+        for (origin, layers) in &mut self.world().query::<(Entity, &BackgroundImages)>() {
+            for (&slot, binding) in &layers.0 {
+                if binding.attempt.document != document
+                    || Arc::ptr_eq(&binding.visit, visit)
+                    || only.is_some_and(|key| key != (origin, slot.0))
+                {
+                    continue;
+                }
+                old.push(((origin, slot), binding.attempt.clone()));
+                moved
+                    .entry((origin, slot.0, binding.url.clone()))
+                    .or_default()
+                    .push((slot.1, binding.attempt.clone()));
+            }
+        }
+        for list in moved.values_mut() {
+            list.sort_unstable_by_key(|(i, _)| std::cmp::Reverse(*i));
+        }
+        for item in demand {
+            let Demand {
+                origin,
+                slot,
+                source,
+                url,
+                ..
+            } = item;
+            let user = (origin, Some(slot));
+            let prior = moved
+                .get_mut(&(origin, slot.0, url.clone()))
+                .and_then(Vec::pop);
+            let attempt = if let Some((_, attempt)) = prior {
+                self.move_background(user, &attempt);
+                attempt
+            } else {
+                let (binding, new) = self.bind_image(document, user, &url, None, &url);
+                if new {
+                    changes.pending.push((binding.attempt.clone(), url.clone()));
+                }
+                binding.attempt
+            };
+            #[cfg(any(test, feature = "fixtures"))]
+            if let Some(pixels) = item.pixels {
+                self.complete_image(&attempt, Some(pixels));
+            }
+            let binding = Binding {
+                source,
+                attempt,
+                url,
+                visit: visit.clone(),
+            };
+            if let Ok(mut layers) = self.world().get::<&mut BackgroundImages>(origin) {
+                layers.0.insert(slot, binding);
+                continue;
+            }
+            let mut layers = BackgroundImages::default();
+            layers.0.insert(slot, binding);
+            self.world_mut()
+                .insert_one(origin, layers)
+                .expect("live origin");
+        }
+        for ((origin, slot), attempt) in old {
+            let empty = {
+                let mut layers = self
+                    .world()
+                    .get::<&mut BackgroundImages>(origin)
+                    .expect("live origin");
+                if layers
+                    .0
+                    .get(&slot)
+                    .is_some_and(|b| b.attempt.matches(&attempt))
+                {
+                    layers.0.remove(&slot);
+                }
+                layers.0.is_empty()
+            };
+            if empty {
+                let _ = self.world_mut().remove_one::<BackgroundImages>(origin);
+            }
+            self.release_use((origin, Some(slot)), &attempt);
+        }
+        if only.is_none() {
+            if let Ok(mut table) = self.world().get::<&mut DocumentImages>(document) {
+                changes.released = std::mem::take(&mut table.released);
+            }
+        }
+        changes
+    }
+
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(super) fn fixture_backgrounds(
+        &mut self,
+        document: Entity,
+        source: Entity,
+        images: Vec<Option<ImageData>>,
+    ) {
+        let (origin, kind) = self.background_origin(source);
+        let visit = Arc::new(());
+        let demand = images
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, pixels)| {
+                let pixels = pixels?;
+                let url = Self::fixture_url(&pixels);
+                if self.keep_background((origin, Slot(kind, index)), source, &visit, |old| {
+                    old == &url
+                }) {
+                    return None;
+                }
+                Some(Demand {
+                    origin,
+                    source,
+                    slot: Slot(kind, index),
+                    url,
+                    pixels: Some(pixels),
+                })
+            })
+            .collect();
+        self.replace_backgrounds(document, demand, Some((origin, kind)), &visit);
+    }
+}

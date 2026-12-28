@@ -55,8 +55,10 @@ impl ImageRef {
     }
 }
 
-struct BackgroundImages(Vec<Option<ImageAttempt>>);
-type Consumer = (Entity, Option<usize>);
+mod backgrounds;
+pub use backgrounds::{BackgroundChanges, BackgroundOwner};
+use backgrounds::{BackgroundImages, Slot};
+type Consumer = (Entity, Option<Slot>);
 
 enum State {
     Pending,
@@ -68,12 +70,21 @@ struct Entry {
     attempt: ImageAttempt,
     // Do not retain an expanded copy of a long common base for each URL.
     base: Arc<Url>,
-    source: String,
+    source: Option<String>,
     users: HashSet<Consumer>,
     state: State,
 }
 
 impl Entry {
+    // The computed URL is already absolute. Joining an empty relative
+    // reference here would lose fragments and reject data URLs.
+    fn resolved(&self) -> Option<std::borrow::Cow<'_, Url>> {
+        match &self.source {
+            Some(source) => self.base.join(source).ok().map(std::borrow::Cow::Owned),
+            None => Some(std::borrow::Cow::Borrowed(&self.base)),
+        }
+    }
+
     fn image(&self) -> Option<&ImageData> {
         if let State::Ready(image) = &self.state {
             Some(image)
@@ -86,6 +97,8 @@ impl Entry {
 #[derive(Default)]
 struct DocumentImages {
     hash: RandomState,
+    released: Vec<ImageAttempt>,
+    revision: u64,
     buckets: HashMap<u64, Vec<Entry>>,
 }
 
@@ -95,14 +108,14 @@ impl DocumentImages {
         document: Entity,
         user: Consumer,
         base: &Arc<Url>,
-        source: &str,
+        source: Option<&str>,
         url: &Url,
         hash: u64,
     ) -> (ImageRef, bool) {
         let bucket = self.buckets.entry(hash).or_default();
         let found = bucket.iter().position(|e| {
             (!matches!(e.state, State::Failed) || Arc::ptr_eq(base, &e.base))
-                && e.base.join(&e.source).as_ref() == Ok(url)
+                && e.resolved().as_deref() == Some(url)
         });
         let index = found.unwrap_or_else(|| {
             bucket.push(Entry {
@@ -112,7 +125,7 @@ impl DocumentImages {
                     generation: Arc::new(()),
                 },
                 base: Arc::clone(base),
-                source: source.into(),
+                source: source.map(str::to_owned),
                 users: HashSet::new(),
                 state: State::Pending,
             });
@@ -134,8 +147,13 @@ impl DocumentImages {
             return;
         };
         bucket.retain_mut(|entry| {
-            if entry.attempt.matches(attempt) {
-                entry.users.remove(&user);
+            if entry.attempt.matches(attempt)
+                && entry.users.remove(&user)
+                && entry.users.is_empty()
+                && entry.source.is_none()
+                && matches!(entry.state, State::Pending)
+            {
+                self.released.push(attempt.clone());
             }
             !entry.users.is_empty()
         });
@@ -157,13 +175,7 @@ impl BackgroundSource<'_> {
     /// Resolve one layer without changing the positions of missing layers.
     #[must_use]
     pub fn image(self, index: usize) -> Option<ImageData> {
-        let layers = self
-            .dom
-            .world()
-            .get::<&BackgroundImages>(self.entity)
-            .ok()?;
-        self.dom
-            .resolve_image((self.entity, Some(index)), layers.0.get(index)?.as_ref()?)
+        self.dom.resolve_background(self.entity, index)
     }
 }
 
@@ -173,7 +185,7 @@ impl EcsDom {
         document: Entity,
         user: Consumer,
         base: &Arc<Url>,
-        source: &str,
+        source: Option<&str>,
         url: &Url,
     ) -> (ImageRef, bool) {
         if self.world().get::<&DocumentImages>(document).is_err() {
@@ -208,7 +220,7 @@ impl EcsDom {
         let url = base
             .join(source)
             .inspect_err(|_| self.release_parsed(entity))?;
-        let (binding, new) = self.bind_image(document, (entity, None), base, source, &url);
+        let (binding, new) = self.bind_image(document, (entity, None), base, Some(source), &url);
         let work = new.then(|| (binding.attempt.clone(), url));
         self.publish_binding(entity, binding);
         Ok(work)
@@ -232,6 +244,8 @@ impl EcsDom {
         }
         let size = image.as_ref().map(|i| (i.width, i.height));
         entry.state = image.map_or(State::Failed, State::Ready);
+        let repaint =
+            entry.image().is_some() && entry.users.iter().any(|(_, layer)| layer.is_some());
         for &(entity, layer) in &entry.users {
             if layer.is_none() && self.node_document(entity) == Some(attempt.document) {
                 if let Ok(mut binding) = self.world().get::<&mut ImageRef>(entity) {
@@ -240,6 +254,9 @@ impl EcsDom {
                     }
                 }
             }
+        }
+        if repaint {
+            table.revision = table.revision.wrapping_add(1);
         }
     }
 
@@ -268,10 +285,8 @@ impl EcsDom {
 
     fn release_background(&mut self, entity: Entity) {
         if let Ok(layers) = self.world_mut().remove_one::<BackgroundImages>(entity) {
-            for (index, attempt) in layers.0.into_iter().enumerate() {
-                if let Some(attempt) = attempt {
-                    self.release_use((entity, Some(index)), &attempt);
-                }
+            for (slot, binding) in layers.0 {
+                self.release_use((entity, Some(slot)), &binding.attempt);
             }
         }
     }
@@ -354,7 +369,12 @@ impl EcsDom {
 
     fn fixture_binding(&mut self, user: Consumer, image: &ImageData) -> (ImageRef, bool) {
         let doc = self.fixture_document(user.0);
-        let url = Arc::new(
+        let url = Self::fixture_url(image);
+        self.bind_image(doc, user, &url, None, &url)
+    }
+
+    fn fixture_url(image: &ImageData) -> Arc<Url> {
+        Arc::new(
             Url::parse(&format!(
                 "https://fixture.invalid/{}/{}x{}",
                 image.pixels.id(),
@@ -362,8 +382,7 @@ impl EcsDom {
                 image.height
             ))
             .unwrap(),
-        );
-        self.bind_image(doc, user, &url, "", &url)
+        )
     }
 
     /// Install or remove a test image using the document's actual request table.
@@ -385,35 +404,8 @@ impl EcsDom {
         entity: Entity,
         images: Vec<Option<ImageData>>,
     ) {
-        let layers: Vec<_> = images
-            .into_iter()
-            .enumerate()
-            .map(|(i, image)| {
-                image.map(|image| {
-                    let (binding, new) = self.fixture_binding((entity, Some(i)), &image);
-                    if new {
-                        self.complete_image(&binding.attempt, Some(image));
-                    }
-                    binding.attempt
-                })
-            })
-            .collect();
-        if let Ok(old) = self.world_mut().remove_one::<BackgroundImages>(entity) {
-            for (index, previous) in old.0.into_iter().enumerate() {
-                if let Some(previous) = previous {
-                    if !layers
-                        .get(index)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|next| next.matches(&previous))
-                    {
-                        self.release_use((entity, Some(index)), &previous);
-                    }
-                }
-            }
-        }
-        self.world_mut()
-            .insert_one(entity, BackgroundImages(layers))
-            .unwrap();
+        let doc = self.fixture_document(entity);
+        self.fixture_backgrounds(doc, entity, images);
     }
 }
 
