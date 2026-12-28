@@ -70,10 +70,11 @@ impl EcsDom {
             }
             return changed;
         }
-        self.publish_projection(self.detached_slot_projection(root))
+        self.publish_projection(self.subtree_slot_projection(root))
     }
 
-    fn detached_slot_projection(&self, root: Entity) -> SlotProjection {
+    // Discover inclusive slots with empty buckets, without assigning host children.
+    fn subtree_slot_projection(&self, root: Entity) -> SlotProjection {
         let mut projection = SlotProjection::default();
         self.discover_slots(root, root, true, &mut projection);
         projection
@@ -81,7 +82,7 @@ impl EcsDom {
 
     /// Hard teardown severs a shadow attachment without unlinking each slot.
     pub(in crate::dom) fn clear_shadow_assignments(&mut self, root: Entity) {
-        let projection = self.detached_slot_projection(root);
+        let projection = self.subtree_slot_projection(root);
         let changes = self.publish_projection(projection);
         self.note_slot_changes(changes);
     }
@@ -147,6 +148,12 @@ impl EcsDom {
         }
     }
 
+    fn uses_named_assignment(&self, root: Entity) -> bool {
+        self.world
+            .get::<&ShadowRoot>(root)
+            .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
+    }
+
     pub(in crate::dom) fn slot_link_changed(
         &mut self,
         parent: Entity,
@@ -167,11 +174,10 @@ impl EcsDom {
         }
         if insert {
             // DOM §4.2.3 insert step 7.4 applies only to named assignment.
-            if self.get_shadow_root(parent).is_some_and(|root| {
-                self.world
-                    .get::<&ShadowRoot>(root)
-                    .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
-            }) {
+            if self
+                .get_shadow_root(parent)
+                .is_some_and(|root| self.uses_named_assignment(root))
+            {
                 let changes = self.assign_slot_for_child(parent, child);
                 self.note_slot_changes(changes);
             }
@@ -185,7 +191,16 @@ impl EcsDom {
             self.note_slot_changes(vec![parent]);
         }
         if insert {
-            if matches!(self.slot_tree_root(parent), Ok(Some(_))) {
+            if let Ok(Some(root)) = self.slot_tree_root(parent) {
+                // DOM §4.2.3 insert 7.6 / move 24. Without a new slot,
+                // named assignment in this tree cannot change. Manual
+                // assignments can still have newly eligible host children.
+                if self.uses_named_assignment(root) {
+                    let inserted = self.subtree_slot_projection(child);
+                    if inserted.buckets.is_empty() && inserted.discovery_stop.is_none() {
+                        return;
+                    }
+                }
                 let changes = self.publish_slot_tree(parent);
                 self.note_slot_changes(changes);
             }
@@ -193,7 +208,7 @@ impl EcsDom {
             // DOM remove step 10 / move step 16: only an inclusive slot
             // descendant triggers tree assignment. Reuse the discovered
             // slots when publishing the detached tree after the old tree.
-            let detached = self.detached_slot_projection(child);
+            let detached = self.subtree_slot_projection(child);
             if !detached.buckets.is_empty() {
                 let changes = self.publish_slot_tree(parent);
                 self.note_slot_changes(changes);

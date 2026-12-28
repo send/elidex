@@ -164,3 +164,61 @@ fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
     thread.join().unwrap();
     assert!(!ws.is_empty() && !sse.is_empty());
 }
+
+#[test]
+fn retirement_counts_branch_replies_map_scans_and_queue_filtering_separately() {
+    use super::super::visits::{take, Visits};
+
+    for (target, backlog, other_pairs) in [(1, 1, 1), (128, 1, 1), (1, 128, 1), (1, 1, 64)] {
+        let mut state = NetworkProcessState::new(1);
+        let (root, control) = super::request_tests::registered_renderer(&mut state);
+        let cid = root.client_id();
+        let other = test_client_id();
+        let (sender, _rx) = register(&mut state, other);
+        sockets(&mut state, cid, 1, 0);
+        for id in 0..other_pairs {
+            sockets(&mut state, other, id, 0);
+        }
+        take();
+        for _ in 0..target {
+            root.fetch_async(Request::default());
+        }
+        for _ in 0..backlog {
+            sender
+                .send(BrokerRequest::Message(RendererToNetwork::WebSocketClose(0)))
+                .unwrap();
+        }
+        assert_eq!(take(), Visits::default());
+        root.scope.end();
+        assert_eq!(
+            take(),
+            Visits {
+                rows: 2,
+                replies: target,
+                ..Visits::default()
+            }
+        );
+        let timeout = Duration::from_secs(3);
+        state.handle_control(control.recv_timeout(timeout).unwrap());
+        let foreign = 2 * usize::try_from(other_pairs).unwrap();
+        assert_eq!(
+            take(),
+            Visits {
+                keys: 2 + foreign,
+                foreign,
+                ..Visits::default()
+            }
+        );
+        state.handle_control(control.recv_timeout(timeout).unwrap());
+        assert_eq!(
+            take(),
+            Visits {
+                notices: target + backlog,
+                retained: backlog,
+                ..Visits::default()
+            }
+        );
+        assert_eq!(root.drain_fetch_responses_only().len(), target);
+        assert_eq!(take(), Visits::default());
+    }
+}

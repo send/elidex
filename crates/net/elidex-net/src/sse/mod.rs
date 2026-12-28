@@ -121,6 +121,24 @@ pub fn spawn_sse_thread(
     origin: Option<String>,
     with_credentials: bool,
 ) -> SseHandle {
+    spawn_cancellable(
+        url,
+        last_event_id,
+        cookie_jar,
+        origin,
+        with_credentials,
+        CancelHandle::new(),
+    )
+}
+
+pub(crate) fn spawn_cancellable(
+    url: url::Url,
+    last_event_id: Option<String>,
+    cookie_jar: Option<Arc<CookieJar>>,
+    origin: Option<String>,
+    with_credentials: bool,
+    cancel: CancelHandle,
+) -> SseHandle {
     let id = SseId::next();
 
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<SseCommand>();
@@ -128,7 +146,6 @@ pub fn spawn_sse_thread(
     // Memory is bounded by TCP backpressure + MAX_SSE_LINE_SIZE (1 MiB).
     let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<SseEvent>();
 
-    let cancel = CancelHandle::new();
     let worker_cancel = cancel.clone();
     let thread = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()

@@ -3,11 +3,10 @@
 //! Carved out of `vm_api.rs` (the >1000-line touch-time-split convention, Codex
 //! R3) as the cohesive cluster the shell uses to push viewport / device facts
 //! into the VM: the script-requested scroll offset + the live scroll offset
-//! (CSSOM-View §4), the media environment (§4.2), the monitor dimensions (§4.3),
+//! (CSSOM-View §4), the media environment (§4.2), the window's geometry (§4),
 //! and the `VisualViewport` report-changes pass (§13.1). All business logic
 //! lives in `VmInner`; these are thin delegators. Each backs the matching
-//! `HostDriver` method (the shell call-sites ride the S5-6 flip; VM tests call
-//! them directly).
+//! `HostDriver` method.
 
 use super::Vm;
 
@@ -74,30 +73,26 @@ impl Vm {
         self.inner.deliver_media_query_changes();
     }
 
-    /// Push the **monitor** (display) dimensions in CSS px into the single
-    /// `ViewportState` device-facts SoT, so `screen.width` / `.height` /
-    /// `.availWidth` / `.availHeight` (CSSOM-View §4.3) read the new values. A
-    /// **pure state push, no delivery turn** — monitor dims are NOT a
-    /// `MediaEnvironment` input (no media feature reads them) and there is no
-    /// `change` event for `screen`, so this does NOT route through
-    /// `set_media_environment` / `deliver_media_query_changes`. The sibling of
-    /// [`Self::set_media_environment`] for a different device-fact axis. Backs
-    /// [`HostDriver::set_screen_dimensions`](elidex_script_session::HostDriver::set_screen_dimensions);
-    /// VM tests call it directly. The CSS-px conversion from physical
-    /// `current_monitor().size()` happens at the shell producer (which rides the
-    /// S5-6 flip), keeping this a pure transport.
-    pub fn set_screen_dimensions(
-        &mut self,
-        width: f64,
-        height: f64,
-        avail_width: f64,
-        avail_height: f64,
-    ) {
+    /// Push where the client window is, how big it is and how big its monitor
+    /// is into the `ViewportState` device-facts SoT, so that `screenX` /
+    /// `outerWidth` and their siblings and `screen.width` / `.availWidth` and
+    /// theirs read the new values; an unknown monitor keeps the size held. A
+    /// **pure state push**: none of these is a `MediaEnvironment` input and
+    /// there is no event for them. Backs
+    /// [`HostDriver::set_window_geometry`](elidex_script_session::HostDriver::set_window_geometry).
+    pub fn set_window_geometry(&mut self, geometry: elidex_script_session::WindowGeometry) {
         let vp = &mut self.inner.viewport;
-        vp.screen_width = width;
-        vp.screen_height = height;
-        vp.avail_width = avail_width;
-        vp.avail_height = avail_height;
+        vp.window_x = geometry.x;
+        vp.window_y = geometry.y;
+        vp.outer_width = geometry.outer_width;
+        vp.outer_height = geometry.outer_height;
+        if let Some((width, height)) = geometry.screen {
+            vp.screen_width = width;
+            vp.screen_height = height;
+            // `#11-screen-available-area-workarea-source`
+            vp.avail_width = width;
+            vp.avail_height = height;
+        }
     }
 
     /// Run the CSSOM-View §13.1 `VisualViewport` report-changes pass — diff the
