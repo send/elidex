@@ -549,7 +549,7 @@ async fn broker_attempts_connection(protocols: &[&str]) -> bool {
         "http://example.com".into(),
         cmd_rx,
         evt_tx,
-        CancelHandle::new(),
+        (CancelHandle::new(), CancelHandle::new()),
         crate::connector::TcpDial::LOOPBACK,
     );
     tokio::select! {

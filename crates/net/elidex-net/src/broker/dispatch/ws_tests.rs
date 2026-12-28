@@ -135,3 +135,48 @@ fn parent_retirement_stops_a_silent_upgrade_before_broker_teardown() {
     broker.handle_control(control.recv_timeout(limit).unwrap());
     assert!(broker.ws_handles.is_empty());
 }
+
+#[test]
+fn gate_established_socket_gets_close_without_renderer_events() {
+    use tokio_tungstenite::tungstenite::{accept, Message};
+    for forward_first in [false, true] {
+        let mut broker = NetworkProcessState::new(1);
+        let (renderer, control) = request_tests::registered_renderer(&mut broker);
+        let cid = renderer.client_id();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+        let (_commands, port) = crate::ws::ws_command_channel();
+        assert!(port.bind(cid));
+        let cancel = broker.clients[&cid]
+            .work
+            .start(Operation::WebSocket(1))
+            .unwrap();
+        let worker = crate::ws::spawn_with_dial(
+            url,
+            vec![],
+            "http://example.com".into(),
+            port,
+            crate::connector::TcpDial::LOOPBACK,
+            cancel,
+        );
+        let limit = Duration::from_secs(3);
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(limit)).unwrap();
+        let mut peer = accept(stream).unwrap();
+        assert!(matches!(
+            worker.event_rx.recv_timeout(limit).unwrap(),
+            WsEvent::Connected { .. }
+        ));
+        broker.add_ws((cid, 1), worker);
+        renderer.scope.end();
+        if forward_first {
+            broker.forward_events();
+        }
+        broker.handle_control(control.recv_timeout(limit).unwrap());
+        let close = peer.read().unwrap();
+        assert!(matches!(close, Message::Close(Some(frame)) if u16::from(frame.code)==1001));
+        peer.flush().unwrap();
+        broker.forward_events();
+        assert!(renderer.drain_events().is_empty());
+    }
+}

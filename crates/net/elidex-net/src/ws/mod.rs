@@ -257,7 +257,7 @@ pub(crate) fn spawn_with_dial(
     origin: String,
     port: WsCommandPort,
     dial: crate::connector::TcpDial,
-    cancel: CancelHandle,
+    opening: CancelHandle,
 ) -> WsHandle {
     let id = WsId::next();
     let WsCommandPort {
@@ -269,6 +269,9 @@ pub(crate) fn spawn_with_dial(
     // Memory is bounded by the 4MiB max_message_size + TCP backpressure.
     let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<WsEvent>();
 
+    // Retirement interrupts the upgrade only. Established connections first
+    // receive Close and use this separate signal after the grace period.
+    let cancel = CancelHandle::new();
     let worker_cancel = cancel.clone();
     let thread = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -281,7 +284,7 @@ pub(crate) fn spawn_with_dial(
             origin,
             cmd_rx,
             evt_tx,
-            worker_cancel,
+            (opening, worker_cancel),
             dial,
         ));
     });

@@ -64,7 +64,7 @@ impl NetworkProcessState {
             };
             match result {
                 Ok(event) => {
-                    if let Some(client) = self.clients.get(&cid) {
+                    if let Some(client) = self.clients.get(&cid).filter(|c| c.work.active()) {
                         let _ = client.response_tx.send(event);
                     }
                     self.scan_left = self.sources.len() + 1;
