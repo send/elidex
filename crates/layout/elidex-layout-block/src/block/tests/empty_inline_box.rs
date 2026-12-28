@@ -335,7 +335,10 @@ fn the_empty_element_gets_no_layout_box_yet() {
 fn generated(dom: &mut EcsDom, parent: Entity, edit: Edit, content: &str) -> Entity {
     let pseudo = span(dom, parent, edit);
     dom.world_mut()
-        .insert(pseudo, (PseudoElementMarker, TextContent(content.into())))
+        .insert(
+            pseudo,
+            (PseudoElementMarker::Before, TextContent(content.into())),
+        )
         .unwrap();
     pseudo
 }

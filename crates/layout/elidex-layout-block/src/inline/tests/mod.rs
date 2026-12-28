@@ -88,7 +88,10 @@ fn source_positions_of_generated_text_do_not_depend_on_an_edge() {
         style.padding.left = Dimension::Length(edge);
         let text = elidex_ecs::TextContent(content.into());
         dom.world_mut()
-            .insert(pseudo, (style, elidex_ecs::PseudoElementMarker, text))
+            .insert(
+                pseudo,
+                (style, elidex_ecs::PseudoElementMarker::Before, text),
+            )
             .unwrap();
         let style = ComputedStyle::default();
         let (items, ..) = collect_inline_items(&dom, &[pseudo], &style, parent, Some(100.0), true);

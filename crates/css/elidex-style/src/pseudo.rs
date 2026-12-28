@@ -64,7 +64,13 @@ pub(crate) fn generate_pseudo_entity(
     let owner = dom.node_document_for_new_nodes(entity);
     let pe_entity = dom.create_text_with_owner(String::new(), owner);
     dom.put_style_output(pe_entity, pe_style);
-    let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);
+    let _ = dom.world_mut().insert_one(
+        pe_entity,
+        match pseudo {
+            PseudoElement::Before => PseudoElementMarker::Before,
+            PseudoElement::After => PseudoElementMarker::After,
+        },
+    );
 
     // Insert as first child (::before) or last child (::after).
     match pseudo {
