@@ -362,6 +362,46 @@ mod tests {
     }
 
     #[test]
+    fn expired_publication_withdraws_the_tracked_reservation_once() {
+        use std::time::{Duration, Instant};
+        let registry = ClientRegistry::default();
+        let root = registry.root().unwrap();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let tx = Arc::new(tx);
+        let (output, _events) = super::super::renderer::Pending::default().channel();
+        let pending = registry
+            .start(
+                root,
+                &tx,
+                output,
+                "test",
+                Instant::now() + Duration::from_secs(5),
+            )
+            .unwrap();
+        let id = pending.id();
+        let NetworkProcessControl::RegisterRenderer {
+            client_id,
+            ack_tx: _ack,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected registration");
+        };
+        assert_eq!(client_id, id);
+        assert_eq!(
+            registry.publish(id, Instant::now()),
+            Err(super::super::RegistrationError::Timeout)
+        );
+        assert!(rx.is_empty());
+        drop(pending);
+        assert!(!registry.rows().contains_key(&id));
+        assert!(
+            matches!(rx.try_recv(), Ok(NetworkProcessControl::UnregisterRenderer { client_id }) if client_id == id)
+        );
+        assert!(rx.is_empty());
+    }
+
+    #[test]
     fn exhausted_ids_never_wrap() {
         let counter = AtomicU64::new(u64::MAX - 1);
         assert_eq!(allocate(&counter), Some(u64::MAX - 1));
