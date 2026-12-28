@@ -813,8 +813,8 @@ fn wrapping_an_assigned_non_cell_refreshes_the_grid_before_the_next_row() {
 }
 
 /// Lays out a table with a cell and no row, and returns whether the cell got a row.
-/// `left_out` is the set of the mark: none, or the table (`false`) or its parent (`true`).
-fn wraps_loose_cell(left_out: Option<Option<bool>>) -> bool {
+/// `left_out` is the set of the mark, if there is one: 0 is the parent of the table, 1 the table.
+fn wraps_loose_cell(left_out: Option<&[usize]>) -> bool {
     let mut dom = EcsDom::new();
     let above = dom.create_element_ownerless_fixture("div", Attributes::default());
     let table = dom.create_element_ownerless_fixture("table", Attributes::default());
@@ -830,8 +830,8 @@ fn wraps_loose_cell(left_out: Option<Option<bool>>) -> bool {
     };
     dom.world_mut().insert_one(td, cell).unwrap();
     let _mark = left_out.map(|left| {
-        let node = left.map(|is_above| if is_above { above } else { table });
-        crate::LayoutAfterWalk::begin(node.into_iter().collect())
+        let left = left.iter().map(|&index| [above, table][index]);
+        crate::LayoutAfterWalk::begin(left.collect())
     });
     let font_db = FontDatabase::new();
     do_layout_table(
@@ -849,7 +849,7 @@ fn wraps_loose_cell(left_out: Option<Option<bool>>) -> bool {
 
 #[test]
 fn table_layout_wraps_without_a_walk_and_below_a_left_out_table() {
-    for left_out in [None, Some(Some(false)), Some(Some(true))] {
+    for left_out in [None, Some(&[1][..]), Some(&[0])] {
         assert!(wraps_loose_cell(left_out), "{left_out:?}");
     }
 }
@@ -860,5 +860,5 @@ fn table_layout_wraps_without_a_walk_and_below_a_left_out_table() {
 #[cfg(debug_assertions)]
 #[should_panic(expected = "which the fixup walk did not visit")]
 fn table_that_the_walk_missed_is_reported() {
-    wraps_loose_cell(Some(None));
+    wraps_loose_cell(Some(&[]));
 }
