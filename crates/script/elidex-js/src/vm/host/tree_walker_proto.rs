@@ -27,7 +27,7 @@
 // Step closures dereference a stable `&EcsDom` snapshot via raw
 // pointer so the `ctx.host().dom()` mutable borrow does not conflict
 // with the simultaneous `JsFilter::ctx: &mut NativeContext`
-// borrow.  Same SAFETY contract as `HostData::split_dom_and_observers`.
+// borrow.  Same SAFETY contract as `HostData::split_dom_mut_and_observers`.
 #![allow(unsafe_code)]
 
 use elidex_dom_api::traversal::{

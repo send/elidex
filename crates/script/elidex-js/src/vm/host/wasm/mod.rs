@@ -23,7 +23,7 @@
 //! ## Stage layout (plan-memo §5)
 //!
 //! - **Stage 1** (this PR): `VmInner` storage fields + 6 ObjectKind
-//!   variants + payload structs + GC trace/sweep + unbind scrub.
+//!   variants + payload structs + GC trace/sweep.
 //! - **Stage 2** (this PR): namespace install + 3 error class install
 //!   + `validate` / `compile` natives + `Module` ctor + 3 static methods.
 //! - **Stage 3**: `Instance` + exports + exported function exotic.
@@ -44,8 +44,10 @@ pub(super) mod table;
 
 use std::sync::Arc;
 
-use elidex_wasm_runtime::{WasmError, WasmRuntime};
+use elidex_wasm_runtime::{WasmError, WasmModule, WasmRuntime};
 
+use super::super::value::{NativeContext, ObjectId, VmError};
+use super::super::wasm_payload::WasmModulePayload;
 use super::super::VmInner;
 
 impl VmInner {
@@ -58,7 +60,7 @@ impl VmInner {
     /// for Wasm-enabled sessions too: a `BrowserCore`/`App` VM's Wasm `elidex`
     /// imports cannot reach a `Legacy` DOM handler the mode excludes (Codex R5).
     /// The registries are runtime-internal (not per-DOM-session) so the runtime
-    /// is cross-DOM reusable and retained across `Vm::unbind` per plan-memo §2.4
+    /// is reusable for any document and retained across `Vm::unbind` per plan-memo §2.4
     /// — sound because the policy is fixed at VM construction and never mutated.
     ///
     /// # Errors
@@ -94,4 +96,45 @@ impl VmInner {
             .get()
             .expect("OnceCell populated immediately above"))
     }
+
+    /// Give the wrapper `id` its module, and charge the module to the GC.
+    fn insert_wasm_module(&mut self, id: ObjectId, module: WasmModule) {
+        self.charge_wasm_bytes(module.retained_bytes());
+        self.wasm_module_storage
+            .insert(id, WasmModulePayload { module });
+    }
+
+    /// Charge `bytes` to the GC (VM-defined): `take_grown_bytes` of a store after
+    /// anything that can make its memories and tables larger, also when that
+    /// failed. The store counts, so that several wrappers of one memory charge it
+    /// once.
+    fn charge_wasm_bytes(&mut self, bytes: usize) {
+        self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(bytes);
+    }
+}
+
+/// The start function and exports run with the same host binding.
+/// For the elidex ABI, custom element reactions run once at the enclosing
+/// call's exit (VM-defined).
+fn with_wasm_binding<R>(
+    ctx: &mut NativeContext<'_>,
+    run: impl FnOnce(elidex_wasm_runtime::ScriptHostBinding<'_>) -> R,
+) -> Result<R, VmError> {
+    let host = ctx
+        .host_if_bound()
+        .ok_or_else(|| VmError::type_error("WebAssembly execution requires a bound VM session"))?;
+    let document = host.document();
+    let result = host.with_session_dom_and_observers(|session, dom, observers| {
+        run(elidex_wasm_runtime::ScriptHostBinding {
+            session,
+            dom,
+            document,
+            effects: Some(observers),
+        })
+    });
+    // The guest cannot reenter JS. Schedule once at return, including traps.
+    if host.mutation_observers.has_pending_observers() {
+        ctx.vm.queue_observer_notification();
+    }
+    Ok(result)
 }

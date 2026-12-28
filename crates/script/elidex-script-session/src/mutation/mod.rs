@@ -305,7 +305,7 @@ pub(super) fn empty_record(kind: MutationKind, target: Entity) -> MutationRecord
 ///
 /// Routes the write through the real [`EcsDom::set_attribute`] chokepoint —
 /// the FULL `MutationEvent::AttributeChange` → `ConsumerDispatcher` fan-out +
-/// derived-component reconcile + materialized-`Attr` sync + CE tap (§4.9 steps
+/// derived-component reconcile + CE tap (§4.9 steps
 /// 2–3), all preserved — and builds the §4.9 step-1 "attributes" record from
 /// the `oldValue` the chokepoint surfaces. (This REPLACES the prior buffered
 /// bypass that mutated `Attributes` directly + hand-rolled a partial reconcile,
@@ -327,6 +327,53 @@ pub fn apply_set_attribute<'a>(
         return None;
     }
     Some(attribute_record(entity, name.into_owned(), write.old_value))
+}
+
+/// Result of DOM §4.9 "set an attribute".
+#[derive(Debug)]
+pub enum AttributeNodeSet {
+    /// Step 4 returns the supplied Attr without a mutation.
+    Same,
+    /// Steps 5–8 append or replace, preserving the previous value in the record.
+    Written(MutationRecord),
+}
+
+/// DOM §4.9 <https://dom.spec.whatwg.org/#concept-element-attributes-set>.
+/// The caller resolves the Attr's current owner and maintains object identity.
+pub fn apply_set_attribute_node(
+    dom: &mut EcsDom,
+    element: Entity,
+    name: &DomString,
+    owner: Option<Entity>,
+    value: DomString,
+) -> Result<AttributeNodeSet, crate::DomApiError> {
+    if let Some(owner) = owner {
+        if owner != element {
+            return Err(crate::DomApiError {
+                kind: crate::DomApiErrorKind::InUseAttributeError,
+                message: "The attribute belongs to another element".into(),
+            });
+        }
+        return Ok(AttributeNodeSet::Same);
+    }
+    apply_set_attribute(dom, element, name, value)
+        .map(AttributeNodeSet::Written)
+        .ok_or_else(|| crate::DomApiError::not_found("element not found"))
+}
+
+/// DOM §4.9 removeAttributeNode steps 1–3. The caller checks identity
+/// against its own representation of the element's attribute list.
+pub fn apply_remove_attribute_node(
+    dom: &mut EcsDom,
+    element: Entity,
+    name: &DomString,
+    is_current: bool,
+) -> Result<MutationRecord, crate::DomApiError> {
+    let missing = || crate::DomApiError::not_found("attribute is not owned by this element");
+    if !is_current || !dom.has_attribute(element, name) {
+        return Err(missing());
+    }
+    apply_remove_attribute(dom, element, name).ok_or_else(missing)
 }
 
 /// DOM §4.9 "remove an attribute by name" — record-producing primitive.

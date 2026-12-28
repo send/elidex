@@ -273,11 +273,11 @@ fn x32_the_deletion_of_an_absent_database_does_not_wait() {
     });
 }
 
-/// X33: an unbind drops the open requests that wait, but a deletion that was
-/// asked for still happens (§5.3 step 11; at that moment: VM-defined).
+/// X33: the end of the document drops the open requests that wait, but a deletion
+/// that was asked for still happens (§5.3 step 11; at that moment: VM-defined).
 /// `script` runs in a microtask after which no task runs, and `started` says
 /// whether to run the start of the transaction on `a` that precedes it.
-fn unbind_with_waiting(started: bool, script: &str) -> (Page, Vm, Rc<IdbBackend>) {
+fn end_with_waiting(started: bool, script: &str) -> (Page, Vm, Rc<IdbBackend>) {
     let (mut page, mut vm) = (Page::new(), Vm::new());
     let backend = page.with_bound(&mut vm, |vm| {
         let backend = install_backend(vm);
@@ -306,20 +306,23 @@ fn unbind_with_waiting(started: bool, script: &str) -> (Page, Vm, Rc<IdbBackend>
             );
         }
         vm.inner
-            .invoke_callback(go, super::super::value::JsValue::Undefined, &[])
+            .invoke_callback(go, super::super::value::JsValue::Undefined, &[], |_, v| {
+                Ok(v)
+            })
             .unwrap();
         vm.inner.drain_microtasks();
         assert!(
             !stages(vm).is_empty() || !script.contains("delete"),
             "control"
         );
+        vm.release_document_state();
         backend
     });
     assert!(backend.conn().is_autocommit(), "rolled back");
     (page, vm, backend)
 }
 
-/// Whether the record that [`unbind_with_waiting`] puts is there.
+/// Whether the record that [`end_with_waiting`] puts is there.
 fn stored(backend: &IdbBackend) -> bool {
     let one = IdbKey::Number(1.0);
     elidex_indexeddb::ops::get(backend, "a", "s", &one)
@@ -331,8 +334,8 @@ const DELETE_B: &str = "watch('delete', indexedDB.deleteDatabase('b'));";
 
 /// X33 (i), (v), (vi).
 #[test]
-fn x33_a_waiting_deletion_happens_at_unbind() {
-    let (mut page, mut vm, backend) = unbind_with_waiting(false, DELETE_B);
+fn x33_a_waiting_deletion_happens_at_the_end_of_the_document() {
+    let (mut page, mut vm, backend) = end_with_waiting(false, DELETE_B);
     assert_eq!(backend.get_version("b").unwrap(), None);
     assert_eq!(backend.get_version("a").unwrap(), Some(1));
     assert_eq!(announced(&mut vm), [("b".to_owned(), 1, None)]);
@@ -343,7 +346,7 @@ fn x33_a_waiting_deletion_happens_at_unbind() {
 /// deletion with it; and the deletion comes before the requests are dropped.
 #[test]
 fn x33_a_waiting_deletion_happens_after_the_rollback() {
-    let (_page, _vm, backend) = unbind_with_waiting(true, DELETE_B);
+    let (_page, _vm, backend) = end_with_waiting(true, DELETE_B);
     assert_eq!(backend.get_version("b").unwrap(), None);
     assert!(!stored(&backend));
 }
@@ -351,7 +354,7 @@ fn x33_a_waiting_deletion_happens_after_the_rollback() {
 /// X33 (iii): the same, of the database that the transaction is on.
 #[test]
 fn x33_a_waiting_deletion_of_the_transactions_own_database() {
-    let (mut page, mut vm, backend) = unbind_with_waiting(true, "indexedDB.deleteDatabase('a');");
+    let (mut page, mut vm, backend) = end_with_waiting(true, "indexedDB.deleteDatabase('a');");
     assert_eq!(backend.get_version("a").unwrap(), None);
     page.with_bound(&mut vm, |vm| {
         vm.install_idb_backend(backend);
@@ -363,8 +366,8 @@ fn x33_a_waiting_deletion_of_the_transactions_own_database() {
 /// X33 (iv): a waiting open has written nothing, and writes nothing: neither one
 /// that is not decided yet nor one whose upgrade has not started.
 #[test]
-fn x33_a_waiting_open_is_dropped_at_unbind() {
-    let (mut page, mut vm, backend) = unbind_with_waiting(
+fn x33_a_waiting_open_is_dropped_at_the_end_of_the_document() {
+    let (mut page, mut vm, backend) = end_with_waiting(
         true,
         "watch('delete', indexedDB.deleteDatabase('c'));
          watch('0', indexedDB.deleteDatabase('b'));
@@ -378,7 +381,7 @@ fn x33_a_waiting_open_is_dropped_at_unbind() {
 }
 
 /// X33 (vii): the `versionchange` goes to the origin of the call, also for a
-/// deletion that is first in its queue only at the unbind: the open before it
+/// deletion that is first in its queue only at the end of the document: the open before it
 /// has not finished.
 #[test]
 fn x33_a_deletion_is_announced_to_the_origin_of_the_call() {
@@ -398,6 +401,7 @@ fn x33_a_deletion_is_announced_to_the_origin_of_the_call() {
         vm.host_data().unwrap().set_origin(before.clone());
         call_only(vm, &format!("indexedDB.open('b', 2); {DELETE_B}"));
         vm.host_data().unwrap().set_origin(after);
+        vm.release_document_state();
     });
     let announced = vm
         .host_data()

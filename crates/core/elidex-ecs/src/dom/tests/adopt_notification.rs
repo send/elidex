@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use super::adopt_on_insert::{docs, take, x_subtree};
 use super::*;
-use crate::components::AttrEntityCache;
 use crate::dom::{AdoptedContents, MutationDispatcher};
 
 // ===========================================================================
@@ -108,9 +107,8 @@ fn u2_prime_ownerless_root_fires_no_adopt() {
 }
 
 /// U19's nested contents: outer template `t0` (in `D0`) whose contents `f1`
-/// hold an inner template `t1` whose contents `f2` hold `e`, with `e`'s
-/// materialized Attr `a`. `f1_owner` stamps `f1` and `t1`; `f2_owner` stamps
-/// `f2`, `e` and `a`.
+/// hold an inner template `t1` whose contents `f2` hold `e`.
+/// `f1_owner` stamps `f1` and `t1`; `f2_owner` stamps `f2` and `e`.
 struct U19 {
     dom: EcsDom,
     target: Entity,
@@ -120,7 +118,6 @@ struct U19 {
     t1: Entity,
     f2: Entity,
     e: Entity,
-    a: Entity,
 }
 
 fn u19_fixture(f1_owner: Option<usize>, f2_owner: usize) -> (U19, [Entity; 3]) {
@@ -152,11 +149,6 @@ fn u19_fixture(f1_owner: Option<usize>, f2_owner: usize) -> (U19, [Entity; 3]) {
     let o2 = new_owner(&mut dom, Some(f2_owner));
     let e = dom.create_element_with_owner("x-el", Attributes::default(), o2);
     assert!(dom.append_child(f2, e));
-    let o2 = new_owner(&mut dom, Some(f2_owner));
-    let a = dom.create_attribute("id", o2);
-    let mut cache = AttrEntityCache::default();
-    cache.entries.insert("id".into(), a);
-    assert!(dom.world_mut().insert_one(e, cache).is_ok());
     (
         U19 {
             dom,
@@ -167,14 +159,13 @@ fn u19_fixture(f1_owner: Option<usize>, f2_owner: usize) -> (U19, [Entity; 3]) {
             t1,
             f2,
             e,
-            a,
         },
         docs,
     )
 }
 
-fn u19_stamps(f: &U19) -> [Option<Entity>; 6] {
-    [f.t0, f.f1, f.t1, f.f2, f.e, f.a].map(|n| f.dom.node_document(n))
+fn u19_stamps(f: &U19) -> [Option<Entity>; 5] {
+    [f.t0, f.f1, f.t1, f.f2, f.e].map(|n| f.dom.node_document(n))
 }
 
 // ---- U19 (guard; D-3 (c), D-6): nested contents segments ----
@@ -218,16 +209,14 @@ fn u19_nested_segments_each_carry_their_own_pair() {
             Some(f_target),
             Some(f_target),
             Some(f_target),
-            Some(f_target)
         ]
     );
 }
 
 /// Second leg: `f1` already in `f(target)` (the new document of a contents
-/// segment, C1 D-C5), `f2` (with `e`) in `f(X)`, `a` in `X`. `f1`'s nested
+/// segment, C1 D-C5), `f2` (with `e`) in `f(X)`. `f1`'s nested
 /// adopt does not run (its old equals new), so neither does `f2`'s: no segment
-/// for either, and `f2`, `e` and `a` still read what they read before (the
-/// skip gates the Attr re-home too).
+/// for either, and `f2` and `e` still read what they read before.
 #[test]
 fn u19_skipped_contents_are_left_as_they_are() {
     let (mut f, [target, x, _]) = u19_fixture(Some(0), 1);
@@ -251,7 +240,6 @@ fn u19_skipped_contents_are_left_as_they_are() {
             Some(f_target),
             Some(f_x),
             Some(f_x),
-            Some(x)
         ]
     );
 }
@@ -291,40 +279,7 @@ fn u19_segment_under_a_none_segment_is_none() {
             Some(f_target),
             Some(f_target),
             Some(f_target),
-            Some(f_target)
         ]
-    );
-}
-
-// ---- U22 (guard; D-13): `adopt(attr, D)` re-homes only the Attr. *Adopt*
-// step 2 removes nothing (an Attr has no parent); step 3 stamps the Attr, not
-// its owner element ----
-#[test]
-fn u22_adopt_attr_stamps_only_the_attr() {
-    let mut dom = EcsDom::new();
-    let docs = docs(&mut dom);
-    let x_owner = dom.node_document_for_new_nodes(docs.x);
-    let el = dom.create_element_with_owner("div", Attributes::default(), x_owner);
-    let attr = dom.create_attribute("id", dom.node_document_for_new_nodes(docs.x));
-    dom.world_mut()
-        .get::<&mut AttrData>(attr)
-        .expect("an Attr entity carries AttrData")
-        .owner_element = Some(el);
-    let log = install_adopt_log(&mut dom);
-    dom.adopt(attr, docs.d);
-    assert_eq!(dom.node_document(attr), Some(docs.d));
-    assert_eq!(
-        dom.node_document(el),
-        Some(docs.x),
-        "owner element unchanged"
-    );
-    assert_eq!(
-        take(&log),
-        vec![AdoptRec {
-            node: attr,
-            documents: Some((docs.x, docs.d)),
-            contents: Vec::new(),
-        }]
     );
 }
 

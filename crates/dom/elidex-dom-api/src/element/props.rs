@@ -1,6 +1,6 @@
 //! Attribute get/set/remove handlers.
 
-use elidex_ecs::{AttrEntityCache, EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     apply_remove_attribute, apply_set_attribute, DomApiError, DomApiHandler, SessionCore,
@@ -70,9 +70,7 @@ impl DomApiHandler for SetAttribute {
         // routes through the canonical `EcsDom::set_attribute` chokepoint so
         // `MutationEvent::AttributeChange` fires + the attribute-mutation
         // revision bump runs (essential for D-31 `BaseUrlMaintainer` to react
-        // to `<base>.href` writes) + any materialized `Attr` node's value
-        // syncs (so `getAttributeNode("x").value` reflects the write while
-        // preserving identity — see `EcsDom::sync_cached_attr_value`) — AND it
+        // to `<base>.href` writes). The same operation
         // surfaces the §4.9 "attributes" MutationObserver record (B2-Slice-1).
         // `None` = the receiver was destroyed / not an Element (the chokepoint
         // short-circuits) → NotFoundError, mirroring the pre-record contract.
@@ -113,13 +111,10 @@ impl DomApiHandler for RemoveAttribute {
         // resolved through the single canonical
         // `EcsDom::resolve_attribute_qname` (HTML-namespace-gated lowercase,
         // SVG / MathML case-preserved) — B2-Slice-3 folds the whole surface.
-        // The ONE resolved binding feeds BOTH the chokepoint remove key AND the
-        // `AttrEntityCache` evict key (§8 I-CACHE-KEY: resolved-vs-raw mismatch
-        // would leak a stale cached Attr).
         let raw = require_dom_string_arg(args, 0)?;
         let name = dom.resolve_attribute_qname(this, &raw).into_owned();
         // Uniform with the rest of the Element attribute surface
-        // (setAttribute / toggleAttribute / *AttributeNode): a stale /
+        // (setAttribute / toggleAttribute): a stale /
         // non-Element receiver errors rather than silently no-op'ing —
         // `EcsDom::remove_attribute` short-circuits on such a receiver, so
         // guard before the chokepoint. A live Element with the attribute
@@ -141,12 +136,6 @@ impl DomApiHandler for RemoveAttribute {
         // was produced.
         if let Some(record) = apply_remove_attribute(dom, this, &name) {
             session.push_notify_record(record);
-        }
-        // Invalidate Attr identity cache for this attribute (Attr-node
-        // identity is an `elidex-dom-api` concern, not owned by the
-        // chokepoint).
-        if let Ok(mut cache) = dom.world_mut().get::<&mut AttrEntityCache>(this) {
-            cache.entries.remove(&name);
         }
         Ok(JsValue::Undefined)
     }

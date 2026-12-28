@@ -448,10 +448,7 @@ pub(super) fn native_wasm_compile(
                 prototype: Some(proto),
                 extensible: true,
             });
-            ctx.vm.wasm_module_storage.insert(
-                module_id,
-                super::super::super::wasm_payload::WasmModulePayload { module },
-            );
+            ctx.vm.insert_wasm_module(module_id, module);
             let _ = settle_promise(ctx.vm, promise, false, JsValue::Object(module_id));
         }
         Err(e) => {
@@ -551,10 +548,7 @@ pub(super) fn native_wasm_instantiate(
             prototype: Some(proto),
             extensible: true,
         });
-        ctx.vm.wasm_module_storage.insert(
-            id,
-            super::super::super::wasm_payload::WasmModulePayload { module },
-        );
+        ctx.vm.insert_wasm_module(id, module);
         id
     };
 

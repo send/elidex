@@ -30,7 +30,7 @@ use crate::engine_conv::{
 use crate::error::{WasmError, WasmErrorKind};
 use crate::handle::{WasmGlobal, WasmMemory, WasmStoreHandle, WasmTable};
 use crate::host::funcs::register_host_functions;
-use crate::host::state::HostState;
+use crate::host::state::{HostState, UnbindGuard};
 use crate::imports::ImportObject;
 use crate::instance::WasmInstance;
 use crate::module::WasmModule;
@@ -88,6 +88,11 @@ impl WasmRuntime {
         })
     }
 
+    fn new_store(&self) -> Store<HostState> {
+        HostState::new(self.dom_registry.clone(), self.cssom_registry.clone())
+            .into_store(&self.engine)
+    }
+
     /// Per WASM JS API §5.1 `Module` ctor algorithm — compile wasm
     /// bytes into a reusable `WasmModule`.
     pub fn compile(&self, wasm_bytes: &[u8]) -> Result<WasmModule, WasmError> {
@@ -116,6 +121,7 @@ impl WasmRuntime {
         &self,
         module: &WasmModule,
         imports: &ImportObject,
+        bridge: crate::ScriptHostBinding<'_>,
     ) -> Result<WasmInstance, WasmError> {
         // Deferred to `#11-wasm-user-import-host-fn-builder` (D-16
         // surface): every `instantiate` creates a fresh `Store`, and
@@ -140,8 +146,7 @@ impl WasmRuntime {
             ));
         }
 
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         // Initial fuel for the new store. This runs at instantiate
         // time, not during wasm execution — surface any error as
         // `Link` (instance-setup failure) rather than `Runtime`
@@ -161,9 +166,14 @@ impl WasmRuntime {
                 .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Link))?;
         }
 
-        let inst = linker
-            .instantiate(&mut store, &module.inner)
-            .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Link))?;
+        // WebAssembly JS API §5.2: the start function runs during core
+        // instantiation, with the same host binding as an exported call.
+        let inst = {
+            let mut guard = UnbindGuard::new(&mut store, bridge);
+            linker
+                .instantiate(guard.store(), &module.inner)
+                .map_err(|e| wasm_error_from_wasmtime(e, WasmErrorKind::Link))?
+        };
 
         let store_handle = WasmStoreHandle::new(store);
         Ok(WasmInstance::new(inst, store_handle))
@@ -182,8 +192,7 @@ impl WasmRuntime {
     /// into its own associated store until the host-fn-builder lands
     /// shared-store wiring.
     pub fn new_memory(&self, desc: WasmMemoryDescriptor) -> Result<WasmMemory, WasmError> {
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         // `wasmtime::MemoryType::new` panics if `min > max` (or addressable-
         // size overflow) — its doc explicitly says so. Per WASM JS API §5.3
         // Memory(descriptor) ctor step 5 (RangeError when memtype is not
@@ -213,8 +222,7 @@ impl WasmRuntime {
         desc: WasmTableDescriptor,
         init: WasmRef,
     ) -> Result<WasmTable, WasmError> {
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         let wasmtime::ValType::Ref(element_ty) =
             wasmtime_val_type_from(WasmValueType::Ref(desc.element))
         else {
@@ -245,8 +253,7 @@ impl WasmRuntime {
         desc: WasmGlobalDescriptor,
         init: WasmValue,
     ) -> Result<WasmGlobal, WasmError> {
-        let host_state = HostState::new(self.dom_registry.clone(), self.cssom_registry.clone());
-        let mut store = Store::new(&self.engine, host_state);
+        let mut store = self.new_store();
         let val_ty = wasmtime_val_type_from(desc.value_type);
         let mutability = if desc.mutable {
             wasmtime::Mutability::Var
@@ -300,11 +307,20 @@ mod tests {
             }
         }
 
-        fn compile_and_instantiate(&self, wat_src: &str) -> WasmInstance {
+        fn compile_and_instantiate(&mut self, wat_src: &str) -> WasmInstance {
             let wasm = wat::parse_str(wat_src).unwrap();
             let module = self.runtime.compile(&wasm).unwrap();
             self.runtime
-                .instantiate(&module, &ImportObject::default())
+                .instantiate(
+                    &module,
+                    &ImportObject::default(),
+                    ScriptHostBinding {
+                        effects: None,
+                        session: &mut self.session,
+                        dom: &mut self.dom,
+                        document: self.doc,
+                    },
+                )
                 .unwrap()
         }
 
@@ -316,6 +332,7 @@ mod tests {
         ) -> Result<Vec<WasmValue>, WasmError> {
             let func = instance.get_func(name).expect("export not found");
             let bridge = ScriptHostBinding {
+                effects: None,
                 session: &mut self.session,
                 dom: &mut self.dom,
                 document: self.doc,
@@ -365,7 +382,7 @@ mod tests {
 
     #[test]
     fn instantiate_minimal_module() {
-        let env = TestEnv::new();
+        let mut env = TestEnv::new();
         let _instance = env.compile_and_instantiate("(module)");
     }
 
@@ -843,7 +860,7 @@ mod tests {
         // "refresh the Memory buffer" step 5.1. The instance-level
         // memory cache routes both lookups (and `exports()`) through
         // the same shared wrapper.
-        let env = TestEnv::new();
+        let mut env = TestEnv::new();
         let instance = env.compile_and_instantiate(
             r#"(module
                 (memory (export "mem") 1 4)

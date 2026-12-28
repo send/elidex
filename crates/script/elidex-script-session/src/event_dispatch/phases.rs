@@ -7,16 +7,6 @@ use super::{DispatchEvent, EventPathItem, ListenerPlanEntry};
 use crate::engine::{ScriptContext, ScriptEngine};
 use crate::{EventListeners, ListenerId, ScriptFailure};
 
-/// Existing additional checkpoints around engine-side once cleanup.
-pub enum Checkpoint {
-    /// UA dispatch.
-    BeforePrune,
-    /// Script Node dispatch (#11-vm-ua-fire-listener-microtask-checkpoint).
-    AfterPrune,
-    /// VM targets rely on callback cleanup alone.
-    CallbackOnly,
-}
-
 /// One callback at a time. No listener-list borrow may span a call.
 pub trait ListenerDriver {
     /// Listener home and receiver, valid for one invocation target.
@@ -39,7 +29,8 @@ pub trait ListenerDriver {
     ) -> Result<Option<Self::Callable>, ScriptFailure>;
     /// Update a reused event. UA events get the bit at construction.
     fn set_passive(&mut self, _passive: bool) {}
-    /// Call with the current target as receiver.
+    /// Call with the current target as receiver, including the microtask
+    /// checkpoint of the callback's cleanup, and then report an exception.
     ///
     /// # Errors
     /// Returns a failure after reporting a listener exception.
@@ -51,14 +42,13 @@ pub trait ListenerDriver {
     ) -> Result<(), ScriptFailure>;
     /// Release the engine-side callback and signal link.
     fn prune(&mut self, id: ListenerId);
-    /// Perform an explicit microtask checkpoint.
-    fn checkpoint(&mut self);
+    /// Copy the state of the engine's event, as the listener left it, to a
+    /// separate dispatch record if needed.
+    fn sync_event(&mut self) {}
 }
 
 /// The event state exposed at one path item.
 pub trait PhaseDriver<T>: ListenerDriver {
-    /// Preserve each entry point's checkpoint timing during consolidation.
-    const CHECKPOINT: Checkpoint;
     /// VM objects publish currentTarget even for empty lists.
     const ENTER_EMPTY: bool = false;
     /// Either propagation stop flag ends the walk between targets.
@@ -114,18 +104,13 @@ pub fn run_phases<T: Copy, D: PhaseDriver<T>>(driver: &mut D, path: &[T], bubble
                     continue;
                 }
             };
-            // Steps 2.13–14: report and continue, including cleanup.
+            // Steps 2.13–14: clean up, report and continue.
             driver.set_passive(entry.passive);
             threw |= driver.call(target, entry, callable).is_err();
             driver.set_passive(false);
-            if matches!(D::CHECKPOINT, Checkpoint::BeforePrune) {
-                driver.checkpoint();
-            }
+            driver.sync_event();
             if entry.once {
                 driver.prune(entry.id);
-            }
-            if matches!(D::CHECKPOINT, Checkpoint::AfterPrune) {
-                driver.checkpoint();
             }
         }
         driver.leave();
@@ -140,8 +125,6 @@ pub(super) struct ShellDriver<'a, 'ctx> {
 }
 
 impl PhaseDriver<EventPathItem> for ShellDriver<'_, '_> {
-    const CHECKPOINT: Checkpoint = Checkpoint::BeforePrune;
-
     fn halted(&self) -> bool {
         self.event.flags.propagation_stopped || self.immediate_stopped()
     }
@@ -189,7 +172,7 @@ impl ListenerDriver for ShellDriver<'_, '_> {
     }
 
     fn resolve(&mut self, _: Entity, _: &ListenerPlanEntry) -> Result<Option<()>, ScriptFailure> {
-        // ScriptEngine resolves inside call_listener. Its checkpoint runs even on a miss.
+        // ScriptEngine resolves inside call_listener, so `sync_event` runs even on a miss.
         Ok(Some(()))
     }
 
@@ -213,7 +196,7 @@ impl ListenerDriver for ShellDriver<'_, '_> {
         self.engine.remove_listener(id);
     }
 
-    fn checkpoint(&mut self) {
-        self.engine.finish_event_listener(self.event, self.ctx);
+    fn sync_event(&mut self) {
+        self.engine.finish_event_listener(self.event);
     }
 }

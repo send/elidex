@@ -75,18 +75,23 @@ pub trait ScriptEngine {
         invoke(self);
     }
 
-    /// DOM §2.9 inner invoke 2.11–14. Finish callback cleanup before
-    /// clearing the passive flag and reading back the cancellation state.
-    fn finish_event_listener(&mut self, _event: &mut DispatchEvent, ctx: &mut ScriptContext<'_>) {
-        self.run_microtasks(ctx);
-    }
+    /// DOM §2.9 inner invoke 2.14. Clear the passive flag of the engine's event
+    /// and copy its flags to `event`. The dispatch loop calls this after each
+    /// [`Self::call_listener`], which has run the listener's microtasks, so what
+    /// they did to the event is included. Runs no script. An engine that keeps
+    /// no event of its own between listeners has nothing to do.
+    fn finish_event_listener(&mut self, _event: &mut DispatchEvent) {}
 
     /// Invoke a single event listener by ID.
     ///
     /// Called by the shared `script_dispatch_event` function for each
     /// matching listener during the 3-phase dispatch loop. The engine
-    /// creates the JS event object, calls the JS function, and syncs
-    /// `event.flags` back after the call.
+    /// creates the JS event object and invokes the JS function (Web IDL §3.12):
+    /// it calls it, cleans up after running script (HTML §8.1.4.4: a microtask
+    /// checkpoint if the JavaScript execution context stack is empty), and
+    /// only then reports an exception. `event.flags` is synced by
+    /// [`Self::finish_event_listener`], or here when the call is not inside
+    /// [`Self::with_event_dispatch`].
     ///
     /// `passive` indicates whether the listener was registered with
     /// `{ passive: true }` — if so, `preventDefault()` must be a no-op.
@@ -269,8 +274,8 @@ pub trait HostDriver {
     // ── host → engine deliver (per-turn; WHATWG HTML §8.1.7.3) ─────────────
 
     /// Deliver the layout-derived mutation records the shell collected this turn
-    /// to any registered `MutationObserver` (the "update the rendering" observer
-    /// steps).
+    /// to any registered `MutationObserver`, and run the custom element
+    /// reactions that they give, in one microtask checkpoint.
     fn deliver_mutation_records(&mut self, records: &[MutationRecord]);
 
     /// Fire queued `ResizeObserver` callbacks for boxes whose size changed.
@@ -577,15 +582,13 @@ pub trait HostDriver {
     #[must_use]
     fn popups_allowed(&self) -> bool;
 
-    // `modals_allowed` is intentionally NOT on this trait: unlike
-    // `forms_allowed` / `popups_allowed` (consulted shell-side for the
-    // form-submit / link-target gates), the *sandboxed modals flag* (§7.1.5)
-    // is enforced entirely inside the engine's `alert`/`confirm`/`prompt`
-    // natives (HTML §8.9.1 *cannot show simple dialogs* step 1) — the shell
-    // has no modal gate to drive. So it lives only as the engine-internal
-    // predicate (`HostData::modals_allowed` → `elidex_plugin::sandbox`),
-    // matching the `scripts_allowed` precedent (also engine-internal, off
-    // this trait). Adding it here would be an unconsumed trait surface.
+    // `modals_allowed` is intentionally NOT on this trait. The *sandboxed
+    // modals flag* (§7.1.5) has two gates: the engine's `alert`/`confirm`/
+    // `prompt` natives (HTML §8.9.1 *cannot show simple dialogs* step 1) use
+    // the engine-internal `HostData::modals_allowed`, and the shell's
+    // `beforeunload` (HTML §7.4.2.4 *steps to fire beforeunload* step 6) asks
+    // `elidex_plugin::sandbox::modals_allowed` over `sandbox_flags()`. Both
+    // answer via the one predicate, so a method here would add nothing.
 
     /// The iframe nesting depth of this document (`0` = top-level).
     #[must_use]

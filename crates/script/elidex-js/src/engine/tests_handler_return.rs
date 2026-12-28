@@ -125,7 +125,7 @@ fn ua_window_error_uses_five_arguments_and_true_cancels() {
                 engine
                     .call_listener(listener, &mut event, window, false, true, ctx)
                     .unwrap();
-                engine.finish_event_listener(&mut event, ctx);
+                engine.finish_event_listener(&mut event);
             },
         );
         check(engine, "argsOK && failure.defaultPrevented");
@@ -150,16 +150,62 @@ fn error_special_case_needs_both_the_interface_and_global_target() {
     });
 }
 
+fn before_unload(window: Entity) -> DispatchEvent {
+    let mut event = DispatchEvent::new("beforeunload", window);
+    event.bubbles = false;
+    event.payload = EventPayload::BeforeUnload {
+        return_value: String::new(),
+    };
+    event
+}
+
 fn fire_before_unload(
     engine: &mut ElidexJsEngine,
     ctx: &mut ScriptContext<'_>,
     window: Entity,
 ) -> bool {
-    let mut event = DispatchEvent::new("beforeunload", window);
-    event.bubbles = false;
-    event.payload = EventPayload::BeforeUnload;
     let active = engine.active_document();
-    script_dispatch_event(engine, &mut event, ctx, active)
+    script_dispatch_event(engine, &mut before_unload(window), ctx, active)
+}
+
+/// C7d of `docs/plans/2026-12-beforeunload-prompt.md`: the payload has what the listeners
+/// left in `returnValue`.
+#[test]
+fn ua_beforeunload_leaves_the_return_value_in_the_payload() {
+    for (listeners, expected) in [
+        ("", ""),
+        (
+            "window.addEventListener('beforeunload', e => { e.returnValue = 'x'; });",
+            "x",
+        ),
+        ("window.onbeforeunload = () => 'x';", "x"),
+        (
+            r"window.addEventListener('beforeunload', e => { e.returnValue = '\uD800'; });",
+            "\u{FFFD}",
+        ),
+        (
+            "window.addEventListener('beforeunload', e => { e.returnValue = 'x'; });
+             window.addEventListener('beforeunload', e => { e.returnValue = ''; });",
+            "",
+        ),
+        (
+            "window.addEventListener('beforeunload', e => {
+                 Promise.resolve().then(() => { e.returnValue = 'x'; });
+             });",
+            "x",
+        ),
+    ] {
+        page(|engine, ctx, window, _| {
+            engine.vm().eval(listeners).unwrap();
+            let mut event = before_unload(window);
+            let active = engine.active_document();
+            script_dispatch_event(engine, &mut event, ctx, active);
+            let EventPayload::BeforeUnload { return_value } = &event.payload else {
+                panic!("the payload keeps its kind")
+            };
+            assert_eq!(return_value, expected, "{listeners}");
+        });
+    }
 }
 
 #[test]
@@ -323,10 +369,8 @@ fn noncancelable_beforeunload_still_records_the_handler_result() {
             .vm()
             .eval("window.onbeforeunload = e => { globalThis.saved = e; return 'x'; };")
             .unwrap();
-        let mut event = DispatchEvent::new("beforeunload", window);
+        let mut event = before_unload(window);
         event.cancelable = false;
-        event.bubbles = false;
-        event.payload = EventPayload::BeforeUnload;
         let active = engine.active_document();
         assert!(script_dispatch_event(engine, &mut event, ctx, active));
         check(
@@ -352,4 +396,72 @@ fn message_and_error_family_window_error_ignores_shadowing_descriptors() {
         ",
         );
     });
+}
+
+/// A `beforeunload` handler that queues a microtask and returns an object whose
+/// `toString` marks, and then runs `after`. `fire` dispatches; returns the lines.
+fn beforeunload_lines(
+    after: &str,
+    fire: impl FnOnce(&mut ElidexJsEngine, &mut ScriptContext<'_>, Entity),
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    page(|engine, ctx, window, _| {
+        engine.vm().inner.install_console_mark();
+        engine
+            .vm()
+            .eval(&format!(
+                "window.onbeforeunload = (e) => {{
+                     globalThis.saved = e;
+                     queueMicrotask(() => mark('micro'));
+                     return {{ toString() {{ mark('toString'); {after} }} }};
+                 }};"
+            ))
+            .unwrap();
+        fire(engine, ctx, window);
+        lines = engine.vm().inner.take_console_lines();
+    });
+    lines
+}
+
+/// Web IDL §3.12: the conversion of the result is a step of the call, before
+/// the cleanup.
+#[test]
+fn ua_beforeunload_converts_before_the_microtasks() {
+    let lines = beforeunload_lines("return 'text';", |engine, ctx, window| {
+        assert!(fire_before_unload(engine, ctx, window));
+    });
+    assert_eq!(lines, ["toString", "micro"]);
+}
+
+#[test]
+fn ua_beforeunload_reports_a_failed_conversion_after_the_microtasks() {
+    let lines = beforeunload_lines("throw new Error('boom');", |engine, ctx, window| {
+        assert!(!fire_before_unload(engine, ctx, window));
+    });
+    assert_eq!(
+        lines,
+        [
+            "toString",
+            "micro",
+            "[JS Listener Error] Uncaught Error: boom"
+        ]
+    );
+}
+
+/// The script that dispatches is on the stack, so its end runs the microtasks.
+#[test]
+fn script_beforeunload_reports_a_failed_conversion_before_the_microtasks() {
+    let lines = beforeunload_lines("throw new Error('boom');", |engine, ctx, window| {
+        fire_before_unload(engine, ctx, window);
+        engine.vm().inner.take_console_lines();
+        engine.vm().eval("window.dispatchEvent(saved);").unwrap();
+    });
+    assert_eq!(
+        lines,
+        [
+            "toString",
+            "[JS Listener Error] Uncaught Error: boom",
+            "micro"
+        ]
+    );
 }

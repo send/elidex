@@ -44,6 +44,8 @@ pub struct ChromeState {
     pub address_text: String,
     /// Whether the address bar is focused (suppresses content key events).
     pub address_focused: bool,
+    /// The last URL of [`Self::set_url`], as the address bar shows it.
+    shown_url: String,
     /// Tab bar position.
     pub tab_bar_position: TabBarPosition,
 }
@@ -86,8 +88,10 @@ pub(crate) fn window_title(url: &url::Url) -> String {
 impl ChromeState {
     /// Create a new chrome state, optionally seeded with the current URL.
     pub fn new(url: Option<&url::Url>) -> Self {
+        let shown_url = url.map_or_else(String::new, |u| elidex_net::display_url(u).to_string());
         Self {
-            address_text: url.map_or_else(String::new, |u| elidex_net::display_url(u).to_string()),
+            address_text: shown_url.clone(),
+            shown_url,
             address_focused: false,
             tab_bar_position: TabBarPosition::default(),
         }
@@ -95,7 +99,15 @@ impl ChromeState {
 
     /// Update the address bar text to reflect the current URL.
     pub fn set_url(&mut self, url: &url::Url) {
-        self.address_text = elidex_net::display_url(url).to_string();
+        self.shown_url = elidex_net::display_url(url).to_string();
+        self.address_text.clone_from(&self.shown_url);
+    }
+
+    /// Put the current URL back into the address bar, unless the user is typing there.
+    pub fn restore_url(&mut self) {
+        if !self.address_focused {
+            self.address_text.clone_from(&self.shown_url);
+        }
     }
 
     /// Build the chrome UI and return any action requested by the user.

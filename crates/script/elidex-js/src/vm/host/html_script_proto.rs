@@ -372,7 +372,8 @@ macro_rules! bool_setter {
                     &[JsValue::String(attr_sid), JsValue::String(empty_sid)],
                 )
             } else {
-                invoke_dom_api(ctx, "removeAttribute", entity, &[JsValue::String(attr_sid)])
+                super::element_attrs::attr_remove(ctx, entity, $attr);
+                Ok(JsValue::Undefined)
             }
         }
     };

@@ -66,8 +66,8 @@ fn arg_name(
 /// broadcasts, and each receiving engine fires via
 /// `deliver_idb_versionchange` (the receive half of the wire).  The callers are
 /// the connection queue (§5.1 step 10.2 with `new_version = Some`, §5.3 step 6
-/// with `None`), and a deletion that did not get that far before an unbind or a
-/// backend swap.
+/// with `None`), and a deletion that did not get that far before the end of the
+/// document or a backend swap.
 ///
 /// `#11-idb-cross-tab-versionchange-vm`
 /// VM defect: the request waits only for the connections of this VM to close.
@@ -163,7 +163,7 @@ fn queue_open_request(
             decision: None,
             stage: ConnQueueStage::default(),
         });
-        ctx.vm.idb_conn_queue_bound += 1;
+        ctx.vm.idb_unfinished.open_requests.push(request_id);
     }
     ctx.vm.idb_schedule();
     Ok(JsValue::Object(request_id))
@@ -171,7 +171,7 @@ fn queue_open_request(
 
 /// Run the deletion that `request_id` reserved the backend for
 /// (`PendingTask::IdbDeleteStep`, §5.3 steps 10 to 12).  Does nothing if the
-/// request is gone or no longer waits (unbind, backend swap).
+/// request is gone or no longer waits (backend swap).
 pub(crate) fn dispatch_idb_delete_step(vm: &mut VmInner, request_id: ObjectId) {
     let Some(backend) = vm.idb_backend.clone() else {
         return;
@@ -311,7 +311,7 @@ pub(super) fn create_upgrade_transaction(
         Vec::new(),
         seq,
     );
-    vm.idb_transaction_states.insert(
+    vm.insert_idb_transaction(
         id,
         IdbTransactionState {
             state: IdbTxnState::Inactive,
@@ -335,8 +335,7 @@ pub(super) fn create_upgrade_transaction(
 /// commit if its request list is empty).  The COMMIT makes the new version
 /// durable; its deferred task fires the open request's `success`.
 ///
-/// Does nothing if the transaction is gone (unbind, backend swap) or
-/// finished.
+/// Does nothing if the transaction is gone (backend swap) or finished.
 pub(crate) fn dispatch_idb_upgrade(vm: &mut VmInner, txn_id: ObjectId) {
     let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
         return;

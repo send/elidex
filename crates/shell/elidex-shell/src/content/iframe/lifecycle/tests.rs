@@ -498,3 +498,35 @@ fn destroy_is_idempotent() {
         "destroy unbinds the engine as its final step"
     );
 }
+
+#[test]
+fn a_lost_receiver_cannot_install_a_document_in_a_removed_frame() {
+    use super::super::frame_network_tests::{StartFailure, FAIL_NEXT};
+    use crate::content::test_support::{base, build_test_content_state_with_network, eval, url};
+    let target = url("https://other.example/page");
+    let network = crate::net_test_support::page_with_headers(&target, &[], "child");
+    let (mut state, _browser) =
+        build_test_content_state_with_network("<iframe id=f></iframe>", base(), network);
+    let entity = single_iframe_entity(&state);
+    let old = state.iframes.remove(entity).unwrap();
+    destroy_iframe_handle(old.handle);
+    let _ = state.iframes.take_changes();
+    let parent = state.pipeline.runtime.origin();
+    let ctx = build_load_context(&state, entity, &parent, state.pipeline.api_base_url());
+    let data = elidex_ecs::IframeData::default();
+    FAIL_NEXT.set(Some(StartFailure::Activate));
+    let entry = load_iframe(IframeSource::Url(target), &data, &ctx).expect("a document");
+    assert!(FAIL_NEXT.take().is_none());
+    eval(&mut state.pipeline, "document.getElementById('f').remove()");
+    assert!(state.pipeline.dom.iframe_navigable(entity).is_none());
+    register_iframe_entry(
+        &mut state,
+        entity,
+        &data,
+        entry,
+        FrameLoadEvent::AfterLoading,
+    );
+    assert!(state.iframes.is_empty());
+    assert!(state.iframes.take_changes().is_empty());
+    assert!(!state.iframes.has_finished_documents());
+}

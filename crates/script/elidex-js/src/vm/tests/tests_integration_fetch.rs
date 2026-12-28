@@ -555,17 +555,7 @@ fn fetch_unhandled_rejection_drained_by_vm() {
 }
 
 #[test]
-fn blob_type_combines_multivalued_content_type() {
-    // WHATWG Fetch §5.2 `Headers.get` combines duplicate-name
-    // values with `", "`.  `.blob()` seeds the new Blob's `type`
-    // from Content-Type, so both surfaces must agree on the
-    // combined value — otherwise `resp.headers.get('content-type')`
-    // and `(await resp.blob()).type` diverge for the same Response.
-    //
-    // Phase 2 `new Response(...)` accepts an `init.headers` Array
-    // of pairs with duplicate names, so we use that to
-    // construct a multi-Content-Type Response entirely in JS
-    // without needing the broker.
+fn mime_record_blob_and_combined_header() {
     let mut vm = Vm::new();
     vm.eval(
         "globalThis.combined_get = ''; \
@@ -587,12 +577,8 @@ fn blob_type_combines_multivalued_content_type() {
         other => panic!("expected combined Content-Type, got {other:?}"),
     }
     match vm.get_global("blob_type") {
-        Some(JsValue::String(id)) => assert_eq!(
-            vm.get_string(id),
-            "text/plain, charset=utf-8",
-            "Blob.type must match Headers.get on the same Content-Type header"
-        ),
-        other => panic!("expected blob.type to match combined Content-Type, got {other:?}"),
+        Some(JsValue::String(id)) => assert_eq!(vm.get_string(id), "text/plain"),
+        other => panic!("expected Blob.type, got {other:?}"),
     }
 }
 

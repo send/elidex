@@ -1,6 +1,7 @@
 //! `IndexedDB` database open/delete/upgrade protocol.
 //!
-//! Implements the W3C `IndexedDB` 3.0 §2.4 open/upgrade algorithm:
+//! Implements the W3C `IndexedDB` 3.0 algorithms to open (§5.1), delete (§5.3) and
+//! upgrade (§5.7) a database. Opening:
 //! - DB not found → create + `upgradeneeded`
 //! - version > current → `upgradeneeded` (versionchange transaction)
 //! - version < current → `VersionError`

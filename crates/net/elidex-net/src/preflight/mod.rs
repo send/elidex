@@ -279,11 +279,12 @@ fn is_cors_unsafe_request_header_byte_safe(b: u8) -> bool {
 /// `;` parameters) must match `application/x-www-form-urlencoded`,
 /// `multipart/form-data`, or `text/plain` (case-insensitive).
 fn is_safelisted_content_type(value: &str) -> bool {
-    let mime = value.split(';').next().unwrap_or("").trim();
-    matches!(
-        mime.to_ascii_lowercase().as_str(),
-        "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain"
-    )
+    elidex_plugin::MimeType::parse(value).is_some_and(|mime| {
+        matches!(
+            mime.essence(),
+            "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain"
+        )
+    })
 }
 
 /// `Range` safelist check (§2.2.2): only `bytes=N-` or
@@ -502,6 +503,14 @@ mod tests {
             )],
         );
         assert!(!requires_preflight(&r));
+    }
+
+    #[test]
+    fn mime_record_safelist_uses_http_whitespace() {
+        assert!(!is_cors_safelisted_request_header(
+            "Content-Type",
+            "text/plain\u{a0}"
+        ));
     }
 
     #[test]

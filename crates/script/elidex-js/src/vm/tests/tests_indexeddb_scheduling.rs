@@ -901,7 +901,7 @@ fn x28_a_deletion_during_the_clone_waits_for_the_transaction() {
     }
 }
 
-/// A checkpoint looks through the requests only while an open request waits:
+/// A checkpoint looks only at the requests that wait in a connection queue:
 /// otherwise each of n deliveries would look at n requests.
 #[test]
 fn requests_are_not_searched_when_no_open_request_waits() {
@@ -913,29 +913,37 @@ fn requests_are_not_searched_when_no_open_request_waits() {
              watch('b', many.transaction('s', 'readwrite').objectStore('s').put('v', 2));
              indexedDB.deleteDatabase('absent');",
         );
-        assert_eq!(vm.inner.idb_conn_queue_bound, 1, "control");
+        assert_eq!(vm.inner.idb_unfinished.open_requests.len(), 1, "control");
         vm.inner.drain_microtasks();
-        assert_eq!(vm.inner.idb_conn_queue_bound, 0);
+        assert!(vm.inner.idb_unfinished.open_requests.is_empty());
         assert_eq!(finish(vm), "put:success,b:success");
     });
 }
 
-/// Likewise during an upgrade, whose own open request is still in its queue: it
-/// is found through the transaction.
+/// Likewise during an upgrade, however many requests it makes.
 #[test]
 fn requests_are_not_searched_during_an_upgrade() {
     with_vm(|vm| {
         open_stores(vm, "many", "'s'");
         call_only(
             vm,
-            "watch('0', indexedDB.open('n', 1)); watch('1', indexedDB.open('n', 1));",
+            "watch('0', indexedDB.open('n', 1)).addEventListener('upgradeneeded', (e) => {
+                 const store = e.target.result.createObjectStore('s');
+                 for (let i = 0; i < 9; i++) store.put('v', i);
+             });
+             watch('1', indexedDB.open('n', 1));",
         );
-        assert_eq!(vm.inner.conn_queue_requests().len(), 2, "control");
-        // Too low, to see that there is no search: it would find the second.
-        vm.inner.idb_conn_queue_bound = 1;
+        while logged(vm).is_empty() {
+            assert!(vm.inner.run_next_task());
+        }
+        assert!(vm.inner.idb_request_states.len() >= 11, "control");
+        assert_eq!(vm.inner.conn_queue_requests().len(), 2);
+        // Without its entry in the list, a request that waits is not found.
+        let next = vm.inner.idb_unfinished.open_requests.pop().unwrap();
+        assert!(vm.inner.idb_request_states[&next].conn_queue.is_some());
         assert_eq!(vm.inner.conn_queue_requests().len(), 1);
-        vm.inner.idb_conn_queue_bound = 2;
+        vm.inner.idb_unfinished.open_requests.push(next);
         assert_eq!(finish(vm), "0:upgradeneeded 0,0:success,1:success");
-        assert_eq!(vm.inner.idb_conn_queue_bound, 0);
+        assert!(vm.inner.idb_unfinished.open_requests.is_empty());
     });
 }

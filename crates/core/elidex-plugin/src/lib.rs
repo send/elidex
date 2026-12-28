@@ -29,6 +29,7 @@ pub mod ipc_channel;
 mod js_value;
 mod layout_types;
 mod logical;
+mod mime;
 mod navigable;
 mod numeric_interpolation;
 pub mod origin;
@@ -81,6 +82,7 @@ pub use layout_types::{
     Rect, RenderedTextItem, Size, Vector,
 };
 pub use logical::{LogicalEdges, LogicalRect, LogicalSize, WritingModeContext};
+pub use mime::{is_http_token, split_header_value, MimeType};
 pub use navigable::NavigableId;
 pub use numeric_interpolation::weighted_sum;
 pub use origin::{
@@ -92,7 +94,7 @@ pub use platform_interface::PlatformInterface;
 pub use process_sandbox::{PlatformSandbox, SandboxError, SandboxPolicy};
 pub use registry::PluginRegistry;
 pub use sandbox::{parse_sandboxing_directive, SandboxingFlagSet};
-pub use script_thread::{spawn_script_thread, SCRIPT_THREAD_STACK_SIZE};
+pub use script_thread::{spawn_script_thread, try_spawn_script_thread, SCRIPT_THREAD_STACK_SIZE};
 /// Shared CSS shorthand-collapse helpers for
 /// [`CssPropertyHandler::serialize_shorthand`] implementations. Homed in the base
 /// crate so every handler crate can reach them (`elidex-css-flex` depends only on

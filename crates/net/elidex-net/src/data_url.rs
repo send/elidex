@@ -50,16 +50,6 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
     let before_base64 = strip_base64_suffix(header);
     let media_type_part = before_base64.unwrap_or(header);
 
-    // Default media type
-    let media_type = if media_type_part.is_empty() {
-        "text/plain;charset=US-ASCII".to_string()
-    } else if media_type_part.starts_with(';') {
-        // Step 11.
-        format!("text/plain{media_type_part}")
-    } else {
-        media_type_part.to_string()
-    };
-
     // Reject if the raw data part is too large (conservative pre-check)
     if data_part.len() > MAX_DATA_URL_BYTES {
         return Err(NetError::new(
@@ -89,6 +79,18 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
         ));
     }
 
+    // Fetch §6 steps 11–13.
+    let prefixed;
+    let input = if media_type_part.starts_with(';') {
+        prefixed = format!("text/plain{media_type_part}");
+        &prefixed
+    } else {
+        media_type_part
+    };
+    let media_type = elidex_plugin::MimeType::parse(input).map_or_else(
+        || "text/plain;charset=US-ASCII".to_owned(),
+        |mime| mime.serialize(),
+    );
     Ok(DataUrl {
         media_type,
         body: Bytes::from(body),
@@ -229,6 +231,21 @@ mod tests {
         }
     }
 
+    /// Fetch §6 steps 11–13, MIME Sniffing §§4.4–4.5.
+    #[test]
+    fn data_mime_record() {
+        for (input, expected) in [
+            ("bad", "text/plain;charset=US-ASCII"),
+            ("text/;x=y", "text/plain;charset=US-ASCII"),
+            (";CHARSET=UTF-8", "text/plain;charset=UTF-8"),
+            ("IMAGE/PNG;bare;X=one;x=two", "image/png;x=one"),
+            ("TEXT/CSS;X=a b;base64", "text/css;x=\"a b\""),
+        ] {
+            let result = parse(&format!("data:{input},YQ==")).unwrap();
+            assert_eq!(result.media_type, expected, "{input}");
+        }
+    }
+
     /// Fetch §6 step 11.
     #[test]
     fn parameters_alone_are_those_of_text_plain() {
@@ -245,7 +262,7 @@ mod tests {
         let url = url::Url::parse("data://a,b/c").unwrap();
         assert_eq!(url.as_str(), "data://a,b/c");
         let result = parse_data_url(&url).unwrap();
-        assert_eq!(result.media_type, "//a");
+        assert_eq!(result.media_type, "text/plain;charset=US-ASCII");
         assert_eq!(result.body.as_ref(), b"b/c");
     }
 

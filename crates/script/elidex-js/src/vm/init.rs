@@ -247,6 +247,8 @@ impl Vm {
                 global_declarative: super::global_env::GlobalDeclarativeRecord::default(),
                 completion_value: JsValue::Undefined,
                 saved_completion_stack: Vec::new(),
+                #[cfg(test)]
+                console_lines: Vec::new(),
                 current_exception: JsValue::Undefined,
                 rng_state: {
                     // Seed from OS-RNG via RandomState so each Vm gets a
@@ -777,7 +779,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),
                 #[cfg(feature = "engine")]
-                idb_conn_queue_bound: 0,
+                idb_unfinished: host::indexeddb::schedule::IdbUnfinished::default(),
                 #[cfg(feature = "engine")]
                 idb_database_states: HashMap::new(),
                 #[cfg(feature = "engine")]

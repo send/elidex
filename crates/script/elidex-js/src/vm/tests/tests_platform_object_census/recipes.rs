@@ -420,7 +420,10 @@ fn before_unload_event(vm: &mut Vm) {
         panic!("the page has a body")
     };
     let entity = super::super::super::test_helpers::entity_of(vm, JsValue::Object(target));
-    let event = make_event("beforeunload", true, EventPayload::BeforeUnload, entity);
+    let payload = EventPayload::BeforeUnload {
+        return_value: String::new(),
+    };
+    let event = make_event("beforeunload", true, payload, entity);
     let event = vm.inner.create_event_object(&event, target, target, false);
     give(vm, JsValue::Object(event));
 }

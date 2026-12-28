@@ -516,7 +516,7 @@ pub struct LinkStylesheet {
 pub enum NodeKind {
     /// Element node (nodeType = 1).
     Element,
-    /// Attribute node (nodeType = 2).
+    /// Attribute node (nodeType = 2). No entity of this kind is created.
     Attribute,
     /// Text node (nodeType = 3).
     Text,
@@ -726,28 +726,6 @@ impl ScrollState {
 /// duplicate anonymous box generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnonymousTableMarker;
-
-/// Data for an Attr node (WHATWG DOM §4.9).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttrData {
-    /// The attribute's local name.
-    pub local_name: DomString,
-    /// The attribute's value.
-    pub value: DomString,
-    /// The element that owns this attribute, if any.
-    pub owner_element: Option<Entity>,
-}
-
-/// Cache mapping attribute names to their `Attr` entity representations.
-///
-/// Attached to element entities so that `getAttributeNode("x")` returns the
-/// same `Attr` entity on repeated calls (WHATWG DOM identity semantics).
-#[derive(Debug, Clone, Default)]
-pub struct AttrEntityCache {
-    /// Maps the resolved attribute name (HTML-namespace-gated lowercase;
-    /// SVG/MathML case-preserved — `EcsDom::resolve_attribute_qname`) to the `Attr` entity.
-    pub entries: std::collections::HashMap<DomString, Entity>,
-}
 
 /// Lazy loading attribute states used by `<iframe>` and `<img>` (HTML §2.5.7).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

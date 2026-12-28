@@ -13,6 +13,11 @@
 //! - `render` — Rendering updates and animation frames of the frames
 //! - `turn` — One turn of a frame's document
 
+#[cfg(not(test))]
+use elidex_plugin::try_spawn_script_thread as spawn_frame;
+#[cfg(test)]
+use frame_network_tests::spawn_frame;
+
 mod lifecycle;
 mod load;
 mod messages;
@@ -23,22 +28,23 @@ mod turn;
 mod types;
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::Arc;
 
-use crossbeam_channel::TryRecvError;
+use crossbeam_channel::{Sender, TryRecvError};
 use elidex_ecs::{Entity, NavigableId};
 use elidex_render::{DisplayList, FrameChange};
 use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
     ask_documents_to_unload, check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads,
-    navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames,
+    navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames, FramesAsked,
 };
 // Exposed within `content` for the OOP-path ordering tests
 // (`content_iframe_security_tests`), which drive the OOP entry directly with a
 // synthesized `LoadedDocument`.
 #[cfg(test)]
-pub(super) use load::make_out_of_process_entry;
+pub(super) use frame_network_tests::make_out_of_process_entry;
 pub(super) use render::{
     advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_render,
     next_iframe_timer_deadline, re_render_all_iframes,
@@ -89,9 +95,9 @@ impl IframeRegistry {
         entry: IframeEntry,
         visible: bool,
         parent: &mut crate::PipelineResult,
-    ) {
+    ) -> bool {
         let routes = self.inbox.register(entity, parent);
-        self.activate(entity, entry, visible, routes);
+        self.activate(entity, entry, visible, routes)
     }
 
     fn activate(
@@ -100,17 +106,36 @@ impl IframeRegistry {
         entry: IframeEntry,
         visible: bool,
         routes: WindowRoutes,
-    ) {
+    ) -> bool {
         drop(self.remove(entity));
         let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
         match &mut entry.handle {
             IframeHandle::OutOfProcess(oop) => {
-                let _ = oop
+                if oop
                     .channel
-                    .send(BrowserToIframe::Activate { visible, routes });
+                    .send(BrowserToIframe::Activate { visible, routes })
+                    .is_err()
+                {
+                    let failed = self.remove(entity).expect("registered frame");
+                    destroy_iframe_handle(failed.handle);
+                    return false;
+                }
             }
             IframeHandle::InProcess(ip) => ip.pipeline.runtime.install_window_routes(routes),
         }
+        true
+    }
+
+    /// Tell every frame thread that this thread reads nothing until the returned end is
+    /// dropped.
+    pub(in crate::content) fn stop_reading(&self) -> Sender<Infallible> {
+        let (end, open) = crossbeam_channel::bounded(0);
+        for entry in self.entries.values() {
+            if let IframeHandle::OutOfProcess(oop) = &entry.handle {
+                let _ = oop.channel.send(BrowserToIframe::ParentWaits(open.clone()));
+            }
+        }
+        end
     }
 
     /// Remove an iframe entry, returning it if present.
@@ -298,6 +323,8 @@ impl IframeRegistry {
 
 #[cfg(test)]
 mod frame_network_tests;
+#[cfg(test)]
+mod unload_prompt_tests;
 #[cfg(test)]
 mod unload_tests;
 

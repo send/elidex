@@ -515,23 +515,39 @@ pub(super) fn select_set_selected_index_impl(
 ) -> Result<JsValue, VmError> {
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let n = super::super::coerce::to_int32(ctx.vm, val)?;
-    // Snapshot the option list before the mutation so we can
-    // invalidate every `(option, "selected")` cache entry afterwards.
-    let selected_sid = ctx.vm.strings.intern("selected");
-    let affected: Vec<Entity> = {
-        let dom = ctx.host().dom();
-        let mut opts = elidex_dom_api::LiveCollection::new(
-            entity,
-            elidex_dom_api::CollectionFilter::Options,
-            elidex_dom_api::CollectionKind::HtmlCollection,
-        );
-        opts.snapshot(dom).to_vec()
-    };
+    // The form setter removes every selected attribute before adding one.
+    let snapshots = selected_snapshots(ctx, entity);
     elidex_form::select_set_selected_index(ctx.host().dom(), entity, n);
-    for opt in affected {
-        ctx.vm.invalidate_attr_cache_entry(opt, selected_sid);
+    for (option, snap) in snapshots {
+        super::element_attrs::freeze_detached_attr_wrapper(ctx, option, &snap);
     }
     Ok(JsValue::Undefined)
+}
+
+fn selected_snapshots(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+) -> Vec<(Entity, super::element_attrs::AttrWrapperSnapshot)> {
+    use super::super::wrapper_intern::{WrapperKey, WrapperKind};
+    let key = ctx.vm.strings.intern("selected");
+    let mut options = elidex_dom_api::LiveCollection::new(
+        entity,
+        elidex_dom_api::CollectionFilter::Options,
+        elidex_dom_api::CollectionKind::HtmlCollection,
+    );
+    options
+        .snapshot(ctx.host().dom())
+        .iter()
+        .copied()
+        .filter_map(|option| {
+            ctx.vm
+                .get_wrapper(WrapperKey::entity_named(option, WrapperKind::Attr, key))?;
+            Some((
+                option,
+                super::element_attrs::snapshot_attr_wrapper(ctx, option, "selected", key),
+            ))
+        })
+        .collect()
 }
 
 fn native_select_get_value(
@@ -563,41 +579,12 @@ fn native_select_set_value(
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let target_sid = super::super::coerce::to_string(ctx.vm, val)?;
     let target = elidex_plugin::DomString::from_units(ctx.get_u16(target_sid).to_vec());
-    // HTML §4.10.7 value setter hoisted to elidex-form
-    // (slot #11-tags-T1-v2-drift-hoist D-4).  Pre-PR semantics: only
-    // options whose `selected` attribute is *removed* by the setter
-    // need their `attr_wrapper_cache` entry invalidated; the matching
-    // option that retains `selected` keeps its `Attr` wrapper identity.
-    // Snapshot the options that had `selected` before the mutation,
-    // then invalidate only those that have lost it after.
-    let selected_sid = ctx.vm.strings.intern("selected");
-    let was_selected: Vec<Entity> = {
-        let dom = ctx.host().dom();
-        let mut opts = elidex_dom_api::LiveCollection::new(
-            entity,
-            elidex_dom_api::CollectionFilter::Options,
-            elidex_dom_api::CollectionKind::HtmlCollection,
-        );
-        opts.snapshot(dom)
-            .iter()
-            .copied()
-            .filter(|opt| {
-                dom.world()
-                    .get::<&elidex_ecs::Attributes>(*opt)
-                    .is_ok_and(|a| a.contains("selected"))
-            })
-            .collect()
-    };
+    // A matching option keeps its selected attribute and wrapper.
+    let snapshots = selected_snapshots(ctx, entity);
     elidex_form::select_set_value(ctx.host().dom(), entity, &target);
-    for opt in was_selected {
-        let still_selected = ctx
-            .host()
-            .dom()
-            .world()
-            .get::<&elidex_ecs::Attributes>(opt)
-            .is_ok_and(|a| a.contains("selected"));
-        if !still_selected {
-            ctx.vm.invalidate_attr_cache_entry(opt, selected_sid);
+    for (option, snap) in snapshots {
+        if !ctx.host().dom().has_attribute(option, "selected") {
+            super::element_attrs::freeze_detached_attr_wrapper(ctx, option, &snap);
         }
     }
     Ok(JsValue::Undefined)

@@ -149,28 +149,6 @@ impl From<NetError> for LoadError {
     }
 }
 
-/// Extract a charset from a `Content-Type` header value.
-///
-/// Iterates all `;`-separated parameters for a case-insensitive `charset=`
-/// prefix (RFC 7231: parameter names are case-insensitive).
-/// Returns `None` if no charset parameter is found.
-///
-/// Note: A similar function exists in `elidex_html_parser::charset::extract_charset_from_content_type`
-/// for `<meta>` tag prescan. That version handles quote styles differently and operates
-/// on raw byte prescan results. Keeping both avoids a cross-crate dependency for a
-/// small function with slightly different input contexts (HTTP header vs. HTML attribute).
-fn extract_charset(content_type: &str) -> Option<String> {
-    let prefix = "charset=";
-    for part in content_type.split(';').skip(1) {
-        let trimmed = part.trim();
-        if trimmed.len() >= prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            let value = &trimmed[prefix.len()..];
-            return Some(value.trim_matches('"').trim().to_string());
-        }
-    }
-    None
-}
-
 /// Create a GET request with no headers or body for the given URL.
 pub(super) fn make_get_request(url: url::Url) -> elidex_net::Request {
     elidex_net::Request {
@@ -311,15 +289,18 @@ pub fn publish_document(
     let AcceptedResponse(response) = accepted;
 
     // 1. Extract charset from Content-Type header.
-    let charset_hint = response
-        .headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .and_then(|(_, v)| extract_charset(v));
+    let mime = elidex_plugin::MimeType::extract(
+        response
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value),
+    );
+    let charset_hint = mime.as_ref().and_then(|m| m.parameter("charset"));
 
     // 2. Parse the HTML with design doc §11.3 progressive degradation
     //    (strict-first, tolerant fallback) and log which tier produced it.
-    let parse_result = parse_body(&response.body, charset_hint.as_deref(), &response.url);
+    let parse_result = parse_body(&response.body, charset_hint, &response.url);
     let mut dom = parse_result.dom;
     let document = parse_result.document;
 
@@ -719,48 +700,51 @@ mod tests {
         assert_eq!(scripts[0].source_for_vm(), "'😀�'");
     }
 
+    fn mime_record_document(content_type: &str, body: &'static [u8]) {
+        let url = url::Url::parse("https://example.test/").unwrap();
+        let response = elidex_net::Response {
+            url: url.clone(),
+            url_list: vec![url.clone()],
+            headers: vec![("Content-Type".into(), content_type.into())],
+            version: elidex_net::HttpVersion::H1,
+            status: 200,
+            body: bytes::Bytes::from_static(body),
+            is_redirect_tainted: false,
+        };
+        let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
+        let accepted = receive_document(&url, None, &handle)
+            .unwrap()
+            .accept(Embedding::TopLevel)
+            .unwrap()
+            .unwrap();
+        let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
+        assert_eq!(doc.scripts[0].source, "あ", "{content_type}");
+    }
+
+    const UTF8_PAGE: &[u8] = "<!doctype html><meta charset=utf-8><script>あ</script>".as_bytes();
+
     #[test]
-    fn extract_charset_basic() {
-        assert_eq!(
-            extract_charset("text/html; charset=UTF-8"),
-            Some("UTF-8".to_string())
-        );
+    fn mime_record_html_parameter_names() {
+        mime_record_document("text/html;1234567é", UTF8_PAGE);
     }
 
     #[test]
-    fn extract_charset_quoted() {
-        assert_eq!(
-            extract_charset("text/html; charset=\"ISO-8859-1\""),
-            Some("ISO-8859-1".to_string())
-        );
+    fn mime_record_html_charset() {
+        for value in [
+            r#"text/html;x="a;charset=shift_jis;b""#,
+            r#"text/html; CHARSET="UTF-8""#,
+            "text/html;boundary=something;Charset=utf-8",
+            "text/html;charset=shift_jis, text/html;charset=utf-8",
+        ] {
+            mime_record_document(value, UTF8_PAGE);
+        }
     }
 
     #[test]
-    fn extract_charset_missing() {
-        assert_eq!(extract_charset("text/html"), None);
-    }
-
-    #[test]
-    fn extract_charset_uppercase() {
-        assert_eq!(
-            extract_charset("text/html; CHARSET=utf-8"),
-            Some("utf-8".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_charset_mixed_case() {
-        assert_eq!(
-            extract_charset("text/html; Charset=UTF-8"),
-            Some("UTF-8".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_charset_second_param() {
-        assert_eq!(
-            extract_charset("text/html; boundary=something; charset=UTF-8"),
-            Some("UTF-8".to_string())
+    fn mime_record_html_header_precedes_meta() {
+        mime_record_document(
+            "text/html; Charset=\"Shift_JIS\", text/html",
+            b"<!doctype html><meta charset=utf-8><script>\x82\xa0</script>",
         );
     }
 

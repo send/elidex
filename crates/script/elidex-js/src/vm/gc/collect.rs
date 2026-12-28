@@ -1287,6 +1287,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             pending_fetches: &self.pending_fetches,
             #[cfg(feature = "engine")]
+            idb_unfinished: &self.idb_unfinished,
+            #[cfg(feature = "engine")]
             idb_transaction_states: &self.idb_transaction_states,
             #[cfg(feature = "engine")]
             idb_request_states: &self.idb_request_states,
@@ -1516,6 +1518,10 @@ impl VmInner {
             #[cfg(feature = "engine")]
             &self.wasm_memory_storage,
             #[cfg(feature = "engine")]
+            &self.wasm_table_storage,
+            #[cfg(feature = "engine")]
+            &self.wasm_global_storage,
+            #[cfg(feature = "engine")]
             &self.wasm_exported_func_storage,
             #[cfg(feature = "engine")]
             &self.wasm_backed_buffers,
@@ -1568,7 +1574,13 @@ impl VmInner {
 
         // 4. Side-store prune (`prune.rs`).
         #[cfg(feature = "engine")]
-        self.prune_side_stores();
+        {
+            let connections = self.idb_database_states.len();
+            self.prune_side_stores();
+            if self.idb_database_states.len() < connections {
+                self.idb_recheck_queues();
+            }
+        }
 
         // 5. IC invalidation.
         invalidate_ics(&mut self.compiled_functions, &self.gc_object_marks);

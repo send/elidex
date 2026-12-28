@@ -156,8 +156,9 @@ pub struct ConnFact {
 }
 
 impl ConnFact {
-    /// §5.2 step 3.
-    fn is_closed(self) -> bool {
+    /// Whether the connection is closed (§5.2 step 3).
+    #[must_use]
+    pub fn is_closed(self) -> bool {
         self.close_pending && !self.has_unfinished_txn
     }
 }

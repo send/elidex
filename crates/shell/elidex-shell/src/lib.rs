@@ -518,9 +518,10 @@ impl PipelineResult {
     /// §4.3.1).
     ///
     /// `deliver_mutation_records` runs the record→CE enqueue (S5-6b §4.3.1,
-    /// the single `elidex_custom_elements` classification) followed by
-    /// `MutationObserver` delivery; `drain_reactions` then drains the CE queue
-    /// (callbacks the enqueue produced). Both are assume-bound, so they run
+    /// the single `elidex_custom_elements` classification) and
+    /// `MutationObserver` delivery in one microtask checkpoint; `drain_reactions`
+    /// then runs the tasks and reactions that its callbacks left. Both are
+    /// assume-bound, so they run
     /// inside the `with_bound` bracket. `records` is external data (the flush
     /// output) — the driving-order invariant only forbids touching
     /// `ctx.session` / `ctx.dom` while bound, which neither method does.
@@ -712,13 +713,14 @@ impl PipelineResult {
     }
 }
 
-/// Re-render after DOM changes: re-resolve styles and re-layout, unless the published
-/// pass still holds ([`Screen::current`]), and rebuild the display list.
-///
-/// A pass includes transition detection: saves old computed values for entities with
-/// `AnimStyle`, re-resolves styles, compares old vs new values to detect
-/// transitions, updates the target’s `ActiveAnimations`, and applies animated
-/// values to `ComputedStyle` before layout.
+/// Re-render after DOM changes: [`settle_before_paint`], then [`paint`].
+pub(crate) fn re_render(result: &mut PipelineResult) {
+    settle_before_paint(result);
+    paint(result);
+}
+
+/// The part of a render before the paint, which can run script: the mutation records,
+/// the custom element reactions and the focus fixup.
 ///
 /// The flush record stream is delivered + consumed INTERNALLY (observers + CE via
 /// `deliver_records_and_drain`); it is no longer returned. The step-17 focus
@@ -728,7 +730,7 @@ impl PipelineResult {
 /// (`ContentState::last_render_dom_version`), because under the VM flip this flush
 /// is usually EMPTY — VM-native mutations write the `EcsDom` directly and never
 /// enter `SessionCore::pending`, so a record stream would starve those consumers.
-pub(crate) fn re_render(result: &mut PipelineResult) {
+pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
     #[cfg(test)]
     RENDER_PASSES.with(|n| n.set(n.get() + 1));
     // Flush applies buffered mutations to the DOM. `flush` runs OUTSIDE any
@@ -743,8 +745,9 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // they never enter `SessionCore::pending`. The flushed records are the
     // EXTERNAL (shell-buffered / layout-derived) case; each bracketed
     // `deliver_mutation_records` runs the record→CE enqueue (the single
-    // `elidex_custom_elements` classification) + `MutationObserver` delivery,
-    // and `drain_reactions` drains the CE reactions those callbacks produce. CE
+    // `elidex_custom_elements` classification) + `MutationObserver` delivery
+    // with the reactions of the records, and `drain_reactions` runs what those
+    // callbacks left. CE
     // callbacks may record further mutations, so re-flush (unbound) → bracket
     // until stable, bounded.
     let mutation_records: Vec<elidex_script_session::MutationRecord> =
@@ -795,7 +798,16 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // (plan docs/plans/2026-11-focus-fixup-canonical-steps.md §8).
     // Listener JS running mid-render → `#11-fixup-author-js-render-phase`.
     crate::content::focus::focus_fixup(result);
+}
 
+/// Re-resolve styles and re-layout, unless the published pass still holds
+/// ([`Screen::current`]), and rebuild the display list. No script runs.
+///
+/// A pass includes transition detection: saves old computed values for entities with
+/// `AnimStyle`, re-resolves styles, compares old vs new values to detect
+/// transitions, updates the target’s `ActiveAnimations`, and applies animated
+/// values to `ComputedStyle` before layout.
+pub(crate) fn paint(result: &mut PipelineResult) {
     let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
         || style_and_layout(result) == LayoutRun::Kept;
     result.rebuild_screen_list();
@@ -896,6 +908,7 @@ pub fn run_url(url_str: &str) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 thread_local! {
+    /// Calls of [`settle_before_paint`], one for each render of a page or a frame.
     static RENDER_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 

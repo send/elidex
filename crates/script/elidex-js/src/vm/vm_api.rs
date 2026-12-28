@@ -528,18 +528,15 @@ impl Vm {
     /// Deliver session-level `MutationRecord`s to every registered
     /// `MutationObserver` (WHATWG DOM §4.3).
     ///
-    /// This is an **embedder API** — the VM does not auto-deliver
-    /// mutation records.  Embedders call this once per script-task
-    /// boundary so callbacks fire as part of the WHATWG "queue a
-    /// mutation observer microtask" semantics.  Standalone tests
-    /// must call this explicitly between mutating the DOM and
-    /// asserting on observer side effects.
+    /// This is an **embedder API** for records of changes that the
+    /// embedder made; the VM queues those of a script's changes itself.
     ///
-    /// Each session record is fed to the registry via
-    /// `MutationObserverRegistry::notify`, with a closure that
-    /// walks `EcsDom::get_parent` to test subtree-ancestry
-    /// matches.  After every record is queued, observers with
-    /// pending records are drained one at a time, their records
+    /// Each record queues what the DOM algorithm of its kind queues, in
+    /// that algorithm's order: the custom element reactions on the backup
+    /// element queue (HTML §4.13.7) and, if an observer is interested, the
+    /// record with the microtask of "notify mutation observers".  One
+    /// microtask checkpoint then runs both.  In that microtask the observers
+    /// with pending records are taken one at a time, their records
     /// marshalled into JS via `mutation_record_to_js`, and their
     /// callback invoked with `(records, observer)`.  Re-entrant
     /// `mo.observe(other, ...)` / `mo.disconnect()` from inside a
@@ -548,21 +545,19 @@ impl Vm {
     /// always a fresh borrow (no nested mutation in a single
     /// borrow).
     ///
-    /// Trailing microtask checkpoint runs so any
-    /// `Promise.resolve().then(...)` queued from a callback fires
-    /// before this call returns — matches the `eval` /
-    /// `tick_network` policy.
+    /// What a callback queues with `Promise.resolve().then(...)` runs
+    /// in the same checkpoint, after the callbacks of all observers.
     ///
-    /// While bound, the trailing microtask checkpoint runs
+    /// While bound, the microtask checkpoint runs
     /// unconditionally — even when no records are queued and no
     /// observers have pending records on entry — to keep the
     /// embedder API uniform across script-task boundaries (the
     /// cost of an empty drain is negligible).  Post-unbind the
     /// implementation early-returns before any work, including the
     /// microtask drain, because no JS executes while the VM is
-    /// unbound.  Callbacks that throw are reported via `eprintln!`
-    /// and do not propagate (matches the boa-side behaviour and
-    /// "report" semantics in HTML §8.1.4.6).
+    /// unbound.  Callbacks that throw are reported on the console
+    /// stand-in (stderr) and do not propagate ("report" semantics in
+    /// HTML §8.1.4.6).
     #[cfg(feature = "engine")]
     pub fn deliver_mutation_records(&mut self, records: &[elidex_script_session::MutationRecord]) {
         self.inner.deliver_mutation_records(records);
@@ -581,10 +576,10 @@ impl Vm {
     /// [`elidex_api_observers::resize::ResizeObserverRegistry::gather_observations`]
     /// against the bound `EcsDom`'s current `LayoutBox` components.
     ///
-    /// Trailing microtask checkpoint runs so any `.then` chained from
-    /// a callback fires before this call returns.  Post-unbind early-
-    /// returns before any work.  Callbacks that throw are reported via
-    /// `eprintln!` and do not propagate.
+    /// The microtasks of each callback run before the next callback, and
+    /// a checkpoint runs at the end too.  Post-unbind early-
+    /// returns before any work.  Callbacks that throw are reported on the
+    /// console stand-in (stderr), after their microtasks, and do not propagate.
     ///
     /// Currently a cutover-ready API: the boa-driven shell still
     /// invokes the boa-side
@@ -794,12 +789,10 @@ impl Vm {
     #[cfg(feature = "engine")]
     pub fn install_idb_backend(&mut self, backend: std::rc::Rc<elidex_indexeddb::IdbBackend>) {
         // Re-installing the *same* backend (pointer-equal to the one already
-        // stored) is a no-op — its live `backend_txn` handles and the
-        // request / transaction / database / store / key-range side stores
-        // are all tied to this very connection, so the take + rollback +
-        // clear below would strand in-flight transactions against a backend
-        // that is in fact unchanged.  Mirrors `install_network_handle`'s
-        // pointer-equality guard.
+        // stored) is a no-op: the rows below live as long as the document, so
+        // for a caller that installs its backend in every bracket this is what
+        // keeps them.  Mirrors `install_network_handle`'s pointer-equality
+        // guard.
         if let Some(ref current) = self.inner.idb_backend {
             if std::rc::Rc::ptr_eq(current, &backend) {
                 return;
@@ -809,12 +802,11 @@ impl Vm {
         // existing `IdbTransactionState.backend_txn` handles are tied to the
         // OLD connection — swapping the backend would strand them (a later
         // commit/abort would target the NEW connection).  Roll them back
-        // against the old backend, then tear down the connection-scoped state
-        // before replacing it (the IDB portion of `unbind`).  Normal bind
-        // installs onto empty state, so this is a defensive no-op there; it
-        // makes a mid-session swap safe rather than connection-stranding.
+        // against the old backend, then drop the connection-scoped state before
+        // replacing it.  A member of a wrapper whose row this drops answers as
+        // after the end of the document (`released_row_error`).
         if let Some(old) = self.inner.idb_backend.take() {
-            // As in `unbind`: a deletion asked of the old backend happens there.
+            // A deletion asked of the old backend happens there.
             self.inner.idb_roll_back_and_delete(&old);
             // Abort still-pending requests IN PLACE (Done + AbortError) rather
             // than dropping their state: a held `IDBRequest` wrapper must not
@@ -828,6 +820,7 @@ impl Vm {
             // stores are connection-scoped and have no meaning against the new
             // backend.
             self.inner.idb_transaction_states.clear();
+            self.inner.idb_unfinished.clear();
             self.inner.idb_database_states.clear();
             self.inner.idb_object_store_states.clear();
             self.inner.idb_index_states.clear();

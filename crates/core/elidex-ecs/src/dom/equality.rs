@@ -13,7 +13,7 @@
 //! call stack — same convention used by `clone_children_recursive`
 //! and `despawn_subtree`.
 
-use crate::components::{AttrData, Attributes, CommentData, DocTypeData, NodeKind, TextContent};
+use crate::components::{Attributes, CommentData, DocTypeData, NodeKind, TextContent};
 use hecs::Entity;
 
 use super::EcsDom;
@@ -35,8 +35,7 @@ pub const DOCUMENT_POSITION_CONTAINS: u32 = 0x08;
 pub const DOCUMENT_POSITION_CONTAINED_BY: u32 = 0x10;
 /// `compareDocumentPosition` returned bit: the relative ordering is
 /// implementation-specific (set whenever PRECEDING / FOLLOWING is
-/// the only stable signal we can offer — disconnected nodes and
-/// Attr-vs-Attr same-owner comparisons).
+/// the only stable signal we can offer for disconnected nodes).
 pub const DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: u32 = 0x20;
 
 impl EcsDom {
@@ -82,7 +81,6 @@ impl EcsDom {
                 NodeKind::Text | NodeKind::CdataSection => text_content_equal(self, a, b),
                 NodeKind::Comment => comment_data_equal(self, a, b),
                 NodeKind::DocumentType => doctype_data_equal(self, a, b),
-                NodeKind::Attribute => attr_payload_equal(self, a, b),
                 _ => true,
             };
             if !payload_equal {
@@ -107,20 +105,6 @@ impl EcsDom {
     /// bitmask of `DOCUMENT_POSITION_*` constants describing
     /// `other`'s position relative to `this`.
     ///
-    /// Behaviour summary (per WHATWG §4.4 + §5.4 step 3 + §4.2.8
-    /// step 5 for Attr operands):
-    ///
-    /// - `this == other` → `0`.
-    /// - Two `Attribute` nodes with the same `ownerElement`:
-    ///   `IMPLEMENTATION_SPECIFIC | (PRECEDING|FOLLOWING)` ordered
-    ///   by entity bits (Attr entities are allocated in attribute
-    ///   insertion order, so the natural ECS order matches WHATWG
-    ///   "attribute list order" closely enough for the
-    ///   "implementation-specific" contract — no stronger guarantee
-    ///   is required).
-    /// - Either operand is an `Attribute`: replace it with its
-    ///   `owner_element` for the tree comparison so an Attr in the
-    ///   tree compares as if rooted at its owning Element.
     /// - Light-tree containment (shadow boundaries are NOT crossed —
     ///   Phase 2 convention; full composed-tree semantics land with
     ///   shadow DOM completion).
@@ -139,43 +123,15 @@ impl EcsDom {
             return 0;
         }
 
-        let this_owner = if self.node_kind(this) == Some(NodeKind::Attribute) {
-            attr_owner(self, this)
-        } else {
-            None
-        };
-        let other_owner = if self.node_kind(other) == Some(NodeKind::Attribute) {
-            attr_owner(self, other)
-        } else {
-            None
-        };
-
-        if let (Some(to), Some(oo)) = (this_owner, other_owner) {
-            if to == oo {
-                // `compareDocumentPosition` returns flags describing
-                // OTHER relative to THIS, so this < other → other
-                // FOLLOWS this.
-                let dir = if this.to_bits() < other.to_bits() {
-                    DOCUMENT_POSITION_FOLLOWING
-                } else {
-                    DOCUMENT_POSITION_PRECEDING
-                };
-                return DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC | dir;
-            }
-        }
-
-        let effective_this = this_owner.unwrap_or(this);
-        let effective_other = other_owner.unwrap_or(other);
-
         // Roots first: a single ancestor walk per operand decides
         // disconnection, which would otherwise force the
         // is_light_tree_ancestor_or_self probes below to walk the
         // full chain twice each just to discover the operands aren't
         // related.
-        let root_this = self.find_tree_root(effective_this);
-        let root_other = self.find_tree_root(effective_other);
+        let root_this = self.find_tree_root(this);
+        let root_other = self.find_tree_root(other);
         if root_this != root_other {
-            let dir = if effective_this.to_bits() < effective_other.to_bits() {
+            let dir = if this.to_bits() < other.to_bits() {
                 DOCUMENT_POSITION_FOLLOWING
             } else {
                 DOCUMENT_POSITION_PRECEDING
@@ -185,18 +141,14 @@ impl EcsDom {
                 | dir;
         }
 
-        if effective_other != effective_this
-            && self.is_light_tree_ancestor_or_self(effective_other, effective_this)
-        {
+        if self.is_light_tree_ancestor_or_self(other, this) {
             return DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING;
         }
-        if effective_this != effective_other
-            && self.is_light_tree_ancestor_or_self(effective_this, effective_other)
-        {
+        if self.is_light_tree_ancestor_or_self(this, other) {
             return DOCUMENT_POSITION_CONTAINED_BY | DOCUMENT_POSITION_FOLLOWING;
         }
 
-        match self.tree_order_cmp(effective_this, effective_other) {
+        match self.tree_order_cmp(this, other) {
             std::cmp::Ordering::Less => DOCUMENT_POSITION_FOLLOWING,
             std::cmp::Ordering::Greater => DOCUMENT_POSITION_PRECEDING,
             std::cmp::Ordering::Equal => 0,
@@ -246,25 +198,5 @@ fn attributes_equal(dom: &EcsDom, a: Entity, b: Entity) -> bool {
         // An absent component represents an empty attribute list.
         (Some(a), None) => a.is_empty(),
         (None, Some(b)) => b.is_empty(),
-    }
-}
-
-fn attr_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    dom.world()
-        .get::<&AttrData>(entity)
-        .ok()
-        .and_then(|a| a.owner_element)
-}
-
-fn attr_payload_equal(dom: &EcsDom, a: Entity, b: Entity) -> bool {
-    // `NodeKind::Attribute` is expected to always carry `AttrData`.
-    // A missing `AttrData` indicates a malformed entity (e.g. a
-    // botched clone path); refuse equality so the malformation
-    // doesn't get masked by a vacuous true.
-    let aa = dom.world().get::<&AttrData>(a).ok();
-    let bb = dom.world().get::<&AttrData>(b).ok();
-    match (aa.as_deref(), bb.as_deref()) {
-        (Some(x), Some(y)) => x.local_name == y.local_name && x.value == y.value,
-        _ => false,
     }
 }

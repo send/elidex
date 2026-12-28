@@ -430,8 +430,8 @@ pub fn script_dispatch_event_core(
     // invalidated pointer (UB). So all dom access below flows through
     // `engine.bound_dom_mut()` (bound path) and only falls back to `ctx.dom`
     // when the engine is unbound (`None` — boa's self-binding shell path). Each
-    // resolved dom borrow is DROPPED before the next `engine.call_listener` /
-    // `engine.run_microtasks` so it never coexists with an engine-method call.
+    // resolved dom borrow is DROPPED before the next `engine.call_listener`
+    // so it never coexists with an engine-method call.
     let (path, targets) = {
         let dom: &mut EcsDom = match engine.bound_dom_mut() {
             Some(d) => d,

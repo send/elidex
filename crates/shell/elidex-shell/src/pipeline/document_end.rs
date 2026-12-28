@@ -2,6 +2,7 @@
 //! (no event, HTML §7.5.10); and the order of `beforeunload` and `unload` over a
 //! document and its frames.
 
+use elidex_plugin::{sandbox::modals_allowed, EventPayload};
 use elidex_script_session::{
     DispatchEvent, HostDriver, IdbVersionChangeRequest, ScriptContext, StorageChange,
 };
@@ -41,10 +42,13 @@ impl PipelineResult {
 
     /// Ask whether this document can be unloaded (HTML §7.4.2.4 *checking if
     /// unloading is canceled*): its `beforeunload`, then `frames`, which is given the
-    /// document as the listeners left it.
-    pub(crate) fn ask_to_unload(&mut self, frames: impl FnOnce(&mut Self)) {
-        self.fire_beforeunload();
-        frames(self);
+    /// document as the listeners left it. Returns whether this document wants a prompt,
+    /// and what `frames` returns: that can hold frame threads, which go on when it is
+    /// dropped.
+    #[must_use]
+    pub(crate) fn ask_to_unload<F>(&mut self, frames: impl FnOnce(&mut Self) -> F) -> (bool, F) {
+        let wants_prompt = self.fire_beforeunload();
+        (wants_prompt, frames(self))
     }
 
     /// Unload this document and its frames (HTML §7.5.9 *unload a document and its
@@ -55,20 +59,29 @@ impl PipelineResult {
         self.unload()
     }
 
-    /// *Steps to fire beforeunload* (HTML §7.4.2.4) on this document. Nothing for a
-    /// destroyed document.
-    ///
-    /// Step 6, which only shows a prompt, never applies: the shell has no prompt, so a
-    /// canceled event does not stop the navigation or the close.
-    pub(crate) fn fire_beforeunload(&mut self) {
+    /// *Steps to fire beforeunload* (HTML §7.4.2.4) on this document. Returns whether it
+    /// wants a prompt: the second, third and fourth condition of step 6. The other two are
+    /// for the caller, which asks the user once for all documents. Nothing for a destroyed
+    /// document, which wants none.
+    #[must_use]
+    pub(crate) fn fire_beforeunload(&mut self) -> bool {
         if self.is_destroyed() {
-            return;
+            return false;
         }
         let mut event = DispatchEvent::new("beforeunload", self.window_target());
-        event.payload = elidex_plugin::EventPayload::BeforeUnload;
+        event.payload = EventPayload::BeforeUnload {
+            return_value: String::new(),
+        };
         event.cancelable = true;
         event.bubbles = false;
         self.fire_while_unloading(&mut event);
+
+        let asked_for = event.flags.default_prevented
+            || matches!(
+                &event.payload,
+                EventPayload::BeforeUnload { return_value } if !return_value.is_empty()
+            );
+        modals_allowed(self.runtime.sandbox_flags()) && self.has_sticky_activation() && asked_for
     }
 
     /// *Unload* a Document (HTML §7.5.9): the `unload` event, then destroy. Nothing for
@@ -79,8 +92,15 @@ impl PipelineResult {
             return QueuedForOthers::default();
         }
         self.fire_unload();
-        let queued = self.take_queued_for_others();
+        // Each queue is taken after the last thing that adds to it. For the storage
+        // changes and the service worker requests that is the event, and the release
+        // empties the latter. The release runs the deletions that still wait, and each
+        // sends a `versionchange` (IndexedDB §5.3 step 6).
+        let mut queued = self.take_queued_for_others();
         self.destroy();
+        queued
+            .idb_versionchange_requests
+            .extend(self.runtime.take_pending_idb_versionchange_requests());
         queued
     }
 

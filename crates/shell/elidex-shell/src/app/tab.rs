@@ -9,8 +9,9 @@ use elidex_net::broker::NetworkRoot;
 use elidex_plugin::SecurityOrigin;
 use elidex_render::Picture;
 
+use super::unload_prompt::UnloadPrompt;
 use crate::chrome::ChromeState;
-use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel, UnloadAnswer};
 
 /// Unique identifier for a tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,6 +40,8 @@ pub(super) struct Tab {
     pub(super) connected: bool,
     /// When the user asked to close the tab, if so.
     pub(super) closing: Option<Instant>,
+    /// The prompt that the page waits for, shown while the tab is active.
+    pub(super) unload_prompt: Option<UnloadPrompt>,
     /// The network handles of the thread and of its workers.
     pub(super) network_root: NetworkRoot,
     pub(super) can_go_back: bool,
@@ -69,6 +72,7 @@ impl Tab {
             thread,
             connected: true,
             closing: None,
+            unload_prompt: None,
             network_root,
             can_go_back: false,
             can_go_forward: false,
@@ -81,18 +85,28 @@ impl Tab {
 
     /// Shut down this tab's content thread.
     ///
-    /// Sends `Shutdown` and blocks until the thread exits. Note: `thread.join()`
+    /// Sends `Shutdown`, refuses the navigation or the close that an open prompt is about,
+    /// and blocks until the thread exits. Note: `thread.join()`
     /// may block indefinitely if the content thread is deadlocked. `std::thread`
     /// does not support timed joins; a timeout-based approach would require
     /// additional infrastructure (e.g. a shared `AtomicBool`).
-    fn shutdown(self) {
+    fn shutdown(mut self) {
         let _ = self.channel.send(BrowserToContent::Shutdown);
+        self.answer_unload_prompt(UnloadAnswer::Stay, Instant::now());
         self.join();
     }
 
-    /// Wait for the end of the thread.
+    /// Wait for the end of the thread. The channel goes first, and with it a prompt that was
+    /// not read: the thread may wait for the answer.
     pub(super) fn join(self) {
-        if let Err(e) = self.thread.join() {
+        let Self {
+            thread,
+            channel,
+            unload_prompt,
+            ..
+        } = self;
+        drop((channel, unload_prompt));
+        if let Err(e) = thread.join() {
             eprintln!("Content thread panicked: {e:?}");
         }
     }
@@ -237,12 +251,12 @@ mod tests {
 
     fn create_test_tab(manager: &mut TabManager) -> TabId {
         let (browser_ch, content_ch) = ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
-        // Spawn a minimal thread that waits for shutdown.
+        // Spawn a minimal thread that waits for its end.
         let thread = std::thread::spawn(move || {
             use std::time::Duration;
             loop {
                 match content_ch.recv_timeout(Duration::from_secs(5)) {
-                    Ok(BrowserToContent::Shutdown) | Err(_) => break,
+                    Ok(BrowserToContent::Close | BrowserToContent::Shutdown) | Err(_) => break,
                     Ok(_) => {}
                 }
             }
