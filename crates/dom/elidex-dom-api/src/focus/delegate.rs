@@ -187,10 +187,8 @@ fn focus_delegate(dom: &EcsDom, focus_target: Entity, trigger: FocusTrigger) -> 
 /// §6.6.4 "autofocus delegate" (WHATWG HTML `#autofocus-delegate`) — the first
 /// descendant carrying an `autofocus` content attribute whose focusable area is
 /// suitable for `trigger`, in tree order. Walks **plain** (light-tree)
-/// descendants via [`EcsDom::child_list_uncapped`] (excludes shadow roots) — the
-/// delegate search is a spec-ordered *exhaustive* traversal, so it must not
-/// silently truncate a wide sibling list the way the `MAX_ANCESTOR_DEPTH`-capped
-/// `children_iter` would; a shadow host descendant's tree is entered only via
+/// descendants via [`EcsDom::child_list_uncapped`] in tree order. A shadow
+/// host descendant's tree is entered only via
 /// [`get_the_focusable_area`] when that host itself carries `autofocus`. (The
 /// `depth` recursion guard is retained for stack safety against a pathologically
 /// deep tree — that bounds *nesting depth*, not sibling breadth.)
@@ -224,11 +222,8 @@ pub(super) fn autofocus_delegate(
 /// §6.6.4 focus-delegate step 6 — the first focusable area among `node`'s
 /// (light-tree) descendants in tree order. Walks **plain** descendants (the spec
 /// is explicit it is *not* the shadow-including descendants) via
-/// [`EcsDom::child_list_uncapped`] (excludes shadow roots) — like
-/// [`autofocus_delegate`], this is an exhaustive spec-ordered search, so it uses
-/// the uncapped traversal rather than the `MAX_ANCESTOR_DEPTH`-capped
-/// `children_iter` (silently dropping a later sibling would skip the real focus
-/// delegate); a nested shadow host is handled by recursing through
+/// [`EcsDom::child_list_uncapped`] (excludes shadow roots). As in
+/// [`autofocus_delegate`], a nested shadow host is handled by recursing through
 /// [`get_the_focusable_area`] (step 6.4), not by walking into its shadow tree.
 fn first_delegate_descendant(
     dom: &EcsDom,

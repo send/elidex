@@ -417,3 +417,5 @@ mod tests;
 mod tests_replace_all;
 #[cfg(test)]
 mod tests_slot_batch;
+#[cfg(test)]
+mod tests_wide_children;

@@ -609,3 +609,5 @@ mod tests_bind;
 mod tests_insertion_and_write;
 #[cfg(test)]
 mod tests_target;
+#[cfg(test)]
+mod tests_wide_children;
