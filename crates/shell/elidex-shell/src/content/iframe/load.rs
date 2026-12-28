@@ -389,7 +389,7 @@ pub(in crate::content) fn make_out_of_process_entry(
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
-    let thread = elidex_plugin::spawn_script_thread(move || {
+    let body = move || {
         let (visible, routes) = loop {
             match iframe_chan.recv_timeout(std::time::Duration::from_secs(60)) {
                 Ok(BrowserToIframe::Activate { visible, routes }) => break (visible, routes),
@@ -448,7 +448,12 @@ pub(in crate::content) fn make_out_of_process_entry(
             &routes,
             &parent_origin,
         );
-    });
+    };
+    #[cfg(test)]
+    let thread =
+        super::frame_network_tests::spawn_frame(body).expect("failed to spawn a script thread");
+    #[cfg(not(test))]
+    let thread = elidex_plugin::spawn_script_thread(body);
 
     IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
