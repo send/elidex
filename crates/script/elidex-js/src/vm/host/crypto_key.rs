@@ -22,8 +22,9 @@
 //! Because those cached objects outlive the native call that built them
 //! (GC runs between calls), [`ObjectKind::CryptoKey`] is **not**
 //! payload-free for trace: its `vm/gc/trace.rs` arm marks the two cached
-//! `ObjectId`s, and the sweep tail / `Vm::unbind` prune the cache
-//! alongside `crypto_key_states`.
+//! `ObjectId`s, and the sweep tail prunes the cache alongside
+//! `crypto_key_states`.  Both end with the document
+//! (`Vm::release_document_state`).
 
 #![cfg(feature = "engine")]
 
@@ -36,6 +37,7 @@ use super::super::value::{
 };
 use super::super::{NativeFn, VmInner};
 use super::array_buffer::create_typed_array_from_bytes;
+use super::dom_exception::released_row_error;
 
 /// Per-`CryptoKey` cache of the ECMAScript objects returned by the
 /// `algorithm` / `usages` accessors — the `[[algorithm_cached]]` /
@@ -52,7 +54,7 @@ use super::array_buffer::create_typed_array_from_bytes;
 /// own `ObjectId` (the same key as `crypto_key_states`).  GC contract:
 /// the `ObjectKind::CryptoKey` trace arm marks the two cached `ObjectId`s
 /// (they persist across native calls, when GC may run), and the sweep
-/// tail + `Vm::unbind` prune the entry with the key.
+/// tail prunes the entry with the key.
 #[derive(Default)]
 pub(crate) struct CryptoKeyJsCache {
     pub(crate) algorithm: Option<ObjectId>,
@@ -146,6 +148,8 @@ impl VmInner {
     ///
     /// Panics if `crypto_key_prototype` is `None` (registration order
     /// invariant).
+    ///
+    /// The key material is charged to the GC (VM-defined).
     pub(in crate::vm) fn alloc_crypto_key(&mut self, data: CryptoKeyData) -> ObjectId {
         let proto = self
             .crypto_key_prototype
@@ -156,6 +160,9 @@ impl VmInner {
             prototype: Some(proto),
             extensible: false,
         });
+        self.gc_bytes_since_last = self
+            .gc_bytes_since_last
+            .saturating_add(data.retained_bytes());
         self.crypto_key_states.insert(id, data);
         id
     }
@@ -165,32 +172,40 @@ impl VmInner {
 // Brand check
 // ---------------------------------------------------------------------------
 
-/// Confirm `this` is a `CryptoKey` **with a live side-store entry**,
-/// returning its `ObjectId`.  Used by the accessors and by
-/// `SubtleCrypto.{exportKey,sign,verify}` so the subsequent
-/// `crypto_key_states[&id]` index can never panic.
+/// `value` if it is a `CryptoKey` that still has its key, so that
+/// `crypto_key_states[&id]` cannot panic; `None` if it is no `CryptoKey`.
 ///
-/// The side-store presence is checked alongside the `ObjectKind` brand
-/// (mirroring the other side-table-backed brands): the two are an
-/// invariant pair (`alloc_crypto_key` always inserts), but a brand
-/// surviving without its entry — e.g. a reference retained across
-/// `Vm::unbind`, which clears the side-store — must surface as an
-/// illegal invocation, not a panic / stale-material read.
+/// # Errors
+///
+/// The key is gone: the document has ended ([`released_row_error`]).
+pub(super) fn crypto_key_of(
+    ctx: &NativeContext<'_>,
+    value: JsValue,
+) -> Result<Option<ObjectId>, VmError> {
+    let JsValue::Object(id) = value else {
+        return Ok(None);
+    };
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::CryptoKey) {
+        return Ok(None);
+    }
+    if ctx.vm.crypto_key_states.contains_key(&id) {
+        Ok(Some(id))
+    } else {
+        Err(released_row_error(ctx.vm, "CryptoKey"))
+    }
+}
+
+/// [`crypto_key_of`] for the receiver of an accessor.
 pub(super) fn require_crypto_key_this(
     ctx: &NativeContext<'_>,
     this: JsValue,
     accessor: &'static str,
 ) -> Result<ObjectId, VmError> {
-    if let JsValue::Object(id) = this {
-        if matches!(ctx.vm.get_object(id).kind, ObjectKind::CryptoKey)
-            && ctx.vm.crypto_key_states.contains_key(&id)
-        {
-            return Ok(id);
-        }
-    }
-    Err(VmError::type_error(format!(
-        "Failed to read the '{accessor}' property from 'CryptoKey': Illegal invocation"
-    )))
+    crypto_key_of(ctx, this)?.ok_or_else(|| {
+        VmError::type_error(format!(
+            "Failed to read the '{accessor}' property from 'CryptoKey': Illegal invocation"
+        ))
+    })
 }
 
 // ---------------------------------------------------------------------------

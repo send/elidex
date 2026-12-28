@@ -23,7 +23,7 @@
 //! ## Stage layout (plan-memo §5)
 //!
 //! - **Stage 1** (this PR): `VmInner` storage fields + 6 ObjectKind
-//!   variants + payload structs + GC trace/sweep + unbind scrub.
+//!   variants + payload structs + GC trace/sweep.
 //! - **Stage 2** (this PR): namespace install + 3 error class install
 //!   + `validate` / `compile` natives + `Module` ctor + 3 static methods.
 //! - **Stage 3**: `Instance` + exports + exported function exotic.
@@ -44,8 +44,10 @@ pub(super) mod table;
 
 use std::sync::Arc;
 
-use elidex_wasm_runtime::{WasmError, WasmRuntime};
+use elidex_wasm_runtime::{WasmError, WasmModule, WasmRuntime};
 
+use super::super::value::ObjectId;
+use super::super::wasm_payload::WasmModulePayload;
 use super::super::VmInner;
 
 impl VmInner {
@@ -58,7 +60,7 @@ impl VmInner {
     /// for Wasm-enabled sessions too: a `BrowserCore`/`App` VM's Wasm `elidex`
     /// imports cannot reach a `Legacy` DOM handler the mode excludes (Codex R5).
     /// The registries are runtime-internal (not per-DOM-session) so the runtime
-    /// is cross-DOM reusable and retained across `Vm::unbind` per plan-memo §2.4
+    /// is reusable for any document and retained across `Vm::unbind` per plan-memo §2.4
     /// — sound because the policy is fixed at VM construction and never mutated.
     ///
     /// # Errors
@@ -93,5 +95,20 @@ impl VmInner {
             .wasm_runtime
             .get()
             .expect("OnceCell populated immediately above"))
+    }
+
+    /// Give the wrapper `id` its module, and charge the module to the GC.
+    fn insert_wasm_module(&mut self, id: ObjectId, module: WasmModule) {
+        self.charge_wasm_bytes(module.retained_bytes());
+        self.wasm_module_storage
+            .insert(id, WasmModulePayload { module });
+    }
+
+    /// Charge `bytes` to the GC (VM-defined): `take_grown_bytes` of a store after
+    /// anything that can make its memories and tables larger, also when that
+    /// failed. The store counts, so that several wrappers of one memory charge it
+    /// once.
+    fn charge_wasm_bytes(&mut self, bytes: usize) {
+        self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(bytes);
     }
 }

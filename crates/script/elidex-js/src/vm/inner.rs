@@ -123,7 +123,10 @@ impl VmInner {
         self.collect_if_over_threshold(Self::OBJECT_ALLOC_ESTIMATE);
         // Increment AFTER potential GC so the current allocation is still
         // counted towards the next cycle's threshold.
-        self.gc_bytes_since_last += Self::OBJECT_ALLOC_ESTIMATE;
+        // Saturating: a refused `memory.grow` can have charged almost `usize::MAX`.
+        self.gc_bytes_since_last = self
+            .gc_bytes_since_last
+            .saturating_add(Self::OBJECT_ALLOC_ESTIMATE);
 
         if let Some(idx) = self.free_objects.pop() {
             self.objects[idx as usize] = Some(obj);

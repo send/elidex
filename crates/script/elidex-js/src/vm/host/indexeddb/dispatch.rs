@@ -99,7 +99,7 @@ fn queued_event_versions(
 /// Drain step for [`PendingTask::IdbVersionChange`]: fire `versionchange` at the
 /// connection `db_id` that the request `request_id` waits for (§5.1 step 10.2,
 /// §5.3 step 6).  Does nothing if the request is gone or no longer waits
-/// (unbind, backend swap).
+/// (backend swap).
 pub(crate) fn dispatch_idb_version_change(vm: &mut VmInner, request_id: ObjectId, db_id: ObjectId) {
     let Some((old_version, new_version)) =
         queued_event_versions(vm, request_id, ConnQueueTask::VersionChange)
@@ -131,7 +131,7 @@ pub(crate) fn dispatch_idb_version_change(vm: &mut VmInner, request_id: ObjectId
 
 /// Drain step for [`PendingTask::IdbBlocked`]: fire `blocked` at the request
 /// (§5.1 step 10.4, §5.3 step 8).  Does nothing if the request is gone or no
-/// longer waits (unbind, backend swap).
+/// longer waits (backend swap).
 pub(crate) fn dispatch_idb_blocked(vm: &mut VmInner, request_id: ObjectId) {
     let Some((old_version, new_version)) =
         queued_event_versions(vm, request_id, ConnQueueTask::Blocked)
@@ -173,7 +173,7 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
-        let targets = self.connections_named(db_name);
+        let targets = self.connections_to(db_name).0;
         let versionchange_sid = self.well_known.versionchange;
         {
             // A listener may close the other connections and drop them.  The
