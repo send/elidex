@@ -42,9 +42,105 @@ impl NetworkHandle {
         &self,
         timeout: Duration,
     ) -> Result<FetchSubscription, RegistrationError> {
-        let (handle, status) =
-            self.register_endpoint((self.client_id != 0).then_some(self.client_id), timeout);
-        status?;
+        let deadline = Instant::now() + timeout.min(super::register::REGISTER_ACK_TIMEOUT);
+        self.start_subscription(deadline)?.wait()
+    }
+
+    /// Send one registration without waiting for the broker's reply.
+    /// Retries pass the original start deadline. Each attempt gets at most 500 ms.
+    pub fn begin_subscribe_fetches(
+        &self,
+        start_by: Instant,
+    ) -> Result<PendingSubscription, RegistrationError> {
+        self.start_subscription(
+            start_by.min(Instant::now() + super::register::REGISTER_ACK_TIMEOUT),
+        )
+    }
+
+    fn start_subscription(
+        &self,
+        deadline: Instant,
+    ) -> Result<PendingSubscription, RegistrationError> {
+        let parent = (self.client_id != 0).then_some(self.client_id);
+        #[cfg(feature = "test-hooks")]
+        if self.mock_responses.is_some() {
+            let (handle, status) =
+                self.register_endpoint(parent, deadline.saturating_duration_since(Instant::now()));
+            status?;
+            return Ok(PendingSubscription {
+                deadline,
+                state: Some(Registration::Mock(handle)),
+            });
+        }
+        let pending =
+            self.scope
+                .begin_issue(&self.control_tx, parent, "subscribe_fetches", deadline)?;
+        Ok(PendingSubscription {
+            deadline,
+            state: Some(Registration::Broker(pending)),
+        })
+    }
+}
+
+enum Registration {
+    Broker(super::issuer::PendingIssue),
+    #[cfg(feature = "test-hooks")]
+    Mock(NetworkHandle),
+}
+
+/// One fetch registration. Dropping it withdraws an unfinished request.
+#[must_use]
+pub struct PendingSubscription {
+    deadline: Instant,
+    state: Option<Registration>,
+}
+
+impl PendingSubscription {
+    /// Absolute deadline for this attempt, unchanged across unrelated wakeups.
+    #[must_use]
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    /// Register the ack for non-consuming readiness with `Select::ready_deadline`.
+    /// Call [`Self::try_finish`] before waiting and after any wake or timeout.
+    /// An immediate mock or a completed attempt has no receiver.
+    pub fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> Option<usize> {
+        match self.state.as_ref()? {
+            Registration::Broker(issue) => Some(issue.registration.register(select)),
+            #[cfg(feature = "test-hooks")]
+            Registration::Mock(_) => None,
+        }
+    }
+
+    /// Only `Ok(None)` needs another turn. A terminal result consumes the attempt.
+    pub fn try_finish(&mut self) -> Result<Option<FetchSubscription>, RegistrationError> {
+        let handle = match self.state.take().ok_or(RegistrationError::Disconnected)? {
+            Registration::Broker(mut issue) => {
+                let Some(result) = issue.registration.try_receive() else {
+                    self.state = Some(Registration::Broker(issue));
+                    return Ok(None);
+                };
+                issue.endpoint.connect(result?)
+            }
+            #[cfg(feature = "test-hooks")]
+            Registration::Mock(handle) => handle,
+        };
+        FetchSubscription::install(handle).map(Some)
+    }
+
+    fn wait(self) -> Result<FetchSubscription, RegistrationError> {
+        let handle = match self.state.ok_or(RegistrationError::Disconnected)? {
+            Registration::Broker(issue) => issue.wait()?,
+            #[cfg(feature = "test-hooks")]
+            Registration::Mock(handle) => handle,
+        };
+        FetchSubscription::install(handle)
+    }
+}
+
+impl FetchSubscription {
+    fn install(handle: NetworkHandle) -> Result<Self, RegistrationError> {
         let (tx, events) = super::delivery::channel();
         handle
             .scope
@@ -61,9 +157,7 @@ impl NetworkHandle {
             .map_err(|_| RegistrationError::Disconnected)?;
         Ok(FetchSubscription { handle, events })
     }
-}
 
-impl FetchSubscription {
     /// Enqueue once. A returned ID does not imply worker assignment.
     pub fn submit(
         &self,
@@ -235,3 +329,6 @@ mod consumption_tests {
         drop(paused);
     }
 }
+
+#[cfg(test)]
+mod registration_tests;

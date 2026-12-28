@@ -150,7 +150,30 @@ impl PendingRegistration {
     }
 
     pub(super) fn receive(mut self) -> Result<RequestSender, RegistrationError> {
-        match self.ack.recv_deadline(self.deadline) {
+        let result = self.ack.recv_deadline(self.deadline);
+        self.complete(result)
+    }
+
+    pub(super) fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> usize {
+        select.recv(&self.ack)
+    }
+
+    pub(super) fn try_receive(&mut self) -> Option<Result<RequestSender, RegistrationError>> {
+        use crossbeam_channel::{RecvTimeoutError, TryRecvError};
+        let result = match self.ack.try_recv() {
+            Ok(sender) => Ok(sender),
+            Err(TryRecvError::Empty) if Instant::now() < self.deadline => return None,
+            Err(TryRecvError::Empty) => Err(RecvTimeoutError::Timeout),
+            Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+        };
+        Some(self.complete(result))
+    }
+
+    fn complete(
+        &mut self,
+        result: Result<RequestSender, crossbeam_channel::RecvTimeoutError>,
+    ) -> Result<RequestSender, RegistrationError> {
+        match result {
             Ok(sender) if Instant::now() < self.deadline => {
                 if let Some(registry) = &self.registry {
                     registry.publish(self.client_id, self.deadline)?;
