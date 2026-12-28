@@ -101,9 +101,7 @@ impl DomApiHandler for CloneNode {
         // not handle.  `clone_node_shallow_unchecked` snapshots only
         // the components in the clone-policy copy-set (TagType /
         // TextContent / CommentData / DocTypeData / Attributes /
-        // Namespace / InlineStyle / IframeData) — so dispatching an
-        // Attribute (`AttrData`), ProcessingInstruction (no payload
-        // component yet), or Window (not a Node) entity through it
+        // Namespace / InlineStyle / IframeData) — so dispatching an unsupported node
         // would yield a structurally invalid clone (NodeKind set,
         // payload missing).  ShadowRoot is rejected by spec (WHATWG
         // DOM §4.4 explicitly excludes shadow trees) and would
@@ -119,16 +117,10 @@ impl DomApiHandler for CloneNode {
             });
         }
         match dom.node_kind(this) {
-            Some(NodeKind::Attribute) => {
+            Some(NodeKind::Attribute | NodeKind::ProcessingInstruction) => {
                 return Err(DomApiError {
                     kind: DomApiErrorKind::NotSupportedError,
-                    message: "cloneNode: Attribute cloning is not yet supported".into(),
-                });
-            }
-            Some(NodeKind::ProcessingInstruction) => {
-                return Err(DomApiError {
-                    kind: DomApiErrorKind::NotSupportedError,
-                    message: "cloneNode: ProcessingInstruction cloning is not yet supported".into(),
+                    message: "cloneNode: unsupported node kind".into(),
                 });
             }
             Some(NodeKind::Window) => {
@@ -140,7 +132,7 @@ impl DomApiHandler for CloneNode {
                 // interface) that must surface as a plain
                 // TypeError, not a DOMException — DOMException is
                 // reserved for Node receivers whose operation can't
-                // be performed (e.g. Attribute / ProcessingInstruction
+                // be performed (e.g. ProcessingInstruction
                 // above) rather than for "this isn't a Node at all".
                 return Err(DomApiError {
                     kind: DomApiErrorKind::TypeError,

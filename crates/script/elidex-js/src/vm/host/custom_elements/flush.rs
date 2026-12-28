@@ -3,8 +3,10 @@
 //!
 //! `VmInner::invoke_reactions_above` runs the reactions of the elements above
 //! a mark. `VmInner::leave_element_queue` calls it when an operation ends.
-//! `VmInner::flush_ce_reactions` is the checkpoint for the backup element
-//! queue: mark 0, then the microtasks.
+//! With no script on the stack the reactions go to the backup element queue:
+//! `VmInner::defer_ce_reactions` moves them there and queues the microtask that
+//! runs them. `VmInner::flush_ce_reactions` does so for what is left at the end
+//! of a turn and performs a checkpoint.
 //!
 //! HTML §4.13.7 “invoke custom element reactions” catches and reports
 //! upgrade exceptions and invokes callbacks with exception behavior
@@ -23,14 +25,19 @@ use super::super::super::value::{JsValue, NativeContext, VmError};
 use super::super::super::VmInner;
 
 impl VmInner {
-    /// Run every pending custom element reaction, then the microtasks if a
-    /// reaction ran. A no-op when `HostData` is unbound.
+    /// Move every pending custom element reaction to the backup element queue,
+    /// and perform a microtask checkpoint if its microtask is queued. What is
+    /// pending here was queued by a change to the DOM that no operation of a
+    /// script made. A no-op when `HostData` is unbound.
     pub(crate) fn flush_ce_reactions(&mut self) {
-        if self.invoke_reactions_above(0)
-            || self
-                .host_data
-                .as_deref()
-                .is_some_and(|h| h.is_bound() && h.ce_element_queues.processing_backup())
+        if !self.is_bound() {
+            return;
+        }
+        self.defer_ce_reactions(0);
+        if self
+            .host_data
+            .as_deref()
+            .is_some_and(|h| h.ce_element_queues.processing_backup())
         {
             self.drain_microtasks();
         }
@@ -92,36 +99,29 @@ impl VmInner {
 
     /// Run the reactions of the elements above `mark`, one element's queue to
     /// its end before the next element's, until no element is left above it.
-    /// Returns whether a reaction ran. Runs no microtasks.
+    /// Runs no microtasks.
     ///
     /// A reaction can queue others: on the element whose queue is running, or
     /// (an upgrade) on an element that is listed again. The operations a
     /// callback calls have emptied their own queues when they return.
-    fn invoke_reactions_above(&mut self, mark: usize) -> bool {
-        let mut ran = false;
-        loop {
-            let Some(host) = self.host_data.as_deref().filter(|h| h.is_bound()) else {
-                return ran;
-            };
+    fn invoke_reactions_above(&mut self, mark: usize) {
+        while let Some(host) = self.host_data.as_deref().filter(|h| h.is_bound()) {
             #[cfg(test)]
             RUNS.with(|n| n.set(n.get() + 1));
             let elements = host.ce_element_queues.take_above(mark);
             if elements.is_empty() {
-                return ran;
+                return;
             }
-            ran |= self.invoke_elements(elements);
+            self.invoke_elements(elements);
         }
     }
 
-    fn invoke_elements(&mut self, elements: Vec<Entity>) -> bool {
-        let mut ran = false;
+    fn invoke_elements(&mut self, elements: Vec<Entity>) {
         for entity in elements {
             while let Some(reaction) = self.take_next_ce_reaction(entity) {
-                ran = true;
                 let _ = invoke_one(self, reaction);
             }
         }
-        ran
     }
 
     /// Remove the oldest reaction of `entity`; `None` when there is none, or

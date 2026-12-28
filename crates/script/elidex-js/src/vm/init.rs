@@ -247,6 +247,8 @@ impl Vm {
                 global_declarative: super::global_env::GlobalDeclarativeRecord::default(),
                 completion_value: JsValue::Undefined,
                 saved_completion_stack: Vec::new(),
+                #[cfg(test)]
+                console_lines: Vec::new(),
                 current_exception: JsValue::Undefined,
                 rng_state: {
                     // Seed from OS-RNG via RandomState so each Vm gets a

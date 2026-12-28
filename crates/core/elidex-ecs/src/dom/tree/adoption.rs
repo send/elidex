@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::super::mutation_event::{AdoptedContents, MutationEvent};
 use super::{EcsDom, TemplateContentsWalk};
-use crate::components::{AttrEntityCache, ShadowRoot};
+use crate::components::ShadowRoot;
 use crate::NodeKind;
 use hecs::Entity;
 
@@ -15,8 +15,7 @@ impl EcsDom {
     /// parent, remove it (firing [`MutationEvent::Remove`] on the old parent).
     /// Step 3, when `document` is not oldDocument, for each
     /// shadow-including inclusive descendant: 3.1 its node document becomes
-    /// `document`; 3.3.1 so does that of each of its attributes (the Attr
-    /// entities materialized in its [`AttrEntityCache`]); 3.4 the adopting
+    /// `document`; 3.4 the adopting
     /// steps — a `<template>`'s contents are adopted into the *appropriate
     /// template contents owner document* of `document` (HTML §4.12.3 template
     /// *adopting steps* 1–2: the walk visits them,
@@ -110,9 +109,8 @@ impl EcsDom {
         true
     }
 
-    /// *Adopt* step 3 (3.1, 3.3.1, 3.4): stamp `root`, every
-    /// shadow-including descendant and every template's contents, and the
-    /// Attr entities each visited element has materialized. Uncapped in depth
+    /// *Adopt* step 3 (3.1, 3.4): stamp `root`, every
+    /// shadow-including descendant and every template's contents. Uncapped in depth
     /// and breadth. Returns the contents segments in walk order.
     ///
     /// Each contents fragment the walk reaches is the root of a nested
@@ -126,8 +124,7 @@ impl EcsDom {
     /// shadow-including descendants outside contents) keeps `document`, even
     /// when the root is itself a contents fragment (`X.adoptNode(tpl.content)`
     /// adopts it into X). The fragment is **skipped** — no stamp on it or on
-    /// any node whose innermost contents fragment is skipped, no Attr
-    /// re-home, no segment — when `old == new` (the nested adopt's step 3
+    /// any node whose innermost contents fragment is skipped, no segment — when `old == new` (the nested adopt's step 3
     /// guard) or its template's innermost contents fragment is skipped.
     /// Otherwise it records a segment whose pair is `None` when `old` is
     /// `None` or the template lies in a `None` segment (`root_pair` false
@@ -173,7 +170,7 @@ impl EcsDom {
         // allocate).
         if templates.is_empty() {
             for node in nodes {
-                self.stamp_node_and_attrs(node, document);
+                self.stamp_node(node, document);
             }
             return Vec::new();
         }
@@ -212,7 +209,7 @@ impl EcsDom {
             };
             segment_of.insert(node, segment);
             if let Segment::Live { document, .. } = segment {
-                self.stamp_node_and_attrs(node, document);
+                self.stamp_node(node, document);
             }
         }
         contents
@@ -225,21 +222,11 @@ impl EcsDom {
             .or_else(|| self.world.get::<&ShadowRoot>(node).ok().map(|sr| sr.host))
     }
 
-    /// Stamp `node` and the Attr entities it has materialized with
-    /// `document` (*adopt* steps 3.1 and 3.3.1).
-    fn stamp_node_and_attrs(&mut self, node: Entity, document: Entity) {
+    fn stamp_node(&mut self, node: Entity, document: Entity) {
         if self.get_associated_document(node) != Some(document) {
             self.release_images(node);
         }
         let _ = self.set_associated_document(node, document);
-        let attrs: Vec<Entity> = self
-            .world
-            .get::<&AttrEntityCache>(node)
-            .map(|cache| cache.entries.values().copied().collect())
-            .unwrap_or_default();
-        for attr in attrs {
-            let _ = self.set_associated_document(attr, document);
-        }
     }
 
     /// How many times the *adopt* walk has run on this DOM (C0b's walk

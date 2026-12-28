@@ -706,25 +706,21 @@ fn detached_transition_cancels_once_and_reinsertion_retains_the_full_id() {
     assert!(frames(&p).is_empty());
 }
 
-/// Runs `main`'s `setup` listener in the middle of a frame.
+/// Calls the global function `setup` in the middle of a frame. It is no callback
+/// of the page, so its microtasks stay pending.
 #[allow(unsafe_code)]
-fn call_setup_listener(p: &mut PipelineResult) {
-    use elidex_script_session::{EventListeners, HostDriver, ScriptContext, ScriptEngine};
-    let target = p.dom.query_by_tag("main")[0];
-    let id = p
-        .dom
-        .world()
-        .get::<&EventListeners>(target)
-        .unwrap()
-        .matching("setup", false)[0];
-    let mut event = DispatchEvent::new_composed("setup", target);
+fn call_setup_function(p: &mut PipelineResult) {
+    use elidex_js::vm::value::JsValue;
+    use elidex_script_session::{HostDriver, ScriptContext};
     let mut ctx = ScriptContext::new(&mut p.session, &mut p.dom, p.document);
     // SAFETY: the exclusive pipeline borrow is held throughout this bracket.
     unsafe {
-        p.runtime.with_bound(&mut ctx, |engine, ctx| {
-            engine
-                .call_listener(id, &mut event, target, false, false, ctx)
-                .unwrap();
+        p.runtime.with_bound(&mut ctx, |engine, _| {
+            let vm = engine.vm();
+            let Some(JsValue::Object(setup)) = vm.get_global("setup") else {
+                panic!("setup is a function");
+            };
+            vm.call(setup, JsValue::Undefined, &[]).unwrap();
         });
     }
 }
@@ -733,10 +729,11 @@ fn call_setup_listener(p: &mut PipelineResult) {
 fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
     let mut p = build_pipeline_interactive("<main></main>", "");
     let origin = clock(&mut p);
-    eval(&mut p, "var m=document.querySelector('main'); m.addEventListener('setup',()=>{Promise.reject(1)}); window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
-    p.after_animation_production(call_setup_listener);
+    eval(&mut p, "var m=document.querySelector('main'); globalThis.setup=()=>{Promise.reject(1);queueMicrotask(()=>m.setAttribute('checkpoint','1'))}; window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
+    p.after_animation_production(call_setup_function);
     assert!(!p.advance_animation_frame(origin + Duration::from_millis(16)));
     let m = p.dom.query_by_tag("main")[0];
+    assert_eq!(p.dom.get_attribute(m, "checkpoint"), Some("1".into()));
     assert_eq!(p.dom.get_attribute(m, "reported"), None, "a later task");
     assert!(p.run_queued_tasks());
     assert_eq!(p.dom.get_attribute(m, "reported"), Some("1".into()));
@@ -766,9 +763,9 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     );
     let origin = clock(&mut p);
     p.advance_animation_frame(origin + Duration::from_millis(500));
-    eval(&mut p,"var t=document.getElementById('t'); t.addEventListener('setup',()=>queueMicrotask(()=>{document.body.append('x','y')})); t.addEventListener('animationend',()=>{t.setAttribute('ended','1');document.body.append('a','b')});");
+    eval(&mut p,"var t=document.getElementById('t'); globalThis.setup=()=>queueMicrotask(()=>{document.body.append('x','y')}); t.addEventListener('animationend',()=>{t.setAttribute('ended','1');document.body.append('a','b')});");
     p.dom.set_before_despawn(capture);
-    p.after_animation_production(call_setup_listener);
+    p.after_animation_production(call_setup_function);
     let end = origin + Duration::from_secs(1);
     assert!(p.advance_animation_frame(end));
     let first = frames(&p);

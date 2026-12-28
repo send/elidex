@@ -306,7 +306,9 @@ fn end_with_waiting(started: bool, script: &str) -> (Page, Vm, Rc<IdbBackend>) {
             );
         }
         vm.inner
-            .invoke_callback(go, super::super::value::JsValue::Undefined, &[])
+            .invoke_callback(go, super::super::value::JsValue::Undefined, &[], |_, v| {
+                Ok(v)
+            })
             .unwrap();
         vm.inner.drain_microtasks();
         assert!(

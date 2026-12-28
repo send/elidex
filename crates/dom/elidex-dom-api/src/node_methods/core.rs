@@ -4,7 +4,7 @@
 //! `compareDocumentPosition` and `isEqualNode` are marshalling-only
 //! delegates over [`elidex_ecs::EcsDom::compare_document_position`] /
 //! [`elidex_ecs::EcsDom::nodes_equal`].  Algorithmic concerns
-//! (bitmask construction, Attr-vs-Attr handling, light-tree
+//! (bitmask construction, light-tree
 //! traversal, deep equality) live in `elidex-ecs` per the CLAUDE.md
 //! Layering mandate.
 
@@ -51,7 +51,7 @@ impl DomApiHandler for Contains {
 ///
 /// Marshalling-only: delegates to
 /// [`elidex_ecs::EcsDom::compare_document_position`] for the actual
-/// algorithm (bitmask, Attr-substitute-ownerElement, light-tree
+/// algorithm (bitmask, light-tree
 /// traversal, disconnected entity-bits ordering).
 pub struct CompareDocumentPosition;
 

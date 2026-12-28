@@ -329,11 +329,10 @@ fn current_target_is_the_this_binding_for_the_listener() {
 }
 
 #[test]
-fn microtask_scheduled_inside_listener_fires_on_next_run_microtasks() {
-    // Mirrors the shared dispatch core's pattern (HTML §8.1.7.3
-    // microtask checkpoint after each listener) — verifies that the
-    // VM's microtask queue is correctly populated by user JS during
-    // the listener body and drained by `engine.run_microtasks(ctx)`.
+fn microtask_scheduled_inside_listener_runs_before_call_listener_returns() {
+    // HTML §8.1.4.4 clean up after running script, step 3: the stack is empty
+    // when the listener has returned, so its microtasks run then, and not
+    // inside the listener's body.
     let mut engine = ElidexJsEngine::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -352,6 +351,7 @@ fn microtask_scheduled_inside_listener_fires_on_next_run_microtasks() {
             Promise.resolve().then(function () {
                 globalThis.__fired__ = true;
             });
+            globalThis.__in_body__ = globalThis.__fired__;
         }",
             listener_id,
         );
@@ -361,31 +361,13 @@ fn microtask_scheduled_inside_listener_fires_on_next_run_microtasks() {
             Ok(())
         );
 
-        // Inside the listener body the microtask is queued but not yet
-        // run — verify it is still pending right after `call_listener`.
-        let pre = engine
-            .vm()
-            .get_global("__fired__")
-            .expect("__fired__ must be initialised by the listener");
-        assert_eq!(
-            pre,
-            JsValue::Boolean(false),
-            "microtask must NOT fire synchronously inside listener body"
-        );
-
-        // The shared dispatch loop calls engine.run_microtasks(ctx) after
-        // each listener; mirror that explicitly.
-        engine.run_microtasks(ctx);
-
-        let post = engine
-            .vm()
-            .get_global("__fired__")
-            .expect("__fired__ must persist");
-        assert_eq!(
-            post,
-            JsValue::Boolean(true),
-            "Promise.resolve().then() callback must fire on engine.run_microtasks"
-        );
+        for (name, expected) in [("__in_body__", false), ("__fired__", true)] {
+            assert_eq!(
+                engine.vm().get_global(name),
+                Some(JsValue::Boolean(expected)),
+                "{name}"
+            );
+        }
     });
 }
 

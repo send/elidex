@@ -83,10 +83,6 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
         Box::new(super::char_data::CreateDocumentFragment),
     );
     reg("createComment", Box::new(super::char_data::CreateComment));
-    reg(
-        "createAttribute",
-        Box::new(super::char_data::CreateAttribute),
-    );
 
     // --- Document properties ---
     reg("document.URL.get", Box::new(super::GetDocumentUrl));
@@ -137,16 +133,6 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("className.set", Box::new(super::SetClassName));
     reg("id.get", Box::new(super::GetId));
     reg("id.set", Box::new(super::SetId));
-
-    // --- Attr node ---
-    reg("getAttributeNode", Box::new(super::GetAttributeNode));
-    reg("setAttributeNode", Box::new(super::SetAttributeNode));
-    reg("removeAttributeNode", Box::new(super::RemoveAttributeNode));
-    reg("attr.name.get", Box::new(super::GetAttrName));
-    reg("attr.value.get", Box::new(super::GetAttrValue));
-    reg("attr.value.set", Box::new(super::SetAttrValue));
-    reg("attr.ownerElement.get", Box::new(super::GetOwnerElement));
-    reg("attr.specified.get", Box::new(super::GetAttrSpecified));
 
     // --- Element — content ---
     reg("textContent.get", Box::new(super::GetTextContentNodeKind));
@@ -562,7 +548,6 @@ mod tests {
             "adoptNode",
             "createDocumentFragment",
             "createComment",
-            "createAttribute",
             "appendChild",
             "insertBefore",
             "removeChild",
@@ -661,6 +646,23 @@ mod tests {
             "doctype.name.get",
             "doctype.publicId.get",
             "doctype.systemId.get",
+            "getClientRects",
+            "scrollIntoView",
+        ];
+        for name in expected {
+            assert!(
+                registry.resolve(name).is_some(),
+                "handler '{name}' not found in DOM registry"
+            );
+        }
+    }
+
+    #[test]
+    fn attr_wrappers_are_handled_only_by_the_vm() {
+        let registry = create_dom_registry();
+        assert!(registry.resolve("getAttribute").is_some());
+        for name in [
+            "createAttribute",
             "getAttributeNode",
             "setAttributeNode",
             "removeAttributeNode",
@@ -669,13 +671,10 @@ mod tests {
             "attr.value.set",
             "attr.ownerElement.get",
             "attr.specified.get",
-            "getClientRects",
-            "scrollIntoView",
-        ];
-        for name in expected {
+        ] {
             assert!(
-                registry.resolve(name).is_some(),
-                "handler '{name}' not found in DOM registry"
+                registry.resolve(name).is_none(),
+                "unexpected handler {name}"
             );
         }
     }

@@ -528,18 +528,15 @@ impl Vm {
     /// Deliver session-level `MutationRecord`s to every registered
     /// `MutationObserver` (WHATWG DOM §4.3).
     ///
-    /// This is an **embedder API** — the VM does not auto-deliver
-    /// mutation records.  Embedders call this once per script-task
-    /// boundary so callbacks fire as part of the WHATWG "queue a
-    /// mutation observer microtask" semantics.  Standalone tests
-    /// must call this explicitly between mutating the DOM and
-    /// asserting on observer side effects.
+    /// This is an **embedder API** for records of changes that the
+    /// embedder made; the VM queues those of a script's changes itself.
     ///
-    /// Each session record is fed to the registry via
-    /// `MutationObserverRegistry::notify`, with a closure that
-    /// walks `EcsDom::get_parent` to test subtree-ancestry
-    /// matches.  After every record is queued, observers with
-    /// pending records are drained one at a time, their records
+    /// Each record queues what the DOM algorithm of its kind queues, in
+    /// that algorithm's order: the custom element reactions on the backup
+    /// element queue (HTML §4.13.7) and, if an observer is interested, the
+    /// record with the microtask of "notify mutation observers".  One
+    /// microtask checkpoint then runs both.  In that microtask the observers
+    /// with pending records are taken one at a time, their records
     /// marshalled into JS via `mutation_record_to_js`, and their
     /// callback invoked with `(records, observer)`.  Re-entrant
     /// `mo.observe(other, ...)` / `mo.disconnect()` from inside a
@@ -548,21 +545,19 @@ impl Vm {
     /// always a fresh borrow (no nested mutation in a single
     /// borrow).
     ///
-    /// Trailing microtask checkpoint runs so any
-    /// `Promise.resolve().then(...)` queued from a callback fires
-    /// before this call returns — matches the `eval` /
-    /// `tick_network` policy.
+    /// What a callback queues with `Promise.resolve().then(...)` runs
+    /// in the same checkpoint, after the callbacks of all observers.
     ///
-    /// While bound, the trailing microtask checkpoint runs
+    /// While bound, the microtask checkpoint runs
     /// unconditionally — even when no records are queued and no
     /// observers have pending records on entry — to keep the
     /// embedder API uniform across script-task boundaries (the
     /// cost of an empty drain is negligible).  Post-unbind the
     /// implementation early-returns before any work, including the
     /// microtask drain, because no JS executes while the VM is
-    /// unbound.  Callbacks that throw are reported via `eprintln!`
-    /// and do not propagate (matches the boa-side behaviour and
-    /// "report" semantics in HTML §8.1.4.6).
+    /// unbound.  Callbacks that throw are reported on the console
+    /// stand-in (stderr) and do not propagate ("report" semantics in
+    /// HTML §8.1.4.6).
     #[cfg(feature = "engine")]
     pub fn deliver_mutation_records(&mut self, records: &[elidex_script_session::MutationRecord]) {
         self.inner.deliver_mutation_records(records);
@@ -581,10 +576,10 @@ impl Vm {
     /// [`elidex_api_observers::resize::ResizeObserverRegistry::gather_observations`]
     /// against the bound `EcsDom`'s current `LayoutBox` components.
     ///
-    /// Trailing microtask checkpoint runs so any `.then` chained from
-    /// a callback fires before this call returns.  Post-unbind early-
-    /// returns before any work.  Callbacks that throw are reported via
-    /// `eprintln!` and do not propagate.
+    /// The microtasks of each callback run before the next callback, and
+    /// a checkpoint runs at the end too.  Post-unbind early-
+    /// returns before any work.  Callbacks that throw are reported on the
+    /// console stand-in (stderr), after their microtasks, and do not propagate.
     ///
     /// Currently a cutover-ready API: the boa-driven shell still
     /// invokes the boa-side
