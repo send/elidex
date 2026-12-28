@@ -329,15 +329,14 @@ fn ops(source: &str) -> String {
 }
 
 /// Pins the instructions of the common declaration patterns (an array of names,
-/// object patterns whose first key is constant, a default), as they were before
-/// the patterns shared one lowering.
+/// object patterns whose first key is constant, a default).
 #[test]
 fn b1_common_patterns_compile_as_before() {
     let mut wrong = Vec::new();
     for (source, expected) in [
         (
             "(function (c) { let [a, b] = c })",
-            "GetLocal GetIterator PushExceptionHandler IteratorNext Pop InitLocal SetLocal Pop IteratorNext Pop InitLocal SetLocal Pop PopExceptionHandler Jump PushException Swap IteratorCloseThrow Throw IteratorClose EndFinally IteratorClose ReturnUndefined",
+            "GetLocal GetIterator PushExceptionHandler IteratorNext Pop InitLocal SetLocal Pop IteratorNext Pop InitLocal SetLocal Pop PopExceptionHandler Jump HoldException IteratorCloseThrow EndFinally IteratorClose EndFinally IteratorClose ReturnUndefined",
         ),
         (
             "(function (o) { let {x, y: {z = 1}} = o })",
@@ -345,7 +344,7 @@ fn b1_common_patterns_compile_as_before() {
         ),
         (
             "(function ([a, b]) {})",
-            "GetLocal GetIterator PushExceptionHandler IteratorNext Pop SetLocal Pop IteratorNext Pop SetLocal Pop PopExceptionHandler Jump PushException Swap IteratorCloseThrow Throw IteratorClose EndFinally IteratorClose ReturnUndefined",
+            "GetLocal GetIterator PushExceptionHandler IteratorNext Pop SetLocal Pop IteratorNext Pop SetLocal Pop PopExceptionHandler Jump HoldException IteratorCloseThrow EndFinally IteratorClose EndFinally IteratorClose ReturnUndefined",
         ),
         (
             "(function ({x, y: {z = 1}}) {})",

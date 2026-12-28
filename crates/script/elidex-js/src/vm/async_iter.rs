@@ -2,7 +2,7 @@
 //! explicitly so the frame owns every live operand across a suspension.
 use super::coerce::{to_boolean, to_object};
 use super::dispatch_iter::CloseCompletion;
-use super::natives_promise::{create_promise, settle_promise};
+use super::natives_promise::{create_promise, reject_with_error, settle_promise};
 use super::natives_promise_reaction::then_impl_internal;
 use super::natives_promise_resolve::promise_resolve;
 use super::shape::ROOT_SHAPE;
@@ -207,8 +207,7 @@ fn adapter(
     scope.stack.push(JsValue::Object(capability));
     let vm = &mut *scope;
     if let Err(error) = vm.adapter_call(this, args, method, capability) {
-        let reason = vm.vm_error_to_thrown(&error);
-        settle_promise(vm, capability, true, reason)?;
+        let _ = reject_with_error(vm, capability, &error);
     }
     Ok(JsValue::Object(capability))
 }

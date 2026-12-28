@@ -152,7 +152,7 @@ Rule: CLAUDE.md § "Layering mandate" — "Core vs compat split" 段落 (elidex-
 
 - `[both]` `// stub:` / `// minimal v1` / `// for now` / `// quick fix` / `// temporary` / `// placeholder` 等 marker (diff: code、plan: 文中 phrase)
 - `[diff]` `unimplemented!()` / `todo!()` macro 追加 (existing 除外)
-- `[both]` page content (script / markup / CSS / network の応答。PM 976 が PM 584 (5) の「script」を広げた) から作れる条件で engine を abort させる release の経路 (`[diff]`: コード、`[plan]`: memo の設計に page content から到達できる release の abort がある)。例: `assert!` / `panic!` / `unreachable!` / `expect` / test の外の `.unwrap()` / 添字の境界外 / `RefCell` の二重借用 / `process::abort` (語の一覧は例で、母集団は性質で決める)。「到達不能」の証拠は、assert のそばの comment に書いた command (gate が読む diff の中。plan では memo)。示した内部不変条件は assert 可。既定の severity は IMP。ただし到達が test か repro で実証された abort は CRIT (こちらが優先)。それ以外で「到達不能」の証拠を満たさない経路は driver が PM に調停を上げ、PM が裁くまで IMP のまま (PM 584 (5) / PM 973 / PM 976)
+- `[both]` page content (script / markup / CSS / network の応答。PM 976 が PM 584 (5) の「script」を広げた) から作れる条件で engine を abort させる release の経路 (`[diff]`: コード、`[plan]`: memo の設計に page content から到達できる release の abort がある)。例: `assert!` / `panic!` / `unreachable!` / `expect` / test の外の `.unwrap()` / 添字の境界外 / `RefCell` の二重借用 / `process::abort` (語の一覧は例で、母集団は性質で決める)。「到達不能」の証拠は、assert のそばの comment に書いた command (gate が読む diff の中。plan では memo)。示した内部不変条件は assert 可。既定の severity は IMP。ただし到達が test か repro で実証された abort は CRIT (こちらが優先)。それ以外で「到達不能」の証拠を満たさない経路は driver が architect に上げ (`/drive` §2)、裁定が返るまで IMP のまま (PM 584 (5) / PM 973 / PM 976 / PM 4386)
 - `[both]` An added `TODO` / `FIXME` names no receiver (a slot ID or the receiving memo's `file:line`, `CLAUDE.md:30`), or names one that does not carry the deferral. Diff: `context-check.md` (Step 1) lists two groups. Plan (no `context-check.md`): find the added markers and judge each receiver by hand. Every group-(a) line (no receiver) is a finding. Judge every group-(b) receiver: MISSING / SHORT ones are findings; for OK ones judge that the receiver really carries the deferral; slot-ID receivers are judged with the slot section.
 - `[both]` "later" / "future PR" / "M4-13" 等の deferral 言及で defer slot 引用無し
 - `[both]` Shim / fallback / backwards-compat wrapper 追加
@@ -172,7 +172,7 @@ Rule: CLAUDE.md § "Layering mandate" — "Core vs compat split" 段落 (elidex-
 ```
 [CRIT|IMP|MIN|FP] <file:line | plan-memo §section> — <marker>: "<excerpt>"
   Required action: (a) 該当 spec gap に defer slot 立てて引用 OR (b) 本 PR / plan 内で proper 実装 OR (c) inline TODO 削除 + accept-as-is justify
-  (release abort の finding は上と別: (a) error の経路に直す OR (b) 到達不能を comment の command で示す OR (c) PM の調停)
+  (release abort の finding は上と別: (a) error の経路に直す OR (b) 到達不能を comment の command で示す OR (c) architect の裁定)
 ```
 
 ---

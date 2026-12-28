@@ -498,8 +498,7 @@ pub(in crate::vm) fn native_import_scripts(
         )
         .map_err(|_| failed())?;
 
-        let script = crate::compiler::compile_script(&source, ctx.vm.compile_options())?;
-        ctx.vm.run_script(script)?;
+        ctx.vm.evaluate_classic_script(&source, false)?;
     }
 
     Ok(JsValue::Undefined)

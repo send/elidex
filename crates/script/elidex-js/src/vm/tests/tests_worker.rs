@@ -471,6 +471,24 @@ fn import_scripts_rethrows_a_refused_declaration() {
     );
 }
 
+/// The error is made before the script has code; its script is the imported one
+/// all the same, and not the one that called `importScripts`.
+#[test]
+fn an_imported_script_that_does_not_parse_is_the_script_of_its_exception() {
+    let helper = "https://example.com/app/helper.js";
+    let response = js_response(helper, "application/javascript", b"let let");
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Ok(response),
+        )])));
+        let source = "importScripts('helper.js')";
+        let error = vm.inner.run_classic_script(source, true).unwrap_err();
+        let script = error.script.get();
+        assert!(script.is_some() && !vm.inner.has_muted_errors(script));
+    });
+}
+
 /// Every URL is converted and parsed before the first one is fetched (HTML §10.3.1 step 5).
 #[test]
 fn import_scripts_parses_every_url_first() {

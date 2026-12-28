@@ -67,6 +67,7 @@ mod response_install;
 
 pub(super) use response_install::create_response_from_net;
 
+use super::super::natives_promise::reject_with_error;
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
@@ -126,8 +127,7 @@ fn native_fetch(
     let prepared = match prepare_request(ctx, args, Operation::Fetch) {
         Ok(request) => request,
         Err(err) => {
-            let reason = ctx.vm.vm_error_to_thrown(&err);
-            reject_promise_sync(ctx.vm, promise, reason);
+            let _ = reject_with_error(ctx.vm, promise, &err);
             return Ok(JsValue::Object(promise));
         }
     };
@@ -145,8 +145,7 @@ fn native_fetch(
     let (request, cors_meta) = match build_net_request(ctx, prepared) {
         Ok(pair) => pair,
         Err(err) => {
-            let reason = ctx.vm.vm_error_to_thrown(&err);
-            reject_promise_sync(ctx.vm, promise, reason);
+            let _ = reject_with_error(ctx.vm, promise, &err);
             return Ok(JsValue::Object(promise));
         }
     };
@@ -156,8 +155,7 @@ fn native_fetch(
     // never wired up a broker.
     let Some(handle) = ctx.vm.network_handle.clone() else {
         let err = VmError::type_error("Failed to fetch: no NetworkHandle installed on this VM");
-        let reason = ctx.vm.vm_error_to_thrown(&err);
-        reject_promise_sync(ctx.vm, promise, reason);
+        let _ = reject_with_error(ctx.vm, promise, &err);
         return Ok(JsValue::Object(promise));
     };
 
