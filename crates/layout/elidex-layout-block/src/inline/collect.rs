@@ -5,6 +5,7 @@ use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, TextContent};
 use elidex_plugin::{ComputedStyle, Display, EdgeSizes, Position, TextTransform, WhiteSpace};
 use elidex_text::apply_text_transform;
 
+use super::line_start::{settle_line_starts, store_ancestor, Level};
 use super::whitespace::{collapse_inline_whitespace, collapses_away};
 use super::{InlineItem, StyledRun};
 use crate::MAX_LAYOUT_DEPTH;
@@ -128,6 +129,8 @@ struct Around {
     reference: Option<f32>,
     /// The largest line advance of the block container and the inline boxes around.
     strut: f32,
+    /// The box of `box_element`.
+    level: Level,
 }
 
 impl Around {
@@ -145,6 +148,7 @@ impl Around {
         Self {
             box_element: element,
             strut: self.strut.max(advance),
+            level: Level(self.level.0 + 1, style.white_space),
             ..self
         }
     }
@@ -250,6 +254,7 @@ pub(crate) fn collect_inline_items(
         root_horizontal: parent_style.writing_mode.is_horizontal(),
         reference,
         strut: 0.0,
+        level: Level(0, parent_style.white_space),
     };
     collect_inline_items_inner(
         dom,
@@ -261,9 +266,11 @@ pub(crate) fn collect_inline_items(
         top_level_key,
         &mut candidate_keys,
         around.within(parent_entity, parent_style),
+        &mut { Level::NONE },
         track_source,
     );
     collapse_inline_whitespace(&mut items, track_source);
+    settle_line_starts(&mut items);
     apply_text_transforms(&mut items);
     // `top_level_key` (render's `run[0]`) is the justification target group:
     // `text-align: justify` distributes free space over the top-level run group only
@@ -382,12 +389,16 @@ fn collect_inline_items_inner(
     // (every run-parent's raw direct children) — the caller's staleness clear set.
     candidate_keys: &mut Vec<Entity>,
     around: Around,
+    // The shallowest box visited since the last item: the nearest common ancestor of that item
+    // and the next one.
+    since: &mut Level,
     track_source: bool,
 ) {
     if depth >= MAX_LAYOUT_DEPTH {
         return;
     }
     for &child in children {
+        *since = since.shallower(around.level);
         if let Some(style) = crate::try_get_style(dom, child) {
             let kind = inline_child(dom, child, &style);
             if kind == InlineChild::Hidden {
@@ -422,6 +433,7 @@ fn collect_inline_items_inner(
                     block_size: 0.0,
                     group_key,
                     positioned: matches!(style.position, Position::Relative | Position::Sticky),
+                    before: std::mem::replace(since, around.level),
                 });
                 continue;
             }
@@ -453,6 +465,7 @@ fn collect_inline_items_inner(
                             &style,
                             group_key,
                         )));
+                        store_ancestor(items, since, around.level);
                     }
                 }
                 continue;
@@ -466,6 +479,7 @@ fn collect_inline_items_inner(
                 let mut run =
                     StyledRun::from_style(child, child, child, String::from("\n"), &style, None);
                 run.white_space = WhiteSpace::PreLine;
+                run.before = std::mem::replace(since, around.level);
                 items.push(InlineItem::Text(run));
                 continue;
             }
@@ -499,6 +513,7 @@ fn collect_inline_items_inner(
                 child_group,
                 candidate_keys,
                 within,
+                since,
                 track_source,
             );
             let empty_box = around
@@ -527,6 +542,7 @@ fn collect_inline_items_inner(
                     parent_style,
                     group_key,
                 )));
+                store_ancestor(items, since, around.level);
             }
         }
     }

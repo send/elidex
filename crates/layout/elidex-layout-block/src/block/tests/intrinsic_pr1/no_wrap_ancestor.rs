@@ -267,8 +267,19 @@ fn an_element_without_a_box_is_no_common_ancestor() {
             // Its text still has its own `white-space`, which decides at its space.
             (
                 Normal,
-                &[Contents(NoWrap, &[Text("AA ")]), Text("BB")],
+                &[Span(
+                    Normal,
+                    &[Contents(NoWrap, &[Text("AA ")]), Text("BB")],
+                )],
                 &[&[T("AA "), T("BB")]],
+            ),
+            (
+                Normal,
+                &[Span(
+                    Normal,
+                    &[Contents(NoWrap, &[Atomic(20.0), Atomic(30.0)])],
+                )],
+                &[&[A(20.0)], &[A(30.0)]],
             ),
         ],
     );
@@ -323,21 +334,20 @@ fn preserved_spaces_decide_as_the_spaces_of_their_box() {
                 &[Span(Pre, &[Text("AA ")]), Span(NoWrap, &[Text("BB")])],
                 &[&[T("AA ")], &[T("BB")]],
             ),
-            // No line starts at a space (UAX #14 LB7), and `pre` does not wrap after it.
-            (
-                Normal,
-                &[Text("AA"), Span(Pre, &[Text(" BB")])],
-                &[&[T("AA"), T(" BB")]],
-            ),
-            (
-                Normal,
-                &[Text("CCC "), Span(Pre, &[Text(" BB")])],
-                &[&[T("CCC "), T(" BB")]],
-            ),
             (
                 NoWrap,
                 &[Span(PreWrap, &[Text("AA ")]), Text("BB")],
                 &[&[T("AA")], &[T("BB")]],
+            ),
+            // The last space decides, and the one before it takes room.
+            (
+                Normal,
+                &[
+                    Span(PreWrap, &[Text("CCC ")]),
+                    Span(NoWrap, &[Text(" ")]),
+                    Text("BB"),
+                ],
+                &[&[T("CCC "), T(" "), T("BB")]],
             ),
         ],
     );

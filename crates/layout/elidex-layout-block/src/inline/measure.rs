@@ -13,8 +13,7 @@ use crate::IntrinsicSizes;
 /// Min-content and max-content inline sizes of the items of one inline run (CSS Sizing 3
 /// §5.1), on the inline axis `axis` of the run's formatting context.
 ///
-/// `items` is the list [`super::collect_inline_items`] returned, the list layout packs, and
-/// `parent` the `white-space` of their block container.
+/// `items` is the list [`super::collect_inline_items`] returned, the list layout packs.
 /// `atomic` gives the outer contribution of an atomic inline on this context's inline axis.
 ///
 /// The items are cut into forced lines at each forced break. Max-content is the largest
@@ -31,7 +30,6 @@ use crate::IntrinsicSizes;
 /// min-content: the result's `min_content` is 0 and its max is floored by zero alone.
 pub(crate) fn inline_content_sizes(
     items: &[InlineItem],
-    parent: WhiteSpace,
     font_db: &FontDatabase,
     axis: ShapeAxis,
     wanted: Wanted,
@@ -47,7 +45,7 @@ pub(crate) fn inline_content_sizes(
     let mut widest = 0.0_f32;
     let mut line = 0.0_f32;
     for item in items {
-        if item.can_start_line(parent) {
+        if item.can_start_line() {
             min = min.max(std::mem::take(&mut piece).1);
         }
         match item {
@@ -63,18 +61,20 @@ pub(crate) fn inline_content_sizes(
                     let full = width(shown);
                     line += full;
                     if want_min && allows_soft_wraps(run.white_space) {
-                        // Min-content: each word is measured on its own.
+                        // Min-content: each word is measured on its own. The first joins the
+                        // open piece if no space is before it.
+                        let mut joins = !shown.starts_with(is_collapsible_space);
                         for word in shown.split_whitespace() {
                             #[cfg(test)]
                             WORD_MEASURES.set(WORD_MEASURES.get() + 1);
-                            min = min.max(piece.1);
-                            piece = (width(word), 0.0);
+                            if !std::mem::take(&mut joins) {
+                                min = min.max(std::mem::take(&mut piece).1);
+                            }
+                            piece.0 += width(word);
                             piece.1 = piece.0;
                         }
                         // The space after the last word counts if an item joins that word.
-                        if !allows_soft_wraps(parent) {
-                            piece.0 += width(&shown[shown.trim_end().len()..]);
-                        }
+                        piece.0 += width(&shown[shown.trim_end().len()..]);
                     } else if want_min && !shown.is_empty() {
                         // Preserved spaces stay at the end of a line.
                         let kept = shown.trim_end_matches(is_collapsible_space);

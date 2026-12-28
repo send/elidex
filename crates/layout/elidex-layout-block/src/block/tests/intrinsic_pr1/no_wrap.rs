@@ -114,7 +114,7 @@ fn text_that_does_not_wrap_is_one_piece_in_a_vertical_writing_mode() {
 }
 
 #[test]
-fn a_run_joins_what_is_before_it_only_in_a_parent_that_does_not_wrap() {
+fn a_run_joins_what_is_before_it_where_no_line_can_start() {
     check(
         "text runs",
         WritingMode::HorizontalTb,
@@ -127,7 +127,7 @@ fn a_run_joins_what_is_before_it_only_in_a_parent_that_does_not_wrap() {
             (
                 Normal,
                 &[Span(NoWrap, "BB BB "), Span(NoWrap, "C C")],
-                (&["BB BB"], 0.0),
+                (&["BB BB ", "C C"], 0.0),
             ),
             (
                 NoWrap,
@@ -139,7 +139,7 @@ fn a_run_joins_what_is_before_it_only_in_a_parent_that_does_not_wrap() {
                 &[Text("AA "), Span(Pre, "BB BB\nC")],
                 (&["AA ", "BB BB"], 0.0),
             ),
-            // The span can start a line and break inside; the text after it joins its last word.
+            // The span breaks inside; the text after it joins its last word.
             (
                 NoWrap,
                 &[Text("AA "), Span(Normal, "B CCC"), Text("DD")],
@@ -148,13 +148,13 @@ fn a_run_joins_what_is_before_it_only_in_a_parent_that_does_not_wrap() {
             (
                 NoWrap,
                 &[Text("AA "), Span(Normal, "B CCC "), Text("DD")],
-                (&["CCC ", "DD"], 0.0),
+                (&["AA ", "B"], 0.0),
             ),
-            // White space alone starts no line.
+            // A line can start after white space alone that wraps.
             (
                 NoWrap,
-                &[Text("AA"), Span(Normal, " "), Text("BB")],
-                (&["AA", " ", "BB"], 0.0),
+                &[Text("AA"), Span(Normal, " "), Text("BBB")],
+                (&["BBB"], 0.0),
             ),
             (
                 NoWrap,

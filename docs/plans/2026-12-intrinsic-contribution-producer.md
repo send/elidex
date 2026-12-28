@@ -190,8 +190,10 @@ now closed, and the measure half of the last is PR 1's (§10.1 D33):
   `textarea`, `select` and `button` are `inline-block` by UA rule. `#11-replaced-inline-no-atomic-layout`
   is closed for elements with content; an undrawn `<canvas>` and `<video>` stay with IBP (§6.3).
 - **`white-space: nowrap` in line breaking.** Layout and the measure read it through the same two
-  functions (`allows_soft_wraps`, `InlineItem::can_start_line`). Between two items they ask the block
-  container, not the nearest common ancestor (CSS Text 3 §5.5). That rest is
+  functions (`allows_soft_wraps`, `InlineItem::can_start_line`). Between two items the collection settles
+  once whose `white-space` decides (`settle_line_starts`): that of the box around a space that disappears
+  at the break, else that of the nearest common ancestor (CSS Text 3 §5.5). The packer does not look
+  ahead to what joins the end of an item; that rest is
   `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §7.3, §10.1 D6).
 - **A multi-column container is measured as a block container.** Layout sends a box with `column-count` or
   `column-width` to `layout_multicol` (the `is_multicol` arm of `dispatch_inner`); the measure's `match` in
@@ -1017,13 +1019,14 @@ inline", and out-of-flow boxes and inline box boundaries introduce none. In layo
 item (`build_pack_items`), and `place_item` starts a new line before any item that does not fit on a
 line that already holds something (read). So where wrapping is allowed an atomic is a piece of its own.
 
-Two rules are not in layout today, and the measure follows layout (invariant A):
+One rule is not in layout today, and the measure follows layout (invariant A):
 
 - No opportunity between an atomic and an adjacent character of class GL, WJ or ZWJ, U+00A0 excepted.
   The line-box memo owns the rule.
-- The `white-space` of the nearest common ancestor of two items (CSS Text 3 §5.5): both layout and the
-  measure ask the block container instead (slot `#11-white-space-nowrap-ignored-by-line-breaking`,
-  §10.1 D6). No wrapping inside text under `nowrap` or `pre` is a rule of both: case 19 passes.
+
+Two rules are in both. The box around a space that disappears at the break, else the nearest common
+ancestor of the two items, decides whether a line can start between them (CSS Text 3 §5.5). Text does not
+wrap inside under `nowrap` or `pre`: case 19 passes.
 
 When the min-content prerequisite PR (§6.3) joins text across items, text is never joined across an
 atomic: that guard is that memo's cell 25f, and case 12 gives it a base that is already green.

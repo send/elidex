@@ -32,7 +32,6 @@ pub(super) fn run_content_sizes(
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
     inline::inline_content_sizes(
         &items,
-        parent_style.white_space,
         env.font_db,
         axis,
         inline::Wanted::Both,

@@ -10,6 +10,7 @@
 mod tests;
 
 mod atomic;
+mod line_start;
 pub(crate) mod measure;
 mod pack;
 
@@ -253,7 +254,6 @@ pub fn layout_inline_context_fragmented(
     // writing modes persist too — the packer is axis-agnostic, the origin fold swaps
     // axes.)
     let flow_align = pack::FlowAlign {
-        parent_white_space: parent_style.white_space,
         axis: elidex_text::ShapeAxis::from_mode(
             parent_style.writing_mode,
             parent_style.text_orientation,

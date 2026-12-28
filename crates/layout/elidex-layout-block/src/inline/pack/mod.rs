@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlowLine, InlineFlowRun};
-use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
+use elidex_plugin::{Direction, LayoutBox, Point, TextAlign};
 use elidex_text::{
     measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase, TextMeasureParams,
 };
@@ -46,7 +46,6 @@ use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_al
 /// along their inline axis.
 #[derive(Clone, Copy)]
 pub(super) struct FlowAlign {
-    pub parent_white_space: WhiteSpace,
     pub axis: elidex_text::ShapeAxis,
     pub text_align: TextAlign,
     pub direction: Direction,
@@ -528,9 +527,9 @@ impl LinePacker {
         is_vertical: bool,
     ) -> usize {
         self.placed_line = self.line_boxes.len();
-        // An item that cannot start a line stays on this one, whatever its size.
-        let parent = self.flow_align.parent_white_space;
-        let limit = if items[pieces[0].source().0].can_start_line(parent) {
+        // An item that cannot start a line starts on this one, whatever its size. Its later
+        // pieces follow a break inside it, so nothing is on the line before them.
+        let limit = if items[pieces[0].source().0].can_start_line() {
             containing_inline_size
         } else {
             f32::INFINITY
@@ -554,7 +553,7 @@ impl LinePacker {
                 let mut line = fit::fit(
                     pieces,
                     *item_index,
-                    limit - self.current_inline,
+                    containing_inline_size - self.current_inline,
                     &mut self.lookahead_bytes,
                     measure,
                 );
@@ -579,7 +578,7 @@ impl LinePacker {
                         line = fit::fit(
                             pieces,
                             *item_index,
-                            limit,
+                            containing_inline_size,
                             &mut self.lookahead_bytes,
                             measure,
                         );
@@ -638,6 +637,7 @@ impl LinePacker {
                     block_size,
                     group_key,
                     positioned,
+                    ..
                 } = &items[*item_index]
                 else {
                     return 1;
