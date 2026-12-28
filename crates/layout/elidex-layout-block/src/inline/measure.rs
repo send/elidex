@@ -44,7 +44,7 @@ pub(crate) fn inline_content_sizes(
     let mut piece = (0.0_f32, 0.0_f32);
     let mut widest = 0.0_f32;
     let mut line = 0.0_f32;
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         if item.can_start_line() {
             min = min.max(std::mem::take(&mut piece).1);
         }
@@ -52,6 +52,8 @@ pub(crate) fn inline_content_sizes(
             InlineItem::Text(run) => {
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
+                let next = items.get(index + 1);
+                let next_joins = next.is_some_and(|next| !next.can_start_line());
                 let width = |text: &str| {
                     measure_on_axis(font_db, &params, text, axis).map_or(0.0, |m| m.width)
                 };
@@ -74,7 +76,9 @@ pub(crate) fn inline_content_sizes(
                             piece.1 = piece.0;
                         }
                         // The space after the last word counts if an item joins that word.
-                        piece.0 += width(&shown[shown.trim_end().len()..]);
+                        if next_joins {
+                            piece.0 += width(&shown[shown.trim_end().len()..]);
+                        }
                     } else if want_min && !shown.is_empty() {
                         // Preserved spaces stay at the end of a line.
                         let kept = shown.trim_end_matches(is_collapsible_space);
