@@ -42,7 +42,8 @@ impl NetworkHandle {
         &self,
         timeout: Duration,
     ) -> Result<FetchSubscription, RegistrationError> {
-        let (handle, status) = self.register_endpoint(Some(self.client_id), timeout);
+        let (handle, status) =
+            self.register_endpoint((self.client_id != 0).then_some(self.client_id), timeout);
         status?;
         let (tx, events) = super::delivery::channel();
         handle
@@ -137,5 +138,45 @@ impl FetchSubscription {
         timeout: Duration,
     ) -> Result<FetchEvent, crossbeam_channel::RecvTimeoutError> {
         self.events.recv_timeout(timeout)
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use crate::broker::{
+        issuer::Scope, registry::ClientRegistry, requests::Requests, NetworkProcessControl,
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn gate_retry_subscription_after_first_timeout() {
+        let scope = Scope::new(ClientRegistry::default());
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (failed, result) = scope.issue(&Arc::new(tx), None, "timeout", Duration::ZERO);
+        assert_eq!(result, Err(RegistrationError::Timeout));
+        // Ignore any withdrawal for the first attempt.
+        drop(rx.try_iter().collect::<Vec<_>>());
+        let broker = std::thread::spawn(move || {
+            let mut requests = Requests::new();
+            while let Ok(command) = rx.recv() {
+                if let NetworkProcessControl::RegisterRenderer {
+                    client_id, ack_tx, ..
+                } = command
+                {
+                    ack_tx.send(requests.register(client_id)).unwrap();
+                }
+            }
+        });
+        let timeout = Duration::from_secs(2);
+        let sibling = failed.create_sibling_handle();
+        assert_ne!(sibling.client_id(), 0);
+        let sub = failed.subscribe_fetches(timeout).unwrap();
+        scope.end();
+        assert_eq!(failed.create_sibling_handle().client_id(), 0);
+        assert!(failed.subscribe_fetches(timeout).is_err());
+        assert!(sub.submit(Request::default(), None).is_err());
+        drop((failed, sibling, sub));
+        broker.join().unwrap();
     }
 }
