@@ -313,7 +313,7 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
 ///
 /// If the build fails, or the response refuses framing by a document of
 /// `parent_origin`, the frame shows an [`error_document`] (HTML §7.4.5). Either
-/// way the new document replaces the old one and has `activation`'s generation. If the
+/// way the new document replaces the old one and has a new generation. If the
 /// answer makes no document, the old one stays and nothing is reported. Returns whether
 /// the document was replaced.
 pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
@@ -403,6 +403,11 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 "OOP iframe navigate to {} failed: {e}",
                 elidex_net::display_url(url)
             );
+            let (input, failure) =
+                crate::DocumentInput::issue(pipeline.navigation_source(), LoadFailure::from(&e));
+            let retry = failure
+                .is_err()
+                .then(|| pipeline.navigation_source().clone());
             let mut document = error_document(
                 NavigableFacts {
                     sandbox_flags: inputs.sandbox_flags,
@@ -411,10 +416,10 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                     referrer: inputs.referrer,
                     top_level_creation_url: inputs.top_level_creation_url,
                 },
-                LoadFailure::from(&e),
+                failure.unwrap_or(LoadFailure::NoResponse),
                 url.host_str(),
                 pipeline.font_db.clone(),
-                pipeline.network_handle.clone(),
+                input,
                 pipeline.registry.clone(),
                 pipeline.cookie_jar.clone(),
                 viewport,
@@ -422,6 +427,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 activation,
             );
             // The broker behind its handle, a sibling of the old document's.
+            document.retry_source = retry;
             document.broker_keepalive = pipeline.broker_keepalive.take();
             document
         }

@@ -120,6 +120,76 @@ fn wait_for_browser(
     }
 }
 
+/// Without a backlog, take exactly one message in arrival order. Otherwise
+/// let a close preempt deferred work, bounding the scan to this turn.
+fn intake(
+    state: &mut ContentState,
+    last_frame: Instant,
+    max_wait: Duration,
+) -> ControlFlow<(), Option<BrowserToContent>> {
+    if let Some(message) = state.looked_ahead.take() {
+        return ControlFlow::Continue(Some(message));
+    }
+    let queue = &mut state.deferred_reentrant_messages;
+    if queue.is_empty() {
+        let now = Instant::now();
+        let timeout = idle_wait_timeout(state, last_frame, now).min(max_wait);
+        return wait_for_browser(state, now + timeout);
+    }
+    if queue.front().is_some_and(BrowserToContent::is_close) {
+        return ControlFlow::Continue(queue.pop_front());
+    }
+    for _ in 0..state.channel.len() {
+        match state.channel.try_recv() {
+            Ok(close) if close.is_close() => return ControlFlow::Continue(Some(close)),
+            Ok(other) => queue.push_back(other),
+            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Disconnected) => return ControlFlow::Break(()),
+        }
+    }
+    ControlFlow::Continue(queue.pop_front())
+}
+
+/// Only adjacent address-bar requests for a new document can supersede
+/// one another. A traversal may have changed the URL since intake (HTML
+/// §7.4.2.2 navigate, step 16). Even a notification can run script.
+fn latest_navigation(state: &mut ContentState, mut held: BrowserToContent) -> BrowserToContent {
+    let current = state.pipeline.url.as_ref();
+    let rebuilds = |message: &BrowserToContent| {
+        let BrowserToContent::Navigate(url) = message else {
+            return false;
+        };
+        !crate::app::navigation::BLOCKED_NAV_SCHEMES.contains(&url.scheme())
+            && elidex_navigation::document_scheme(url)
+                != elidex_navigation::DocumentScheme::NoDocument
+            && current.is_none_or(|base| {
+                elidex_navigation::classify_navigation(base, url)
+                    != elidex_navigation::NavClass::SameDocument
+            })
+    };
+    if !rebuilds(&held) {
+        return held;
+    }
+    let queue = &mut state.deferred_reentrant_messages;
+    let bound = queue.len() + state.channel.len();
+    for _ in 0..bound {
+        let deferred = !queue.is_empty();
+        let Some(next) = queue.pop_front().or_else(|| state.channel.try_recv().ok()) else {
+            break;
+        };
+        if !rebuilds(&next) {
+            if deferred {
+                queue.push_front(next);
+            } else {
+                state.looked_ahead = Some(next);
+            }
+            break;
+        }
+        held = next;
+    }
+    held
+}
+
 /// Process ONE event-loop turn as the message-held skeleton (plan
 /// `docs/plans/2026-07-session-history-slice-A-pump-turn-drain-unification.md` §4):
 /// (1) intake ONE message and HOLD it (buffer-first, else one bounded wait);
@@ -175,50 +245,7 @@ fn pump_turn_within(
              mid-drain teardown Breaks same-turn (steps 3/4/6), so Continue ⟹ document alive"
         );
 
-        // === Step 1: intake ONE message, HELD (plan §4 message-held skeleton) ===
-        // A single intake point per turn — the SOLE reader of the channel/buffer, so
-        // exactly ONE message is read and held (never a `try_recv` probe that could
-        // drop it — crossbeam has no peek/putback; plan §4 IMP-2). Buffer-first: a
-        // reentrant message the SW-fetch wait loop deferred while a Phase-2 apply held
-        // the peek→commit window (`drain_host::dispatch_or_buffer_reentrant`) is
-        // re-delivered ONE per turn through this same path, so it inherits the turn's
-        // Phase-2 apply (step 3, before it) and the R9 bottom drain (step 6, after it)
-        // — retiring the old top-of-turn replay batch (a 2nd dispatch channel; §0).
-        let msg: Option<BrowserToContent> = if state.deferred_reentrant_messages.is_empty() {
-            let now = Instant::now();
-            let timeout = idle_wait_timeout(state, *last_frame, now).min(max_wait);
-            wait_for_browser(state, now + timeout)?
-        } else {
-            // Buffer non-empty: FIFO one-per-turn re-delivery. What is said here of `Shutdown`
-            // holds for `Close` too (`BrowserToContent::is_close`). A channel `Shutdown` must NOT be
-            // starved behind the buffer OR behind earlier channel work (teardown-priority, step 2),
-            // so scan the channel for one — but BOUND the scan to the messages present at turn
-            // start (`channel.len()`), mirroring the Phase-2 drain's snapshot bound. Without the
-            // bound, sustained non-`Shutdown` input (e.g. high-rate `MouseMove` during a guarded SW
-            // nav) means `try_recv()` never reaches `Empty` and the turn never delivers the buffer
-            // front / runs Phase-2 / reaches the frame tick — a liveness stall (Codex PR#469 R16). A
-            // `Shutdown` that arrives AFTER the snapshot is a next-turn message (not starvation); a
-            // `Shutdown` within the snapshot preempts. Non-`Shutdown` messages are buffered to the
-            // BACK (FIFO), then the buffer FRONT is delivered (the buffer holds ≥1 by this arm's
-            // precondition, so `remove(0)` is valid).
-            let mut bound = state.channel.len();
-            loop {
-                if bound == 0 {
-                    break Some(state.deferred_reentrant_messages.remove(0));
-                }
-                match state.channel.try_recv() {
-                    Ok(close) if close.is_close() => break Some(close),
-                    Ok(other) => {
-                        state.deferred_reentrant_messages.push(other);
-                        bound -= 1;
-                    }
-                    Err(TryRecvError::Empty) => {
-                        break Some(state.deferred_reentrant_messages.remove(0))
-                    }
-                    Err(TryRecvError::Disconnected) => return ControlFlow::Break(()),
-                }
-            }
-        };
+        let msg = intake(state, *last_frame, max_wait)?;
 
         // === Step 2: teardown-priority (plan §4 :49) ===
         // A `Close` or `Shutdown` already in hand is handled BEFORE any Phase-2 work — no
@@ -307,6 +334,7 @@ fn pump_turn_within(
                 .as_ref()
                 .is_some_and(|b| b.busy());
         if let Some(msg) = msg {
+            let msg = latest_navigation(state, msg);
             // `handle_message` returns `false` on `Close` / `Shutdown` (already excluded) — the
             // `false`/`Break` path stays for the recv contract's completeness.
             if !handle_message(msg, state) {

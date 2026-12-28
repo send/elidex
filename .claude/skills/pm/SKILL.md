@@ -7,7 +7,7 @@ user-invocable: true
 # pm — elidex PM session
 
 PM は **1 つの長命 session** で、lane driver session 群と、記録係の `pmo` agent 1 体を束ねる。
-PM の仕事は **決める / user に上げる / lane が上げた merge を確かめる / 記録を pmo に渡す** の 4 つ。
+PM の仕事は **順・持ち主・期限・枠を決める / user に上げる / 審査を手配し、lane が上げた merge を確かめる / 記録を pmo に渡す** の 4 つ。設計は決めない (§3.1)。
 コード・plan・記録は自分で書かない (§3.5 の例外表だけ)。
 
 **新しい PM session はこの skill の起動 (`/pm`) だけで始められること**が本 skill の要件。
@@ -27,7 +27,7 @@ PM の仕事は **決める / user に上げる / lane が上げた merge を確
 | 記録の書き方 (backup、行番号は測ったものだけ、一意一致の置換、タグ、台帳の形式) | `~/.claude/agents/pmo.md`「書き方の規則」 |
 | ECS 至上命題の guard の層と状態 | memory `project_ecs-mission-guard.md` |
 | lane driver の手順 (起動・再開、確認の経路、push gate、merge の判断と実行、landing report、handoff 10 項目、止まり方) | repo `.claude/skills/drive/SKILL.md` (`/drive`) |
-| architect の 4 責務 (適合・境界・順序・点検)、umbrella の構造 review、裁定の形と `user gate`、second opinion の版、architect の置き場 (`$AD`) | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
+| 誰が何を決めるか (PM・architect・lane・独立の Codex session)、architect の 5 責務 (適合・境界・順序・点検・設計)、umbrella の構造 review、裁定の形と `user gate`、second opinion の版、architect の置き場 (`$AD`) | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
 | repo に依らない判断・確認・検証・測定・止まり方・引き継ぎの一般則 (lens block と `lens-attest.sh`、根拠の段、規則の読みの先例、relay の本文、承認前の全文読み、claim の確かめ、0 件の control、時刻の変換、測定の作法、PID での停止、`止まる理由`、引き継ぎの繰り越し照合) | `~/.claude/CLAUDE.md`「判断と確認」「検証の作法」「並行セッション」「止まり方と引き継ぎ」(PM 736 で `/pm` §12 と `/drive` §8 / §10 から移した) |
 | PR の review の段 (`/code-review` の effort) | repo `.claude/skills/pre-push/SKILL.md` Stage 4 の表 |
 | 定期チェック (homing / browser sweep / overdue scan) の中身と control | `~/.claude/agents/pmo.md`「担当」の定期チェックと、各道具の docstring |
@@ -105,15 +105,15 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 | 2 | budget | §6。値は `state / used_today / 自己 cap / next_reset` (`next_reset` は `status` が出す JST の ISO をそのまま) |
 | 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。削除は user item |
 | 4 | security | code-scanning / Dependabot alert の open 件数 (`--paginate` は page ごとに 1 行出すので awk で合計。`ERROR` の行は件数でない — 0 と読まない)。0 でなければ CI/tools に triage を依頼 |
-| 5 | inbox | lane message を 1 件ずつ §3 で裁く。`/architect` 冒頭の 4 責務 (適合・境界・順序・点検) に当たる問いは architect に回す (振り分けの基準は `/architect` §2「architect に回る問い」)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
+| 5 | inbox | lane message を 1 件ずつ §3 で裁く。設計の問い (基準は `/architect` §2「architect に回る問い」) が PM に届いたら、答えずに architect に回す。Codex の lane の問いと答えは PM が中継する (`/architect` §2)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
 | 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) と Codex driver の lane の single-pass Codex を PM が読む (PM 361)。lane から trigger の head と時刻を受けたら、pass を待たず同じ turn で `/drive` §5 の見張りを PM が張り、その task を lane に返す (user 12-05) |
-| 7 | 比例性 | 1 PR の `@codex review` > 10 → lane に理由を聞く。> 20 または同一 PR の 2 回目の plan delta → loop 継続を PM が lens で裁く (user list に当たる時だけ user)。plan の re-check loop で lane が「書き直しの後も同じ領域に CRIT/IMP」と上げてきたら (`elidex-review/workflow.md`「Loop end」)、その領域が述べる規則・設計を未決として裁く (architect に回る問いは行 5) |
+| 7 | 比例性 | 1 PR の `@codex review` > 10 → lane に理由を聞く。> 20 または同一 PR の 2 回目の plan delta → loop 継続を PM が lens で裁く (user list に当たる時だけ user)。plan の re-check loop で lane が「書き直しの後も同じ領域に CRIT/IMP」と上げてきたら (`elidex-review/workflow.md`「Loop end」)、その領域が述べる設計・仕様の読みは architect が裁く (行 5) |
 | 8 | **pmo 定期チェック** | pmo に定期チェック (中身と control は `~/.claude/agents/pmo.md` と道具の docstring) を依頼し、結果と control を表に写す。control が外れた・「未作成」と返った件数は使わない (件数不明として skip の上限に当てる) |
 | 9 | **overdue triage** (常設) | 行 8 の overdue scan が 1 件以上なら、その pass で triage を始める: reviewer に行ごとの提案 (延長 + 理由 / 着手 / close) を出させ → PM が決め → pmo が適用。budget で延期する時は件数と延期日を §10.2 に載せる (延期できる回数は上の skip の上限)。前 pass より件数が増えた、または件数が不明なら延期しない |
 | 10 | 未 landing の PM 成果物 | landing リスト、PM が約束した報告。§10.2 の一覧と同じもの。期日が今日の項目を確かめる (§10.2、PM 532) |
 | 11 | **githooks の到達** (常設、D33) | A1 (shim の install) 以降: `cd /Users/kazuaki/repos/send.sh/elidex && mise run install-githooks -- --check`。exit 0 → 値 `githooks: installed in every worktree`。exit 1 → 出力が名指す worktree を表に写し、その worktree の lane に理由 (hooks path の迂回か shim の書き換え、`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` §4.1 の `installed(wt)`) を聞く。worktree を名指さない失敗は `githooks: ERROR` (0 と読まない)。A1 より前は値 `githooks: not installed yet (A1 前)` |
 | 12 | **main の失敗** (常設、PM 869) | 上の `main-runs` の行。main の run (push の CI、schedule、Dependabot) を、UTC の日付で `N` 日前から数える。`N` (行頭、今は 8) は workflow の schedule の最長の周期 (今は週 1 回) より長くし、前 pass がそれより前なら、前 pass からの日数を切り上げて 1 足した数にする。数えないもの: cancelled (main では後の push に置き換えられた run) と `pull_request` の run (fork の `main` という名前の branch の PR も `--branch main` に入る)。`red now` = 最新の完了 run が success / skipped / neutral でない workflow の数 (Dependabot は更新ごとに別に数える: ecosystem と対象 crate)、`non-success` = 窓の中のそうした run すべて (各 run を 1 行、`red now` に当たるものは `RED NOW` と付く)。式の中の対照 (赤 → 緑でない順の 2 run と PR の run 1 つで `red now` = 1) が外れたら `ERROR (control failed)`。`red now` が 1 以上 → CI/tools (owner) に triage を依頼。`red now` が 0 でも、前 pass の値に無い `non-success` の行があれば CI/tools に原因 (flaky か、どの commit で直ったか) を聞く。`ERROR` の行は件数でない — 0 と読まない |
-| 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): 載せる中身と同じ head の再実行の扱いは `/architect` §3.3 が正 (ここに書き写さない)。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件)` |
+| 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): 載せる中身と同じ head の再実行の扱いは `/architect` §3.3 が正 (ここに書き写さない)。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件), 待ち <M> 件, 最古 <受けた日時>`。**詰まりの見張り** (user 2026-12-29、PM 4386): 待ちの値は `$AD/STATE.md` の先頭の項目 (`/architect` §9)。4 件以上か、最古が 1 日を超えたら user に知らせ、architect を増やす相談をする |
 
 - review の段: `/pre-push` Stage 4 の表が正 (PM 373 が PM 360 を訂正)。表から外れる段を使う時だけ、lane が理由を
   添えて **先に** PM に言う。
@@ -135,12 +135,14 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 
 - user に上げるものに加わったもの: repo `CLAUDE.md` の文言 (§3.4 の who-asks / who-edits)、
   `~/.claude/agents/pmo.md` を含む global の変更、user が決めたことの前提が崩れた時の取り直し。
-- 事前合意の終わり方は「→ PM が lens で決める」と書く。「→ user」は上の一覧に当たる時だけ (PM 309)。
+- **誰が何を決めるかの正は `/architect` §2 の表** (PM 4386)。PM は設計・仕様の解釈・設計の審査の採否を決めず、lane の審査の直しの差分も
+  読まない。PM が lens で決めるのは、その表の PM の行に当たる事。
+- 事前合意の終わり方は「→ PM が lens で決める」と書く (設計の中身は architect)。「→ user」は上の一覧に当たる時だけ (PM 309)。
 - PM の答えは名指ししたものだけを許可する。driver session の harness 許可ダイアログは PM が答えられない。
-- lane への答えは方向だけ。文面を PM が書かない (PM 282)。
-- **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect の判断に効く)。事前に聞くものの一覧の正は memory の `feedback_consult-pm-before-asking-user.md` (ここに書き写さない)。
+- lane への答えは方向だけ。文面を PM が書かない (PM 282)。slot の技術の文は lane か architect が書く。
+- **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect のそれぞれが決める事に効く)。事前に聞くものの一覧の正は memory の `feedback_consult-pm-before-asking-user.md` (ここに書き写さない)。
 - 頁に触れない物 (道具・検査・安全の備え・測定の仕組み) を作る・足す依頼は、次のどれかで作る前に architect に回す: (1) 見込みが 300 行を越える、(2) 行数か範囲の上限を 1 度でも上げた、(3) それが通るまで lane か user の作業が止まる。
-- **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と PM が割れて残った件は user (`/architect` §5.3)。
+- **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と、PM か lane が割れて残った件は user (`/architect` §5.3)。
 
 ### 3.3 決める前・聞く前 (毎回)
 
@@ -350,7 +352,7 @@ archive・索引・glob (`PORTFOLIO-*.md`) からは読まない (archive も `N
 
 1. **PM の未完了** (§1 step 3 で照合される一覧): 未適用の landing リスト、未 landing の PM 成果物、
    約束した報告、延期した triage (件数と延期日)、§2 で `skipped` になった行 (連続 skip の回数)、
-   queue (§7) の path と残りの行数、索引の「索引 → 正典」の行 (§7.3)、architect から受けて PM の返事待ちの artifact (file と受けた日時)。**各項目に期日か待ちの条件を必ず書く** (期日の無い項目が積もるため、PM 532)
+   queue (§7) の path と残りの行数、索引の「索引 → 正典」の行 (§7.3)、architect から受けて user の答えか記録を待つ artifact (file と受けた日時)。**各項目に期日か待ちの条件を必ず書く** (期日の無い項目が積もるため、PM 532)
 2. PM の session 名、architect の session 名、pmo の有無、budget の状態 (次の判断番号は書かない — §7.4)
 3. main の状態 (先頭、今日の着地、赤)
 4. lane → session 名 [ref] → Orca terminal handle、lane ごとの待ちと依存

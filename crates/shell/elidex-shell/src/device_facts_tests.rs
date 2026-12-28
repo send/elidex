@@ -755,7 +755,7 @@ fn a_resize_listener_reads_the_geometry_delivered_with_the_size() {
 #[test]
 fn the_first_script_reads_the_geometry() {
     let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
-    let pipeline = crate::build_pipeline_interactive_with_network(
+    let mut pipeline = crate::build_pipeline_interactive_with_network(
         "<div id='probe'></div>\
          <script>\
            document.getElementById('probe').setAttribute('data-geometry',\
@@ -771,6 +771,7 @@ fn the_first_script_reads_the_geometry() {
             ..Default::default()
         },
     );
+    pipeline.run_initial_scripts();
     assert_eq!(
         probe_attr(&pipeline, "probe", "data-geometry").as_deref(),
         Some("10,20,900,700,2560")

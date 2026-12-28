@@ -241,31 +241,29 @@ pub(crate) fn column_spacing(style: &ComputedStyle) -> f32 {
 }
 
 /// The sizes of each cell on the inline axis of the table, whose flow is `flow`, as
-/// the columns read them (CSS Tables 3 §3.8.2). `available` is as in [`collect_col_info`], and
-/// `env` that of the table.
+/// the columns read them (CSS Tables 3 §3.8.2), but no percentages ([`compute_column_widths`]).
+/// `env` is that of the table. In fixed mode ([`is_fixed`]) "the content of its table-cells is
+/// ignored" (§3.5.1): there are none.
 pub(crate) fn cell_sizes(
     dom: &mut EcsDom,
+    fixed_mode: bool,
     cells: &[CellInfo],
     flow: WritingModeContext,
-    available: Option<f32>,
     env: &LayoutEnv<'_>,
 ) -> Vec<CellSizes> {
+    if fixed_mode {
+        return Vec::new();
+    }
     let env = env.deeper_for_cells();
     let mut sizes = Vec::with_capacity(cells.len());
     for cell in cells {
         let (content, own) = cell_content_sizes(dom, cell.entity, flow, &env);
-        let style = elidex_layout_block::get_style(dom, cell.entity);
-        let (width, max) = if flow.is_horizontal() {
-            (&style.width, &style.max_width)
-        } else {
-            (&style.height, &style.max_height)
-        };
         sizes.push(CellSizes {
             content,
             min_width: own.min,
             width: match own.preferred {
                 Stated::Length(px) => ColumnWidth::Length(px),
-                Stated::Auto | Stated::Cyclic(_) => limited_width(width, max, available),
+                Stated::Auto | Stated::Cyclic(_) => ColumnWidth::Auto,
             },
             max_width: own.maximum().unwrap_or(f32::INFINITY),
             edges: own.edges,
@@ -295,7 +293,8 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
 
 /// Parameters for column width computation.
 pub(crate) struct TableColumnInput<'a> {
-    pub(crate) style: &'a ComputedStyle,
+    /// Whether the table is in fixed mode ([`is_fixed`]).
+    pub(crate) fixed_mode: bool,
     /// The flow the table has as its cells' containing block.
     pub(crate) cell_flow: elidex_plugin::WritingModeContext,
     pub(crate) cells: &'a [CellInfo],
@@ -308,24 +307,64 @@ pub(crate) struct TableColumnInput<'a> {
     pub(crate) is_collapse: bool,
 }
 
-/// Compute column widths based on table-layout algorithm.
+/// The size that `style` states on the inline axis of `flow`, and its maximum. "width" in CSS
+/// Tables 3 is that size.
+fn inline_width(style: &ComputedStyle, flow: WritingModeContext) -> (&Dimension, &Dimension) {
+    if flow.is_horizontal() {
+        (&style.width, &style.max_width)
+    } else {
+        (&style.height, &style.max_height)
+    }
+}
+
+/// Whether a table is "laid out in fixed mode": its width is not `auto` (CSS Tables 3 §3.5.1).
+/// `flow` is the flow of its cells. `resolves`: whether a percentage has something to resolve
+/// against. The measure has not: a contribution "is calculated as if its width were auto" (CSS
+/// Sizing 3 §5.2.1). §3.5.1 leaves out `max-content` too, which [`Dimension`] does not have.
+pub(crate) fn is_fixed(style: &ComputedStyle, flow: WritingModeContext, resolves: bool) -> bool {
+    let (width, _) = inline_width(style, flow);
+    let auto = width.is_auto() || (!resolves && width.depends_on_percentage());
+    style.table_layout == TableLayout::Fixed && !auto
+}
+
+/// The sum of the column widths that the first row and `columns` specify for a fixed table (CSS
+/// Tables 3 §3.8.3). A percentage is none here, although §3.8.3 has it of a definite table width.
+/// Collapsed borders are not taken off (`#11-collapsed-border-half-used-inconsistently`).
+pub(crate) fn fixed_sum(
+    dom: &EcsDom,
+    flow: WritingModeContext,
+    cells: &[CellInfo],
+    columns: &[Column],
+) -> f32 {
+    let first_row = cells.iter().filter(|cell| cell.row == 0);
+    let first_row: Vec<CellInfo> = first_row.cloned().collect();
+    let width = |cell: &CellInfo| {
+        let style = elidex_layout_block::get_style(dom, cell.entity);
+        resolve_width(inline_width(&style, flow).0, None).specified()
+    };
+    let widths: Vec<ColumnWidth> = first_row.iter().map(width).collect();
+    let columns: Vec<ColumnWidth> = columns.iter().map(|column| column.fixed).collect();
+    let widths = fixed_column_widths(columns.len(), &first_row, &widths, &columns, 0.0);
+    widths.iter().sum()
+}
+
+/// Compute column widths based on table-layout algorithm. `sizes` are the [`cell_sizes`], which
+/// get their percentages of the available width here.
 ///
 /// The automatic algorithm counts the borders of a cell in full, as its box does; CSS Tables 3
 /// §3.8.2 has half the winning ones (`#11-collapsed-border-half-used-inconsistently`).
 #[must_use]
 pub(crate) fn compute_column_widths(
-    dom: &mut EcsDom,
     params: &TableColumnInput<'_>,
-    env: &LayoutEnv<'_>,
+    mut sizes: Vec<CellSizes>,
 ) -> Vec<f32> {
-    let style = params.style;
     let cells = params.cells;
     let cell_styles = params.cell_styles;
     let collapsed_borders = params.collapsed_borders;
     let is_collapse = params.is_collapse;
     let num_cols = params.num_cols;
     let available_for_cols = params.available_for_cols;
-    if style.table_layout == TableLayout::Fixed && !style.width.is_auto() {
+    if params.fixed_mode {
         // Fixed table layout: use first row cell widths.
         // Collect (index, &CellInfo) pairs to avoid re-searching for indices.
         let first_row: Vec<(usize, &CellInfo)> = cells
@@ -336,8 +375,8 @@ pub(crate) fn compute_column_widths(
         let first_row_explicit: Vec<ColumnWidth> = first_row
             .iter()
             .map(|&(i, _)| {
-                let cs = &cell_styles[i];
-                let raw = resolve_width(&cs.width, Some(available_for_cols)).specified();
+                let (width, _) = inline_width(&cell_styles[i], params.cell_flow);
+                let raw = resolve_width(width, Some(available_for_cols)).specified();
                 // In the collapsing border model, subtract collapsed border half-widths
                 // from explicit cell widths (CSS 2.1 §17.6.2, F-4 fix).
                 if is_collapse {
@@ -371,7 +410,12 @@ pub(crate) fn compute_column_widths(
         }
         widths
     } else {
-        let sizes = cell_sizes(dom, cells, params.cell_flow, Some(available_for_cols), env);
+        for (sizes, style) in sizes.iter_mut().zip(cell_styles) {
+            let (width, max) = inline_width(style, params.cell_flow);
+            if sizes.width == ColumnWidth::Auto {
+                sizes.width = limited_width(width, max, Some(available_for_cols));
+            }
+        }
         auto_column_widths(
             num_cols,
             cells,

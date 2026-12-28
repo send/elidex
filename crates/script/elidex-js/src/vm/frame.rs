@@ -515,3 +515,6 @@ pub enum HandlerEntry {
     },
     Finally(FrameCompletion),
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<HandlerEntry>() == 32);

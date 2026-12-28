@@ -59,6 +59,7 @@ use elidex_script_session::{
     EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 
+use super::super::script_table::ScriptKind;
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::{CompileOptions, NativeFn, VmInner};
@@ -761,7 +762,7 @@ impl VmInner {
     ///
     /// The body is wrapped in a function expression so a top-level `return`
     /// inside the inline handler (`onsubmit="return false"`) is valid.
-    /// Compilation uses `run_script` (not `Vm::eval`) deliberately: `eval`
+    /// It is run directly (not by `Vm::eval`) deliberately: `eval`
     /// drains the microtask + same-window task queues, which could re-enter
     /// event dispatch while this runs mid-dispatch; evaluating the function
     /// expression only allocates the closure and never runs user code
@@ -795,7 +796,8 @@ impl VmInner {
                     return Ok(None);
                 }
             };
-        match self.run_script(script)? {
+        let top_level = self.register_script(script, ScriptKind::NoScript);
+        match self.run_top_level(top_level)? {
             JsValue::Object(id) if self.get_object(id).kind.is_callable() => Ok(Some(id)),
             other => Err(VmError::internal(format!(
                 "a handler's function expression evaluated to {other:?}"

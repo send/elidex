@@ -52,8 +52,9 @@ fn table_padding_border() {
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.padding.top, 5.0));
     assert!(approx_eq(lb.border.top, 2.0));
-    // Content width = 400 - 2*5 - 2*2 = 386
-    assert!(approx_eq(lb.content.size.width, 386.0));
+    // CSS Tables 3 §3.9.1: the content is as wide as the empty columns; around it 2*5 + 2*2.
+    assert_eq!(lb.content.size.width, 0.0);
+    assert_eq!(lb.border_box().size.width, 14.0);
 }
 
 #[test]
@@ -245,7 +246,8 @@ fn table_collapse_basic() {
         BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
-    assert!(approx_eq(lb.content.size.width, 400.0));
+    // CSS Tables 3 §3.9.1: as wide as its empty columns. The three gaps would be 30.
+    assert_eq!(lb.content.size.width, 0.0);
 }
 
 #[test]
@@ -929,16 +931,17 @@ fn cell_sizes_exclude_cyclic_padding() {
         0,
         FormattingDispatch::new(
             |dom, cell, input| {
-                assert_eq!(input.basis.inline(), Some(60.), "no layout to size a cell");
+                assert_eq!(input.basis.inline(), Some(88.), "no layout to size a cell");
                 layout_block_only(dom, cell, input)
             },
             elidex_layout_block::intrinsic::compute_block_intrinsic,
         ),
     );
-    // The columns are the content of 40px and the border; the padding is 6px in layout.
+    // The columns are the content of 40px and the border: 44 each, and 88 is more than the width
+    // of 60 (CSS Tables 3 §3.9.1). The padding is a tenth of the 88 in layout.
     for cell in cells {
         let cell = get_layout(&dom, cell);
-        assert_eq!([cell.padding.left, cell.border.right], [6., 4.]);
+        assert_eq!([cell.padding.left, cell.border.right], [8.8, 4.]);
         assert_eq!(cell.border_box().size.width, 44.);
     }
 }

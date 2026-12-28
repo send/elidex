@@ -146,12 +146,12 @@ impl VmInner {
         let (iterator, next, _) = self.iterator_parts()?;
         let mut scope = self.push_stack_scope();
         let (FrameCompletion::Normal(arg)
-        | FrameCompletion::Throw(arg)
+        | FrameCompletion::Throw(arg, _)
         | FrameCompletion::Return(arg)) = received;
         scope.stack.push(arg);
         let result = match received {
             FrameCompletion::Normal(_) => scope.call_value(next, iterator, &[arg])?,
-            FrameCompletion::Throw(_) => {
+            FrameCompletion::Throw(..) => {
                 let name = scope.well_known.throw_str;
                 let Some(result) = scope.call_iterator_method(iterator, name, &[arg])? else {
                     // 8.b.iii: a normal close, so any close failure wins.

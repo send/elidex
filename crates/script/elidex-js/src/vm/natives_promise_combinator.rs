@@ -4,7 +4,7 @@
 //! `natives_promise`; this file owns the aggregator-style combinators
 //! which share an ObjectKind-variant-based closure pattern.
 
-use super::natives_promise::create_resolver_pair;
+use super::natives_promise::{create_resolver_pair, reject_capability};
 use super::natives_promise_capability::{capability, define_callback};
 use super::natives_promise_reaction::then_impl_internal;
 use super::shape::{self, PropertyAttrs};
@@ -239,8 +239,7 @@ fn run_combinator(
         ReactionTarget::Internal(_) => unreachable!(),
     };
     if let Err(error) = iterate(&mut roots, iterable, kind, ctor, outer) {
-        let reason = roots.vm_error_to_thrown(&error);
-        roots.call(outer.reject, JsValue::Undefined, &[reason])?;
+        reject_capability(&mut roots, outer.reject, &error)?;
     }
     Ok(JsValue::Object(result))
 }
