@@ -348,6 +348,24 @@ fn a_refused_navigation_of_a_frame_leaves_its_document() {
     assert_loads(&mut state, "1");
 }
 
+/// C20b: a frame gets an error document for a URL that is not fetched, so its document would
+/// be unloaded, and the user is asked.
+#[test]
+fn a_url_without_a_document_shows_a_prompt_for_a_frame() {
+    let (mut state, browser, _network) = touched(&asking_frame("f"));
+    let answering = answering(browser, [], [Stay]);
+
+    eval(
+        &mut state.pipeline,
+        "const f = document.getElementById('f'); f.removeAttribute('srcdoc'); f.src = 'mailto:x';",
+    );
+    rescan_iframes_by_diff(&mut state);
+
+    assert_eq!(answering.prompts(), [Navigation]);
+    assert!(!in_process(&mut state, "f").pipeline.is_error_document());
+    assert_eq!(stored_log(&state), "f:beforeunload;");
+}
+
 /// The page of C13b to C13d: the frame `f` is named and asks. It is outside the viewport
 /// until `tall` has no height.
 fn far_frame() -> (ContentState, Browser, Rc<elidex_net::broker::NetworkHandle>) {

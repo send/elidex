@@ -25,6 +25,9 @@ mod tab_close;
 #[cfg(test)]
 mod tab_close_tests;
 mod threaded;
+mod unload_prompt;
+#[cfg(test)]
+mod unload_prompt_tests;
 mod viewport;
 
 #[cfg(test)]

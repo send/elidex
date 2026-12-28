@@ -18,10 +18,10 @@ use crate::ipc::{channel_pair, BrowserToContent, ContentToBrowser};
 use crate::net_test_support::client;
 
 /// The limit of a wait for something that must happen.
-const LIMIT: Duration = Duration::from_secs(20);
+pub(super) const LIMIT: Duration = Duration::from_secs(20);
 
 /// An `App` in threaded mode, without a window and without a tab.
-fn threaded_app() -> App {
+pub(super) fn threaded_app() -> App {
     let mut app = app_at("", base());
     app.interactive = None;
     app.tab_manager = Some(TabManager::new());
@@ -30,7 +30,7 @@ fn threaded_app() -> App {
 
 /// Adds a tab whose thread runs `page` with the page's end of the channel. The
 /// receiver gets a wake for each message of the thread, and one for its end.
-fn add_tab(
+pub(super) fn add_tab(
     app: &mut App,
     family: NetworkFamily,
     page: impl FnOnce(BrowserChannel) + Send + 'static,
@@ -81,7 +81,7 @@ impl Held {
 }
 
 /// Adds a tab whose page's end stays with the test.
-fn open_tab(app: &mut App) -> (TabId, BrowserChannel) {
+pub(super) fn open_tab(app: &mut App) -> (TabId, BrowserChannel) {
     let (hand_over, endpoint) = unbounded();
     let family = NetworkHandle::disconnected().family();
     let (id, _) = add_tab(app, family, move |endpoint| {
@@ -90,12 +90,12 @@ fn open_tab(app: &mut App) -> (TabId, BrowserChannel) {
     (id, endpoint.recv_timeout(LIMIT).unwrap())
 }
 
-fn tab_ids(app: &App) -> Vec<TabId> {
+pub(super) fn tab_ids(app: &App) -> Vec<TabId> {
     let tabs = app.tab_manager.as_ref().unwrap().tabs();
     tabs.iter().map(|tab| tab.id).collect()
 }
 
-fn active(app: &App) -> Option<TabId> {
+pub(super) fn active(app: &App) -> Option<TabId> {
     app.tab_manager.as_ref().unwrap().active_id()
 }
 
