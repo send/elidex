@@ -30,7 +30,7 @@ pub fn forgiving_base64_decode(data: &[u8]) -> Option<Vec<u8>> {
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
     // Step 2: one or two `=` go, and only when they complete a group of four.
-    if data.len() % 4 == 0 {
+    if data.len().is_multiple_of(4) {
         for _ in 0..2 {
             data.pop_if(|last| *last == b'=');
         }
@@ -89,7 +89,7 @@ mod tests {
         let all: Vec<u8> = (0..=255).collect();
         for data in [&all[..], &all[1..], &all[2..], &[]] {
             let encoded = forgiving_base64_encode(data);
-            assert_eq!(encoded.len() % 4, 0);
+            assert!(encoded.len().is_multiple_of(4));
             assert_eq!(
                 forgiving_base64_decode(encoded.as_bytes()).as_deref(),
                 Some(data)
