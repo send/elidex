@@ -147,7 +147,9 @@ struct SseParserState {
     event_type: String,
     /// Accumulated data buffer (multi-line data: fields joined with `\n`).
     data_buf: String,
-    /// Last event ID (sticky — persists across events and reconnections).
+    /// HTML §9.2.6 last event ID buffer. None shares the committed string.
+    pending_id: Option<String>,
+    /// Committed last event ID string for messages and reconnect requests.
     last_event_id: String,
     /// Reconnection time in milliseconds (default 3000ms).
     retry_ms: u64,
@@ -158,6 +160,7 @@ impl SseParserState {
         Self {
             event_type: "message".to_string(),
             data_buf: String::new(),
+            pending_id: None,
             last_event_id: last_event_id.unwrap_or_default(),
             retry_ms: 3000,
         }
@@ -168,6 +171,10 @@ impl SseParserState {
         if !line.is_empty() {
             self.process_field(line);
             return None;
+        }
+        // HTML §9.2.6 dispatch step 1 precedes the empty-data check.
+        if let Some(id) = self.pending_id.take() {
+            self.last_event_id = id;
         }
         if self.has_pending_event() {
             return Some(self.take_event());
@@ -215,7 +222,7 @@ impl SseParserState {
                 // set the last event ID buffer to the value. Also reject
                 // CR/LF to prevent header injection when the ID is sent
                 // back as `Last-Event-ID`.
-                self.last_event_id = value.to_string();
+                self.pending_id = Some(value.to_string());
             }
             "retry" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
                 // §9.2.6: Only accept if value consists of only ASCII digits.
@@ -231,6 +238,7 @@ impl SseParserState {
 
     /// HTML §9.2.6 discards an unfinished block when the stream ends.
     fn discard_pending_block(&mut self) {
+        self.pending_id = None;
         self.data_buf.clear();
         "message".clone_into(&mut self.event_type);
     }
