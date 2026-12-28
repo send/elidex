@@ -5,13 +5,13 @@ mod cpu;
 mod tests;
 mod transport;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, TryRecvError};
 use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
-use elidex_net::broker::{FetchEvent, NetworkHandle};
+use elidex_net::broker::{FamilyRegistration, FetchEvent, NetworkFamily, NetworkHandle};
 use url::Url;
 
 use crate::loader::{display_reference, is_ok_status};
@@ -57,6 +57,9 @@ impl<'a> Parsed<'a> {
 }
 
 struct Driver {
+    // Clear the table before dropping the owner reference or queued tasks.
+    _registration: FamilyRegistration,
+    jobs: Arc<cpu::Jobs>,
     rows: Vec<Row>,
     transport: Transport,
     can_claim: bool,
@@ -66,8 +69,7 @@ struct Driver {
     manual: bool,
     positions: usize,
     active: usize,
-    tasks: HashMap<usize, Arc<Task>>,
-    tx: Sender<Event>,
+    tasks: Vec<Arc<Task>>,
     rx: Receiver<Event>,
     #[cfg(test)]
     events: Option<Receiver<FetchEvent>>,
@@ -82,9 +84,12 @@ enum Notice {
 }
 
 impl Driver {
-    fn new() -> Self {
+    fn new(family: NetworkFamily) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
+        let jobs = cpu::Jobs::new(family, tx);
         Self {
+            _registration: jobs.family.register_table(&jobs),
+            jobs,
             rows: Vec::new(),
             transport: Transport::default(),
             can_claim: false,
@@ -94,8 +99,7 @@ impl Driver {
             manual: false,
             positions: 0,
             active: 0,
-            tasks: HashMap::new(),
-            tx,
+            tasks: Vec::new(),
             rx,
             #[cfg(test)]
             events: None,
@@ -103,14 +107,17 @@ impl Driver {
     }
 
     fn enqueue(&mut self, row: usize, input: Input) {
-        let task = Task::new(input, row, self.tx.clone());
-        self.tasks.insert(row, task.clone());
+        let Some(task) = Task::new(&self.jobs, input, row) else {
+            return;
+        };
         #[cfg(test)]
         if self.manual {
+            self.tasks.push(task);
             return;
         }
         self.can_claim = true;
         task.schedule(self.inline_first);
+        self.tasks.push(task);
     }
 
     // Keep the subscription receiver entirely here. Poll it to Empty
@@ -180,7 +187,7 @@ impl Driver {
 
     fn apply(&mut self, dom: &mut EcsDom, notice: Notice) {
         match notice {
-            Notice::Timer => {}
+            Notice::Timer | Notice::Cpu(Event::Retired) => {}
             Notice::Disconnected => {
                 for row in self.transport.disconnect() {
                     self.failures.push((row, "broker disconnected".into()));
@@ -203,12 +210,14 @@ impl Driver {
             }
             Notice::Cpu(Event::Started(row)) => {
                 self.positions -= 1;
-                self.tasks.remove(&row);
+                if let Some(index) = self.tasks.iter().position(|task| task.row == row) {
+                    self.tasks.swap_remove(index);
+                }
                 self.active += 1;
             }
-            Notice::Cpu(Event::Finished(row, image)) => {
+            Notice::Cpu(Event::Finished(row)) => {
                 self.active -= 1;
-                dom.complete_image(&self.rows[row].attempt, image);
+                dom.complete_image(&self.rows[row].attempt, self.jobs.image(row));
             }
             Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
@@ -262,6 +271,14 @@ impl Driver {
         budget: usize,
     ) -> Progress {
         for _ in 0..budget {
+            if self.jobs.family.retired() {
+                // Publication can still return its document after forced close.
+                // No worker remains responsible for settling these attempts.
+                for row in &self.rows {
+                    dom.complete_image(&row.attempt, None);
+                }
+                return Progress::Done;
+            }
             if let Some((row, reason)) = self.failures.pop() {
                 self.fail_fetch(dom, row, reason);
                 continue;
@@ -330,7 +347,11 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
     if sources.is_empty() {
         return;
     }
-    for row in Driver::new().drive(dom, main, Parsed::new(document, base, &sources)) {
+    let family = main.family();
+    for row in Driver::new(family.clone()).drive(dom, main, Parsed::new(document, base, &sources)) {
+        if family.retired() {
+            break;
+        }
         let failed = dom
             .image_dimensions(sources[row.representative].entity)
             .is_none();
