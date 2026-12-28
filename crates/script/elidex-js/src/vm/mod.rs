@@ -2659,7 +2659,7 @@ pub(crate) struct VmInner {
     /// `devicePixelRatio`) and setters (`scrollTo` / `scrollBy`).
     /// Phase 2 defaults; shell pushes real values in PR6.
     #[cfg(feature = "engine")]
-    pub(crate) viewport: host::window::ViewportState,
+    pub(crate) viewport: host::window_viewport::ViewportState,
     /// VM-local `window.name` (HTML §7.2.2), initialized to the empty
     /// string for each VM. HTML §7.4.2.2 step 25.4 copies the navigable's
     /// target name into the new document state. In the usual cross-document

@@ -902,10 +902,10 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
   置かない) / One issue, one way (種類ごとに別の機構にしない) / Edge-dense work]**
 - **決定 Q4-h (「文書が fully active か」の述語は engine-independent に 1 つ)**: Step 3.5 の H2。`cannot_navigate`
   (NEW、elidex-form) と `form_button_activation` の step 2 が読む。base の唯一の述語は VM host の
-  `window_has_fully_active_document` (`window.rs`、`pub(super)`、本体は常に `true`: 単一文書の model。
+  `window_has_fully_active_document` (`window_viewport.rs`、`pub(super)`、本体は常に `true`: 単一文書の model。
   comment が引く `#11-browsing-context-state-ecs-components` は B1 の plan が req 5 で引き受けた slot、§7.2 H17) で、elidex-form からは呼べない。
   決定: 述語の定義を engine-independent な crate の `is_fully_active(dom, document)` (NEW) に移し、VM host の
-  `window_has_fully_active_document` はそれを呼ぶだけにする。述語は 2 つに割らない (`window.rs` の doc の
+  `window_has_fully_active_document` はそれを呼ぶだけにする。述語は 2 つに割らない (`window_viewport.rs` の doc の
   「single predicate」を保つ)。sink の method にはしない: 文書が fully active かは document の entity の事実で、
   engine に束縛された状態ではない (architect r1 の注 2: 新しく置くなら document の entity の事実で、HostData の
   flag にしない)。置く crate と本体が読む事実の第一候補は、X36 の slice 1 (#954 `08c066d8`、base に在る) が置いた

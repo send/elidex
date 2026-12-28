@@ -27,6 +27,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(super) struct Screen {
     pub document: Entity,
+    pub(super) base: url::Url,
     pub registry: Arc<CssPropertyRegistry>,
     pub viewport: Size,
     pub(super) media: MediaEnvironment,
@@ -38,6 +39,7 @@ impl From<&PipelineResult> for Screen {
     fn from(page: &PipelineResult) -> Self {
         Self {
             document: page.document,
+            base: page.api_base_url(),
             registry: Arc::clone(&page.registry),
             viewport: page.viewport,
             media: page.device_facts.media_environment(page.viewport),
@@ -214,12 +216,18 @@ pub(super) struct Pass {
     pub overflow: ViewportOverflow,
 }
 
+pub(super) fn same_base(a: &url::Url, b: &url::Url) -> bool {
+    a[..url::Position::AfterQuery] == b[..url::Position::AfterQuery]
+}
+
 impl Screen {
     pub fn current(&self, dom: &EcsDom, needs: FrameDuties) -> bool {
         let Ok(last) = dom.world().get::<&Published>(self.document) else {
             return false;
         };
         (needs == FrameDuties::Open || last.duties == FrameDuties::Done)
+            && (!elidex_style::uses_document_base(dom, self.document)
+                || same_base(&self.base, &last.screen.base))
             && last.layout_inputs_hold(dom, self)
             && last.inputs.states.matches(dom)
     }
@@ -239,7 +247,7 @@ impl Screen {
         let overflow = screen_cascade(
             dom,
             &sheets,
-            &self.registry,
+            Some(&self.base),
             self.viewport,
             self.media,
             self.mode,

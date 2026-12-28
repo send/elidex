@@ -212,6 +212,7 @@ impl CascadeEntry<'_> {
 /// Ordinary sheets applicable to an element and the tree owning its author rules.
 #[derive(Clone, Copy)]
 pub(crate) struct ElementSheets<'a> {
+    pub(crate) base: Option<(&'a url::Url, &'a std::cell::Cell<bool>)>,
     pub(crate) list: &'a [&'a Stylesheet],
     pub(crate) author_host: Option<Entity>,
     pub(crate) depth: usize,
@@ -221,6 +222,7 @@ impl<'a> ElementSheets<'a> {
     pub(crate) fn document(list: &'a [&'a Stylesheet]) -> Self {
         Self {
             list,
+            base: None,
             author_host: None,
             depth: 0,
         }

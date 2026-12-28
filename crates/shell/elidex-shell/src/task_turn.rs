@@ -16,6 +16,7 @@ thread_local! {
 /// What a turn compares to see if there is anything new to paint. Whether style and
 /// layout must run is asked by `Inputs` in `screen.rs`.
 pub(super) struct RenderInputs {
+    base: Option<url::Url>,
     version: u64,
     viewport: Size,
     focus: Option<Entity>,
@@ -106,6 +107,8 @@ impl PipelineResult {
             })
             .collect();
         RenderInputs {
+            base: elidex_style::uses_document_base(&self.dom, self.document)
+                .then(|| self.api_base_url()),
             version: self.dom.inclusive_descendants_version(self.document),
             viewport: self.viewport,
             focus: elidex_dom_api::focus::current_focus(&self.dom, self.document),
@@ -117,6 +120,10 @@ impl PipelineResult {
         self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
             || self.dom.inclusive_descendants_version(self.document) != before.version
+            || before
+                .base
+                .as_ref()
+                .is_some_and(|base| !crate::screen::same_base(&self.api_base_url(), base))
             || self.viewport != before.viewport
             || elidex_dom_api::focus::current_focus(&self.dom, self.document) != before.focus
             || !self.controls_unchanged(&before.controls)

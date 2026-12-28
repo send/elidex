@@ -907,7 +907,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 navigation: host::navigation::NavigationState::new(),
                 #[cfg(feature = "engine")]
-                viewport: host::window::ViewportState::new(),
+                viewport: host::window_viewport::ViewportState::new(),
                 #[cfg(feature = "engine")]
                 window_name: initial_window_name,
                 #[cfg(feature = "engine")]

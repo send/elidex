@@ -391,6 +391,7 @@ pub(super) mod websocket;
 pub(super) mod websocket_dispatch;
 pub(super) mod window;
 pub(super) mod window_dialogs;
+pub(super) mod window_viewport;
 #[cfg(feature = "engine")]
 pub(super) mod worker;
 #[cfg(feature = "engine")]
