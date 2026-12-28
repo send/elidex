@@ -1,0 +1,88 @@
+//! CSSOM View §§6–7 through the page's actual prototype chain.
+#![cfg(feature = "engine")]
+
+use super::super::test_helpers::{bind_vm, eval_str, with_bound_vm};
+use super::super::Vm;
+use elidex_css::media::{ColorScheme, ReducedMotion};
+use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_plugin::{EdgeSizes, LayoutBox, Rect};
+
+fn with_layout(setup: impl FnOnce(&mut Vm, &mut EcsDom, Entity), body: impl FnOnce(&mut Vm)) {
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            setup(vm, dom, doc);
+            #[allow(unsafe_code)]
+            // SAFETY: with_bound_vm unbinds before dropping session and dom.
+            // The setup borrows end before binding and the body only receives the VM.
+            unsafe {
+                bind_vm(vm, session, dom, doc);
+            }
+        },
+        body,
+    );
+}
+
+#[test]
+fn root_client_size_reads_the_viewport() {
+    with_layout(
+        |vm, dom, doc| {
+            vm.set_media_environment(
+                1280.0,
+                720.0,
+                1.0,
+                ColorScheme::Light,
+                ReducedMotion::NoPreference,
+            );
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+            assert!(dom.append_child(doc, html));
+            assert!(dom.append_child(html, body));
+            dom.screen_layout_pass(|dom| {
+                for entity in [html, body] {
+                    assert!(dom.put_output(
+                        entity,
+                        LayoutBox {
+                            content: Rect::new(24., 35., 80.75, 40.25),
+                            padding: EdgeSizes::new(1., 2., 3., 4.),
+                            border: EdgeSizes::new(5., 6., 7., 8.),
+                            ..Default::default()
+                        },
+                        elidex_ecs::Placement::Definitive
+                    ));
+                }
+            });
+        },
+        |vm| {
+            assert_eq!(eval_str(vm, "window.innerWidth=1; var r=document.documentElement,b=document.body;
+                 [r.clientWidth,r.clientHeight,b.clientWidth,b.clientHeight,b.clientTop,b.clientLeft].join(',')"),
+                "1280,720,87,44,5,8");
+            assert_eq!(
+                eval_str(
+                    vm,
+                    "var e=document.createElement('div');
+                [e.clientWidth,e.clientHeight,e.clientTop,e.clientLeft].join(',')"
+                ),
+                "0,0,0,0"
+            );
+        },
+    );
+}
+
+#[test]
+fn client_getters_require_an_element() {
+    with_layout(
+        |_, _, _| {},
+        |vm| {
+            assert_eq!(
+                eval_str(
+                    vm,
+                    "var p=Object.getPrototypeOf(HTMLElement.prototype);
+            var d=Object.getOwnPropertyDescriptor(p,'clientWidth');
+            var error='';try { d.get.call(document) } catch(e) { error=e.name }
+            [error,d.enumerable,d.configurable,typeof d.set].join(',')"
+                ),
+                "TypeError,true,true,undefined"
+            );
+        },
+    );
+}

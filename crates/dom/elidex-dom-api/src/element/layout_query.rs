@@ -1,7 +1,9 @@
 //! Layout query handlers: getBoundingClientRect, offset*, client*, scroll*.
 
 use elidex_ecs::{EcsDom, Entity};
+use elidex_plugin::{BoxModel, Display};
 use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
+
 use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
 
 // ---------------------------------------------------------------------------
@@ -39,6 +41,9 @@ impl DomApiHandler for GetBoundingClientRect {
 /// Macro for simple layout property handlers that return a `JsValue`.
 macro_rules! impl_layout_handler {
     ($name:ident, $method:expr, |$dom:ident, $entity:ident| $body:expr) => {
+        impl_layout_handler!($name, $method, |$dom, $entity, _args| $body);
+    };
+    ($name:ident, $method:expr, |$dom:ident, $entity:ident, $args:ident| $body:expr) => {
         impl DomApiHandler for $name {
             fn method_name(&self) -> &str {
                 $method
@@ -47,7 +52,7 @@ macro_rules! impl_layout_handler {
             fn invoke(
                 &self,
                 this: Entity,
-                _args: &[JsValue],
+                $args: &[JsValue],
                 _session: &mut SessionCore,
                 $dom: &mut EcsDom,
             ) -> Result<JsValue, DomApiError> {
@@ -116,38 +121,57 @@ impl DomApiHandler for GetOffsetParent {
 // client* properties
 // ---------------------------------------------------------------------------
 
-/// `element.clientWidth` — content width + padding (no border, no scrollbar).
+// CSSOM View §§6–7 read the last layout until #11-forced-style-layout-flush-on-script-read.
+// elidex paints no scrollbars, so the scrollbar contribution on every edge is zero.
+fn client_box(dom: &EcsDom, entity: Entity) -> Option<elidex_ecs::BoxFragment> {
+    if dom
+        .world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|s| s.display == Display::Inline)
+    {
+        return None;
+    }
+    dom.screen_geometry()?.principal_fragment(entity)
+}
+
+fn client_size(
+    dom: &EcsDom,
+    entity: Entity,
+    args: &[JsValue],
+    dimension: fn(&elidex_ecs::BoxFragment) -> f32,
+) -> JsValue {
+    let Some(lb) = client_box(dom, entity) else {
+        return JsValue::Number(0.0);
+    };
+    let use_viewport = dom
+        .get_parent(entity)
+        .is_some_and(|p| dom.is_document_root(p));
+    let value = match args.first() {
+        Some(JsValue::Number(size)) if use_viewport => *size,
+        _ => f64::from(dimension(&lb)),
+    };
+    JsValue::Number(value.round())
+}
+
+// Standards mode. The compat body exception depends on #11-document-mode.
 pub struct GetClientWidth;
-impl_layout_handler!(GetClientWidth, "clientWidth.get", |dom, entity| {
-    let pb = get_padding_box(dom, entity);
-    JsValue::Number(f64::from(pb.2))
+impl_layout_handler!(GetClientWidth, "clientWidth.get", |dom, entity, args| {
+    client_size(dom, entity, args, |lb| lb.padding_box().size.width)
 });
 
-/// `element.clientHeight` — content height + padding (no border, no scrollbar).
 pub struct GetClientHeight;
-impl_layout_handler!(GetClientHeight, "clientHeight.get", |dom, entity| {
-    let pb = get_padding_box(dom, entity);
-    JsValue::Number(f64::from(pb.3))
+impl_layout_handler!(GetClientHeight, "clientHeight.get", |dom, entity, args| {
+    client_size(dom, entity, args, |lb| lb.padding_box().size.height)
 });
 
-/// `element.clientTop` — top border width.
 pub struct GetClientTop;
 impl_layout_handler!(GetClientTop, "clientTop.get", |dom, entity| {
-    let border_top = dom
-        .world()
-        .get::<&LayoutBox>(entity)
-        .map_or(0.0, |lb| lb.border.top);
-    JsValue::Number(f64::from(border_top))
+    JsValue::Number(client_box(dom, entity).map_or(0.0, |lb| f64::from(lb.border.top.round())))
 });
 
-/// `element.clientLeft` — left border width.
 pub struct GetClientLeft;
 impl_layout_handler!(GetClientLeft, "clientLeft.get", |dom, entity| {
-    let border_left = dom
-        .world()
-        .get::<&LayoutBox>(entity)
-        .map_or(0.0, |lb| lb.border.left);
-    JsValue::Number(f64::from(border_left))
+    JsValue::Number(client_box(dom, entity).map_or(0.0, |lb| f64::from(lb.border.left.round())))
 });
 
 // ---------------------------------------------------------------------------
@@ -430,6 +454,30 @@ mod tests {
     use elidex_ecs::Attributes;
 
     #[test]
+    fn inline_client_metrics_are_zero() {
+        let mut dom = EcsDom::new();
+        let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.world_mut()
+            .insert_one(
+                span,
+                ComputedStyle {
+                    display: Display::Inline,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        dom.screen_layout_pass(|d| {
+            let lb = LayoutBox {
+                content: elidex_plugin::Rect::new(0., 0., 21., 12.),
+                border: elidex_plugin::EdgeSizes::new(1., 2., 3., 4.),
+                ..Default::default()
+            };
+            assert!(d.put_output(span, lb, elidex_ecs::Placement::Definitive));
+        });
+        assert!(client_box(&dom, span).is_none());
+    }
+
+    #[test]
     fn border_box_from_layout_box() {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
@@ -504,7 +552,9 @@ mod tests {
             border: elidex_plugin::EdgeSizes::new(3.0, 2.0, 1.0, 4.0),
             ..Default::default()
         };
-        let _ = dom.world_mut().insert_one(div, lb);
+        dom.screen_layout_pass(|d| {
+            assert!(d.put_output(div, lb, elidex_ecs::Placement::Definitive));
+        });
 
         let mut session = SessionCore::new();
         let result = GetClientTop
