@@ -52,12 +52,15 @@ pub(super) struct CancelMapEntryGuard {
 
 impl Drop for CancelMapEntryGuard {
     fn drop(&mut self) {
+        let mut subscriber = None;
+        let mut renderer = None;
+        let mut blocking = None;
         let mut entries = self
             .map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Enqueue before releasing the lock so teardown cannot put the
-        // retirement marker ahead of a committed result. The private slot has a single writer.
+        // Reserve the FIFO position before teardown can enqueue its marker.
+        // Flush only after releasing the map shared by all clients.
         if entries
             .get(&self.key)
             .is_some_and(|current| current.token.same_signal(&self.token))
@@ -69,21 +72,32 @@ impl Drop for CancelMapEntryGuard {
                 .take()
                 .unwrap_or_else(|| Err("fetch worker stopped".into()));
             if let Some(tx) = running.blocking {
-                let _ = tx.try_send(result);
+                blocking = Some((tx, result));
             } else {
                 match &self.reply {
                     Reply::Subscriber(weak) => {
                         if let Some(events) = weak.upgrade() {
-                            let _ = events.send(super::FetchEvent::Response(id, result));
+                            subscriber = events
+                                .stage(super::FetchEvent::Response(id, result))
+                                .ok()
+                                .flatten();
                         }
                     }
                     Reply::Renderer(tx) => {
-                        let _ = tx.send(super::NetworkToRenderer::FetchResponse(id, result));
+                        renderer = tx
+                            .stage(super::NetworkToRenderer::FetchResponse(id, result))
+                            .ok()
+                            .flatten();
                     }
                 }
             }
         }
         drop(entries);
+        if let Some((tx, result)) = blocking {
+            let _ = tx.try_send(result);
+        }
+        let _ = super::outbox::flush(subscriber);
+        let _ = super::outbox::flush(renderer);
         self.work.finish(super::work::Operation::Fetch(self.key.1));
         drop(self.body.take());
         drop(self.slot.take());
