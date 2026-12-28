@@ -559,7 +559,9 @@ impl NetworkHandle {
                     }
                     true
                 })
-                .unwrap_or(false)
+                // The registration can be gone before the broker sends its marker.
+                // Only a failed send on a live registration needs channel diagnosis.
+                .ok_or("renderer unregistered")?
         };
         drop(tx);
         if !accepted {

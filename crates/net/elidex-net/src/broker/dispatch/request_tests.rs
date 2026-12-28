@@ -418,6 +418,11 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
     let queued = root.fetch_async(Request::default());
     state.drain_requests(&client);
     root.scope.end();
+    // No control turn has run, so no unregister marker can have arrived.
+    assert_eq!(
+        root.fetch_blocking(Request::default()).unwrap_err(),
+        "renderer unregistered"
+    );
     let late = root.fetch_async(Request::default());
     state.active_workers = 0;
     state.start_waiting_fetches(&client);

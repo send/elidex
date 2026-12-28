@@ -558,18 +558,7 @@ fn fetch_async_after_unregister_returns_synthetic_err_synchronously() {
     np.shutdown();
 }
 
-/// `fetch_blocking` must short-circuit too: once the marker is
-/// observed (either by a prior drain or by the recv loop's
-/// inline match), a fresh blocking fetch returns
-/// `Err("renderer unregistered")` immediately — the layer 1
-/// `check_unregistered` gate at the top of the method fires
-/// before any `request_tx.send` / `recv_timeout` work.  We
-/// gate the test on a deterministic `cancel_fetch` short-
-/// circuit observation (the marker is already on the channel
-/// and the flag is set) so the call cannot accidentally land
-/// in the 30 s `recv_timeout` path on a slow CI runner
-/// (Copilot R2 HX5 — pre-fix the test relied on a fixed
-/// 40 ms sleep that could miss the marker under load).
+/// Retirement is synchronous even if the broker has not sent its marker.
 #[test]
 fn fetch_blocking_after_unregister_returns_err_synchronously() {
     let np = spawn_network_process(test_client());
@@ -578,19 +567,7 @@ fn fetch_blocking_after_unregister_returns_err_synchronously() {
 
     np.unregister_renderer(cid);
 
-    // Deterministic gate: poll until the synchronous short-
-    // circuit fires (cancel_fetch returns false), guaranteeing
-    // the `unregistered` flag is set BEFORE we issue the
-    // blocking call.  Layer 1 in fetch_blocking will then
-    // return Err immediately without touching `request_tx`.
-    let gate_deadline = std::time::Instant::now() + Duration::from_secs(1);
-    while std::time::Instant::now() < gate_deadline && renderer.cancel_fetch(FetchId::next()) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        !renderer.cancel_fetch(FetchId::next()),
-        "unregister marker never observed within 1s — short-circuit gate did not fire"
-    );
+    assert!(!renderer.cancel_fetch(FetchId::next()));
 
     let started = std::time::Instant::now();
     let result = renderer.fetch_blocking(Request {
@@ -602,11 +579,7 @@ fn fetch_blocking_after_unregister_returns_err_synchronously() {
     });
     let elapsed = started.elapsed();
 
-    // Must return promptly — the 30 s recv_timeout would mean
-    // the gate failed.  100 ms is generous slack for a loaded
-    // CI runner once the gate is in place: with `unregistered`
-    // already true, the call should return on its first
-    // statement.
+    // Neither the registration check nor the marker path should wait for a reply.
     assert!(
         elapsed < Duration::from_millis(100),
         "fetch_blocking after unregister blocked for {elapsed:?} — gate did not fire"
