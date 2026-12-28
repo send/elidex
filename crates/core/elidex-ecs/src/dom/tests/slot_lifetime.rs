@@ -811,3 +811,28 @@ fn named_insert_discovers_nested_slot_and_signals_fallback() {
         (true, vec![slot])
     );
 }
+
+#[test]
+fn flat_parent_prepares_pending_assignment_and_fallback_once() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let member = elem(&mut dom, "span");
+    assert!(dom.append_child(host, member));
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let fallback = elem(&mut dom, "i");
+    assert!(dom.append_child(slot, fallback));
+    let before = dom.slot_reader_work_fixture();
+    assert_eq!(dom.prepare_flat_tree_parent(member), Some(slot));
+    assert_eq!(dom.prepare_flat_tree_parent(fallback), None);
+    assert_eq!(dom.slot_reader_work_fixture(), [before[0] + 1, before[1]]);
+
+    assert!(dom.remove_child(host, member));
+    let extra = elem(&mut dom, "b");
+    assert!(dom.append_child(root, extra));
+    let before = dom.slot_reader_work_fixture();
+    assert_eq!(dom.prepare_flat_tree_parent(fallback), Some(slot));
+    assert_eq!(dom.prepare_flat_tree_parent(fallback), Some(slot));
+    assert_eq!(dom.slot_reader_work_fixture(), [before[0] + 1, before[1]]);
+}
