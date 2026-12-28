@@ -59,6 +59,8 @@ mod register;
 mod registry;
 mod renderer;
 mod requests;
+#[cfg(test)]
+mod visits;
 mod work;
 
 pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed};

@@ -200,6 +200,8 @@ impl ClientRegistry {
             let mut removed = Vec::new();
             while let Some(next) = work.pop() {
                 if let Some(row) = rows.remove(&next) {
+                    #[cfg(test)]
+                    super::visits::record(|v| v.rows += 1);
                     let operations = row.work.detach();
                     work.extend(row.children.iter().copied());
                     let replies = row

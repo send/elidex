@@ -485,6 +485,87 @@ mod tests {
         }
     }
 
+    #[test]
+    fn retired_root_rejects_a_buffered_success_and_a_late_fetch_once() {
+        use elidex_net::broker::spawn_network_process;
+        use elidex_net::{NetClient, NetClientConfig, TransportConfig};
+        use std::io::{BufRead, BufReader, Write};
+        use std::time::{Duration, Instant};
+
+        let broker = spawn_network_process(NetClient::with_config(NetClientConfig {
+            transport: TransportConfig {
+                allow_private_ips: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+        for retire_first in [false, true] {
+            let (root, renderer) = broker.create_root();
+            let handle = Rc::new(renderer);
+            let mut vm = Vm::new();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            vm.inner.navigation.current_url = url.parse().unwrap();
+            vm.install_network_handle(handle.clone());
+            vm.eval(&format!(
+                "globalThis.ok=0; globalThis.failed=0;
+                 function sendOne() {{ fetch('{url}').then(()=>ok++,()=>failed++); }}
+                 sendOne();"
+            ))
+            .unwrap();
+            let limit = Duration::from_secs(5);
+            let deadline = Instant::now() + limit;
+            listener.set_nonblocking(true).unwrap();
+            let mut peer = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::yield_now()
+                    }
+                    Err(e) => panic!("waiting for fetch: {e}"),
+                }
+            };
+            peer.set_read_timeout(Some(limit)).unwrap();
+            for line in BufReader::new(&peer).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+            while !handle.has_events() {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            // A GC probe collects the notice without consuming the value.
+            assert!(!handle.has_pending_event_for_conn(1));
+            assert_eq!(handle.buffered_len(), 1);
+            if retire_first {
+                root.end();
+            }
+            vm.inner.tick_network();
+            assert!(vm.inner.pending_fetches.is_empty());
+            root.end();
+            vm.eval("sendOne()").unwrap();
+            assert_eq!(vm.inner.pending_fetches.len(), 1);
+            vm.inner.tick_network();
+            vm.inner.tick_network();
+            assert!(vm.inner.pending_fetches.is_empty());
+            assert_eq!(
+                vm.eval("ok").unwrap(),
+                JsValue::Number(if retire_first { 0.0 } else { 1.0 })
+            );
+            assert_eq!(
+                vm.eval("failed").unwrap(),
+                JsValue::Number(if retire_first { 2.0 } else { 1.0 })
+            );
+        }
+        broker.shutdown();
+    }
+
     /// Codex R5-F1 regression: a `FetchResponse` that reaches
     /// `dispatch_realtime_event` (the realtime arm) must SETTLE its
     /// pending Promise, not drop it.

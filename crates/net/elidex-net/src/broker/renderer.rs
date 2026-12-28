@@ -62,6 +62,8 @@ impl Output {
             #[cfg(test)]
             Self::Probe(_) => None,
             Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
+                #[cfg(test)]
+                super::visits::record(|v| v.replies += slots.len());
                 for (&id, slot) in slots {
                     match slot {
                         Some(Err(_)) => continue,

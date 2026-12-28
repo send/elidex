@@ -89,6 +89,15 @@ pub(super) fn join_pending_with_grace_then_cancel(
     }
 }
 
+fn belongs_to(owner: u64, client: u64) -> bool {
+    #[cfg(test)]
+    super::super::visits::record(|v| {
+        v.keys += 1;
+        v.foreign += usize::from(owner != client);
+    });
+    owner == client
+}
+
 impl NetworkProcessState {
     /// End `client_id`: its connections, its fetches, its registration.
     /// `RendererToNetwork::Shutdown` ends the connections alone.
@@ -202,7 +211,7 @@ impl NetworkProcessState {
         let ws_keys: Vec<_> = self
             .ws_handles
             .keys()
-            .filter(|(cid, _)| *cid == client_id)
+            .filter(|(cid, _)| belongs_to(*cid, client_id))
             .copied()
             .collect();
         for key in ws_keys {
@@ -224,7 +233,7 @@ impl NetworkProcessState {
         let sse_keys: Vec<_> = self
             .sse_handles
             .keys()
-            .filter(|(cid, _)| *cid == client_id)
+            .filter(|(cid, _)| belongs_to(*cid, client_id))
             .copied()
             .collect();
         for key in sse_keys {
@@ -337,7 +346,7 @@ impl NetworkProcessState {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let running: Vec<FetchId> = tokens
             .keys()
-            .filter(|(cid, _)| *cid == client_id)
+            .filter(|(cid, _)| belongs_to(*cid, client_id))
             .map(|(_, id)| *id)
             .collect();
         let mut aborted = Vec::new();

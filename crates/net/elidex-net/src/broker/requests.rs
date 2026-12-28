@@ -128,7 +128,15 @@ impl Requests {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = tx;
         let previous = std::mem::replace(&mut self.ready, rx);
         let live = |notice: &Notice| match notice {
-            Notice::Ready(slot) | Notice::Closed(slot) => slot.strong_count() != 0,
+            Notice::Ready(slot) | Notice::Closed(slot) => {
+                let retained = slot.strong_count() != 0;
+                #[cfg(test)]
+                super::visits::record(|v| {
+                    v.notices += 1;
+                    v.retained += usize::from(retained);
+                });
+                retained
+            }
         };
         self.backlog.retain(live);
         self.backlog.extend(previous.try_iter().filter(live));
