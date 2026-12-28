@@ -471,6 +471,13 @@ fn t8_a_listed_connection_is_collected_and_its_id_listed_once() {
         let new = create_database_wrapper(&mut vm.inner, "d", 1);
         assert_eq!(new, old, "control: the id is reused");
         assert_eq!(vm.inner.idb_unfinished.connections, [old]);
+
+        // The events go by id, whatever the order in which the ids were listed.
+        let other = create_database_wrapper(&mut vm.inner, "d", 1);
+        let mut by_id = [old, other];
+        by_id.sort_unstable_by_key(|id| id.0);
+        vm.inner.idb_unfinished.connections = vec![by_id[1], by_id[0]];
+        assert_eq!(vm.inner.connections_to("d").0, by_id);
     });
 }
 
