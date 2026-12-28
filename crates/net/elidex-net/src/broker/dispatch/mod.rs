@@ -175,6 +175,15 @@ struct NetworkProcessState {
     pending_teardowns: Vec<std::thread::JoinHandle<()>>,
 }
 
+impl Drop for NetworkProcessState {
+    fn drop(&mut self) {
+        // Normal teardown already removed sockets receiving a graceful close.
+        for socket in self.ws_handles.values() {
+            socket.cancel.cancel();
+        }
+    }
+}
+
 impl NetworkProcessState {
     #[cfg(test)]
     fn new(max_concurrent_fetches: usize) -> Self {

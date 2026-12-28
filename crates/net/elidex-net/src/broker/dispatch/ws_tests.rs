@@ -131,7 +131,7 @@ fn parent_retirement_stops_a_silent_upgrade_before_broker_teardown() {
 #[test]
 fn gate_established_socket_gets_close_without_renderer_events() {
     use tokio_tungstenite::tungstenite::{accept, Message};
-    for forward_first in [false, true] {
+    for forward_first in [None, Some(false), Some(true)] {
         let mut broker = NetworkProcessState::new(1);
         let (renderer, control) = request_tests::registered_renderer(&mut broker);
         let cid = renderer.client_id();
@@ -160,6 +160,15 @@ fn gate_established_socket_gets_close_without_renderer_events() {
             WsEvent::Connected { .. }
         ));
         broker.add_ws((cid, 1), worker);
+        let Some(forward_first) = forward_first else {
+            let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _state = broker;
+                panic!("broker failed");
+            }));
+            assert!(unwind.is_err());
+            assert_eq!(peer.get_mut().peek(&mut [0]).unwrap(), 0);
+            continue;
+        };
         renderer.scope.end();
         if forward_first {
             broker.forward_events();
