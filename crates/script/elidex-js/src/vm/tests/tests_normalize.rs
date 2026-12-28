@@ -515,3 +515,25 @@ fn normalize_deep_tree_resumes_at_intermediate_and_outer_siblings() {
         );
     }
 }
+
+#[test]
+fn normalize_shadow_root_observer_receives_only_direct_normalization() {
+    check_normalize_delivery(
+        r"
+        var host = document.createElement('div');
+        var shadow = host.attachShadow({mode:'open'});
+        var first = shadow.appendChild(document.createTextNode('A'));
+        var last = shadow.appendChild(document.createTextNode('B'));
+        var observer = new MutationObserver(function(){ calls++; });
+        observer.observe(shadow, options);
+        host.normalize();
+        var initial = observer.takeRecords();
+        shadow.normalize();
+        var q = observer.takeRecords();
+        initial.length === 0 && q.length === 2 &&
+        q[0].type === 'characterData' && q[0].target === first && q[0].oldValue === 'A' &&
+        q[1].type === 'childList' && q[1].target === shadow && q[1].removedNodes[0] === last
+    ",
+        "calls === 0",
+    );
+}

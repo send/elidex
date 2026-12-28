@@ -99,3 +99,52 @@ fn normalize_fragment_skips_nested_shadow_tree() {
     change(&records[0], third, "C");
     removal(&records[1], root, fourth, Some(third), None, false);
 }
+
+#[test]
+fn normalize_versions_match_individual_writes_and_removals() {
+    let deltas = [true, false].map(|normalize| {
+        let (mut dom, mut session) = setup();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let nodes = ["A", "", "B", "C"].map(|s| dom.create_text_ownerless_fixture(s));
+        assert!(dom.insert_children_before(parent, &nodes, None));
+        let before = dom.authored_revision();
+        let version = dom.inclusive_descendants_version(parent);
+        if normalize {
+            Normalize
+                .invoke(parent, &[], &mut session, &mut dom)
+                .unwrap();
+        } else {
+            for (child, data) in nodes[1..].iter().zip([None, Some("AB"), Some("ABC")]) {
+                if let Some(text) = data {
+                    assert!(dom.set_text_data(nodes[0], text).is_some());
+                }
+                assert!(dom.remove_child(parent, *child));
+                dom.rev_version_preserving_assignment(parent);
+            }
+        }
+        (
+            dom.authored_revision() - before,
+            dom.inclusive_descendants_version(parent) - version,
+        )
+    });
+    assert_eq!(deltas[0], deltas[1]);
+}
+
+#[test]
+fn normalize_empty_siblings_around_cdata() {
+    let (mut dom, mut session) = setup();
+    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+    let [left, right] = ["", ""].map(|s| dom.create_text_ownerless_fixture(s));
+    let cdata = dom.create_text_ownerless_fixture("data");
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    assert!(dom.insert_children_before(parent, &[left, cdata, right], None));
+    Normalize
+        .invoke(parent, &[], &mut session, &mut dom)
+        .unwrap();
+    let records = session.take_notify_records();
+    assert_eq!(records.len(), 2);
+    removal(&records[0], parent, left, None, Some(cdata), false);
+    removal(&records[1], parent, right, Some(cdata), None, false);
+}

@@ -167,6 +167,14 @@ fn normalize_all_empty_text() {
 
     Normalize.invoke(div, &[], &mut session, &mut dom).unwrap();
 
+    let records = session.take_notify_records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].removed_nodes, [t1]);
+    assert_eq!(records[0].previous_sibling, None);
+    assert_eq!(records[0].next_sibling, Some(t2));
+    assert_eq!(records[1].removed_nodes, [t2]);
+    assert_eq!(records[1].previous_sibling, None);
+    assert_eq!(records[1].next_sibling, None);
     assert!(dom.children(div).is_empty());
 }
 
