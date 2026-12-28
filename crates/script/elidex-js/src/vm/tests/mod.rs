@@ -318,6 +318,7 @@ mod tests_wasm_compile;
 mod tests_weak_collections;
 mod tests_websocket;
 mod tests_wide_children;
+mod tests_window_attributes;
 mod tests_window_global;
 mod tests_window_iframe_props;
 mod tests_window_open_modals;

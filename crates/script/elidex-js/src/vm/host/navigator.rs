@@ -181,6 +181,7 @@ impl VmInner {
             );
         }
 
+        self.navigator_instance = Some(obj_id);
         let name = self.well_known.navigator;
         // Read-only accessor in Web IDL §3.7.6; a writable data property until
         // `#11-webidl-global-interface-members-own`.
