@@ -43,6 +43,7 @@ mod row_flex_height;
 mod shadow_positioned;
 mod styles_unchanged;
 mod table_cell_sizes;
+mod table_collapsed_edges;
 mod table_columns;
 mod table_fixup;
 mod table_fixup_once;

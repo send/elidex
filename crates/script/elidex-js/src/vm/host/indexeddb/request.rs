@@ -463,11 +463,7 @@ pub(crate) fn native_req_get_ready_state(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "readyState")?;
-    let state = ctx
-        .vm
-        .idb_request_states
-        .get(&id)
-        .map_or(IdbReadyState::Pending, |s| s.ready_state);
+    let state = ctx.vm.idb_request(id)?.ready_state;
     let sid = ctx.vm.strings.intern(state.as_str());
     Ok(JsValue::String(sid))
 }
@@ -479,23 +475,22 @@ pub(crate) fn native_req_get_result(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "result")?;
-    match ctx.vm.idb_request_states.get(&id) {
-        // §4.1 step 2: return the result, or `undefined` if the request
-        // resulted in an error (a done-with-error request must NOT expose a
-        // stale result — e.g. an aborted upgrade whose open request still
-        // holds the connection it was given before the abort).
-        Some(s) if s.ready_state == IdbReadyState::Done => {
-            if s.error.is_some() {
-                Ok(JsValue::Undefined)
-            } else {
-                Ok(s.result)
-            }
-        }
-        _ => Err(super::value::dom_exc(
+    let s = ctx.vm.idb_request(id)?;
+    if s.ready_state != IdbReadyState::Done {
+        return Err(super::value::dom_exc(
             ctx,
             "InvalidStateError",
             "IDBRequest.result: the request has not completed",
-        )),
+        ));
+    }
+    // §4.1 step 2: return the result, or `undefined` if the request
+    // resulted in an error (a done-with-error request must NOT expose a
+    // stale result — e.g. an aborted upgrade whose open request still
+    // holds the connection it was given before the abort).
+    if s.error.is_some() {
+        Ok(JsValue::Undefined)
+    } else {
+        Ok(s.result)
     }
 }
 
@@ -508,16 +503,15 @@ pub(crate) fn native_req_get_error(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "error")?;
-    match ctx.vm.idb_request_states.get(&id) {
-        Some(s) if s.ready_state == IdbReadyState::Done => {
-            Ok(s.error.map_or(JsValue::Null, JsValue::Object))
-        }
-        _ => Err(super::value::dom_exc(
+    let s = ctx.vm.idb_request(id)?;
+    if s.ready_state != IdbReadyState::Done {
+        return Err(super::value::dom_exc(
             ctx,
             "InvalidStateError",
             "IDBRequest.error: the request has not completed",
-        )),
+        ));
     }
+    Ok(s.error.map_or(JsValue::Null, JsValue::Object))
 }
 
 /// `request.source` (§4.1) — the object store / index / cursor, else `null`.
@@ -527,7 +521,7 @@ pub(crate) fn native_req_get_source(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "source")?;
-    let src = ctx.vm.idb_request_states.get(&id).and_then(|s| s.source);
+    let src = ctx.vm.idb_request(id)?.source;
     Ok(src.map_or(JsValue::Null, JsValue::Object))
 }
 
@@ -538,11 +532,7 @@ pub(crate) fn native_req_get_transaction(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_request_this(ctx, this, "transaction")?;
-    let txn = ctx
-        .vm
-        .idb_request_states
-        .get(&id)
-        .and_then(|s| s.transaction);
+    let txn = ctx.vm.idb_request(id)?.transaction;
     Ok(txn.map_or(JsValue::Null, JsValue::Object))
 }
 

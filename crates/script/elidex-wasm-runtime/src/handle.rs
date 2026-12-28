@@ -80,6 +80,10 @@ impl WasmStoreHandle {
         self.inner.borrow_mut()
     }
 
+    pub(crate) fn take_grown_bytes(&self) -> usize {
+        self.borrow_mut().data_mut().take_grown_bytes()
+    }
+
     /// `true` iff `self` and `other` are clones of the same underlying
     /// `Rc<RefCell<Store<HostState>>>` (i.e. share the wasmtime store).
     /// Used by [`WasmFunc::is_same_func`] / future cross-handle
@@ -106,6 +110,11 @@ impl std::fmt::Debug for WasmFunc {
 }
 
 impl WasmFunc {
+    /// As [`WasmInstance::take_grown_bytes`](crate::WasmInstance::take_grown_bytes).
+    pub fn take_grown_bytes(&self) -> usize {
+        self.store.take_grown_bytes()
+    }
+
     /// Identity predicate over the engine-side `Func` handle —
     /// `true` iff `self` and `other` denote the same wasm function
     /// (same store + same export index).  `wasmtime::Func` itself
@@ -299,6 +308,11 @@ impl WasmMemory {
             store: self.store.clone(),
             detached: flag,
         }
+    }
+
+    /// As [`WasmInstance::take_grown_bytes`](crate::WasmInstance::take_grown_bytes).
+    pub fn take_grown_bytes(&self) -> usize {
+        self.store.take_grown_bytes()
     }
 
     /// Linear memory size in bytes (page-aligned to 64 KiB).
@@ -514,6 +528,11 @@ impl std::fmt::Debug for WasmTable {
 }
 
 impl WasmTable {
+    /// As [`WasmInstance::take_grown_bytes`](crate::WasmInstance::take_grown_bytes).
+    pub fn take_grown_bytes(&self) -> usize {
+        self.store.take_grown_bytes()
+    }
+
     /// Engine-indep element type per WASM JS API §5.4 — the type
     /// reported by `table_type(store, this.[[Table]])` for this Table's
     /// `[[Table]]` internal slot (§5.4 only defines `[[Table]]` — there

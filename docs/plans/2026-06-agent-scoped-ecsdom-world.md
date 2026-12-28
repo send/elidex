@@ -693,3 +693,8 @@ spec-coverage map + plan-review). Listed so nothing is silently lost.
   `IDBDatabase` connections join C-3's same-VM openConnections query (`docs/plans/2026-12-idb-connection-transaction-queue.md` §2.0) with
   no new mechanism. The B1 plan decides how the per-VM `IdbBackend` and the connection-queue unit (backend, database name) map to the
   origins inside one agent's `Vm`. Cross-agent connections (other tabs) stay with `#11-idb-cross-tab-versionchange-vm`.
+- **Document-lifetime ObjectId-keyed side-stores under a shared Vm (webcrypto PR-0b, PM 1719).** PR-0b clears the CryptoKey /
+  wasm / IndexedDB / Cache side-stores in Vm::release_document_state because today one Vm serves one document. Under B1 the VM-wide
+  bulk clear happens only at agent end; keys and wasm objects follow object reachability and the agent's store; IndexedDB / Cache rows
+  are dropped at a document's destruction only for that execution context's connections, unfinished backend work and handles — decide
+  per owner and live reference.

@@ -34,6 +34,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage,
 };
 use super::super::super::wasm_payload::WasmInstancePayload;
+use super::super::dom_exception::released_row_error;
 use super::errors::wasm_error_to_js_value;
 use super::exported_func::build_exports_namespace;
 
@@ -101,12 +102,10 @@ pub(super) fn native_wasm_instance_exports_get(
         ));
     }
 
-    if let Some(cached) = ctx
-        .vm
-        .wasm_instance_storage
-        .get(&this_id)
-        .and_then(|p| p.exports_id)
-    {
+    let Some(payload) = ctx.vm.wasm_instance_storage.get(&this_id) else {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Instance"));
+    };
+    if let Some(cached) = payload.exports_id {
         return Ok(JsValue::Object(cached));
     }
 
@@ -117,7 +116,7 @@ pub(super) fn native_wasm_instance_exports_get(
     Ok(JsValue::Object(namespace_id))
 }
 
-/// Brand-check that `module_arg` is a `WebAssembly.Module` instance.
+/// Check that `module_arg` is a `WebAssembly.Module` that still has its module.
 fn require_module(ctx: &NativeContext<'_>, module_arg: JsValue) -> Result<ObjectId, VmError> {
     let JsValue::Object(id) = module_arg else {
         return Err(VmError::type_error(
@@ -128,6 +127,9 @@ fn require_module(ctx: &NativeContext<'_>, module_arg: JsValue) -> Result<Object
         return Err(VmError::type_error(
             "Failed to construct 'Instance' on 'WebAssembly': parameter 1 is not of type 'Module'",
         ));
+    }
+    if !ctx.vm.wasm_module_storage.contains_key(&id) {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Module"));
     }
     Ok(id)
 }
@@ -177,13 +179,11 @@ pub(super) fn instantiate_module(
     // Clone the module out of the side-store so we can drop the
     // borrow before calling `runtime.instantiate` (which takes
     // `&WasmModule` — needs the clone to survive the storage borrow).
-    let module = ctx
-        .vm
-        .wasm_module_storage
-        .get(&module_id)
-        .expect("brand-check guarantees storage entry exists")
-        .module
-        .clone();
+    let Some(payload) = ctx.vm.wasm_module_storage.get(&module_id) else {
+        let released = released_row_error(ctx.vm, "WebAssembly.Module");
+        return Err(ctx.vm.vm_error_to_thrown(&released));
+    };
+    let module = payload.module.clone();
 
     let runtime = match ctx.vm.vm_wasm_runtime() {
         Ok(rt) => rt.clone(),
@@ -212,6 +212,7 @@ pub(super) fn instantiate_module(
             extensible: true,
         })
     };
+    ctx.vm.charge_wasm_bytes(instance.take_grown_bytes());
     ctx.vm.wasm_instance_storage.insert(
         instance_id,
         WasmInstancePayload {

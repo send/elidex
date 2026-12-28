@@ -16,6 +16,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::value::{JsValue, NativeContext, ObjectKind, VmError};
+use super::super::dom_exception::released_row_error;
 use super::{marshal, CacheDelivery};
 
 // ---------------------------------------------------------------------------
@@ -60,7 +61,7 @@ fn require_cache_name(ctx: &NativeContext<'_>, this: JsValue) -> Result<String, 
                 .cache_handle_states
                 .get(&id)
                 .map(|s| s.cache_name.clone())
-                .ok_or_else(|| VmError::type_error("Cache handle has no internal state"));
+                .ok_or_else(|| released_row_error(ctx.vm, "Cache"));
         }
     }
     Err(VmError::type_error(
