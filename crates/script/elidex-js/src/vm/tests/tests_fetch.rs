@@ -525,18 +525,18 @@ fn fetch_signal_aborted_after_settle_has_no_effect() {
         Ok(ok_response("http://example.com/ok", 200, "hi")),
     )]);
     vm.eval(
-        "globalThis.status = 0; \
+        "globalThis.gotStatus = 0; \
          globalThis.caught = false; \
          globalThis.c = new AbortController(); \
          fetch('http://example.com/ok', {signal: c.signal}) \
-             .then(resp => { globalThis.status = resp.status; }) \
+             .then(resp => { globalThis.gotStatus = resp.status; }) \
              .catch(() => { globalThis.caught = true; });",
     )
     .unwrap();
     drain_fetch_replies(&mut vm);
     vm.eval("c.abort();").unwrap();
     drain_fetch_replies(&mut vm);
-    match vm.get_global("status") {
+    match vm.get_global("gotStatus") {
         Some(JsValue::Number(n)) => assert!((n - 200.0).abs() < f64::EPSILON),
         other => panic!("expected status to be 200, got {other:?}"),
     }

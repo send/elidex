@@ -51,3 +51,4 @@ mod traversal;
 mod tree_ops;
 mod user_activation;
 mod version;
+mod wide_children;

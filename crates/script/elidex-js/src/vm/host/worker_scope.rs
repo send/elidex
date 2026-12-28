@@ -203,15 +203,27 @@ impl VmInner {
         );
     }
 
-    /// Install `self` (HTML §10.2.1.1) and `isSecureContext` (HTML §8.2,
-    /// WindowOrWorkerGlobalScope), the members both kinds of worker share.
+    /// Install `self` (HTML §10.2.1.1) and `isSecureContext`, `origin` and
+    /// `crossOriginIsolated` (HTML §8.2, WindowOrWorkerGlobalScope), the members
+    /// both kinds of worker share.
+    ///
+    /// `origin` is that of `script_url`: a `data:` worker's is opaque, and any
+    /// other worker's is its creator's (HTML, set up a worker environment
+    /// settings object) or, for a service worker, that of the client that
+    /// registered it (Service Workers, Setup ServiceWorkerGlobalScope). Neither
+    /// can name a script of another origin. The engine reads neither COOP nor
+    /// COEP, so no worker is cross-origin isolated.
     /// `is_secure_context` is inherited from the **creator's** environment —
     /// NOT derived from the worker script URL, so a `data:` / `blob:` worker
     /// spawned by a secure parent is itself secure.
     ///
     /// Read-only accessors in Web IDL §3.7.6; writable data properties until
     /// `#11-webidl-global-interface-members-own`.
-    pub(in crate::vm) fn register_worker_shared_members(&mut self, is_secure_context: bool) {
+    pub(in crate::vm) fn register_worker_shared_members(
+        &mut self,
+        is_secure_context: bool,
+        script_url: &url::Url,
+    ) {
         let self_sid = self.strings.intern("self");
         self.define_scope_member(
             self_sid,
@@ -224,6 +236,15 @@ impl VmInner {
             PropertyValue::Data(JsValue::Boolean(is_secure_context)),
             PropertyAttrs::DATA,
         );
+        let origin = elidex_plugin::SecurityOrigin::from_url(script_url).serialize();
+        let origin_value = JsValue::String(self.strings.intern(&origin));
+        for (name, value) in [
+            ("origin", origin_value),
+            ("crossOriginIsolated", JsValue::Boolean(false)),
+        ] {
+            let key = self.strings.intern(name);
+            self.define_scope_member(key, PropertyValue::Data(value), PropertyAttrs::DATA);
+        }
     }
 
     /// Install the `name` of a dedicated worker (HTML §10.2.1.2), a member of

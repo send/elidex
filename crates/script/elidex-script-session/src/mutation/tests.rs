@@ -850,13 +850,8 @@ fn append_self_fragment_returns_empty() {
     assert!(records.is_empty());
 }
 
-// Codex PR387 R1 F2 (the >MAX_ANCESTOR_DEPTH fragment "moves ALL children" case):
-// the regression that `expand_fragment` snapshots via `child_list_uncapped` (not the
-// 10k-capped `children_iter`) is guarded by (a) `expand_fragment` calling the
-// canonically-uncapped helper and (b) `child_list_uncapped`'s own no-truncation
-// contract in elidex-ecs. A full-cap apply test here would build/move 10_001 nodes
-// — O(n²) via per-node `index_in_parent`, ~60s of permanent CI latency for an
-// extreme edge — so it is intentionally NOT in the normal suite (Codex PR387 R5 H1).
+// Fragment insertion admits the full sibling list before moving children
+// (DOM §4.2.3 insert step 4). The admission path rejects malformed chains.
 
 #[test]
 fn replace_child_fragment_old_not_child_is_failure() {

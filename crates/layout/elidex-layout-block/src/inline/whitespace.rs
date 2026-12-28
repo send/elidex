@@ -153,7 +153,8 @@ pub(in crate::inline) fn is_collapsible_space(c: char) -> bool {
 
 /// Whether text collapses away under `white_space` where no other content is on its line, so
 /// that it makes no line box (CSS Text 3 §4.1; CSS 2 §9.4.2).
-pub(in crate::inline) fn collapses_away(text: &str, white_space: WhiteSpace) -> bool {
+#[must_use]
+pub fn collapses_away(text: &str, white_space: WhiteSpace) -> bool {
     match white_space {
         WhiteSpace::Normal | WhiteSpace::NoWrap => text
             .chars()

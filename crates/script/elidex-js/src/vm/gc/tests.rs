@@ -742,7 +742,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         selection_prototype, storage_prototype, storage_event_prototype, storage_local_instance,
         storage_session_instance, crypto_prototype, subtle_crypto_prototype,
         crypto_key_prototype, websocket_prototype, event_source_prototype, crypto_instance,
-        subtle_crypto_instance, screen_prototype, screen_instance, location_instance, associated_document,
+        subtle_crypto_instance, screen_prototype, screen_instance, location_instance, navigator_instance, associated_document,
         visual_viewport_prototype,
         visual_viewport_instance, custom_element_registry_prototype,
         custom_element_registry_instance, html_iframe_prototype, html_label_prototype,

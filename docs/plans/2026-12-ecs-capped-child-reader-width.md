@@ -687,6 +687,9 @@ lists them (§1.1).
 T10 is in `elidex-form` (below), not here: `reset_form` is in `elidex-form`, which depends on `elidex-dom-api`
 (`crates/dom/elidex-form/Cargo.toml:17`), so a dom-api test cannot call it.
 
+PR-1 update (PM 4199): L1 and L4 no longer apply because `extract_script_sources` has been removed. L2, L3 and L5 remain.
+K1 (PM 4204) covers light and template lists and a clonable shadow root with one child whose own list has 10,002 entries. The direct shadow list moves to `#11-shadow-tree-insert-rebuilds-slot-projection` after the original fixture exceeded 300 s in debug.
+
 **Other crates** (one new file each; none of the hosts is near 1000 lines except where noted in §7.1).
 
 | Cell | File | Operation | Expected | Predicted at base |

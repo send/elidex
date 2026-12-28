@@ -597,15 +597,16 @@ impl VmInner {
                 // `location` — WorkerLocation over the worker script URL
                 // (WHATWG HTML §10.3.3).
                 self.register_worker_location_global(&script_url);
-                // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1).
-                self.register_worker_shared_members(is_secure_context);
+                // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1),
+                // `origin` / `crossOriginIsolated`.
+                self.register_worker_shared_members(is_secure_context, &script_url);
                 self.register_dedicated_worker_name(&name);
             }
             GlobalScopeKind::ServiceWorker {
                 scope_url,
-                // `script_url` / `credentials` are read at `importScripts`
-                // time from `global_scope_kind`, not during globals setup.
-                script_url: _,
+                script_url,
+                // `credentials` is read at `importScripts` time from
+                // `global_scope_kind`, not during globals setup.
                 is_secure_context,
                 credentials: _,
             } => {
@@ -628,8 +629,9 @@ impl VmInner {
                 // (SW §4.1 / WHATWG HTML §10.3.3).
                 self.register_worker_location_global(&scope_url);
                 // `self === globalThis` + `isSecureContext` (SW §4.1; no
-                // `name` — `ServiceWorkerGlobalScope` has no `name` member).
-                self.register_worker_shared_members(is_secure_context);
+                // `name` — `ServiceWorkerGlobalScope` has no `name` member),
+                // `origin` / `crossOriginIsolated`.
+                self.register_worker_shared_members(is_secure_context, &script_url);
             }
         }
 
