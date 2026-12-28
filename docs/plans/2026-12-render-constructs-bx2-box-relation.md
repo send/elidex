@@ -99,10 +99,10 @@ tree does not overflow the program stack. Today's limits stay: the one on nested
 
 Three facts make "once, before layout" equal to "at each dispatch":
 
-- **Layout does not change a `display` that fixup reads.** One production site in the layout crates writes it,
-  `collect_grid_items`, and it only blockifies. The style pass already blockified that child: `adjust_display` does it
-  for every child whose effective parent is a flex or grid container. The write is then a no-op. BX-2 deletes it, and
-  a debug assertion in its place shows the claim during the suites.
+- **Layout does not change a `display` that fixup reads.** One production site in the layout crates wrote it,
+  the blockify write of grid layout. The style pass had already blockified that child: `adjust_display` does it for
+  every child whose effective parent is a flex or grid container. The write was a no-op, and the writer-removal PR
+  deleted it (K8). R5 and the ratchet's kind `style` keep layout from writing styles.
 - **`display` is not animatable** (`is_animatable("display")` is asserted false in `elidex-css-anim`), so the sample
   between style and layout does not change it either. `apply_animated_value` ignores the property, which its own test
   `apply_unknown_property_ignored` asserts, so a `display` in an `@keyframes` rule does not reach the style.
@@ -210,7 +210,7 @@ census file that changed is `elidex-style/src/counter.rs`, in class C. BX-2 re-r
 
 | Class | Lines | Disposition | Why |
 |---|---|---|---|
-| A | 48 | 44 move onto the relation; the 4 of `save_descendant_styles` are deleted in the writer-removal PR, an early part of BX-2b (K8; PM 2755) | every other reader in layout, paint and hit test |
+| A | 48 | 44 move onto the relation; the 4 of `save_descendant_styles` were deleted by the writer-removal PR, an early part of BX-2b (K8; PM 2755) | every other reader in layout, paint and hit test |
 | B | 8 | Stays on the projection until BX-4: fixup's own readers | they run before the relation is built and produce what it is built from |
 | C | 19 | Stays: the style phase | it runs before box construction (umbrella §5.3) |
 | D | 5 | Stays: accessibility | document semantics, by the rule of umbrella §2; L3 reviews |
@@ -272,7 +272,7 @@ with no `display: contents` members.
 | K8 | `save_descendant_styles` | every physical descendant, the shadow tree included because it reads raw links, hidden subtrees too | deleted | No: see below |
 | K9 | the key and the clear list of an `InlineFlow`: `first_eligible_child`, `positioned_subflow_key`, `collect_inline_items_inner`; its reader `emit_inline_run` | raw children: a leading `none` element or comment is `run[0]`, and so the key | Box: the key is the first member of the run | No, **if all four move in one commit**. A child that is now `none` keeps its old flow. Nothing reads it, and the clear list has the child again when it returns. The test `relpos_subflow.rs` that expects a `none` key is rewritten with them. Cell N6 |
 
-**K8: nothing is left to save.** Its one caller is the min-content probe of a grid item. The production writes of a
+**K8: nothing was left to save (done by the writer-removal PR).** Its one caller was the min-content probe of a grid item. The production writes of a
 `ComputedStyle` in the layout crates (`git grep -nE 'insert(_one)?\(.*[sS]tyle' -- crates/layout`, tests left out, at
 `d1692a60f`) are the blockify of `collect_grid_items`, which the writer-removal PR (an early part of BX-2b, PM 2755) deletes as a
 no-op (§4.1), and those of fixup on its own wrappers, which have run before any probe except below a left-out table
@@ -564,7 +564,7 @@ change in this memo's PR.
 | R2 | `none`, `contents`, `contents` in `contents`, a slot with and without assigned nodes, a comment between two Texts | the member lists of §7.4 | BX-2c |
 | R3 | `<tbody><div style="display: contents"><tr>`, with one and with two rows | geometry equal to the base (K3) | BX-2c |
 | R4 | an absolutely positioned `host::before`, and an in-flow one | first: laid out and painted as before; second: absent as before | BX-2c |
-| R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after | the writer-removal PR (PM 2755) |
+| R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after the whole layout. A write in between, undone before the end, is stopped by the ratchet's kind `style` | the writer-removal PR (PM 2755) |
 | R6 | a coloured block below 999 and below 1000 nested `contents` elements in a block; the same with an orphan cell in place of the block | 999: wrapped, laid out, painted and hit; 1000: none of the four, as today | BX-2b (fixup), BX-2c |
 | N6 | an inline run whose first child is a `none` element; the same with a comment; then that child shown, and hidden again. In a plain run and in a relatively positioned inline | the run's flow is on its first member and paint consumes it (the fallback path is not taken); no text painted while it is hidden; the right text after (K9) | BX-2c |
 | S1 | build; then insert, remove, move to another root, change a slot assignment, destroy one member, destroy a subtree; **and change only a detached tree** | no view after each, the last included (it costs a rebuild) | BX-2c |

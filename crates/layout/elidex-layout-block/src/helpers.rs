@@ -286,40 +286,6 @@ pub fn effective_align(item_align: AlignSelf, container_align: AlignItems) -> Al
     }
 }
 
-/// Save all descendant `ComputedStyle` components under `entity`.
-///
-/// Layout probes (e.g. min-content at `containing_width: 1.0`) can mutate
-/// descendant styles via flex/grid `position_items`. This function captures
-/// the styles so they can be restored after the probe.
-#[must_use]
-pub fn save_descendant_styles(dom: &EcsDom, entity: Entity) -> Vec<(Entity, ComputedStyle)> {
-    let mut result = Vec::new();
-    let mut stack = Vec::new();
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        stack.push(c);
-        child = dom.get_next_sibling(c);
-    }
-    while let Some(e) = stack.pop() {
-        if let Ok(style) = dom.world().get::<&ComputedStyle>(e) {
-            result.push((e, (*style).clone()));
-        }
-        let mut c = dom.get_first_child(e);
-        while let Some(ch) = c {
-            stack.push(ch);
-            c = dom.get_next_sibling(ch);
-        }
-    }
-    result
-}
-
-/// Restore previously saved `ComputedStyle` components.
-pub fn restore_descendant_styles(dom: &mut EcsDom, saved: &[(Entity, ComputedStyle)]) {
-    for (entity, style) in saved {
-        let _ = dom.world_mut().insert_one(*entity, style.clone());
-    }
-}
-
 /// Resolve an explicit height (Length or Percentage) to content-box pixels.
 ///
 /// Returns `None` for `auto`. For `border-box`, subtracts vertical padding + border.
