@@ -7,13 +7,7 @@
 //! - `htmlFor` — `[SameObject, PutForwards=value]` DOMTokenList backed
 //!   by the `for` content attribute.  Identity is preserved per
 //!   `[SameObject]` by interning under `WrapperKind::OutputHtmlFor`; the
-//!   getter surfaces the cached DOMTokenList wrapper.  The
-//!   `[PutForwards=value]` semantic is implemented by an explicit
-//!   accessor setter (`output_set_html_for`) that ToString-coerces
-//!   the assigned value and writes it directly to the `for` content
-//!   attribute — equivalent to `output.htmlFor.value = ToString(v)`.
-//!   Mirrors the `<link>.sizes` setter precedent
-//!   (`super::html_link_proto::link_set_sizes`).
+//!   getter surfaces the cached DOMTokenList wrapper.
 //! - `form` — form-owner accessor (descendant-of-form lookup, same
 //!   resolution path as `<input>.form`).
 //! - `name` — DOMString reflect of the `name` content attribute.
@@ -50,7 +44,7 @@ use elidex_ecs::{Entity, NodeKind, OutputDefaultValue, OutputValueOverride};
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
-use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
+use super::dom_bridge::{coerce_first_arg_to_string_id, forward_tokens, invoke_dom_api};
 
 impl VmInner {
     pub(in crate::vm) fn register_html_output_prototype(&mut self) {
@@ -67,7 +61,9 @@ impl VmInner {
             proto_id,
             html_for_sid,
             output_get_html_for,
-            Some(output_set_html_for),
+            Some(|ctx, this, args| {
+                forward_tokens(ctx, this, args, "htmlFor", require_output_receiver)
+            }),
             attrs,
         );
 
@@ -143,32 +139,6 @@ fn output_get_html_for(
     };
     let id = ctx.vm.alloc_or_cached_output_html_for(entity);
     Ok(JsValue::Object(id))
-}
-
-/// `<output>.htmlFor` setter — `[PutForwards=value]` semantics:
-/// assigning to `output.htmlFor` is equivalent to
-/// `output.htmlFor.value = ToString(v)`, which writes the `for`
-/// content attribute directly.  Mirrors the
-/// `super::html_link_proto::link_set_sizes` precedent.
-fn output_set_html_for(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let Some(entity) = require_output_receiver(ctx, this, "htmlFor")? else {
-        return Ok(JsValue::Undefined);
-    };
-    let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
-    if ctx.host_if_bound().is_none() {
-        return Ok(JsValue::Undefined);
-    }
-    let attr_sid = ctx.vm.strings.intern("for");
-    invoke_dom_api(
-        ctx,
-        "setAttribute",
-        entity,
-        &[JsValue::String(attr_sid), JsValue::String(value_sid)],
-    )
 }
 
 fn output_get_form(
