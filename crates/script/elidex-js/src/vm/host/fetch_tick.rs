@@ -40,6 +40,14 @@ use super::cors::{classify_response_type, CorsOutcome};
 use super::fetch::create_response_from_net;
 
 impl VmInner {
+    pub(in crate::vm) fn realtime_handle(
+        &self,
+    ) -> Option<&std::rc::Rc<elidex_net::broker::NetworkHandle>> {
+        self.network_handle
+            .as_ref()
+            .or_else(|| self.host_data.as_deref()?.standalone_realtime.get())
+    }
+
     /// Drain pending fetch replies from the installed
     /// [`NetworkHandle`](elidex_net::broker::NetworkHandle) and
     /// dispatch them to the JS side.  See
@@ -66,14 +74,13 @@ impl VmInner {
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
-        if let Some(handle) = self.network_handle.clone() {
+        if let Some(handle) = self.realtime_handle().cloned() {
             // A callback can replace the client. Its successor owns a different
             // routing table even when both clients start their IDs at zero.
             let active = |vm: &Self| {
                 !vm.worker_closing.is_set()
                     && vm
-                        .network_handle
-                        .as_ref()
+                        .realtime_handle()
                         .is_some_and(|current| std::rc::Rc::ptr_eq(current, &handle))
             };
             let batch = handle.visit_fetches(|fetch_id, result| {
@@ -258,6 +265,44 @@ impl VmInner {
                     SseEvent::FatalError(_msg) => {
                         super::event_source_dispatch::dispatch_sse_fatal_error(&mut ctx, instance);
                     }
+                }
+                drop(guard);
+                self.drain_microtasks();
+            }
+            NetworkToRenderer::EventSourceRetry(id, task, permit) => {
+                // HTML §9.2.3 steps 1, 4 and 5. Error completion and the
+                // subsequent permission to reconnect are distinct tasks.
+                let Some(client) = self.realtime_handle().cloned() else {
+                    return;
+                };
+                let Some(target) = self
+                    .host_data
+                    .as_deref()
+                    .and_then(|hd| hd.sse_conn_to_object.get(&id).copied())
+                else {
+                    return;
+                };
+                if matches!(task, elidex_net::broker::RetryTask::Error) {
+                    let mut guard = self.push_temp_root(JsValue::Object(target));
+                    super::event_source_dispatch::dispatch_sse_error(
+                        &mut NativeContext::new_call(&mut guard),
+                        target,
+                    );
+                    drop(guard);
+                    self.drain_microtasks();
+                }
+                if !self.worker_closing.is_set()
+                    && self
+                        .realtime_handle()
+                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, &client))
+                    && self.host_data.as_deref().is_some_and(|hd| {
+                        hd.sse_conn_to_object.get(&id) == Some(&target)
+                            && hd.event_source_states.get(&target).is_some_and(|s| {
+                                s.ready_state == elidex_api_ws::SseReadyState::Connecting
+                            })
+                    })
+                {
+                    let _ = permit.send(());
                 }
             }
             // A fetch reply passed directly to this dispatcher still owns a Promise.

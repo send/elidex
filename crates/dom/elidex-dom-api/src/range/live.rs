@@ -332,25 +332,13 @@ impl LiveRangeBridge {
         parent: Option<Entity>,
         merged_child_index: Option<usize>,
     ) {
-        // LiveRangeBridge fires BEFORE the `Normalize` handler's `remove_child`
-        // (which itself fires `after_remove` shifting parent-side
-        // boundaries with `off > merged_child_index` by `-= 1`). Spec
-        // DOM §4.4 `normalize()` steps 8–9 want the parent-side boundary at exactly
-        // `off == merged_child_index` to migrate to `(prev,
-        // prev_old_len)` — the merge splice point. The subsequent
-        // `after_remove` handles `off > merged_child_index` itself; we
-        // apply ONLY the equality migration here to avoid double-
-        // decrement.
-        //
-        // The merged_child-side migration (steps 6–7:
-        // `(merged_child, off)` → `(prev, prev_old_len + off)`)
-        // applies regardless of parent; we call the helper with null
-        // parent args so it does not re-walk the parent-side rules
-        // that this LiveRangeBridge inlines.
         let mut guard = self.ranges.lock().expect("ranges mutex poisoned");
-        if let (Some(parent), Some(idx)) = (parent, merged_child_index) {
-            for entry in guard.values_mut() {
-                entry.edit(|range| {
+        for entry in guard.values_mut() {
+            entry.edit(|range| {
+                adjust_ranges_for_normalize_merge(range, merged_child, prev, prev_old_len_utf16);
+                // DOM §4.4 normalize() steps 8–9 move endpoints at the splice.
+                // Step 10's Remove event shifts later parent offsets once.
+                if let (Some(parent), Some(idx)) = (parent, merged_child_index) {
                     if range.start_container == parent && range.start_offset == idx {
                         range.start_container = prev;
                         range.start_offset = prev_old_len_utf16;
@@ -359,19 +347,7 @@ impl LiveRangeBridge {
                         range.end_container = prev;
                         range.end_offset = prev_old_len_utf16;
                     }
-                });
-            }
-        }
-        for entry in guard.values_mut() {
-            entry.edit(|range| {
-                adjust_ranges_for_normalize_merge(
-                    std::slice::from_mut(range),
-                    merged_child,
-                    prev,
-                    prev_old_len_utf16,
-                    None,
-                    None,
-                );
+                }
             });
         }
     }

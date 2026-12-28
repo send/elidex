@@ -979,3 +979,31 @@ fn attaching_a_shadow_root_advances_authored_revision() {
     dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     assert!(dom.authored_revision() > before);
 }
+
+#[test]
+fn contents_position_reached_parents_match_checked_edges_without_sibling_scans() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Closed).unwrap();
+    let direct = dom.create_text_ownerless_fixture("shadow");
+    let slot = elem(&mut dom, "slot");
+    let fallback = dom.create_text_ownerless_fixture("fallback");
+    let assigned = dom.create_text_ownerless_fixture("assigned");
+    assert!(dom.append_child(root, direct));
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(slot, fallback));
+    for (attach, expected) in [(false, fallback), (true, assigned)] {
+        if attach {
+            assert!(dom.append_child(host, assigned));
+        }
+        dom.prepare_slot_projections();
+        assert_eq!(dom.composed_children(slot), [expected]);
+        for owner in [host, slot] {
+            for child in dom.composed_children(owner) {
+                let parent = dom.parent_of_reached_child(child);
+                assert_eq!(parent, Some(owner));
+                assert_eq!(parent, dom.flat_tree_parent(child));
+            }
+        }
+    }
+}

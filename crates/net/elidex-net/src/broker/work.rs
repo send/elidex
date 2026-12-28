@@ -51,6 +51,19 @@ impl ClientWork {
         Some((slot.insert(CancelHandle::new()).clone(), reserve()))
     }
 
+    pub(super) fn permits(&self, op: Operation) -> bool {
+        self.lock()
+            .as_ref()
+            .is_some_and(|work| work.contains_key(&op))
+    }
+
+    pub(super) fn stop(&self, op: Operation) {
+        let cancel = self.lock().as_mut().and_then(|work| work.remove(&op));
+        if let Some(cancel) = cancel {
+            cancel.cancel();
+        }
+    }
+
     pub(super) fn finish(&self, op: Operation) {
         if let Some(work) = self.lock().as_mut() {
             work.remove(&op);

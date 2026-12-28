@@ -1,18 +1,25 @@
 //! A renderer queues fetch IDs in order with its realtime events.
 use super::outbox::{self, Flush, Store};
+use super::realtime::{Position, Streams};
 use super::{FetchId, NetworkHandle, NetworkToRenderer, Response};
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 type Value = Result<Response, String>;
-type Rows = Store<Option<Value>, Notice>;
-pub(super) type Batch = Flush<Option<Value>, Notice>;
+#[derive(Default, Debug)]
+pub(super) struct Slots {
+    fetch: std::collections::BTreeMap<u64, Option<Value>>,
+    pub(super) streams: Streams,
+}
+type Rows = Store<Slots, Notice>;
+pub(super) type Batch = Flush<Slots, Notice>;
 
 #[derive(Debug)]
 pub(super) enum Notice {
     Fetch(FetchId),
     Event(NetworkToRenderer),
+    Stream(Position),
 }
 
 #[derive(Clone, Debug)]
@@ -45,7 +52,7 @@ impl Output {
             Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
                 queue.push_back(match event {
                     NetworkToRenderer::FetchResponse(id, result) => {
-                        let slot = slots.get_mut(&id.0).ok_or(())?;
+                        let slot = slots.fetch.get_mut(&id.0).ok_or(())?;
                         if slot.is_some() {
                             return Err(());
                         }
@@ -59,14 +66,19 @@ impl Output {
         }
     }
 
-    pub(super) fn retire(&self, discard: &mut Vec<Response>) -> Option<Batch> {
+    pub(super) fn retire(
+        &self,
+        discard: &mut Vec<Response>,
+        events: &mut Vec<NetworkToRenderer>,
+    ) -> Option<Batch> {
         match self {
             #[cfg(test)]
             Self::Probe(_) => None,
             Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
                 #[cfg(test)]
-                super::visits::record(|v| v.replies += slots.len());
-                for (&id, slot) in slots {
+                super::visits::record(|v| v.replies += slots.fetch.len());
+                slots.streams.retire(queue, events);
+                for (&id, slot) in &mut slots.fetch {
                     match slot {
                         Some(Err(_)) => continue,
                         Some(Ok(_)) => {}
@@ -105,28 +117,28 @@ impl Pending {
         )
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, outbox::Queue<Option<Value>, Notice>> {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, outbox::Queue<Slots, Notice>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn reserve(&self, id: FetchId) {
-        self.lock().rows.insert(id.0, None);
+        self.lock().rows.fetch.insert(id.0, None);
     }
 
     #[cfg(test)]
     pub(super) fn ready(&self, id: FetchId) -> bool {
-        matches!(self.lock().rows.get(&id.0), Some(Some(_)))
+        matches!(self.lock().rows.fetch.get(&id.0), Some(Some(_)))
     }
 
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
-        self.lock().rows.is_empty()
+        self.lock().rows.fetch.is_empty()
     }
 
     fn take(&self, id: FetchId) -> Option<Value> {
-        self.lock().rows.remove(&id.0).flatten()
+        self.lock().rows.fetch.remove(&id.0).flatten()
     }
 }
 
@@ -163,7 +175,7 @@ impl NetworkHandle {
             let _ = outbox::flush(self.stage_local(id, value));
             return;
         }
-        self.pending.lock().rows.insert(id.0, Some(value));
+        self.pending.lock().rows.fetch.insert(id.0, Some(value));
         self.buffered.borrow_mut().push_back(Notice::Fetch(id));
     }
 
@@ -202,6 +214,11 @@ impl NetworkHandle {
                 .take(id)
                 .map(|r| NetworkToRenderer::FetchResponse(id, self.checked_result(r))),
             Notice::Event(event) => Some(event),
+            Notice::Stream(position) => {
+                let event = self.pending.lock().rows.streams.take(position)?;
+                (super::realtime::preserved(&event) || self.scope.registry().live(self.client_id))
+                    .then_some(event)
+            }
         }
     }
 
@@ -251,11 +268,13 @@ impl NetworkHandle {
     #[cfg(any(test, feature = "test-hooks"))]
     /// Inject test events ahead of the next batch.
     pub fn rebuffer_events(&self, events: Vec<NetworkToRenderer>) {
+        #[cfg(feature = "test-hooks")]
+        let events = self.inject(events);
         let mut buffer = self.buffered.borrow_mut();
         for event in events.into_iter().rev() {
             let notice = match event {
                 NetworkToRenderer::FetchResponse(id, result) => {
-                    self.pending.lock().rows.insert(id.0, Some(result));
+                    self.pending.lock().rows.fetch.insert(id.0, Some(result));
                     Notice::Fetch(id)
                 }
                 other => Notice::Event(other),

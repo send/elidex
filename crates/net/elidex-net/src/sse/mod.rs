@@ -3,9 +3,6 @@
 //! Spawns a dedicated thread with a current-thread tokio runtime for each
 //! `EventSource` connection. Handles auto-reconnection with `retry` delay.
 //!
-//! **Architecture note**: In M4-7 (Sandbox Hardening), `spawn_sse_thread` will
-//! migrate from direct thread spawning to Network Process IPC. The JS API layer
-//! and drain logic are unchanged (channel abstraction is the same).
 
 mod connect;
 mod framing;
@@ -19,6 +16,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::broker::realtime::Feedback;
 use crossbeam_channel::{Receiver, Sender};
 use tokio::io::AsyncBufReadExt;
 
@@ -77,8 +75,8 @@ pub struct SseHandle {
     pub id: SseId,
     /// Send commands to the I/O thread.
     pub command_tx: Sender<SseCommand>,
-    /// Receive events from the I/O thread.
-    pub event_rx: Receiver<SseEvent>,
+    /// Wake the broker once per reserved position.
+    pub(crate) event_rx: crossbeam_channel::Receiver<()>,
     /// Thread join handle.
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal triggered by the broker
@@ -101,53 +99,23 @@ pub struct SseHandle {
     pub(crate) cancel: CancelHandle,
 }
 
-/// Spawn an SSE I/O thread.
-///
-/// Creates a background thread that makes an HTTP GET request with
-/// `Accept: text/event-stream` and parses the SSE stream. Auto-reconnects
-/// on network errors with the configured retry delay.
-///
-/// If `origin` is `Some`, an `Origin` header is sent and CORS validation is
-/// performed on the response.
-///
-/// # Security
-///
-/// The caller is responsible for SSRF validation before calling this.
-#[must_use]
-pub fn spawn_sse_thread(
-    url: url::Url,
-    last_event_id: Option<String>,
-    cookie_jar: Option<Arc<CookieJar>>,
-    origin: Option<String>,
-    with_credentials: bool,
-) -> SseHandle {
-    spawn_cancellable(
-        url,
-        last_event_id,
-        cookie_jar,
-        origin,
-        with_credentials,
-        CancelHandle::new(),
-    )
-}
-
 pub(crate) fn spawn_cancellable(
     url: url::Url,
     last_event_id: Option<String>,
     cookie_jar: Option<Arc<CookieJar>>,
     origin: Option<String>,
     with_credentials: bool,
-    cancel: CancelHandle,
+    cancel: Box<crate::broker::realtime::Completion>,
 ) -> SseHandle {
     let id = SseId::next();
 
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<SseCommand>();
-    // Unbounded: SSE events must not be dropped (WHATWG HTML §9.2).
-    // Memory is bounded by TCP backpressure + MAX_SSE_LINE_SIZE (1 MiB).
-    let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<SseEvent>();
+    let mut evt_tx = cancel;
+    let cancel = evt_tx.cancel.clone();
+    let evt_rx = evt_tx.attach();
 
     let worker_cancel = cancel.clone();
-    let thread = std::thread::spawn(move || {
+    let thread = crate::broker::realtime::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -168,7 +136,7 @@ pub(crate) fn spawn_cancellable(
         id,
         command_tx: cmd_tx,
         event_rx: evt_rx,
-        thread: Some(thread),
+        thread: thread.ok(),
         cancel,
     }
 }
@@ -359,7 +327,7 @@ async fn read_response<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     parser: &mut SseParserState,
     cmd_rx: &Receiver<SseCommand>,
-    evt_tx: &Sender<SseEvent>,
+    evt_tx: &impl Feedback<SseEvent>,
     cancel: &CancelHandle,
 ) -> bool {
     let mut lines = framing::EventStreamLines::default();
@@ -407,17 +375,11 @@ async fn sse_io_loop(
     origin: Option<String>,
     with_credentials: bool,
     cmd_rx: Receiver<SseCommand>,
-    evt_tx: Sender<SseEvent>,
+    evt_tx: impl Feedback<SseEvent>,
     cancel: CancelHandle,
 ) {
     let mut parser = SseParserState::new(last_event_id);
-    let mut closed = false;
-
     loop {
-        if closed {
-            return;
-        }
-
         // Check for close command before connecting.
         if should_close(&cmd_rx, &cancel) {
             return;
@@ -433,6 +395,7 @@ async fn sse_io_loop(
             cookie_jar.as_deref(),
             origin.as_deref(),
             with_credentials,
+            evt_tx.connection(),
         );
         let Some(connect_outcome) = await_with_cancel(connect_fut, &cancel).await else {
             return;
@@ -440,15 +403,11 @@ async fn sse_io_loop(
         let (mut reader, final_url) = match connect_outcome {
             Ok(r) => r,
             Err(SseConnectError::Fatal(msg)) => {
-                // Fatal errors are critical lifecycle events — use blocking send.
                 let _ = evt_tx.send(SseEvent::FatalError(msg));
                 return;
             }
             Err(SseConnectError::Recoverable(msg)) => {
-                // Error events are critical lifecycle events — use blocking send.
-                let _ = evt_tx.send(SseEvent::Error(msg));
-                // Only exit if receiver is disconnected, not if channel is full.
-                if wait_or_close(&cmd_rx, parser.retry_ms, &mut closed, &cancel).await {
+                if !retry(&evt_tx, msg, &cmd_rx, parser.retry_ms, &cancel).await {
                     return;
                 }
                 continue;
@@ -456,7 +415,6 @@ async fn sse_io_loop(
         };
 
         // Connected successfully.
-        // Only exit on Disconnected — Full (backpressure) is non-fatal.
         if evt_tx.send(SseEvent::Connected { final_url }).is_err() {
             return;
         }
@@ -464,15 +422,47 @@ async fn sse_io_loop(
         if !read_response(&mut reader, &mut parser, &cmd_rx, &evt_tx, &cancel).await {
             return;
         }
-        if evt_tx
-            .send(SseEvent::Error("SSE stream ended".to_string()))
-            .is_err()
+        drop(reader);
+        if !retry(
+            &evt_tx,
+            "SSE stream ended".into(),
+            &cmd_rx,
+            parser.retry_ms,
+            &cancel,
+        )
+        .await
         {
             return;
         }
-        if wait_or_close(&cmd_rx, parser.retry_ms, &mut closed, &cancel).await {
-            return;
-        }
+    }
+}
+
+// HTML §9.2.3: queue the reconnect task only after the error task and delay.
+pub(crate) async fn retry(
+    events: &impl Feedback<SseEvent>,
+    message: String,
+    commands: &Receiver<SseCommand>,
+    delay: u64,
+    cancel: &CancelHandle,
+) -> bool {
+    use crate::broker::RetryTask;
+    let Some(end) = events.connection() else {
+        return events.send(SseEvent::Error(message)).is_ok()
+            && !wait_or_close(commands, delay, &mut false, cancel).await;
+    };
+    let Some(error) = end.retry_task(RetryTask::Error) else {
+        return false;
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => false,
+        allowed = async {
+            let sleep = tokio::time::sleep(Duration::from_millis(delay));
+            error.await.ok()?;
+            sleep.await;
+            if !end.permits() {return None;}
+            end.retry_task(RetryTask::Resume)?.await.ok()
+        } => allowed.is_some()
     }
 }
 
