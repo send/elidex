@@ -758,3 +758,81 @@ fn assignment_during_a_pending_recovery_advances_the_authored_revision() {
     assert_eq!(dom.projection_recovery_sweeps_fixture(), sweeps + 2);
     assert!(dom.authored_revision() > authored);
 }
+
+#[test]
+fn slot_free_insert_publishes_pending_manual_member_once() {
+    // DOM §4.2.3 insert step 7.6. The move step 24 counterpart is covered by
+    // removing_shadow_child_publishes_tree_only_for_inclusive_slot_descendants.
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..ShadowInit::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let member = elem(&mut dom, "span");
+    dom.slot_assign(slot, vec![member]).unwrap();
+    assert!(dom.append_child(host, member));
+    assert!(dom.assigned_nodes(slot, false).is_empty());
+    let child = elem(&mut dom, "i");
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.append_child(root, child)),
+        (true, vec![slot])
+    );
+    assert_eq!(dom.assigned_nodes(slot, false), [member]);
+    assert_eq!(dom.historical_assigned_slot(member), Some(slot));
+}
+
+#[test]
+fn named_insert_discovers_nested_slot_and_signals_fallback() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let member = elem(&mut dom, "span");
+    assert!(dom.append_child(host, member));
+    let wrapper = elem(&mut dom, "section");
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(wrapper, slot));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.append_child(root, wrapper)),
+        (true, vec![slot])
+    );
+    assert_eq!(dom.assigned_nodes(slot, false), [member]);
+    assert!(dom.remove_child(host, member));
+    let text = dom.create_text_ownerless_fixture("fallback");
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.append_child(slot, text)),
+        (true, vec![slot])
+    );
+}
+
+#[test]
+fn flat_parent_prepares_pending_assignment_and_fallback_once() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let member = elem(&mut dom, "span");
+    assert!(dom.append_child(host, member));
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let fallback = elem(&mut dom, "i");
+    assert!(dom.append_child(slot, fallback));
+    let before = dom.slot_reader_work_fixture();
+    assert_eq!(dom.prepare_flat_tree_parent(member), Some(slot));
+    assert_eq!(dom.prepare_flat_tree_parent(fallback), None);
+    assert_eq!(dom.slot_reader_work_fixture(), [before[0] + 1, before[1]]);
+
+    assert!(dom.remove_child(host, member));
+    let extra = elem(&mut dom, "b");
+    assert!(dom.append_child(root, extra));
+    let before = dom.slot_reader_work_fixture();
+    assert_eq!(dom.prepare_flat_tree_parent(fallback), Some(slot));
+    assert_eq!(dom.prepare_flat_tree_parent(fallback), Some(slot));
+    assert_eq!(dom.slot_reader_work_fixture(), [before[0] + 1, before[1]]);
+}

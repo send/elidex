@@ -242,7 +242,12 @@ pub use layout_records::InColumn;
 /// inserted as children of the originating element. They carry a
 /// `ComputedStyle` and `TextContent` but are not real DOM elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PseudoElementMarker;
+pub enum PseudoElementMarker {
+    /// Generated before the originating element's content.
+    Before,
+    /// Generated after the originating element's content.
+    After,
+}
 
 /// Resolved list-item marker text (CSS Lists 3 §4.6 implicit `list-item`
 /// counter, §4.7 `counter()` formatting) for a `display: list-item` element.

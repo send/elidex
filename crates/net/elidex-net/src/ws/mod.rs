@@ -104,6 +104,11 @@ pub struct WsCommandPort {
 /// Renderer capability for one socket's command FIFO.
 #[derive(Clone, Debug)]
 pub struct WsCommandSender {
+    #[cfg(test)]
+    pub(crate) before_enqueue: Option<(
+        crossbeam_channel::Sender<()>,
+        crossbeam_channel::Receiver<()>,
+    )>,
     owner: std::sync::Arc<std::sync::OnceLock<u64>>,
     tx: mpsc::UnboundedSender<WsCommand>,
 }
@@ -116,8 +121,16 @@ impl WsCommandPort {
 }
 
 impl WsCommandSender {
-    pub(crate) fn send(&self, client: u64, command: WsCommand) -> bool {
-        self.owner.get() == Some(&client) && self.tx.send(command).is_ok()
+    pub(crate) fn send(&self, client: u64, command: WsCommand) -> Result<(), WsCommand> {
+        if self.owner.get() != Some(&client) {
+            return Err(command);
+        }
+        #[cfg(test)]
+        if let Some((entered, resume)) = &self.before_enqueue {
+            entered.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        self.tx.send(command).map_err(|error| error.0)
     }
 }
 
@@ -128,6 +141,8 @@ pub fn ws_command_channel() -> (WsCommandSender, WsCommandPort) {
     let owner = std::sync::Arc::new(std::sync::OnceLock::new());
     (
         WsCommandSender {
+            #[cfg(test)]
+            before_enqueue: None,
             owner: owner.clone(),
             tx: tx.clone(),
         },
@@ -194,7 +209,7 @@ pub struct WsHandle {
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal.  Triggered by the broker
     /// during teardown ([`crate::broker::NetworkProcessHandle::shutdown`]
-    /// / [`crate::broker::NetworkProcessHandle::unregister_renderer`])
+    /// / [`crate::broker::NetworkRoot::end`])
     /// so the worker exits within bounded time even if the
     /// underlying socket is stuck on a never-completing read
     /// (server alive but silent post-handshake).  Without this
@@ -231,7 +246,7 @@ pub struct WsHandle {
 #[must_use]
 pub fn spawn_ws_thread(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
     let (_, port) = ws_command_channel();
-    spawn_ws_thread_with_port(url, protocols, origin, port)
+    spawn_ws_thread_with_port(url, protocols, origin, port, CancelHandle::new())
 }
 
 pub(crate) fn spawn_ws_thread_with_port(
@@ -239,6 +254,7 @@ pub(crate) fn spawn_ws_thread_with_port(
     protocols: Vec<String>,
     origin: String,
     port: WsCommandPort,
+    cancel: CancelHandle,
 ) -> WsHandle {
     spawn_with_dial(
         url,
@@ -246,6 +262,7 @@ pub(crate) fn spawn_ws_thread_with_port(
         origin,
         port,
         crate::connector::TcpDial::STREAM,
+        cancel,
     )
 }
 
@@ -255,6 +272,7 @@ pub(crate) fn spawn_with_dial(
     origin: String,
     port: WsCommandPort,
     dial: crate::connector::TcpDial,
+    opening: CancelHandle,
 ) -> WsHandle {
     let id = WsId::next();
     let WsCommandPort {
@@ -266,6 +284,8 @@ pub(crate) fn spawn_with_dial(
     // Memory is bounded by the 4MiB max_message_size + TCP backpressure.
     let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<WsEvent>();
 
+    // Retirement interrupts the upgrade only. Established connections first
+    // receive Close and use this separate signal after the grace period.
     let cancel = CancelHandle::new();
     let worker_cancel = cancel.clone();
     let thread = std::thread::spawn(move || {
@@ -279,7 +299,7 @@ pub(crate) fn spawn_with_dial(
             origin,
             cmd_rx,
             evt_tx,
-            worker_cancel,
+            (opening, worker_cancel),
             dial,
         ));
     });

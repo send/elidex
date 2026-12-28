@@ -12,6 +12,7 @@ keywords = ["browser-engine", "plugin", "ecs"]
 categories = ["web-programming"]
 
 [dependencies]
+base64.workspace = true
 bitflags = { workspace = true }
 crossbeam-channel = { workspace = true }
 cssparser.workspace = true

@@ -442,3 +442,45 @@ fn clone_created_fires_after_the_whole_copy_exists() {
         assert_eq!(shadow_kids, vec![1], "deep={deep}");
     }
 }
+
+#[test]
+fn slot_free_shadow_insert_and_clone_visit_linear_edges() {
+    // Stop a full-tree rescan on a small prefix before exercising the wide case.
+    for width in [64, 10_002] {
+        let (mut dom, mut session) = setup();
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let root = dom.attach_shadow_with_init(host, clonable_init()).unwrap();
+        let before = dom.slot_work_fixture()[0];
+        for i in 0..width {
+            let text = dom.create_text_ownerless_fixture(i.to_string());
+            assert!(dom.append_child(root, text));
+        }
+        let inserted = dom.slot_work_fixture()[0] - before;
+        assert!(
+            inserted <= 8 * width,
+            "{inserted} edges inserting {width} children"
+        );
+
+        wrap(host, &mut session);
+        let before = dom.slot_work_fixture()[0];
+        let result = CloneNode
+            .invoke(host, &[JsValue::Bool(true)], &mut session, &mut dom)
+            .unwrap();
+        let copied = dom.slot_work_fixture()[0] - before;
+        assert!(
+            copied <= 8 * width,
+            "{copied} edges copying {width} children"
+        );
+        let copy = dom
+            .get_shadow_root(cloned_entity(&result, &session))
+            .unwrap();
+        let original = dom.child_list_uncapped(root);
+        let clones = dom.child_list_uncapped(copy);
+        assert_eq!(original.len(), width);
+        assert_eq!(clones.len(), width);
+        for (source, clone) in original.into_iter().zip(clones) {
+            assert_ne!(source, clone);
+            assert!(dom.nodes_equal(source, clone));
+        }
+    }
+}

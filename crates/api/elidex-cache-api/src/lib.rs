@@ -16,7 +16,7 @@
 //!
 //! - `storage` module: `CacheStorage`-level operations (open/has/delete/keys)
 //! - `store` module: Per-cache operations (put/match/delete/keys/add_all)
-//! - `entry` module: `CachedEntry` type with serialization and matching
+//! - `entry` module: `CachedEntry` type and matching
 
 pub mod entry;
 pub mod error;

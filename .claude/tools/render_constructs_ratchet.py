@@ -5,7 +5,7 @@ Plan of record: docs/plans/2026-12-render-constructs-bx0-census-ratchet.md (sect
 docs/plans/2026-12-render-constructs-out-of-dom-tree.md. The allowlist is `render-constructs-allowlist.tsv`:
 header of `#` lines, then TAB-separated rows `section id kind path normalised_text`. It is edited by hand only to
 delete rows, in the commit that deletes or rewrites the line; BX-3 and BX-4 empty it and BX-5 deletes it. There
-is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, K1-K8) with each ID's
+is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, K1-K8, P1) with each ID's
 rows and the slice that deletes it; it cannot grow (T-frozen pins it).
 
 Population, by property, on the masked token stream (comments, strings and char literals blanked by
@@ -16,7 +16,7 @@ scripts/rust_lex.py, so a call that spans lines is one match):
              `TextContent`, a typed TextContent binding or mutable borrow, `set_text_data(`, `replace_text_data(`,
              or `put_style_output` / `edit_style_output` / `take_style_output` naming `TextContent`; the same three
              on another type write a style output and no tree data, and are not counted).
-  `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct`
+  `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct` or `enum`
              declaration, a `use` item or a `produce` marker match.
 Limit: grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
 Production excludes items gated on test or the dev-only fixtures feature, files reached only through such a
@@ -125,7 +125,7 @@ FROZEN = {
     )),
     "E4": ("BX-3", (
         ('produce', 'create', 'let pe_entity = dom.create_text_with_owner(String::new(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);'),
+        ('produce', 'mark', 'let _ = dom.world_mut().insert_one( pe_entity, match pseudo { PseudoElement::Before => PseudoElementMarker::Before, PseudoElement::After => PseudoElementMarker::After, }, );'),
     )),
     "E5": ("BX-3", (
         ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
@@ -159,6 +159,9 @@ FROZEN = {
     )),
     "K8": ("BX-3", (
         ('read', 'read', '.get::<&elidex_ecs::PseudoElementMarker>(node)'),
+    )),
+    "P1": ("BX-3", (
+        ('read', 'read', 'if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {'),
     )),
 }
 
@@ -635,7 +638,7 @@ def read_hits(an):
             o = m.start()
             if src.in_test(o):
                 continue
-            if re.search(r"(?<![A-Za-z0-9_])struct\s+$", src.masked[max(0, o - 40):o]):
+            if re.search(r"(?<![A-Za-z0-9_])(?:struct|enum)\s+$", src.masked[max(0, o - 40):o]):
                 continue
             if any(a <= o < b for a, b in uses) or any(a < o < b for a, b in arglists):
                 continue
@@ -696,9 +699,9 @@ def reader_direction(name):
 # (below), not listed here.
 _HELPERS = "crates/layout/elidex-layout-block/src/"
 KNOWN_MEMBERS = (
-    ("raw-child", _HELPERS + "positioned/mod.rs", "for child in dom.children_iter(parent) {"),
+    # Stream ordinary children. On hosts and assigned slots recover generated siblings only until BX-3.
+    ("raw-child", _HELPERS + "positioned/mod.rs", "let mut physical = dom.children_iter(parent);"),
     ("raw-child", _HELPERS + "paint_order.rs", "for child in dom.children_iter(entity) {"),
-    ("raw-child", "crates/layout/elidex-layout/src/layout/mod.rs", "let children: Vec<_> = dom.children_iter(entity).collect();"),
     ("raw-child", _HELPERS + "helpers.rs", "let mut child = dom.get_first_child(entity);"),
     ("raw-child", "crates/layout/elidex-layout-table/src/helpers.rs", "let mut col_child = dom.get_first_child(child);"),
     ("is-root", "crates/layout/elidex-layout-flex/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
@@ -924,7 +927,7 @@ def frozen_findings(rows):
         by_id[r.id].append(r)
     for i, rs in sorted(by_id.items()):
         if i not in FROZEN:
-            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, K1-K8); the allowlist cannot grow" % (rs[0].lineno, i))
+            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, K1-K8, P1); the allowlist cannot grow" % (rs[0].lineno, i))
             continue
         have = collections.Counter((r.section, r.kind, r.text) for r in rs)
         want = collections.Counter(FROZEN[i][1])

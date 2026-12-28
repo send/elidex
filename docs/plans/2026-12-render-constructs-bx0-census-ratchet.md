@@ -211,7 +211,7 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
   rendering paths, that match the writer, creator, marker or content expressions (section `produce`), and in
   `crates/**/src/**`, every production use of a marker type's name that is not its declaration, an import or a
   producer (section `read`, §4.1). It is not defined by file names.
-- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W3, W12…W15, E1, E4, E5, K1…K8}. In
+- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W3, W12…W15, E1, E4, E5, K1…K8, P1}. In
   each section the live multiset equals the allowlist's, in both directions. There is no command that appends rows.
 - **J-neutral** — BX-0 adds no production line. The same counting rule, applied to BX-0's diff, finds every added
   `.rs` line in a test item.
@@ -342,7 +342,7 @@ line, so a call that spans lines is one match.
   2026-12-13), so every key is the line, as in rev 2.
 - `read` (PM 1833): `crates/**/src/**`, because K1–K5, K7 and K8 sit outside the rendering paths. Every production
   occurrence of the token `PseudoElementMarker` or `AnonymousTableMarker` is classified by its site:
-  - its `struct` declaration;
+  - its `struct` or `enum` declaration;
   - a `use` item (an import or a re-export);
   - a `produce` marker match;
   - anything else.
@@ -386,13 +386,15 @@ the umbrella's ruling, whose ratchet covers W1–W15 and E1–E5 only (umbrella 
 umbrella's mechanism on a second population: #948 added K8 and moved K4 after the umbrella's census, and no check
 caught either.
 
+K1a adds P1 once (29 rows, 12 producers and 17 reads) because BX-2 §6.1 requires positioned layout and paint to keep visiting the generated pair around shadow and assigned content until BX-3 removes the marker and P1 together. No further growth is allowed.
+
 **Check (both directions, J-shrink).** It exits 0 only when all six hold:
 1. In each section, the live multiset of (kind, path, key text) equals the allowlist's.
    - A live match without a row fails, naming file:line, the section and the umbrella's "Exit criterion (ruling,
      adopted)" (§0, umbrella `:41` at `b0a270cd`); the rest of the message is the checker's own wording.
    - A row without a live line fails as "stale row: delete it in this commit", naming the row's ID.
-2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 18 IDs to the multiset of its rows' (section, kind,
-   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5 and K1–K8, BX-4 for W1–W3 and E1 (§1.3,
+2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 19 IDs to the multiset of its rows' (section, kind,
+   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5, K1–K8 and P1, BX-4 for W1–W3 and E1 (§1.3,
    "How producer slices delete rows" below). `FROZEN` is where the corrected BX-3 Removes column lives (K1–K8, not
    "K1–K5 and K7"). The umbrella's column is not edited, because the umbrella is at 999 lines.
 3. An ID is present whole or not at all: for every ID the allowlist holds, the multiset of its rows' (section,

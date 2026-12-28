@@ -818,7 +818,7 @@ fn prepared_inverse_yields_to_assignment_fallback_and_shadow_redirection() {
     dom.slot_assign(slot, vec![]).unwrap();
     check(&mut dom, false);
     dom.world_mut()
-        .insert_one(light, crate::PseudoElementMarker)
+        .insert_one(light, crate::PseudoElementMarker::Before)
         .unwrap();
     assert_eq!(dom.prepare_flat_tree_parent(light), None);
     dom.set_shadow_redirect_fixture(host, host);

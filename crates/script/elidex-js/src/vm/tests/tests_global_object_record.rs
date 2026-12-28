@@ -29,7 +29,7 @@ const HELPERS: &str = "'use strict';
 ";
 
 const OPERATIONS: &str = "['queueMicrotask', 'setTimeout', 'setInterval', 'clearTimeout',
-    'clearInterval', 'structuredClone', 'fetch']";
+    'clearInterval', 'structuredClone', 'fetch', 'btoa', 'atob']";
 
 /// [`HELPERS`] without the directive, so that the source after them is not
 /// strict either.
@@ -158,7 +158,7 @@ const BUILTINS: &str =
 
 /// Operations of WindowOrWorkerGlobalScope (HTML §8.2, Fetch §5.6).
 const SCOPE_OPERATIONS: &str = "queueMicrotask setTimeout setInterval clearTimeout clearInterval \
-    structuredClone fetch";
+    structuredClone fetch btoa atob";
 
 /// Interfaces and namespaces every kind of global exposes, and is given.
 const EVERY_SCOPE: &str =
@@ -281,6 +281,7 @@ fn window_global_object_has_exactly_the_listed_properties() {
                     ACCESSOR_PROBE,
                     "name",
                     "origin",
+                    "screenX screenLeft screenY screenTop outerWidth outerHeight",
                     WINDOW_COMPAT_ATTRIBUTES,
                     &window_handlers(),
                 ],

@@ -44,9 +44,6 @@
 
 use std::sync::Arc;
 
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine;
-
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, PropertyValue, StringId,
@@ -744,7 +741,7 @@ fn encode_data_url(vm: &VmInner, bytes: &Arc<[u8]>, type_sid: StringId) -> Strin
     out.push_str("data:");
     out.push_str(&mime);
     out.push_str(";base64,");
-    BASE64_STANDARD.encode_string(bytes.as_ref(), &mut out);
+    elidex_plugin::forgiving_base64_encode(bytes, &mut out);
     out
 }
 

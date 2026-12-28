@@ -302,8 +302,7 @@ fn the_box_that_contains_an_absolute_or_fixed_box() {
         ("C", "Q"),
         ("N", "viewport"),
         ("E", "D"),
-        // Not `S`, which is around it in the flat tree.
-        ("Y", "R"),
+        ("Y", "S"),
         ("X", "viewport"),
     ] {
         assert_eq!(page.containing_block(name), want, "{name}");

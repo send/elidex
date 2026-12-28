@@ -162,8 +162,8 @@ fn range_extract_contents() {
     let mut range = Range::new(t1);
     range.set_start(t1, 1);
     range.set_end(t1, 4);
-    let (frag, _records) = crate::range::registered(&mut dom, range)
-        .extract_contents(&mut dom)
+    let frag = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
 
     // Fragment should contain "ell".
@@ -382,8 +382,8 @@ fn range_extract_contents_element_children() {
     let mut range = Range::new(div);
     range.set_start(div, 1);
     range.set_end(div, 2);
-    let (frag, _records) = crate::range::registered(&mut dom, range)
-        .extract_contents(&mut dom)
+    let frag = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
 
     // Fragment should contain <b>.
@@ -407,8 +407,8 @@ fn range_extract_contents_cross_container() {
     let mut range = Range::new(t1);
     range.set_start(t1, 3); // "Hel|lo" -> extract "lo"
     range.set_end(t2, 3); // " Wo|rld" -> extract " Wo"
-    let (frag, _records) = crate::range::registered(&mut dom, range)
-        .extract_contents(&mut dom)
+    let frag = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
 
     // t1 should be "Hel".
@@ -419,9 +419,14 @@ fn range_extract_contents_cross_container() {
     let tc2 = dom.world().get::<&TextContent>(t2).unwrap();
     assert_eq!(tc2.0, "rld");
 
-    // Fragment should contain extracted text nodes.
-    let frag_children: Vec<_> = dom.children_iter(frag).collect();
-    assert!(frag_children.len() >= 2);
+    let children = dom.children(frag);
+    assert_eq!(children.len(), 2);
+    assert_eq!(
+        crate::char_data::get_char_data(children[0], &dom).unwrap(),
+        "lo"
+    );
+    assert!(dom.has_tag(children[1], "span"));
+    assert_eq!(dom.child_text_content(children[1]), " Wo");
 }
 
 /// Codex PR426 R1 — a Comment-container `deleteContents` (F5-broadened to all
@@ -635,58 +640,51 @@ fn delete_contents_over_host_leaves_shadow_root_linked_p1c() {
     delete_contents_over_host(LightShape::After);
 }
 
-#[test]
-fn extract_contents_over_host_leaves_shadow_root_linked_p2() {
-    // No light child.
-    let mut t = build_host_tree(LightShape::None);
+fn extract_over_partial_host(shape: LightShape) {
+    let mut t = build_host_tree(shape);
     let range = host_range(&t);
-    let (out, records) = crate::range::registered(&mut t.dom, range)
-        .extract_contents(&mut t.dom)
+    let mut records = Vec::new();
+    let out = crate::range::registered(&mut t.dom, range)
+        .extract_contents(&mut t.dom, &mut records)
         .unwrap();
-    assert_eq!(t.dom.children_iter(out).count(), 0);
-    assert!(records.is_empty());
-    assert_eq!(t.dom.get_shadow_root(t.host), Some(t.sr));
-    assert_eq!(t.dom.shadow_host(t.sr), Some(t.host));
-}
-
-#[test]
-fn extract_contents_over_host_leaves_shadow_root_linked_p2_light() {
-    // Light child before the root.
-    let mut t = build_host_tree(LightShape::Before);
-    let range = host_range(&t);
-    let (out, records) = crate::range::registered(&mut t.dom, range)
-        .extract_contents(&mut t.dom)
-        .unwrap();
+    // DOM §5.6 extract step 17 copies even an empty partial host.
+    let children = t.dom.children(out);
+    assert_eq!(children.len(), 1);
+    let wrapper = children[0];
+    assert_ne!(wrapper, t.host);
+    assert!(t.dom.has_tag(wrapper, "div"));
+    assert_eq!(t.dom.get_shadow_root(wrapper), None);
     assert_eq!(
-        t.dom.children_iter(out).collect::<Vec<_>>(),
-        vec![t.light.unwrap()]
-    );
-    assert_eq!(t.dom.get_shadow_root(t.host), Some(t.sr));
-    assert_eq!(t.dom.shadow_host(t.sr), Some(t.host));
-    for r in &records {
-        assert!(!r.removed_nodes.contains(&t.sr));
-    }
-}
-
-#[test]
-fn extract_contents_over_host_leaves_shadow_root_linked_p2c() {
-    // Light child after the root: the host's first stored child is the root.
-    let mut t = build_host_tree(LightShape::After);
-    let range = host_range(&t);
-    let (out, records) = crate::range::registered(&mut t.dom, range)
-        .extract_contents(&mut t.dom)
-        .unwrap();
-    assert_eq!(
-        t.dom.children_iter(out).collect::<Vec<_>>(),
-        vec![t.light.unwrap()]
+        t.dom.children(wrapper),
+        t.light.into_iter().collect::<Vec<_>>()
     );
     assert_eq!(t.dom.get_parent(t.sr), Some(t.host));
     assert_eq!(t.dom.get_shadow_root(t.host), Some(t.sr));
     assert_eq!(t.dom.shadow_host(t.sr), Some(t.host));
-    for r in &records {
-        assert!(!r.removed_nodes.contains(&t.sr));
-        assert!(!r.removed_nodes.contains(&t.sp_text));
+    for record in &records {
+        assert!(!record.removed_nodes.contains(&t.sr));
+        assert!(!record.removed_nodes.contains(&t.sp_text));
     }
+    let mut source = records.iter().filter(|record| record.target == t.host);
+    if let Some(light) = t.light {
+        assert_eq!(source.next().unwrap().removed_nodes, [light]);
+    }
+    assert!(source.next().is_none());
+}
+
+#[test]
+fn extract_contents_over_host_leaves_shadow_root_linked_p2() {
+    extract_over_partial_host(LightShape::None);
+}
+
+#[test]
+fn extract_contents_over_host_leaves_shadow_root_linked_p2_light() {
+    extract_over_partial_host(LightShape::Before);
+}
+
+#[test]
+fn extract_contents_over_host_leaves_shadow_root_linked_p2c() {
+    extract_over_partial_host(LightShape::After);
 }
 
 fn to_string_over_host(shape: LightShape, want: &str) {

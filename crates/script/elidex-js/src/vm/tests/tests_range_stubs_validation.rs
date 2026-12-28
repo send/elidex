@@ -19,19 +19,6 @@ use super::tests_range::{bind, setup, TREE_SETUP};
 // ---------------------------------------------------------------------------
 
 #[test]
-fn clone_contents_throws_not_supported() {
-    let (mut vm, mut session, mut dom, doc) = setup();
-    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
-    vm.eval("globalThis.r = new Range();").unwrap();
-    let res = vm.eval("r.cloneContents();");
-    assert!(
-        res.is_err(),
-        "cloneContents must throw NotSupportedError as a Phase-A stub"
-    );
-    vm.unbind();
-}
-
-#[test]
 fn create_contextual_fragment_throws_not_supported() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
@@ -509,7 +496,7 @@ fn prototypes_survive_gc_after_global_removal() {
 }
 
 #[test]
-fn inverted_registration_is_refused_before_extract() {
+fn inverted_registration_is_refused_before_contents() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
     vm.eval(TREE_SETUP).unwrap();
@@ -527,13 +514,8 @@ fn inverted_registration_is_refused_before_extract() {
         .unwrap();
     assert_eq!(eval_str(&mut vm, "r.toString()"), "");
     vm.eval("r.deleteContents()").unwrap();
-    assert_eq!(
-        eval_str(
-            &mut vm,
-            "(function(){ try { r.extractContents(); return 'ok'; } catch(e) { return e.name; } })()"
-        ),
-        "InvalidStateError"
-    );
+    assert_name(&mut vm, "r.cloneContents()", "InvalidStateError");
+    assert_name(&mut vm, "r.extractContents()", "InvalidStateError");
     assert_eq!(eval_str(&mut vm, "t.data"), "hello");
     assert_eq!(eval_num(&mut vm, "r.startOffset"), 4.0);
     assert_eq!(eval_num(&mut vm, "r.endOffset"), 1.0);
@@ -619,6 +601,8 @@ fn registration_precedes_range_steps_after_conversion() {
     let registry = &mut vm.inner.host_data.as_mut().unwrap().live_range_registry;
     assert_eq!(registry.len(), 1);
     registry.clear();
+    assert_name(&mut vm, "r.cloneContents()", "InvalidStateError");
+    assert_name(&mut vm, "r.extractContents()", "InvalidStateError");
     assert_name(&mut vm, "r.compareBoundaryPoints(999, {})", "TypeError");
     let results = cases.map(|(call, _)| call_result(&mut vm, call));
     vm.unbind();

@@ -116,6 +116,34 @@ fn contains_position(owner: &elidex_plugin::ComputedStyle, position: Position) -
     position != Position::Fixed || owner.has_transform
 }
 
+/// Viewport-fixed boxes follow the static position only on axes with two
+/// auto insets (CSS Position 3 §§2.1, 3.5.3). Match the owner used by layout
+/// until #11-fixed-box-in-positioned-box-ignores-outer-transform is resolved.
+pub(crate) fn descendant_shift(dom: &EcsDom, child: Entity, mut delta: Vector) -> Vector {
+    let Ok(style) = dom.world().get::<&elidex_plugin::ComputedStyle>(child) else {
+        return delta;
+    };
+    if style.position != Position::Fixed {
+        return delta;
+    }
+    // The first absolute containing block owns the fixed placement too.
+    let owner = containing_box_around(dom, child, Position::Absolute);
+    if owner.is_some_and(|node| {
+        dom.world()
+            .get::<&elidex_plugin::ComputedStyle>(node)
+            .is_ok_and(|owner| contains_position(&owner, style.position))
+    }) {
+        return delta;
+    }
+    if !style.left.is_auto() || !style.right.is_auto() {
+        delta.x = 0.;
+    }
+    if !style.top.is_auto() || !style.bottom.is_auto() {
+        delta.y = 0.;
+    }
+    delta
+}
+
 /// The box against which layout places a box with this `position` that `owner` lays out:
 /// `owner`, or `None` for the viewport or the initial containing block.
 fn containing_box(
@@ -126,7 +154,7 @@ fn containing_box(
 }
 
 /// The box that contains this absolutely positioned box; `None` for the viewport and the
-/// initial containing block. It is for readers after layout. It goes up the node tree: an
+/// initial containing block. It is for readers after layout. It goes up the flat tree: an
 /// absolute box is in the first owner of positioned descendants, a fixed one in the first that
 /// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
 /// without a transform: layout places that one against the viewport, also if a box further out
@@ -156,9 +184,16 @@ fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Op
     nodes_around(dom, entity).find(|&node| contains_box(dom, node, position))
 }
 
-/// The nodes above `entity`, without the document.
+/// Inverse of [`super::positioned_children`] up to the document (CSS Shadow 1 §4.1).
+/// Only generated siblings stop using their physical parent in BX-3.
 fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
-    std::iter::successors(dom.get_parent(entity), |&node| dom.get_parent(node))
+    let parent = |node| {
+        dom.current_assigned_slot(node, false).or_else(|| {
+            let physical = dom.get_parent(node)?;
+            Some(dom.shadow_host(physical).unwrap_or(physical))
+        })
+    };
+    std::iter::successors(parent(entity), move |&node| parent(node))
         .take(MAX_ANCESTOR_DEPTH)
         .take_while(|&node| !dom.is_document_root(node))
 }

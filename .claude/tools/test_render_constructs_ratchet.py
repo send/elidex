@@ -588,12 +588,12 @@ def c_census_repo(case, m=mod, an=None):
     for path, line, names, text, _ in m.reader_census_lines(an):
         by_key.setdefault((path, text), []).append(line)
     chk(len(rows) > 0 and len({(r[0], r[1]) for r in rows}) == len(rows), "rows are one per line")
-    # the 15 remaining known members (#1062 took some; the painter takes the columns' axis from their container, not
+    # the 14 remaining known members (#1062 took some; the painter takes the columns' axis from their container, not
     # from a walk up the tree), the 3 accessibility lines and the 5 hit-result consumers: each once
     for cls, path, text in m.KNOWN_MEMBERS:
         chk(len(by_key.get((path, text), [])) == 1, "known member %s %s %r: %r" % (cls, path, text, by_key.get((path, text))))
     classes = collections.Counter(c for c, _, _ in m.KNOWN_MEMBERS)
-    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [5, 6, 4], classes)
+    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [4, 6, 4], classes)
     chk(classes["accessibility"] == 3 and classes["hit-result-consumer"] == 5, classes)
     chk(sum(known.values()) == len(m.KNOWN_MEMBERS), known)
     # the 10 widening lines of section 1.4
@@ -712,6 +712,11 @@ class Controls(Scratch):
 
     def test_C_verb(self): c_verb(self)
     def test_C_forms(self): c_forms(self)
+    def test_enum_value_is_a_read_but_declaration_is_not(self):
+        code = "pub enum PseudoElementMarker { Before, After }\nfn f() { let _ = PseudoElementMarker::After; }\n"
+        _, reads, _ = fx_hits(self, {CZ: code}, mod)
+        self.assertEqual([h.line for h in reads], [2])
+
     def test_C_read(self): c_read(self)
     def test_C_query(self): c_query(self)
     def test_C_stmt(self): c_stmt(self)
@@ -772,7 +777,7 @@ class Controls(Scratch):
     def test_the_allowlist_shape(self):
         base = [entry for _, entries in FROZEN_LITERAL.values() for entry in entries]
         self.assertEqual((len(base), sum(s == "produce" for s, _, _ in base),
-                          sum(s == "read" for s, _, _ in base)), (28, 12, 16))
+                          sum(s == "read" for s, _, _ in base)), (29, 12, 17))
         rows = mod.load_allowlist(ALLOWLIST) or []
         for key in {row.id for row in rows}:
             self.assertCountEqual([(r.section, r.kind, r.text) for r in rows if r.id == key],
@@ -810,7 +815,7 @@ FROZEN_LITERAL = {
     ]),
     "E4": ("BX-3", [
         ('produce', 'create', 'let pe_entity = dom.create_text_with_owner(String::new(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);'),
+        ('produce', 'mark', 'let _ = dom.world_mut().insert_one( pe_entity, match pseudo { PseudoElement::Before => PseudoElementMarker::Before, PseudoElement::After => PseudoElementMarker::After, }, );'),
     ]),
     "E5": ("BX-3", [
         ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
@@ -844,6 +849,9 @@ FROZEN_LITERAL = {
     ]),
     "K8": ("BX-3", [
         ('read', 'read', '.get::<&elidex_ecs::PseudoElementMarker>(node)'),
+    ]),
+    "P1": ("BX-3", [
+        ('read', 'read', 'if let Ok(marker) = dom.world().get::<&PseudoElementMarker>(child) {'),
     ]),
 }
 

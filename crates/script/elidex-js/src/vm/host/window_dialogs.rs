@@ -282,3 +282,15 @@ pub(super) fn native_window_open(
     }
     Ok(JsValue::Null)
 }
+
+/// `window.print()` (HTML §8.9.2). A document that is not ready to print yet
+/// only sets a flag that leads to the printing steps later, and those return at
+/// step 1 ("may display a message to the user or return"): nothing is printed,
+/// so neither `beforeprint` nor `afterprint` is fired.
+pub(super) fn native_window_print(
+    _ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Ok(JsValue::Undefined)
+}

@@ -121,10 +121,10 @@ fn d1_other_range_leaves_the_removed_subtree(extract: bool) {
     let cut_id = registry.register(cut);
     dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
     if extract {
-        let (frag, _) = registry
+        let frag = registry
             .range_ref(cut_id)
             .unwrap()
-            .extract_contents(&mut dom)
+            .extract_contents(&mut dom, &mut Vec::new())
             .unwrap();
         assert_eq!(dom.get_parent(b), Some(frag));
     } else {

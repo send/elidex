@@ -772,6 +772,9 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
             let child = elem(&mut dom, "span");
             assert!(dom.append_child(root, child));
         }
+        // Slot-free inserts leave preparation pending. Exercise a warm
+        // assignment explicitly before dropping the projection for the cold case.
+        dom.prepare_slot_projections();
         for cold in [false, true] {
             if cold {
                 dom.retire_root_projection(root);

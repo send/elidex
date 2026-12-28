@@ -102,7 +102,7 @@ pub(crate) struct MediaQueryEntry {
     /// a collected MQL's slot index for the next allocation, so `ObjectId`
     /// order can invert creation order and a recycled slot can masquerade
     /// as a still-live entry. `seq` is the recycle-immune identity (the
-    /// `observer_id`/`ws_next_conn_id` monotonic-`u64` precedent), used for
+    /// `observer_id` monotonic-`u64` precedent), used for
     /// two things in `deliver_media_query_changes`:
     /// - **report order** (CSSOM-View §4.2 requires creation order) — the
     ///   flip set sorts by `seq`, not `ObjectId`;
