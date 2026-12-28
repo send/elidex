@@ -257,7 +257,7 @@ fn history_rebases_inline_but_not_linked_images_in_the_same_callback() {
 #[test]
 fn absolute_base_edits_update_a_retained_background_shorthand() {
     let mut p = build_pipeline_interactive(
-        "<html><head></head><body><div id=x style='background:url(tile#part)'></div></body></html>",
+        "<html><head><style>body{background-image:url(tile)}</style></head><body><div id=x style='background:url(tile#part)'></div></body></html>",
         "",
     );
     p.runtime.set_current_url(Some(
@@ -268,7 +268,10 @@ fn absolute_base_edits_update_a_retained_background_shorthand() {
         &mut p,
         r#"
         var held=getComputedStyle(document.getElementById('x'));
+        var sheet=getComputedStyle(document.body);
         function verify(dir) {
+            var tile=sheet.getPropertyValue('background-image');
+            if(tile!=='url("https://example.test/'+dir+'/tile")') throw Error(tile);
             var image=held.getPropertyValue('background-image');
             if(image!=='url("https://example.test/'+dir+'/tile#part")') throw Error(image);
         }
@@ -281,6 +284,8 @@ fn absolute_base_edits_update_a_retained_background_shorthand() {
         verify('second');
         base.remove();
         verify('start');
+        history.replaceState(null,'','/moved/doc');
+        verify('moved');
     "#,
     );
     re_render(&mut p);
