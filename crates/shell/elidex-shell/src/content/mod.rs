@@ -467,7 +467,7 @@ impl ContentState {
         // The message that has a frame's end must show the page as that script left it.
         // `docs/plans/2026-12-frame-display-lists.md` §6.2 removes this build.
         if iframes_changed || lazy_loaded {
-            self.pipeline.display_list = crate::display_list(&self.pipeline);
+            self.pipeline.rebuild_screen_list();
         }
     }
 

@@ -119,8 +119,8 @@ pub use node_methods::{
     SetTextContentNodeKind,
 };
 pub use range::{
-    adjust_ranges_for_text_change, LiveRangeBridge, LiveRangeRegistry, Range, RangeId,
-    RangePointError, END_TO_END, END_TO_START, START_TO_END, START_TO_START,
+    adjust_ranges_for_text_change, LiveRangeBridge, LiveRangeRegistry, Range, RangeId, END_TO_END,
+    END_TO_START, START_TO_END, START_TO_START,
 };
 // `adjust_ranges_for_insertion` is intentionally NOT re-exported yet —
 // it is a forward-stub for D-8 PR-A's `LiveRangeRegistry` (an in-crate
@@ -128,7 +128,7 @@ pub use range::{
 // PR-A will widen the visibility to `pub use` if/when an external
 // consumer needs it, keeping the public API surface minimal until
 // then.
-pub use selection::{SelectionDirection, SelectionError, SelectionState, SelectionType};
+pub use selection::{SelectionDirection, SelectionState, SelectionType};
 pub use style::{
     StyleGetPropertyPriority, StyleGetPropertyValue, StyleRemoveProperty, StyleSetProperty,
 };

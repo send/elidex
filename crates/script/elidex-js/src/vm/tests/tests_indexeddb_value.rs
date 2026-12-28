@@ -334,7 +334,7 @@ fn an_error_object_is_stored() {
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(', ')"),
-            "subclass true TypeError true, reprototyped true TypeError true, \
+            "subclass true TypeError true, reprototyped true Error true, \
              wasm true Error true, aggregate true Error true, caught true TypeError true, \
              put true TypeError true, row true TypeError true"
         );

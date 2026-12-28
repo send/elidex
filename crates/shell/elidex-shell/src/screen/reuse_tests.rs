@@ -338,3 +338,26 @@ fn rule_width_integer_boundary_after_cssom_reload() {
         assert_eq!(style.column_rule_width, 5. / 1.5, "{id}");
     }
 }
+
+#[test]
+fn rebuilding_the_list_preserves_the_pass_and_uses_the_current_view() {
+    let mut page =
+        build_pipeline_interactive("<div id=x></div>", "#x{height:2000px;background:red}");
+    let initial = format!("{:?}", page.display_list);
+    let expected = elidex_render::build_display_list(&page.dom, &page.font_db);
+    assert_eq!(initial, format!("{expected:?}"));
+    let passes = SCREEN_PASSES.get();
+    page.scroll_offset = elidex_plugin::Vector::new(0., 30.);
+    page.caret_visible = false;
+    page.rebuild_screen_list();
+    let scrolled = format!("{:?}", page.display_list);
+    assert_ne!(initial, scrolled);
+    let expected = elidex_render::build_display_list_with_scroll(
+        &page.dom,
+        &page.font_db,
+        false,
+        page.scroll_offset,
+    );
+    assert_eq!(scrolled, format!("{expected:?}"));
+    assert_eq!(SCREEN_PASSES.get(), passes);
+}

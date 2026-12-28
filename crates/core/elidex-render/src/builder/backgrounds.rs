@@ -1,7 +1,7 @@
 //! Background sites in the published paint tree. The walk owns eligibility
 //! (including fragment effects and table opacity), independently of pixels.
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::Entity;
 use elidex_plugin::background::{BackgroundImage, BackgroundLayer};
 use elidex_text::FontDatabase;
 
@@ -28,60 +28,42 @@ pub struct BackgroundUse {
     pub index: usize,
 }
 
-/// Select URL sites for the given [`EcsDom::published_screen_generation`].
-/// Return `None` for a stale screen. Every painted URL is selected, but an
-/// empty clip or zero background size may still suppress a selected layer
-/// (CSS Backgrounds 3 §§2.3, 2.9).
-#[must_use]
-pub fn background_uses(dom: &EcsDom, generation: u64) -> Option<Vec<BackgroundUse>> {
-    if dom.published_screen_generation()? != generation {
-        return None;
-    }
-    let mut uses = Vec::new();
-    let _ = super::walk_output(
-        dom,
-        Output::Select(&mut uses),
-        elidex_plugin::Vector::<f32>::ZERO,
-    );
-    Some(uses)
+/// URL layers visited during one display-list build. An empty clip or
+/// zero background size may suppress the pixels (CSS Backgrounds 3 §§2.3, 2.9).
+#[derive(Default)]
+pub struct BackgroundUses {
+    pub(super) generation: Option<u64>,
+    pub(super) sites: Vec<BackgroundUse>,
 }
 
-pub(crate) enum Output<'a> {
-    Paint {
-        font_db: &'a FontDatabase,
-        caret_visible: bool,
-    },
-    Select(&'a mut Vec<BackgroundUse>),
+impl BackgroundUses {
+    /// Borrow the sites only for the publication that produced them.
+    #[must_use]
+    pub fn sites(&self, generation: u64) -> Option<&[BackgroundUse]> {
+        (self.generation == Some(generation)).then_some(&self.sites)
+    }
 }
 
-impl<'a> Output<'a> {
-    pub(super) fn fonts(&self) -> Option<&'a FontDatabase> {
-        match self {
-            Self::Paint { font_db, .. } => Some(font_db),
-            Self::Select(_) => None,
-        }
-    }
+pub(crate) struct Output<'a> {
+    pub(super) font_db: &'a FontDatabase,
+    pub(super) caret_visible: bool,
+    pub(super) sites: Option<&'a mut Vec<BackgroundUse>>,
+}
+
+impl Output<'_> {
     pub(super) fn layers(&mut self, site: BackgroundSite, source: Entity) -> Layers<'_> {
-        match self {
-            Self::Paint { .. } => Layers::default(),
-            Self::Select(out) => Layers(Some((out, site, source))),
-        }
+        Layers(self.sites.as_deref_mut().map(|out| (out, site, source)))
     }
 }
 
-/// Dispatch each eligible layer to exactly one consumer. Canvas geometry can
-/// exclude individual attachments, so dispatch after choosing its area.
+/// Record each eligible layer at the point of paint, after choosing its area.
 #[derive(Default)]
 pub(crate) struct Layers<'a>(Option<(&'a mut Vec<BackgroundUse>, BackgroundSite, Entity)>);
 
 impl Layers<'_> {
-    pub(super) fn painting(&self) -> bool {
-        self.0.is_none()
-    }
-
-    pub(super) fn paint(&mut self, index: usize, layer: &BackgroundLayer<'_>) -> bool {
+    pub(super) fn record(&mut self, index: usize, layer: &BackgroundLayer<'_>) {
         let Some((out, site, source)) = &mut self.0 else {
-            return true;
+            return;
         };
         if matches!(layer.image, BackgroundImage::Url(_)) {
             out.push(BackgroundUse {
@@ -90,6 +72,5 @@ impl Layers<'_> {
                 index,
             });
         }
-        false
     }
 }

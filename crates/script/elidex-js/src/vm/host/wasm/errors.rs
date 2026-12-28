@@ -2,11 +2,9 @@
 //! plus the [`wasm_error_to_js_value`] marshalling helper —
 //! slot `#11-wasm-vm` / D-16, plan-memo §5 Stage 2.2.
 //!
-//! Per WASM JS API §5.10 "Error Objects", the 3 classes are
-//! Error-subclass constructors with `name` / `message` / `stack` —
-//! `instanceof Error` holds because each prototype chains to
-//! `Error.prototype`.  §5.10 only enumerates the class set; the
-//! cause→class mapping is:
+//! WASM JS API §5.10 "Error Objects" gives each of the 3 classes the
+//! NativeError Object Structure (ECMA-262 §20.5.6).  It does not say which
+//! failure gives which class; the cause→class mapping is:
 //!
 //! - `CompileError`: §5.1 step 3 ("If module is error, throw a
 //!   CompileError exception") + §5.2 validate inner step 3 (when
@@ -24,130 +22,45 @@
 
 use elidex_wasm_runtime::{WasmError, WasmErrorKind};
 
-use super::super::super::error::VmError;
-use super::super::super::shape::{self, PropertyAttrs};
-use super::super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue,
-};
-use super::super::super::VmInner;
+use super::super::super::error::{ErrorClass, VmError};
+use super::super::super::natives::native_error_constructor;
+use super::super::super::shape::PropertyAttrs;
+use super::super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, PropertyValue};
+use super::super::super::{NativeFn, VmInner};
 
 impl VmInner {
-    /// Install the 3 WebAssembly error classes (`CompileError` /
-    /// `LinkError` / `RuntimeError`) as Error-subclass constructors
-    /// on the supplied `wasm_namespace` plain object (WASM JS API
-    /// §5.10).  Each prototype chains to
-    /// [`Self::error_prototype`] so `instanceof Error` holds; the
-    /// constructor ctor.prototype links back to the wasm prototype
-    /// for `new WebAssembly.CompileError(msg) instanceof
-    /// WebAssembly.CompileError`.
-    ///
-    /// The prototype slots
-    /// ([`Self::wasm_compile_error_prototype`] etc.) are populated
-    /// so [`wasm_error_to_js_value`] can build instances at runtime
-    /// without re-resolving the namespace.
+    /// Install `CompileError`, `LinkError` and `RuntimeError` (WebAssembly
+    /// JavaScript Interface §5.10) on `wasm_namespace`.
     ///
     /// # Panics
     ///
-    /// Panics if [`Self::error_prototype`] is `None` — indicates a
-    /// mis-ordered registration pass (must run after
-    /// `register_error_constructors`).
+    /// Panics if `register_error_constructors` has not run.
     pub(in crate::vm) fn install_wasm_error_classes(&mut self, wasm_namespace: ObjectId) {
-        let error_proto = self
-            .error_prototype
-            .expect("install_wasm_error_classes called before register_error_constructors");
-
-        let compile_proto = install_wasm_error_class(
-            self,
-            wasm_namespace,
-            "CompileError",
-            error_proto,
-            super::super::super::natives::native_wasm_compile_error_constructor,
-        );
-        self.wasm_compile_error_prototype = Some(compile_proto);
-
-        let link_proto = install_wasm_error_class(
-            self,
-            wasm_namespace,
-            "LinkError",
-            error_proto,
-            super::super::super::natives::native_wasm_link_error_constructor,
-        );
-        self.wasm_link_error_prototype = Some(link_proto);
-
-        let runtime_proto = install_wasm_error_class(
-            self,
-            wasm_namespace,
-            "RuntimeError",
-            error_proto,
-            super::super::super::natives::native_wasm_runtime_error_constructor,
-        );
-        self.wasm_runtime_error_prototype = Some(runtime_proto);
+        let classes: [(ErrorClass, NativeFn); 3] = [
+            (
+                ErrorClass::WasmCompileError,
+                native_error_constructor::<{ ErrorClass::WasmCompileError as usize }>,
+            ),
+            (
+                ErrorClass::WasmLinkError,
+                native_error_constructor::<{ ErrorClass::WasmLinkError as usize }>,
+            ),
+            (
+                ErrorClass::WasmRuntimeError,
+                native_error_constructor::<{ ErrorClass::WasmRuntimeError as usize }>,
+            ),
+        ];
+        for (class, steps) in classes {
+            let constructor = self.install_error_class(class, steps, PropertyAttrs::BUILTIN);
+            let name = self.strings.intern(class.name());
+            self.define_shaped_property(
+                wasm_namespace,
+                PropertyKey::String(name),
+                PropertyValue::Data(JsValue::Object(constructor)),
+                PropertyAttrs::METHOD,
+            );
+        }
     }
-}
-
-/// Build a `WebAssembly.<Name>` Error-subclass constructor + prototype
-/// pair, install on `wasm_namespace[name]`, and return the prototype
-/// `ObjectId`.
-///
-/// `name` is stored on the prototype as a non-enumerable data property
-/// (`{W, ¬E, C}` per §20.5.3.2 + mirrored at WASM JS API §5.10) so
-/// `String(new WebAssembly.CompileError("m"))` produces
-/// `"CompileError: m"` via the inherited `Error.prototype.toString`.
-fn install_wasm_error_class(
-    vm: &mut VmInner,
-    wasm_namespace: ObjectId,
-    name: &'static str,
-    error_proto: ObjectId,
-    ctor_fn: super::super::super::NativeFn,
-) -> ObjectId {
-    let proto_id = vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: Some(error_proto),
-        extensible: true,
-    });
-    let name_sid = vm.strings.intern(name);
-    let empty_sid = vm.well_known.empty;
-    let name_key = PropertyKey::String(vm.well_known.name);
-    vm.define_shaped_property(
-        proto_id,
-        name_key,
-        PropertyValue::Data(JsValue::String(name_sid)),
-        PropertyAttrs::METHOD,
-    );
-    let message_key = PropertyKey::String(vm.well_known.message);
-    vm.define_shaped_property(
-        proto_id,
-        message_key,
-        PropertyValue::Data(JsValue::String(empty_sid)),
-        PropertyAttrs::METHOD,
-    );
-
-    let ctor_id = vm.create_constructable_function(name, ctor_fn);
-    let proto_key = PropertyKey::String(vm.well_known.prototype);
-    vm.define_shaped_property(
-        ctor_id,
-        proto_key,
-        PropertyValue::Data(JsValue::Object(proto_id)),
-        PropertyAttrs::BUILTIN,
-    );
-    let ctor_key = PropertyKey::String(vm.well_known.constructor);
-    vm.define_shaped_property(
-        proto_id,
-        ctor_key,
-        PropertyValue::Data(JsValue::Object(ctor_id)),
-        PropertyAttrs::BUILTIN,
-    );
-
-    vm.define_shaped_property(
-        wasm_namespace,
-        PropertyKey::String(name_sid),
-        PropertyValue::Data(JsValue::Object(ctor_id)),
-        PropertyAttrs::METHOD,
-    );
-
-    proto_id
 }
 
 /// Marshal a [`WasmError`] from the engine-bridge layer into a JS
@@ -183,22 +96,20 @@ pub(crate) fn wasm_error_to_js_value(ctx: &mut NativeContext<'_>, err: &WasmErro
     // compile-time review prompt — the wildcard arm is reserved for
     // the truly-unmatchable case and triggers `debug_assert!` so
     // dev/test builds catch silent JS-class drift.
-    let proto = match err.kind() {
-        WasmErrorKind::Compile => ctx.vm.wasm_compile_error_prototype,
-        WasmErrorKind::Link => ctx.vm.wasm_link_error_prototype,
-        WasmErrorKind::Runtime => ctx.vm.wasm_runtime_error_prototype,
+    let class = match err.kind() {
+        WasmErrorKind::Compile => ErrorClass::WasmCompileError,
+        WasmErrorKind::Link => ErrorClass::WasmLinkError,
+        WasmErrorKind::Runtime => ErrorClass::WasmRuntimeError,
         _ => {
             debug_assert!(
                 false,
                 "new WasmErrorKind variant unmapped to JS class — wire a Compile/Link/Runtime fanout decision per #11-wasm-exception-handling"
             );
-            ctx.vm.wasm_runtime_error_prototype
+            ErrorClass::WasmRuntimeError
         }
     };
-    let proto = proto.expect(
-        "wasm error prototypes populated by install_wasm_error_classes during register_globals",
-    );
-    let instance = ctx.vm.create_error_object(Some(proto));
+    let prototype = ctx.vm.error_prototype_of(class);
+    let instance = ctx.vm.create_error_object(prototype);
     let message_sid = ctx.intern(err.message());
     let message_key = PropertyKey::String(ctx.vm.well_known.message);
     ctx.vm.define_shaped_property(

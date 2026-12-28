@@ -41,8 +41,8 @@ fn error_instance_reads_name_and_message() {
         thrown_text(&mut vm, "var e = new Error('m'); e.name = ''; throw e"),
         "Uncaught m"
     );
-    // An own `name` shadows the prototype's (the `Error` constructors set
-    // one); an inherited data `name` is read when there is no own one.
+    // An own `name` shadows the prototype's; an inherited data `name` is read
+    // when there is no own one.
     assert_eq!(
         thrown_text(
             &mut vm,
@@ -188,7 +188,7 @@ fn text_of_an_object_created_on_an_error_prototype() {
     let mut vm = Vm::new();
     assert_eq!(
         thrown_text(&mut vm, "throw Object.create(TypeError.prototype)"),
-        "Uncaught Error"
+        "Uncaught TypeError"
     );
 }
 

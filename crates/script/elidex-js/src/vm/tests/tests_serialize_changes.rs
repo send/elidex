@@ -71,19 +71,19 @@ fn the_properties_of_a_cloned_error() {
                 "c.name + ' ' + c.message",
                 "TypeError m",
             ),
-            // §2.7.7 step 22 defines no `name`: the one here is the constructors'.
+            // §2.7.7 step 22 defines no `name`.
             row(
                 "enumerable own name among the six",
                 "var v = new TypeError(); Object.defineProperty(v, 'name', \
                      {value: 'TypeError', writable: true, enumerable: true, configurable: true});",
                 "'keys [' + Object.keys(c).join() + '], ' + desc(c, 'name')",
-                "keys [], own w-c",
+                "keys [], not own",
             ),
             row(
                 "frozen own name among the six",
                 "var v = Object.freeze(new TypeError());",
                 "desc(c, 'name')",
-                "own w-c",
+                "not own",
             ),
             row(
                 "own name Error",
@@ -94,7 +94,7 @@ fn the_properties_of_a_cloned_error() {
             row(
                 "inherited name among the six",
                 "class G extends TypeError { get name() { return 'TypeError'; } } \
-                 var v = new G(); delete v.name;",
+                 var v = new G();",
                 "c.name",
                 "TypeError",
             ),
@@ -358,7 +358,7 @@ fn an_error_that_loses_its_own_name_under_the_key_path() {
 #[test]
 fn an_error_named_by_its_prototype_or_an_accessor_has_no_name_under_the_key_path() {
     const INHERITED: &str = "class G extends TypeError { get name() { return 'TypeError'; } } \
-                             var v = new G(); delete v.name;";
+                             var v = new G();";
     const ACCESSOR: &str = "var v = new Error(); Object.defineProperty(v, 'name', \
                                 {get: () => 'TypeError', configurable: true});";
     // The record of an Error has no own `name`.

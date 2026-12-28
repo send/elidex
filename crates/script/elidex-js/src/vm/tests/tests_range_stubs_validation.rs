@@ -151,8 +151,7 @@ fn set_start_throws_on_oversize_offset() {
     .unwrap();
     // DOM §5.6 set the start, step 2 — offset > length must throw IndexSizeError.
     // Text 'hello' length is 5; offset 99 must throw.
-    let res = vm.eval("r.setStart(t, 99);");
-    assert!(res.is_err(), "setStart(t, 99) must throw IndexSizeError");
+    assert_name(&mut vm, "r.setStart(t, 99)", "IndexSizeError");
     vm.unbind();
 }
 
@@ -163,11 +162,7 @@ fn select_node_throws_on_parentless() {
     // Standalone node, never appended.
     vm.eval("globalThis.orphan = document.createElement('p'); globalThis.r = new Range();")
         .unwrap();
-    let res = vm.eval("r.selectNode(orphan);");
-    assert!(
-        res.is_err(),
-        "selectNode on parentless node must throw InvalidNodeTypeError"
-    );
+    assert_name(&mut vm, "r.selectNode(orphan)", "InvalidNodeTypeError");
     vm.unbind();
 }
 
@@ -177,8 +172,7 @@ fn set_start_before_throws_on_parentless() {
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
     vm.eval("globalThis.orphan = document.createElement('p'); globalThis.r = new Range();")
         .unwrap();
-    let res = vm.eval("r.setStartBefore(orphan);");
-    assert!(res.is_err());
+    assert_name(&mut vm, "r.setStartBefore(orphan)", "InvalidNodeTypeError");
     vm.unbind();
 }
 
@@ -193,8 +187,11 @@ fn compare_boundary_points_throws_on_invalid_how() {
     ))
     .unwrap();
     // `how` = 99 is not one of the 4 spec constants — NotSupportedError.
-    let res = vm.eval("a.compareBoundaryPoints(99, b);");
-    assert!(res.is_err());
+    assert_name(
+        &mut vm,
+        "a.compareBoundaryPoints(99, b)",
+        "NotSupportedError",
+    );
     vm.unbind();
 }
 
@@ -218,11 +215,7 @@ fn set_start_offset_coerces_via_to_uint32() {
     assert_eq!(eval_num(&mut vm, "r.startOffset"), 2.0);
     // Negative offset wraps to 2^32 - 1 via ToUint32, which then
     // exceeds the length-5 text → spec mandates IndexSizeError.
-    let res = vm.eval("r.setStart(t, -1);");
-    assert!(
-        res.is_err(),
-        "ToUint32(-1) = 4294967295 > 5 must throw IndexSizeError"
-    );
+    assert_name(&mut vm, "r.setStart(t, -1)", "IndexSizeError");
     vm.unbind();
 }
 
@@ -243,11 +236,7 @@ fn arg_node_after_unbind_throws_not_panics() {
     )
     .unwrap();
     vm.unbind();
-    let res = vm.eval("r.setStart(t, 0);");
-    assert!(
-        res.is_err(),
-        "setStart on retained Range after unbind must throw, not panic"
-    );
+    assert_name(&mut vm, "r.setStart(t, 0)", "InvalidStateError");
 }
 
 #[test]
@@ -440,12 +429,7 @@ fn compare_boundary_points_arg_conversion_order() {
     vm.eval("globalThis.r = new Range();").unwrap();
     // `how = 999` is invalid AND second arg is not a Range — the
     // Range brand check on arg #2 must throw first.
-    let err = vm.eval("r.compareBoundaryPoints(999, {});").unwrap_err();
-    let msg = err.message;
-    assert!(
-        msg.contains("Range") || msg.contains("Illegal"),
-        "expected Range brand-check TypeError (precedence), got: {msg}"
-    );
+    assert_name(&mut vm, "r.compareBoundaryPoints(999, {})", "TypeError");
     vm.unbind();
 }
 
@@ -578,4 +562,126 @@ fn held_range_survives_rebind() {
     vm.eval("held.setEnd(t,3)").unwrap();
     assert_eq!(eval_str(&mut vm, "held.toString()"), "el");
     vm.unbind();
+}
+
+fn call_result(vm: &mut Vm, call: &str) -> String {
+    let script = format!(
+        "(function() {{ try {{ {call}; return 'ok'; }} catch (e) {{ return e.name; }} }})()"
+    );
+    eval_str(vm, &script)
+}
+
+pub(super) fn assert_name(vm: &mut Vm, call: &str, expected: &str) {
+    assert_eq!(call_result(vm, call), expected, "{call}");
+}
+
+#[test]
+fn registration_precedes_range_steps_after_conversion() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let dt = dom.create_document_type(
+        "html",
+        "",
+        "",
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(doc, dt));
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("globalThis.r = new Range(); globalThis.empty = document.createTextNode('');")
+        .unwrap();
+    let cases = [
+        ("r.compareBoundaryPoints(999, r)", "NotSupportedError"),
+        ("r.setStart(document.doctype, 1)", "InvalidNodeTypeError"),
+        ("r.selectNode(empty)", "InvalidNodeTypeError"),
+        ("r.setEnd(empty, 1)", "IndexSizeError"),
+    ];
+    for (call, name) in cases {
+        assert_name(&mut vm, call, name);
+    }
+    vm.eval("globalThis.b = new Range()").unwrap();
+    let registry = &mut vm.inner.host_data.as_mut().unwrap().live_range_registry;
+    let other = elidex_dom_api::RangeId(registry.next_id_marker() - 1);
+    registry.unregister(other).unwrap();
+    assert_name(
+        &mut vm,
+        "r.compareBoundaryPoints(999, b)",
+        "InvalidStateError",
+    );
+    assert_name(
+        &mut vm,
+        "b.compareBoundaryPoints(999, r)",
+        "InvalidStateError",
+    );
+    assert_name(
+        &mut vm,
+        "r.compareBoundaryPoints(999, r)",
+        "NotSupportedError",
+    );
+    let registry = &mut vm.inner.host_data.as_mut().unwrap().live_range_registry;
+    assert_eq!(registry.len(), 1);
+    registry.clear();
+    assert_name(&mut vm, "r.compareBoundaryPoints(999, {})", "TypeError");
+    let results = cases.map(|(call, _)| call_result(&mut vm, call));
+    vm.unbind();
+    assert_eq!(results, ["InvalidStateError"; 4]);
+}
+
+#[test]
+fn unbound_range_precedes_invalid_comparison_mode() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("globalThis.r = new Range();").unwrap();
+    vm.unbind();
+    assert_name(&mut vm, "r.compareBoundaryPoints(999, {})", "TypeError");
+    assert_name(
+        &mut vm,
+        "r.compareBoundaryPoints(999, r)",
+        "InvalidStateError",
+    );
+}
+
+#[test]
+fn range_and_selection_exception_order() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let dt = dom.create_document_type(
+        "html",
+        "",
+        "",
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(doc, dt));
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(
+        "globalThis.d = document.doctype; globalThis.t = document.createTextNode('x');
+        globalThis.r = new Range(); globalThis.b = new Range(); b.selectNodeContents(t);
+        globalThis.s = window.getSelection()",
+    )
+    .unwrap();
+    for (call, expected) in [
+        ("r.setEnd(d, 1)", "InvalidNodeTypeError"),
+        ("r.selectNodeContents(d)", "InvalidNodeTypeError"),
+        ("r.setStartAfter(t)", "InvalidNodeTypeError"),
+        ("r.setEndBefore(t)", "InvalidNodeTypeError"),
+        ("r.setEndAfter(t)", "InvalidNodeTypeError"),
+        ("r.compareBoundaryPoints(999, b)", "NotSupportedError"),
+        ("r.compareBoundaryPoints(0, b)", "WrongDocumentError"),
+        ("r.comparePoint(d, 1)", "InvalidNodeTypeError"),
+        ("r.isPointInRange(d, 1)", "InvalidNodeTypeError"),
+        ("b.comparePoint(t, 2)", "IndexSizeError"),
+        ("b.isPointInRange(t, 2)", "IndexSizeError"),
+        ("b.comparePoint(d, 1)", "WrongDocumentError"),
+        ("s.extend(d, 1)", "InvalidStateError"),
+        ("s.extend(t, 99)", "ok"),
+        ("s.collapse(d, 1)", "InvalidNodeTypeError"),
+        ("s.setBaseAndExtent(d, 1, t, 0)", "IndexSizeError"),
+        ("s.setBaseAndExtent(d, 0, t, 0)", "ok"),
+    ] {
+        assert_name(&mut vm, call, expected);
+    }
+    for (start, end) in [("d", "t"), ("t", "d")] {
+        assert_name(&mut vm, &format!("new StaticRange({{startContainer:{start},startOffset:0,endContainer:{end},endOffset:0}})"), "InvalidNodeTypeError");
+    }
+    assert_eq!(eval_str(&mut vm, "String(b.isPointInRange(d, 1))"), "false");
+    assert_eq!(eval_num(&mut vm, "s.rangeCount"), 0.0);
+    vm.unbind();
+    assert_name(&mut vm, "window.getSelection()", "InvalidStateError");
 }

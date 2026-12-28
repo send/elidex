@@ -130,9 +130,7 @@ pub(super) fn emit_inline_flow(
         let start = atomics.len();
         for line in &fragment.lines {
             let text_runs = split_runs(&line.runs, &mut atomics);
-            let Some(fonts) = ctx.output.fonts() else {
-                continue;
-            };
+            let fonts = ctx.output.font_db;
             let order = visual_order(&text_runs, direction);
             let mut emit = |entity, text: &str, cursor: &mut f32| {
                 groups.path_to(dom, parent, Some(entity), &mut ctx.inline_parents);
