@@ -250,9 +250,8 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
 }
 
 /// The table that `walk_leaves_out` and that `node` is, or is below, if any. The first fixup
-/// of these parents is the one inside layout. The fixup walk before layout does not visit them,
-/// and the assertion in `fixup` that fixup inside layout writes nothing does not apply to
-/// them; both ask here.
+/// of these parents is the one inside layout, and the fixup walk before layout, which asks
+/// here, does not visit them.
 ///
 /// The [`climb`] goes to each node's flat tree parent (`EcsDom::flat_tree_parent`), which is
 /// how fixup and in-flow layout reach a box, or, for a node out of the flat tree, to its

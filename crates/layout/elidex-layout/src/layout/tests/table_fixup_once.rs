@@ -4,7 +4,7 @@
 use super::table_fixup::Page;
 use super::*;
 use crate::intrinsic::TRACK_MEASURES;
-use elidex_ecs::{AnonymousTableMarker, ShadowRootMode};
+use elidex_ecs::AnonymousTableMarker;
 use elidex_layout_table::trace::{self, FixupCall};
 use elidex_plugin::{Position, VerticalAlign};
 
@@ -48,6 +48,7 @@ struct Loose {
 }
 
 /// The page with its table in an inline-block, which asks the table for its content sizes.
+#[allow(clippy::many_single_char_names)] // The names of the drawing above.
 fn loose() -> (Page, Loose) {
     let mut p = Page::new();
     let holder = p.add(p.body, Display::InlineBlock);
@@ -138,9 +139,13 @@ fn fixup_runs_inside_layout_for_a_table_with_a_slot_among_its_parts() {
 /// row, step 2.2 puts `D` in a row of the group, step 2.3 puts `"x"` and the table N in a
 /// cell each, and step 3.1 has nothing left to do for `I` and `J`, which step 2.1 put in a
 /// row of N. So the rows are [D], [E, "x"], [H, N] and [A, B], in this order, each 30px
-/// high. The first column holds cells of 40px; the second holds N, which is as wide as its
-/// two cells, 80px. The table is as wide as both columns, 120px.
+/// high.
+///
+/// Both columns are 40px wide. In the second, `B` states 40px, so the column is constrained,
+/// and a cell without a width, such as the one of N, adds only its minimum (§3.8.2), here 0.
+/// N gets the 40px of its cell, which its two empty cells share.
 #[test]
+#[allow(clippy::many_single_char_names)] // The names of [`Loose`].
 fn loose_table_parts_give_the_boxes_of_the_fixup_algorithm() {
     let (mut p, loose) = loose();
     for layout in 0..2 {
@@ -169,23 +174,23 @@ fn loose_table_parts_give_the_boxes_of_the_fixup_algorithm() {
         assert_eq!(order, rows, "{layout}");
 
         let boxes = [
-            (loose.table, [0.0, 0.0, 120.0, 120.0]),
-            (loose.group, [0.0, 0.0, 120.0, 90.0]),
-            (rows[0], [0.0, 0.0, 120.0, 30.0]),
+            (loose.table, [0.0, 0.0, 80.0, 120.0]),
+            (loose.group, [0.0, 0.0, 80.0, 90.0]),
+            (rows[0], [0.0, 0.0, 80.0, 30.0]),
             (d, [0.0, 0.0, 40.0, 30.0]),
-            (rows[1], [0.0, 30.0, 120.0, 30.0]),
+            (rows[1], [0.0, 30.0, 80.0, 30.0]),
             (e, [0.0, 30.0, 40.0, 30.0]),
-            (text_cell, [40.0, 30.0, 80.0, 30.0]),
-            (rows[2], [0.0, 60.0, 120.0, 30.0]),
+            (text_cell, [40.0, 30.0, 40.0, 30.0]),
+            (rows[2], [0.0, 60.0, 80.0, 30.0]),
             (h, [0.0, 60.0, 40.0, 30.0]),
-            (nested_cell, [40.0, 60.0, 80.0, 30.0]),
-            (loose.nested, [40.0, 60.0, 80.0, 30.0]),
-            (parent(&p, i), [40.0, 60.0, 80.0, 30.0]),
-            (i, [40.0, 60.0, 40.0, 30.0]),
-            (j, [80.0, 60.0, 40.0, 30.0]),
-            (rows[3], [0.0, 90.0, 120.0, 30.0]),
+            (nested_cell, [40.0, 60.0, 40.0, 30.0]),
+            (loose.nested, [40.0, 60.0, 40.0, 30.0]),
+            (parent(&p, i), [40.0, 60.0, 40.0, 30.0]),
+            (i, [40.0, 60.0, 20.0, 30.0]),
+            (j, [60.0, 60.0, 20.0, 30.0]),
+            (rows[3], [0.0, 90.0, 80.0, 30.0]),
             (a, [0.0, 90.0, 40.0, 30.0]),
-            (b, [40.0, 90.0, 80.0, 30.0]),
+            (b, [40.0, 90.0, 40.0, 30.0]),
         ];
         for (index, (node, expected)) in boxes.into_iter().enumerate() {
             assert_eq!(rect(&p, node), expected, "box {index}, layout {layout}");
@@ -202,11 +207,11 @@ fn table_below_a_left_out_table_keeps_its_wrapped_cells() {
     let cell = p.add(row, Display::TableCell);
     let inner = p.add(cell, Display::Table);
     let cells = [(); 2].map(|()| p.add(inner, Display::TableCell));
-    for _ in 0..2 {
-        let calls = traced(&mut p);
-        assert!(calls
-            .iter()
-            .any(|c| c.parent == inner && c.in_layout && !c.read_only));
+    for layout in 0..2 {
+        let trace = traced(&mut p);
+        // The first layout moves the slot into a cell, so the next walk visits the tables.
+        let fixed = |c: &FixupCall| c.parent == inner && c.in_layout && !c.read_only;
+        assert_eq!(trace.iter().any(fixed), layout == 0);
         assert!(cells.iter().all(|&cell| wrapped(&p.dom, cell)));
         p.assert_one_row(&cells);
     }
@@ -215,7 +220,8 @@ fn table_below_a_left_out_table_keeps_its_wrapped_cells() {
 #[test]
 fn loose_cell_added_between_two_layouts_is_in_the_next_rows() {
     let mut p = Page::new();
-    let table = p.add(p.body, Display::Table);
+    let holder = p.add(p.body, Display::InlineBlock);
+    let table = p.add(holder, Display::Table);
     let group = p.add(table, Display::TableRowGroup);
     let row = p.add(group, Display::TableRow);
     let x = p.add(row, Display::TableCell);
@@ -288,12 +294,10 @@ fn print_without_a_page_area_does_not_panic() {
     assert!(!wrapped(&p.dom, cell));
 }
 
-/// An absolutely positioned table in a shadow root in `holder`, with a slot among its
-/// parts and two loose cells.
+/// An absolutely positioned table in `holder`, with a slot among its parts and two loose
+/// cells.
 fn positioned_slot_table(p: &mut Page, holder: Entity) -> [Entity; 2] {
-    let host = p.add(holder, Display::Block);
-    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
-    let table = p.add(root, Display::Table);
+    let table = p.add(holder, Display::Table);
     p.dom
         .world()
         .get::<&mut ComputedStyle>(table)

@@ -242,7 +242,7 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     #[cfg(feature = "fixtures")]
     trace::record(parent, after_walk, false);
     debug_assert!(
-        !(written && after_walk && crate::in_left_out_table(dom, parent, None).is_none()),
+        !written || fixes_inside_layout(dom, parent),
         "table fixup inside layout wrote to {parent:?}, a parent the fixup walk did not visit"
     );
     wrappers
@@ -277,13 +277,14 @@ impl Drop for LayoutAfterWalk {
     }
 }
 
-/// Whether layout or the measure of `table` has to run fixup itself: there was no walk, or
-/// the walk left out `table` or a table above it.
-pub(crate) fn fixes_inside_layout(dom: &EcsDom, table: Entity) -> bool {
+/// Whether layout or the measure has to run fixup on `parent`, a table or a node below one,
+/// itself: there was no walk, or the walk left out `parent` or a table above it. The set of the
+/// walk answers, not the slots that are there now: fixup of a row moves its slot into a cell.
+pub(crate) fn fixes_inside_layout(dom: &EcsDom, parent: Entity) -> bool {
     AFTER_WALK.with_borrow(|mark| match mark {
         None => true,
         Some(left_out) if left_out.is_empty() => false,
-        Some(left_out) => climb(dom, table, None, |node| left_out.contains(&node)).is_some(),
+        Some(left_out) => climb(dom, parent, None, |node| left_out.contains(&node)).is_some(),
     })
 }
 
