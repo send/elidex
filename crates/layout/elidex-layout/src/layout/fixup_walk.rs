@@ -293,7 +293,7 @@ fn atomic_inlines(dom: &EcsDom, run: &[Entity], depth: u32, next: &mut Vec<Task>
 ///
 /// The walk visits no parent that [`in_left_out_table`] names. Below a table it stops at
 /// a left-out one, so every box it reaches through its own tasks is outside; a positioned
-/// descendant is collected through the node tree from its containing block and can lie
+/// descendant is collected through the flat tree from its containing block and can lie
 /// below a left-out table between the two, so it is asked here, with the climb stopping at
 /// the containing block, which the walk reached and so is outside.
 ///

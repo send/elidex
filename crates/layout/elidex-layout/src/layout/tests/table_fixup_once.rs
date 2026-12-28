@@ -309,9 +309,9 @@ fn positioned_slot_table(p: &mut Page, holder: Entity) -> [Entity; 2] {
 
 #[test]
 fn positioned_table_with_a_slot_wraps_its_loose_cells() {
-    for in_cell in [false, true] {
+    for place in ["block", "cell", "shadow tree"] {
         let mut p = Page::new();
-        let holder = if in_cell {
+        let holder = if place == "cell" {
             let table = p.add(p.body, Display::Table);
             let row = p.add(table, Display::TableRow);
             p.add(row, Display::TableCell)
@@ -322,14 +322,19 @@ fn positioned_table_with_a_slot_wraps_its_loose_cells() {
                 .get::<&mut ComputedStyle>(block)
                 .unwrap()
                 .position = Position::Relative;
-            block
+            if place == "shadow tree" {
+                let open = elidex_ecs::ShadowRootMode::Open;
+                p.dom.attach_shadow(block, open).unwrap()
+            } else {
+                block
+            }
         };
         let cells = positioned_slot_table(&mut p, holder);
         for _ in 0..2 {
             p.layout();
             assert!(
                 cells.iter().all(|&cell| wrapped(&p.dom, cell)),
-                "in a cell: {in_cell}"
+                "in a {place}"
             );
             p.assert_one_row(&cells);
         }

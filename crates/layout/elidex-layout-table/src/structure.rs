@@ -254,9 +254,8 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
 /// here, does not visit them.
 ///
 /// The `climb` goes to each node's flat tree parent (`EcsDom::flat_tree_parent`), which is
-/// how fixup and in-flow layout reach a box, or, for a node out of the flat tree, to its
-/// parent in the node tree, which is how `collect_positioned_descendants` reaches a
-/// positioned box from its containing block. A node out of the flat tree below a left-out table is
+/// how fixup, in-flow layout and `collect_positioned_descendants` reach a box, or, for a node
+/// out of the flat tree, to its parent in the node tree. Such a node below a left-out table is
 /// fallback content of a slot that has assigned nodes, or a node that fixup moved into an
 /// anonymous wrapper among such a slot's own children; either can show once the slot's
 /// assignment changes during layout, and the node tree is the one path to its table.
