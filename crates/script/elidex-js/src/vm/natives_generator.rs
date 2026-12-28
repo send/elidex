@@ -602,7 +602,7 @@ pub(super) fn native_generator_throw(
 /// On suspension: nothing left to do ([`op_yield_suspend`] has subscribed the
 /// continuation steps, `AsyncDriverStep { is_throw: false/true }`).
 ///
-/// On return: resolve the wrapper Promise with the final return value.
+/// On return: nothing left to do ([`resolve_async_wrapper`] has run).
 ///
 /// On throw: reject the wrapper Promise with the thrown reason.
 pub(crate) fn drive_async_coroutine(
@@ -627,19 +627,24 @@ pub(crate) fn drive_async_coroutine(
         return result.map(|_| ());
     };
 
-    match result {
-        // `op_yield_suspend` subscribed the continuation steps.
-        Ok((_, false)) => {}
-        Ok((return_value, true)) => {
-            let _ = super::natives_promise::settle_promise(vm, wrapper, false, return_value);
-        }
-        Err(e) => {
-            // AsyncBlockStart step 1.h's channel, through the resolver's gate
-            // (the same rejection as `reject_async_wrapper`).
-            let _ = super::natives_promise::reject_with_error(vm, wrapper, &e);
-        }
+    if let Err(e) = result {
+        // AsyncBlockStart step 1.h's channel, through the resolver's gate
+        // (the same rejection as `reject_async_wrapper`).
+        let _ = super::natives_promise::reject_with_error(vm, wrapper, &e);
     }
     Ok(())
+}
+
+/// Resolve the wrapper of coroutine `gen_id`, if it has one, with the value that
+/// its body returns.  The frame of the body is still there: the first run of the
+/// body has the context of the async function below its own (ECMA-262
+/// AsyncFunctionStart, §27.10.5.1, steps 2-4), so after AsyncBlockStart 1.e the
+/// script of the function is still the active one.  Nothing thrown here enters
+/// the body: a failing `then` getter rejects the wrapper.
+pub(super) fn resolve_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, value: JsValue) {
+    if let Some(wrapper) = async_wrapper(vm, gen_id) {
+        let _ = super::natives_promise::settle_promise(vm, wrapper, false, value);
+    }
 }
 
 /// The wrapper promise of async coroutine `gen_id`; `None` for a

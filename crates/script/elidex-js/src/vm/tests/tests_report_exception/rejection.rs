@@ -126,11 +126,13 @@ fn a_callback_without_a_frame_fails_with_the_script_that_registered_it() {
     for source in [
         "Promise.resolve().then(Function.prototype.toString)",
         "Promise.resolve({ then: Function.prototype.toString })",
-        "Promise.resolve().then(class {})",
-        "Promise.resolve({ then: class {} })",
+        "Promise.resolve().then(K)",
+        "Promise.resolve({ then: K })",
     ] {
         for muted in [true, false] {
             with_page(|vm| {
+                // The class is one of the other script.
+                run(vm, !muted, "var K = class {}").unwrap();
                 run(vm, muted, source).unwrap();
                 let log = log(vm);
                 assert_eq!(log.is_empty(), muted, "{source}: {log}");
@@ -249,20 +251,50 @@ fn an_await_handles_the_promise_with_the_script_of_the_async_function() {
     }
 }
 
-/// The script that the continuation of an `await` keeps is the one which is
-/// active at the `await`: that of the async function.
+/// An async function resolves its promise as its own script, in the first run of
+/// the body and in the continuation of an `await`.
 #[test]
-fn the_continuation_of_an_await_has_the_script_of_the_async_function() {
-    for muted in [true, false] {
-        with_page(|vm| {
-            let define = "async function f() { \
-                 await 0; return { then: Function.prototype.toString } }";
-            run(vm, muted, define).unwrap();
-            run(vm, !muted, "f()").unwrap();
-            let log = log(vm);
-            assert_eq!(log.is_empty(), muted, "{log}");
-            assert!(muted || log.starts_with("TypeError"), "{log}");
-        });
+fn an_async_function_resolves_its_promise_with_its_own_script() {
+    for start in ["", "await 0; "] {
+        for muted in [true, false] {
+            with_page(|vm| {
+                let define = format!(
+                    "async function f() {{ \
+                     {start}return {{ then: Function.prototype.toString }} }}"
+                );
+                run(vm, muted, &define).unwrap();
+                run(vm, !muted, "f()").unwrap();
+                let log = log(vm);
+                assert_eq!(log.is_empty(), muted, "{start}: {log}");
+                assert!(muted || log.starts_with("TypeError"), "{start}: {log}");
+            });
+        }
+    }
+}
+
+/// The body is over when its value resolves the promise: a `then` getter that
+/// throws rejects the promise, and no `catch` or `finally` of the body runs.
+#[test]
+fn a_then_getter_that_throws_does_not_enter_the_async_function() {
+    for start in ["", "await 0; "] {
+        for (finally, expected) in [
+            ("", "then,x"),
+            ("finally { steps.push('finally') }", "finally,then,x"),
+        ] {
+            with_page(|vm| {
+                let source = format!(
+                    "var steps = []; \
+                     var value = {{ get then() {{ steps.push('then'); throw 'x' }} }}; \
+                     async function f() {{ \
+                         try {{ {start}return value }} \
+                         catch {{ steps.push('catch') }} {finally} }} \
+                     f().catch((e) => steps.push(e))"
+                );
+                run(vm, false, &source).unwrap();
+                let holds = vm.eval(&format!("steps.join() === '{expected}'"));
+                assert_eq!(holds.unwrap(), JsValue::Boolean(true), "{start}{finally}");
+            });
+        }
     }
 }
 

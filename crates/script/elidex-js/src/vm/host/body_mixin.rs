@@ -71,15 +71,6 @@ fn body_illegal_invocation(method: &str) -> VmError {
     ))
 }
 
-/// Produce a `TypeError` `JsValue` suitable for rejecting a
-/// settle_promise-returned capability.  Uses the same `vm_error_to_thrown`
-/// mechanism as the runtime's other throwers so `.catch(e => e)`
-/// receives a real Error instance.
-fn thrown_type_error(ctx: &mut NativeContext<'_>, msg: &str) -> JsValue {
-    let err = VmError::type_error(msg);
-    ctx.vm.vm_error_to_thrown(&err)
-}
-
 /// The object whose identity carries the bytes and disturbed flag.
 /// A missing body has neither. Only publication changes the owner.
 #[derive(Clone, Copy)]
@@ -268,8 +259,8 @@ pub(super) fn take_bytes(vm: &mut VmInner, id: ObjectId) -> Result<Vec<u8>, VmEr
 /// already used" TypeError.  The caller holds the root for
 /// `promise`; this helper only mutates Promise state.
 fn reject_body_already_used(ctx: &mut NativeContext<'_>, promise: ObjectId) {
-    let reason = thrown_type_error(ctx, "Body stream is already used");
-    reject_promise_sync(ctx.vm, promise, reason);
+    let error = VmError::type_error("Body stream is already used");
+    let _ = reject_with_error(ctx.vm, promise, &error);
 }
 
 pub(super) fn native_body_text(

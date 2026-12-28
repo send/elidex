@@ -133,29 +133,33 @@ fn a_script_that_does_not_run_is_the_script_of_its_exception() {
     }
 }
 
-/// A page function without a frame, and a built-in one, which never has one.
+/// A page function that a limit refuses, a class, and a built-in function, which
+/// never has a frame.
 #[test]
 fn a_call_that_gets_no_frame_fails_with_the_script_of_the_caller() {
-    for (function, frame) in [("f", 2), ("Function.prototype.toString", 0)] {
+    for (function, limited) in [("f", true), ("K", false), ("native", false)] {
+        const FUNCTIONS: &str = "function f() {} var K = class {}; \
+             var native = Function.prototype.toString;";
         for muted in [true, false] {
             let mut vm = Vm::new();
-            run(&mut vm, !muted, "function f() {}").unwrap();
-            let armed = (frame > 0).then(|| inject(InjectAt::Frame(frame)));
-            let source = format!("Reflect.apply({function}, undefined, [])");
-            let error = run(&mut vm, muted, &source).unwrap_err();
-            drop(armed);
+            run(&mut vm, !muted, FUNCTIONS).unwrap();
+            // The frame of the script is the first one.
+            let armed = limited.then(|| inject(InjectAt::Frame(2)));
+            let error = run(&mut vm, muted, &format!("{function}()")).unwrap_err();
+            assert!(armed.is_none_or(|armed| armed.fired()));
             assert_eq!(is_muted(&vm, &error), muted, "{function}");
         }
+        // Nothing runs below: the exception leaves without a script, and it is
+        // not one that says "no script".
         let mut vm = Vm::new();
-        let function_value = vm
-            .eval(&format!("function f() {{}} {function}"))
-            .expect("a function");
-        let JsValue::Object(id) = function_value else {
+        let source = format!("{FUNCTIONS} {function}");
+        let JsValue::Object(id) = run(&mut vm, true, &source).unwrap() else {
             panic!("{function}")
         };
-        let armed = (frame > 0).then(|| inject(InjectAt::Frame(1)));
+        let armed = limited.then(|| inject(InjectAt::Frame(1)));
         let error = vm.call(id, JsValue::Undefined, &[]).unwrap_err();
-        drop(armed);
+        assert!(armed.is_none_or(|armed| armed.fired()));
+        assert_eq!(error.script, ThrowScript::UNSET, "{function}");
         assert_eq!(vm.inner.script_of(&error), None, "{function}");
     }
 }

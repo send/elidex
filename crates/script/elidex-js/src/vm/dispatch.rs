@@ -1028,6 +1028,9 @@ impl VmInner {
             // context before step 14 throws).
             self.record_script(error);
         }
+        if let Some(coroutine) = self.frames.last().and_then(|frame| frame.generator) {
+            super::natives_generator::resolve_async_wrapper(self, coroutine, value);
+        }
         self.pop_frame();
         result
     }
