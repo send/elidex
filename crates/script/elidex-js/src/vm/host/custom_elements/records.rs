@@ -93,9 +93,10 @@ impl VmInner {
             //
             // Order: `disconnectedCallback` (removed) BEFORE `connectedCallback`
             // (added). A coalesced record carrying both (`innerHTML` /
-            // `replaceChild` / `replaceChildren`) mirrors §4.2.3 "replace",
-            // which removes the old children (step 11 → disconnected) BEFORE
-            // inserting the new ones (step 13 → connected); a page must not
+            // `replaceChild` / `replaceChildren`) mirrors §4.2.3 "replace"
+            // and "replace all", which remove the old children (steps 7.2
+            // and 5 → disconnected) BEFORE they insert the new ones (steps 9
+            // and 6 → connected); a page must not
             // observe the replacement connected before the replaced element is
             // disconnected.
             MutationKind::ChildList if record.parent_was_connected => {

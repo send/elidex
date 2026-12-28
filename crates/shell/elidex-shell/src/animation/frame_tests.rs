@@ -706,29 +706,6 @@ fn detached_transition_cancels_once_and_reinsertion_retains_the_full_id() {
     assert!(frames(&p).is_empty());
 }
 
-/// Runs `main`'s `setup` listener in the middle of a frame.
-#[allow(unsafe_code)]
-fn call_setup_listener(p: &mut PipelineResult) {
-    use elidex_script_session::{EventListeners, HostDriver, ScriptContext, ScriptEngine};
-    let target = p.dom.query_by_tag("main")[0];
-    let id = p
-        .dom
-        .world()
-        .get::<&EventListeners>(target)
-        .unwrap()
-        .matching("setup", false)[0];
-    let mut event = DispatchEvent::new_composed("setup", target);
-    let mut ctx = ScriptContext::new(&mut p.session, &mut p.dom, p.document);
-    // SAFETY: the exclusive pipeline borrow is held throughout this bracket.
-    unsafe {
-        p.runtime.with_bound(&mut ctx, |engine, ctx| {
-            engine
-                .call_listener(id, &mut event, target, false, false, ctx)
-                .unwrap();
-        });
-    }
-}
-
 /// Calls the global function `setup` in the middle of a frame. It is no callback
 /// of the page, so its microtasks stay pending.
 #[allow(unsafe_code)]
@@ -752,8 +729,8 @@ fn call_setup_function(p: &mut PipelineResult) {
 fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
     let mut p = build_pipeline_interactive("<main></main>", "");
     let origin = clock(&mut p);
-    eval(&mut p, "var m=document.querySelector('main'); m.addEventListener('setup',()=>{Promise.reject(1)}); window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
-    p.after_animation_production(call_setup_listener);
+    eval(&mut p, "var m=document.querySelector('main'); globalThis.setup=()=>{Promise.reject(1)}; window.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
+    p.after_animation_production(call_setup_function);
     assert!(!p.advance_animation_frame(origin + Duration::from_millis(16)));
     let m = p.dom.query_by_tag("main")[0];
     assert_eq!(p.dom.get_attribute(m, "reported"), None, "a later task");

@@ -49,7 +49,8 @@ fn the_microtasks_of_a_timer_callback_run_before_its_exception_is_reported() {
 }
 
 /// The thrown object is held by nothing but the pending report while the
-/// microtasks collect and allocate.
+/// microtasks collect and allocate: the VM's register for the exception under
+/// way has the `0` by then.
 #[test]
 fn a_thrown_object_survives_a_collection_in_the_microtasks_before_the_report() {
     let mut vm = Vm::new();
@@ -62,6 +63,7 @@ fn a_thrown_object_survives_a_collection_in_the_microtasks_before_the_report() {
         &mut vm,
         "setTimeout(() => { \
              queueMicrotask(() => { \
+                 try { throw 0; } catch (e) {} \
                  collect(); \
                  globalThis.junk = []; \
                  for (let i = 0; i < 64; i++) junk.push({ name: 'junk', message: 'junk' }); }); \

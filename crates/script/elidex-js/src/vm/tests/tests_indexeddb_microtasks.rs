@@ -443,7 +443,10 @@ fn the_result_of_a_callback_survives_a_collection_in_its_microtasks() {
                 vm,
                 &format!(
                     "(() => {{
-                         Promise.resolve().then(() => {{ for (let i = 0; i < 2000; i++) ({{ i }}); }});
+                         Promise.resolve().then(() => {{
+                             try {{ throw 0; }} catch (e) {{}} // the register of the exception
+                             for (let i = 0; i < 2000; i++) ({{ i }});
+                         }});
                          {body}
                      }})"
                 ),
