@@ -16,17 +16,10 @@
 //! (\[C1\] steps 12-15: peek + replace-with-marker), and the sync
 //! construct path (\[C1\] step 9: spawn fresh Element entity).
 //!
-//! [`set_wrapper_prototype`] is the one-issue-one-way helper that
-//! splices `wrapper.[[Prototype]] = proto_id` (\[C1\] step 14 +
-//! sync-construct internal-create). Called from three sites (D-17b
-//! §5): `invoke_upgrade` Phase 3 pre-publication invariant, this
-//! file's upgrade-path branch (\[C1\] step 14, spec-narrative), and
-//! this file's sync-construct branch. The helper takes a pre-validated
-//! `proto_id` so each caller does its own `Get(ctor, "prototype")` +
-//! Object-validation locally — `invoke_upgrade` Phase 2 reuses the
-//! already-validated value into Phase 3 instead of re-reading the
-//! user's `ctor.prototype` accessor (D-17b R2 G2, prevents duplicate
-//! side-effects + the 2nd-read-throws-without-Failed-mark gap).
+//! [`set_wrapper_prototype`] is the one helper that sets
+//! `wrapper.[[Prototype]] = proto_id`: in the upgrade path (\[C1\] step 14)
+//! and for the element of the sync construct path (\[C1\] step 9). Each does
+//! `Get(NewTarget, "prototype")` once, through [`resolve_validated_prototype`].
 
 #![cfg(feature = "engine")]
 
@@ -190,9 +183,8 @@ pub(crate) fn native_html_element_ctor(
         Some(ConstructionStackEntry::Element(entity)) => {
             // HTML §3.2.3 steps 14–15: set the cached wrapper’s prototype
             // and replace the stack top with the already-constructed marker.
-            // The VM reads the prototype again here, after the early write in
-            // `invoke_upgrade`. The caller checks the final construction result
-            // against the wrapper (HTML §4.13.5 step 11.4).
+            // The caller checks the final construction result against the
+            // wrapper (HTML §4.13.5 step 11.4).
             let Some(wrapper_id) = ctx.host().get_cached_wrapper(entity) else {
                 return Err(VmError::internal(
                     "HTMLElement ctor upgrade branch: construction-stack entity has no cached wrapper",
@@ -253,10 +245,7 @@ pub(crate) fn native_html_element_ctor(
 /// Splice `wrapper.[[Prototype]] = proto_id` per \[C1\] step 14 +
 /// the sync-construct internal-create's prototype derivation. Pure
 /// mechanical mutation: the caller resolves and validates `proto_id`
-/// itself, either via [`resolve_validated_prototype`] or by reusing
-/// an already-validated value from an earlier `Get`. `invoke_upgrade`
-/// Phase 2 takes the latter path so the user's `ctor.prototype`
-/// accessor runs once per upgrade instead of twice (D-17b R2 G2).
+/// via [`resolve_validated_prototype`].
 pub(crate) fn set_wrapper_prototype(vm: &mut VmInner, wrapper_id: ObjectId, proto_id: ObjectId) {
     vm.get_object_mut(wrapper_id).prototype = Some(proto_id);
 }
@@ -267,9 +256,7 @@ pub(crate) fn set_wrapper_prototype(vm: &mut VmInner, wrapper_id: ObjectId, prot
 /// matches WebIDL's "must be an object" wording for the
 /// `CustomElementConstructor` callback type. Returns the inner
 /// `ObjectId` on success so the caller can pass it directly to
-/// [`set_wrapper_prototype`]. Kept separate so callers that already
-/// have a validated proto_id — `invoke_upgrade` Phase 2 — can skip
-/// the second user-accessor invocation.
+/// [`set_wrapper_prototype`].
 pub(crate) fn resolve_validated_prototype(
     vm: &mut VmInner,
     ctor_id: ObjectId,

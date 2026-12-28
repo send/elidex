@@ -672,6 +672,8 @@ array while the instance is only in Rust locals (`this`, `new_instance`).
   then push `result`. Step 12 is the next instruction, `Op::InitializeFields` (E-10). Nothing before `construct` mutates state (keeps P0a-1's reading, umbrella §8.1).
 
 #### §4.3.4 The upgrade (`vm/host/custom_elements/upgrade.rs` `invoke_upgrade`)
+- **This part lands first**, in a PR of its own (2026-12-29), through `construct_synchronous` without a receiver;
+  R-JS-3 only replaces that call by the entry. Cells C3-11 to C3-17 go with it.
 - Phase 2's `prototype` `Get` with its two failure exits and Phase 3's `set_wrapper_prototype` call go (S-2);
   `create_element_wrapper` stays (umbrella §5.3).
 - Phase 4 calls `ctx.vm.construct(JsValue::Object(constructor), &[], None)` (Web IDL §3.12 step 10).

@@ -498,8 +498,7 @@ fn customelements_upgrade_method_requires_node_arg() {
 #[test]
 fn customelements_ctor_returning_different_object_marks_failed() {
     // HTML §4.13.5 step 11.4 throws TypeError for a different object.
-    // The VM currently throws NotSupportedError (R-JS, PM 805) and
-    // sets Failed (`#11-ce-upgrade-returned-object-typeerror`). This test observes
+    // The VM sets Failed (`#11-ce-upgrade-returned-object-typeerror`). This test observes
     // the failed state via the later attribute change. DOM §4.9 "handle
     // attribute changes" step 2 requires a custom element before enqueueing
     // the callback, even for an observed name.
@@ -876,6 +875,7 @@ fn replace_child_fires_disconnected_for_replaced_element() {
 mod html_element;
 mod mutation_delivery;
 mod native_exit;
+mod upgrade_construct;
 mod upgrade_reactions;
 
 #[test]
