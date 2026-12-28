@@ -262,14 +262,18 @@ fn load_iframe_from_url(
                 .and_then(|s| url::Url::parse(&s).ok());
                 // `network` served the load and ends here. The thread's document has
                 // a disconnected handle (`#11-oop-iframe-has-no-network-handle`).
-                return Some(make_out_of_process_entry(
+                return match try_make_out_of_process_entry(
                     loaded,
                     state,
                     ctx.device_facts,
                     ctx.transition_generation.clone(),
                     ctx.activation,
                     ctx.parent_origin.clone(),
-                ));
+                ) {
+                    Ok(entry) => Some(entry),
+                    Err(_) if ctx.network_handle.retirement().retired() => None,
+                    Err(_) => Some(start_failure(iframe_data, ctx)),
+                };
             }
 
             // iframe initial build: the sub-browsing-context box is not yet known
@@ -346,14 +350,13 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
             nav_controller: NavigationController::new(),
             scroll_state: elidex_ecs::ScrollState::default(),
             // Registration runs initial scripts and builds the first display list
-            // without passing through `crate::re_render`, so the
+            // without passing through `crate::settle_before_paint`, so the
             // child's first rendering update (step-17 focus fixup included) is
             // still owed: a load-time `b.focus(); b.disabled = true;` must be
             // reset on the next frame, not whenever a later writer sets the flag.
             needs_render: true,
         })),
-        // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
-        // single registry chokepoint); `None` until then.
+        // The caller supplies the connection and the loaded attributes.
         navigable: None,
         loaded_src: None,
         loaded_srcdoc: None,
@@ -374,19 +377,14 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
 ///
 /// `parent_origin` is the origin of the parent's document. The thread keeps it
 /// for the framing check of each later navigation.
-///
-/// `pub(in crate::content)` for the OOP-path ordering tests
-/// (`content_iframe_security_tests`), which drive this entry directly with a
-/// synthesized `LoadedDocument` — the production route requires a real
-/// cross-origin network load.
-pub(in crate::content) fn make_out_of_process_entry(
+pub(super) fn try_make_out_of_process_entry(
     loaded: elidex_navigation::LoadedDocument,
     state: crate::PreEvalFrameState,
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     activation: crate::DocumentActivation,
     parent_origin: SecurityOrigin,
-) -> IframeEntry {
+) -> std::io::Result<IframeEntry> {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
     let body = move || {
@@ -449,25 +447,40 @@ pub(in crate::content) fn make_out_of_process_entry(
             &parent_origin,
         );
     };
-    #[cfg(test)]
-    let thread =
-        super::frame_network_tests::spawn_frame(body).expect("failed to spawn a script thread");
-    #[cfg(not(test))]
-    let thread = elidex_plugin::spawn_script_thread(body);
+    let thread = super::spawn_frame(body)?;
 
-    IframeEntry {
+    Ok(IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
             generation: activation.generation,
             needs_animation_frame: true,
             channel: parent_chan,
             thread: Some(thread),
         }),
-        // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
-        // single registry chokepoint); `None` until then.
+        // The caller supplies the connection and the loaded attributes.
         navigable: None,
         loaded_src: None,
         loaded_srcdoc: None,
-    }
+    })
+}
+
+pub(super) fn start_failure(
+    data: &elidex_ecs::IframeData,
+    ctx: &IframeLoadContext<'_>,
+) -> IframeEntry {
+    error_entry(
+        LoadFailure::FrameStart,
+        None,
+        data,
+        parse_sandbox(data),
+        iframe_referrer_policy(data),
+        FrameNetwork {
+            handle: Rc::new(NetworkHandle::disconnected()),
+            cookie_jar: None,
+            web_storage: None,
+            broker: None,
+        },
+        ctx,
+    )
 }
 
 /// Create an `InProcess` entry that holds an [`error_document`].

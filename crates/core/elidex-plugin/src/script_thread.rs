@@ -28,8 +28,20 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
+    try_spawn_script_thread(body).expect("failed to spawn a script thread")
+}
+
+/// Start a script thread with the same stack as [`spawn_script_thread`].
+///
+/// # Errors
+///
+/// Returns the OS error if the thread could not be created.
+pub fn try_spawn_script_thread<F, T>(body: F) -> std::io::Result<JoinHandle<T>>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
     std::thread::Builder::new()
         .stack_size(SCRIPT_THREAD_STACK_SIZE)
         .spawn(body)
-        .expect("failed to spawn a script thread")
 }

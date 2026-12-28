@@ -188,9 +188,9 @@ pub(super) fn spawn_frame(
         Some(StartFailure::Spawn) => Err(std::io::Error::other("no frame thread")),
         Some(StartFailure::Activate) => {
             drop(body);
-            Ok(elidex_plugin::spawn_script_thread(|| {}))
+            elidex_plugin::try_spawn_script_thread(|| {})
         }
-        None => Ok(elidex_plugin::spawn_script_thread(body)),
+        None => elidex_plugin::try_spawn_script_thread(body),
     }
 }
 
@@ -252,4 +252,23 @@ fn check_failed_start(failure: StartFailure) {
     assert_eq!(sent_requests(&network), [format!("GET {next}")]);
     state.iframes.destroy_all();
     assert!(state.iframes.is_empty());
+}
+
+pub(in crate::content) fn make_out_of_process_entry(
+    loaded: elidex_navigation::LoadedDocument,
+    state: crate::PreEvalFrameState,
+    device_facts: crate::ipc::DeviceFacts,
+    transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    activation: crate::DocumentActivation,
+    parent_origin: elidex_plugin::SecurityOrigin,
+) -> IframeEntry {
+    super::load::try_make_out_of_process_entry(
+        loaded,
+        state,
+        device_facts,
+        transition_generation,
+        activation,
+        parent_origin,
+    )
+    .unwrap()
 }
