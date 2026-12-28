@@ -132,7 +132,7 @@ fn dispatch_children(
         viewport,
     } = visit;
     let owns = dom.get_parent(entity).is_none() || positioned::owns_positioned_descendants(style);
-    match formatting_context(style) {
+    match formatting_context(style, super::is_replaced(dom, entity)) {
         FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
         FormattingContext::Flex => {

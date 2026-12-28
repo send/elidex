@@ -57,9 +57,7 @@ pub fn sanitize_edge_values(top: f32, right: f32, bottom: f32, left: f32) -> Edg
 }
 
 /// Whether the box of `style` is laid out as a table whose borders collapse. Its padding and
-/// border are zero for the table and for every box around it. Layout chooses the table formatter
-/// by `display` alone, so this holds for a replaced element too
-/// (`#11-replaced-element-with-table-display`).
+/// border are zero. Wrong for a replaced box (`#11-collapsed-border-half-used-inconsistently`).
 fn is_collapsed_table(style: &ComputedStyle) -> bool {
     matches!(style.display, Display::Table | Display::InlineTable)
         && style.border_collapse == BorderCollapse::Collapse
