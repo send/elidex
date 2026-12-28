@@ -522,7 +522,7 @@ fn split_text_direct_handler_rejects_unnormalized_offsets_before_mutation() {
             .unwrap_err();
         assert_eq!(err.kind, DomApiErrorKind::TypeError);
         assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "ab");
-        assert_eq!(dom.child_list_uncapped(parent), [text]);
+        assert_eq!(dom.children(parent), [text]);
         assert!(session.take_notify_records().is_empty());
     }
 }

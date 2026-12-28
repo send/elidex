@@ -187,7 +187,7 @@ fn focus_delegate(dom: &EcsDom, focus_target: Entity, trigger: FocusTrigger) -> 
 /// §6.6.4 "autofocus delegate" (WHATWG HTML `#autofocus-delegate`) — the first
 /// descendant carrying an `autofocus` content attribute whose focusable area is
 /// suitable for `trigger`, in tree order. Walks **plain** (light-tree)
-/// descendants via [`EcsDom::child_list_uncapped`] in tree order. A shadow
+/// descendants via [`EcsDom::children`] in tree order. A shadow
 /// host descendant's tree is entered only via
 /// [`get_the_focusable_area`] when that host itself carries `autofocus`. (The
 /// `depth` recursion guard is retained for stack safety against a pathologically
@@ -201,7 +201,7 @@ pub(super) fn autofocus_delegate(
     if depth >= elidex_ecs::MAX_ANCESTOR_DEPTH {
         return None;
     }
-    for child in dom.child_list_uncapped(where_to_look) {
+    for child in dom.children(where_to_look) {
         if dom.has_attribute(child, "autofocus") {
             // step 1.2 — the descendant's focusable area.
             if let Some(area) = child_focusable_area(dom, child, trigger) {
@@ -222,7 +222,7 @@ pub(super) fn autofocus_delegate(
 /// §6.6.4 focus-delegate step 6 — the first focusable area among `node`'s
 /// (light-tree) descendants in tree order. Walks **plain** descendants (the spec
 /// is explicit it is *not* the shadow-including descendants) via
-/// [`EcsDom::child_list_uncapped`] (excludes shadow roots). As in
+/// [`EcsDom::children`] (excludes shadow roots). As in
 /// [`autofocus_delegate`], a nested shadow host is handled by recursing through
 /// [`get_the_focusable_area`] (step 6.4), not by walking into its shadow tree.
 fn first_delegate_descendant(
@@ -234,7 +234,7 @@ fn first_delegate_descendant(
     if depth >= elidex_ecs::MAX_ANCESTOR_DEPTH {
         return None;
     }
-    for child in dom.child_list_uncapped(node) {
+    for child in dom.children(node) {
         // steps 6.3/6.4 — the child if it is a focusable area, else its
         // get-the-focusable-area retarget (a nested delegates-focus host recurses
         // into its shadow tree rather than being returned as itself).

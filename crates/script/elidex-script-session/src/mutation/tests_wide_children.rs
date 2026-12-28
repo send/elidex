@@ -14,5 +14,5 @@ fn h1_inner_html_replaces_every_child() {
     assert_eq!(record.removed_nodes.len(), old.len());
     assert_eq!(record.removed_nodes, old);
     assert_eq!(record.added_nodes.len(), 1);
-    assert_eq!(dom.child_list_uncapped(p), record.added_nodes);
+    assert_eq!(dom.children(p), record.added_nodes);
 }

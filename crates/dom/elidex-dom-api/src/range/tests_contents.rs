@@ -95,7 +95,7 @@ fn a8_setter_collapses_before_first_light_child() {
     let live = super::registered(&mut dom, r);
     assert_eq!(live.read(&dom).unwrap().to_string(&dom), "");
     assert!(live.delete_contents(&mut dom).is_empty());
-    assert_eq!(dom.child_list_uncapped(h), [a, b]);
+    assert_eq!(dom.children(h), [a, b]);
     assert_eq!(dom.get_parent(sr), Some(h));
 }
 
@@ -171,7 +171,7 @@ fn check_partial(extract: bool, mirror: bool) {
     let original = range.read(&dom).unwrap().to_string(&dom);
     if extract {
         let frag = range.extract_contents(&mut dom, &mut Vec::new()).unwrap();
-        let children = dom.child_list_uncapped(frag);
+        let children = dom.children(frag);
         assert_eq!(children.len(), 2);
         assert!(dom.has_tag(children[0], "p"));
         assert!(dom.has_tag(children[1], "span"));
@@ -193,7 +193,7 @@ fn check_partial(extract: bool, mirror: bool) {
         assert_eq!(records[usize::from(!mirror)].removed_nodes, [removed]);
         assert_eq!(records[usize::from(mirror)].target, ab);
     }
-    assert_eq!(dom.child_list_uncapped(s), [kept]);
+    assert_eq!(dom.children(s), [kept]);
     assert_eq!(original, expected);
 }
 #[test]
@@ -247,7 +247,7 @@ fn a8_cross_host() {
     let r = super::registered(&mut dom, r);
     let original = r.read(&dom).unwrap().to_string(&dom);
     let _ = r.delete_contents(&mut dom);
-    assert_eq!(dom.child_list_uncapped(h), [b]);
+    assert_eq!(dom.children(h), [b]);
     assert_eq!(dom.get_parent(sr), Some(h));
     assert_eq!(original, "rea");
 }
@@ -350,12 +350,12 @@ fn bad_insert(case: u8) {
     let before = points(&r);
     let (live, events) = observe(&mut dom, r, ab);
     let parent = dom.get_parent(ab).unwrap();
-    let children = dom.child_list_uncapped(parent);
+    let children = dom.children(parent);
     assert_eq!(
         live.insert_node(&mut dom, node).unwrap_err().kind,
         elidex_script_session::DomApiErrorKind::HierarchyRequestError
     );
-    assert_eq!(dom.child_list_uncapped(parent), children);
+    assert_eq!(dom.children(parent), children);
     assert_eq!(points(&live.read(&dom).unwrap()), before);
     assert!(events.lock().unwrap().is_empty());
     assert_eq!(dom.world().len(), count);
@@ -391,7 +391,7 @@ fn a12_move() {
     live.select_node(x, &dom).unwrap();
     let records = live.insert_node(&mut dom, x).unwrap();
     assert_eq!(points(&live.read(&dom).unwrap()), (p, 1, p, 2));
-    assert_eq!(dom.child_list_uncapped(p), [a, x, b]);
+    assert_eq!(dom.children(p), [a, x, b]);
     assert_eq!(records.len(), 2);
     for record in &records {
         assert_eq!(record.target, p);
@@ -414,7 +414,7 @@ fn a13_cdata() {
         .insert_node(&mut dom, el)
         .unwrap();
     assert_eq!(dom.get_parent(el), Some(p));
-    assert_eq!(dom.child_list_uncapped(p).len(), 3);
+    assert_eq!(dom.children(p).len(), 3);
 }
 
 type Observation = ((Entity, usize, Entity, usize), Option<DomString>, bool);
@@ -552,7 +552,7 @@ fn fragment_extends_collapsed_range_by_its_original_width() {
     let live = super::registered(&mut dom, span(div, 1, div, 1));
     live.insert_node(&mut dom, fragment).unwrap();
     assert_eq!(points(&live.read(&dom).unwrap()), (div, 1, div, 3));
-    assert!(dom.child_list_uncapped(fragment).is_empty());
+    assert!(dom.children(fragment).is_empty());
 }
 #[test]
 fn parentless_text_cannot_be_split_by_insert() {
@@ -593,7 +593,7 @@ fn document_checks_precede_insert_even_after_ten_thousand_comments() {
         if html {
             candidates.push(dom.create_element_ownerless_fixture("html", Attributes::default()));
         }
-        let before = dom.child_list_uncapped(doc);
+        let before = dom.children(doc);
         let n = before.len();
         let (live, events) = observe(&mut dom, span(doc, n, doc, n), doc);
         for node in candidates {
@@ -601,7 +601,7 @@ fn document_checks_precede_insert_even_after_ten_thousand_comments() {
                 live.insert_node(&mut dom, node).unwrap_err().kind,
                 elidex_script_session::DomApiErrorKind::HierarchyRequestError
             );
-            assert_eq!(dom.child_list_uncapped(doc), before);
+            assert_eq!(dom.children(doc), before);
             assert_eq!(points(&live.read(&dom).unwrap()), (doc, n, doc, n));
             assert!(events.lock().unwrap().is_empty());
         }
@@ -634,7 +634,7 @@ fn missing_destination_relation_rejects_before_source_removal() {
         range.insert_node(&mut dom, child).unwrap_err().kind,
         elidex_script_session::DomApiErrorKind::HierarchyRequestError
     );
-    assert_eq!(dom.child_list_uncapped(source), [child]);
+    assert_eq!(dom.children(source), [child]);
     assert_eq!(dom.get_parent(child), Some(source));
     assert_eq!(
         points(&range.read(&dom).unwrap()),

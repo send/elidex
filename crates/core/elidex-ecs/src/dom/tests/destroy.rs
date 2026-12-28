@@ -454,9 +454,9 @@ fn despawn_subtree_tears_down_past_the_breadth_cap() {
         dom.append_child(root, last); // O(1): links at the `last_child` pointer
     }
     assert_eq!(
-        dom.child_list_uncapped(root).len(),
+        dom.children(root).len(),
         MAX_ANCESTOR_DEPTH + 5,
-        "the uncapped enumerator returns every child"
+        "children returns every child"
     );
 
     assert!(dom.despawn_subtree(root));

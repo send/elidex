@@ -5,8 +5,8 @@ full re-review of R1 (Axes 1-5, G1-G16) + PM 1572 / PM 1579. The gate verdict is
 **`#11-capped-child-reader-width`** (Owner L3 DOM/form, paydown (c): a slot that is silently wrong in production;
 PM 1563). The decision is the PM's and is not re-opened here (PM 1562 / 1563): the child readers of `EcsDom` lose
 their sibling cap, and their budget becomes `self.world.len()`, the way #863 (`c54ae210`) changed `index_in_parent`.
-**PM 1570 (1) splits the slot into two PRs; this memo is PR-1's plan only** (§1). PR-2 gets its own plan and plan-review
-(§1.1). Base: `origin/main` `78c34407` (2026-12-06); every code fact below was read there. **No cargo command was
+**PM 1570 (1) splits the slot into two PRs; this memo is PR-1's plan only** (§1). PM 4252 records PR-2 in
+§1.1 and combines its review with the code review. Base: `origin/main` `78c34407` (2026-12-06); every code fact below was read there. **No cargo command was
 run for this memo** (machine-wide CI queue): each "at base" value comes from reading the code, is marked *predicted*,
 and is measured red-first by the code PR (§10 item 2). Apart from one row read for R2.1 (§12 U-3), the ledger was
 not read for this memo: every slot status below is as the PM decisions or the `tidx` memo state it.
@@ -71,7 +71,7 @@ are `tidx`'s; PR-1 adopts them (§7, "Adopted from `tidx`").
 | 6 | The rename of the child-side accessors into one set under new names | `tc` (`docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` §1.3). PR-1 keeps every existing name |
 | 7 | Verified reads that report where a chain is broken (`walk_structural_children`, `verify_child_prefix`, `navigation.rs:69`, `:90`; `checked_composed_children`, `crates/core/elidex-ecs/src/dom/slot/mod.rs:236`) | `docs/plans/2026-12-checked-edge-membership.md` (read for R2: it names no unchecked reader, §12 U-4) |
 | 8 | A non-allocating reverse read for the callers that collect a child list and reverse it: `for_each_shadow_inclusive_descendant` (`walkers.rs:75-76`, `:80-81`, over `children_iter`); the `child_list_uncapped` ones (`walkers.rs:125`, `:212`, `:218`; `live_collection/mod.rs:287`) are PR-2's population | not a defect. Receiver: **`tc`** (umbrella `docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` §1.3, `:232`: the one set's two iterators, with every child-side reader listed in `tc`'s plan with the read it takes). `#11-range-position-read-full-scan` is not the receiver: none of these callers is a Range read (that slot's cost is the six Range / Selection reads, `tidx` §0.2 row 12, which waits for the same `tc` read) |
-| 9 | Deleting `child_list_uncapped`, renaming its callers, and the R-1 decision (DEDUP on a corrupt chain) | **PR-2** of this slot, its own plan (§1.1; PM 1570 (1)) |
+| 9 | Deleting `child_list_uncapped`, renaming its callers, and the R-1 decision (DEDUP on a corrupt chain) | **PR-2** of this slot, §1.1 (PM 4252) |
 | 10 | The `output` reset in default mode: `reset_output_value_mode` returns before touching the children when no `OutputValueOverride` is present (`crates/dom/elidex-form/src/submit.rs:489-503`), while HTML §4.10.12's reset algorithm runs step 1, *string replace all* with the default value, unconditionally (in default mode the default value is the descendant text content, so the children collapse to one Text node). A pre-existing defect against the spec, independent of width | **`#11-output-reset-default-mode-skips-replace-all`** (Owner L3 form, Re-eval 2026-12-31; trigger: L3's form work after ccrw PR-1, Re-eval 2026-12-31, PM 1588). Cell T10 is built in value mode so that it reaches `submit.rs:517` (§7). The same slot receives the stale section number in the comments of the same code: `crates/core/elidex-ecs/src/components.rs:398` (`OutputDefaultValue`), `:404` (`OutputValueOverride`), `elidex-form` `submit.rs:455`, `:482` (the output reset) cite "HTML §4.10.13", which is *The progress element*; the output element is §4.10.12 (`webref heading html 4.10.12` / `4.10.13`). PR-1 does not edit them. Other output cites with the same stale number, outside this code, go to the CS cite-sweep (PM 1588; §12 OQ-12) |
 
 ### §0.4 The declared behaviour changes
@@ -102,7 +102,7 @@ are `tidx`'s; PR-1 adopts them (§7, "Adopted from `tidx`").
 
 **Two PRs in this slot (PM 1570 (1)).** **PR-1 (this memo):** the budget becomes `world.len()` in
 `children_iter` / `children_iter_rev`, `children` becomes `children_iter(..).collect()`, plus the cells. It fixes
-the page-load group and every other width-sensitive consumer of the three readers. **PR-2 (its own plan, §1.1):**
+the page-load group and every other width-sensitive consumer of the three readers. **PR-2 (§1.1):**
 `child_list_uncapped` is deleted, its callers are renamed, and R-1 is decided. PR-2 stacks right after PR-1 in the
 same slot.
 
@@ -116,10 +116,40 @@ by spec row or by consumer would keep the entry capped for the rows not yet "mig
 the first, the state the slot exists to end. Commits: (a) the cells, red-first at base; (b) the edit of §0.1 rows
 1-5 with the test corrections of row 6; (c) the erratum of row 8.
 
-### §1.1 PR-2 (separate plan; pointer only)
+### §1.1 PR-2 collects tree children through one entry
 
-PR-2's plan is written after R-1 is decided, with its own `/elidex-plan-review` (PM 1570 (1)). This section only
-records what moves to it from R0 (`2350077a`), as its input.
+PM 4252 (2026-12-28) supersedes the separate plan and review in PM 1570 (1).
+Review this decision with the code. PR-1 (#1526) removed the width limit.
+At PR-2's base (`88a1eb0f7`, after #1541), 20 production and 55 test calls
+still name `child_list_uncapped` across ECS, DOM API, form and script session.
+
+**R-1 and name.** Keep `EcsDom::children` as the only list entry. Use the
+existing cycle check from `child_list_uncapped` and remove that name. DOM §1.1
+Trees defines children as an ordered set. On malformed links elidex returns
+the prefix before the first repeat. Repeated siblings could otherwise multiply
+the work of descending through successive corrupt levels in focus and select.
+The walk marks a physical link at powers of two. Only a return to the mark
+requires a set to trim the collected prefix. Ordinary lists allocate no set.
+Keep both streaming iterators allocation-free with their physical step budget.
+
+**Exit for #11-capped-child-reader-width.**
+
+- Exercise every cycle entry on short chains against the original fixture
+  sequence. First reproduce the repeated child on PR-1's list reader.
+- Retain the long list and destroy checks, shadow exclusion and both iterator
+  bounds. Use fixture sequences for independent expectations in Range and clone tests.
+- Compare release builds at width 10,000 against the base. Report a ratio
+  above 1.05 to the PM before proceeding.
+- Remove the old accessor, migrate callers and comments (§5.5), correct the
+  umbrella §1.3 and tidx §0.1 names, and remove the obsolete tool entry.
+  Run the render constructs ratchet suite and verify all four affected crates.
+- Reapply the former physical width limit to the list walk. Check that
+  W7b, E9, W9 and W9b detect the truncation (§7). The iterator-only M1
+  no longer reaches lists that have their own cycle check.
+- Close the slot on landing after checking the ledger against these items.
+  The depth budget and reverse traversal work in §0.3 remain separate.
+
+**Historical handoff from PR-1 (superseded by PM 4252 above).**
 
 **End of the two-entry coexistence (§0.4 item 5).** Trigger: PR-2 is stacked right after PR-1 in the same slot
 (PM 1570 (1)), so the coexistence ends at PR-2's landing. R-1 is decided when PR-1 lands (the trigger for writing
@@ -639,8 +669,7 @@ PR-1 neither copies nor edits them. Their red is `tidx`'s record (PM 1567 (1): t
 | W9b, W10 | the boundary at `MAX_ANCESTOR_DEPTH` (used there as the number 10,000) | green; expected values unchanged |
 
 **PR-1's M1 does not reach the adopted cells**: their sites read `child_list_uncapped` from `tidx` on, and PR-1
-leaves that reader as it is. After PR-2 renames those sites to the converged reader, M1 reaches them; PR-2's plan
-lists them (§1.1).
+leaves that reader as it is. Width PR-2 applies the equivalent physical cap directly to the list walk (§1.1).
 
 **`crates/core/elidex-ecs/src/dom/tests/wide_children.rs` (NEW)**, registered in `dom/tests/mod.rs`.
 
@@ -730,8 +759,11 @@ PM judges from the numbers. No ceiling is set in advance.
   has at most `world.len() − 1` members); not run.
 
 **Every PR-1 cell is killed by PR-1's own mutants** (PM 1572: PR-1's own mutants must kill PR-1's own cells). The
-adopted `tidx` cells are the one accepted exception: they are killed after PR-2's rename (PM 1572; §7 "Adopted from
-`tidx`").
+adopted `tidx` cells have separate expectations for the PR-2 list limit (§1.1).
+W7b and E9 read a child span. W9 and W9b use the list to find the insertion reference.
+These cases should fail. W1, W4 and W10 should stay green because length uses the
+stored count and positions use the preceding sibling walk (`range/mod.rs`, `node_length`
+and `child_index`). Neither read depends on the collected list.
 
 | Cell | Killed by |
 |---|---|

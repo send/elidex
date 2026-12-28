@@ -354,7 +354,7 @@ pub(crate) fn adjust_ranges_for_normalize_merge(
 // ---------------------------------------------------------------------------
 
 /// WHATWG DOM §1.1, index: count preceding tree siblings in the order
-/// exposed by `child_list_uncapped`, without allocating the whole list.
+/// exposed by `children`, without allocating the whole list.
 /// A shadow root is absent from that list even when stored after light
 /// children. Keep the zero fallback for it and for a missing parent or
 /// cyclic predecessor chain.
@@ -371,7 +371,7 @@ fn child_index(child: Entity, dom: &EcsDom) -> usize {
 /// For a CharacterData node (Text / CDATASection / Comment) the length is its
 /// data measured in UTF-16 code units; for any other node it is its child
 /// count from `exposed_child_count`, maintained for the same children as
-/// `child_list_uncapped`. A Range boundary may land inside a
+/// `children`. A Range boundary may land inside a
 /// Comment (Comment IS CharacterData) — without it `Range.setStart`/`setEnd`
 /// would reject any non-zero offset into a Comment (the node would report a
 /// child count of 0).
@@ -426,7 +426,7 @@ pub(crate) fn compare_points(
 
 /// WHATWG DOM §5.2, position step 4: climb to the inclusive ancestor of
 /// `descendant` directly under `ancestor`, then use its index in
-/// `child_list_uncapped` just as for a boundary before or after that child.
+/// `children` just as for a boundary before or after that child.
 fn child_index_in_ancestor(descendant: Entity, ancestor: Entity, dom: &EcsDom) -> usize {
     let mut current = descendant;
     loop {

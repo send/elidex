@@ -201,7 +201,7 @@ impl LiveRangeRef {
             records.push(apply_remove_child(dom, source, node).ok_or_else(invalid_insertion)?);
         }
         // Steps 10–11 use the post-removal position and pre-insertion width.
-        let children = dom.child_list_uncapped(parent);
+        let children = dom.children(parent);
         let index = match reference {
             Some(child) => children
                 .iter()
@@ -210,7 +210,7 @@ impl LiveRangeRef {
             None => children.len(),
         };
         let width = if dom.node_kind(node) == Some(NodeKind::DocumentFragment) {
-            dom.child_list_uncapped(node).len()
+            dom.children(node).len()
         } else {
             1
         };
