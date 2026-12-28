@@ -41,6 +41,15 @@ fn tab(app: &mut App, id: TabId) -> &mut Tab {
     app.tab_manager.as_mut().unwrap().tab_mut(id).unwrap()
 }
 
+/// The user answers the prompt of the active tab at `now`.
+fn answer_shown(app: &mut App, answer: UnloadAnswer, now: Instant) {
+    let output = TabsOutput {
+        answer: Some(answer),
+        actions: Vec::new(),
+    };
+    assert!(app.apply_tabs_output(output, now), "a redraw is asked for");
+}
+
 /// What the page got, without the changes of its visibility.
 fn received(page: &BrowserChannel) -> Vec<BrowserToContent> {
     std::iter::from_fn(|| page.try_recv().ok())
@@ -95,7 +104,7 @@ impl Screen {
     /// [`Self::draw`], and then what the user asked for is done.
     fn redraw(&mut self, app: &mut App, events: Vec<Event>) -> bool {
         let output = self.draw(app, events);
-        app.apply_tabs_output(output)
+        app.apply_tabs_output(output, Instant::now())
     }
 
     /// Where the text `wanted` is.
@@ -112,17 +121,33 @@ impl Screen {
             .map(|(_, rect)| *rect)
     }
 
+    /// The button of the mouse goes down.
+    fn press(&mut self, app: &mut App, at: Pos2) {
+        let press = self.draw(app, vec![Event::PointerMoved(at), button(at, true)]);
+        assert!(press.answer.is_none() && press.actions.is_empty());
+    }
+
     /// A click in two passes: the press, then the release.
     fn click(&mut self, app: &mut App, at: Pos2) -> TabsOutput {
-        let button = |pressed| Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let press = self.draw(app, vec![Event::PointerMoved(at), button(true)]);
-        assert!(press.answer.is_none() && press.actions.is_empty());
-        self.draw(app, vec![button(false)])
+        self.press(app, at);
+        self.draw(app, vec![button(at, false)])
+    }
+
+    /// Draw until the prompt takes input. The first pass measures it, the second shows it.
+    fn show_prompt(&mut self, app: &mut App) {
+        self.redraw(app, Vec::new());
+        assert!(self.prompt().is_none());
+        self.redraw(app, Vec::new());
+        assert!(self.prompt().is_some());
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
     }
 }
 
@@ -156,7 +181,7 @@ fn typed(key: Key) -> Vec<Event> {
 }
 
 /// An application with a tab in the background and an active one that has an open prompt,
-/// which was drawn once.
+/// which the user can see.
 struct Prompted {
     app: App,
     screen: Screen,
@@ -176,7 +201,7 @@ fn prompted() -> Prompted {
     assert!(screen.prompt().is_none());
     let answered = ask(&page, Navigation);
     assert!(app.pump_browser_messages(), "a redraw is asked for");
-    screen.redraw(&mut app, Vec::new());
+    screen.show_prompt(&mut app);
     Prompted {
         app,
         screen,
@@ -240,9 +265,10 @@ fn a_key_from_before_the_prompt_does_not_answer_it() {
     app.pump_browser_messages();
     let mut screen = Screen::new();
 
-    for pass in 0..3 {
+    for pass in 0..4 {
         screen.redraw(&mut app, vec![key_event(Key::Enter, true)]);
         assert_eq!(answered.try_recv(), Err(TryRecvError::Empty), "pass {pass}");
+        assert_eq!(screen.prompt().is_some(), pass > 0, "pass {pass}");
     }
     screen.redraw(&mut app, vec![key_event(Key::Enter, false)]);
     assert_eq!(answered.try_recv(), Err(TryRecvError::Empty));
@@ -253,6 +279,35 @@ fn a_key_from_before_the_prompt_does_not_answer_it() {
     assert!(screen.prompt().is_none());
 }
 
+/// C22c: the pass that measures the prompt shows nothing, so a key that goes down after it
+/// does not answer either. The same for a tab that was hidden in between.
+#[test]
+fn a_new_key_answers_only_after_the_prompt_was_drawn() {
+    for key in [Key::Enter, Key::Escape] {
+        let mut app = threaded_app();
+        let (id, page) = open_tab(&mut app);
+        let (other, _other_page) = open_tab(&mut app);
+        let answered = ask(&page, Navigation);
+        app.pump_browser_messages();
+        app.activate_tab(id);
+        let mut screen = Screen::new();
+
+        screen.redraw(&mut app, Vec::new());
+        assert!(screen.prompt().is_none(), "it was only measured");
+        for from in ["the measured prompt", "the other tab"] {
+            screen.redraw(&mut app, typed(key));
+            assert_eq!(answered.try_recv(), Err(TryRecvError::Empty), "{from}");
+            assert!(screen.prompt().is_some());
+            app.activate_tab(other);
+            screen.redraw(&mut app, Vec::new());
+            app.activate_tab(id);
+        }
+        screen.redraw(&mut app, Vec::new());
+        screen.redraw(&mut app, typed(key));
+        assert_eq!(answered.try_recv(), Ok(Stay));
+    }
+}
+
 /// The same for a button that has the focus: egui itself takes the repeated key for a click.
 #[test]
 fn a_repeated_key_does_not_press_a_button_of_the_prompt() {
@@ -261,7 +316,9 @@ fn a_repeated_key_does_not_press_a_button_of_the_prompt() {
     let _answered = ask(&page, Navigation);
     app.pump_browser_messages();
     let mut screen = Screen::new();
-    screen.draw(&mut app, vec![key_event(Key::Enter, true)]);
+    for _ in 0..2 {
+        screen.draw(&mut app, vec![key_event(Key::Enter, true)]);
+    }
     screen.draw(&mut app, typed(Key::Tab));
 
     let held = screen.draw(&mut app, vec![key_event(Key::Enter, true)]);
@@ -339,16 +396,102 @@ fn the_prompts_of_a_closed_window_follow_each_other() {
     app.close_window(requested);
     assert_eq!(active(&app), Some(first));
 
-    app.answer_active_prompt(Stay, requested);
+    answer_shown(&mut app, Stay, requested);
     assert_eq!(first_answer.try_recv(), Ok(Stay));
     assert_eq!(second_answer.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(active(&app), Some(second));
     assert_eq!(tab(&mut app, first).closing, None);
 
-    app.answer_active_prompt(Leave, requested);
+    answer_shown(&mut app, Leave, requested);
     assert_eq!(second_answer.try_recv(), Ok(Leave));
     assert!(tab(&mut app, second).closing.is_some());
     assert_eq!(active(&app), Some(second));
+}
+
+/// Presses the mouse on Leave, answers with Escape, lets `next` bring the next prompt, and
+/// releases the mouse at the same place. Returns the answer of the release.
+fn release_on_the_next_prompt(
+    app: &mut App,
+    screen: &mut Screen,
+    next: impl FnOnce(&mut App),
+) -> Option<UnloadAnswer> {
+    screen.show_prompt(app);
+    screen.redraw(app, Vec::new());
+    let leave = screen.find("Leave").center();
+    screen.press(app, leave);
+    screen.redraw(app, typed(Key::Escape));
+    next(app);
+    for _ in 0..3 {
+        screen.redraw(app, Vec::new());
+    }
+    assert_eq!(screen.find("Leave").center(), leave, "the same place");
+    screen.draw(app, vec![button(leave, false)]).answer
+}
+
+/// C21b: a press on one prompt and its release on the next one answer nothing, in another
+/// tab and in the same one.
+#[test]
+fn a_press_on_one_prompt_does_not_answer_the_next() {
+    let mut app = threaded_app();
+    let (_, first_page) = open_tab(&mut app);
+    let (second, second_page) = open_tab(&mut app);
+    app.close_window(Instant::now());
+    let first = ask(&first_page, Close);
+    let _second = ask(&second_page, Close);
+    app.pump_browser_messages();
+    // The second tab is active and asks, so its prompt is the one that is shown.
+    assert_eq!(active(&app), Some(second));
+    let released = release_on_the_next_prompt(&mut app, &mut Screen::new(), |app| {
+        assert_ne!(active(app), Some(second));
+    });
+    assert_eq!(released, None);
+    assert_eq!(first.try_recv(), Err(TryRecvError::Empty));
+
+    let mut app = threaded_app();
+    let (_, page) = open_tab(&mut app);
+    let first = ask(&page, Navigation);
+    app.pump_browser_messages();
+    let mut second = None;
+    let released = release_on_the_next_prompt(&mut app, &mut Screen::new(), |app| {
+        assert_eq!(first.try_recv(), Ok(Stay));
+        second = Some(ask(&page, Navigation));
+        app.pump_browser_messages();
+    });
+    assert_eq!(released, None);
+    assert_eq!(second.unwrap().try_recv(), Err(TryRecvError::Empty));
+}
+
+/// C21c: a click in the chrome that comes in one pass with the answer is for the tab that was
+/// drawn, not for the tab whose prompt follows.
+#[test]
+fn an_action_beside_an_answer_is_for_the_same_tab() {
+    let mut app = threaded_app();
+    let (other, other_page) = open_tab(&mut app);
+    let (id, page) = open_tab(&mut app);
+    app.close_window(Instant::now());
+    let answered = ask(&page, Close);
+    let _other = ask(&other_page, Close);
+    app.pump_browser_messages();
+    assert_eq!(active(&app), Some(id));
+    let mut screen = Screen::new();
+    screen.show_prompt(&mut app);
+    let reload = screen.find("R").center();
+    screen.press(&mut app, reload);
+
+    let mut events = vec![button(reload, false)];
+    events.extend(typed(Key::Escape));
+    screen.redraw(&mut app, events);
+
+    assert_eq!(answered.try_recv(), Ok(Stay));
+    assert!(matches!(
+        received(&page)[..],
+        [BrowserToContent::Close, BrowserToContent::Reload]
+    ));
+    assert!(matches!(
+        received(&other_page)[..],
+        [BrowserToContent::Close]
+    ));
+    assert_eq!(active(&app), Some(other));
 }
 
 /// §5.5: a further close of a tab whose close prompt is open shows the prompt. The time of
@@ -371,7 +514,7 @@ fn the_grace_of_a_close_starts_again_at_the_answer() {
     app.request_close(id, late);
     assert!(matches!(received(&page)[..], [BrowserToContent::Close]));
 
-    app.answer_active_prompt(Leave, late);
+    answer_shown(&mut app, Leave, late);
     app.request_close(id, late + CLOSE_GRACE / 2);
     assert_eq!(tab_ids(&app), [id, shown]);
     app.request_close(id, late + CLOSE_GRACE);
@@ -458,7 +601,7 @@ fn a_refusal_restores_the_address_bar() {
         chrome.address_text = "x.example".to_owned();
         chrome.address_focused = typing;
 
-        it.app.answer_active_prompt(answer, Instant::now());
+        answer_shown(&mut it.app, answer, Instant::now());
         assert_eq!(it.answered.try_recv(), Ok(answer));
         assert_eq!(tab(&mut it.app, it.id).chrome.address_text, expected);
     }

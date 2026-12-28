@@ -4,6 +4,7 @@
 //! The content thread of the tab is paused until it gets the answer. The browser thread waits
 //! for nobody: the prompt is state of its tab.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crossbeam_channel::Sender;
@@ -21,12 +22,26 @@ pub(super) struct UnloadPrompt {
     purpose: UnloadPurpose,
     /// Takes the answer. Dropped without one, it means "continue".
     answer: Sender<UnloadAnswer>,
+    /// The id of its area and the scope of its buttons, its own for each prompt: egui gives a
+    /// release to the control of the press by the id, and a press on one prompt must not
+    /// answer the next one at the same place.
+    area: egui::Id,
     /// The ids of the buttons Stay and Leave. `None` until the user could see the prompt,
     /// which takes no input before that.
     buttons: Option<[egui::Id; 2]>,
 }
 
 impl UnloadPrompt {
+    fn new(purpose: UnloadPurpose, answer: Sender<UnloadAnswer>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            purpose,
+            answer,
+            area: egui::Id::new(("unload_prompt", NEXT.fetch_add(1, Ordering::Relaxed))),
+            buttons: None,
+        }
+    }
+
     /// Forget that the user could see the prompt, because its tab was not active since.
     fn hide(&mut self) {
         self.buttons = None;
@@ -84,7 +99,7 @@ impl UnloadPrompt {
     pub(super) fn show(&mut self, ui: &egui::Ui) -> Option<UnloadAnswer> {
         let seen = self.buttons.is_some();
         let page = ui.available_rect_before_wrap();
-        let [stay, leave] = egui::Area::new(egui::Id::new("unload_prompt"))
+        let ([stay, leave], drawn) = egui::Area::new(self.area)
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_TOP)
             .fixed_pos(page.center_top())
@@ -94,20 +109,22 @@ impl UnloadPrompt {
                 if !seen {
                     ui.disable();
                 }
-                egui::Frame::popup(ui.style())
+                let buttons = egui::Frame::popup(ui.style())
                     .show(ui, |ui| {
                         ui.label(QUESTION);
                         ui.horizontal(|ui| [ui.button("Stay"), ui.button("Leave")])
                             .inner
                     })
-                    .inner
+                    .inner;
+                // The first pass of an area only measures it.
+                (buttons, ui.is_visible())
             })
             .inner;
         if !seen {
-            // The next pass is the first that takes an answer.
+            // The pass after the one that draws the prompt is the first that takes an answer.
             ui.ctx().request_repaint();
         }
-        self.buttons = Some([stay.id, leave.id]);
+        self.buttons = drawn.then_some([stay.id, leave.id]);
         if stay.clicked() {
             Some(UnloadAnswer::Stay)
         } else if leave.clicked() {
@@ -129,11 +146,7 @@ impl Tab {
         answer: Sender<UnloadAnswer>,
         now: Instant,
     ) {
-        self.unload_prompt = Some(UnloadPrompt {
-            purpose,
-            answer,
-            buttons: None,
-        });
+        self.unload_prompt = Some(UnloadPrompt::new(purpose, answer));
         if purpose == UnloadPurpose::Navigation && self.closing.is_some() {
             self.answer_unload_prompt(UnloadAnswer::Stay, now);
         }
@@ -180,16 +193,6 @@ impl Tab {
 }
 
 impl App {
-    /// The user answers the prompt of the active tab at `now`. After the prompt of a close,
-    /// the next one follows.
-    pub(super) fn answer_active_prompt(&mut self, answer: UnloadAnswer, now: Instant) {
-        let tab = self.tab_manager.as_mut().and_then(|m| m.active_tab_mut());
-        let about = tab.and_then(|tab| tab.answer_unload_prompt(answer, now));
-        if about == Some(UnloadPurpose::Close) {
-            self.show_next_close_prompt();
-        }
-    }
-
     /// Show the first tab with the open prompt of a close ([`Self::show_close_prompt`]).
     pub(super) fn show_next_close_prompt(&mut self) {
         let mut tabs = self.tab_manager.iter().flat_map(TabManager::tabs);

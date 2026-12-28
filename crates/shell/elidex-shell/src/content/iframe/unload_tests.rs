@@ -633,16 +633,11 @@ fn held_by(
     }
 }
 
-/// C12b of `docs/plans/2026-12-beforeunload-prompt.md`: a frame thread whose document wants
-/// a prompt handles no message until the end that came with its answer is dropped.
-#[test]
-fn a_frame_thread_that_wants_a_prompt_stands_still() {
+/// A real frame thread whose document was touched and asks for the prompt.
+fn asking_thread() -> OutOfProcessIframe {
     let IframeHandle::OutOfProcess(frame) = posting_thread(ASKS).handle else {
         panic!("expected a frame in a thread");
     };
-    let OutOfProcessIframe {
-        channel, thread, ..
-    } = frame;
     let (routes, _posted) = capture_routes();
     for message in [
         BrowserToIframe::Activate {
@@ -657,8 +652,28 @@ fn a_frame_thread_that_wants_a_prompt_stands_still() {
             mods: crate::ipc::ModifierState::default(),
         },
     ] {
-        channel.send(message).unwrap();
+        frame.channel.send(message).unwrap();
     }
+    frame
+}
+
+#[track_caller]
+fn assert_ends(thread: std::thread::JoinHandle<()>) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !thread.is_finished() {
+        assert!(Instant::now() < deadline, "the thread is still held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    thread.join().unwrap();
+}
+
+/// C12b of `docs/plans/2026-12-beforeunload-prompt.md`: a frame thread whose document wants
+/// a prompt handles no message until the end that came with its answer is dropped.
+#[test]
+fn a_frame_thread_that_wants_a_prompt_stands_still() {
+    let OutOfProcessIframe {
+        channel, thread, ..
+    } = asking_thread();
 
     let end = held_by(&ask(&channel));
     let second = ask(&channel);
@@ -675,12 +690,27 @@ fn a_frame_thread_that_wants_a_prompt_stands_still() {
     std::thread::sleep(Duration::from_millis(50));
     assert!(!thread.is_finished());
     drop(end);
+    assert_ends(thread);
+}
+
+/// C12g: the parent ends, as by a panic, after the frame has answered and before it reads the
+/// answer.
+#[test]
+fn an_answer_that_nobody_reads_holds_no_frame_thread() {
+    let OutOfProcessIframe {
+        channel, thread, ..
+    } = asking_thread();
+    let answered = ask(&channel);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !thread.is_finished() {
-        assert!(Instant::now() < deadline, "the thread is still held");
+    while answered.is_empty() {
+        assert!(Instant::now() < deadline, "the frame does not answer");
         std::thread::sleep(Duration::from_millis(5));
     }
-    thread.join().unwrap();
+
+    drop(answered);
+    drop(channel);
+
+    assert_ends(thread.unwrap());
 }
 
 /// Asks for a prompt, logs when it goes on, and then does what [`log_and_answer`] does.

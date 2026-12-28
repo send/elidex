@@ -514,8 +514,10 @@ pub enum BrowserToContent {
 }
 
 impl BrowserToContent {
-    /// Whether the message is to end the documents and the thread. The content thread takes
-    /// such a message before all others that wait.
+    /// Whether the message is to end the documents and the thread. The content thread handles
+    /// such a message, once it has taken it, before the queued work of the page. While it
+    /// holds messages back that came during a wait for a service worker, it also takes such a
+    /// message before those and before the others in the channel. Else the channel is in order.
     pub(crate) fn is_close(&self) -> bool {
         matches!(self, Self::Close | Self::Shutdown)
     }

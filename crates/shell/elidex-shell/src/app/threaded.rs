@@ -12,7 +12,7 @@ use elidex_render::Picture;
 use super::render::{handle_redraw, handle_redraw_with_tabs, TabsOutput};
 use super::{winit_button_to_dom, App, ContentAreaPlacement};
 use crate::chrome::ChromeAction;
-use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::ipc::{BrowserToContent, ContentToBrowser, UnloadPurpose};
 use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 impl App {
@@ -199,18 +199,24 @@ impl App {
         // Deferred to `#11-a11y-tree-not-delivered-in-threaded-mode`, which also turns
         // the Linux adapter on again (`accesskit_winit` in the workspace `Cargo.toml`).
 
-        self.apply_tabs_output(output)
+        self.apply_tabs_output(output, Instant::now())
     }
 
-    /// Do what the user asked for in the chrome. Return whether a redraw is needed.
-    pub(super) fn apply_tabs_output(&mut self, output: TabsOutput) -> bool {
+    /// Do what the user asked for at `now` in the chrome of the active tab. Return whether a
+    /// redraw is needed.
+    pub(super) fn apply_tabs_output(&mut self, output: TabsOutput, now: Instant) -> bool {
         let needs_redraw = output.answer.is_some() || !output.actions.is_empty();
-        // First: an action can make another tab active.
+        let mut about = None;
         if let Some(answer) = output.answer {
-            self.answer_active_prompt(answer, Instant::now());
+            let tab = self.tab_manager.as_mut().and_then(|m| m.active_tab_mut());
+            about = tab.and_then(|tab| tab.answer_unload_prompt(answer, now));
         }
         for action in output.actions {
             self.handle_chrome_action_threaded(action);
+        }
+        // Last: this makes another tab active, and the actions are for the one that was drawn.
+        if about == Some(UnloadPurpose::Close) {
+            self.show_next_close_prompt();
         }
         needs_redraw
     }

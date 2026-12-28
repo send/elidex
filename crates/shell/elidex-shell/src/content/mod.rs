@@ -379,8 +379,8 @@ impl ContentState {
         iframe::re_render_all_iframes(self);
 
         crate::settle_before_paint(&mut self.pipeline);
-        self.paint();
-        if pending_scroll.is_some() {
+        let clamped = self.paint();
+        if pending_scroll.is_some() && !clamped {
             // The echo above had the content size from before this layout.
             self.echo_viewport_scroll();
         }
@@ -460,8 +460,9 @@ impl ContentState {
     }
 
     /// Style, layout and display list of the page as it is now, with this thread's scroll
-    /// offset and caret. It runs no script and waits for no frame thread.
-    fn paint(&mut self) {
+    /// offset and caret. It runs no script and waits for no frame thread. Returns whether the
+    /// offset was clamped; then it has been echoed.
+    fn paint(&mut self) -> bool {
         self.pipeline.caret_visible = self.caret_visible;
         let offset = self.viewport_scroll.scroll_offset;
         self.pipeline.scroll_offset = offset;
@@ -472,11 +473,13 @@ impl ContentState {
         // clamp only shrinks the offset, so the list has a `PushScrollOffset` to patch.
         scroll::update_viewport_scroll_dimensions(self);
         let clamped = self.viewport_scroll.scroll_offset;
-        if clamped != offset {
-            self.pipeline.scroll_offset = clamped;
-            Arc::make_mut(&mut self.pipeline.display_list).update_scroll_offset(clamped);
-            self.echo_viewport_scroll();
+        if clamped == offset {
+            return false;
         }
+        self.pipeline.scroll_offset = clamped;
+        Arc::make_mut(&mut self.pipeline.display_list).update_scroll_offset(clamped);
+        self.echo_viewport_scroll();
+        true
     }
 
     /// Reset caret blink timer (call on key input to keep caret visible).

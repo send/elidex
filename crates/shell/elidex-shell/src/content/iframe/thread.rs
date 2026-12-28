@@ -68,7 +68,7 @@ pub(super) fn iframe_thread_main(
         match channel.recv_timeout(message_wait(&pipeline).min(frame_interval)) {
             Ok(msg) => match msg {
                 BrowserToIframe::BeforeUnload(answer) => {
-                    answer_before_unload(&mut pipeline, &answer);
+                    answer_before_unload(&mut pipeline, answer);
                 }
                 BrowserToIframe::Unload => {
                     // What a frame's document queues for others has no reader.
@@ -174,11 +174,14 @@ pub(super) fn iframe_thread_main(
 /// drops the end that it got with the answer.
 fn answer_before_unload(
     pipeline: &mut crate::PipelineResult,
-    answer: &crossbeam_channel::Sender<FrameAnswer>,
+    answer: crossbeam_channel::Sender<FrameAnswer>,
 ) {
     if pipeline.fire_beforeunload() {
         let (end, held) = crossbeam_channel::bounded(0);
         let _ = answer.send(FrameAnswer::WantsPrompt(end));
+        // An answer that the parent never reads lives as long as its channel, and with it the
+        // end that holds this thread.
+        drop(answer);
         let _ = held.recv();
     } else {
         let _ = answer.send(FrameAnswer::Continue);
