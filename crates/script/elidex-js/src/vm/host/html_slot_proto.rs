@@ -358,9 +358,8 @@ fn slot_assigned_elements(
 /// `queueMicrotask` callbacks, so a `Promise.then(cb)` registered
 /// AFTER `slot.assign()` observes the post-slotchange state, while
 /// one registered BEFORE the assign still fires first (WHATWG DOM
-/// §4.3 step 1).  Mutation observer callbacks themselves remain
-/// embedder-driven via `Vm::deliver_mutation_records`; the
-/// slotchange half is fully spec-correct.
+/// §4.3 step 1).  The mutation observer callbacks run in the same
+/// microtask, before the `slotchange` events (step 6 before step 7).
 ///
 /// The signal-slots set is **snapshotted before dispatch** per spec
 /// §4.3 "notify mutation observers" steps 4–5 + 7 ("let signalSet be

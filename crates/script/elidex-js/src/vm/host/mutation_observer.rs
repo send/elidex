@@ -455,6 +455,8 @@ impl VmInner {
         self.drain_microtasks();
     }
 
+    /// Queue a record of a script's change or of
+    /// [`Self::deliver_mutation_records`], and the microtask that delivers it.
     /// DOM §4.3 add transient registered observers step 1.8 and §4.3.2
     /// queue a mutation record step 6 share the agent flag with slotchange.
     pub(crate) fn queue_mutation_record(&mut self, record: &elidex_script_session::MutationRecord) {

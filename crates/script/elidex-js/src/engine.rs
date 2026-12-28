@@ -234,9 +234,8 @@ impl ElidexJsEngine {
     /// `drain_tasks` → `flush_ce_reactions`) but that the **non-`eval` JS turns**
     /// reach only through the trait `drain_*` methods.
     ///
-    /// boa gets this for free by routing event dispatch and timer callbacks
-    /// through `eval` (whose drain covers both); the VM fires listeners /
-    /// timers via the call path, not `eval`, so without this the tasks an event
+    /// The VM fires listeners / timers through `VmInner::invoke_callback`, not
+    /// `eval`. That runs their microtasks, but without this the tasks an event
     /// handler or timer callback enqueues (`postMessage`, IndexedDB
     /// completions, coalesced `selectionchange`) and the custom-element
     /// reactions in the backup element queue would sit pending until some later

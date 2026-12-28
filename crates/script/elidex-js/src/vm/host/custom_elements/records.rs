@@ -27,7 +27,9 @@
 //! do not appear in the `records` slice here. External records reach CE
 //! ONLY through this path; the dispatcher cannot double-hear them because
 //! the shell runs `flush` UNBOUND (dispatcher cleared at `unbind`). The
-//! two legs partition the mutation stream by construction.
+//! two legs partition the mutation stream by construction. The reactions of
+//! both run in the same places: under script, or in the microtask of the
+//! backup element queue.
 
 #![cfg(feature = "engine")]
 

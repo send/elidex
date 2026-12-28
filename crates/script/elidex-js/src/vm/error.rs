@@ -178,12 +178,13 @@ impl VmInner {
     /// callers use, for an error that has no caller to surface to: a
     /// classic script that failed (`ElidexJsEngine::eval`), a
     /// listener that threw, an event handler whose source does not parse, a promise reaction whose owner is already settled,
-    /// an `unhandledrejection` listener that threw.  Reporters that still
-    /// print directly are the remainder of `#11-html-report-an-exception`: the
-    /// `queueMicrotask` callback (`natives_promise.rs` `run_callback`), the
-    /// timer callback (`natives_timer.rs`), custom-element callbacks
-    /// (`host/custom_elements/flush.rs`), observer callbacks
-    /// (`host/observer_common.rs`) and the `Uncaught (in promise)` line.
+    /// an `unhandledrejection` listener that threw.  Reporters that do not
+    /// come here are the remainder of `#11-html-report-an-exception`: the timer
+    /// callback (`natives_timer.rs`) and observer callbacks
+    /// (`host/observer_common.rs`), which call [`Self::write_to_console`], and
+    /// the `queueMicrotask` callback (`natives_promise.rs` `run_callback`),
+    /// custom-element callbacks (`host/custom_elements/flush.rs`) and the
+    /// `Uncaught (in promise)` line, which print directly.
     ///
     /// Implements step 7.3 only in part: the developer-console report, whose
     /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on

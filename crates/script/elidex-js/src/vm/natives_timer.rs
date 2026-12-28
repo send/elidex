@@ -434,7 +434,7 @@ impl VmInner {
                 text
             });
             results.push(fire_result);
-            // Per-timer checkpoint: settle this callback's queued work before
+            // Per-timer checkpoint: settle this callback's queued tasks before
             // the next ready timer runs (see [`Self::drain_timer_fire_checkpoint`]).
             self.drain_timer_fire_checkpoint();
             let entry = self.current_timer.take().expect("current_timer set above");

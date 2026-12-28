@@ -274,8 +274,8 @@ pub trait HostDriver {
     // ── host → engine deliver (per-turn; WHATWG HTML §8.1.7.3) ─────────────
 
     /// Deliver the layout-derived mutation records the shell collected this turn
-    /// to any registered `MutationObserver` (the "update the rendering" observer
-    /// steps).
+    /// to any registered `MutationObserver`, and run the custom element
+    /// reactions that they give, in one microtask checkpoint.
     fn deliver_mutation_records(&mut self, records: &[MutationRecord]);
 
     /// Fire queued `ResizeObserver` callbacks for boxes whose size changed.
