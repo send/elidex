@@ -83,7 +83,16 @@ fn connection_owns_socket_commands() {
         protocols: vec![],
         origin: "http://example.org".into(),
     }));
+    broker.clients[&owner.client_id()]
+        .response_tx
+        .send(NetworkToRenderer::WebSocketEvent(1, WsEvent::BytesSent(1)))
+        .unwrap();
     assert!(owner.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+    assert_eq!(
+        owner.response_rx.len(),
+        1,
+        "a command must not drain events"
+    );
     assert!(!other.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
 }
 
@@ -196,4 +205,66 @@ fn gate_established_socket_gets_close_without_renderer_events() {
         broker.forward_events();
         assert!(renderer.drain_events().is_empty());
     }
+}
+
+#[test]
+fn direct_commands_require_registration_at_enqueue() {
+    use tokio_tungstenite::tungstenite::{accept, Error, Message};
+
+    let mut broker = NetworkProcessState::new(1);
+    let (renderer, control) = request_tests::registered_renderer(&mut broker);
+    let cid = renderer.client_id();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+    let (commands, port) = crate::ws::ws_command_channel();
+    assert!(port.bind(cid));
+    let opening = broker.clients[&cid]
+        .work
+        .start(Operation::WebSocket(1))
+        .unwrap();
+    let worker = crate::ws::spawn_with_dial(
+        url,
+        vec![],
+        "http://example.com".into(),
+        port,
+        crate::connector::TcpDial::LOOPBACK,
+        opening,
+    );
+    let limit = Duration::from_secs(3);
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(limit)).unwrap();
+    let mut peer = accept(stream).unwrap();
+    assert!(matches!(
+        worker.event_rx.recv_timeout(limit).unwrap(),
+        WsEvent::Connected { .. }
+    ));
+    broker.add_ws((cid, 1), worker);
+
+    assert!(renderer.send_ws_command(&commands, WsCommand::SendText("before".into())));
+    assert_eq!(peer.read().unwrap(), Message::Text("before".into()));
+    assert!(renderer.send_ws_command(&commands, WsCommand::SendBinary(vec![1])));
+    assert_eq!(peer.read().unwrap(), Message::Binary(vec![1].into()));
+
+    // Registration is checked at enqueue, independently of the broker control turn.
+    renderer.scope.end();
+    let text = renderer.send_ws_command(&commands, WsCommand::SendText("after".into()));
+    let binary = renderer.send_ws_command(&commands, WsCommand::SendBinary(vec![2]));
+    let close = renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new()));
+    let mut frames = Vec::new();
+    for accepted in [text, binary] {
+        if accepted {
+            frames.push(peer.read().unwrap());
+        }
+    }
+    broker.handle_control(control.recv_timeout(limit).unwrap());
+    let next = peer.read().unwrap();
+    assert!(
+        !text && !binary && !close,
+        "enqueue requires registration: {frames:?}, next: {next:?}"
+    );
+    assert!(matches!(next, Message::Close(Some(frame)) if u16::from(frame.code) == 1001));
+    assert!(matches!(
+        peer.flush(),
+        Ok(()) | Err(Error::ConnectionClosed)
+    ));
 }

@@ -658,7 +658,12 @@ impl NetworkHandle {
         socket: &crate::ws::WsCommandSender,
         cmd: crate::ws::WsCommand,
     ) -> bool {
-        !self.check_unregistered() && socket.send(self.client_id, cmd)
+        // Retirement and enqueue share one ordering point. A rejected
+        // payload returns across the registry lock before being dropped.
+        self.scope
+            .registry()
+            .with_client(self.client_id, |_| socket.send(self.client_id, cmd))
+            .is_some_and(|result| result.is_ok())
     }
 
     fn check_unregistered(&self) -> bool {
