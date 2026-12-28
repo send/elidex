@@ -5,7 +5,7 @@ Plan of record: docs/plans/2026-12-render-constructs-bx0-census-ratchet.md (sect
 docs/plans/2026-12-render-constructs-out-of-dom-tree.md. The allowlist is `render-constructs-allowlist.tsv`:
 header of `#` lines, then TAB-separated rows `section id kind path normalised_text`. It is edited by hand only to
 delete rows, in the commit that deletes or rewrites the line; BX-3 and BX-4 empty it and BX-5 deletes it. There
-is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, K1-K8, P1) with each ID's
+is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, S1, K1-K8, P1) with each ID's
 rows and the slice that deletes it; it cannot grow (T-frozen pins it).
 
 Population, by property, on the masked token stream (comments, strings and char literals blanked by
@@ -16,9 +16,13 @@ scripts/rust_lex.py, so a call that spans lines is one match):
              `TextContent`, a typed TextContent binding or mutable borrow, `set_text_data(`, `replace_text_data(`,
              or `put_style_output` / `edit_style_output` / `take_style_output` naming `TextContent`; the same three
              on another type write a style output and no tree data, and are not counted).
+             Under crates/layout alone, also a write of a computed style, which layout reads and does not write:
+             `insert` / `insert_one` / the three style output calls whose arguments hold `ComputedStyle` or a value
+             named `style` or `..._style`, `remove` / `remove_one` of `ComputedStyle`, and any `&mut ComputedStyle`.
   `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct` or `enum`
              declaration, a `use` item or a `produce` marker match.
-Limit: grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
+Limits: a computed style inserted from a value of another name, or from a call that takes `&style`, is not seen.
+Grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
 Production excludes items gated on test or the dev-only fixtures feature, files reached only through such a
 mod (transitively, resolving #[path]), and crate tests/ benches/ examples/. An all needs one test-only branch,
 an any needs every branch to be test-only. File names decide nothing. An unresolved mod exits 2.
@@ -90,6 +94,11 @@ MARKER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % "|".jo
 TEXTCONTENT_RE = re.compile(r"\bTextContent\b")
 # Count a typed value at its declaration, without attempting variable dataflow.
 CONTENT_BINDING = re.compile(r"(?:(?<!:):(?!:)\s*|&\s*mut\s+)(?:\w+\s*::\s*)*TextContent\b")
+# A computed style as an argument: the type, or a value named after it, but not a field of it or a borrow (`&style`).
+STYLE_ARG_RE = re.compile(r"\bComputedStyle\b|(?<!&)\b(?:\w*_)?style\b(?!\s*\.(?!\s*clone\b))")
+STYLE_BORROW_RE = re.compile(r"&\s*(?:'\w+\s+)?mut\s+(?:\w+\s*::\s*)*ComputedStyle\b")
+STYLE_REMOVE_RE = re.compile(r"\bremove(?:_one)?\s*::\s*<[^;{}]*?\bComputedStyle\b[^;{}]*?>\s*\(")
+STYLE_PATH = "crates/layout"
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -129,6 +138,10 @@ FROZEN = {
     "E5": ("BX-3", (
         ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
+    )),
+    "S1": ("BX-4", (
+        ('produce', 'style', 'let _ = dom.world_mut().insert_one(source.node, style);'),
+        ('produce', 'style', '.insert(wrapper, (AnonymousTableMarker, style));'),
     )),
     "K1": ("BX-3", (
         ('read', 'read', '.get::<&crate::PseudoElementMarker>(child)'),
@@ -602,6 +615,18 @@ def produce_hits(an):
                 add("mark", m.start(), op)
             if TEXTCONTENT_RE.search(args):
                 add("content", m.start(), op)
+        if src.path.startswith(STYLE_PATH + "/"):
+            for m in list(INSERT_RE.finditer(mk)) + list(STYLE_OUTPUT_RE.finditer(mk)):
+                op = m.end() - 1
+                # A typed closure parameter is counted below.
+                if STYLE_ARG_RE.search(mk[m.start():src.pairs[op]]) and not STYLE_BORROW_RE.search(mk, op, src.pairs[op]):
+                    add("style", m.start(), op)
+            for m in STYLE_REMOVE_RE.finditer(mk):
+                add("style", m.start(), m.end() - 1)
+            for m in STYLE_BORROW_RE.finditer(mk):
+                if not src.in_test(m.start()):
+                    out.append(Hit("produce", "style", src.path, src.line_of(m.start()),
+                                   src.key_text(m.start(), m.end() - 1)))
     return out
 
 
@@ -704,7 +729,7 @@ def tree_relation_lines(an):
 # The allowlist.
 
 Row = collections.namedtuple("Row", "section id kind path text lineno")
-SECTION_KINDS = {"produce": ("write", "create", "mark", "content"), "read": ("read",)}
+SECTION_KINDS = {"produce": ("write", "create", "mark", "content", "style"), "read": ("read",)}
 
 
 def load_allowlist(path):
@@ -751,7 +776,7 @@ def frozen_findings(rows):
         by_id[r.id].append(r)
     for i, rs in sorted(by_id.items()):
         if i not in FROZEN:
-            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, K1-K8, P1); the allowlist cannot grow" % (rs[0].lineno, i))
+            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, S1, K1-K8, P1); the allowlist cannot grow" % (rs[0].lineno, i))
             continue
         have = collections.Counter((r.section, r.kind, r.text) for r in rs)
         want = collections.Counter(FROZEN[i][1])

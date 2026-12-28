@@ -280,6 +280,38 @@ def c_texture(case, m=mod):
     chk([h.kind for h in p] == ["create"] and "create_text_with_owner" in p[0].text, p)
 
 
+STYLE_WRITES = (
+    "let _ = dom.world_mut().insert_one(e, style);",
+    "world.insert(e, (Mark, child_style.clone()));",
+    "world.insert_one(e, ComputedStyle::default());",
+    "world.insert_one(e, get_style(dom, p));",
+    "dom.put_style_output(e, style);",
+    "dom.edit_style_output::<ComputedStyle>(e, f);",
+    "let _ = world.remove_one::<ComputedStyle>(e);",
+    "let _ = world.remove::<(Mark, ComputedStyle)>(e);",
+    "let s = world.get::<&mut ComputedStyle>(e);",
+    "dom.edit_style_output(e, |s: &mut ComputedStyle| s.order = 1);",
+    "for s in world.query::<&mut elidex_plugin::ComputedStyle>().iter() {}",
+)
+NO_STYLE_WRITES = (
+    "world.insert_one(e, Size(style.width));", "let s = world.get::<&ComputedStyle>(e);", "items.insert(0, run(&style));",
+    "world.insert_one(e, styled);", "let _ = world.remove_one::<Size>(e);",
+)
+
+
+def c_style(case, m=mod):
+    """A write of a computed style is a hit under crates/layout, in production code, and nowhere else."""
+    def hits(path, line, pre=""):
+        d = case.repo(skeleton({path: "%sfn f() {\n    %s\n}\n" % (pre, line)}))
+        return [h.kind for h in m.produce_hits(m.Analysis(d)) if h.path == path]
+    for line in STYLE_WRITES:
+        chk(hits(LX, line) == ["style"], ("layout", line))
+    for line in NO_STYLE_WRITES:
+        chk(hits(LX, line) == [], ("not a write", line))
+    chk(hits(LX, STYLE_WRITES[0], "#[cfg(test)]\n") == [], "a test item")
+    chk(hits("crates/css/y/src/lib.rs", STYLE_WRITES[0]) == [], "the style phase writes styles")
+
+
 def c_ban(case, m=mod, which=None):
     d = case.repo(skeleton({
         LX: ('use elidex_ecs::EcsDom as D;\nuse x::append_child as w;\nfn f() {\n    let f = EcsDom::append_child;\n    EcsDom::append_child(&mut d, a, b);\n'
@@ -576,10 +608,11 @@ class Controls(Scratch):
             self.assertEqual([h.kind for h in p], ["content"], code)
 
     def test_other_style_outputs_are_not_counted(self):
+        path = "crates/css/y/src/lib.rs"
         for code in ("dom.put_style_output(e, style.clone());", "dom.put_style_output::<ComputedStyle>(e, s);",
                      "dom.put_style_output(e, ListItemMarker(t));", "dom.take_style_output::<ListItemMarker>(e);",
                      "dom.edit_style_output(e, |s: &mut ComputedStyle| s.overflow_x = v);"):
-            p, _, _ = fx_hits(self, {LX: "fn f() {\n    %s\n}\n" % code})
+            p, _, _ = fx_hits(self, {path: "fn f() {\n    %s\n}\n" % code})
             self.assertEqual(p, [], code)
 
     def test_C_verb(self): c_verb(self)
@@ -593,6 +626,7 @@ class Controls(Scratch):
     def test_C_query(self): c_query(self)
     def test_C_stmt(self): c_stmt(self)
     def test_C_texture(self): c_texture(self)
+    def test_C_style(self): c_style(self)
     def test_C_ban(self): c_ban(self)
     def test_C_ban_string(self): c_ban_string(self)
     def test_C_ban_repo_n2(self): c_ban_repo_n2(self)
@@ -645,7 +679,7 @@ class Controls(Scratch):
     def test_the_allowlist_shape(self):
         base = [entry for _, entries in FROZEN_LITERAL.values() for entry in entries]
         self.assertEqual((len(base), sum(s == "produce" for s, _, _ in base),
-                          sum(s == "read" for s, _, _ in base)), (29, 12, 17))
+                          sum(s == "read" for s, _, _ in base)), (31, 14, 17))
         rows = mod.load_allowlist(ALLOWLIST) or []
         for key in {row.id for row in rows}:
             self.assertCountEqual([(r.section, r.kind, r.text) for r in rows if r.id == key],
@@ -688,6 +722,10 @@ FROZEN_LITERAL = {
     "E5": ("BX-3", [
         ('produce', 'content', 'dom.put_style_output(entity, TextContent(text.into()));'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
+    ]),
+    "S1": ("BX-4", [
+        ('produce', 'style', 'let _ = dom.world_mut().insert_one(source.node, style);'),
+        ('produce', 'style', '.insert(wrapper, (AnonymousTableMarker, style));'),
     ]),
     "K1": ("BX-3", [
         ('read', 'read', '.get::<&crate::PseudoElementMarker>(child)'),
@@ -903,6 +941,17 @@ class Mutants(Scratch):
         rev = re.compile(r"create_(?:element|text|comment|document)[_a-z]*\(|spawn_node[_a-z]*\(|\.spawn\(")
         with mock.patch.object(mod, "CREATOR_RE", rev):
             self.red(c_texture)
+
+    def test_M_style(self):
+        """Each part of the rule for computed styles is needed."""
+        never = re.compile(r"(?!)")
+        for name in ("STYLE_ARG_RE", "STYLE_BORROW_RE", "STYLE_REMOVE_RE"):
+            with mock.patch.object(mod, name, never):
+                self.red(c_style)
+        with mock.patch.object(mod, "STYLE_ARG_RE", re.compile(r"style")):
+            self.red(c_style)
+        with mock.patch.object(mod, "STYLE_PATH", "crates"):
+            self.red(c_style)
 
     def test_M_ban(self):
         for which, fn in (("N1", "n1_findings"), ("N3", "n3_findings")):
