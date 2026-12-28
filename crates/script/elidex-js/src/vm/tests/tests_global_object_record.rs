@@ -280,7 +280,7 @@ fn window_global_object_has_exactly_the_listed_properties() {
                 &[
                     ACCESSOR_PROBE,
                     "name",
-                    "origin isSecureContext crossOriginIsolated originAgentCluster",
+                    "origin",
                     WINDOW_COMPAT_ATTRIBUTES,
                     &window_handlers(),
                 ],

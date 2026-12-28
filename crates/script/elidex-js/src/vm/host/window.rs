@@ -22,10 +22,10 @@
 //! (`innerWidth` / `scrollX` / `devicePixelRatio` / …), the scroll
 //! methods (`scrollTo` / `scrollBy`), and the WindowProxy iframe
 //! accessors (`self` / `parent` / `frames` / `frameElement` /
-//! `opener` / `length` / `closed`, WHATWG HTML §7.2.2).
+//! `opener` / `length` / `closed`, WHATWG HTML §7.2.2), and
+//! `isSecureContext` / `crossOriginIsolated` / `originAgentCluster`.
 //!
-//! `window`, `document`, `location`, `top`, `name`, `origin`,
-//! `isSecureContext`, `crossOriginIsolated`, `originAgentCluster`, the compat
+//! `window`, `document`, `location`, `top`, `name`, `origin`, the compat
 //! `status` / `clientInformation` pair and the event handler attributes are own
 //! accessors of `globalThis`
 //! ([`install_window_own_members`](crate::vm::VmInner::install_window_own_members)).
@@ -502,9 +502,9 @@ impl VmInner {
 
     /// Define the own accessor properties of a Window's global object:
     /// `window`, `document`, `location` and `top`, which are
-    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name`, the
-    /// attributes of [`WINDOW_OWN_ACCESSORS`] and, with compat, of
-    /// `WINDOW_COMPAT_OWN_ACCESSORS`, and the event handler attributes.
+    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name`, `origin`, with
+    /// compat the attributes of `WINDOW_COMPAT_OWN_ACCESSORS`, and the event
+    /// handler attributes.
     /// Web IDL §3.8 puts the regular members of a `[Global]` interface on the
     /// object itself; these are own so that a script's global declaration
     /// meets the real descriptor.
@@ -555,10 +555,22 @@ impl VmInner {
             &WindowSetter::Native(native_window_set_name),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        self.define_window_attributes(WINDOW_OWN_ACCESSORS);
+        self.define_window_accessor(
+            "origin",
+            native_window_get_origin,
+            &WindowSetter::Replaceable,
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
         #[cfg(feature = "compat-webapi")]
         if self.installs(WebApiSpecLevel::Legacy) {
-            self.define_window_attributes(WINDOW_COMPAT_OWN_ACCESSORS);
+            for &(name, getter, ref setter) in WINDOW_COMPAT_OWN_ACCESSORS {
+                self.define_window_accessor(
+                    name,
+                    getter,
+                    setter,
+                    shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+                );
+            }
         }
         // Event-handler IDL attributes (WHATWG HTML §8.1.8.2.1): Window
         // mixes in GlobalEventHandlers + WindowEventHandlers.  Both
@@ -573,18 +585,6 @@ impl VmInner {
                 elidex_script_session::HandlerScope::Window,
             ],
         );
-    }
-
-    /// Define regular attributes of `Window` on the global object.
-    fn define_window_attributes(&mut self, attributes: &[WindowAttribute]) {
-        for &(name, getter, ref setter) in attributes {
-            self.define_window_accessor(
-                name,
-                getter,
-                setter,
-                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
-            );
-        }
     }
 
     fn define_window_accessor(
@@ -653,37 +653,10 @@ enum WindowSetter {
     Native(super::super::NativeFn),
 }
 
-/// A `Window` attribute: its name, getter and setter.
-type WindowAttribute = (&'static str, super::super::NativeFn, WindowSetter);
-
-/// Own accessors of the global object, so that a script's global declaration
-/// of one of the names reaches its setter (Web IDL §3.8).
-const WINDOW_OWN_ACCESSORS: &[WindowAttribute] = &[
-    (
-        "origin",
-        native_window_get_origin,
-        WindowSetter::Replaceable,
-    ),
-    (
-        "isSecureContext",
-        native_window_get_is_secure_context,
-        WindowSetter::NoSetter,
-    ),
-    (
-        "crossOriginIsolated",
-        native_window_get_cross_origin_isolated,
-        WindowSetter::NoSetter,
-    ),
-    (
-        "originAgentCluster",
-        native_window_get_origin_agent_cluster,
-        WindowSetter::NoSetter,
-    ),
-];
-
-/// The same for the `Legacy` attributes.
+/// The `Legacy` attributes: own accessors of the global object, so that a
+/// script's global declaration of one of the names reaches its setter.
 #[cfg(feature = "compat-webapi")]
-const WINDOW_COMPAT_OWN_ACCESSORS: &[WindowAttribute] = &[
+const WINDOW_COMPAT_OWN_ACCESSORS: &[(&str, super::super::NativeFn, WindowSetter)] = &[
     (
         "status",
         native_window_get_status,
@@ -700,6 +673,11 @@ const WINDOW_COMPAT_OWN_ACCESSORS: &[WindowAttribute] = &[
 // `pageXOffset` / `pageYOffset` are spec aliases for `scrollX` / `scrollY`;
 // they share the same getter.  `screen` / `visualViewport` answer a cached
 // `[SameObject]` singleton.
+//
+// The attributes without a setter are here and not on the global object, where
+// Web IDL §3.8 puts them: a `var` initializer writes with the strict
+// instructions, so on the object it would throw and stop a script that is not
+// strict (`#11-webidl-global-interface-members-own`).
 //
 // The WindowProxy accessors of WHATWG HTML §7.2.2 are here except `top`,
 // which is an own accessor of the global object.  Slot ownership per getter:
@@ -736,6 +714,21 @@ const WINDOW_ACCESSORS: &[(&str, super::super::NativeFn, WindowSetter)] = {
         ),
         ("length", native_window_get_length, Replaceable),
         ("closed", native_window_get_closed, NoSetter),
+        (
+            "isSecureContext",
+            native_window_get_is_secure_context,
+            NoSetter,
+        ),
+        (
+            "crossOriginIsolated",
+            native_window_get_cross_origin_isolated,
+            NoSetter,
+        ),
+        (
+            "originAgentCluster",
+            native_window_get_origin_agent_cluster,
+            NoSetter,
+        ),
         ("screen", native_window_get_screen, Replaceable),
         (
             "visualViewport",

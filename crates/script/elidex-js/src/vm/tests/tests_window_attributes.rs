@@ -36,16 +36,20 @@ fn with_window(f: impl FnOnce(&mut Vm)) {
     with_window_at("https://example.com/", f);
 }
 
-/// Script helpers: `thrown` is what a call throws, `own(name)` the descriptor.
+/// Script helpers: `thrown` is what a call throws, `own(name)` the descriptor on
+/// the global object, `descriptor(name)` that or the one on its prototype.
 const HELPERS: &str = "'use strict';
     globalThis.thrown = (f) => {
         try { f(); return 'nothing'; } catch (e) { return e.name; }
     };
     globalThis.own = (name) => Object.getOwnPropertyDescriptor(globalThis, name);
+    globalThis.descriptor = (name) =>
+        own(name) || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(globalThis), name);
 ";
 
+/// `source` runs in a block, so that one page can run several.
 fn check(vm: &mut Vm, source: &str, expected: &str) {
-    assert_eval_string(vm, &format!("{HELPERS}{source}"), expected);
+    assert_eval_string(vm, &format!("{HELPERS}{{ {source} }}"), expected);
 }
 
 const VALUES: &str = "[origin, isSecureContext, crossOriginIsolated, originAgentCluster].join()";
@@ -83,10 +87,11 @@ fn a_sandboxed_document_has_an_opaque_origin() {
     });
 }
 
-/// The core attributes and, with `compat-webapi`, the compat ones are own
-/// enumerable configurable accessors (Web IDL §3.8).
+/// Enumerable configurable accessors: with a setter, own ones of the global
+/// object (Web IDL §3.8); without one, on `Window.prototype` until
+/// `#11-webidl-global-interface-members-own`.
 #[test]
-fn attributes_are_own_accessors() {
+fn attributes_are_accessors() {
     with_window(|vm| {
         let mut names = vec![
             ("origin", true),
@@ -99,8 +104,8 @@ fn attributes_are_own_accessors() {
         }
         for (name, settable) in names {
             let source = format!(
-                "const d = own('{name}');
-                 [d.enumerable, d.configurable, d.get.name, d.get.length,
+                "const d = descriptor('{name}');
+                 [own('{name}') !== undefined, d.enumerable, d.configurable, d.get.name, d.get.length,
                   d.set === undefined ? 'none' : d.set.name + ' ' + d.set.length].join()"
             );
             let setter = if settable {
@@ -108,7 +113,11 @@ fn attributes_are_own_accessors() {
             } else {
                 "none".to_string()
             };
-            check(vm, &source, &format!("true,true,get {name},0,{setter}"));
+            check(
+                vm,
+                &source,
+                &format!("{settable},true,true,get {name},0,{setter}"),
+            );
         }
     });
 }
@@ -141,7 +150,7 @@ fn accessors_check_the_receiver() {
         }
         for name in names {
             let source = format!(
-                "const d = own('{name}');
+                "const d = descriptor('{name}');
                  const out = [thrown(() => d.get.call({{}})), thrown(() => d.get.call(undefined)),
                      thrown(() => d.get.call(null))];
                  if (d.set) {{
@@ -187,6 +196,22 @@ fn a_var_declaration_reaches_the_setter() {
         check(vm, "var origin = 5; String(origin === 5)", "true");
         #[cfg(feature = "compat-webapi")]
         check(vm, "var status = 1; String(status === '1')", "true");
+    });
+}
+
+/// A script that declares a read-only attribute's name goes on.
+#[test]
+fn a_var_of_a_read_only_attribute_does_not_throw() {
+    with_window(|vm| {
+        for name in [
+            "isSecureContext",
+            "crossOriginIsolated",
+            "originAgentCluster",
+        ] {
+            vm.eval(&format!("var {name} = 1; globalThis.after = '{name}';"))
+                .unwrap();
+            assert_eval_string(vm, "after", name);
+        }
     });
 }
 
