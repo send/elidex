@@ -136,7 +136,7 @@ fn details_set_open(
             &[JsValue::String(attr_sid), JsValue::String(empty_sid)],
         )?;
     } else {
-        invoke_dom_api(ctx, "removeAttribute", entity, &[JsValue::String(attr_sid)])?;
+        super::element_attrs::attr_remove(ctx, entity, "open");
     }
     // 3. State unchanged → skip exclusion + ToggleEvent dispatch.
     //    The attribute mutation above has already normalised the
@@ -170,7 +170,7 @@ fn details_set_open(
         Vec::new()
     };
     // 5. Close each snapshot sibling + fire ToggleEvent on it.  Use
-    //    the raw `removeAttribute` DOM call (NOT the JS setter) so
+    //    the wrapper-aware removal helper (NOT the JS setter) so
     //    we don't re-enter `details_set_open` recursively — exclusion
     //    is a direct attribute mutation per HTML §4.11.1.
     //
@@ -196,12 +196,7 @@ fn details_set_open(
         if !still_open {
             continue;
         }
-        invoke_dom_api(
-            ctx,
-            "removeAttribute",
-            sibling,
-            &[JsValue::String(attr_sid)],
-        )?;
+        super::element_attrs::attr_remove(ctx, sibling, "open");
         let _cancelled = dispatch_toggle_event(ctx, sibling, "open", "closed")?;
     }
     // 6. Fire ToggleEvent on self with the appropriate state pair.

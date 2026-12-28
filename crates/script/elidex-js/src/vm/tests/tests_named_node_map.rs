@@ -459,7 +459,7 @@ fn detached_attribute_moves_and_replaces_by_identity() {
                 old.ownerElement === null && old.value === 'old' &&
                 dst.getAttributeNode('x') === a && a.ownerElement === dst && a.value === 'later' &&
                 q.length === 2 && q[0].oldValue === 'old' && q[1].oldValue === 'new';
-            src.setAttributeNode(old);
+            ok = ok && src.setAttributeNode(old) === null;
             String(ok && src.getAttributeNode('x') === old && old.ownerElement === src)
         "
         ));
@@ -834,22 +834,21 @@ fn attr_wrapper_cache_survives_unbind_until_document_release() {
     vm.eval(
         "var d = document.createElement('div'); \
          d.setAttribute('id', 'x'); \
-         d.getAttributeNode('id');",
+         d.classList; d.dataset; d.getAttributeNode('id');",
     )
     .unwrap();
     assert!(
         count_wrapper_kind(&vm, WrapperKind::Attr) > 0,
         "Attr wrappers should be interned after getAttributeNode"
     );
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::ClassList), 1);
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::Dataset), 1);
     vm.unbind();
     assert_eq!(
         count_wrapper_kind(&vm, WrapperKind::Attr),
         1,
         "the document still owns this Attr registration"
     );
-    vm.release_document_state();
-    assert_eq!(count_wrapper_kind(&vm, WrapperKind::Attr), 0);
-    assert!(vm.inner.attr_states.is_empty());
     assert_eq!(
         count_wrapper_kind(&vm, WrapperKind::ClassList),
         0,
@@ -860,6 +859,9 @@ fn attr_wrapper_cache_survives_unbind_until_document_release() {
         0,
         "Dataset wrappers must be cleared after unbind"
     );
+    vm.release_document_state();
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::Attr), 0);
+    assert!(vm.inner.attr_states.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -989,3 +991,5 @@ fn removed_selected_attribute_can_move_to_another_option() {
         );
     }
 }
+
+mod removal;

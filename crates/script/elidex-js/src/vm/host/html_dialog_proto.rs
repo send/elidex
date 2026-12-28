@@ -170,7 +170,8 @@ fn dialog_set_open(
             .dom()
             .world_mut()
             .remove_one::<IsModalDialog>(entity);
-        invoke_dom_api(ctx, "removeAttribute", entity, &[JsValue::String(attr_sid)])
+        super::element_attrs::attr_remove(ctx, entity, "open");
+        Ok(JsValue::Undefined)
     }
 }
 
@@ -334,8 +335,11 @@ fn dialog_close(
     // remove `open` via the chokepoint). Returns whether the dialog was
     // open; we fire `close` (step 13) here iff it was, mirroring the
     // `reset_form` precedent (caller fires the DOM event).
+    let open = ctx.vm.strings.intern("open");
+    let snap = super::element_attrs::snapshot_attr_wrapper(ctx, entity, "open", open);
     let closed = elidex_dom_api::close_the_dialog(ctx.host().dom(), entity, result.as_ref());
     if closed {
+        super::element_attrs::freeze_detached_attr_wrapper(ctx, entity, &snap);
         let close_sid = ctx.vm.well_known.close;
         let _ = super::event_target_dispatch::dispatch_simple_event(
             ctx, entity, close_sid, /*bubbles=*/ false, /*cancelable=*/ false,

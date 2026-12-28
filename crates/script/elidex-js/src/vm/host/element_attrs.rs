@@ -209,6 +209,17 @@ pub(super) fn snapshot_attr_wrapper<'a>(
             v.map(|s| strings.intern_or_alias(empty, s))
         })
     });
+    snapshot_attr_wrapper_with_value(ctx, entity, qname_sid, prev_sid)
+}
+
+/// A caller that already read the attribute (dataset deletion) can
+/// reuse its value without looking up the same DOM attribute again.
+pub(super) fn snapshot_attr_wrapper_with_value(
+    ctx: &NativeContext<'_>,
+    entity: Entity,
+    qname_sid: StringId,
+    prev_sid: Option<StringId>,
+) -> AttrWrapperSnapshot {
     let cached_attr_id = ctx.vm.get_wrapper(WrapperKey::entity_named(
         entity,
         WrapperKind::Attr,
@@ -520,24 +531,33 @@ pub(super) fn set_attribute_node(
         return Err(VmError::type_error("argument is not an Attr".to_owned()));
     };
     let qname = state.qualified_name;
-    let Some(value) = state.detached_value else {
-        // Steps 2 and 4. A live Attr is canonical on its owner.
-        if state.owner != entity {
+    let owner = state.owner;
+    let detached = state.detached_value;
+    let name = ctx.vm.strings.dom_string(qname);
+    let Some(host) = ctx.host_if_bound() else {
+        return Ok(JsValue::Null);
+    };
+    let value = if let Some(value) = detached {
+        value
+    } else if host.dom().has_attribute(owner, &name) {
+        // Steps 2 and 4 apply only to an attribute still on its owner.
+        if owner != entity {
             return Err(VmError::dom_exception(
                 ctx.vm.well_known.dom_exc_in_use_attribute_error,
                 "The attribute belongs to another element".to_owned(),
             ));
         }
         return Ok(JsValue::Object(id));
+    } else {
+        // A removal outside the VM (e.g. a dialog submission) supplies
+        // no snapshot. Match the Attr.value getter on a missing attribute.
+        ctx.vm.invalidate_attr_cache_entry(owner, qname);
+        ctx.vm.well_known.empty
     };
-    let name = ctx.vm.strings.dom_string(qname);
     let value = ctx.vm.strings.dom_string(value);
     let snap = snapshot_attr_wrapper(ctx, entity, &name, qname);
-    let Some(host) = ctx.host_if_bound() else {
-        return Ok(JsValue::Null);
-    };
     // Steps 5–8. A replacement is one write and one notification.
-    let Some(record) = apply_set_attribute(host.dom(), entity, &name, value) else {
+    let Some(record) = apply_set_attribute(ctx.host().dom(), entity, &name, value) else {
         return Ok(JsValue::Null);
     };
     let result = detached_result(ctx, entity, &snap);

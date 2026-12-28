@@ -84,15 +84,15 @@ impl Vm {
             // behaviour regression.
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 use super::wrapper_intern::WrapperKind;
-                if hd.is_bound() {
-                    let dom = hd.dom_shared();
-                    self.inner.attr_states.retain(|_, state| {
-                        state.detached_value.is_some() || dom.world().contains(state.owner)
-                    });
-                }
-                hd.wrapper_store.retain(|key, id| {
+                // Keep a held Attr's own state until GC, even if the
+                // element has gone. Drop only its owner registration.
+                let mut registrations = std::mem::take(&mut hd.wrapper_store);
+                let dom = hd.is_bound().then(|| hd.dom_shared());
+                registrations.retain(|key, id| {
                     key.kind.is_primary()
-                    || (key.kind == WrapperKind::Attr && self.inner.attr_states.contains_key(id))
+                    || (key.kind == WrapperKind::Attr && self.inner.attr_states.get(id).is_some_and(|state| {
+                        dom.is_none_or(|dom| dom.world().contains(state.owner))
+                    }))
                     || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                     // IDs allocated after binding start at this VM's watermark.
                     // This assumes sessions have no IDs preallocated by a different VM.
@@ -109,6 +109,7 @@ impl Vm {
                         WrapperKind::Canvas2dContext | WrapperKind::OffscreenCanvas2dContext
                     )
                 });
+                hd.wrapper_store = registrations;
             }
         }
         // The host bracket also unbinds while unwinding a Rust panic.
@@ -368,9 +369,6 @@ impl Vm {
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
             }
-            // (The Attr identity cache — keyed by `(Entity, StringId)`,
-            // same cross-DOM aliasing risk — is cleared by the unified
-            // `wrapper_store.retain` above.)
             // Drop any signal-slots queued from the previous DOM —
             // their entities live in the old world, so firing
             // slotchange post-rebind would either resolve to a
