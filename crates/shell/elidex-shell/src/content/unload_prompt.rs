@@ -72,6 +72,7 @@ impl ContentState {
         self.paint();
         self.render_owed = true;
         self.send_picture();
+        let _reads_nothing = self.iframes.stop_reading();
         let (answer, answered) = crossbeam_channel::bounded(1);
         self.notify_browser(ContentToBrowser::UnloadPrompt { purpose, answer });
         answered.recv() != Ok(UnloadAnswer::Stay)

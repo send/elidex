@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crossbeam_channel::TryRecvError;
 use elidex_plugin::{SecurityOrigin, Size};
 use elidex_script_session::HostDriver;
 
@@ -63,6 +64,8 @@ pub(super) fn iframe_thread_main(
     // What the parent holds of a new thread (`OutOfProcessIframe::needs_animation_frame`).
     let mut told_wish = true;
     let frame_interval = Duration::from_millis(16);
+    // Open while the parent waits for the user and reads nothing.
+    let mut parent_waits = None;
 
     loop {
         match channel.recv_timeout(message_wait(&pipeline).min(frame_interval)) {
@@ -75,6 +78,7 @@ pub(super) fn iframe_thread_main(
                     let _ = pipeline.unload();
                     break;
                 }
+                BrowserToIframe::ParentWaits(end) => parent_waits = Some(end),
                 BrowserToIframe::Shutdown => break,
                 BrowserToIframe::Activate { .. } => {}
                 BrowserToIframe::VisibilityChanged {
@@ -160,7 +164,13 @@ pub(super) fn iframe_thread_main(
                     .send(IframeToBrowser::RequestFrame(pipeline.generation))
                     .is_ok();
             }
-            render_and_send(&mut pipeline, channel);
+            pipeline.render_after_tasks();
+            // The wait has no limit, and unread lists would pile up. The first frame after it
+            // sends the current one.
+            parent_waits = parent_waits.filter(|end| end.try_recv() == Err(TryRecvError::Empty));
+            if parent_waits.is_none() {
+                send_list(&pipeline, channel);
+            }
         }
 
         // After the render, whose style pass can start an animation.
@@ -186,15 +196,6 @@ fn answer_before_unload(
     } else {
         let _ = answer.send(FrameAnswer::Continue);
     }
-}
-
-/// Render what the tasks changed and send the parent the display list.
-fn render_and_send(
-    pipeline: &mut crate::PipelineResult,
-    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-) {
-    pipeline.render_after_tasks();
-    send_list(pipeline, channel);
 }
 
 /// Send the parent the document's display list.

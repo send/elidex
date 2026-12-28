@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use elidex_ecs::Entity;
 use elidex_net::broker::{spawn_network_process, NetworkHandle, NetworkProcessHandle};
-use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_plugin::{CssColor, SandboxingFlagSet, SecurityOrigin};
 use elidex_script_session::{HostDriver, NavigableId, WindowRoutes};
 
 use super::*;
+use crate::content::picture_tests::paints;
 use crate::content::test_support::{
     base, build_test_content_state_with_network, build_test_content_state_with_url, capture_routes,
     entity, eval, in_process_entry, send, serve_page, synth_loaded, url,
@@ -691,6 +692,83 @@ fn a_frame_thread_that_wants_a_prompt_stands_still() {
     assert!(!thread.is_finished());
     drop(end);
     assert_ends(thread);
+}
+
+/// A started frame thread whose document adds a red box and starts an animation when it gets a
+/// message.
+fn changing_thread() -> OutOfProcessIframe {
+    let script = "addEventListener('message', () => {
+        const style = document.createElement('style');
+        style.textContent = '@keyframes k { to { opacity: 0 } } p { animation: k 20s infinite }';
+        const box = document.createElement('div');
+        box.setAttribute('style', 'height: 20px; background: red');
+        document.body.append(style, box, document.createElement('p'));
+    });";
+    let IframeHandle::OutOfProcess(frame) = posting_thread(script).handle else {
+        panic!("expected a frame in a thread");
+    };
+    let (routes, _posted) = capture_routes();
+    let visible = true;
+    let activate = BrowserToIframe::Activate { visible, routes };
+    frame.channel.send(activate).unwrap();
+    frame
+}
+
+/// C12h: while the parent waits for the user, a frame thread that goes on sends no list, but
+/// its other messages. What changed meanwhile comes after the wait, although nothing else
+/// happens in the frame.
+#[test]
+fn a_frame_thread_sends_no_list_while_the_parent_waits() {
+    let frame = changing_thread();
+    // Whether the next list has the box.
+    let next_list = || loop {
+        let message = frame.channel.recv_timeout(Duration::from_secs(20)).unwrap();
+        if let IframeToBrowser::Picture(update) = message {
+            break paints(update.page.as_ref().unwrap(), CssColor::RED);
+        }
+    };
+    assert!(!next_list());
+
+    let (end, open) = crossbeam_channel::bounded(0);
+    frame
+        .channel
+        .send(BrowserToIframe::ParentWaits(open))
+        .unwrap();
+    // The answer to a later message: the thread knows of the wait.
+    let answer = ask(&frame.channel).recv_timeout(Duration::from_secs(20));
+    assert!(matches!(answer, Ok(FrameAnswer::Continue)));
+    while frame.channel.try_recv().is_ok() {}
+    let change = BrowserToIframe::TestWindowMessage {
+        data: "1".to_owned(),
+        origin: "https://example.com".to_owned(),
+    };
+    frame.channel.send(change).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let unread: Vec<_> = std::iter::from_fn(|| frame.channel.try_recv().ok()).collect();
+    let is_list = |message: &IframeToBrowser| matches!(message, IframeToBrowser::Picture(_));
+    assert!(!unread.iter().any(is_list));
+    let is_wish = |m: &IframeToBrowser| matches!(m, IframeToBrowser::WantsAnimationFrame(true));
+    assert!(unread.iter().any(is_wish));
+
+    drop(end);
+    assert!(next_list(), "the change comes after the wait");
+    frame.channel.send(BrowserToIframe::Shutdown).unwrap();
+    assert_ends(frame.thread.unwrap());
+}
+
+/// C12i: without a prompt a frame thread sends a list at each frame, read or not. The parent
+/// that reads now and then gets the newest one.
+#[test]
+fn a_frame_thread_sends_its_list_at_each_frame() {
+    let frame = changing_thread();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    // More than its other messages can be: nothing is animated here.
+    while frame.channel.len() < 10 {
+        assert!(Instant::now() < deadline, "{}", frame.channel.len());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    frame.channel.send(BrowserToIframe::Shutdown).unwrap();
+    assert_ends(frame.thread.unwrap());
 }
 
 /// C12g: the parent ends, as by a panic, after the frame has answered and before it reads the

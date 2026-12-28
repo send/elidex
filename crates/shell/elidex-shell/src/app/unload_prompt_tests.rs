@@ -658,6 +658,15 @@ fn mouse(state: ElementState) -> WindowEvent {
     }
 }
 
+/// The modifier of the browser's shortcuts.
+fn primary() -> ModifiersState {
+    if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    }
+}
+
 /// Input that starts something: a move, a press, a wheel and a key.
 fn start_input(app: &mut App, position: PhysicalPosition<f64>) {
     let device_id = DeviceId::dummy();
@@ -687,14 +696,8 @@ fn input_that_starts_something_is_dropped_while_a_prompt_is_open() {
     assert!(received(&it.page).is_empty());
     assert!(!it.app.cursor_in_content, "the page was not told");
 
-    let primary = if cfg!(target_os = "macos") {
-        ModifiersState::SUPER
-    } else {
-        ModifiersState::CONTROL
-    };
-    it.app.modifiers = Modifiers::from(primary);
-    it.app
-        .handle_key("w".to_owned(), "KeyW".to_owned(), true, false, false);
+    it.app.modifiers = Modifiers::from(primary());
+    assert!(it.app.press_shortcut("w"));
     assert!(matches!(received(&it.page)[..], [BrowserToContent::Close]));
     assert_eq!(it.answered.try_recv(), Ok(Stay));
 
@@ -737,5 +740,39 @@ fn input_that_ends_something_is_sent_while_a_prompt_is_open() {
             ]
         ));
         assert_eq!(it.answered.try_recv(), Err(TryRecvError::Empty));
+    }
+}
+
+/// C25d: the shortcuts are taken before the chrome sees the key, so they work while a button
+/// of the prompt or the address bar has the focus. The keys that edit text are left to it.
+#[test]
+fn a_shortcut_is_taken_before_the_chrome_and_an_editing_key_is_not() {
+    for address_focused in [false, true] {
+        let mut it = prompted();
+        tab(&mut it.app, it.id).chrome.address_focused = address_focused;
+        for (mods, keys) in [
+            (primary(), &["a", "c", "v", "x", "z", "ArrowLeft"][..]),
+            (ModifiersState::empty(), &["a", "w", "Backspace", "Tab"]),
+        ] {
+            it.app.modifiers = Modifiers::from(mods);
+            for key in keys {
+                assert!(!it.app.press_shortcut(key), "{mods:?} {key}");
+            }
+        }
+        assert!(received(&it.page).is_empty());
+
+        it.app.modifiers = Modifiers::from(ModifiersState::ALT);
+        assert_eq!(it.app.press_shortcut("ArrowLeft"), !address_focused);
+        let got = received(&it.page);
+        if address_focused {
+            assert!(got.is_empty());
+        } else {
+            assert!(matches!(got[..], [BrowserToContent::GoBack]));
+        }
+
+        it.app.modifiers = Modifiers::from(primary());
+        assert!(it.app.press_shortcut("w"));
+        assert!(matches!(received(&it.page)[..], [BrowserToContent::Close]));
+        assert_eq!(it.answered.try_recv(), Ok(Stay));
     }
 }

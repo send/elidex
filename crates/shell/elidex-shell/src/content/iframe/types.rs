@@ -74,6 +74,8 @@ pub enum BrowserToIframe {
     /// Fire `beforeunload` at the document, then answer. A thread that ends without an
     /// answer closes the channel.
     BeforeUnload(crossbeam_channel::Sender<FrameAnswer>),
+    /// The parent waits for the user and reads nothing until the other end is dropped.
+    ParentWaits(crossbeam_channel::Receiver<std::convert::Infallible>),
     /// Unload the document and end the thread.
     Unload,
     /// Destroy the document without any event and end the thread.
