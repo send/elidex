@@ -139,6 +139,25 @@ fn contents_slots_pass_effective_display_and_keep_slot_inheritance() {
     assert!(dom.world().get::<&ComputedStyle>(suppressed).is_err());
 }
 
+/// The children of a slot are items of the grid around it: assigned nodes and fallback content.
+#[test]
+fn slotted_and_fallback_children_of_a_shadow_grid_are_items() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = child(&mut dom, body, "div");
+    let assigned = child(&mut dom, host, "span");
+    let css = "section {display:grid} slot {display:contents} b {display:inline}";
+    let root = setup_shadow_with_style(&mut dom, host, css);
+    let grid = child(&mut dom, root, "section");
+    child(&mut dom, grid, "slot");
+    let empty = child(&mut dom, grid, "slot");
+    dom.set_attribute(empty, "name", "empty");
+    let fallback = child(&mut dom, empty, "b");
+    resolve(&mut dom, "span {display:inline}");
+    for node in [assigned, fallback] {
+        assert_eq!(get_style(&dom, node).display, Display::Block);
+    }
+}
+
 #[test]
 fn shadow_and_assigned_html_use_the_document_rem_basis() {
     let (mut dom, _, _, body) = build_simple_dom();
