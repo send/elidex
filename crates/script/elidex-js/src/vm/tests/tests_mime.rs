@@ -34,7 +34,7 @@ fn file_reader_mime_record() {
 #[test]
 fn mime_record_response_blob_text() {
     let mut vm = fr_vm();
-    vm.eval(r#"
+    vm.eval(r"
         const response = new Response(new Uint8Array([0x82, 0xa0]).buffer, {
             headers: [['Content-Type', 'a/b'], ['Content-Type', 'text/plain;charset=shift_jis'], ['Content-Type', 'Text/Plain']]
         });
@@ -44,7 +44,7 @@ fn mime_record_response_blob_text() {
             reader.onload = () => { globalThis.text = reader.result; };
             reader.readAsText(blob);
         });
-    "#).unwrap();
+    ").unwrap();
     for (key, expected) in [("kind", "text/plain;charset=shift_jis"), ("text", "あ")] {
         let Some(JsValue::String(id)) = vm.get_global(key) else {
             panic!("{key}")
