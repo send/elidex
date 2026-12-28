@@ -53,7 +53,11 @@ fn setup_frame(body: &str) -> (ContentState, Browser, Entity) {
         mods: ModifierState::default(),
         placement_seq: 0,
     };
-    assert!(try_route_click_to_iframe(&mut state, frame, &click));
+    let hit = elidex_layout::HitTestResult {
+        entity: frame,
+        point: click.point,
+    };
+    assert!(try_route_click_to_iframe(&mut state, &hit, &click));
     state.re_render();
     drain_browser(&browser);
     (state, browser, frame)

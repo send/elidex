@@ -2,7 +2,7 @@
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_form::{FormControlKind, FormControlState, KeyAction};
-use elidex_layout::HitTestQuery;
+use elidex_layout::{HitTestQuery, HitTestResult};
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
 use elidex_script_session::DispatchEvent;
@@ -46,7 +46,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
 
     // Route clicks on iframe elements to the iframe's own DOM.
     // Events do not bubble out of iframe boundaries (WHATWG HTML).
-    if try_route_click_to_iframe(state, hit_entity, click) {
+    if try_route_click_to_iframe(state, &hit, click) {
         state.re_render();
         state.send_picture();
         return;
@@ -748,13 +748,14 @@ pub(super) fn reconcile_focused_iframe(state: &mut ContentState) {
 /// event boundary).
 pub(super) fn try_route_click_to_iframe(
     state: &mut ContentState,
-    hit_entity: elidex_ecs::Entity,
+    hit: &HitTestResult,
     click: &crate::ipc::MouseClickEvent,
 ) -> bool {
     use super::iframe::{click_event_types, mouse_event_init_from_click};
     use super::iframe::{BrowserToIframe, IframeHandle};
 
-    let offset = state
+    let hit_entity = hit.entity;
+    let origin = state
         .pipeline
         .dom
         .world()
@@ -763,12 +764,11 @@ pub(super) fn try_route_click_to_iframe(
         .map(|lb| lb.content.origin)
         .unwrap_or_default();
 
+    // The content box of the element is the viewport of the frame.
+    let point = elidex_plugin::Point::new(hit.point.x - origin.x, hit.point.y - origin.y);
     let local_click = crate::ipc::MouseClickEvent {
-        point: elidex_plugin::Point::new(click.point.x - offset.x, click.point.y - offset.y),
-        client_point: elidex_plugin::Point::new(
-            click.client_point.x - f64::from(offset.x),
-            click.client_point.y - f64::from(offset.y),
-        ),
+        point,
+        client_point: point.to_f64(),
         button: click.button,
         mods: click.mods,
         // Pass through the parent's placement seq. The child iframe is a separate

@@ -253,6 +253,60 @@ fn a_press_in_a_frame_of_this_thread_moves_the_cursor() {
     assert_eq!(child(&mut state, self::field).1, 0);
 }
 
+/// A scrolled page with a frame whose document is a textarea at the origin.
+/// Returns the origin of the frame's viewport in the viewport of the page.
+fn setup_frame_in_scrolled_page() -> (ContentState, Browser, Entity, Point) {
+    let (mut state, browser) = build_test_content_state(
+        "<!doctype html><body><div style='height: 1000px'></div>\
+         <iframe id=frame style='display: block; width: 400px; height: 200px; border: 0' \
+         srcdoc=\"<!doctype html><body style='margin: 0'>\
+         <textarea id=f style='display: block; width: 300px; height: 100px; padding: 0; \
+         border: 0; font: 20px Arial, Liberation Sans, DejaVu Sans, Noto Sans'>ab\ncd</textarea>\">\
+         </iframe><div style='height: 3000px'></div>",
+        CSS,
+    );
+    scroll::handle_wheel(&mut state, Vector::new(0., 900.), Point::new(5., 5.));
+    let scrolled = state.viewport_scroll.scroll_offset;
+    assert!(scrolled.y > 0.);
+    let frame = by_id(&state.pipeline, "frame");
+    let origin = content_box(&state.pipeline, frame).origin - scrolled;
+    (state, browser, frame, origin)
+}
+
+fn frame_pipeline(state: &mut ContentState, frame: Entity) -> &mut PipelineResult {
+    let IframeHandle::InProcess(child) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("the frame is in this thread")
+    };
+    &mut child.pipeline
+}
+
+#[test]
+fn a_press_in_a_frame_follows_the_scroll_of_the_page_around_it() {
+    let (mut state, _browser, frame, origin) = setup_frame_in_scrolled_page();
+    for (x, y, expected) in [(290., 5., 2), (290., 29., 5), (0., 29., 3)] {
+        press(&mut state, origin + Vector::new(x, y));
+        assert_eq!(cursor(frame_pipeline(&mut state, frame)), expected);
+    }
+}
+
+/// CSSOM View §10: `clientX` and `clientY` are relative to the origin of the viewport,
+/// here that of the frame.
+#[test]
+fn a_press_in_a_frame_has_client_coordinates_in_the_viewport_of_the_frame() {
+    let (mut state, _browser, frame, origin) = setup_frame_in_scrolled_page();
+    eval(
+        frame_pipeline(&mut state, frame),
+        "document.getElementById('f').addEventListener('mousedown', function (e) { \
+         this.setAttribute('title', e.clientX + ' ' + e.clientY) });",
+    );
+    press(&mut state, origin + Vector::new(30., 29.));
+    eval(
+        frame_pipeline(&mut state, frame),
+        "const seen = document.getElementById('f').getAttribute('title'); \
+         if (seen !== '30 29') throw Error(seen);",
+    );
+}
+
 #[test]
 fn a_press_in_a_frame_of_another_thread_moves_the_cursor() {
     // The pipeline stands for the one that the thread of the frame owns.

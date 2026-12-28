@@ -182,7 +182,7 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 | `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/caret.rs` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (parent→child point translation) | screen-post-layout | pending-migration | C-3d |
+| `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (hit point → point in the viewport of the frame) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
 ### `elidex-render` — render residual → **C-3e** (29 reader sites, 21 rows)
@@ -430,8 +430,8 @@ per-entity. 7 **identity/lifetime** none. 8 **transform-basis** content size →
 
 ### C-3d — shell iframe click-routing (`event_handlers.rs`, `try_route_click_to_iframe`)
 
-1 **frame** doc-space `content.origin`, subtracted from the parent-frame click point to produce the
-child-frame-local point. 2 **phase** screen-post-layout (hit-test has already resolved `hit_entity`).
+1 **frame** doc-space `content.origin`, subtracted from the doc-space `HitTestResult::point` to produce
+the child-frame-local point. 2 **phase** screen-post-layout (hit-test has already resolved `hit_entity`).
 3 **boxless** ⚠ **does not skip** — `.ok().map(…).unwrap_or_default()` yields a **zero offset**, so a
 boxless iframe still routes the click, untranslated, to the child frame. That is a silent
 wrong-coordinate, not a no-op; C-3 **inherits** it (the seam reports absence faithfully, and
@@ -441,8 +441,8 @@ wrong-coordinate, not a no-op; C-3 **inherits** it (the seam reports absence fai
 `(entity, fragmentainer)` key. `FragmentView::fragmentainer` is `Option<u32>` precisely for it: a
 `None` means the fallback arm supplied the fragment and the column is unknown, so C-3d can detect
 that case instead of keying on a fabricated `0`. 6 **home+shape** `elidex-shell`; per-entity. 7 **identity/lifetime** none. 8
-**transform-basis** pre-transform — a transformed iframe routes clicks against untransformed
-geometry today (inherited, uncited).
+**transform-basis** pre-transform on both sides: `HitTestResult::point` is already without the scroll
+and the transforms under which the iframe is drawn.
 
 ### C-3d — shell lazy-iframe proximity (`iframe/lifecycle.rs:267`, `check_lazy_iframes`)
 
