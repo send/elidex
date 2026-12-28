@@ -400,14 +400,13 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
         PseudoClass::Visited => has_state(ElementState::VISITED),
         // Selectors Level 4 §5.4 delegates :defined to the host language.
         // HTML §4.16.3 uses DOM §4.9’s defined states: uncustomized and custom.
-        // This matcher treats a missing component as a built-in and otherwise
-        // matches only CEState::Custom.
+        // A missing component represents an uncustomized built-in.
         PseudoClass::Defined => {
             match dom
                 .world()
                 .get::<&elidex_custom_elements::CustomElementState>(entity)
             {
-                Ok(state) => matches!(state.state, elidex_custom_elements::CEState::Custom),
+                Ok(state) => state.state.is_defined(),
                 Err(_) => true,
             }
         }
