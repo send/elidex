@@ -254,21 +254,23 @@ pub fn layout_table(
     let structure = structure::table_structure(dom, entity, fixes);
     // The cells are measured once, for the width of the table and for its columns.
     let table_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
-    let fixed = is_fixed(&style, true);
-    let sizes = cell_sizes(dom, fixed, &structure.cells, child_flow, &table_env);
+    let fixed_mode = is_fixed(&style, true);
+    let sizes = cell_sizes(dom, fixed_mode, &structure.cells, child_flow, &table_env);
     if assigned_inline.is_none() {
         // CSS Tables 3 §3.9.1. An `auto` width is at most what the margins, border and padding
         // leave of the containing block: §3.9.1 does not name the margins, and they are those of
         // the wrapper box (CSS 2 §17.4). The maximum limits the width before the content does.
         let content = table_sizes(
-            dom, &style, fixed, child_flow, &structure, &sizes, &table_env,
+            dom, &style, fixed_mode, child_flow, &structure, &sizes, &table_env,
         );
         let axis = AxisSizing::for_box(&style, input.assigned, is_horizontal_wm);
         if axis.specified(inline_reference, i_pb).is_none() {
             let auto = content_inline.min(content.max_content);
             content_inline = axis.constrained(auto, inline_reference, i_pb);
         }
-        content_inline = content_inline.max(content.min_content);
+        if axis.specified(inline_reference, i_pb).is_none() {
+            content_inline = content_inline.max(content.min_content);
+        }
         let solved = inline_geometry(&style, input, i_pb, Some(content_inline)).margin;
         content_origin.x += solved.left - margin.left;
         content_origin.y += solved.top - margin.top;
@@ -464,7 +466,7 @@ pub fn layout_table(
 
     // Determine column widths.
     let col_input = TableColumnInput {
-        fixed,
+        fixed_mode,
         cell_flow: child_flow,
         cells: &cells,
         cell_styles: &cell_styles,

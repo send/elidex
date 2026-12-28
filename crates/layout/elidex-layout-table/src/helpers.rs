@@ -246,12 +246,12 @@ pub(crate) fn column_spacing(style: &ComputedStyle) -> f32 {
 /// ignored" (§3.5.1): there are none.
 pub(crate) fn cell_sizes(
     dom: &mut EcsDom,
-    fixed: bool,
+    fixed_mode: bool,
     cells: &[CellInfo],
     flow: WritingModeContext,
     env: &LayoutEnv<'_>,
 ) -> Vec<CellSizes> {
-    if fixed {
+    if fixed_mode {
         return Vec::new();
     }
     let env = env.deeper_for_cells();
@@ -294,7 +294,7 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
 /// Parameters for column width computation.
 pub(crate) struct TableColumnInput<'a> {
     /// Whether the table is in fixed mode ([`is_fixed`]).
-    pub(crate) fixed: bool,
+    pub(crate) fixed_mode: bool,
     /// The flow the table has as its cells' containing block.
     pub(crate) cell_flow: elidex_plugin::WritingModeContext,
     pub(crate) cells: &'a [CellInfo],
@@ -347,7 +347,7 @@ pub(crate) fn compute_column_widths(
     let is_collapse = params.is_collapse;
     let num_cols = params.num_cols;
     let available_for_cols = params.available_for_cols;
-    if params.fixed {
+    if params.fixed_mode {
         // Fixed table layout: use first row cell widths.
         // Collect (index, &CellInfo) pairs to avoid re-searching for indices.
         let first_row: Vec<(usize, &CellInfo)> = cells

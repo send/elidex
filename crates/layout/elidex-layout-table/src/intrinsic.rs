@@ -23,19 +23,19 @@ pub fn compute_table_intrinsic(
     let flow = env.scroll_limits.flow_for_children(dom, table, style);
     let fixes = crate::fixup::fixes_inside_layout(dom, table);
     let structure = table_structure(dom, table, fixes);
-    let fixed = is_fixed(style, false);
-    let sizes = cell_sizes(dom, fixed, &structure.cells, flow, env);
-    table_sizes(dom, style, fixed, flow, &structure, &sizes, env)
+    let fixed_mode = is_fixed(style, false);
+    let sizes = cell_sizes(dom, fixed_mode, &structure.cells, flow, env);
+    table_sizes(dom, style, fixed_mode, flow, &structure, &sizes, env)
 }
 
 /// The min-content and max-content sizes of the content box of a table on its inline axis (CSS
 /// Tables 3 §3.9.1): GRIDMIN and GRIDMAX, each at least what the captions need (CAPMIN). `sizes`
-/// are the [`cell_sizes`], `flow` is the flow of the cells and `fixed` is as in [`is_fixed`].
+/// are the [`cell_sizes`], `flow` is the flow of the cells and `fixed_mode` is as in [`is_fixed`].
 #[allow(clippy::cast_precision_loss)] // the column count is limited
 pub(crate) fn table_sizes(
     dom: &mut EcsDom,
     style: &ComputedStyle,
-    fixed: bool,
+    fixed_mode: bool,
     flow: WritingModeContext,
     structure: &TableStructure,
     sizes: &[CellSizes],
@@ -44,7 +44,7 @@ pub(crate) fn table_sizes(
     let (cells, num_cols) = (&structure.cells, structure.num_cols);
     // A percentage of the size that is asked is cyclic (CSS Sizing 3 §5.2.1): no width.
     let (col_widths, _, _) = collect_col_info(dom, &structure.children, num_cols, None);
-    let (grid_min, grid_max) = if fixed {
+    let (grid_min, grid_max) = if fixed_mode {
         let sum = fixed_sum(dom, cells, &col_widths);
         (sum, sum)
     } else {
