@@ -1,8 +1,9 @@
 //! Cross-origin iframe thread event loop.
 
+use std::convert::Infallible;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::TryRecvError;
+use crossbeam_channel::{Receiver, TryRecvError};
 use elidex_plugin::{SecurityOrigin, Size};
 use elidex_script_session::HostDriver;
 
@@ -160,17 +161,9 @@ pub(super) fn iframe_thread_main(
         if now.duration_since(last_frame) >= frame_interval {
             last_frame = now;
             if system_visible && !awaiting_frame && pipeline.needs_animation_frame() {
-                awaiting_frame = channel
-                    .send(IframeToBrowser::RequestFrame(pipeline.generation))
-                    .is_ok();
+                awaiting_frame = request_frame(&pipeline, channel);
             }
-            pipeline.render_after_tasks();
-            // The wait has no limit, and unread lists would pile up. The first frame after it
-            // sends the current one.
-            parent_waits = parent_waits.filter(|end| end.try_recv() == Err(TryRecvError::Empty));
-            if parent_waits.is_none() {
-                send_list(&pipeline, channel);
-            }
+            render_and_send(&mut pipeline, channel, &mut parent_waits);
         }
 
         // After the render, whose style pass can start an animation.
@@ -195,6 +188,30 @@ fn answer_before_unload(
         let _ = held.recv();
     } else {
         let _ = answer.send(FrameAnswer::Continue);
+    }
+}
+
+/// Ask the parent for an animation frame. Returns whether an answer can come.
+fn request_frame(
+    pipeline: &crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) -> bool {
+    let request = IframeToBrowser::RequestFrame(pipeline.generation);
+    channel.send(request).is_ok()
+}
+
+/// Render what the tasks changed and send the parent the display list, unless the parent
+/// waits for the user. That wait has no limit, and unread lists would pile up. The first
+/// frame after it sends the current one.
+fn render_and_send(
+    pipeline: &mut crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+    parent_waits: &mut Option<Receiver<Infallible>>,
+) {
+    pipeline.render_after_tasks();
+    parent_waits.take_if(|end| end.try_recv() != Err(TryRecvError::Empty));
+    if parent_waits.is_none() {
+        send_list(pipeline, channel);
     }
 }
 
