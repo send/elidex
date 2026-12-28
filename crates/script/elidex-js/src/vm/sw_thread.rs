@@ -215,7 +215,7 @@ pub(crate) fn run_service_worker(
 
     if let Err(e) = vm.eval(source) {
         let _ = channel.send(SwToContent::Error {
-            message: e.message.clone(),
+            message: e.message.to_string(),
             filename: script_url.to_string(),
             lineno: 0,
             colno: 0,

@@ -69,7 +69,7 @@ impl ErrorClass {
 #[derive(Debug)]
 pub struct VmError {
     pub kind: VmErrorKind,
-    pub message: String,
+    pub message: Box<str>,
 }
 
 /// The kind of VM error.
@@ -139,13 +139,11 @@ impl std::error::Error for VmError {}
 impl From<crate::compiler::CompileError> for VmError {
     fn from(error: crate::compiler::CompileError) -> Self {
         use crate::compiler::CompileErrorKind;
-        Self {
-            kind: match error.kind {
-                CompileErrorKind::Syntax => VmErrorKind::CompileError,
-                CompileErrorKind::ResourceLimit => VmErrorKind::ResourceLimit,
-            },
-            message: error.message,
-        }
+        let kind = match error.kind {
+            CompileErrorKind::Syntax => VmErrorKind::CompileError,
+            CompileErrorKind::ResourceLimit => VmErrorKind::ResourceLimit,
+        };
+        Self::new(kind, error.message)
     }
 }
 
@@ -315,6 +313,13 @@ impl VmInner {
 }
 
 impl VmError {
+    pub(super) fn new(kind: VmErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into().into_boxed_str(),
+        }
+    }
+
     /// Build a VmError carrying a user-thrown JS value.  Used to propagate
     /// `throw expr` and reject-forwarded reasons through the call stack
     /// without coercing them back to strings.
@@ -325,10 +330,7 @@ impl VmError {
     /// Callers that want a richer message (e.g. the value's display form)
     /// can build a `VmError` directly.
     pub fn throw(value: JsValue) -> Self {
-        Self {
-            kind: VmErrorKind::ThrowValue(value),
-            message: "JavaScript value thrown".to_string(),
-        }
+        Self::new(VmErrorKind::ThrowValue(value), "JavaScript value thrown")
     }
 
     /// The thrown JS value, or `undefined` for an error that holds none. For
@@ -341,10 +343,7 @@ impl VmError {
     }
 
     pub fn type_error(message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::TypeError,
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::TypeError, message)
     }
 
     /// Single source of truth for the `"Failed to construct '{name}':
@@ -361,40 +360,28 @@ impl VmError {
     /// not spec-prescribed (§3.7.1 mandates only "throw a TypeError");
     /// matches Chrome's WebIDL surface.
     pub fn illegal_constructor(name: &str) -> Self {
-        Self {
-            kind: VmErrorKind::TypeError,
-            message: format!("Failed to construct '{name}': Illegal constructor"),
-        }
+        Self::new(
+            VmErrorKind::TypeError,
+            format!("Failed to construct '{name}': Illegal constructor"),
+        )
     }
 
     pub fn reference_error(message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::ReferenceError,
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::ReferenceError, message)
     }
 
     pub fn syntax_error(message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::SyntaxError,
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::SyntaxError, message)
     }
 
     pub fn range_error(message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::RangeError,
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::RangeError, message)
     }
 
     /// The resource-limit error (P0 umbrella §4 C-1): kind
     /// [`VmErrorKind::ResourceLimit`], message `STACK_EXHAUSTED_MSG`.
     pub fn resource_limit() -> Self {
-        Self {
-            kind: VmErrorKind::ResourceLimit,
-            message: STACK_EXHAUSTED_MSG.to_string(),
-        }
+        Self::new(VmErrorKind::ResourceLimit, STACK_EXHAUSTED_MSG)
     }
 
     /// True for a [`VmErrorKind::ResourceLimit`] error only — the one test a
@@ -406,17 +393,11 @@ impl VmError {
     }
 
     pub fn uri_error(message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::UriError,
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::UriError, message)
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::InternalError,
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::InternalError, message)
     }
 
     /// Build a DOMException-flavoured `VmError`.  `name` is a
@@ -427,10 +408,7 @@ impl VmError {
     /// `.name` / `.message` / `.code` accessors read from
     /// `VmInner::dom_exception_states` (WebIDL §3.6.8).
     pub fn dom_exception(name: StringId, message: impl Into<String>) -> Self {
-        Self {
-            kind: VmErrorKind::DomException { name },
-            message: message.into(),
-        }
+        Self::new(VmErrorKind::DomException { name }, message)
     }
 }
 

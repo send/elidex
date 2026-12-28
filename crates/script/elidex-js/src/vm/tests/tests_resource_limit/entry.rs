@@ -11,7 +11,7 @@ fn rl_identity_predicates() {
     let rl = VmError::resource_limit();
     assert!(rl.is_resource_limit());
     assert!(matches!(rl.kind, VmErrorKind::ResourceLimit));
-    assert_eq!(rl.message, STACK_EXHAUSTED_MSG);
+    assert_eq!(&*rl.message, STACK_EXHAUSTED_MSG);
     assert_eq!(rl.to_string(), format!("RangeError: {STACK_EXHAUSTED_MSG}"));
     assert!(!VmError::throw(JsValue::Undefined).is_resource_limit());
     assert!(!VmError::range_error(STACK_EXHAUSTED_MSG).is_resource_limit());

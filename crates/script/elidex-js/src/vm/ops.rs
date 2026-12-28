@@ -398,10 +398,10 @@ impl VmInner {
         if self.handle_exception(value, entry_frame_depth) {
             Ok(())
         } else {
-            Err(VmError {
-                kind: VmErrorKind::ThrowValue(value),
-                message: "uncaught throw".into(),
-            })
+            Err(VmError::new(
+                VmErrorKind::ThrowValue(value),
+                "uncaught throw",
+            ))
         }
     }
 
