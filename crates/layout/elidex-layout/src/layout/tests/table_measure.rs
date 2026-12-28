@@ -377,7 +377,7 @@ fn fixed_layout_with_a_width_reads_no_content() {
     check_columns(&[
         (fixed, &[TWO], &[150., 150.]),
         (fixed, &[Col("width:100px", 1), TWO], &[100., 200.]),
-        (fixed, &[Col("width:100px", 2), TWO], &[100., 100.]),
+        (fixed, &[Col("width:100px", 2), TWO], &[150., 150.]),
     ]);
 }
 
