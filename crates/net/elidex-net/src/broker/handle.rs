@@ -781,6 +781,8 @@ mod tests {
                 handle.submit_async(last, Request::default());
                 expected.push(last);
             }
+            // The unregister marker's sender may still be flushing the local reply.
+            broker.shutdown();
             let actual: Vec<_> = handle
                 .drain_events()
                 .into_iter()
@@ -883,6 +885,8 @@ mod ordering_tests {
         root.end();
         let second = FetchId::next();
         handle.submit_async(second, Request::default());
+        // Join the broker in case it claimed the outbox while sending the marker.
+        broker.shutdown();
         let replies = handle.drain_fetch_responses_only();
         assert!(
             matches!(replies.as_slice(), [(a, Err(_)),(b, Err(_))] if *a == first && *b == second),
