@@ -33,7 +33,7 @@ pub(super) enum ScriptKind {
 pub(crate) struct ScriptId(u32);
 
 /// The script beside an exception or a job, in four bytes: not set, no script,
-/// or a script.
+/// or a script.  VM-defined: the width bounds a VM to `u32::MAX - 1` scripts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThrowScript(u32);
 
