@@ -155,10 +155,11 @@ pub fn column_measures(
         // "max-content width": its last term is never the largest.
         let constrained = cell.colspan == 1 && columns[cell.col].constrained;
         let limit = if constrained { 0.0 } else { sizes.max_width };
-        let min = sizes.min_width.max(sanitize_f32(sizes.content.min_content));
-        let content = limit.min(sanitize_f32(sizes.content.max_content));
-        let max = min.max(sizes.width.length()).max(content) + sizes.edges;
-        let min = min + sizes.edges;
+        let min = sizes.min_width.max(sizes.content.min_content);
+        let content = limit.min(sizes.content.max_content);
+        // The edges can make a finite size infinite.
+        let max = sanitize_f32(min.max(sizes.width.length()).max(content) + sizes.edges);
+        let min = sanitize_f32(min + sizes.edges);
         if cell.colspan == 1 {
             let column = &mut columns[cell.col];
             column.min = column.min.max(min);

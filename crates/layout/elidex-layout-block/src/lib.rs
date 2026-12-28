@@ -703,8 +703,9 @@ pub struct LayoutEnv<'a> {
     pub is_probe: bool,
     /// Whether the intrinsic measure may lay out a box.
     pub no_probe: NoProbe,
-    /// Whether the measure is of what a table cell holds: a percentage width is "considered to
-    /// have an auto width" there (CSS Tables 3 §3.8.3). It ends with the environment.
+    /// Whether the measure is of the outer min-content width of a table cell, for what it holds:
+    /// a width that depends on the cell's width is "considered to have an auto width" there
+    /// (CSS Tables 3 §3.8.3). It ends with the environment.
     pub in_cell_question: bool,
     /// Whether the boxes laid out in this environment are children of a cell being measured
     /// ([`LayoutInput::measures_cell`]).
