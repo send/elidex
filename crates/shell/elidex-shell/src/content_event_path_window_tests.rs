@@ -66,7 +66,7 @@ fn bare_listeners_run_when_a_page_and_its_frame_load() {
     state
         .pipeline
         .dom
-        .set_attribute(frame, "srcdoc", &format!("<body>{SCRIPT}</body>"));
+        .set_attribute(frame, "srcdoc", format!("<body>{SCRIPT}</body>"));
     assert!(super::iframe::rescan_iframes_by_diff(&mut state));
     assert_eq!(
         probe_body_attr(&in_process_entry(&state).pipeline, "data-log").as_deref(),

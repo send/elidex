@@ -66,9 +66,9 @@ fn bare_listener_calls_act_on_the_global_object() {
                 "(0, removeEventListener)('x', f)",
             ),
             (
-                "EventTarget.prototype.addEventListener.call(null, 'x', f)",
-                "EventTarget.prototype.dispatchEvent.call(null, event)",
-                "EventTarget.prototype.removeEventListener.call(null, 'x', f)",
+                "globalThis.addEventListener.call(null, 'x', f)",
+                "globalThis.dispatchEvent.call(null, event)",
+                "globalThis.removeEventListener.call(null, 'x', f)",
             ),
             (
                 "(function () { 'use strict'; addEventListener('x', f); })()",
@@ -110,7 +110,7 @@ fn another_receiver_does_not_reach_the_global_object() {
             assert_eval_string(
                 vm,
                 &round_trip(
-                    &format!("EventTarget.prototype.addEventListener.call({receiver}, 'x', f)"),
+                    &format!("globalThis.addEventListener.call({receiver}, 'x', f)"),
                     "dispatchEvent(event)",
                     "0",
                 ),
