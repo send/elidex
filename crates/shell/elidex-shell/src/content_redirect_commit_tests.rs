@@ -407,7 +407,7 @@ fn first_load_commits_the_landed_url_and_back_requests_it() {
     );
     let mut state = super::load_initial_document(
         crate::content::BrowserChannel::new(content, Box::new(|| {})),
-        crate::net_test_support::redirected_page_handle(
+        &crate::net_test_support::redirected_page_handle(
             &[requested.clone(), landed.clone()],
             "<p>first</p>",
         ),
@@ -514,7 +514,7 @@ fn a_redirected_document_has_the_landed_origins_url_and_data() {
         let jar = per_host_data(&storage, [requested, landed]);
         let mut state = super::load_initial_document(
             crate::content::BrowserChannel::new(content, Box::new(|| {})),
-            crate::net_test_support::redirected_page_handle(&chain, WHO_PAGE),
+            &crate::net_test_support::redirected_page_handle(&chain, WHO_PAGE),
             std::sync::Arc::clone(&jar),
             storage,
             requested,

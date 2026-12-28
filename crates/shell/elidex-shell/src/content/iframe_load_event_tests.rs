@@ -84,7 +84,7 @@ fn threaded_frame(state: &mut ContentState) -> (FrameEnd, crate::DocumentGenerat
         "document.body.appendChild(frame('a'));",
     );
     let element = entity(state, "a");
-    let generation = crate::DocumentActivation::new(true).generation;
+    let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     let entry = IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
@@ -210,7 +210,7 @@ fn a_frame_loaded_again_before_the_turn_loads_only_the_new_document() {
 fn a_report_of_another_generation_does_not_load() {
     let (mut state, _browser) = page();
     let (child, generation) = threaded_frame(&mut state);
-    report(&child, crate::DocumentActivation::new(true).generation);
+    report(&child, crate::DocumentGeneration::fresh());
     drain_frames(&mut state);
     fire_frame_loads(&mut state);
     assert_eq!(log(&state), "");
@@ -354,5 +354,5 @@ fn a_navigation_in_a_frame_thread_reports_the_new_document_once() {
             _ => None,
         })
         .collect();
-    assert_eq!(loaded, [activation.generation]);
+    assert_eq!(loaded, [frame.generation]);
 }

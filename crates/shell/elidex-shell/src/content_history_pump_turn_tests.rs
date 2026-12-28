@@ -72,7 +72,7 @@ fn queued_traversal_applies_before_a_held_direct_navigate() {
     // Hold a DIRECT Navigate to a fragment of the back target.
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::Navigate(
+        .push_back(BrowserToContent::Navigate(
             url::Url::parse("https://example.com/a#c").unwrap(),
         ));
 
@@ -144,7 +144,7 @@ fn popstate_staged_pushstate_applied_with_held_navigate_fresh_and_buffered() {
             BrowserToContent::Navigate(url::Url::parse("https://example.com/frompop#nav").unwrap());
         let mut last_frame = std::time::Instant::now();
         let flow = if buffered {
-            state.deferred_reentrant_messages.push(held);
+            state.deferred_reentrant_messages.push_back(held);
             super::event_loop::pump_turn(&mut state, &mut last_frame)
         } else {
             browser.send(held).unwrap();
@@ -391,7 +391,7 @@ fn channel_shutdown_preempts_a_buffer_drain_turn() {
     // A buffered reentrant message awaiting one-per-turn re-delivery.
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::CursorLeft);
+        .push_back(BrowserToContent::CursorLeft);
     // A Shutdown arrives on the channel while the buffer is non-empty.
     browser.send(BrowserToContent::Shutdown).unwrap();
 
@@ -410,7 +410,7 @@ fn channel_shutdown_preempts_a_buffer_drain_turn() {
     );
     assert!(
         matches!(
-            state.deferred_reentrant_messages.first(),
+            state.deferred_reentrant_messages.front(),
             Some(BrowserToContent::CursorLeft)
         ),
         "the exact buffered message is preserved (the Shutdown was surfaced from the channel)"
@@ -435,7 +435,7 @@ fn buffer_drain_preserves_a_probed_non_shutdown_message_in_fifo_order() {
     // `A` is buffered (older); dispatching it (CursorLeft, no hover) is a no-op.
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::CursorLeft);
+        .push_back(BrowserToContent::CursorLeft);
     // `B` (newer, distinct) arrives on the channel during the buffer-drain turn.
     browser
         .send(BrowserToContent::MouseRelease { button: 0 })
@@ -454,7 +454,7 @@ fn buffer_drain_preserves_a_probed_non_shutdown_message_in_fifo_order() {
     );
     assert!(
         matches!(
-            state.deferred_reentrant_messages.first(),
+            state.deferred_reentrant_messages.front(),
             Some(BrowserToContent::MouseRelease { button: 0 })
         ),
         "the buffer now holds B (the newer channel message) for a later turn; A (the older \
@@ -482,7 +482,7 @@ fn channel_shutdown_behind_normal_message_still_preempts() {
     // A buffered reentrant message awaiting one-per-turn re-delivery.
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::CursorLeft);
+        .push_back(BrowserToContent::CursorLeft);
     // The channel holds a normal message AHEAD of the Shutdown — the exact R15 repro. A
     // single `try_recv` probe would observe only the MouseRelease (the channel HEAD).
     browser
@@ -508,7 +508,7 @@ fn channel_shutdown_behind_normal_message_still_preempts() {
     );
     assert!(
         matches!(
-            state.deferred_reentrant_messages.as_slice(),
+            state.deferred_reentrant_messages.make_contiguous(),
             [
                 BrowserToContent::CursorLeft,
                 BrowserToContent::MouseRelease { button: 0 }
@@ -546,7 +546,7 @@ fn buffer_drain_is_bounded_under_channel_flood() {
     // a no-op when delivered at step 4).
     state
         .deferred_reentrant_messages
-        .push(BrowserToContent::CursorLeft);
+        .push_back(BrowserToContent::CursorLeft);
     // Flood the channel with many non-`Shutdown` messages — the intake must NOT drain
     // them unboundedly and starve the buffer front. They are distinct from the front so
     // the assertions can prove the front was delivered (removed).
@@ -574,7 +574,7 @@ fn buffer_drain_is_bounded_under_channel_flood() {
     );
     assert!(
         matches!(
-            state.deferred_reentrant_messages.first(),
+            state.deferred_reentrant_messages.front(),
             Some(BrowserToContent::MouseRelease { button: 0 })
         ),
         "R16 — the buffer FRONT (CursorLeft) was delivered this turn; the buffer now leads \

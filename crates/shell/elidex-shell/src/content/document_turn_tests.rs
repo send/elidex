@@ -73,7 +73,7 @@ fn assert_delivered(work: &str, says: &str, at: Option<&str>, own_thread: bool) 
         answers.push(answer(at, &format!("<script>{script}</script>")));
     }
     let (mut state, _browser) =
-        build_test_content_state_with_network("<body></body>", base(), network(answers));
+        build_test_content_state_with_network("<body></body>", base(), &network(answers));
     eval(&mut state.pipeline, LOG);
     if let Some(at) = at {
         eval(
@@ -169,7 +169,7 @@ fn a_frame_that_the_turn_of_the_parent_removes_runs_no_script() {
                 let (mut state, _browser) = build_test_content_state_with_network(
                     "<body><iframe id=\"f\" srcdoc=\"<p></p>\"></iframe></body>",
                     base(),
-                    network(Vec::new()),
+                    &network(Vec::new()),
                 );
                 let element = entity(&state, "f");
                 let run = if removes {
@@ -232,7 +232,7 @@ fn idle_page() -> (
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
     let (mut state, browser) =
-        build_test_content_state_with_network(IDLE, base(), network(Vec::new()));
+        build_test_content_state_with_network(IDLE, base(), &network(Vec::new()));
     for _ in 0..3 {
         assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
     }
@@ -331,7 +331,7 @@ fn is_painted(by: &str, effect: &str, in_frame: bool) -> bool {
         FIELD.to_owned()
     };
     let (mut state, _browser) =
-        build_test_content_state_with_network(&page, base(), network(Vec::new()));
+        build_test_content_state_with_network(&page, base(), &network(Vec::new()));
     let document = |state: &mut ContentState| -> (String, f64) {
         let pipeline = if in_frame {
             frame(state)
@@ -617,7 +617,7 @@ fn defined_turn(by: &str, succeeds: bool) {
     let (mut state, _browser) = build_test_content_state_with_network(
         "<style>x-box{display:block;width:20px;height:20px;background:red}x-box:defined{display:none}</style><body><x-box></x-box></body>",
         base(),
-        network(vec![answer("https://example.com/data", "x")]),
+        &network(vec![answer("https://example.com/data", "x")]),
     );
     for _ in 0..3 {
         assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());

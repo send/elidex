@@ -4,15 +4,165 @@ pub(crate) use elidex_script_session::DocumentGeneration;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DocumentActivation {
-    pub generation: DocumentGeneration,
     pub visible: bool,
     pub defer_until_registered: bool,
 }
 
 use crate::{PipelineResult, PreEvalFrameState};
 use elidex_navigation::Embedding;
+use elidex_net::broker::NetworkHandle;
 use elidex_plugin::{SandboxingFlagSet, Size};
 use std::{rc::Rc, sync::Arc};
+
+/// The identity and sole receiving endpoint of one document. Only the
+/// identity crosses back to a parent that starts a frame thread.
+pub(crate) struct DocumentInput {
+    generation: DocumentGeneration,
+    handle: NetworkHandle,
+}
+
+#[cfg(test)]
+static_assertions::assert_not_impl_any!(DocumentInput: Clone, Copy);
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REJECT_NEXT: std::cell::Cell<Option<elidex_net::broker::RegistrationError>> =
+        const { std::cell::Cell::new(None) };
+}
+
+impl DocumentInput {
+    pub(crate) fn offline() -> Self {
+        Self {
+            generation: DocumentGeneration::fresh(),
+            handle: NetworkHandle::disconnected(),
+        }
+    }
+
+    /// Consume the accepted candidate. A rejected client cannot be used
+    /// to publish it. The owner can still install a local error document.
+    pub(crate) fn issue<T>(
+        source: &NetworkHandle,
+        candidate: T,
+    ) -> (Self, Result<T, elidex_navigation::LoadError>) {
+        let register = || source.try_create_sibling_handle();
+        #[cfg(test)]
+        let register = || REJECT_NEXT.take().map_or_else(register, Err);
+        match register() {
+            Ok(Some(handle)) => (
+                Self {
+                    generation: DocumentGeneration::fresh(),
+                    handle,
+                },
+                Ok(candidate),
+            ),
+            Ok(None) => (Self::offline(), Ok(candidate)),
+            Err(error) => (
+                Self::offline(),
+                Err(elidex_net::NetError::new(
+                    elidex_net::NetErrorKind::Other,
+                    format!("document registration failed: {error:?}"),
+                )
+                .into()),
+            ),
+        }
+    }
+
+    pub(crate) fn generation(&self) -> DocumentGeneration {
+        self.generation
+    }
+
+    pub(crate) fn into_parts(self) -> (DocumentGeneration, Rc<NetworkHandle>) {
+        (self.generation, Rc::new(self.handle))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(source: &NetworkHandle) -> Self {
+        let (input, result) = Self::issue(source, ());
+        result.unwrap();
+        input
+    }
+}
+
+/// What survived publication. The source stays with the owner only
+/// when registration failed, for another navigation.
+pub(crate) struct PublishedDocument {
+    pub input: DocumentInput,
+    pub loaded: Result<elidex_navigation::LoadedDocument, elidex_navigation::LoadError>,
+    pub retry_source: Option<Rc<NetworkHandle>>,
+}
+
+/// Start after the old document has unloaded. Retirement during either
+/// wait discards the input without building a replacement.
+pub(crate) fn publish_top_level(
+    source: &Rc<NetworkHandle>,
+    accepted: Result<elidex_navigation::AcceptedResponse, elidex_navigation::LoadError>,
+) -> Option<PublishedDocument> {
+    let retirement = source.retirement();
+    if retirement.retired() {
+        return None;
+    }
+    let (input, candidate) = DocumentInput::issue(source, accepted);
+    if retirement.retired() {
+        return None;
+    }
+    let retry_source = candidate.is_err().then(|| retain_source(Rc::clone(source)));
+    let loaded = candidate.flatten().map(|accepted| {
+        elidex_navigation::publish_document(accepted, source, SandboxingFlagSet::unsandboxed())
+    });
+    (!retirement.retired()).then_some(PublishedDocument {
+        input,
+        loaded,
+        retry_source,
+    })
+}
+
+fn retain_source(source: Rc<NetworkHandle>) -> Rc<NetworkHandle> {
+    // Only events sent before cancellation can still arrive, and the next
+    // successful navigation or tab close releases them.
+    drop(source.drain_events());
+    source
+}
+
+impl PipelineResult {
+    pub(crate) fn navigation_source(&self) -> &Rc<NetworkHandle> {
+        self.retry_source.as_ref().unwrap_or(&self.network_handle)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn registration_failure(
+    input: DocumentInput,
+    source: Rc<NetworkHandle>,
+    font_db: Arc<elidex_text::FontDatabase>,
+    cookie_jar: Option<Arc<elidex_net::CookieJar>>,
+    viewport: Size,
+    device_facts: crate::ipc::DeviceFacts,
+    activation: DocumentActivation,
+    frame: Option<PreEvalFrameState>,
+) -> PipelineResult {
+    use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
+    let facts = frame.map_or_else(NavigableFacts::top_level, |frame| NavigableFacts {
+        sandbox_flags: frame.sandbox_flags,
+        credentialless: frame.credentialless,
+        iframe_depth: frame.iframe_depth,
+        referrer: frame.referrer,
+        top_level_creation_url: frame.top_level_creation_url,
+    });
+    let mut result = error_document(
+        facts,
+        LoadFailure::NoResponse,
+        None,
+        font_db,
+        input,
+        Arc::new(crate::create_css_property_registry()),
+        cookie_jar,
+        viewport,
+        device_facts,
+        activation,
+    );
+    result.retry_source = Some(retain_source(source));
+    result
+}
 
 /// Deferred inputs for deriving a (sub-)frame's [`PreEvalFrameState`] **after** the
 /// document loads — used by the URL-loading rebuild (`prepare_url_with_handle`,
@@ -68,9 +218,22 @@ pub fn build_pipeline_from_loaded(
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> PipelineResult {
+    let (input, candidate) = DocumentInput::issue(&network_handle, loaded);
+    let Ok(loaded) = candidate else {
+        return registration_failure(
+            input,
+            network_handle,
+            font_db,
+            cookie_jar,
+            viewport,
+            device_facts,
+            DocumentActivation::new(true),
+            pre_eval_state,
+        );
+    };
     crate::pipeline::build_pipeline_from_loaded_for_activation(
         loaded,
-        network_handle,
+        input,
         font_db,
         cookie_jar,
         web_storage,
@@ -130,18 +293,28 @@ pub(crate) fn prepare_url_with_handle(
         return Ok(None);
     };
     Ok(Some(move || {
-        let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
-        // Derive the frame security from the post-redirect loaded URL: the origin
-        // (and its credentialless/sandbox opaqueness) is a property of the document
-        // that actually loaded, not of the requested URL (F-a/F-c).
         let pre_eval_state = match target {
             UrlLoadTarget::TopLevel => None,
-            UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(&loaded.url)),
+            UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(accepted.url())),
         };
+        let (input, candidate) = DocumentInput::issue(&network_handle, accepted);
+        let Ok(accepted) = candidate else {
+            return registration_failure(
+                input,
+                network_handle,
+                Arc::clone(elidex_text::FontDatabase::system()),
+                Some(cookie_jar),
+                viewport,
+                crate::ipc::DeviceFacts::default(),
+                activation,
+                pre_eval_state,
+            );
+        };
+        let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
         let font_db = Arc::clone(elidex_text::FontDatabase::system());
         crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
-            network_handle,
+            input,
             font_db,
             Some(cookie_jar),
             web_storage,
@@ -210,7 +383,6 @@ impl DocumentActivation {
 
     pub fn new(visible: bool) -> Self {
         Self {
-            generation: DocumentGeneration::fresh(),
             visible,
             defer_until_registered: false,
         }
