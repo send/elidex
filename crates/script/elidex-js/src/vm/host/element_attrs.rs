@@ -383,7 +383,7 @@ pub(super) fn native_element_remove_attribute(
     let name = coerce_resolved_attr_name(ctx, entity, args)?;
     // B2-Slice-1 / F2: route the removal through the record-producing
     // `removeAttribute` handler (chokepoint remove + §4.9 "attributes" record
-    // + `AttrEntityCache` evict + record drain) instead of the bare
+    // + record drain) instead of the bare
     // `attr_remove` chokepoint shim. The VM-local Attr-wrapper snapshot stays
     // here — the engine-independent handler cannot touch the per-VM
     // `attr_states` / wrapper cache (#399: identity bookkeeping is VM-side

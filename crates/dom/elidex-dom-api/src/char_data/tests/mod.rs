@@ -1,4 +1,3 @@
-mod attr;
 mod char_data_methods;
 mod doctype;
 mod document_props;

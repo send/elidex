@@ -11,7 +11,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::components::{AssociatedDocument, AttrEntityCache, FragmentParseRoot};
+use crate::components::{AssociatedDocument, FragmentParseRoot};
 use crate::dom::MutationDispatcher;
 use crate::dom::MAX_ANCESTOR_DEPTH;
 
@@ -36,9 +36,8 @@ pub(super) fn docs(dom: &mut EcsDom) -> Docs {
 }
 
 /// The U1 subtree, every node stamped `X`: `n` with a child, a shadow root
-/// with content, a `<template>` with contents (and a contents child), and one
-/// Attr entity in `n`'s `AttrEntityCache` (the state `GetAttributeNode`'s
-/// materialization leaves). Returns `n` and every node the walk must visit.
+/// with content, a `<template>` with contents (and a contents child).
+/// Returns `n` and every node the walk must visit.
 pub(super) fn x_subtree(dom: &mut EcsDom, x: Entity) -> (Entity, Vec<Entity>) {
     let n = dom.create_element_with_owner(
         "div",
@@ -76,20 +75,7 @@ pub(super) fn x_subtree(dom: &mut EcsDom, x: Entity) -> (Entity, Vec<Entity>) {
         dom.node_document_for_new_nodes(x),
     );
     assert!(dom.append_child(contents, contents_child));
-    let attr = dom.create_attribute("title", dom.node_document_for_new_nodes(x));
-    let mut cache = AttrEntityCache::default();
-    cache.entries.insert("title".into(), attr);
-    assert!(dom.world_mut().insert_one(n, cache).is_ok());
-    let visited = vec![
-        n,
-        child,
-        sr,
-        sr_content,
-        tpl,
-        contents,
-        contents_child,
-        attr,
-    ];
+    let visited = vec![n, child, sr, sr_content, tpl, contents, contents_child];
     (n, visited)
 }
 
@@ -130,17 +116,17 @@ fn u1_link(dom: &mut EcsDom, docs: &Docs, variant: usize, n: Entity) {
     }
 }
 
-// ---- U1 (red): every visited node, the contents and the cached Attr entity
-// are stamped after the link (adopt 3.1, 3.3.1, 3.4): the document `D` for the
+// ---- U1 (red): every visited node, including template contents,
+// is stamped after the link (adopt 3.1, 3.4): the document `D` for the
 // nodes of the tree, the template contents' owner document `f(D)` (HTML §4.12.3
 // *appropriate template contents owner document*; C1 INV-C) for the contents
 // and their nodes; the "into D-contents" variant links under a contents
 // fragment, so every node of `n`'s subtree reads `f(D)` ----
 #[test]
-fn u1_insertion_adopts_subtree_shadow_contents_and_attr() {
+fn u1_insertion_adopts_subtree_shadow_contents() {
     // Per variant (append, insert_before, replace_child, into D-contents):
     // whether each of n, child, shadow root, its content, template, contents,
-    // contents child, Attr reads its expected document.
+    // contents child reads its expected document.
     let mut got = Vec::new();
     let mut expected = Vec::new();
     for variant in 0..4 {
@@ -163,7 +149,7 @@ fn u1_insertion_adopts_subtree_shadow_contents_and_attr() {
             })
             .collect();
         got.push(reads);
-        expected.push(vec![true; 8]);
+        expected.push(vec![true; 7]);
     }
     assert_eq!(got, expected);
 }

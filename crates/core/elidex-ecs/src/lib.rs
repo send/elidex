@@ -42,12 +42,12 @@ pub fn about_srcdoc_url() -> url::Url {
 
 pub(crate) use components::ShadowHost;
 pub use components::{
-    AboutBaseUrl, AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes,
-    BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl,
-    ElementState, IframeData, ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun,
-    InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute,
-    Namespace, NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
-    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    AboutBaseUrl, AnonymousTableMarker, AttributeKey, Attributes, BaseFrozenUrl, ColumnFlowSlice,
+    CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
+    ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
+    IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
+    OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState, ShadowRoot,
+    ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
     TopLevelCreationUrl,
 };
 pub use dom::equality::{

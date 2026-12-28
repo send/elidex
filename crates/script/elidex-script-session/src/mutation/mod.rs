@@ -305,7 +305,7 @@ pub(super) fn empty_record(kind: MutationKind, target: Entity) -> MutationRecord
 ///
 /// Routes the write through the real [`EcsDom::set_attribute`] chokepoint —
 /// the FULL `MutationEvent::AttributeChange` → `ConsumerDispatcher` fan-out +
-/// derived-component reconcile + materialized-`Attr` sync + CE tap (§4.9 steps
+/// derived-component reconcile + CE tap (§4.9 steps
 /// 2–3), all preserved — and builds the §4.9 step-1 "attributes" record from
 /// the `oldValue` the chokepoint surfaces. (This REPLACES the prior buffered
 /// bypass that mutated `Attributes` directly + hand-rolled a partial reconcile,
