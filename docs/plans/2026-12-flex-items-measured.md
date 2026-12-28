@@ -642,9 +642,11 @@ measured, the item on main is 300 wide in each.
 - **W8 is a part of `#11-button-layout`**: `content_sizes_for` (elidex-layout-block, intrinsic/mod.rs) answers with the natural size before it looks at the
   formatter; its comment says that for a `<button>` with flex or grid the measure is the wrong side. PR 5-B asks the formatter for those two, and "replaced" in this
   plan leaves such a button out: it is sized as any flex or grid container, and keeps its probe. A button with another `display` keeps its natural size on both sides, until that slot.
-- **One table shape stays short of the specification**: in a vertical table layout and the measure read different values of `border-spacing`
+- **Two table shapes stay short of the specification**. The first: in a vertical table layout and the measure read different values of `border-spacing`
   (`#11-vertical-table-physical-axes`). A table with two unequal values can be placed wider than its measure. PR 5-0a makes both read one function for the spacing, so that the difference
   is gone before PR 5-A (the test is a row item with such a table); the wrong axis stays with the slot.
+  The second: an orthogonal cell that is a multi-column container keeps its stated size as its minimum, because multi-column layout does not report the size of its contents
+  (`#11-orthogonal-multicol-cell-minimum-is-its-width`); layout and the measure agree there.
 - A grid whose tracks are named only by `grid-template-areas` was on this list. It is not short: 100 needed, 100
   measured.
 - **One shape keeps a number too small by definition**: a container with `column-width` and no `column-count` whose content is
