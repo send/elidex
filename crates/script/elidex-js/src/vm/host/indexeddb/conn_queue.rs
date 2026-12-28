@@ -122,7 +122,8 @@ impl VmInner {
         // VM-defined: the specification gives the events no order.  By id, which
         // is not the order of creation: a collected object's id is given out again.
         listed.sort_unstable_by_key(|id| id.0);
-        let (mut ids, mut facts) = (Vec::new(), Vec::new());
+        let mut ids = Vec::with_capacity(listed.len());
+        let mut facts = Vec::with_capacity(listed.len());
         // A closed one stays closed: `transaction()` refuses it.
         listed.retain(|id| {
             let Some(row) = rows.get(id) else {
