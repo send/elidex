@@ -935,7 +935,7 @@ mod tests {
         let mut state = NetworkProcessState::new(MAX_CONCURRENT_FETCHES);
         let (renderer, _control) = request_tests::registered_renderer(&mut state);
         let cid = renderer.client_id();
-        let end = realtime_tests::sse(&mut state, &renderer, conn_id);
+        let (_, end) = realtime_tests::sse(&mut state, &renderer, conn_id);
         let handle = crate::sse::spawn_cancellable(url, None, None, None, false, end);
         let observer = handle.cancel.clone();
         assert!(!observer.is_cancelled());

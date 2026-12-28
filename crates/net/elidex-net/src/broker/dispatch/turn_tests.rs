@@ -11,7 +11,7 @@ fn sockets(
     use crate::broker::realtime::Feedback;
     let cid = renderer.client_id();
     let (_, _, mut ws) = realtime_tests::socket(state, renderer, id);
-    let mut sse = realtime_tests::sse(state, renderer, id);
+    let (_, mut sse) = realtime_tests::sse(state, renderer, id);
     let event_rx = ws.attach();
     let events = sse.attach();
     for n in 0..count {
@@ -141,7 +141,7 @@ fn turns_advance_fetch_with_ready_sockets() {
 
 #[test]
 fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
-    use crate::broker::renderer::{Notice, Output};
+    use crate::broker::renderer::Notice;
     let mut state = NetworkProcessState::new(1);
     let (renderer, _ctl) = request_tests::registered_renderer(&mut state);
     let busy = renderer.client_id();
@@ -150,41 +150,34 @@ fn turns_allow_start_and_shutdown_while_both_sources_stay_ready() {
     let (sender, _ordinary) = register(&mut state, other);
     let (tx, control) = crossbeam_channel::unbounded();
     let (sub, replies) = crate::broker::delivery::channel();
-    let (gate, events) = crossbeam_channel::bounded(0);
     sockets(&mut state, &renderer, 0, 200);
-    let Output::Renderer { tx: output, .. } =
-        &mut state.clients.get_mut(&busy).unwrap().response_tx
-    else {
-        panic!()
-    };
-    *output = gate;
     let ws = state.ws_handles[&(busy, 0)].event_rx.clone();
     let sse = state.sse_handles[&(busy, 0)].event_rx.clone();
-    let (done, stopped) = crossbeam_channel::bounded(1);
-    let thread = std::thread::spawn(move || {
-        run_broker(&mut state, &control, &Arc::new(NetClient::default()));
-        done.send(()).unwrap();
-    });
-    // The rendezvous pins the broker inside forwarding while we submit.
-    let next = || events.recv_timeout(Duration::from_secs(5)).unwrap();
-    next();
+    let client = Arc::new(NetClient::default());
+    // Submit between turns. The renderer outbox uses nonblocking sends.
+    assert!(state.turn(&control, &client));
+    assert_eq!(renderer.response_rx.len(), TURN_LIMIT);
     let id = FetchId::next();
     replies.reserve(id);
     sender.send(BrokerRequest::Subscribe(sub)).unwrap();
     sender
         .send(BrokerRequest::Fetch(id, Request::default()))
         .unwrap();
-    for _ in 0..64 {
-        next();
-    }
-    tx.send(NetworkProcessControl::Shutdown).unwrap();
+    assert!(state.turn(&control, &client));
+    assert_eq!(renderer.response_rx.len(), 2 * TURN_LIMIT);
     assert!(matches!(replies.try_recv(),Ok(FetchEvent::Started(key,_)) if key==id));
-    assert!((0..=402).any(|_| matches!(
-        next(),
-        Notice::Event(NetworkToRenderer::RendererUnregistered)
-    )));
+    tx.send(NetworkProcessControl::Shutdown).unwrap();
+    let (done, stopped) = crossbeam_channel::bounded(1);
+    let thread = std::thread::spawn(move || {
+        run_broker(&mut state, &control, &client);
+        done.send(()).unwrap();
+    });
     stopped.recv_timeout(Duration::from_secs(5)).unwrap();
     thread.join().unwrap();
+    assert!(matches!(
+        renderer.response_rx.try_iter().last(),
+        Some(Notice::Event(NetworkToRenderer::RendererUnregistered))
+    ));
     assert!(!ws.is_empty() && !sse.is_empty());
 }
 

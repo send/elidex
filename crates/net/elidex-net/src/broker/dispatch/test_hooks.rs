@@ -1,5 +1,5 @@
 //! Bind a VM to a registered client with a manually driven broker.
-use super::*;
+use super::{Arc, BrokerRequest, NetClient, NetworkProcessState, RendererToNetwork, Turn};
 use crate::broker::realtime::Feedback;
 use crate::broker::NetworkHandle;
 use std::time::Duration;

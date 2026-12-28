@@ -219,8 +219,7 @@ async fn retry_requires_two_tasks_and_stops_on_close() {
     for close in [None, Some(false), Some(true)] {
         let mut state = NetworkProcessState::new(1);
         let (renderer, _control) = registered_renderer(&mut state);
-        assert!(renderer.send(source(1)));
-        let (_, end) = receive(&mut state);
+        let (_, end) = sse(&mut state, &renderer, 1);
         let (_tx, commands) = crossbeam_channel::unbounded();
         let retry = crate::sse::retry(&end, String::new(), &commands, 1, &end.cancel);
         let tasks = async {
@@ -268,9 +267,13 @@ pub(super) fn sse(
     state: &mut NetworkProcessState,
     renderer: &NetworkHandle,
     id: u64,
-) -> Box<Completion> {
+) -> (Operation, Box<Completion>) {
     assert!(renderer.send(source(id)));
-    receive(state).1
+    let (EventSourceOpen { conn_id, .. }, end) = receive(state) else {
+        panic!("expected event source")
+    };
+    assert_eq!(conn_id, id);
+    (Operation::EventSource(conn_id), end)
 }
 
 pub(crate) struct Reader(NetworkHandle, Operation);
@@ -293,7 +296,7 @@ pub(crate) fn fixture(ws: bool) -> (Reader, Box<Completion>) {
     let (op, end) = if ws {
         (Operation::WebSocket(1), socket(&mut state, &renderer, 1).2)
     } else {
-        (Operation::EventSource(1), sse(&mut state, &renderer, 1))
+        sse(&mut state, &renderer, 1)
     };
     (Reader(renderer, op), end)
 }
@@ -347,7 +350,7 @@ fn spawn_failure_releases_both_kinds_of_operation() {
 fn retired_source_counts_only_the_terminal_until_consumption() {
     let mut state = NetworkProcessState::new(1);
     let (renderer, _control) = registered_renderer(&mut state);
-    let mut end = sse(&mut state, &renderer, 1);
+    let (_, mut end) = sse(&mut state, &renderer, 1);
     let _ready = end.attach();
     end.send(SseEvent::Error("retry".into())).unwrap();
     assert!(renderer.has_pending_event_for_conn(1));
