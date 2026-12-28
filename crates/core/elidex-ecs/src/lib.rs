@@ -16,7 +16,8 @@ mod script_state;
 
 pub use elidex_plugin::NavigableId;
 pub use images::{
-    BackgroundChanges, BackgroundOwner, BackgroundSource, ImageAttempt, ImageRef, ParsedImageBatch,
+    BackgroundChanges, BackgroundOwner, BackgroundSource, ImageAttempt, ImageCompletions, ImageRef,
+    ParsedImageBatch,
 };
 
 /// The placeholder `about:blank` base URL used while

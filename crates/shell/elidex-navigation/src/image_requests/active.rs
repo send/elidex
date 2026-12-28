@@ -87,7 +87,7 @@ impl BackgroundRequests {
 
     /// Consume at most one turn of work. Forced retirement settles all outstanding uses.
     pub fn step(&mut self, dom: &mut EcsDom, main: &NetworkHandle) {
-        if !self.runnable && self.driver.is_none() {
+        if !self.busy() {
             return;
         }
         let driver = self
@@ -101,6 +101,12 @@ impl BackgroundRequests {
             }
             *self = Self::default();
         }
+    }
+
+    /// Pending or in flight, including a CPU job without a deadline.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        self.runnable || self.driver.is_some()
     }
 
     /// Earliest timer, including an immediate continuation after exhausting a budget.

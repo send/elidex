@@ -80,6 +80,7 @@ impl InputRows for Parsed<'_> {
 }
 
 struct Driver {
+    completions: elidex_ecs::ImageCompletions,
     // Clear the table before dropping the owner reference or queued tasks.
     _registration: RetirementRegistration,
     jobs: Arc<cpu::Jobs>,
@@ -111,6 +112,7 @@ impl Driver {
         let (tx, rx) = crossbeam_channel::unbounded();
         let jobs = cpu::Jobs::new(retirement, tx);
         Self {
+            completions: elidex_ecs::ImageCompletions::default(),
             _registration: jobs.retirement.register_table(&jobs),
             jobs,
             rows: Vec::new(),
@@ -252,7 +254,11 @@ impl Driver {
             }
             Notice::Cpu(Event::Finished(row)) => {
                 self.active -= 1;
-                dom.complete_image(&self.rows[row].attempt, self.jobs.image(row));
+                dom.complete_in_batch(
+                    &self.rows[row].attempt,
+                    self.jobs.image(row),
+                    &mut self.completions,
+                );
             }
             Notice::Inline(permit) => self.can_claim = cpu::run_next(permit),
         }
@@ -305,6 +311,7 @@ impl Driver {
         input: &mut impl InputRows,
         budget: usize,
     ) -> Progress {
+        self.completions = elidex_ecs::ImageCompletions::default();
         for _ in 0..budget {
             if self.jobs.retirement.retired() {
                 // Publication can still return its document after forced close.

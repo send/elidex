@@ -242,6 +242,8 @@ pub struct PipelineResult {
     generation: DocumentGeneration,
     /// The display list of the page. A build makes a new one.
     pub display_list: Arc<DisplayList>,
+    // Retire before the document and its network handle, including on unwind.
+    backgrounds: Option<Box<elidex_navigation::BackgroundRequests>>,
     /// The ECS DOM.
     pub dom: EcsDom,
     /// The document root entity.

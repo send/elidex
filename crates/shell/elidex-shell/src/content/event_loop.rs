@@ -57,6 +57,11 @@ pub(super) fn idle_wait_timeout(
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
             iframe::next_iframe_timer_deadline(state),
+            state
+                .pipeline
+                .backgrounds
+                .as_ref()
+                .and_then(|b| b.deadline(now)),
         ]
         .into_iter()
         .flatten()
@@ -97,8 +102,21 @@ fn wait_for_browser(
             Err(TryRecvError::Empty) => {}
         }
         let mut select = Select::new();
-        state.channel.register(&mut select);
-        let _ = select.ready_deadline(deadline);
+        let browser = state.channel.register(&mut select);
+        if let Some(requests) = &state.pipeline.backgrounds {
+            requests.register(&mut select);
+        }
+        if select
+            .ready_deadline(deadline)
+            .is_ok_and(|index| index != browser)
+        {
+            // A simultaneous close still wins. Only run_turn consumes image notices.
+            return match state.channel.try_recv() {
+                Ok(message) => ControlFlow::Continue(Some(message)),
+                Err(TryRecvError::Disconnected) => ControlFlow::Break(()),
+                Err(TryRecvError::Empty) => ControlFlow::Continue(None),
+            };
+        }
     }
 }
 
@@ -282,6 +300,12 @@ fn pump_turn_within(
         // Because step 3 did NOT run Phase 1c, a popstate-staged CROSS-document
         // navigation is still pending here, so a held input hits the pre-nav document;
         // that nav applies below at step 6.
+        let image_wake = msg.is_none()
+            && state
+                .pipeline
+                .backgrounds
+                .as_ref()
+                .is_some_and(|b| b.busy());
         if let Some(msg) = msg {
             // `handle_message` returns `false` on `Close` / `Shutdown` (already excluded) — the
             // `false`/`Break` path stays for the recv contract's completeness.
@@ -307,7 +331,8 @@ fn pump_turn_within(
         // `WindowInbox::deliver`, plus the re-render.
         let now = Instant::now();
         let mut render = crate::task_turn::TurnRender::default();
-        let mut needs_render = iframe::advance_document_animation_frames(state, now);
+        let mut needs_render = (!image_wake || now >= *last_frame + FRAME_INTERVAL)
+            && iframe::advance_document_animation_frames(state, now);
 
         state.pipeline.run_turn(&mut render);
 
@@ -358,7 +383,8 @@ fn pump_turn_within(
             state.notify_browser(ContentToBrowser::FocusWindow);
         }
 
-        needs_render |= render.needs_render(&state.pipeline);
+        let pixels = matches!(render, crate::task_turn::TurnRender::Pixels(_));
+        needs_render |= !pixels && render.needs_render(&state.pipeline);
 
         iframe::run_frame_turns(state);
 
@@ -395,6 +421,10 @@ fn pump_turn_within(
         if needs_render {
             *last_frame = now;
             state.re_render();
+            state.send_picture();
+        } else if pixels {
+            // Keep the animation clock and the published boxes.
+            state.pipeline.rebuild_screen_list();
             state.send_picture();
         }
 
@@ -575,6 +605,7 @@ fn due_browser_wait_takes_one_message_before_reporting_timeout_or_disconnect() {
 
 #[cfg(test)]
 mod tests {
+    mod backgrounds;
     mod child_positions;
 
     mod held_objects;

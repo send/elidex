@@ -193,6 +193,10 @@ impl BackgroundSource<'_> {
     }
 }
 
+/// One document's image completions during a finite turn.
+#[derive(Default)]
+pub struct ImageCompletions(Option<Entity>);
+
 impl EcsDom {
     fn bind_image(
         &mut self,
@@ -243,6 +247,16 @@ impl EcsDom {
     /// Publish a terminal result once, only to the original document and
     /// consumers still bound to this attempt.
     pub fn complete_image(&mut self, attempt: &ImageAttempt, image: Option<ImageData>) {
+        self.complete_in_batch(attempt, image, &mut ImageCompletions::default());
+    }
+
+    /// Publish at most one paint revision per document in this turn.
+    pub fn complete_in_batch(
+        &mut self,
+        attempt: &ImageAttempt,
+        image: Option<ImageData>,
+        batch: &mut ImageCompletions,
+    ) {
         let Ok(mut table) = self.world().get::<&mut DocumentImages>(attempt.document) else {
             return;
         };
@@ -269,7 +283,8 @@ impl EcsDom {
                 }
             }
         }
-        if repaint {
+        if repaint && batch.0 != Some(attempt.document) {
+            batch.0 = Some(attempt.document);
             table.revision = table.revision.wrapping_add(1);
         }
     }
