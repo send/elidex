@@ -59,7 +59,7 @@ fn shift_descendants_inner(
     let mut stack: Vec<_> = children.iter().map(|&child| (child, delta)).collect();
     while let Some((child, inherited)) = stack.pop() {
         let delta = crate::positioned::descendant_shift(dom, child, inherited);
-        if delta == Vector::ZERO {
+        if delta == Vector::<f32>::ZERO {
             continue;
         }
         let skip_shift = block_only
