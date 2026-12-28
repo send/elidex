@@ -773,6 +773,12 @@ impl Vm {
         }
         self.inner
             .reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");
+        // Retain closed wrapper state for getters. Only the installed client
+        // owns routes, including when it takes over from standalone mode.
+        if let Some(host) = self.inner.host_data.as_deref_mut() {
+            host.ws_conn_to_object.clear();
+            host.sse_conn_to_object.clear();
+        }
         self.inner.network_handle = Some(handle);
     }
 
