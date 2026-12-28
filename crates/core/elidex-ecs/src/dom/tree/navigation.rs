@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::super::{ChildrenIter, ChildrenIterRev, EcsDom, MAX_ANCESTOR_DEPTH};
+use super::super::{ChildrenIter, ChildrenIterRev, EcsDom};
 use crate::components::{ShadowRoot, TagType, TreeRelation};
 use hecs::Entity;
 
@@ -396,43 +396,17 @@ impl EcsDom {
         }
     }
 
-    /// Collect all direct children of `parent` in order.
-    ///
-    /// Shadow root entities are excluded from the result -- use
-    /// [`get_shadow_root()`](Self::get_shadow_root) to access them.
-    ///
-    /// Uses a depth counter (capped at `MAX_ANCESTOR_DEPTH`) to prevent
-    /// infinite loops on corrupted sibling chains.
+    /// Collect every direct tree child in order (WHATWG DOM §1.1 Trees).
+    /// Internal shadow roots are skipped. The elidex corruption guard
+    /// stops after at most `world.len()` physical links, even on a cycle.
     #[must_use]
     pub fn children(&self, parent: Entity) -> Vec<Entity> {
-        let mut result = Vec::new();
-        let mut current = self.read_rel(parent, |rel| rel.first_child);
-        let mut count = 0;
-        while let Some(entity) = current {
-            count += 1;
-            if count > MAX_ANCESTOR_DEPTH {
-                break;
-            }
-            // M1: ShadowRoot entities are internal -- not exposed as children.
-            if self.world.get::<&ShadowRoot>(entity).is_err() {
-                result.push(entity);
-            }
-            current = self.read_rel(entity, |rel| rel.next_sibling);
-        }
-        result
+        self.children_iter(parent).collect()
     }
 
-    /// All light-tree children of `parent`, in order, with **no**
-    /// `MAX_ANCESTOR_DEPTH` cap on the sibling count — unlike [`Self::children`]
-    /// / [`Self::children_iter`], which truncate a very wide child list (their
-    /// cap guards a corrupted/cyclic sibling chain). Use this only where
-    /// dropping children is a correctness bug, not a safe approximation: e.g.
-    /// complete-subtree teardown ([`Self::despawn_subtree`]) and the WHATWG HTML
-    /// §13.4 *HTML fragment parsing algorithm* step 7 (return fragment), where a dropped child would be
-    /// orphaned as a live, unreachable remnant. A malformed/cyclic sibling
-    /// chain is still bounded (the list ends before the first repeat),
-    /// preserving the caps' termination guarantee without their silent
-    /// truncation. Internal `ShadowRoot` entities are skipped, as in `children`.
+    /// The same children as [`Self::children`] on a well-formed chain.
+    /// On a corrupt chain this reader stops before the first repeated child.
+    /// Reader consolidation belongs to #11-capped-child-reader-width PR-2.
     pub fn child_list_uncapped(&self, parent: Entity) -> Vec<Entity> {
         let mut result = Vec::new();
         let mut current = self.read_rel(parent, |rel| rel.first_child);
@@ -459,32 +433,29 @@ impl EcsDom {
         result
     }
 
-    /// Returns a zero-allocation iterator over direct children of `parent`.
-    ///
-    /// Yields entities in sibling order. Stops after `MAX_ANCESTOR_DEPTH`
-    /// iterations to guard against corrupted sibling chains.
+    /// Iterate over all direct tree children in order (WHATWG DOM §1.1 Trees),
+    /// skipping internal shadow roots without allocating. For corrupt chains
+    /// elidex limits the walk to `world.len()` physical links.
     #[must_use]
     pub fn children_iter(&self, parent: Entity) -> ChildrenIter<'_> {
         let next = self.read_rel(parent, |rel| rel.first_child);
         ChildrenIter {
             dom: self,
             next,
-            remaining: MAX_ANCESTOR_DEPTH,
+            remaining: self.world.len() as usize,
         }
     }
 
-    /// Returns a zero-allocation **reverse** iterator over direct
-    /// children of `parent` (last child first, via `prev_sibling`).
-    ///
-    /// Like [`Self::children_iter`], internal [`ShadowRoot`] entities
-    /// are skipped and iteration caps at [`MAX_ANCESTOR_DEPTH`].
+    /// Iterate over all direct tree children in reverse order (WHATWG DOM §1.1
+    /// Trees), skipping internal shadow roots without allocating. For corrupt
+    /// chains elidex limits the walk to `world.len()` physical links.
     #[must_use]
     pub fn children_iter_rev(&self, parent: Entity) -> ChildrenIterRev<'_> {
         let next = self.read_rel(parent, |rel| rel.last_child);
         ChildrenIterRev {
             dom: self,
             next,
-            remaining: MAX_ANCESTOR_DEPTH,
+            remaining: self.world.len() as usize,
         }
     }
 

@@ -366,12 +366,9 @@ mod tests {
         dom.retire_root_projection_fixture(root);
         assert_eq!(shared, dom.checked_composed_children(slot));
         assert_eq!(shared, (physical.clone(), Ok(())));
-        // PM 1429: the writer currently leaves one child at this width
-        // (#11-capped-walker-deep-element-processing, L3). Compare the
-        // removal record and slot answers with the actual physical tree.
-        let mut observed = record.removed_nodes;
-        observed.extend(physical);
-        assert_eq!(observed, original);
+        // The removal record covers the entire original list, including the tail.
+        assert!(physical.is_empty());
+        assert_eq!(record.removed_nodes, original);
     }
 
     #[test]

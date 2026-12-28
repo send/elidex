@@ -13,8 +13,8 @@ use crate::dom::{MutationDispatcher, MutationEvent};
 type DescendantSnapshotLog = Vec<(Entity, Vec<Entity>)>;
 
 #[derive(Default, Clone)]
-struct DescendantSnapshotHook {
-    snapshot: Arc<Mutex<DescendantSnapshotLog>>,
+pub(super) struct DescendantSnapshotHook {
+    pub(super) snapshot: Arc<Mutex<DescendantSnapshotLog>>,
 }
 
 impl MutationDispatcher for DescendantSnapshotHook {
