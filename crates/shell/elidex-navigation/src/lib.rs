@@ -15,6 +15,7 @@
 pub mod document_scheme;
 mod image_decode;
 mod image_requests;
+pub use image_requests::BackgroundRequests;
 pub mod loader;
 pub mod navigation;
 pub mod resource;

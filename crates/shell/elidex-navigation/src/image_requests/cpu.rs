@@ -53,7 +53,7 @@ pub(super) enum Event {
 }
 
 // Only the bounded set of queued inputs and unread results occupy space.
-// Row numbers belong to the driver and are never reused.
+// A driver cannot reuse a row before consuming Finished.
 #[derive(Default)]
 struct Payloads {
     departed: bool,
