@@ -123,10 +123,11 @@ fn svg_keeps_contents(dom: &EcsDom, entity: Entity) -> bool {
     dom.with_tag_name(entity, |tag| match tag {
         Some("a" | "g" | "switch" | "textPath" | "tspan" | "use") => true,
         // Recheck CSS box layout after reparenting on every style pass.
-        Some("svg") => !dom.get_parent(entity).is_some_and(|parent| {
-            dom.is_html_namespace(parent)
-                || (dom.namespace_of(parent) == Namespace::Svg
-                    && dom.with_tag_name(parent, |name| name == Some("foreignObject")))
+        Some("svg") => dom.get_parent(entity).is_some_and(|parent| {
+            dom.namespace_of(parent) == Namespace::Svg
+                && dom.with_tag_name(parent, |name| {
+                    name.is_some_and(|tag| tag != "foreignObject")
+                })
         }),
         _ => false,
     })
