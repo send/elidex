@@ -57,10 +57,9 @@ fn wrapped(dom: &EcsDom, node: Entity) -> bool {
         .is_some_and(|parent| dom.world().get::<&AnonymousTableMarker>(parent).is_ok())
 }
 
-/// Make `node` replaced, as a stand-in for a form control: elidex-layout has no
-/// `elidex-form`. Layout tells a replaced element by `is_replaced` (elidex-layout-block
-/// helpers), which answers the same for `ImageData` as for a control the engine draws; layout
-/// dispatch, the walk and `collect_positioned_descendants` all ask it.
+/// Give `node` the picture of an image: `is_replaced` and `is_replaced_element`
+/// (elidex-layout-block helpers) both hold for it. A control that the engine draws has the same
+/// answer only from `is_replaced`: with `flex`, `grid` or `table` it is a container of that type.
 fn replaced(p: &mut Page, node: Entity) {
     let image = elidex_ecs::ImageData {
         width: 1,
@@ -230,15 +229,15 @@ fn cell_in_a_block_in_an_inline_and_in_an_inline_block() {
 
 // F3.
 
-/// A `block` control wraps its direct children and lays out nothing below them; as `flex` it is
-/// no container either (CSS Display 3 §2.2), and the wrapper made while it was `block` stays.
+/// A `block` image wraps its direct children and lays out nothing below them; as `flex` it is no
+/// container either (CSS Display 3 §2.2), and the wrapper made while it was `block` stays.
 #[test]
-fn control_that_becomes_flex() {
+fn image_that_becomes_flex() {
     let mut p = Page::new();
     let body = p.body;
-    let button = p.add(body, Display::Block);
-    replaced(&mut p, button);
-    let outer = p.add(button, Display::TableCell);
+    let image = p.add(body, Display::Block);
+    replaced(&mut p, image);
+    let outer = p.add(image, Display::TableCell);
     let block = p.add(outer, Display::Block);
     let inner = p.add(block, Display::TableCell);
     screen(&mut p);
@@ -248,7 +247,7 @@ fn control_that_becomes_flex() {
     let table = p.dom.get_parent(row);
     p.dom
         .world_mut()
-        .insert_one(button, styled(Display::Flex))
+        .insert_one(image, styled(Display::Flex))
         .unwrap();
     screen(&mut p);
     assert_eq!(p.dom.get_parent(row), table);
@@ -256,16 +255,16 @@ fn control_that_becomes_flex() {
     assert!(!wrapped(&p.dom, inner));
 }
 
-/// A `flex` control from the start is replaced and no flex container (CSS Display 3 §2.2):
+/// An image that is `flex` from the start is no flex container (CSS Display 3 §2.2):
 /// nothing below it is laid out.
 #[test]
-fn control_that_is_flex() {
+fn image_that_is_flex() {
     let mut p = Page::new();
     let body = p.body;
-    let button = p.add(body, Display::Flex);
-    replaced(&mut p, button);
-    let item = p.add(button, Display::Block);
-    let block = p.add(button, Display::Block);
+    let image = p.add(body, Display::Flex);
+    replaced(&mut p, image);
+    let item = p.add(image, Display::Block);
+    let block = p.add(image, Display::Block);
     let cell = p.add(block, Display::TableCell);
     let visited = screen(&mut p);
     assert!(!visited.contains(&item) && !visited.contains(&block));
