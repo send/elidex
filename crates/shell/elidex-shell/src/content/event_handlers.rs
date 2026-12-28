@@ -54,23 +54,6 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
 
     state.notify_user_activation(InputDocument::Top);
 
-    // Focus moved to a top-level element — the parent document holds focus.
-    // Blur any iframe that previously held focus: its separate `EcsDom` is
-    // unreachable from the parent `set_focus` below, so without this its control
-    // keeps `:focus` / caret and the iframe's `activeElement` stays stale (the
-    // cross-frame counterpart of the parent blur in `try_route_click_to_iframe`).
-    // `take()` also clears key routing so `try_route_key_to_iframe` stops
-    // sending keystrokes into the now-unfocused iframe.
-    if let Some(prev) = state.focused_iframe.take() {
-        blur_iframe_focus(state, prev);
-    }
-    // Update focus from the raw click hit. `set_focus` runs the WHATWG HTML §6.6.4
-    // focusing-steps step-1 resolution (a `delegatesFocus` shadow host → its
-    // delegate; a §6.6.2 criterion-2-aware focusable-area gate, overlay-gated) and
-    // blurs when the hit resolves to no focusable area — the "click a non-focusable
-    // area → blur" rule.
-    set_focus(&mut state.pipeline, hit_entity);
-
     // Set ACTIVE state on press. Per UI Events spec, :active applies from
     // mousedown to mouseup — cleared in handle_mouse_release().
     // Clear any stale ACTIVE from a previous press (e.g. MouseRelease lost
@@ -115,9 +98,28 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         if *event_type == "click" {
             click_prevented = prevented;
         } else if *event_type == "mousedown"
-            && caret::place_on_mousedown(&mut state.pipeline, &hit, click, prevented)
+            && caret::follows_mousedown(&state.pipeline, hit_entity, prevented)
         {
-            state.reset_caret_blink();
+            let placed = caret::place_on_mousedown(&mut state.pipeline, &hit, click);
+            // Focus moves to a top-level element — the parent document holds focus.
+            // Blur any iframe that previously held focus: its separate `EcsDom` is
+            // unreachable from the parent `set_focus` below, so without this its control
+            // keeps `:focus` / caret and the iframe's `activeElement` stays stale (the
+            // cross-frame counterpart of the parent blur in `try_route_click_to_iframe`).
+            // `take()` also clears key routing so `try_route_key_to_iframe` stops
+            // sending keystrokes into the now-unfocused iframe.
+            if let Some(prev) = state.focused_iframe.take() {
+                blur_iframe_focus(state, prev);
+            }
+            // Update focus from the raw click hit. `set_focus` runs the WHATWG HTML §6.6.4
+            // focusing-steps step-1 resolution (a `delegatesFocus` shadow host → its
+            // delegate; a §6.6.2 criterion-2-aware focusable-area gate, overlay-gated) and
+            // blurs when the hit resolves to no focusable area — the "click a non-focusable
+            // area → blur" rule.
+            set_focus(&mut state.pipeline, hit_entity);
+            if placed {
+                state.reset_caret_blink();
+            }
         }
     }
 
@@ -829,11 +831,6 @@ pub(super) fn try_route_click_to_iframe(
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
             if let Some(hit) = frame_hit {
-                // Move focus within the iframe through the same reconciler the
-                // top-level document uses (operating on the iframe's own
-                // `PipelineResult`) — one focusing-steps path for every
-                // document, and the FOCUS bit `try_route_key_to_iframe` reads.
-                super::focus::set_focus(&mut iframe.pipeline, hit.entity);
                 // Shared helpers for MouseEventInit + event type selection (B3/B4 fix).
                 let mouse_init = mouse_event_init_from_click(&local_click);
                 for &event_type in click_event_types(local_click.button) {
@@ -843,13 +840,14 @@ pub(super) fn try_route_click_to_iframe(
                     }
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     let prevented = iframe.pipeline.dispatch_event(&mut event);
-                    if event_type == "mousedown" {
-                        caret::place_on_mousedown(
-                            &mut iframe.pipeline,
-                            &hit,
-                            &local_click,
-                            prevented,
-                        );
+                    if event_type == "mousedown"
+                        && caret::follows_mousedown(&iframe.pipeline, hit.entity, prevented)
+                    {
+                        caret::place_on_mousedown(&mut iframe.pipeline, &hit, &local_click);
+                        // Move focus within the iframe through the same reconciler the
+                        // top-level document uses (operating on the iframe's own
+                        // `PipelineResult`) — one focusing-steps path for every document.
+                        super::focus::set_focus(&mut iframe.pipeline, hit.entity);
                     }
                 }
             }

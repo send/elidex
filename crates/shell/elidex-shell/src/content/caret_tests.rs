@@ -324,6 +324,121 @@ fn a_press_in_a_frame_of_another_thread_moves_the_cursor() {
     });
 }
 
+/// Run `script`, then press behind the text of the first of two controls, `f` and `g`: in
+/// the top document, in a frame of this thread, and in the document of a frame thread.
+fn press_on_every_path(script: &str, check: impl Fn(&mut PipelineResult)) {
+    const BODY: &str = "<input id=f value='type here'><input id=g>";
+    let script = format!(
+        "const f = document.getElementById('f'), g = document.getElementById('g'); {script}"
+    );
+
+    let (mut top, _browser) = setup(BODY);
+    eval(&mut top.pipeline, &script);
+    let point = after(field(&top.pipeline));
+    press(&mut top, point);
+    check(&mut top.pipeline);
+
+    let (mut page, _browser) = setup(&format!(
+        "<iframe id=frame style='width: 600px; height: 200px' srcdoc=\"{BODY}\"></iframe>"
+    ));
+    let frame = by_id(&page.pipeline, "frame");
+    let origin = content_box(&page.pipeline, frame).origin;
+    let child = frame_pipeline(&mut page, frame);
+    eval(child, &script);
+    let point = after(field(child));
+    press(
+        &mut page,
+        Point::new(origin.x + point.x, origin.y + point.y),
+    );
+    check(frame_pipeline(&mut page, frame));
+
+    let (mut thread, _browser) = setup(BODY);
+    eval(&mut thread.pipeline, &script);
+    let point = after(field(&thread.pipeline));
+    iframe::dispatch_click_in_pipeline(&mut thread.pipeline, &event(point, 0, false));
+    check(&mut thread.pipeline);
+}
+
+fn check_active(pipeline: &mut PipelineResult, id: &str) {
+    eval(
+        pipeline,
+        &format!("{{ const at = document.activeElement.id; if (at !== '{id}') throw Error(at) }}"),
+    );
+}
+
+#[test]
+fn what_a_focus_listener_selects_stays_after_the_press() {
+    press_on_every_path(
+        "f.addEventListener('focus', () => f.select());",
+        |pipeline| {
+            check_active(pipeline, "f");
+            let selection = read(pipeline, |f| (f.selection_start(), f.selection_end()));
+            assert_eq!(selection, (0, 9));
+        },
+    );
+}
+
+#[test]
+fn a_canceled_press_leaves_the_focus() {
+    press_on_every_path(
+        "g.focus(); f.addEventListener('mousedown', e => e.preventDefault());",
+        |pipeline| {
+            check_active(pipeline, "g");
+            assert_eq!(cursor(pipeline), 0);
+        },
+    );
+}
+
+#[test]
+fn a_press_focuses_its_target_after_the_mousedown_listeners() {
+    press_on_every_path(
+        "f.addEventListener('mousedown', () => g.focus());",
+        |pipeline| {
+            check_active(pipeline, "f");
+            assert_eq!(cursor(pipeline), 9);
+        },
+    );
+}
+
+#[test]
+fn a_press_on_a_target_that_its_listener_removes_leaves_the_focus() {
+    press_on_every_path(
+        "g.focus(); f.addEventListener('mousedown', () => f.remove());",
+        |pipeline| check_active(pipeline, "g"),
+    );
+}
+
+#[test]
+fn a_canceled_press_in_the_page_leaves_the_focus_in_the_frame() {
+    let (mut state, _browser) = setup(
+        "<input id=f value='type here'><iframe id=frame style='width: 400px; height: 200px' \
+         srcdoc=\"<input id=f value='type here'>\"></iframe>",
+    );
+    let frame = by_id(&state.pipeline, "frame");
+    let origin = content_box(&state.pipeline, frame).origin;
+    let in_frame = after(field(frame_pipeline(&mut state, frame)));
+    let in_page = after(field(&state.pipeline));
+    press(
+        &mut state,
+        Point::new(origin.x + in_frame.x, origin.y + in_frame.y),
+    );
+    check_active(frame_pipeline(&mut state, frame), "f");
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('f').addEventListener('mousedown', \
+         e => { if (!e.shiftKey) e.preventDefault() });",
+    );
+    press(&mut state, in_page);
+    assert_eq!(state.focused_iframe, Some(frame));
+    check_active(&mut state.pipeline, "frame");
+    check_active(frame_pipeline(&mut state, frame), "f");
+    // The same press without the cancellation.
+    shift_press(&mut state, in_page);
+    assert_eq!(state.focused_iframe, None);
+    check_active(&mut state.pipeline, "f");
+    check_active(frame_pipeline(&mut state, frame), "");
+}
+
 #[test]
 fn the_scroll_of_a_control_keeps_its_cursor_inside() {
     let (mut state, _browser) = setup(&format!("<input id=f value='{}'>", "i".repeat(200)));

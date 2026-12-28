@@ -9,21 +9,27 @@ use elidex_plugin::LayoutBox;
 use crate::ipc::MouseClickEvent;
 use crate::PipelineResult;
 
-/// After the dispatch of `mousedown` at `hit`: put the cursor of a text control at the
-/// pressed point, or with Shift extend its selection to there. Only for the primary button,
-/// and not if a listener canceled the event. Returns whether the cursor was put.
+/// Whether the press goes on to the cursor and then the focus after the dispatch of
+/// `mousedown` at `target`: no listener canceled the event or removed the target.
 ///
-/// The control is taken as the listeners left it.
+/// Pointer Events 4 §11.2.12 "handle native mouse down", steps 8 and 9: the focusing steps
+/// follow the dispatch, if it was not canceled. The cursor comes between the two, so that
+/// what a `focus` listener selects stays (elidex; the specification has no such step).
+pub(super) fn follows_mousedown(pipeline: &PipelineResult, target: Entity, canceled: bool) -> bool {
+    !canceled && pipeline.dom.is_connected(target)
+}
+
+/// Put the cursor of a text control at the pressed point, or with Shift extend its
+/// selection to there. Only for the primary button. Returns whether the cursor was put.
+///
+/// To be called if [`follows_mousedown`]. The control is taken as the listeners left it.
 pub(super) fn place_on_mousedown(
     pipeline: &mut PipelineResult,
     hit: &HitTestResult,
     click: &MouseClickEvent,
-    canceled: bool,
 ) -> bool {
     let control = hit.entity;
-    if canceled
-        || click.button != 0
-        || !pipeline.dom.is_connected(control)
+    if click.button != 0
         || !pipeline
             .dom
             .world()
