@@ -53,8 +53,21 @@ impl ColumnWidth {
     }
 
     /// The width as `table-layout: fixed` reads it: a width of zero is none.
-    pub(crate) fn specified(self) -> Option<f32> {
-        Some(self.px()).filter(|px| *px > 0.0)
+    pub(crate) fn specified(self) -> Self {
+        if self.px() > 0.0 {
+            self
+        } else {
+            Self::Auto
+        }
+    }
+
+    /// The same kind of width with `f` of it.
+    pub(crate) fn map(self, f: impl FnOnce(f32) -> f32) -> Self {
+        match self {
+            Self::Auto => Self::Auto,
+            Self::Length(px) => Self::Length(f(px)),
+            Self::Percentage(px) => Self::Percentage(f(px)),
+        }
     }
 }
 
@@ -81,7 +94,7 @@ pub struct Column {
     /// max-content width, "max(min-width, min(max-width, width))", is never more.
     pub(crate) length: f32,
     /// The width that `table-layout: fixed` reads from them.
-    pub(crate) fixed: Option<f32>,
+    pub(crate) fixed: ColumnWidth,
     /// §3.8.3: it "has a computed width that is not "auto", and is not a percentage".
     pub(crate) constrained: bool,
     /// Whether a cell starts in it.
@@ -280,14 +293,16 @@ fn distribute_excess(columns: &[Column], available: f32) -> Vec<f32> {
 ///
 /// Per CSS 2.1 §17.5.2.1, `<col>`/`<colgroup>` widths are applied first
 /// (highest priority), then first-row cell widths fill in any remaining columns.
-/// Columns without an explicit width share the remaining space equally.
+/// Columns without an explicit width share the remaining space equally. Without such a column,
+/// CSS Tables 3 §3.9.3.2 shares it among those with a length in proportion to it, or else among
+/// those with a percentage.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // column/span counts are small integers
 pub fn fixed_column_widths(
     num_cols: usize,
     first_row_cells: &[CellInfo],
-    first_row_explicit_widths: &[Option<f32>],
-    col_element_widths: &[Option<f32>],
+    first_row_explicit_widths: &[ColumnWidth],
+    col_element_widths: &[ColumnWidth],
     available: f32,
 ) -> Vec<f32> {
     if num_cols == 0 {
@@ -295,47 +310,45 @@ pub fn fixed_column_widths(
     }
 
     let available = sanitize_f32(available);
-    let mut widths = vec![None::<f32>; num_cols];
+    let mut widths = vec![ColumnWidth::Auto; num_cols];
 
     // Step 1: Apply <col>/<colgroup> widths (highest priority, CSS 2.1 §17.5.2.1).
-    for (col, col_w) in col_element_widths.iter().enumerate() {
-        if col < num_cols {
-            if let Some(w) = col_w {
-                widths[col] = Some(*w);
+    for (width, col) in widths.iter_mut().zip(col_element_widths) {
+        *width = *col;
+    }
+
+    // Step 2: Apply first-row cell widths for columns not already set by col elements. A
+    // spanning cell shares its width equally among its columns.
+    for (cell, explicit) in first_row_cells.iter().zip(first_row_explicit_widths) {
+        let per_col = explicit.map(|w| w / cell.colspan as f32);
+        for width in &mut widths[cell.col..span_end_col(cell, num_cols)] {
+            if *width == ColumnWidth::Auto {
+                *width = per_col;
             }
         }
     }
 
-    // Step 2: Apply first-row cell widths for columns not already set by col elements.
-    for (cell, explicit) in first_row_cells.iter().zip(first_row_explicit_widths.iter()) {
-        if let Some(w) = explicit {
-            if cell.colspan == 1 {
-                // Only apply cell width if no col element width was set.
-                if widths[cell.col].is_none() {
-                    widths[cell.col] = Some(*w);
-                }
-            } else {
-                // Distribute explicit width across spanned columns.
-                let per_col = w / cell.colspan as f32;
-                for w in &mut widths[cell.col..span_end_col(cell, num_cols)] {
-                    if w.is_none() {
-                        *w = Some(per_col);
-                    }
-                }
-            }
-        }
+    // Share what is left over.
+    let assigned: f32 = widths.iter().map(|w| w.px()).sum();
+    let excess = (available - assigned).max(0.0);
+    let auto_count = widths.iter().filter(|&&w| w == ColumnWidth::Auto).count();
+    if auto_count > 0 {
+        let each = excess / auto_count as f32;
+        let used = |&w: &ColumnWidth| if w == ColumnWidth::Auto { each } else { w.px() };
+        return widths.iter().map(used).collect();
     }
-
-    // Calculate remaining space for auto columns.
-    let assigned: f32 = widths.iter().filter_map(|w| *w).sum();
-    let auto_count = widths.iter().filter(|w| w.is_none()).count();
-    let auto_width = if auto_count > 0 {
-        ((available - assigned) / auto_count as f32).max(0.0)
-    } else {
-        0.0
+    let lengths: f32 = widths.iter().map(|w| w.length()).sum();
+    let share = |w: ColumnWidth| if lengths > 0.0 { w.length() } else { w.px() };
+    let total: f32 = widths.iter().map(|&w| share(w)).sum();
+    // Collapsed borders can leave every width at zero.
+    let part = |w| {
+        if total > 0.0 {
+            share(w) / total
+        } else {
+            1.0 / num_cols as f32
+        }
     };
-
-    widths.iter().map(|w| w.unwrap_or(auto_width)).collect()
+    widths.iter().map(|&w| w.px() + excess * part(w)).collect()
 }
 
 // ---------------------------------------------------------------------------

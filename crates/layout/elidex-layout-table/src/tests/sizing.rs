@@ -771,8 +771,8 @@ fn auto_col_widths_without_cells() {
 fn col_width_overrides_cell_width_in_fixed_layout() {
     // Col width (150px) should override first-row cell width (200px).
     let cells = vec![make_cell(0, 0), make_cell(1, 0)];
-    let cell_widths = vec![Some(200.0), None];
-    let col_widths: Vec<Option<f32>> = vec![Some(150.0), None];
+    let cell_widths = vec![algo::ColumnWidth::Length(200.0), algo::ColumnWidth::Auto];
+    let col_widths = vec![algo::ColumnWidth::Length(150.0), algo::ColumnWidth::Auto];
     let widths = algo::fixed_column_widths(2, &cells, &cell_widths, &col_widths, 400.0);
     // Col 0: 150 (from col element), Col 1: 400-150 = 250 (auto).
     assert!(approx_eq(widths[0], 150.0));
@@ -783,8 +783,11 @@ fn col_width_overrides_cell_width_in_fixed_layout() {
 fn col_width_in_fixed_layout_no_col() {
     // No col widths: falls back to cell widths.
     let cells = vec![make_cell(0, 0), make_cell(1, 0)];
-    let cell_widths = vec![Some(100.0), Some(200.0)];
-    let col_widths: Vec<Option<f32>> = vec![None, None];
+    let cell_widths = vec![
+        algo::ColumnWidth::Length(100.0),
+        algo::ColumnWidth::Length(200.0),
+    ];
+    let col_widths = vec![algo::ColumnWidth::Auto; 2];
     let widths = algo::fixed_column_widths(2, &cells, &cell_widths, &col_widths, 400.0);
     // The 100px left over goes to the two in proportion to their widths.
     assert!(approx_eq(widths[0], 400.0 / 3.0));

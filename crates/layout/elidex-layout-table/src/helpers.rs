@@ -200,7 +200,9 @@ fn resolve_col_width(style: &ComputedStyle, mut column: Column, available: Optio
         ColumnWidth::Percentage(px) => column.percentage = column.percentage.max(px),
     }
     let fixed = resolve_width(&style.width, available).specified();
-    column.fixed = fixed.or(column.fixed);
+    if fixed != ColumnWidth::Auto {
+        column.fixed = fixed;
+    }
     column
 }
 
@@ -331,7 +333,7 @@ pub(crate) fn compute_column_widths(
             .enumerate()
             .filter(|(_, c)| c.row == 0)
             .collect();
-        let first_row_explicit: Vec<Option<f32>> = first_row
+        let first_row_explicit: Vec<ColumnWidth> = first_row
             .iter()
             .map(|&(i, _)| {
                 let cs = &cell_styles[i];
@@ -350,7 +352,7 @@ pub(crate) fn compute_column_widths(
             .collect();
         let first_row_cell_infos: Vec<CellInfo> =
             first_row.iter().map(|&(_, c)| c.clone()).collect();
-        let col_widths: Vec<Option<f32>> = params
+        let col_widths: Vec<ColumnWidth> = params
             .col_element_widths
             .iter()
             .map(|column| column.fixed)
