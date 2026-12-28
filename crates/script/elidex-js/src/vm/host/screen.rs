@@ -19,7 +19,7 @@
 //! ## Device-fact source (monitor dims, not viewport)
 //!
 //! The interface members are **value-derived RO accessors** reading the single
-//! transported device-facts SoT [`ViewportState`](super::window::ViewportState):
+//! transported device-facts SoT [`ViewportState`](super::window_viewport::ViewportState):
 //!
 //! - `width` / `height` / `availWidth` / `availHeight` report the **monitor**
 //!   (display) CSS-pixel size from the dedicated `screen_*` / `avail_*` fields —
@@ -139,7 +139,7 @@ impl VmInner {
 }
 
 /// `Screen`'s value-derived RO accessors (CSSOM-View §4.3). Each reads the
-/// VM-global [`ViewportState`](super::window::ViewportState) after the WebIDL
+/// VM-global [`ViewportState`](super::window_viewport::ViewportState) after the WebIDL
 /// branded-receiver gate.
 const SCREEN_RO_ACCESSORS: &[(&str, NativeFn)] = &[
     ("width", native_screen_get_width),
