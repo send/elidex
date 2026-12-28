@@ -944,3 +944,37 @@ fn realtime_delivery_unsettled_write_keeps_a_listenerless_socket_alive() {
         assert_eq!(ws_state_count(vm), 0);
     });
 }
+
+#[test]
+fn realtime_delivery_resume_checks_state_after_intervening_tasks() {
+    use elidex_net::broker::RetryTask;
+    for close in ["error", "message", "never"] {
+        with_realtime_vm(false, |vm, handle| {
+            vm.eval(
+                "globalThis.a = new EventSource('/events');
+                     globalThis.b = new WebSocket('ws://example.com/socket');
+                     globalThis.errors = 0;
+                     a.onerror = function () { errors++; };",
+            )
+            .unwrap();
+            inject_sse(vm, 0, sse_connected());
+            inject_ws(vm, 0, ws_connected());
+            if close == "error" {
+                vm.eval("a.onerror = function () { errors++; Promise.resolve().then(function () { a.close(); }); };").unwrap();
+            }
+            let error = handle.mock_retry_task(0, RetryTask::Error);
+            vm.tick_network();
+            assert_eval_number(vm, "errors", 1.0);
+            assert_eq!(error(), close != "error");
+            if close == "message" {
+                vm.eval("b.onmessage = function () { a.close(); };")
+                    .unwrap();
+                inject_ws(vm, 0, WsEvent::TextMessage("stop".into()));
+            }
+            let resume = handle.mock_retry_task(0, RetryTask::Resume);
+            vm.tick_network();
+            assert_eq!(resume(), close == "never");
+            assert_eval_number(vm, "errors", 1.0);
+        });
+    }
+}

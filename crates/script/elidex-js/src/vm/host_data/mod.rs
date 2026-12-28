@@ -392,7 +392,8 @@ mod engine_feature {
         // -------------------------------------------------------------
         /// Standalone constructors share a disconnected client without installing
         /// a network backend for fetch or workers.
-        pub(crate) standalone_realtime: std::cell::OnceCell<Box<elidex_net::broker::NetworkHandle>>,
+        pub(crate) standalone_realtime:
+            std::cell::OnceCell<std::rc::Rc<elidex_net::broker::NetworkHandle>>,
         /// Wrapper state remains available to getters after client replacement.
         pub(crate) websocket_states: HashMap<ObjectId, WebSocketState>,
         /// WebSocket routes for the current client.

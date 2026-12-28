@@ -55,6 +55,7 @@ mod dispatch;
 mod handle;
 mod issuer;
 mod outbox;
+pub(crate) mod realtime;
 mod register;
 mod registry;
 mod renderer;
@@ -117,6 +118,7 @@ enum BrokerRequest {
         Option<std::time::Instant>,
         Option<cancel::Blocking>,
     ),
+    Open(RendererToNetwork, Box<realtime::Completion>),
     Message(RendererToNetwork),
 }
 
@@ -168,6 +170,15 @@ pub enum RendererToNetwork {
     Shutdown,
 }
 
+/// Tasks on the remote event task source during EventSource reconnection.
+#[derive(Debug)]
+pub enum RetryTask {
+    /// Enter CONNECTING and report the recoverable error.
+    Error,
+    /// Check that the same source is still CONNECTING before retrying.
+    Resume,
+}
+
 /// Messages from the Network Process to a Renderer (content thread).
 #[derive(Debug)]
 pub enum NetworkToRenderer {
@@ -177,6 +188,9 @@ pub enum NetworkToRenderer {
     WebSocketEvent(u64, WsEvent),
     /// SSE event.
     EventSourceEvent(u64, SseEvent),
+    /// HTML §9.2.3. Report the retry error, then authorize a new request
+    /// in a separate task after both the listener and delay have completed.
+    EventSourceRetry(u64, RetryTask, tokio::sync::oneshot::Sender<()>),
     /// Internal back-edge: the broker has finished tearing down
     /// this renderer's per-client state and is about to drop its
     /// `clients` entry.  Never surfaced to JS / embedder code —

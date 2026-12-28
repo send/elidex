@@ -207,6 +207,9 @@ pub struct NetworkHandle {
     /// payload.
     #[cfg(feature = "test-hooks")]
     pub(super) recorded_outgoing: Option<Arc<Mutex<Vec<String>>>>,
+    #[cfg(feature = "test-hooks")]
+    pub(super) mock_streams:
+        std::cell::RefCell<std::collections::HashMap<super::work::Operation, BrokerRequest>>,
 }
 
 impl NetworkHandle {
@@ -235,7 +238,8 @@ impl NetworkHandle {
         // making all sends on request_tx fail silently.
         let request_tx = RequestSender::disconnected();
         let (control_tx, _control_rx) = crossbeam_channel::unbounded();
-        let (_response_tx, response_rx) = crossbeam_channel::unbounded();
+        let pending = super::renderer::Pending::default();
+        let (output, response_rx) = pending.channel();
         Self {
             client_id: 0,
             next_ws: std::cell::Cell::default(),
@@ -243,24 +247,21 @@ impl NetworkHandle {
             scope: Scope::disconnected(),
             request_tx,
             control_tx: Arc::new(control_tx),
-            local_output: None,
+            local_output: Some(output),
             response_rx,
             realtime_consumed: std::cell::Cell::default(),
             buffered: std::cell::RefCell::new(VecDeque::new()),
-            // Disconnected handles never see a broker-side
-            // marker (the response channel is closed at
-            // construction), so the flag stays `false`
-            // forever — `send` already fails silently via the
-            // dropped `request_rx`, so the short-circuit is a
-            // no-op for this path.
+            // No broker marker. The local output still carries failed opens.
             unregistered: Arc::new(AtomicBool::new(false)),
-            pending: Pending::default(),
+            pending,
             #[cfg(feature = "test-hooks")]
             mock_responses: None,
             #[cfg(feature = "test-hooks")]
             recorded_requests: None,
             #[cfg(feature = "test-hooks")]
             recorded_outgoing: None,
+            #[cfg(feature = "test-hooks")]
+            mock_streams: std::cell::RefCell::default(),
         }
     }
 
@@ -645,17 +646,32 @@ impl NetworkHandle {
     /// so callers don't enqueue work onto a broker that has
     /// already torn down our `clients` entry.
     pub fn send(&self, msg: RendererToNetwork) -> bool {
-        if self.check_unregistered() {
-            return false;
-        }
+        use super::work::Operation;
         #[cfg(feature = "test-hooks")]
         if let Some(ref log) = self.recorded_outgoing {
             log.lock().unwrap().push(format!("{msg:?}"));
         }
-        if let RendererToNetwork::WebSocketOpen { commands, .. } = &msg {
-            if !commands.bind(self.client_id) {
-                return false;
+        match &msg {
+            RendererToNetwork::WebSocketOpen {
+                conn_id, commands, ..
+            } => {
+                if !commands.bind(self.client_id) {
+                    return false;
+                }
+                return self.open_stream(Operation::WebSocket(*conn_id), msg);
             }
+            RendererToNetwork::EventSourceOpen { conn_id, .. } => {
+                return self.open_stream(Operation::EventSource(*conn_id), msg);
+            }
+            RendererToNetwork::WebSocketClose(id) => self.abandon(Some(Operation::WebSocket(*id))),
+            RendererToNetwork::EventSourceClose(id) => {
+                self.abandon(Some(Operation::EventSource(*id)))
+            }
+            RendererToNetwork::Shutdown => self.abandon(None),
+            RendererToNetwork::CancelFetch(_) => {}
+        }
+        if self.check_unregistered() {
+            return false;
         }
         let submit = || self.request_tx.send(BrokerRequest::Message(msg));
         if self.client_id == 0 {

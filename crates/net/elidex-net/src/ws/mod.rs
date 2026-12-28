@@ -205,6 +205,7 @@ pub struct WsHandle {
     pub command_tx: mpsc::UnboundedSender<WsCommand>,
     /// Receive events from the I/O thread.
     pub event_rx: crossbeam_channel::Receiver<WsEvent>,
+    pub(crate) ready: Option<crossbeam_channel::Receiver<()>>,
     /// Thread join handle.
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal.  Triggered by the broker
@@ -254,7 +255,7 @@ pub(crate) fn spawn_ws_thread_with_port(
     protocols: Vec<String>,
     origin: String,
     port: WsCommandPort,
-    cancel: CancelHandle,
+    cancel: impl Into<crate::broker::realtime::Launch>,
 ) -> WsHandle {
     spawn_with_dial(
         url,
@@ -272,7 +273,7 @@ pub(crate) fn spawn_with_dial(
     origin: String,
     port: WsCommandPort,
     dial: crate::connector::TcpDial,
-    opening: CancelHandle,
+    opening: impl Into<crate::broker::realtime::Launch>,
 ) -> WsHandle {
     let id = WsId::next();
     let WsCommandPort {
@@ -280,15 +281,13 @@ pub(crate) fn spawn_with_dial(
         rx: cmd_rx,
         ..
     } = port;
-    // Event channel: unbounded per WHATWG §9.3.2 — messages must not be dropped.
-    // Memory is bounded by the 4MiB max_message_size + TCP backpressure.
-    let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<WsEvent>();
+    let (opening, evt_tx, evt_rx, ready) = opening.into().channel::<WsEvent>();
 
     // Retirement interrupts the upgrade only. Established connections first
     // receive Close and use this separate signal after the grace period.
     let cancel = CancelHandle::new();
     let worker_cancel = cancel.clone();
-    let thread = std::thread::spawn(move || {
+    let thread = std::thread::Builder::new().spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -308,7 +307,8 @@ pub(crate) fn spawn_with_dial(
         id,
         command_tx: cmd_tx,
         event_rx: evt_rx,
-        thread: Some(thread),
+        ready,
+        thread: thread.ok(),
         cancel,
     }
 }

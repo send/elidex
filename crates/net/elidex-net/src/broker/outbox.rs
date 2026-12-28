@@ -1,20 +1,20 @@
 //! Commit a result and its FIFO position together. Only the thread that
 //! claimed the queue may flush it, including notices added during a flush.
 use crossbeam_channel::Sender;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Debug)]
 pub(super) struct Queue<R, N> {
-    pub rows: BTreeMap<u64, R>,
+    pub rows: R,
     notices: VecDeque<N>,
     flushing: bool,
 }
 
-impl<R, N> Default for Queue<R, N> {
+impl<R: Default, N> Default for Queue<R, N> {
     fn default() -> Self {
         Self {
-            rows: BTreeMap::new(),
+            rows: R::default(),
             notices: VecDeque::new(),
             flushing: false,
         }
@@ -31,7 +31,7 @@ pub(super) struct Flush<R, N> {
 pub(super) fn stage<R, N>(
     weak: &Weak<Store<R, N>>,
     tx: &Sender<N>,
-    update: impl FnOnce(&mut BTreeMap<u64, R>, &mut VecDeque<N>) -> Result<(), ()>,
+    update: impl FnOnce(&mut R, &mut VecDeque<N>) -> Result<(), ()>,
 ) -> Result<Option<Flush<R, N>>, ()> {
     let store = weak.upgrade().ok_or(())?;
     let mut queue = store
@@ -55,7 +55,7 @@ pub(super) fn stage<R, N>(
 }
 
 /// Release unread bodies even when a publisher still holds a strong reference.
-pub(super) fn discard<R, N>(store: &Store<R, N>) {
+pub(super) fn discard<R: Default, N>(store: &Store<R, N>) {
     let unread = std::mem::take(
         &mut *store
             .lock()
@@ -64,7 +64,7 @@ pub(super) fn discard<R, N>(store: &Store<R, N>) {
     drop(unread);
 }
 
-pub(super) fn flush<R, N>(batch: Option<Flush<R, N>>) -> Result<(), ()> {
+pub(super) fn flush<R: Default, N>(batch: Option<Flush<R, N>>) -> Result<(), ()> {
     let Some(batch) = batch else { return Ok(()) };
     loop {
         let notice = {

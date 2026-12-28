@@ -10,15 +10,14 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     let (renderer, _control) = request_tests::registered_renderer(&mut broker);
     let cid = renderer.client_id();
     // Install the loopback worker directly. The production broker disallows private URLs.
-    let (commands, port) = crate::ws::ws_command_channel();
-    assert!(port.bind(cid));
+    let (commands, port, end) = realtime_tests::socket(&mut broker, &renderer, 0);
     let worker = crate::ws::spawn_with_dial(
         url,
         vec![],
         "http://example.com".into(),
         port,
         crate::connector::TcpDial::LOOPBACK,
-        crate::CancelHandle::new(),
+        crate::broker::realtime::Launch::Registered(end),
     );
     broker.add_ws((cid, 0), worker);
     let (stream, _) = listener.accept().unwrap();
@@ -143,7 +142,7 @@ fn parent_retirement_stops_a_silent_upgrade_before_broker_teardown() {
 }
 
 #[test]
-fn gate_established_socket_gets_close_without_renderer_events() {
+fn established_socket_preserves_only_an_owned_terminal() {
     use tokio_tungstenite::tungstenite::{accept, Message};
     for forward_first in [None, Some(false), Some(true)] {
         let mut broker = NetworkProcessState::new(1);
@@ -151,37 +150,23 @@ fn gate_established_socket_gets_close_without_renderer_events() {
         let cid = renderer.client_id();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
-        let (_commands, port) = crate::ws::ws_command_channel();
-        assert!(port.bind(cid));
-        let cancel = broker.clients[&cid]
-            .work
-            .start(Operation::WebSocket(1))
-            .unwrap();
+        let (_commands, port, end) = realtime_tests::socket(&mut broker, &renderer, 1);
         let worker = crate::ws::spawn_with_dial(
             url,
             vec![],
             "http://example.com".into(),
             port,
             crate::connector::TcpDial::LOOPBACK,
-            cancel,
+            crate::broker::realtime::Launch::Registered(end),
         );
         let limit = Duration::from_secs(3);
         let (stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(limit)).unwrap();
         let mut peer = accept(stream).unwrap();
-        if forward_first == Some(true) {
-            // The first event on a successful upgrade is Connected. Leave
-            // it queued for the broker's last forwarding turn.
-            let deadline = Instant::now() + limit;
-            while worker.event_rx.is_empty() {
-                assert!(Instant::now() < deadline, "no upgrade event");
-                std::thread::yield_now();
-            }
-        } else {
-            assert!(matches!(
-                worker.event_rx.recv_timeout(limit).unwrap(),
-                WsEvent::Connected { .. }
-            ));
+        let deadline = Instant::now() + limit;
+        while worker.ready.as_ref().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "no upgrade event");
+            std::thread::yield_now();
         }
         broker.add_ws((cid, 1), worker);
         let Some(forward_first) = forward_first else {
@@ -193,10 +178,17 @@ fn gate_established_socket_gets_close_without_renderer_events() {
             assert_eq!(peer.get_mut().peek(&mut [0]).unwrap(), 0);
             continue;
         };
+        if !forward_first {
+            assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
+        }
         renderer.scope.end();
         if forward_first {
             broker.forward_events();
-            assert!(broker.ws_handles[&(cid, 1)].event_rx.is_empty());
+            assert!(broker.ws_handles[&(cid, 1)]
+                .ready
+                .as_ref()
+                .unwrap()
+                .is_empty());
             assert!(renderer.drain_events().is_empty());
         }
         broker.handle_control(control.recv_timeout(limit).unwrap());
@@ -208,6 +200,21 @@ fn gate_established_socket_gets_close_without_renderer_events() {
             Ok(()) | Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)
         ));
         broker.forward_events();
+        if forward_first {
+            let deadline = Instant::now() + limit;
+            loop {
+                let events = renderer.drain_events();
+                if !events.is_empty() {
+                    assert!(matches!(
+                        events.as_slice(),
+                        [NetworkToRenderer::WebSocketEvent(1, WsEvent::Closed { .. })]
+                    ));
+                    break;
+                }
+                assert!(Instant::now() < deadline, "missing terminal");
+                std::thread::yield_now();
+            }
+        }
         assert!(renderer.drain_events().is_empty());
     }
 }

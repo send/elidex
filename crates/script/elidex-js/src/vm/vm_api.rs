@@ -645,14 +645,12 @@ impl Vm {
     }
 
     /// Whether [`Self::tick_network`] or [`Self::drain_worker_messages`] has
-    /// something to deliver.  A VM without a network handle has no network
-    /// event.
+    /// something to deliver, including a local connection failure.
     #[cfg(feature = "engine")]
     #[must_use]
     pub fn has_deliveries(&self) -> bool {
         self.inner
-            .network_handle
-            .as_ref()
+            .realtime_handle()
             .is_some_and(|handle| handle.has_events())
             || self.inner.worker_registry.has_deliveries()
     }

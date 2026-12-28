@@ -396,6 +396,7 @@ fn native_websocket_constructor(
                 protocol: String::new(),
                 extensions: String::new(),
                 buffered_amount: 0,
+                pending_bytes: 0,
                 binary_type: super::super::host_data::BinaryType::default(),
                 conn_id,
                 commands,
@@ -405,18 +406,18 @@ fn native_websocket_constructor(
         conn_id
     };
 
-    // Broker dispatch.  A disconnected / absent handle is best-effort:
-    // `send` returns false; the side-table entry stays in CONNECTING
-    // and Vm-side close() / GC sweep will still emit a teardown
-    // `WebSocketClose` later (a no-op on a dead handle).
-    if let Some(handle) = ctx.vm.network_handle.as_ref() {
-        let _ = handle.send(RendererToNetwork::WebSocketOpen {
+    // The request owns asynchronous failure delivery even on rejection.
+    if let Some(handle) = ctx.vm.realtime_handle() {
+        let accepted = handle.send(RendererToNetwork::WebSocketOpen {
             conn_id,
             url,
             protocols,
             origin: page_origin_str,
             commands: port,
         });
+        if !accepted {
+            return Ok(JsValue::Object(inst_id));
+        }
     }
 
     Ok(JsValue::Object(inst_id))
@@ -696,7 +697,16 @@ fn native_ws_send(
                 Frame::Text(s) => WsCommand::SendText(s),
                 Frame::Binary(bytes) => WsCommand::SendBinary(bytes),
             };
-            let _ = handle.send_ws_command(&commands, cmd);
+            if handle.send_ws_command(&commands, cmd) {
+                if let Some(state) = ctx
+                    .vm
+                    .host_data
+                    .as_deref_mut()
+                    .and_then(|hd| hd.websocket_states.get_mut(&id))
+                {
+                    state.pending_bytes = state.pending_bytes.saturating_add(byte_len);
+                }
+            }
         }
     }
 
@@ -822,7 +832,10 @@ fn native_ws_close(
     }
 
     if let Some(handle) = ctx.vm.network_handle.as_ref() {
-        let _ = handle.send_ws_command(&commands, WsCommand::Close(code, reason));
+        if !handle.send_ws_command(&commands, WsCommand::Close(code, reason)) {
+            // The open request owns the terminal notification.
+            return Ok(JsValue::Undefined);
+        }
     }
 
     Ok(JsValue::Undefined)

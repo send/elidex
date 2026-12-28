@@ -154,12 +154,8 @@ impl KeepaliveClass {
         match self {
             KeepaliveClass::MediaQueryList => vm_path_has_listener(vm, target, "change", false),
             KeepaliveClass::WebSocket => {
-                // Marshal ONLY the readyState from `WebSocketState`, then delegate
-                // the §7 pure tier rule — no `buffered_amount` input (the §7
-                // data-queued clause is dropped as vacuous/F1; see
-                // `elidex_api_ws::ws_keepalive`). (Copy the scalar out so the
-                // `host_data` borrow is dropped before the listener closure.)
-                //
+                // WebSockets §7 keeps a socket with data awaiting transmission.
+                // Script-visible bufferedAmount also counts unsent additions.
                 // KNOWN divergence (deferred — slot `#11-keepalive-event-loop-step1-snapshot`,
                 // plan-memo §8/§10): WebSockets §7 keys these tiers to the readyState "as of the
                 // last time the event loop reached step 1", but this reads the LIVE `ready_state`.
@@ -169,17 +165,18 @@ impl KeepaliveClass {
                 // the `EventSource` arm below reading live `ready_state` is already spec-correct.
                 // Severity narrow (one-turn-early `WebSocketClose`, no JS callback lost); the fix
                 // (a per-turn step-1 snapshot) is a plan-reviewed slice, orthogonal to push_temp_root.
-                let Some(ready_state) = vm
+                let Some((ready_state, pending)) = vm
                     .host_data
                     .as_deref()
                     .and_then(|hd| hd.websocket_states.get(&target))
-                    .map(|s| s.ready_state)
+                    .map(|s| (s.ready_state, s.pending_bytes))
                 else {
                     return false;
                 };
-                elidex_api_ws::ws_keepalive(ready_state, |t| {
-                    vm_path_has_listener(vm, target, t, false)
-                })
+                pending != 0
+                    || elidex_api_ws::ws_keepalive(ready_state, |t| {
+                        vm_path_has_listener(vm, target, t, false)
+                    })
             }
             KeepaliveClass::EventSource => {
                 // Marshal readyState + conn_id from `EventSourceState`, then derive
@@ -203,8 +200,7 @@ impl KeepaliveClass {
                 // `network_handle` lives on `VmInner` (installed post-construction);
                 // absent in standalone/test-less mode → no queued task.
                 let has_queued_task = vm
-                    .network_handle
-                    .as_ref()
+                    .realtime_handle()
                     .is_some_and(|h| h.has_pending_event_for_conn(conn_id));
                 elidex_api_ws::es_keepalive(ready_state, has_queued_task, |t| {
                     vm_path_has_listener(vm, target, t, false)

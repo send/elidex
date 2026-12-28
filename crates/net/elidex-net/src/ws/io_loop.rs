@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::Sender;
+use crate::broker::realtime::Feedback;
 use tokio::sync::mpsc;
 
 use super::{WsCommand, WsEvent, WS_OP_TIMEOUT};
@@ -17,8 +17,8 @@ use crate::CancelHandle;
 
 /// Send an abnormal-close error event.
 ///
-/// Uses blocking `send` because close events are critical and must not be dropped.
-pub(super) fn send_abnormal_close(evt_tx: &Sender<WsEvent>) {
+/// The registered sink commits the terminal before waking the broker.
+pub(super) fn send_abnormal_close(evt_tx: &impl Feedback<WsEvent>) {
     let _ = evt_tx.send(WsEvent::failure());
 }
 
@@ -72,7 +72,7 @@ pub(super) async fn send_frame(
         Error = tokio_tungstenite::tungstenite::Error,
     > + Unpin),
     msg: tokio_tungstenite::tungstenite::Message,
-    evt_tx: &Sender<WsEvent>,
+    evt_tx: &impl Feedback<WsEvent>,
     cancel: &CancelHandle,
 ) -> SendFrameOutcome {
     let len = msg.len() as u64;
@@ -139,7 +139,7 @@ pub(super) async fn ws_io_loop(
     protocols: Vec<String>,
     origin: String,
     mut cmd_rx: mpsc::UnboundedReceiver<WsCommand>,
-    evt_tx: Sender<WsEvent>,
+    evt_tx: impl Feedback<WsEvent>,
     (opening, cancel): (CancelHandle, CancelHandle),
     dial: crate::connector::TcpDial,
 ) {
@@ -180,6 +180,9 @@ pub(super) async fn ws_io_loop(
     };
     let connect_fut = async {
         use tungstenite::client::IntoClientRequest;
+        if evt_tx.connection().is_some_and(|end| !end.permits()) {
+            return None;
+        }
         // Validate headers before starting the transport, as the combined
         // handshake helper does.
         let request = request.into_client_request().ok()?;

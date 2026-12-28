@@ -63,6 +63,7 @@ pub(super) async fn connect_sse_stream(
     mut jar: Option<&crate::CookieJar>,
     origin: Option<&str>,
     with_credentials: bool,
+    connection: Option<&crate::broker::realtime::Completion>,
 ) -> Result<(BufReader<Box<dyn AsyncReadWrite>>, url::Url), SseConnectError> {
     let mut current_url = url.clone();
     let mut cors = StreamCors {
@@ -79,6 +80,9 @@ pub(super) async fn connect_sse_stream(
         }
         // Fetch §4.1 retains cors response tainting across redirects.
         cors.tainted |= origin.is_some_and(|o| o != current_url.origin().ascii_serialization());
+        if connection.is_some_and(|end| !end.permits()) {
+            return Err(SseConnectError::Fatal("closed".into()));
+        }
         let reader = connect_sse_single(&current_url, last_event_id, jar, cors).await?;
         match reader {
             SseConnectResult::Connected(reader) => return Ok((reader, current_url.clone())),
@@ -400,7 +404,7 @@ mod tests {
             .unwrap();
         for url in [start, url::Url::parse("http://127.0.0.1/events").unwrap()] {
             assert!(matches!(
-                connect_sse_stream(&url, "", None, None, false).await,
+                connect_sse_stream(&url, "", None, None, false, None).await,
                 Err(SseConnectError::Fatal(_))
             ));
         }

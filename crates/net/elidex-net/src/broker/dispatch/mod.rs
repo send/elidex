@@ -21,8 +21,12 @@ use super::requests::{Requests, Turn};
 #[cfg(test)]
 use crossbeam_channel::TryRecvError;
 
-use crate::sse::{SseCommand, SseEvent, SseHandle};
-use crate::ws::{WsCommand, WsEvent, WsHandle};
+#[cfg(test)]
+use crate::sse::SseEvent;
+use crate::sse::{SseCommand, SseHandle};
+#[cfg(test)]
+use crate::ws::WsEvent;
+use crate::ws::{WsCommand, WsHandle};
 use crate::NetClient;
 
 use super::cancel::{Blocking, CancelMap, CancelMapEntryGuard, Reply, Running};
@@ -30,6 +34,8 @@ use super::{
     BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
 };
 
+#[cfg(test)]
+mod realtime_tests;
 #[cfg(test)]
 mod request_tests;
 #[cfg(test)]
@@ -78,10 +84,18 @@ fn run_broker(
             sel.recv(control_rx);
             state.requests.listen(&mut sel);
             for handle in state.ws_handles.values() {
-                sel.recv(&handle.event_rx);
+                if let Some(rx) = &handle.ready {
+                    sel.recv(rx);
+                } else {
+                    sel.recv(&handle.event_rx);
+                }
             }
             for handle in state.sse_handles.values() {
-                sel.recv(&handle.event_rx);
+                if let Some(rx) = &handle.ready {
+                    sel.recv(rx);
+                } else {
+                    sel.recv(&handle.event_rx);
+                }
             }
             // Block until at least one channel is ready, or timeout for
             // periodic cleanup of finished I/O threads.
@@ -178,9 +192,7 @@ struct NetworkProcessState {
 impl Drop for NetworkProcessState {
     fn drop(&mut self) {
         // Normal teardown already removed sockets receiving a graceful close.
-        for socket in self.ws_handles.values() {
-            socket.cancel.cancel();
-        }
+        self.detach_streams();
     }
 }
 
@@ -318,11 +330,22 @@ impl NetworkProcessState {
                     client,
                 );
             }
-            BrokerRequest::Message(msg) => self.handle_message(cid, msg, client),
+            BrokerRequest::Open(msg, end) => {
+                if end.permits() {
+                    self.handle_message(cid, msg, client, Some(end));
+                }
+            }
+            BrokerRequest::Message(msg) => self.handle_message(cid, msg, client, None),
         }
     }
 
-    fn handle_message(&mut self, cid: u64, msg: RendererToNetwork, client: &NetClient) {
+    fn handle_message(
+        &mut self,
+        cid: u64,
+        msg: RendererToNetwork,
+        client: &NetClient,
+        end: Option<Box<super::realtime::Completion>>,
+    ) {
         match msg {
             RendererToNetwork::CancelFetch(fetch_id) => {
                 self.handle_cancel_fetch(cid, fetch_id);
@@ -344,27 +367,16 @@ impl NetworkProcessState {
                     _ => false, // Reject non-WS schemes.
                 };
                 if !scheme_ok || elidex_plugin::url_security::validate_url(&check_url).is_err() {
-                    // Send error + close so JS transitions to CLOSED state.
-                    if let Some(client) = self.clients.get(&cid) {
-                        let _ = client.response_tx.send(NetworkToRenderer::WebSocketEvent(
-                            conn_id,
-                            WsEvent::failure(),
-                        ));
-                    }
                     return;
                 }
-                let Some(cancel) = self.clients[&cid].work.start(Operation::WebSocket(conn_id))
-                else {
-                    let _ = self.clients[&cid]
-                        .response_tx
-                        .send(NetworkToRenderer::WebSocketEvent(
-                            conn_id,
-                            WsEvent::failure(),
-                        ));
-                    return;
-                };
-                let handle =
-                    crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands, cancel);
+                let Some(end) = end else { return };
+                let handle = crate::ws::spawn_ws_thread_with_port(
+                    url,
+                    protocols,
+                    origin,
+                    commands,
+                    super::realtime::Launch::Registered(end),
+                );
                 self.add_ws((cid, conn_id), handle);
             }
             RendererToNetwork::WebSocketClose(conn_id) => {
@@ -385,38 +397,20 @@ impl NetworkProcessState {
             } => {
                 // SSRF validation at the broker boundary.
                 if elidex_plugin::url_security::validate_url(&url).is_err() {
-                    if let Some(client) = self.clients.get(&cid) {
-                        let _ = client.response_tx.send(NetworkToRenderer::EventSourceEvent(
-                            conn_id,
-                            SseEvent::FatalError("SSRF: URL blocked by security policy".into()),
-                        ));
-                    }
                     return;
                 }
                 // Preserve EventSource admission and the client-level
                 // credentialless policy. The worker selects per URL.
                 let cookie_jar = (!client.credentialless && (origin.is_none() || with_credentials))
                     .then(|| client.cookie_jar_arc());
-                let Some(cancel) = self.clients[&cid]
-                    .work
-                    .start(Operation::EventSource(conn_id))
-                else {
-                    let _ =
-                        self.clients[&cid]
-                            .response_tx
-                            .send(NetworkToRenderer::EventSourceEvent(
-                                conn_id,
-                                SseEvent::FatalError("renderer unregistered".into()),
-                            ));
-                    return;
-                };
+                let Some(end) = end else { return };
                 let handle = crate::sse::spawn_cancellable(
                     url,
                     last_event_id,
                     cookie_jar,
                     origin,
                     with_credentials,
-                    cancel,
+                    super::realtime::Launch::Registered(end),
                 );
                 self.add_sse((cid, conn_id), handle);
             }
