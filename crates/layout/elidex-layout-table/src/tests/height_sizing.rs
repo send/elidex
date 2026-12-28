@@ -165,7 +165,8 @@ fn collapse_aware_sizing_shrinks_columns() {
         },
         ..Default::default()
     };
-    let (mut dom, table, _) = create_simple_table(1, 2, style_collapse);
+    let (mut dom, table, cells) = create_simple_table(1, 2, style_collapse);
+    fill_cells(&mut dom, &cells, 40.0);
     let font_db = FontDatabase::new();
     do_layout_table(
         &mut dom,
@@ -191,7 +192,8 @@ fn separate_model_unchanged() {
         border_collapse: BorderCollapse::Separate,
         ..Default::default()
     };
-    let (mut dom, table, _) = create_simple_table(1, 2, style_sep);
+    let (mut dom, table, cells) = create_simple_table(1, 2, style_sep);
+    fill_cells(&mut dom, &cells, 40.0);
     let font_db = FontDatabase::new();
     do_layout_table(
         &mut dom,

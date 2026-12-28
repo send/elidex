@@ -593,7 +593,8 @@ fn table_single_cell() {
         BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
-    assert!(approx_eq(lb.content.size.width, 300.0));
+    // CSS Tables 3 §3.9.1: as wide as its column, and the cell is empty.
+    assert_eq!(lb.content.size.width, 0.0);
     assert!(dom.world().get::<&LayoutBox>(cells[0]).is_ok());
 }
 
@@ -863,6 +864,8 @@ fn table_rtl_reverses_column_order() {
     let table_style = ComputedStyle {
         display: Display::Table,
         direction: elidex_plugin::Direction::Rtl,
+        // Empty columns have a width only where the table has one (CSS Tables 3 §3.9.1).
+        width: Dimension::Length(600.0),
         ..Default::default()
     };
     let (mut dom, table, cells) = create_simple_table(1, 3, table_style);

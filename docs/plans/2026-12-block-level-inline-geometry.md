@@ -82,9 +82,10 @@ pub fn inline_geometry(style: &ComputedStyle, input: &LayoutInput<'_>, pb: f32, 
 2. `space` = `containing.width`; in a vertical mode `available_height()`, or `containing.width` if that is indefinite. This is
    the block formatter's rule; grid's and multicol's own fallbacks go.
 3. `size` = `solved`, or the assigned size, or `AxisSizing::constrained` of the preferred size, where `auto` is `space` less margins and `pb`, at least 0.
-   For a table this fill is main's behaviour, kept under `#11-auto-width-table-fills-container`: by the spec the `auto` inline
-   size of a table is that of its content, in every writing mode (CSS 2 §17.5.2). The one table it does not fill is an empty
-   one with `auto` height in a vertical mode: main answers 0 there already, the right value, and that stays.
+   A table does not fill its space: its `auto` inline size is that of its columns and captions, at most the space and at least
+   their minimum, in every writing mode (CSS Tables 3 §3.9.1). The table formatter hands that size over as `solved`.
+   The space of an `auto` table is the containing block less margins, border and padding: §3.9.1 does not name the margins, and
+   they are those of the wrapper box (CSS 2 §17.4).
 4. Return `margin` as it is if any of these holds: the box is not block-level; its context is not `NormalFlow`; its inline
    axis is not the CB's; both inline margins are assigned; the size came from `space` (not `solved`, not assigned, not stated) and neither the
    limits nor the floor of 0 changed it.
@@ -242,7 +243,7 @@ Checked by name in the defer ledger, 2026-12-23. Owner of every proposed slot: L
 
 | What | Slot |
 |---|---|
-| A table never narrower than its columns and caption (GRIDMIN, CAPMIN), and its content-sized `auto` width | `#11-auto-width-table-fills-container` (named in the intrinsic plan, D11); this unit asks that it also names the stated width below GRIDMIN |
+| A table never narrower than its columns and caption (GRIDMIN, CAPMIN), and its content-sized `auto` width | Done after this plan by the PR of `#11-auto-width-table-fills-container`, the stated width below GRIDMIN included: step 3 of `inline_geometry` above |
 | Orthogonal boxes: `auto` margins on the CB's inline axis need the box's block size, so they are solved after its layout (row 16); the `auto` inline size is fit-content (Writing Modes 4 §7.3.2, §7.3.3), which needs the measure | `#11-orthogonal-flow-auto-margins-and-size` (registered, PM 2820). Re-eval-date 2027-02-28, Trigger: PR 4 of the intrinsic plan lands |
 | A flex container in a vertical mode takes the available width as its `auto` block size, not that of its lines | `#11-vertical-flex-auto-block-size` (registered, PM 2820). Re-eval-date 2027-02-28, Trigger: PR 5 of the intrinsic plan |
 | A column flex container takes its cross size from its items unless its `width` is stated, so `align-items: center` centres nothing (Flexbox 1 §9.4 step 2: the line has the container's definite cross size). Measured at 02ab20e23 with a test that is not committed: a 100px item in 1200px is at x 0, not 550 | `#11-column-flex-cross-size-from-items` (registered, PM 2820). Re-eval-date 2027-01-31, being fixed on branch `layout-column-flex-cross-size`. §8 |

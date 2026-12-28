@@ -49,6 +49,7 @@ mod table_fixup;
 mod table_fixup_once;
 mod table_measure;
 mod table_row_heights;
+mod table_used_width;
 mod wide_children;
 
 pub(super) use containing_flow::record as record_given_flow;

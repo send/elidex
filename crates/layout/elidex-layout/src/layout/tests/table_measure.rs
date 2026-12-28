@@ -159,7 +159,7 @@ fn fitted(user: User, vertical: bool, css: &str, parts: &[Part<'_>]) -> (f32, f3
 /// as its content, and the cells of the first row with the `spacing` around them are the
 /// content box of the table.
 #[track_caller]
-fn measures(css: &str, spacing: f32, parts: &[Part<'_>], want: f32) {
+pub(super) fn measures(css: &str, spacing: f32, parts: &[Part<'_>], want: f32) {
     measures_in(false, css, spacing, parts, want);
 }
 
