@@ -155,10 +155,20 @@ fn gate_established_socket_gets_close_without_renderer_events() {
         let (stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(limit)).unwrap();
         let mut peer = accept(stream).unwrap();
-        assert!(matches!(
-            worker.event_rx.recv_timeout(limit).unwrap(),
-            WsEvent::Connected { .. }
-        ));
+        if forward_first == Some(true) {
+            // The first event on a successful upgrade is Connected. Leave
+            // it queued for the broker's last forwarding turn.
+            let deadline = Instant::now() + limit;
+            while worker.event_rx.is_empty() {
+                assert!(Instant::now() < deadline, "no upgrade event");
+                std::thread::yield_now();
+            }
+        } else {
+            assert!(matches!(
+                worker.event_rx.recv_timeout(limit).unwrap(),
+                WsEvent::Connected { .. }
+            ));
+        }
         broker.add_ws((cid, 1), worker);
         let Some(forward_first) = forward_first else {
             let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
@@ -172,6 +182,8 @@ fn gate_established_socket_gets_close_without_renderer_events() {
         renderer.scope.end();
         if forward_first {
             broker.forward_events();
+            assert!(broker.ws_handles[&(cid, 1)].event_rx.is_empty());
+            assert!(renderer.drain_events().is_empty());
         }
         broker.handle_control(control.recv_timeout(limit).unwrap());
         let close = peer.read().unwrap();
