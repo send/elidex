@@ -122,7 +122,7 @@ async fn retry_get_waits_for_the_renderer_and_preserves_the_last_id() {
         let url = Url::parse(&format!("https://retry-{stop}.sse-wire.test/events")).unwrap();
         let mut first = crate::sse::test_io::register(&url);
         let mut next = crate::sse::test_io::register(&url);
-        first.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nretry: 1\nid: 42\ndata: ok\n\n").await.unwrap();
+        first.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nretry: 1\nid: 41\ndata: ok\n\nid: 42\n\nid: 43\n").await.unwrap();
         first.shutdown().await.unwrap();
         next.write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
             .await
@@ -153,7 +153,7 @@ async fn retry_get_waits_for_the_renderer_and_preserves_the_last_id() {
         ));
         assert!(matches!(
             receive(),
-            EventSourceEvent(1, SseEvent::Event { .. })
+            EventSourceEvent(1, SseEvent::Event { last_event_id, .. }) if last_event_id == "41"
         ));
         let EventSourceRetry(1, RetryTask::Error, error) = receive() else {
             panic!("expected error")
