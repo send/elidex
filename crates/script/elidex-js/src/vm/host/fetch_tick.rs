@@ -523,11 +523,13 @@ mod tests {
                         if e.kind() == std::io::ErrorKind::WouldBlock
                             && Instant::now() < deadline =>
                     {
-                        std::thread::yield_now()
+                        std::thread::yield_now();
                     }
                     Err(e) => panic!("waiting for fetch: {e}"),
                 }
             };
+            // On macOS the accepted stream inherits the listener's nonblocking mode.
+            peer.set_nonblocking(false).unwrap();
             peer.set_read_timeout(Some(limit)).unwrap();
             for line in BufReader::new(&peer).lines() {
                 if line.unwrap().is_empty() {

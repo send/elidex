@@ -196,3 +196,38 @@ fn blocking_success_is_committed_at_consumption() {
         }
     }
 }
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn subscriber_consumption_after_renderer_drop_sees_only_one_abort() {
+    for retire_first in [false, true] {
+        let reply = super::ok_response();
+        let request = Request {
+            url: reply.url.clone(),
+            ..Default::default()
+        };
+        let renderer = NetworkHandle::mock_with_responses(vec![(request.url.clone(), Ok(reply))]);
+        let sub = renderer.subscribe_fetches(LIMIT).unwrap();
+        let id = sub.submit(request, None).unwrap();
+        assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(key, _)) if key == id));
+        let mut select = crossbeam_channel::Select::new();
+        let index = sub.register(&mut select);
+        assert_eq!(select.ready_timeout(LIMIT).unwrap(), index);
+        if retire_first {
+            drop(renderer);
+            assert!(sub.submit(Request::default(), None).is_err());
+            assert!(
+                matches!(sub.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == id && e == "aborted")
+            );
+        } else {
+            assert!(
+                matches!(sub.try_recv(), Ok(FetchEvent::Response(key, Ok(r))) if key == id && r.status == 200)
+            );
+            drop(renderer);
+        }
+        assert!(matches!(
+            sub.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected)
+        ));
+    }
+}
