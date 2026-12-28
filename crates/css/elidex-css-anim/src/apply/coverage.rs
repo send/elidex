@@ -139,7 +139,7 @@ fn check_lengths(mut check: impl FnMut(&str, &(CssValue, CssValue), fn(&mut Comp
     check("top", &length, |s| s.top = Dimension::Length(8.));
     check("bottom", &length, |s| s.bottom = Dimension::Length(8.));
     check("row-gap", &length, |s| {
-        s.row_gap = elidex_plugin::Gap::Value(Dimension::Length(8.))
+        s.row_gap = elidex_plugin::Gap::Value(Dimension::Length(8.));
     });
     check("column-gap", &length, |s| {
         s.column_gap = elidex_plugin::Gap::Value(Dimension::Length(8.));
