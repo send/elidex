@@ -474,12 +474,14 @@ impl NetworkHandle {
             }
         } else {
             let batch = self.scope.registry().with_client(self.client_id, |_| {
-                submit().err().and_then(|_| {
+                let rejected = submit().err();
+                let batch = rejected.as_ref().and_then(|_| {
                     self.stage_local(fetch_id, Err("network process disconnected".into()))
-                })
+                });
+                (batch, rejected)
             });
             match batch {
-                Some(batch) => {
+                Some((batch, _rejected)) => {
                     let _ = super::outbox::flush(batch);
                 }
                 None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
@@ -558,15 +560,14 @@ impl NetworkHandle {
                 .registry()
                 .with_client(self.client_id, |dest| {
                     dest.blocking.insert(fetch_id, tx.clone());
-                    if submit().is_err() {
+                    submit().inspect_err(|_| {
                         dest.blocking.remove(&fetch_id);
-                        return false;
-                    }
-                    true
+                    })
                 })
                 // The registration can be gone before the broker sends its marker.
                 // Only a failed send on a live registration needs channel diagnosis.
                 .ok_or("renderer unregistered")?
+                .is_ok()
         };
         drop(tx);
         if !accepted {
@@ -639,14 +640,14 @@ impl NetworkHandle {
                 return false;
             }
         }
-        let submit = || self.request_tx.send(BrokerRequest::Message(msg)).is_ok();
+        let submit = || self.request_tx.send(BrokerRequest::Message(msg));
         if self.client_id == 0 {
-            submit()
+            submit().is_ok()
         } else {
             self.scope
                 .registry()
                 .with_client(self.client_id, |_| submit())
-                .unwrap_or(false)
+                .is_some_and(|result| result.is_ok())
         }
     }
 

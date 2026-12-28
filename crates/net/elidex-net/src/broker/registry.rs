@@ -160,6 +160,7 @@ impl ClientRegistry {
             Ok(pending) => Ok(pending.tracked(self.clone())),
             Err(error) => {
                 self.retire(id);
+                tracing::warn!(client_id = id, caller = label, "registration send failed");
                 Err(error)
             }
         }

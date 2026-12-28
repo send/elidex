@@ -55,12 +55,10 @@ impl NetworkHandle {
                 if handle.mock_responses.is_some() {
                     return Ok(());
                 }
-                handle
-                    .request_tx
-                    .send(BrokerRequest::Subscribe(tx))
-                    .map_err(|()| RegistrationError::Disconnected)
+                handle.request_tx.send(BrokerRequest::Subscribe(tx))
             })
-            .ok_or(RegistrationError::Disconnected)??;
+            .ok_or(RegistrationError::Disconnected)?
+            .map_err(|_| RegistrationError::Disconnected)?;
         Ok(FetchSubscription { handle, events })
     }
 }
@@ -103,13 +101,11 @@ impl FetchSubscription {
                 self.handle
                     .request_tx
                     .send(BrokerRequest::Scheduled(id, request, start_by, None))
-                    .map_err(|()| {
-                        self.events.withdraw(id);
-                        SendFailed(id)
-                    })?;
-                Ok(id)
+                    .inspect_err(|_| self.events.withdraw(id))
             })
-            .unwrap_or(Err(SendFailed(id)))
+            .ok_or(SendFailed(id))?
+            .map(|()| id)
+            .map_err(|_| SendFailed(id))
     }
 
     /// Cancel a waiting or running request on this connection.

@@ -127,12 +127,6 @@ pub(super) fn send_registration(
         // waiting on the ack at all.  Return pre-unregistered so
         // the caller's NetworkHandle short-circuits every
         // subsequent operation via the slot #10.6b machinery.
-        tracing::warn!(
-            client_id,
-            caller = caller_label,
-            "RegisterRenderer send failed — broker is gone; \
-             returning a pre-unregistered handle"
-        );
         return Err(RegistrationError::Disconnected);
     }
 
