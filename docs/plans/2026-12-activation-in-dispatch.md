@@ -149,14 +149,14 @@ Numbering is that of `webref body dom concept-event-dispatch` on 2026-12-29. The
 | WHATWG HTML §4.6.5 Following hyperlinks | 3–5 | target attribute, URL parse failure | E: request builder (moved from `perform_link_default_navigation`) | ✓ | yes |
 | WHATWG HTML §4.6.5 Following hyperlinks | 6–8 | noopener, choose navigable (`_blank`, `_top` / `_parent`, named, self) | E: request builder; sandbox and activation read at the step | ✓ | yes |
 | WHATWG HTML §4.6.5 Following hyperlinks | 11 | navigate | Q2: `OutboundRequests` (NEW); performed by the owner | ✓ | yes |
-| WHATWG HTML §4.10.4 The label element | activation | event targeted at an interactive-content descendant → nothing; otherwise fire `click` at the labeled control | SW: label behavior reads `ActivationEvent::target`, then `fire` | ✓ | yes |
+| WHATWG HTML §4.10.4 The label element | activation | event targeted at an interactive-content descendant → nothing (a must); the rest is left to the platform's label behavior → elidex keeps main's: focus the labeled control and fire `click` at it | SW: label behavior reads `ActivationEvent::target`, then `fire` | ✓ | yes |
 | WHATWG HTML §4.10.5 The input element | activation 1 | not mutable and neither checkbox nor radio | SW: input behavior | ✓ | yes |
 | WHATWG HTML §4.10.5 The input element | activation 2 | input activation behavior of the type state | SW: checkbox, radio, submit, reset, image, button rows | ✗ (file, color: absent, not added) | yes |
 | WHATWG HTML §4.10.5 The input element | activation 3–4 | form owner and not Button state → return; popover target | popover target: absent on main; not added | ✗ | yes |
 | WHATWG HTML §4.10.5 The input element | legacy-pre 1–2 | checkbox: flip checkedness, indeterminate false; radio: remember the checked member, check this | SW; E moves the transitions | ✓ | yes |
 | WHATWG HTML §4.10.5 The input element | legacy-canceled 1–2 | checkbox restore; radio restore or uncheck | SW | ✓ | yes |
 | WHATWG HTML §4.10.5.1.15 Checkbox state (type=checkbox) | input activation 1–3 | not connected → return; `input`; `change` | SW | ✓ | yes |
-| WHATWG HTML §4.10.5.1.16 Radio Button state (type=radio) | input activation | same three steps (pinned by the per-PR plan with `webref body`) | SW | ✓ | yes |
+| WHATWG HTML §4.10.5.1.16 Radio Button state (type=radio) | input activation | 1–3: not connected → return; `input`; `change` | SW | ✓ | yes |
 | WHATWG HTML §4.10.6 The button element | activation 1–2 | disabled; document not fully active | SW | ✓ | yes |
 | WHATWG HTML §4.10.6 The button element | activation 3.1–3.3 | submit button; Reset; Auto | SW calls Q4's functions | ✓ | yes |
 | WHATWG HTML §4.10.6 The button element | activation 4–6 | command, popover target | absent on main; not added | ✗ | yes |
@@ -414,7 +414,7 @@ Q1–Q4, P0 and E change nothing observable except D1 and D2, which need a rulin
 | D2 | P0 | app mode moves focus after an uncancelled `mousedown` and places the caret, as content mode does | One issue, one way; no production caller |
 | D3 | SW | checkedness changes before the `click` listeners and is restored from saved values on cancel | spec (HTML §4.10.5) |
 | D4 | SW | a form navigation started by a click is performed at the end of the input task, not in the middle of the dispatch | spec direction (plan to navigate is a later task); Q1's replacement in the middle of a turn cannot occur any more for activation |
-| D5 | SW | a label checks its radio; an already-checked radio that is clicked fires `input` and `change` | spec (label fires `click`; §4.10.5.1.16 fires both unconditionally) |
+| D5 | SW | a label checks its radio; an already-checked radio that is clicked fires `input` and `change` | label: elidex keeps firing `click` at the control (HTML §4.10.4 leaves this to the platform), and the control's own activation then follows from DOM §2.9; radio: spec (§4.10.5.1.16 fires both whenever the element is connected) |
 | D6 | SW | a script-dispatched MouseEvent `click` activates; it submits without validation and `formdata` (§10) | spec (DOM §2.9 has no `isTrusted` condition) |
 | D7 | SW | a user click on a disabled form control dispatches no `click`; a label no longer forwards a click to a disabled control | spec (HTML §4.10.19.5) |
 | D8 | SW | a press inside a button, at any depth, activates the button; a control inside a link activates the control only (nearest wins) | spec (DOM §2.9 step 6) |
@@ -450,4 +450,4 @@ Q1–Q4, P0 and E change nothing observable except D1 and D2, which need a rulin
 
 ## §11. Not verified
 
-Read only, nothing built or run. Not read: the bodies of `try_route_key_to_iframe` and `dispatch_key_in_pipeline`; `find_iframe_by_name` (whether a tree lookup by `iframe_navigable` gives the same answer); the VM's `focus()` operation; whether `FormControlState::disabled` already includes a disabling fieldset; how a frame thread renders after a press; the old `EcsDom`'s drop order at a replacement; the file lists of the layout PRs named in §7; `webref body` for §4.10.5.1.16 (assumed equal to the checkbox steps). The counts of §5.3 and §6 were produced by the quoted commands on 2026-12-29; the line numbers of §6.3 come from a read of each site at the base and move with the two changes that land first.
+Read only, nothing built or run. Not read: the bodies of `try_route_key_to_iframe` and `dispatch_key_in_pipeline`; `find_iframe_by_name` (whether a tree lookup by `iframe_navigable` gives the same answer); the VM's `focus()` operation; whether `FormControlState::disabled` already includes a disabling fieldset; how a frame thread renders after a press; the old `EcsDom`'s drop order at a replacement; the file lists of the layout PRs named in §7. The counts of §5.3 and §6 were produced by the quoted commands on 2026-12-29; the line numbers of §6.3 come from a read of each site at the base and move with the two changes that land first.
