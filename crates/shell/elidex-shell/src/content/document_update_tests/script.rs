@@ -149,6 +149,38 @@ fn what_a_versionchange_listener_changes_is_in_the_next_list() {
     assert_eq!(glyphs(&state.pipeline.display_list), 4);
 }
 
+/// U14: a `hashchange` listener, which runs after the update of its navigation, calls
+/// `history.pushState`. That changes the base of the relative URL of a background image and
+/// nothing in the tree.
+#[test]
+fn a_new_base_is_a_reason_for_an_update_of_the_background_images() {
+    let (mut state, browser) = page("<div style='height:10px;background-image:url(tile)'></div>");
+    state.nav_controller.push(base());
+    state.pipeline.backgrounds = Some(Box::default());
+    state.page_changed();
+    settle(&mut state, &browser);
+    eval(
+        &mut state.pipeline,
+        "window.addEventListener('hashchange', () => history.pushState(null, '', '/b/doc'))",
+    );
+    let next = url("https://example.com/#x");
+    assert!(handle_navigate(
+        &mut state,
+        &next,
+        HistoryCursorOp::Push,
+        None
+    ));
+    assert!(!state.pipeline.background_current());
+    take_updates(&mut state);
+    turn(&mut state);
+
+    assert_eq!(take_updates(&mut state).0, 1);
+    assert!(state.pipeline.background_current());
+    turn(&mut state);
+    assert_eq!(state.pipeline.url.as_ref().unwrap().path(), "/b/doc");
+    assert_eq!(take_updates(&mut state).0, 0);
+}
+
 /// U3: the target of a resize observer changed, the page only cancels `beforeunload`, and
 /// the user stays. The change is one of the viewport, which the version does not show.
 #[test]

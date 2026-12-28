@@ -916,8 +916,6 @@ fn apply_push_replace_state(
             state.nav_controller.len(),
         );
 
-        // The bottom drain can change the base after the last draw of the turn.
-        state.pipeline.update_due |= state.pipeline.background_inputs_changed();
         let title = crate::chrome::window_title(&resolved_url);
         state.send_title(title);
         state.send_url_changed(&resolved_url);

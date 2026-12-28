@@ -291,6 +291,36 @@ fn an_observer_that_only_reads_the_layout_leaves_the_page_idle() {
     assert_eq!(take_updates(&mut state).0, 0);
 }
 
+/// U13: a page that loads background images has an observer that makes an element outside
+/// the document and reads the layout. No version shows the element, and the list has other
+/// boxes than those of the read, so its images are chosen in one more update.
+#[test]
+fn an_observer_that_changes_no_rendered_node_and_reads_gets_one_more_update() {
+    let (mut state, browser) =
+        page("<div id=t style='width:10px;height:10px;background:url(data:,bad)'>x</div>");
+    state.pipeline.backgrounds = Some(Box::default());
+    settle(&mut state, &browser);
+    eval(
+        &mut state.pipeline,
+        "globalThis.n = 0; const t = document.getElementById('t');
+         new ResizeObserver(() => {
+             n++; document.createElement('p').setAttribute('class', 'c'); t.innerText;
+         }).observe(t);",
+    );
+    turn(&mut state);
+    assert_eq!(take_updates(&mut state).0, 1);
+    assert_eq!(number(&mut state.pipeline, "n"), 1.0);
+    turn(&mut state);
+    assert_eq!(take_updates(&mut state).0, 1);
+    assert!(state.pipeline.background_current());
+    for _ in 0..3 {
+        turn(&mut state);
+    }
+
+    assert_eq!(take_updates(&mut state).0, 0);
+    assert_eq!(number(&mut state.pipeline, "n"), 1.0);
+}
+
 /// U4: a hidden tab whose page and frame need an update.
 #[test]
 fn a_hidden_tab_does_not_wait_less_for_an_update() {
