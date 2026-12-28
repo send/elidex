@@ -562,16 +562,11 @@ fn collect_inline_items_inner(
             // text-transform is applied in-place after collapse
             // (`apply_text_transforms`, threaded via `StyledRun::text_transform`).
             if track_source || !tc.0.is_empty() {
+                let text = tc.0.to_scalar().into_owned();
+                let box_element = around.box_element;
                 let run =
                     with_text_style(dom, child, parent_entity, parent_style, |owner, style| {
-                        StyledRun::from_style(
-                            owner,
-                            around.box_element,
-                            child,
-                            tc.0.to_scalar().into_owned(),
-                            style,
-                            group_key,
-                        )
+                        StyledRun::from_style(owner, box_element, child, text, style, group_key)
                     });
                 items.push(InlineItem::Text(run));
                 store_ancestor(items, since, around.level);
