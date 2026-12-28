@@ -343,3 +343,15 @@ fn later_observer_cannot_take_the_earlier_observers_removal() {
         "order === 'XY' && stolen === 0",
     );
 }
+
+#[test]
+fn normalize_transient_expires_after_the_checkpoint() {
+    check_text_detachment(
+        "globalThis.mo = new MutationObserver(receive); mo.observe(p, options);
+         p.normalize(); e.data = 'immediate';
+         var q = mo.takeRecords();
+         q.length === 1 && q[0].type === 'characterData' && q[0].target === e &&
+         q[0].oldValue === '' && calls === 0",
+        "e.data = 'late'; calls === 0 && mo.takeRecords().length === 0",
+    );
+}

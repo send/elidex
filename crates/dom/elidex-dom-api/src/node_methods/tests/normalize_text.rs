@@ -453,6 +453,14 @@ fn normalize_preserves_exclusive_text_boundaries_and_detached_units() {
         assert!(dom.append_child(root, child));
     }
     Normalize.invoke(root, &[], &mut session, &mut dom).unwrap();
+    let effects = session.take_notify_records();
+    assert_eq!(effects.len(), 5);
+    assert_eq!(effects[2].target, high);
+    assert_eq!(
+        effects[2].old_value,
+        Some(DomString::from_units(vec![0xd83d]))
+    );
+    assert_eq!(effects[4].next_sibling, Some(comment));
     assert_eq!(dom.children(root), [high, comment, x, cdata, y]);
     assert_eq!(dom.world().get::<&TextContent>(high).unwrap().0, "😀");
     assert!(dom
@@ -739,8 +747,8 @@ mod prefix_trace {
     }
 }
 
-fn normalize_generated_case(parts: &[&str]) {
-    use crate::range::{registered, Range};
+fn normalize_generated_case(parts: &[&str], generated: &str) {
+    use crate::range::{make_range_only_test_dispatcher, LiveRangeRegistry, Range};
     use elidex_css::{parse_stylesheet, Origin};
     use elidex_plugin::Size;
     let (mut dom, mut session) = setup();
@@ -753,7 +761,7 @@ fn normalize_generated_case(parts: &[&str]) {
         .collect();
     assert!(dom.insert_children_before(host, &nodes, None));
     let css = parse_stylesheet(
-        "div::before {content:'L'} div::after {content:'R'}",
+        &format!("div::before {{content:'{generated}'}} div::after {{content:'R'}}"),
         Origin::Author,
     );
     elidex_style::resolve_styles(&mut dom, &[&css], Size::new(800.0, 600.0));
@@ -761,42 +769,79 @@ fn normalize_generated_case(parts: &[&str]) {
     assert_eq!(physical.len(), nodes.len() + 2);
     let before = physical[0];
     let after = *physical.last().unwrap();
+    let first = nodes[usize::from(parts[0].is_empty())];
     let last = *nodes.last().unwrap();
     let last_len = parts.last().unwrap().encode_utf16().count();
     let mut range = Range::new(last);
     range.set_end(last, last_len);
-    let live = registered(&mut dom, range);
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let live = registry.register(range);
+    let positions = (parts == ["A", "B"]).then(|| {
+        [first, last].map(|node| {
+            let idx = dom.index_in_parent(node).unwrap();
+            let mut point = Range::new(host);
+            point.set_start(host, idx);
+            point.set_end(host, idx);
+            (registry.register(point), idx)
+        })
+    });
     Normalize.invoke(host, &[], &mut session, &mut dom).unwrap();
+    let records = session.take_notify_records();
+    if let Some([(at_first, original), (at_last, _)]) = positions {
+        for (live, expected) in [(at_first, (host, original)), (at_last, (first, 1))] {
+            let r = registry.range_ref(live).unwrap().read(&dom).unwrap();
+            assert_eq!((r.start_container, r.start_offset), expected);
+            assert_eq!((r.end_container, r.end_offset), expected);
+        }
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].target, first);
+        assert_eq!(records[1].removed_nodes, [last]);
+        assert_eq!(records[1].previous_sibling, Some(first));
+        assert_eq!(records[1].next_sibling, None);
+    } else if parts[0].is_empty() {
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].removed_nodes, [nodes[0]]);
+        assert_eq!(records[0].previous_sibling, None);
+        assert_eq!(records[0].next_sibling, Some(first));
+    } else if parts.len() == 1 {
+        assert!(records.is_empty());
+    }
     let mut authored = Vec::new();
     dom.visit_authored_children(host, |node| authored.push(node));
     let data = parts.concat();
     let total = data.encode_utf16().count();
     assert_eq!(dom.child_text_content(host), data.as_str());
-    let range = live.read(&dom).unwrap();
-    assert_eq!(authored, [nodes[0]]);
-    assert_eq!(dom.children(host), [before, nodes[0], after]);
-    assert_eq!(dom.world().get::<&TextContent>(before).unwrap().0, "L");
+    let range = registry.range_ref(live).unwrap().read(&dom).unwrap();
+    assert_eq!(authored, [first]);
+    assert_eq!(dom.children(host), [before, first, after]);
+    assert_eq!(
+        dom.world().get::<&TextContent>(before).unwrap().0,
+        generated
+    );
     assert_eq!(dom.world().get::<&TextContent>(after).unwrap().0, "R");
     assert_eq!(
         (range.start_container, range.start_offset),
-        (nodes[0], total - last_len)
+        (first, total - last_len)
     );
-    assert_eq!((range.end_container, range.end_offset), (nodes[0], total));
+    assert_eq!((range.end_container, range.end_offset), (first, total));
 }
 
 #[test]
 fn normalize_generated_single() {
-    normalize_generated_case(&["A"]);
+    normalize_generated_case(&["A"], "L");
 }
 
 #[test]
 fn normalize_generated_pair() {
-    normalize_generated_case(&["A", "B"]);
+    normalize_generated_case(&["A", "B"], "L");
 }
 
 #[test]
 fn normalize_generated_empty() {
-    normalize_generated_case(&["😀", "", "BC"]);
+    normalize_generated_case(&["😀", "", "BC"], "L");
+    normalize_generated_case(&["", "A"], "L");
+    normalize_generated_case(&["", "A"], "");
 }
 
 #[test]
@@ -813,6 +858,11 @@ fn normalize_respects_shadow_tree_boundary() {
     assert!(dom.insert_children_before(root, &shadow, None));
 
     Normalize.invoke(host, &[], &mut session, &mut dom).unwrap();
+    let records = session.take_notify_records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].target, light[0]);
+    assert_eq!(records[1].target, host);
+    assert_eq!(records[1].next_sibling, None);
     assert_eq!(dom.children(host), [light[0]]);
     assert_eq!(dom.child_text_content(host), "AB");
     assert_eq!(dom.children(root), shadow);
@@ -820,6 +870,10 @@ fn normalize_respects_shadow_tree_boundary() {
     assert_eq!(dom.world().get::<&TextContent>(shadow[1]).unwrap().0, "D");
 
     Normalize.invoke(root, &[], &mut session, &mut dom).unwrap();
+    let records = session.take_notify_records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].target, shadow[0]);
+    assert_eq!(records[1].target, root);
     assert_eq!(dom.children(root), [shadow[0]]);
     assert_eq!(dom.child_text_content(root), "CD");
 }
