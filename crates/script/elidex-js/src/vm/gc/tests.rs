@@ -725,7 +725,7 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         iterator_prototype, async_iterator_prototype, async_from_sync_prototype,
         array_iterator_prototype, string_iterator_prototype, regexp_iterator_prototype, html_element_constructor,
         object_constructor, promise_resolve, promise_then, promise_species, promise_constructor,
-        promise_prototype, error_prototype, aggregate_error_prototype, generator_prototype,
+        promise_prototype, generator_prototype,
         event_target_prototype, node_prototype, element_prototype, character_data_prototype,
         text_prototype, cdata_section_prototype, document_type_prototype,
         html_element_prototype, svg_element_prototype, svg_animated_string_prototype, svg_graphics_prototype,
@@ -782,7 +782,6 @@ fn single_object_fields(vm: &super::super::VmInner) -> Vec<(&'static str, Option
         params_iterator_prototype, form_iterator_prototype, request_prototype,
         response_prototype, wasm_module_prototype, wasm_instance_prototype,
         wasm_memory_prototype, wasm_table_prototype, wasm_global_prototype,
-        wasm_compile_error_prototype, wasm_link_error_prototype, wasm_runtime_error_prototype,
         array_buffer_prototype, blob_prototype, typed_array_prototype, data_view_prototype,
         text_encoder_prototype, text_decoder_prototype, file_list_prototype,
         dom_string_list_prototype,
@@ -870,5 +869,13 @@ fn gc_keeps_vm_held_objects_after_all_globals_are_deleted() {
             .map(|(name, _)| name)
             .collect();
         assert!(lost.is_empty(), "{kind}: {lost:?}");
+        // The error prototypes are in an array, which the list does not read.
+        let lost: Vec<_> = (0..vm.inner.error_prototypes.len())
+            .filter(|&class| {
+                !matches!(vm.inner.error_prototypes[class],
+                    Some(id) if vm.inner.objects[id.0 as usize].is_some())
+            })
+            .collect();
+        assert!(lost.is_empty(), "{kind}: error classes {lost:?}");
     }
 }

@@ -109,8 +109,16 @@ impl WindowInbox {
         target: &DocumentTarget,
         msg: &WindowMessage,
     ) -> bool {
-        let origin = pipeline.runtime.origin();
-        target.matches(&self.id, pipeline.generation, &origin) && msg.target_origin.permits(&origin)
+        self.is_for(pipeline, target) && msg.target_origin.permits(&pipeline.runtime.origin())
+    }
+
+    /// Whether `target` names the document of `pipeline`, which this inbox belongs to.
+    pub(in crate::content) fn is_for(
+        &self,
+        pipeline: &PipelineResult,
+        target: &DocumentTarget,
+    ) -> bool {
+        target.matches(&self.id, pipeline.generation, &pipeline.runtime.origin())
     }
 }
 

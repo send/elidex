@@ -304,8 +304,7 @@ impl Vm {
                 deferred_tasks: VecDeque::new(),
                 outstanding_rejections: HashSet::new(),
                 pending_rejections: Vec::new(),
-                error_prototype: None,
-                aggregate_error_prototype: None,
+                error_prototypes: [None; super::value::ErrorClass::COUNT],
                 generator_prototype: None,
                 event_target_prototype: None,
                 node_prototype: None,
@@ -709,12 +708,6 @@ impl Vm {
                 wasm_table_prototype: None,
                 #[cfg(feature = "engine")]
                 wasm_global_prototype: None,
-                #[cfg(feature = "engine")]
-                wasm_compile_error_prototype: None,
-                #[cfg(feature = "engine")]
-                wasm_link_error_prototype: None,
-                #[cfg(feature = "engine")]
-                wasm_runtime_error_prototype: None,
                 #[cfg(feature = "engine")]
                 array_buffer_prototype: None,
                 #[cfg(feature = "engine")]

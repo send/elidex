@@ -239,13 +239,14 @@ fn a_forced_removal_ends_the_fetch_that_the_thread_waits_for() {
 #[test]
 fn the_last_message_of_a_closing_tab_is_read_before_the_tab_goes() {
     let mut app = threaded_app();
-    let origin = base().origin().ascii_serialization();
+    let origin = elidex_plugin::SecurityOrigin::from_url(&base());
     let (other, page) = open_tab(&mut app);
     let tab = app.tab_manager.as_mut().unwrap().tab_mut(other).unwrap();
     tab.current_origin = Some(origin.clone());
+    let storage_key = origin.serialize();
     let closing = held_tab(&mut app, move |endpoint| {
         let change = ContentToBrowser::StorageChanged {
-            origin,
+            origin: storage_key,
             key: Some("k".to_owned()),
             old_value: None,
             new_value: Some("v".to_owned()),
@@ -262,7 +263,11 @@ fn the_last_message_of_a_closing_tab_is_read_before_the_tab_goes() {
 
     assert!(matches!(
         page.try_recv(),
-        Ok(BrowserToContent::StorageEvent { key: Some(key), .. }) if key == "k"
+        Ok(BrowserToContent::StorageEvent {
+            target: elidex_script_session::DocumentTarget::Origin(to),
+            key: Some(key),
+            ..
+        }) if key == "k" && to == origin
     ));
     assert_eq!(tab_ids(&app), [other], "one pump reads and removes");
 }

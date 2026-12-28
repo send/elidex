@@ -6,7 +6,7 @@
 //! an allocation of the first loop can collect.
 
 use elidex_plugin::PlatformInterface;
-use elidex_serialized_value::{ErrorName, Node, NodeId, Value, ViewKind};
+use elidex_serialized_value::{Node, NodeId, Value, ViewKind};
 
 use super::super::super::array_length::LengthWrite;
 use super::super::super::collections::Brand;
@@ -223,13 +223,8 @@ impl<'a> Targets<'a> {
                     self.vm.insert_keyed_entry(target, entry, None)?;
                 }
             }
-            Some(Node::Error {
-                name,
-                message,
-                extra,
-            }) => {
+            Some(Node::Error { message, extra, .. }) => {
                 let target = self.object(id);
-                self.define_error_name(target, *name);
                 if let Some(message) = message {
                     let name = self.vm.well_known.message;
                     self.define(
@@ -246,24 +241,6 @@ impl<'a> Targets<'a> {
             _ => {}
         }
         Ok(())
-    }
-
-    /// What the error constructors do, while the native errors share one prototype:
-    /// the clone's `name` is the record's. `#11-vm-native-error-prototypes` deletes
-    /// this with the constructors' own.
-    fn define_error_name(&mut self, target: ObjectId, name: ErrorName) {
-        let text = match name {
-            ErrorName::Error => return,
-            ErrorName::EvalError => "EvalError",
-            ErrorName::RangeError => "RangeError",
-            ErrorName::ReferenceError => "ReferenceError",
-            ErrorName::SyntaxError => "SyntaxError",
-            ErrorName::TypeError => "TypeError",
-            ErrorName::UriError => "URIError",
-        };
-        let text = Value::String(self.vm.strings.intern(text));
-        let name = self.vm.well_known.name;
-        self.define(target, name, &text, PropertyAttrs::METHOD);
     }
 
     /// The names of one node do not repeat, so the property is new. `target` is not

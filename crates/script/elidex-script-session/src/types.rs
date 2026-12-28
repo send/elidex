@@ -229,6 +229,10 @@ pub enum DomApiErrorKind {
     NoModificationAllowedError,
     /// The operation is not supported (`NotSupportedError`).
     NotSupportedError,
+    /// A boundary is in another tree.
+    WrongDocumentError,
+    /// The node cannot serve as a boundary or has no parent.
+    InvalidNodeTypeError,
     /// An unclassified error.
     #[default]
     Other,
@@ -247,6 +251,8 @@ impl fmt::Display for DomApiErrorKind {
             Self::NoModificationAllowedError => f.write_str("NoModificationAllowedError"),
             Self::InUseAttributeError => f.write_str("InUseAttributeError"),
             Self::NotSupportedError => f.write_str("NotSupportedError"),
+            Self::WrongDocumentError => f.write_str("WrongDocumentError"),
+            Self::InvalidNodeTypeError => f.write_str("InvalidNodeTypeError"),
             Self::Other => f.write_str("Error"),
         }
     }

@@ -1,6 +1,8 @@
 //! A job can be taken by a Rayon worker or the publishing owner. Queued
 //! closures hold neither a permit nor a strong reference to the body.
+use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Weak;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -26,7 +28,7 @@ impl Input {
             #[cfg(test)]
             Self::Block(release) => {
                 release
-                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .recv_timeout(std::time::Duration::from_secs(60))
                     .unwrap();
                 return None;
             }
@@ -66,6 +68,7 @@ pub(super) struct Permit;
 impl Drop for Permit {
     fn drop(&mut self) {
         let _ = PERMITS.0.try_send(());
+        dispatch();
     }
 }
 
@@ -81,13 +84,70 @@ pub(super) fn available() -> &'static Receiver<()> {
     &PERMITS.1
 }
 
-// A blocked global pool must not accumulate one stale closure per image.
-// At most two queued callbacks exist. Owners can always claim directly.
+// Both inline owners and pool callbacks take the oldest live job.
+// Never drop a strong task reference or spawn while holding this lock.
+struct Queue {
+    jobs: VecDeque<Weak<Task>>,
+    callbacks: usize,
+}
+
+static QUEUE: Mutex<Queue> = Mutex::new(Queue {
+    jobs: VecDeque::new(),
+    callbacks: 0,
+});
+
+fn queue() -> std::sync::MutexGuard<'static, Queue> {
+    QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(super) fn claim() -> Option<Arc<Task>> {
+    let mut q = queue();
+    std::iter::from_fn(|| q.jobs.pop_front()).find_map(|job| job.upgrade())
+}
+
+pub(super) fn run_next(permit: Permit) -> bool {
+    if let Some(task) = claim() {
+        task.run(permit);
+        true
+    } else {
+        false
+    }
+}
+
+// Limit queued and running callbacks together, including when a blocking
+// publisher occupies the only worker of a pool. Reserve no permit here.
+fn dispatch() {
+    {
+        let mut q = queue();
+        if q.jobs.is_empty() || q.callbacks == 2 || available().is_empty() {
+            return;
+        }
+        q.callbacks += 1;
+    }
+    let callback = Callback;
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        rayon::spawn(move || {
+            let _guard = callback;
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if available().try_recv().is_ok() {
+                    run_next(Permit);
+                }
+            }));
+        });
+    }));
+}
+
 struct Callback;
-static QUEUED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Drop for Callback {
     fn drop(&mut self) {
-        QUEUED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        queue().callbacks -= 1;
+        // Do not retry recursively if spawning itself unwound.
+        if !std::thread::panicking() {
+            dispatch();
+        }
     }
 }
 
@@ -103,29 +163,11 @@ impl Task {
         }))))
     }
 
-    pub(super) fn schedule(self: &Arc<Self>) {
-        use std::sync::atomic::Ordering::Relaxed;
-        if QUEUED
-            .try_update(Relaxed, Relaxed, |n| (n < 2).then_some(n + 1))
-            .is_err()
-        {
-            return;
+    pub(super) fn schedule(self: &Arc<Self>, inline_first: bool) {
+        queue().jobs.push_back(Arc::downgrade(self));
+        if !inline_first {
+            dispatch();
         }
-        let callback = Callback;
-        let task = Arc::downgrade(self);
-        // If enqueue fails the owner can still claim the job inline.
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            rayon::spawn(move || {
-                drop(callback);
-                let _ = catch_unwind(AssertUnwindSafe(|| {
-                    if let Some(task) = task.upgrade() {
-                        if available().try_recv().is_ok() {
-                            task.run(Permit);
-                        }
-                    }
-                }));
-            });
-        }));
     }
 
     pub(super) fn run(&self, _permit: Permit) {
@@ -143,5 +185,71 @@ impl Task {
                 job.settled = true;
             }
         }));
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        // Claimed tasks were already popped. A cancelled job must not
+        // leave a weak entry behind a blocked pool indefinitely.
+        if self
+            .0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+        {
+            queue().jobs.retain(|job| !std::ptr::eq(job.as_ptr(), self));
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static TEST: Mutex<()> = Mutex::new(());
+    TEST.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn both_permits_busy_then_inline_and_callbacks_share_the_queue() {
+        let _serial = serial();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let take = || {
+            available().recv_timeout(Duration::from_secs(60)).unwrap();
+            Permit
+        };
+        let first = take();
+        let second = take();
+        let jobs: Vec<_> = (0..4)
+            .map(|i| Task::new(Input::Body(bytes::Bytes::new()), i, tx.clone()))
+            .collect();
+        for job in &jobs {
+            job.schedule(false);
+        }
+        let cancelled = Task::new(Input::Panic, 4, tx);
+        cancelled.schedule(false);
+        let weak = Arc::downgrade(&cancelled);
+        drop(cancelled);
+        assert!(!queue().jobs.iter().any(|job| job.ptr_eq(&weak)));
+        assert!(matches!(rx.try_recv(), Ok(Event::Started(4))));
+        assert!(matches!(rx.try_recv(), Ok(Event::Finished(4, None))));
+        assert!(rx.is_empty());
+        // Keep one permit throughout so start order also reflects claim order.
+        assert!(run_next(first));
+        for i in 0..4 {
+            let next = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
+            assert!(matches!(next(), Event::Started(row) if row == i));
+            assert!(matches!(next(), Event::Finished(row, None) if row == i));
+        }
+        drop(jobs);
+        drop(second);
+        let returned = [take(), take()];
+        assert!(rx.is_empty());
+        drop(returned);
     }
 }

@@ -14,8 +14,7 @@
 //! `InvalidNodeTypeError` if either container is a `DocumentType`. For an
 //! `Attr` container the spec expects the same error, but the VM's Node
 //! conversion rejects an Attr wrapper first with a `TypeError`
-//! (`#11-dom-api-attr-entity-model-unification`, D16 facet; see
-//! `reject_invalid_container`). DOM §5.5 declares both offsets as required
+//! (`#11-dom-api-attr-entity-model-unification`, D16 facet). DOM §5.5 declares both offsets as required
 //! unsigned long members of `StaticRangeInit`.
 //!
 //! ## `isValid()` — lazy validation
@@ -190,8 +189,7 @@ fn native_static_range_constructor(
     // Copilot R6: `host_opt()` is true after `unbind()` (HostData
     // still installed, but `dom_ptr` is null).  Use `host_if_bound`
     // so post-unbind construction returns a JS error before the
-    // subsequent `dom()` access (in `require_node_arg` /
-    // `reject_invalid_container`) panics.
+    // subsequent Node conversion dereferences the DOM.
     if ctx.host_if_bound().is_none() {
         return Err(VmError::type_error(
             "Failed to construct 'StaticRange': host environment is not initialised",
@@ -224,8 +222,11 @@ fn native_static_range_constructor(
     let start_offset = super::super::coerce::to_uint32(ctx.vm, start_offset_val)?;
     let end_offset = super::super::coerce::to_uint32(ctx.vm, end_offset_val)?;
 
-    reject_invalid_container(ctx, start_container)?;
-    reject_invalid_container(ctx, end_container)?;
+    // DOM §5.5 StaticRange constructor step 1, after dictionary conversion.
+    for container in [start_container, end_container] {
+        elidex_dom_api::range::check_boundary_node(container, ctx.host().dom())
+            .map_err(|e| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, e))?;
+    }
 
     ctx.vm.get_object_mut(this_id).kind = ObjectKind::StaticRange {
         start_container_bits: start_container.to_bits().into(),
@@ -251,27 +252,6 @@ fn require_dict_member(
             "Failed to construct 'StaticRange': required member '{member_name}' is missing."
         ))),
     }
-}
-
-/// Spec §5.5 step 1 — reject a `DocumentType` container (an `Attr` fails
-/// earlier, in `require_node_arg`; D16 facet of
-/// `#11-dom-api-attr-entity-model-unification`).
-fn reject_invalid_container(ctx: &mut NativeContext<'_>, container: Entity) -> Result<(), VmError> {
-    let dom = ctx.host().dom();
-    let is_doctype = dom.is_document_type(container);
-    // An `Attr` container is not rejected here: `create_attribute` spawns
-    // `NodeKind::Attribute` entities, but `require_node_arg` rejects an Attr
-    // argument earlier with a TypeError, whereas DOM StaticRange step 1
-    // expects InvalidNodeTypeError. Tracked at
-    // `#11-dom-api-attr-entity-model-unification` (D16 facet).
-    if is_doctype {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_invalid_node_type_error,
-            "Failed to construct 'StaticRange': \
-             the container is a DocumentType.",
-        ));
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

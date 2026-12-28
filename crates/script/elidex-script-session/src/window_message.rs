@@ -6,14 +6,19 @@ use crate::DocumentGeneration;
 
 pub use elidex_plugin::NavigableId;
 
-/// The shell fixes the target document before accepting a task.
+/// Whom a message is for. The sender fixes it when it sends; each document that
+/// receives the message compares it with what the document is then.
 #[derive(Clone, Debug)]
 pub enum DocumentTarget {
+    /// One document.
     Document {
         navigable: NavigableId,
         generation: DocumentGeneration,
         expected_origin: SecurityOrigin,
     },
+    /// Every document of the origin: the *broadcast* of a storage change (HTML
+    /// §12.2.1) and an IndexedDB `versionchange`.
+    Origin(SecurityOrigin),
 }
 
 impl DocumentTarget {
@@ -30,6 +35,7 @@ impl DocumentTarget {
                 generation,
                 expected_origin,
             } => navigable == id && *generation == current && expected_origin == origin,
+            Self::Origin(expected) => expected == origin,
         }
     }
 }
@@ -108,6 +114,9 @@ mod tests {
         assert!(!target.matches(&NavigableId::fresh(), generation, &origin));
         assert!(!target.matches(&id, DocumentGeneration::fresh(), &origin));
         assert!(!target.matches(&id, generation, &other));
+        let same_origin = DocumentTarget::Origin(origin.clone());
+        assert!(same_origin.matches(&NavigableId::fresh(), DocumentGeneration::fresh(), &origin));
+        assert!(!same_origin.matches(&id, generation, &other));
         let slash = TargetOrigin::resolve("/", &origin).unwrap();
         assert!(slash.permits(&origin.clone()));
         assert!(!slash.permits(&other));

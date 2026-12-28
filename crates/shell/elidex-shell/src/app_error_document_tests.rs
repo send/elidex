@@ -278,7 +278,7 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
     );
     app.tab_manager = Some(tabs);
 
-    let origin = Some(base().origin().ascii_serialization());
+    let origin = Some(elidex_plugin::SecurityOrigin::from_url(&base()));
     for (at, expected) in [
         (first, origin.clone()),
         (url(MISSING), None),

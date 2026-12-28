@@ -199,12 +199,12 @@ fn dom_exception_instanceof_error() {
     assert!(eval_bool("new DOMException() instanceof Error"));
 }
 
-// `instanceof SyntaxError` would return true here — the VM shares
-// a single `Error.prototype` across every error subclass (see
-// `globals_errors.rs` `error_proto` reuse), so `instanceof
-// SyntaxError` collapses to `instanceof Error` for any object in the
-// chain.  Skip the "not instanceof SyntaxError" assertion until
-// that shared-prototype simplification is lifted.
+#[test]
+fn a_dom_exception_named_syntax_error_is_not_a_syntax_error() {
+    assert!(eval_bool(
+        "!(new DOMException('m', 'SyntaxError') instanceof SyntaxError)"
+    ));
+}
 
 // ---------------------------------------------------------------------------
 // WebIDL §3.6.8 polish: attributes are prototype accessors, not own data

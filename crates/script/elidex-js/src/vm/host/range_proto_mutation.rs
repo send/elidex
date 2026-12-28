@@ -19,7 +19,7 @@ use super::super::value::{JsValue, NativeContext, VmError};
 
 use super::range_proto::{arg_node, detached_range_error, require_range_receiver};
 
-fn live_range(
+pub(super) fn live_range(
     ctx: &mut NativeContext<'_>,
     id: RangeId,
     method: &'static str,
