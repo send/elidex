@@ -212,6 +212,7 @@ pub(super) fn instantiate_module(
             extensible: true,
         })
     };
+    ctx.vm.charge_wasm_bytes(instance.take_grown_bytes());
     ctx.vm.wasm_instance_storage.insert(
         instance_id,
         WasmInstancePayload {

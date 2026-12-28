@@ -22,8 +22,9 @@
 //! Because those cached objects outlive the native call that built them
 //! (GC runs between calls), [`ObjectKind::CryptoKey`] is **not**
 //! payload-free for trace: its `vm/gc/trace.rs` arm marks the two cached
-//! `ObjectId`s, and the sweep tail / `Vm::unbind` prune the cache
-//! alongside `crypto_key_states`.
+//! `ObjectId`s, and the sweep tail prunes the cache alongside
+//! `crypto_key_states`.  Both end with the document
+//! (`Vm::release_document_state`).
 
 #![cfg(feature = "engine")]
 
@@ -53,7 +54,7 @@ use super::dom_exception::released_row_error;
 /// own `ObjectId` (the same key as `crypto_key_states`).  GC contract:
 /// the `ObjectKind::CryptoKey` trace arm marks the two cached `ObjectId`s
 /// (they persist across native calls, when GC may run), and the sweep
-/// tail + `Vm::unbind` prune the entry with the key.
+/// tail prunes the entry with the key.
 #[derive(Default)]
 pub(crate) struct CryptoKeyJsCache {
     pub(crate) algorithm: Option<ObjectId>,
@@ -147,6 +148,8 @@ impl VmInner {
     ///
     /// Panics if `crypto_key_prototype` is `None` (registration order
     /// invariant).
+    ///
+    /// The key material is charged to the GC (VM-defined).
     pub(in crate::vm) fn alloc_crypto_key(&mut self, data: CryptoKeyData) -> ObjectId {
         let proto = self
             .crypto_key_prototype
@@ -157,6 +160,9 @@ impl VmInner {
             prototype: Some(proto),
             extensible: false,
         });
+        self.gc_bytes_since_last = self
+            .gc_bytes_since_last
+            .saturating_add(data.retained_bytes());
         self.crypto_key_states.insert(id, data);
         id
     }

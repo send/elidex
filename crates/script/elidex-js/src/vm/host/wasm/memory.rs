@@ -67,6 +67,7 @@ pub(super) fn native_wasm_memory_constructor(
         unreachable!("ensure_instance_or_alloc returns an Object");
     };
     ctx.vm.get_object_mut(id).kind = ObjectKind::WasmMemory;
+    ctx.vm.charge_wasm_bytes(memory.take_grown_bytes());
     ctx.vm.wasm_memory_storage.insert(
         id,
         WasmMemoryPayload {
@@ -153,7 +154,9 @@ pub(super) fn native_wasm_memory_grow(
         .expect("brand-check guarantees storage entry exists")
         .memory
         .clone();
-    let grow_result = match memory.grow(delta) {
+    let grown = memory.grow(delta);
+    ctx.vm.charge_wasm_bytes(memory.take_grown_bytes());
+    let grow_result = match grown {
         Ok(r) => r,
         Err(e) => return Err(wasm_error_to_vm_error(ctx, &e)),
     };

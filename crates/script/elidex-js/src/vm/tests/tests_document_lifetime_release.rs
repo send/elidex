@@ -11,6 +11,7 @@ use elidex_script_session::{HostDriver, ScriptContext, SessionCore};
 
 use super::super::host::pending_tasks::PendingTask;
 use super::super::Vm;
+use super::tests_document_lifetime_brackets::FUNCREF_PARAMETER_MODULE;
 use super::tests_document_lifetime_stores::FUNCREF_MODULE;
 use super::tests_indexeddb_common::{
     call_only, eval_string, finish, install_backend, logged, open_stores, run_logged, with_vm,
@@ -160,6 +161,12 @@ fn r1_r2_the_end_of_the_document_releases_the_tables() {
 
     with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, _| {
         let vm = engine.vm();
+        // Made after the release, so that only an argument of `r` can be without its row.
+        vm.eval(&format!(
+            "globalThis.r = new WebAssembly.Instance(
+                 new WebAssembly.Module({FUNCREF_PARAMETER_MODULE})).exports.r;"
+        ))
+        .unwrap();
         assert_names(vm, "InvalidStateError", &DATABASE_MEMBERS);
         assert_names(
             vm,
@@ -177,6 +184,7 @@ fn r1_r2_the_end_of_the_document_releases_the_tables() {
                 "t.set(0, f)",
                 "new WebAssembly.Table({ element: 'anyfunc', initial: 1 }).set(0, f)",
                 "new WebAssembly.Global({ value: 'anyfunc' }, f)",
+                "r(f)",
                 "req.result",
             ],
         );
@@ -202,6 +210,7 @@ fn r1_r2_the_end_of_the_document_releases_the_tables() {
                 "new WebAssembly.Instance({})",
                 "new WebAssembly.Table({ element: 'anyfunc', initial: 1 }).set(0, {})",
                 "new WebAssembly.Global({ value: 'anyfunc' }, {})",
+                "r({})",
                 "wrong(db, 'name')",
                 "db.transaction.call({}, 's')",
                 "wrong(req, 'result')",
@@ -222,7 +231,11 @@ fn r1_r2_the_end_of_the_document_releases_the_tables() {
         assert_names(
             vm,
             "none",
-            &["db.close()", "db.addEventListener('close', () => {})"],
+            &[
+                "db.close()",
+                "db.addEventListener('close', () => {})",
+                "r(null)",
+            ],
         );
         assert_eq!(eval_string(vm, "String(b.byteLength)"), "0", "detached");
     });

@@ -323,6 +323,9 @@ pub(in crate::vm) fn call_wasm_exported_function(
         )
     });
 
+    // A trap does not undo the growth before it.
+    ctx.vm.charge_wasm_bytes(func.take_grown_bytes());
+
     match result {
         Ok(values) => Ok(wasm_values_to_js_result(ctx, &values)),
         Err(e) => Err(wasm_error_to_vm_error(ctx, &e)),

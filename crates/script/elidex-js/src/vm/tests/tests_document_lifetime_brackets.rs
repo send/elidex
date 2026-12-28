@@ -98,7 +98,7 @@ fn k4_a_memory_and_its_buffer() {
 }
 
 /// `(module (func (export "r") (param funcref)))`
-const FUNCREF_PARAMETER_MODULE: &str = "new Uint8Array([
+pub(super) const FUNCREF_PARAMETER_MODULE: &str = "new Uint8Array([
     0,0x61,0x73,0x6d,1,0,0,0,
     1,5,1,0x60,1,0x70,0,
     3,2,1,0,

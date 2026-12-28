@@ -22,7 +22,6 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue,
 };
-use super::super::super::wasm_payload::WasmModulePayload;
 use super::super::super::VmInner;
 use super::super::array_buffer;
 use super::super::dom_exception::released_row_error;
@@ -101,9 +100,7 @@ pub(super) fn native_wasm_module_constructor(
     // `imports` / `customSections` live on the constructor, not the
     // instance per WASM JS API §5.1 IDL).
     ctx.vm.get_object_mut(id).kind = ObjectKind::WasmModule;
-    ctx.vm
-        .wasm_module_storage
-        .insert(id, WasmModulePayload { module });
+    ctx.vm.insert_wasm_module(id, module);
     Ok(receiver)
 }
 

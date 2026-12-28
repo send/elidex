@@ -72,6 +72,12 @@ impl WasmModule {
     pub fn custom_sections(&self, name: &str) -> Vec<Vec<u8>> {
         custom_section_payloads(&self.source_bytes, name)
     }
+
+    /// The bytes that the module holds: its source and the compiled image.
+    pub fn retained_bytes(&self) -> usize {
+        let image = self.inner.image_range();
+        self.source_bytes.len() + (image.end.addr() - image.start.addr())
+    }
 }
 
 /// Engine-indep import descriptor per WASM JS API §5.1.

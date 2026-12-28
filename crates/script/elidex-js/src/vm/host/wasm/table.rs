@@ -69,6 +69,7 @@ pub(super) fn native_wasm_table_constructor(
         unreachable!("ensure_instance_or_alloc returns an Object");
     };
     ctx.vm.get_object_mut(id).kind = ObjectKind::WasmTable;
+    ctx.vm.charge_wasm_bytes(table.take_grown_bytes());
     ctx.vm.wasm_table_storage.insert(
         id,
         WasmTablePayload {
@@ -178,7 +179,9 @@ pub(super) fn native_wasm_table_grow(
         (payload.table.clone(), payload.element_kind)
     };
     let init_ref = js_value_to_wasm_ref(ctx, value_arg, element_kind)?;
-    let prev = match table.grow(delta, init_ref) {
+    let grown = table.grow(delta, init_ref);
+    ctx.vm.charge_wasm_bytes(table.take_grown_bytes());
+    let prev = match grown {
         Ok(p) => p,
         // WASM JS API §5.4 Table.prototype.grow step 9 — `table_grow`
         // failure (insufficient memory or invalid size per spec note)
