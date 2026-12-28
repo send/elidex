@@ -75,7 +75,8 @@ fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: elidex_layout_block::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     }
 }
@@ -618,7 +619,9 @@ fn intrinsic_flex_gap_keeps_the_fixed_term() {
         &mut dom,
         None,
         "div",
-        with(Display::Flex, |s| s.column_gap = gap),
+        with(Display::Flex, |s| {
+            s.column_gap = elidex_plugin::Gap::Value(gap);
+        }),
     );
     ib(&mut dom, d, 20.);
     ib(&mut dom, d, 20.);

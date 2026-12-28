@@ -27,8 +27,8 @@ fn multicol_column_run_is_at_its_column() {
     let input = make_input(&font_db);
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
-    // Container 600 wide, 2 columns, gap 0 → column 0 at x=0, column 1 at x=300
-    // (offset = 1 * (geom.width + gap) = 1 * (300 + 0)). No padding/margin, so the
+    // Container 600 wide, 2 columns, gap 16 → column 0 at x=0, column 1 at x=308
+    // (offset = 1 * (geom.width + gap) = 1 * (292 + 16)). No padding/margin, so the
     // run's inline_start equals the column's content-box left edge exactly.
     let a_x = flow_inline_start(&dom, text_a);
     let b_x = flow_inline_start(&dom, text_b);
@@ -41,8 +41,8 @@ fn multicol_column_run_is_at_its_column() {
         .x;
     assert!(a_x.abs() < 1.0, "column-0 flow stays at x=0, got {a_x}");
     assert!(
-        (b_x - 300.0).abs() < 1.0,
-        "column-1 flow at the exact column offset (width 300, gap 0), got {b_x}"
+        (b_x - 308.0).abs() < 1.0,
+        "column-1 flow at the exact column offset (width 292, gap 16), got {b_x}"
     );
     assert!(
         (b_x - b_box_x).abs() < 1.0,
@@ -181,13 +181,13 @@ fn multicol_balanced_overflow_shifts_flow_to_columns_no_column_zero_ghost() {
     let input = make_input(&font_db);
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
-    // Container 600 wide, 2 columns, gap 0 → column width 300. Child `i` is whole
-    // in column `i`, so its flow's inline_start == i × 300. An overflow child the
+    // Container 600 wide, 2 columns, gap 16 → column width 292. Child `i` is whole
+    // in column `i`, so its flow's inline_start == i × 308. An overflow child the
     // old cap dropped would keep its probe flow stranded at column-0 (x ≈ 0).
     for (i, &tnode) in texts.iter().enumerate() {
         let x = flow_inline_start(&dom, tnode);
         #[allow(clippy::cast_precision_loss)]
-        let expected = i as f32 * 300.0;
+        let expected = i as f32 * 308.0;
         assert!(
             (x - expected).abs() < 1.0,
             "column {i} flow at x={x}, expected column offset {expected} (overflow child stranded at column-0?)"

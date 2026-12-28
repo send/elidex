@@ -293,8 +293,9 @@ impl super::super::VmInner {
     /// default: a document's origin is its URL's origin unless overridden).
     /// This is the single resolution point the **window.postMessage**
     /// (§9.3.3) / **WebSocket** (WebSockets §2.2) / **EventSource** (§9.2.2)
-    /// `Origin` / **localStorage** (§12.2.3) readers consume, so none of them
-    /// re-derives `current_url.origin()` ad hoc (the S1b §5 unification).
+    /// `Origin` / **localStorage** (§12.2.3) / **`origin`** (§8.2) and
+    /// **`originAgentCluster`** (§7.1.2) of the Window readers consume, so none
+    /// of them re-derives `current_url.origin()` ad hoc (the S1b §5 unification).
     ///
     /// NB `location.origin` does **not** read this — HTML §7.2.4 returns the
     /// Location *URL's* origin, which differs from the document origin for a
@@ -382,6 +383,18 @@ impl super::super::VmInner {
                 )
             })
         })
+    }
+
+    /// Whether the agent cluster of this realm's Window is origin-keyed. The
+    /// key of an opaque origin is that origin, as its site is (HTML, obtain a
+    /// site, step 1); a tuple origin's key is its site, since the engine reads
+    /// no `Origin-Agent-Cluster` header and keeps no key map per group (to come
+    /// with `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §5 req 1).
+    pub(crate) fn window_is_origin_keyed(&self) -> bool {
+        matches!(
+            self.document_origin(),
+            elidex_plugin::SecurityOrigin::Opaque(_)
+        )
     }
 
     /// The referrer source of a request that this realm makes, before

@@ -8,7 +8,6 @@
 mod block;
 mod floats;
 mod own;
-mod table;
 
 #[cfg(test)]
 pub(crate) use block::DIRECT_ATOMIC_CHECKS;
@@ -20,7 +19,6 @@ use elidex_plugin::{ComputedStyle, Display, Size, WritingModeContext};
 
 pub use block::{compute_block_intrinsic, compute_flex_intrinsic};
 pub use own::{own_sizing, OwnSizing, Stated};
-pub use table::compute_table_intrinsic;
 
 use floats::{Floats, Room};
 
@@ -175,16 +173,19 @@ fn contribution(
     count_measure(child);
     let style = get_style(dom, child);
     let horizontal = container_flow.is_horizontal();
-    let own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
+    let mut own = own::own_sizing_of(dom, child, &style, horizontal, room.size);
+    if env.in_cell_question && matches!(own.preferred, Stated::Cyclic(_)) {
+        own.preferred = Stated::Auto;
+    }
     if style.writing_mode.is_horizontal() != horizontal {
         // The child's block size: a length, or else that of a probe layout at its max-content
         // inline size. The rows of a table can make it larger than its length (CSS Tables 3
         // §3.10.1), so a table is probed too; without probes its length can be too little.
         let table = matches!(style.display, Display::Table | Display::InlineTable);
-        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe) {
+        if matches!(own.preferred, own::Stated::Length(_)) && (!table || env.no_probe.is_set()) {
             return own.contribution(IntrinsicSizes::default);
         }
-        let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
+        let extent = orthogonal_extents(dom, child, container_flow, env)[0] + own.margins;
         return IntrinsicSizes {
             min_content: extent,
             max_content: extent,
@@ -282,42 +283,50 @@ fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
     children
 }
 
-/// Border-box contribution on the container's inline axis. For orthogonal
-/// flows this is the child's block extent at its intrinsic inline size.
-pub fn intrinsic_on_parent_axis(
+/// The content sizes of a table cell on the inline axis of its table (for an orthogonal cell the
+/// block size of its contents), and the cell's own sizing there, which is not in them.
+pub fn cell_content_sizes(
     dom: &mut EcsDom,
     entity: Entity,
     parent_flow: WritingModeContext,
     env: &LayoutEnv<'_>,
-) -> IntrinsicSizes {
-    if env.depth >= MAX_LAYOUT_DEPTH {
-        return IntrinsicSizes::default();
-    }
+) -> (IntrinsicSizes, OwnSizing) {
     let style = get_style(dom, entity);
-    if style.writing_mode.is_horizontal() == parent_flow.is_horizontal() {
-        return compute_intrinsic_sizes(dom, entity, env);
+    let horizontal = parent_flow.is_horizontal();
+    let own = own::own_sizing_of(dom, entity, &style, horizontal, None);
+    if env.depth >= MAX_LAYOUT_DEPTH {
+        return (IntrinsicSizes::default(), own);
     }
-    let extent = orthogonal_extent(dom, entity, parent_flow, env);
-    IntrinsicSizes {
+    if style.writing_mode.is_horizontal() == horizontal {
+        let indefinite = Size {
+            width: None,
+            height: None,
+        };
+        let content = content_sizes_of(dom, entity, &style, indefinite, env, None);
+        return (content, own);
+    }
+    let [_, extent] = orthogonal_extents(dom, entity, parent_flow, env);
+    let content = IntrinsicSizes {
         min_content: extent,
         max_content: extent,
-    }
+    };
+    (content, own)
 }
 
-/// The border-box block extent of a box in the flow orthogonal to `parent_flow`: a probe
-/// layout at its max-content inline size. The one place the measure calls layout; zero
-/// under the "no probe" mark ([`LayoutEnv::no_probe`]).
-fn orthogonal_extent(
+/// The block extents of the border box and of the contents of a box in the flow orthogonal to
+/// `parent_flow`: a probe layout at its max-content inline size. The one place the measure calls
+/// layout; zero under the "no probe" mark ([`LayoutEnv::no_probe`]).
+fn orthogonal_extents(
     dom: &mut EcsDom,
     entity: Entity,
     parent_flow: WritingModeContext,
     env: &LayoutEnv<'_>,
-) -> f32 {
+) -> [f32; 2] {
     // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
     // as main's measure counted the whole atomic (plan §7.2; lifted by the block-extent
     // question).
-    if env.no_probe {
-        return 0.0;
+    if env.no_probe.is_set() {
+        return [0.0; 2];
     }
     let horizontal = parent_flow.is_horizontal();
     let inline = compute_intrinsic_sizes(dom, entity, env).max_content;
@@ -331,17 +340,13 @@ fn orthogonal_extent(
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }
-    let size = env
-        .dispatch
-        .layout(dom, entity, &input)
-        .layout_box
-        .border_box()
-        .size;
-    if horizontal {
-        size.width
-    } else {
-        size.height
-    }
+    let outcome = env.dispatch.layout(dom, entity, &input);
+    let extent = |size: Size| if horizontal { size.width } else { size.height };
+    let boxed = outcome.layout_box;
+    let content = outcome
+        .natural_block_size
+        .unwrap_or(extent(boxed.content.size));
+    [extent(boxed.border_box().size), content]
 }
 
 /// Compute shrink-to-fit width for inline-level containers.

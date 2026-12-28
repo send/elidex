@@ -221,7 +221,7 @@ fn vertical_bfc_places_float_against_used_inline_extent() {
 fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
     let mut style = ComputedStyle {
         writing_mode: elidex_plugin::WritingMode::VerticalLr,
-        width: Dimension::Length(20.),
+        min_width: Dimension::Length(20.),
         height: Dimension::Length(100.),
         ..block_style()
     };
@@ -229,10 +229,14 @@ fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
     let (mut dom, child) = make_dom_with_block_div(style);
     let fonts = FontDatabase::new();
     let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::BLOCK_ONLY);
-    let size = crate::intrinsic::intrinsic_on_parent_axis(
+    let size = crate::intrinsic::intrinsic_contribution(
         &mut dom,
         child,
         elidex_plugin::WritingModeContext::default(),
+        elidex_plugin::Size {
+            width: None,
+            height: None,
+        },
         &env,
     );
     assert_eq!((size.min_content, size.max_content), (20., 20.));

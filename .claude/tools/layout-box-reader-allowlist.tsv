@@ -98,7 +98,7 @@ producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	|| (begun.co
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
 pending-migration:C-3c	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	if let Some(child_lb) = dom.output::<LayoutBox>(*entity) {
-import	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
+import	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	use elidex_plugin::{Direction, LayoutBox, Point, TextAlign};
 producer	crates/layout/elidex-layout-block/src/lib.rs	) -> LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/lib.rs	fn from(lb: LayoutBox) -> Self {
 type-def	crates/layout/elidex-layout-block/src/lib.rs	impl From<LayoutBox> for LayoutOutcome {
@@ -129,7 +129,7 @@ producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_e
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
 import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector, WritingModeContext};
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {
-import	crates/layout/elidex-layout-table/src/helpers.rs	ComputedStyle, CssSize, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
+import	crates/layout/elidex-layout-table/src/helpers.rs	BorderCollapse, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect,
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
 import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
 producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {

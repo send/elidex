@@ -52,7 +52,7 @@ fn edit(dom: &mut EcsDom, item: Entity, update: impl FnOnce(&mut ComputedStyle))
 fn row_uses_the_resolved_column_span_including_its_gap() {
     let (mut dom, root) = grid(vec![TrackSize::Length(40.), TrackSize::Length(50.)]);
     edit(&mut dom, root, |style| {
-        style.column_gap = Dimension::Length(10.);
+        style.column_gap = elidex_plugin::Gap::Value(Dimension::Length(10.));
     });
     let item = make_grid_child(&mut dom, root, 20.);
     edit(&mut dom, item, |style| {
@@ -97,7 +97,7 @@ fn cyclic_row_gap_is_zero_for_sizing_and_resolved_at_placement() {
     edit(&mut dom, root, |style| {
         style.grid_template_rows =
             GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::Length(50.); 2]));
-        style.row_gap = Dimension::Percentage(10.);
+        style.row_gap = elidex_plugin::Gap::Value(Dimension::Percentage(10.));
     });
     make_grid_child(&mut dom, root, 50.);
     let item = make_grid_child(&mut dom, root, 50.);
@@ -201,7 +201,8 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 ),
                 layout_generation: 0,
                 is_probe: false,
-                no_probe: false,
+                no_probe: elidex_layout_block::NoProbe::Off,
+                in_cell_question: false,
                 measures_cell: false,
             };
             let basis = elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(300.));
@@ -210,13 +211,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 is_probe: false,
                 ..LayoutInput::probe(&env, basis, 300.)
             };
-            let lb = layout_grid(
-                &mut dom,
-                root,
-                &input,
-                FormattingDispatch::new(visit, compute_block_intrinsic),
-            )
-            .layout_box;
+            let lb = layout_grid(&mut dom, root, &input, env.dispatch).layout_box;
             assert_eq!(LEAVES.get(), 4usize.pow(depth), "{case} depth {depth}");
             assert_eq!(
                 if vertical {

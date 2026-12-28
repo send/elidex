@@ -833,6 +833,11 @@ pub(crate) struct VmInner {
     /// fact holding a per-VM `ObjectId` (CLAUDE.md side-store exception (a)).
     #[cfg(feature = "engine")]
     pub(crate) location_instance: Option<ObjectId>,
+    /// The `Navigator` object, what the Window's `clientInformation` getter
+    /// returns. A realm fact holding a per-VM `ObjectId` (CLAUDE.md side-store
+    /// exception (a)).
+    #[cfg(feature = "engine")]
+    pub(crate) navigator_instance: Option<ObjectId>,
     /// The wrapper of the last bound Document, what the Window's `document`
     /// getter returns. A realm fact holding a per-VM `ObjectId` (CLAUDE.md
     /// side-store exception (a)).
@@ -2671,6 +2676,9 @@ pub(crate) struct VmInner {
     /// (#11-browsing-context-model-window-open-postmessage).
     #[cfg(feature = "engine")]
     pub(crate) window_name: StringId,
+    /// The last string `window.status` was set to (HTML `#dom-window-status`).
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    pub(crate) window_status: StringId,
     /// Which global scope this VM realizes (WHATWG HTML §10.2.1.1).
     /// `register_globals` reads it to fork the Window-only prototype block;
     /// the worker globals (`postMessage` / `close` / `WorkerLocation`) read

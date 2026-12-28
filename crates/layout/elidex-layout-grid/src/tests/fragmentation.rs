@@ -631,7 +631,7 @@ fn spanning_item_consumed_size_correct() {
             tracks: row_tracks,
             line_names: Vec::new(),
         }),
-        row_gap: Dimension::Length(10.0),
+        row_gap: elidex_plugin::Gap::Value(Dimension::Length(10.0)),
         ..Default::default()
     };
 
@@ -808,7 +808,7 @@ fn resume_with_child_break_tokens() {
 fn percentage_gap_is_discarded_at_forced_and_automatic_breaks() {
     for forced in [false, true] {
         let mut container = grid_container(1);
-        container.row_gap = Dimension::Percentage(10.);
+        container.row_gap = elidex_plugin::Gap::Value(Dimension::Percentage(10.));
         let mut second = grid_item(50.);
         if forced {
             second.break_before = BreakValue::Page;

@@ -53,7 +53,7 @@ pub use computed_style::{
     AutoRepeatMode, AutoRepeatTracks, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak,
     BoxSizing, BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan,
     ComputedStyle, ContentItem, ContentValue, CounterResetEntry, CounterResetKind, Dimension,
-    Direction, Display, EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle,
+    Direction, Display, EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, Gap,
     GridAutoFlow, GridLine, GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems,
     JustifySelf, LineHeight, ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo,
     NamedPageSize, Overflow, PageGeometry, PageSelector, PointerEvents, Position, PreparedPage,

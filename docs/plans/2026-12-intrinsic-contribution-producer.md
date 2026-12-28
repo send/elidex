@@ -189,8 +189,13 @@ now closed, and the measure half of the last is PR 1's (§10.1 D33):
   `<iframe>`) or a widget, which includes a default `<meter>` and `<progress>` (read). Only `input`,
   `textarea`, `select` and `button` are `inline-block` by UA rule. `#11-replaced-inline-no-atomic-layout`
   is closed for elements with content; an undrawn `<canvas>` and `<video>` stay with IBP (§6.3).
-- **`white-space: nowrap` is not read by line breaking** (read: `place_item`). Slot
-  `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §7.3, §10.1 D6).
+- **`white-space: nowrap` in line breaking.** Layout and the measure read it through the same two
+  functions (`allows_soft_wraps`, `InlineItem::can_start_line`). Between two items the collection settles
+  once whose `white-space` decides (`settle_line_starts`): that of the box around a space that disappears
+  at the break, else that of the nearest common ancestor (CSS Text 3 §5.5); at an atomic after such a
+  space either is enough. Before the last
+  piece of an item the packer also asks for the room of what joins it (`joined_widths`). This closed
+  `#11-white-space-nowrap-ignored-by-line-breaking` (§7.3, §10.1 D6).
 - **A multi-column container is measured as a block container.** Layout sends a box with `column-count` or
   `column-width` to `layout_multicol` (the `is_multicol` arm of `dispatch_inner`); the measure's `match` in
   `content_sizes_of` has no such arm and takes the block measure (read). Whether the value is wrong
@@ -392,8 +397,8 @@ balancing. Each unit's plan lists the remaining call sites and says which of the
 
 **Rows taken ahead of their unit** (PM 4029, 4033, 4039, 4040). docs/plans/2026-12-flex-items-measured.md puts the measure right before PR 5 makes flex
 items as wide as it says. Its PR 5-0a takes from PR 2 the rows 11 and T2 and, of row T, the column widths by content: the measures of §3.8.2 and §3.8.3, and the
-distribution of §3.9.3 without percentage columns. Its PR 5-0b takes from PR 3 floats side by side in a block. Left for PR 2: row 6; the used width of an `auto` table
-(§3.9.1) and its centring; percentage columns; collapsed borders in the measure; and the minimum of a cell with a stated width, which is
+distribution of §3.9.3, percentage columns included; of a cell's own percentage, where the cell spans one column. Its PR 5-0b takes from PR 3 floats side by side in a block. Left for PR 2: row 6; the used width of an `auto` table
+(§3.9.1) and its centring; the steps of §3.8.3 for a cell that spans several columns, and its percentage; percentage columns in the measure, where they count as none; collapsed borders in the measure; and the minimum of a cell with a stated width, which is
 main's until then. Where the text below says that rows 11 and T2 are "still wrong" for PR 5, this paragraph replaces it.
 
 **What PR 5 and PR 4 get from their predecessors, and what they do without PR 2.** They run before the
@@ -480,8 +485,7 @@ day ahead (§10.1 D16, D21).
   does. Elements that have no replaced content (a `<canvas>` never drawn, a `<video>`) stay with
   IBP-layout and are absent from the list and from the measure alike (read: `is_replaced` is false for a
   canvas without `ImageData`).
-- **The nowrap fix** (`#11-white-space-nowrap-ignored-by-line-breaking`) lands after inline images and
-  before PR 1 if it is small (§10.1 D6). Whichever PR makes layout stop wrapping under `nowrap` and `pre`
+- **The nowrap fix** (`#11-white-space-nowrap-ignored-by-line-breaking`, closed) landed after PR 1 (§10.1 D6). Whichever PR makes layout stop wrapping under `nowrap` and `pre`
   makes the inline measure stop too, in the same PR (invariant A; §7.3).
 - **BF-2** (`#11-intrinsic-measured-before-table-fixup`) moved fixup ahead of layout and has landed (#1156,
   7ab7fc96f). At the planning base `shrink_to_fit_input` measured before `ensure_table_wrappers` ran in
@@ -1015,15 +1019,14 @@ inline", and out-of-flow boxes and inline box boundaries introduce none. In layo
 item (`build_pack_items`), and `place_item` starts a new line before any item that does not fit on a
 line that already holds something (read). So where wrapping is allowed an atomic is a piece of its own.
 
-Two rules are not in layout today, and the measure follows layout (invariant A):
+One rule is not in layout today, and the measure follows layout (invariant A):
 
 - No opportunity between an atomic and an adjacent character of class GL, WJ or ZWJ, U+00A0 excepted.
   The line-box memo owns the rule.
-- No wrapping under `white-space: nowrap` or `pre` (CSS2 §16.6): `place_item` wraps on overflow
-  whatever the value (read; slot `#11-white-space-nowrap-ignored-by-line-breaking`, §10.1 D6). The PR
-  that makes layout stop wrapping makes the measure's pieces follow, in the same PR. If it is on main
-  when PR 1 starts, §7.1(c) needs nothing more: the forced line is one piece. If not, such a run has a
-  piece per item, as layout breaks it, and case 19 is that slot's.
+
+Two rules are in both. The box around a space that disappears at the break, else the nearest common
+ancestor of the two items, decides whether a line can start between them (CSS Text 3 §5.5). Text does not
+wrap inside under `nowrap` or `pre`: case 19 passes.
 
 When the min-content prerequisite PR (§6.3) joins text across items, text is never joined across an
 atomic: that guard is that memo's cell 25f, and case 12 gives it a base that is already green.
@@ -1289,7 +1292,7 @@ The D-numbers are this memo's own; none is reused.
 | D3 | Order of PR 1 and the line-box memo's min-content prerequisite PR; the fate of `#11-inline-atomic-intrinsic-contribution` | PR 1 first. PR 1 closes that slot as the same defect as row 10. The line-box memo's order text is corrected in that memo, on the same branch (§6.3) | PM 2104 |
 | D4 | Whether PR 1 fires the trigger of `#11-button-layout` ("the next change to replaced sizing"; asked of the earlier button slot, which PM 2712 closed into this one) | Not triggered, for PR 1 as it stood then: it read `replaced_size` and the two `resolve_replaced_*` functions and changed none of them. The change to how layout clamps a replaced box, PR 0's, was asked again as D23. `#11-button-layout` is the one slot for button layout; it also carries the old slot's defect in the Flex and Grid walk of positioned descendants | PM 2104; the slot, PM 2710, 2712 |
 | D5 | Keeping contributions for a layout pass | Not now. If the count tests of §9 show a need: a component on the entity, not a table beside the tree. It waits for BX-2b and BF-2, since until then layout writes styles and tree during a pass and fixup runs after the first measure, so a kept value can go stale within the pass. Its invalidation is not a pass number of layout's own. **Corrected by PM 2752:** this row said "invalidated by the existing rendering-input version". That version is a contract row (the PM's dependency-order.md, §4, X32) and not code: at 978424cb5 only its tree part exists, `EcsDom::inclusive_descendants_version` (tree, text, attribute and slot changes), and no style version does (`git grep -n -i 'style_version\|style_generation'` under crates/ gives 0 hits; the control `git grep -n inclusive_descendants_version` gives hits). So: a value confined to one layout pass needs no version; it relies on layout writing no render input (no style, no tree) during the pass, and it is removed when the pass ends. A value that crosses passes needs the version, including a style part that does not exist yet. Both forms, and what enforces "layout writes no render input", are in docs/plans/2026-12-layout-reuse-within-pass.md (§8.1, §9.4; for crossing passes its draft 2, 662f785d2, §5.9). **Corrected by PM 2767:** "it waits for BX-2b and BF-2" is too short. Table fixup inside layout still writes the tree below a table one of whose parts is a slot, until BX-4. So a pass in which the fixup walk left out any table keeps nothing; values in ordinary tables are kept after BX-2b, or before it only on the showing that umbrella's §8.1 names; tables with a slot among their parts after BX-4. If the measurement of that umbrella's §8.2 shows measuring to be the cost, this kept contribution is built before the kept layout result (PM 2775). A kept value answers one question, and the version does not tell two apart (axis, constraint, percentage reference, subgrid tracks, depth left, the "no probe" mark): either only content sizes are kept, or the key names the rest. It gets a BX-0 census row and a place in BX-1's closed set | Architect's review, condition 4; PM 2107 |
-| D6 | `white-space: nowrap` is not read by line breaking | Slot `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15). After inline images and before PR 1 if it is small. Layout and the measure change in one PR (§6.3, §7.3) | PM 2104 |
+| D6 | `white-space: nowrap` is not read by line breaking | `#11-white-space-nowrap-ignored-by-line-breaking`, closed by a PR of its own after PR 1. Layout and the measure change in one PR (§6.3, §7.3) | PM 2104 |
 | D7 | What the anonymous item for direct text is (rows 8, F1) | A layout result with a size, an origin and a baseline, held in the item list during layout. No DOM node, no entity, no stored `LayoutBox`; its lines are the `InlineFlow` on the run's first text node. One grouping rule shared by the two collectors, the flex measure and the painter (§6.4). BX-2c is not needed | PM 2152; it replaces the box-relation form of PM 2107 |
 | D8 | Flex container sizes: CSS Flexbox 1 §9.9.1.1 or §9.9.1.2 | §9.9.1.1 in core. §9.9.1.2 is not built now; if it is needed it is compat, behind the flex plugin's gate. The G3 line and the tests are in §8 | Architect's review, condition 5; PM 2107 |
 | D10 | PR 2's predecessors | `layout-table-track-boxes`, then BF-2, then BF-3, then PR 2; L1's positioning PR and the entry PR before PR 2 | PM 2104, 2107 |

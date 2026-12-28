@@ -699,7 +699,6 @@ KNOWN_MEMBERS = (
     ("raw-child", _HELPERS + "positioned/mod.rs", "for child in dom.children_iter(parent) {"),
     ("raw-child", _HELPERS + "paint_order.rs", "for child in dom.children_iter(entity) {"),
     ("raw-child", "crates/layout/elidex-layout/src/layout/mod.rs", "let children: Vec<_> = dom.children_iter(entity).collect();"),
-    ("raw-child", "crates/core/elidex-render/src/builder/walk.rs", "let children: Vec<_> = dom.children_iter(entity).collect();"),
     ("raw-child", _HELPERS + "helpers.rs", "let mut child = dom.get_first_child(entity);"),
     ("raw-child", "crates/layout/elidex-layout-table/src/helpers.rs", "let mut col_child = dom.get_first_child(child);"),
     ("is-root", "crates/layout/elidex-layout-flex/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),

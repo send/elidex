@@ -34,13 +34,18 @@ mod multicol_columns;
 mod multicol_fit;
 mod multicol_intrinsic;
 mod multicol_zero_height;
+mod nowrap_min_content;
 mod output_census;
 mod positioned_root;
 mod provenance;
 mod references;
 mod row_flex_height;
+mod table_cell_sizes;
+mod table_columns;
 mod table_fixup;
+mod table_measure;
 mod table_row_heights;
+mod wide_children;
 
 pub(super) use containing_flow::record as record_given_flow;
 

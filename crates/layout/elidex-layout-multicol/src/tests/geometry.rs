@@ -33,7 +33,8 @@ fn basic_two_columns() {
     );
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
-    assert_eq!(info.column_gap, 0.0);
+    assert_eq!(info.column_gap, 16.0);
+    assert_eq!(info.column_width, 292.0);
 }
 
 #[test]
@@ -393,7 +394,7 @@ fn column_gap_affects_geometry() {
     let style = ComputedStyle {
         display: Display::Block,
         column_count: Some(2),
-        column_gap: Dimension::Length(20.0),
+        column_gap: elidex_plugin::Gap::Value(Dimension::Length(20.0)),
         ..ComputedStyle::default()
     };
     let _ = dom.world_mut().insert_one(container, style);
@@ -434,8 +435,8 @@ fn column_width_only_auto_count() {
     assert_eq!(lb.content.size.width, 600.0);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
-    // 600 / 150 = 4 columns max, actual width may differ
-    assert!(info.column_width >= 150.0);
+    // Three columns fit with the two 1em gutters.
+    assert!((info.column_width - 568.0 / 3.0).abs() < 0.01);
 }
 
 // --- Child position verification ---
@@ -465,17 +466,17 @@ fn children_positioned_at_correct_column_offsets() {
     let lb_a = dom.world().get::<&LayoutBox>(child_a).unwrap();
     let lb_b = dom.world().get::<&LayoutBox>(child_b).unwrap();
 
-    // Column width = 600 / 2 = 300, gap = 0.
+    // Column width = (600 - 16) / 2 = 292, pitch = 308.
     // Child A in column 0: x = 0
-    // Child B in column 1: x = 300 (NOT 600)
+    // Child B in column 1: x = 308 (one pitch)
     assert!(
         lb_a.content.origin.x < 1.0,
         "child_a should be near x=0, got {}",
         lb_a.content.origin.x
     );
     assert!(
-        (lb_b.content.origin.x - 300.0).abs() < 1.0,
-        "child_b should be near x=300, got {}",
+        (lb_b.content.origin.x - 308.0).abs() < 1.0,
+        "child_b should be near x=308, got {}",
         lb_b.content.origin.x
     );
 }
@@ -487,7 +488,7 @@ fn children_positioned_with_gap() {
     let style = ComputedStyle {
         display: Display::Block,
         column_count: Some(3),
-        column_gap: Dimension::Length(30.0),
+        column_gap: elidex_plugin::Gap::Value(Dimension::Length(30.0)),
         column_fill: ColumnFill::Auto,
         height: Dimension::Length(100.0),
         ..ComputedStyle::default()
@@ -584,6 +585,7 @@ fn multicol_3c3_used_width_floor_and_placement() {
             height: Dimension::Length(10.),
             column_width: width.clone(),
             column_count: count,
+            column_gap: elidex_plugin::Gap::Value(Dimension::ZERO),
             column_fill: ColumnFill::Auto,
             ..ComputedStyle::default()
         };

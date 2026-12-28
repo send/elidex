@@ -703,6 +703,33 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             assert_eq!(TRACK_TOTAL.get(), 1, "{size:?}, depth {depth}");
         }
     }
+    // With a table cell around each block: the two layouts of a cell, and no more.
+    for size in ["width:100px;height:100px", ""] {
+        for depth in 1..=4 {
+            let mut page = Page::new();
+            let mut parent = page.body;
+            for _ in 0..depth {
+                let holder = page.add(parent, "display:inline-block");
+                let table = page.add(holder, "display:table");
+                let row = page.add(table, "display:table-row");
+                let cell = page.add(row, "display:table-cell");
+                let block = page.add(cell, "width:100px;height:100px");
+                let float = page.add(
+                    block,
+                    &format!("float:left;writing-mode:vertical-rl;{size}"),
+                );
+                parent = page.add(float, "writing-mode:horizontal-tb");
+            }
+            TRACK_CHILD.set(Some(parent));
+            TRACK_TOTAL.set(0);
+            page.layout();
+            assert_eq!(
+                TRACK_TOTAL.get(),
+                1 << depth,
+                "{size:?}, cells, depth {depth}"
+            );
+        }
+    }
     // A table neither: it counts by its stated size.
     let table = "float:left;writing-mode:vertical-rl;display:table;width:40px;height:20px";
     let laid_out =

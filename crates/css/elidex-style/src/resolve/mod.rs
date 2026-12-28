@@ -12,8 +12,8 @@ pub(crate) mod helpers;
 mod var_resolution;
 
 use elidex_plugin::{
-    Clear, ComputedStyle, CssValue, Dimension, Direction, Display, Float, LengthUnit, Position,
-    TextOrientation, UnicodeBidi, VerticalAlign, Visibility, WritingMode,
+    Clear, ComputedStyle, ContentValue, CssValue, Dimension, Direction, Display, Float, LengthUnit,
+    Position, TextOrientation, UnicodeBidi, VerticalAlign, Visibility, WritingMode,
 };
 
 pub(crate) use helpers::PropertyMap;
@@ -128,7 +128,8 @@ pub(crate) fn build_computed_style(
 pub(crate) enum StyleSubject {
     Element,
     DocumentElement,
-    UnusualHtml,
+    SuppressedContents,
+    BeforeOrAfter,
 }
 
 impl StyleSubject {
@@ -179,6 +180,11 @@ pub(crate) fn build_style_for_subject(
 
     // Phase 8: Content property (non-inherited).
     resolve_content(&mut style, winners, parent_style);
+    // CSS Content 3 §1 (The content property): apply the computed-value
+    // rule after defaulting and explicit inheritance, including omitted content.
+    if subject == StyleSubject::BeforeOrAfter && style.content == ContentValue::Normal {
+        style.content = ContentValue::None;
+    }
 
     // Phase 9: Table properties.
     resolve_table_properties(&mut style, winners, parent_style, &elem_ctx);
@@ -209,8 +215,8 @@ fn adjust_display(
     if style.display == Display::Contents {
         style.display = match subject {
             StyleSubject::DocumentElement => Display::Block,
-            StyleSubject::UnusualHtml => Display::None,
-            StyleSubject::Element => Display::Contents,
+            StyleSubject::SuppressedContents => Display::None,
+            StyleSubject::Element | StyleSubject::BeforeOrAfter => Display::Contents,
         };
     }
     // CSS 2 §9.7; CSS Flexbox §4 and Grid §6.1.

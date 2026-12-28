@@ -201,8 +201,13 @@ impl BlockWalk<'_, '_> {
         }
         if room.size.is_some() {
             // The size of this box did not need the float. The question adds no way into a
-            // layout: an orthogonal box in it without a stated size counts zero.
+            // layout: an orthogonal box in it without a stated size counts zero, in a table
+            // cell too.
             env = self.env.deeper_without_probes();
+        }
+        if side.is_some() {
+            // Layout lays a float out one deeper than a block.
+            env = env.deeper();
         }
         let mut sizes = contribution(dom, child, flow, reference, &env, room, None);
         if let Some(side) = side {
@@ -233,8 +238,14 @@ impl BlockWalk<'_, '_> {
         } else {
             Vec::new()
         };
-        let marked = self.env.deeper_without_probes();
-        let full = self.env.deeper();
+        // Layout lays a run beside blocks, or in columns, out one deeper than one that is alone.
+        let env = if self.has_block_child || elidex_plugin::is_multicol(self.style) {
+            self.env.deeper()
+        } else {
+            *self.env
+        };
+        let marked = env.deeper_for_atomics();
+        let full = env.deeper();
         let reference = self.reference;
         let mut next_direct = 0;
         let mut sizes = run_content_sizes(
@@ -316,7 +327,7 @@ pub fn compute_flex_intrinsic(
     }
 
     if row {
-        let gap = crate::resolve_gap(&style.column_gap, None);
+        let gap = crate::resolve_gap(&style.column_gap, None, 0.0);
         let gap_total = total_gap(child_sizes_list.len(), gap);
         let sum_min: f32 = child_sizes_list.iter().map(|s| s.min_content).sum();
         let sum_max: f32 = child_sizes_list.iter().map(|s| s.max_content).sum();

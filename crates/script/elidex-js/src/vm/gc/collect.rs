@@ -526,10 +526,15 @@ impl VmInner {
                 self.screen_instance,
                 #[cfg(not(feature = "engine"))]
                 None,
-                // The Window's `location` and `document` getters answer from
-                // these two; no property holds the objects.
+                // The Window's `location`, `document` and `clientInformation`
+                // getters answer from these three; no property has to hold the
+                // objects.
                 #[cfg(feature = "engine")]
                 self.location_instance,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.navigator_instance,
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]

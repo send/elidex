@@ -45,7 +45,7 @@ pub fn compute_multicol_intrinsic(
     }
 
     let style = question.style();
-    let gap = resolve_gap(&style.column_gap, None);
+    let gap = resolve_gap(&style.column_gap, None, style.font_size);
     let count = style.column_count.map(|n| n.max(1));
     let width = style
         .column_width

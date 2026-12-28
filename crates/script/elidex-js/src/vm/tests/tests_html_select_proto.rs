@@ -807,11 +807,8 @@ fn options_collection_length_setter_truncates_from_end() {
 
 #[test]
 fn options_collection_length_setter_over_cap_is_noop() {
-    // B1.2b-2-select: a target length above the engine cap
-    // (`elidex_ecs::MAX_ANCESTOR_DEPTH`, 10 000 — the addressable-option ceiling
-    // coupled to the `children_iter` walk limit) is a silent **no-op**, preserving
-    // the spec's ">100,000 → return" *shape* (HTML §2.6.4.3 length-setter step
-    // 2.1) rather than clamping. So `2³² − 1` (> cap) leaves the count unchanged.
+    // HTML §2.6.4.3 length setter step 2.1 returns for a target above
+    // 100,000. The value 2³² − 1 must leave the count unchanged.
     let out = run("var s = document.createElement('select'); \
          s.options.length = 4294967295; \
          '' + s.options.length;");
