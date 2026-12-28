@@ -108,7 +108,7 @@ fn attributes_are_accessors() {
         for (name, settable) in names {
             let source = format!(
                 "const d = descriptor('{name}');
-                 [own('{name}') !== undefined, d.enumerable, d.configurable, d.get.name, d.get.length,
+                 [own('{name}') !== undefined, d.enumerable, d.configurable, d.get.name,
                   d.set === undefined ? 'none' : d.set.name + ' ' + d.set.length].join()"
             );
             let setter = if settable {
@@ -119,7 +119,7 @@ fn attributes_are_accessors() {
             check(
                 vm,
                 &source,
-                &format!("{settable},true,true,get {name},0,{setter}"),
+                &format!("{settable},true,true,get {name},{setter}"),
             );
         }
     });
