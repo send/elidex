@@ -136,9 +136,15 @@ impl ClientRegistry {
         control: &Arc<Control>,
         output: super::renderer::Output,
         label: &'static str,
-        timeout: std::time::Duration,
+        deadline: std::time::Instant,
     ) -> Result<super::register::PendingRegistration, super::RegistrationError> {
         let mut rows = self.rows();
+        if !rows.contains_key(&parent) {
+            return Err(super::RegistrationError::Disconnected);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(super::RegistrationError::Timeout);
+        }
         let id = Self::insert(
             &mut rows,
             Some(parent),
@@ -153,7 +159,7 @@ impl ClientRegistry {
             row.work.clone(),
             output,
             label,
-            timeout,
+            deadline,
         );
         drop(rows);
         match result {
@@ -175,19 +181,26 @@ impl ClientRegistry {
         )
     }
 
-    pub(super) fn publish(&self, id: u64, deadline: std::time::Instant) -> bool {
+    pub(super) fn publish(
+        &self,
+        id: u64,
+        deadline: std::time::Instant,
+    ) -> Result<(), super::RegistrationError> {
         let mut rows = self.rows();
         let Some(row) = rows.get_mut(&id) else {
-            return false;
+            return Err(super::RegistrationError::Disconnected);
         };
         let State::Reserved(control) = &row.state else {
-            return false;
+            return Err(super::RegistrationError::Disconnected);
         };
-        if control.strong_count() == 0 || std::time::Instant::now() >= deadline {
-            return false;
+        if control.strong_count() == 0 {
+            return Err(super::RegistrationError::Disconnected);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(super::RegistrationError::Timeout);
         }
         row.state = State::Published(control.clone());
-        true
+        Ok(())
     }
 
     pub(super) fn retire(&self, id: u64) {
@@ -340,10 +353,12 @@ mod tests {
     use super::*;
 
     fn publish(registry: &ClientRegistry, id: u64) -> bool {
-        registry.publish(
-            id,
-            std::time::Instant::now() + std::time::Duration::from_secs(1),
-        )
+        registry
+            .publish(
+                id,
+                std::time::Instant::now() + std::time::Duration::from_secs(1),
+            )
+            .is_ok()
     }
 
     #[test]
@@ -418,10 +433,12 @@ mod work_tests {
         let (control, _rx) = crossbeam_channel::unbounded();
         let control = Arc::new(control);
         let client = registry.reserve(root, &control).unwrap();
-        assert!(registry.publish(
-            client,
-            std::time::Instant::now() + std::time::Duration::from_secs(5)
-        ));
+        assert!(registry
+            .publish(
+                client,
+                std::time::Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .is_ok());
         let work = registry.rows()[&client].work.clone();
         let operations = [
             Operation::WebSocket(1),
@@ -492,8 +509,12 @@ mod retirement_tests {
         let scope = Scope::new(ClientRegistry::default());
         let (tx, rx) = crossbeam_channel::unbounded();
         drop(rx);
-        let (failed, result) =
-            scope.issue(&Arc::new(tx), None, "closed", std::time::Duration::ZERO);
+        let (failed, result) = scope.issue(
+            &Arc::new(tx),
+            None,
+            "closed",
+            std::time::Duration::from_secs(1),
+        );
         assert_eq!(result, Err(RegistrationError::Disconnected));
         let owner = failed.retirement();
         assert!(!owner.retired());
@@ -544,10 +565,12 @@ mod retirement_tests {
         let (tx, _rx) = crossbeam_channel::unbounded();
         let control = Arc::new(tx);
         let client = registry.reserve(root, &control).unwrap();
-        assert!(registry.publish(
-            client,
-            std::time::Instant::now() + std::time::Duration::from_secs(3)
-        ));
+        assert!(registry
+            .publish(
+                client,
+                std::time::Instant::now() + std::time::Duration::from_secs(3)
+            )
+            .is_ok());
         let (publisher, events) = delivery::channel();
         let id = FetchId::next();
         events.reserve(id);

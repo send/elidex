@@ -310,6 +310,8 @@ impl NetworkHandle {
         parent: Option<u64>,
         timeout: Duration,
     ) -> (Self, Result<(), super::RegistrationError>) {
+        let deadline =
+            std::time::Instant::now() + timeout.min(super::register::REGISTER_ACK_TIMEOUT);
         // Failed registration keeps a live family for a later retry.
         if self.client_id == 0 && !self.scope.live() {
             return (
@@ -331,7 +333,7 @@ impl NetworkHandle {
         }
 
         self.scope
-            .issue(&self.control_tx, parent, "create_sibling_handle", timeout)
+            .issue_until(&self.control_tx, parent, "create_sibling_handle", deadline)
     }
 
     /// Start a dedicated broker in this tree, preserving isolation of its data.

@@ -227,6 +227,21 @@ impl Scope {
         label: &'static str,
         timeout: Duration,
     ) -> (NetworkHandle, Result<(), RegistrationError>) {
+        self.issue_until(
+            control,
+            parent,
+            label,
+            std::time::Instant::now() + timeout.min(REGISTER_ACK_TIMEOUT),
+        )
+    }
+
+    pub(super) fn issue_until(
+        &self,
+        control: &Arc<Control>,
+        parent: Option<u64>,
+        label: &'static str,
+        deadline: std::time::Instant,
+    ) -> (NetworkHandle, Result<(), RegistrationError>) {
         let pending = super::renderer::Pending::default();
         let (response_tx, response_rx) = pending.channel();
         let failed = |error| {
@@ -235,14 +250,15 @@ impl Scope {
             handle.control_tx = control.clone();
             (handle, result)
         };
-        let Ok(registration) = self.0.registry.start(
+        let registration = match self.0.registry.start(
             parent.unwrap_or(self.0.id),
             control,
             response_tx.clone(),
             label,
-            timeout,
-        ) else {
-            return failed(RegistrationError::Disconnected);
+            deadline,
+        ) {
+            Ok(pending) => pending,
+            Err(error) => return failed(error),
         };
         let client_id = registration.id();
         let sender = match registration.receive() {
@@ -297,7 +313,13 @@ mod tests {
         let registration = scope
             .0
             .registry
-            .start(scope.0.id, &tx, output, "test", REGISTER_ACK_TIMEOUT)
+            .start(
+                scope.0.id,
+                &tx,
+                output,
+                "test",
+                std::time::Instant::now() + REGISTER_ACK_TIMEOUT,
+            )
             .unwrap();
         let NetworkProcessControl::RegisterRenderer {
             client_id, ack_tx, ..
@@ -354,8 +376,7 @@ mod tests {
         let (failed, result) = family.issue(&Arc::new(tx), None, "timeout", Duration::ZERO);
         assert_eq!(result, Err(RegistrationError::Timeout));
         assert!(failed.unregistered.load(Ordering::Acquire));
-        let _registration = rx.try_recv().unwrap();
-        let _retirement = rx.try_recv().unwrap();
+        assert!(rx.is_empty());
         let sibling = std::thread::spawn(move || failed.register_sibling(Duration::from_secs(5)));
         let NetworkProcessControl::RegisterRenderer {
             client_id, ack_tx, ..
@@ -368,5 +389,19 @@ mod tests {
         let (handle, result) = sibling.join().unwrap();
         assert_eq!(result, Ok(()));
         assert_eq!(handle.scope.0.id, family.0.id);
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn gate_expired_entry_sends_no_registration() {
+        let scope = Scope::new(ClientRegistry::default());
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (_, status) = scope.issue(&Arc::new(tx), None, "deadline", Duration::ZERO);
+        assert_eq!(status, Err(RegistrationError::Timeout));
+        assert!(rx.is_empty());
     }
 }

@@ -89,7 +89,7 @@ fn register_with_timeout(
         work,
         response_tx,
         caller_label,
-        timeout,
+        Instant::now() + timeout.min(REGISTER_ACK_TIMEOUT),
     )?
     .receive()
 }
@@ -109,9 +109,8 @@ pub(super) fn send_registration(
     work: std::sync::Arc<super::work::ClientWork>,
     response_tx: super::renderer::Output,
     caller_label: &'static str,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<PendingRegistration, RegistrationError> {
-    let deadline = Instant::now() + timeout.min(REGISTER_ACK_TIMEOUT);
     let (ack_tx, ack_rx) = crossbeam_channel::bounded(1);
 
     if control_tx
@@ -154,9 +153,7 @@ impl PendingRegistration {
         match self.ack.recv_deadline(self.deadline) {
             Ok(sender) if Instant::now() < self.deadline => {
                 if let Some(registry) = &self.registry {
-                    if !registry.publish(self.client_id, self.deadline) {
-                        return Err(RegistrationError::Disconnected);
-                    }
+                    registry.publish(self.client_id, self.deadline)?;
                 }
                 self.registry = None;
                 self.control = None;
@@ -217,7 +214,7 @@ mod tests {
             std::sync::Arc::default(),
             output,
             "test",
-            REGISTER_ACK_TIMEOUT,
+            Instant::now() + REGISTER_ACK_TIMEOUT,
         )
         .unwrap();
         drop(pending);
@@ -242,7 +239,7 @@ mod tests {
             std::sync::Arc::default(),
             output,
             "test",
-            Duration::ZERO,
+            Instant::now(),
         )
         .unwrap();
         let NetworkProcessControl::RegisterRenderer { ack_tx, .. } = rx.try_recv().unwrap() else {
@@ -408,7 +405,7 @@ mod tests {
             std::sync::Arc::default(),
             output,
             "test",
-            REGISTER_ACK_TIMEOUT,
+            Instant::now() + REGISTER_ACK_TIMEOUT,
         )
         .unwrap();
         // Drop only the acknowledgement sender. Keep the control receiver
