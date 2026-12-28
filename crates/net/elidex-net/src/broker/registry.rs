@@ -100,6 +100,12 @@ impl ClientRegistry {
             .is_some_and(|row| !matches!(row.state, State::Reserved(_)))
     }
 
+    pub(super) fn client_work(&self, id: u64) -> Option<Arc<super::work::ClientWork>> {
+        let rows = self.rows();
+        let row = rows.get(&id)?;
+        matches!(row.state, State::Published(_)).then(|| row.work.clone())
+    }
+
     pub(super) fn with_client<T>(
         &self,
         id: u64,
@@ -205,6 +211,7 @@ impl ClientRegistry {
 
     pub(super) fn retire(&self, id: u64) {
         let mut discarded = Vec::new();
+        let mut events = Vec::new();
         let removed = {
             let mut rows = self.rows();
             if let Some(parent) = rows.get(&id).and_then(|r| r.parent) {
@@ -224,7 +231,7 @@ impl ClientRegistry {
                         .destinations
                         .renderer
                         .as_ref()
-                        .and_then(|tx| tx.retire(&mut discarded));
+                        .and_then(|tx| tx.retire(&mut discarded, &mut events));
                     let notices = row
                         .destinations
                         .subscriber

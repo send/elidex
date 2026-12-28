@@ -110,6 +110,11 @@ impl Requests {
         sender
     }
 
+    #[cfg(test)]
+    pub(super) fn disconnect_ready(&mut self) {
+        self.ready = crossbeam_channel::never();
+    }
+
     pub(super) fn remove(&mut self, client: u64) {
         self.inboxes.remove(&client);
     }

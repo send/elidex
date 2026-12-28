@@ -505,31 +505,20 @@ fn fetch_async_after_unregister_returns_synthetic_err_synchronously() {
     let renderer = np.create_renderer_handle();
     let cid = renderer.client_id();
 
+    assert_ne!(cid, 0);
     np.unregister_renderer(cid);
 
-    // Deterministic gate: poll `cancel_fetch` against a fresh
-    // synthetic FetchId until it returns `false` — the
-    // short-circuit fires only after the renderer-side drain
-    // observes `RendererUnregistered` and flips the
-    // `unregistered` flag, so a `false` return is direct
-    // evidence that layer 1 is in place.  Avoids issuing real
-    // `fetch_async` calls during the wait (any of which would
-    // otherwise round-trip through `request_tx` and cloud the
-    // post-gate assertion below — Copilot R1 HX1).  The
-    // FetchId is fresh per iteration so it cannot match an
-    // already-tracked outstanding entry.
-    let gate_deadline = std::time::Instant::now() + Duration::from_secs(1);
-    while std::time::Instant::now() < gate_deadline && renderer.cancel_fetch(FetchId::next()) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        !renderer.cancel_fetch(FetchId::next()),
-        "unregister marker never observed within 1s — short-circuit gate did not fire"
-    );
+    // Retirement alone makes cancel_fetch fail. The next registration on
+    // the same control FIFO is acknowledged after the broker has finished
+    // flushing the unregister marker. Observe it before issuing the fetch.
+    let barrier = np.create_renderer_handle();
+    assert_ne!(barrier.client_id(), 0);
+    assert!(renderer.drain_events().is_empty());
+    assert!(renderer
+        .unregistered
+        .load(std::sync::atomic::Ordering::Acquire));
+    assert!(!renderer.cancel_fetch(FetchId::next()));
 
-    // Gate is in place: a single `fetch_async` must produce
-    // the synthetic Err on the next drain with no broker
-    // round-trip.
     let probe_id = renderer.fetch_async(Request {
         method: "GET".to_string(),
         url: url::Url::parse("http://example.invalid/probe").unwrap(),

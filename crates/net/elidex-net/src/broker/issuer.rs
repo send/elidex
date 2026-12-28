@@ -329,6 +329,8 @@ impl Endpoint {
             recorded_requests: None,
             #[cfg(feature = "test-hooks")]
             recorded_outgoing: None,
+            #[cfg(feature = "test-hooks")]
+            mock_streams: std::cell::RefCell::default(),
         }
     }
 }

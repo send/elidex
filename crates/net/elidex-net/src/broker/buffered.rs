@@ -13,10 +13,13 @@ impl RealtimeBatch<'_> {
     /// Consume the next event in this prefix without collecting new arrivals.
     #[must_use]
     pub fn pop_front(&self) -> Option<NetworkToRenderer> {
-        if self.handle.realtime_consumed.get() >= self.end {
-            return None;
+        while self.handle.realtime_consumed.get() < self.end {
+            let notice = self.handle.buffered.borrow_mut().pop_front()?;
+            if let Some(value) = self.handle.consume_buffered(notice) {
+                return Some(value);
+            }
         }
-        self.handle.pop_buffered_front()
+        None
     }
 }
 
@@ -30,7 +33,7 @@ impl NetworkHandle {
     }
 
     fn consume_buffered(&self, notice: Notice) -> Option<NetworkToRenderer> {
-        if matches!(notice, Notice::Event(_)) {
+        if !matches!(notice, Notice::Fetch(_)) {
             self.realtime_consumed.set(self.realtime_consumed.get() + 1);
         }
         self.consume(notice)
@@ -68,6 +71,7 @@ impl NetworkHandle {
         self.buffered.borrow().len()
     }
 
+    #[cfg(test)]
     /// Consume one collected event without polling for later arrivals.
     #[must_use]
     fn pop_buffered_front(&self) -> Option<NetworkToRenderer> {
@@ -79,7 +83,12 @@ impl NetworkHandle {
     #[must_use]
     pub fn has_pending_event_for_conn(&self, conn_id: u64) -> bool {
         self.collect_arrivals();
-        self.buffered.borrow().iter().any(|evt| matches!(evt, Notice::Event(NetworkToRenderer::EventSourceEvent(id, _)) if *id == conn_id))
+        let pending = self.pending.lock().rows.streams.pending(conn_id);
+        #[cfg(any(test, feature = "test-hooks"))]
+        if self.client_id == 0 {
+            return self.buffered.borrow().iter().any(|evt| matches!(evt, Notice::Event(NetworkToRenderer::EventSourceEvent(id, _)) if *id == conn_id)) || pending;
+        }
+        pending
     }
 }
 
@@ -99,6 +108,7 @@ mod tests {
     fn handle_with_injectable_channel() -> (NetworkHandle, super::super::renderer::Output) {
         let mut handle = NetworkHandle::disconnected();
         let (tx, rx) = handle.pending.channel();
+        handle.local_output = Some(tx.clone());
         handle.response_rx = rx;
         (handle, tx)
     }
@@ -611,6 +621,7 @@ mod snapshot_tests {
     fn a_reaction_can_inspect_the_queue_and_abandon_the_remaining_rows() {
         let mut handle = NetworkHandle::disconnected();
         let (tx, rx) = handle.pending.channel();
+        handle.local_output = Some(tx.clone());
         handle.response_rx = rx;
         let [first, second, later] = std::array::from_fn(|_| FetchId::next());
         for id in [first, second, later] {

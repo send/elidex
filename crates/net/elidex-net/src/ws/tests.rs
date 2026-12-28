@@ -5,16 +5,35 @@
 use super::io_loop::{send_close_frame, send_frame, SendFrameOutcome};
 use super::*;
 
-fn spawn_loopback(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
+struct Socket {
+    worker: WsHandle,
+    reader: crate::broker::Reader,
+}
+impl Socket {
+    fn recv_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<WsEvent, crossbeam_channel::RecvTimeoutError> {
+        let crate::broker::NetworkToRenderer::WebSocketEvent(_, event) =
+            self.reader.recv(&self.worker.event_rx, timeout)?
+        else {
+            panic!("expected WS")
+        };
+        Ok(event)
+    }
+}
+fn spawn_loopback(url: url::Url, protocols: Vec<String>, origin: String) -> Socket {
+    let (reader, end) = crate::broker::fixture(true);
     let (_, port) = ws_command_channel();
-    spawn_with_dial(
+    let worker = spawn_with_dial(
         url,
         protocols,
         origin,
         port,
         crate::connector::TcpDial::LOOPBACK,
-        crate::CancelHandle::new(),
-    )
+        end,
+    );
+    Socket { worker, reader }
 }
 
 #[test]
@@ -24,11 +43,14 @@ fn streaming_policy_applies_before_both_upgrades() {
         listener.set_nonblocking(true).unwrap();
         let url =
             url::Url::parse(&format!("{scheme}://{}/", listener.local_addr().unwrap())).unwrap();
-        let worker = spawn_ws_thread(url, vec![], "http://example.com".into());
+        let (reader, end) = crate::broker::fixture(true);
+        let (_, port) = ws_command_channel();
+        let worker = Socket {
+            reader,
+            worker: spawn_ws_thread_with_port(url, vec![], "http://example.com".into(), port, end),
+        };
         assert!(matches!(
-            worker
-                .event_rx
-                .recv_timeout(std::time::Duration::from_secs(3)),
+            worker.recv_timeout(std::time::Duration::from_secs(3)),
             Ok(WsEvent::Closed {
                 code: 1006,
                 failed: true,
@@ -36,7 +58,7 @@ fn streaming_policy_applies_before_both_upgrades() {
                 ..
             })
         ));
-        worker.thread.unwrap().join().unwrap();
+        worker.worker.thread.unwrap().join().unwrap();
         assert_eq!(
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
@@ -148,8 +170,8 @@ fn ws_event_binary_message() {
 /// Verified by binding a `TcpListener` that accepts the
 /// connection and never replies — the worker is parked in
 /// the response-read state.  We then trigger
-/// `handle.cancel.cancel()` + `drop(handle.command_tx)` and
-/// `handle.thread.take().unwrap().join()` within a 1-second
+/// `handle.worker.cancel.cancel()` + `drop(handle.worker.command_tx)` and
+/// `handle.worker.thread.take().unwrap().join()` within a 1-second
 /// deadline.  A regression that left the cancel arm out
 /// would block the join until the test's `.expect("...")`
 /// timeout fires (or, in `panic = "abort"` builds, until
@@ -198,9 +220,9 @@ fn ws_worker_exits_on_cancel_during_silent_handshake() {
     std::thread::sleep(std::time::Duration::from_millis(80));
 
     let started = std::time::Instant::now();
-    handle.cancel.cancel();
-    drop(handle.command_tx);
-    let thread = handle.thread.take().expect("thread set on spawn");
+    handle.worker.cancel.cancel();
+    drop(handle.worker.command_tx);
+    let thread = handle.worker.thread.take().expect("thread set on spawn");
     // Fail-fast: poll `is_finished` against the 1-second
     // deadline rather than calling `join()` directly.  An
     // unconditional `thread.join()` would block forever on
@@ -435,12 +457,13 @@ fn feedback_order_close_during_pending_upgrade() {
     let handle = spawn_loopback(url, vec![], "https://example.com".into());
     let (_silent_peer, _) = listener.accept().unwrap();
     handle
+        .worker
         .command_tx
         .send(WsCommand::Close(1000, String::new()))
         .unwrap();
-    let terminal = handle.event_rx.recv_timeout(Duration::from_secs(2));
-    handle.cancel.cancel();
-    handle.thread.unwrap().join().unwrap();
+    let terminal = handle.recv_timeout(Duration::from_secs(2));
+    handle.worker.cancel.cancel();
+    handle.worker.thread.unwrap().join().unwrap();
     assert!(
         matches!(
             terminal,
@@ -460,14 +483,12 @@ fn feedback_order_worker_reports_closing_before_peer_reply() {
     use std::time::Duration;
     let (handle, mut peer) = connected_loopback_pair();
     handle
+        .worker
         .command_tx
         .send(WsCommand::Close(1000, String::new()))
         .unwrap();
     assert!(peer.read().unwrap().is_close());
-    let started = handle
-        .event_rx
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap();
+    let started = handle.recv_timeout(Duration::from_secs(3)).unwrap();
     assert!(matches!(started, WsEvent::ClosingHandshakeStarted));
     // The server flushes its automatic reply and can report handshake completion.
     assert!(matches!(
@@ -475,10 +496,7 @@ fn feedback_order_worker_reports_closing_before_peer_reply() {
         Ok(()) | Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)
     ));
     assert!(matches!(
-        handle
-            .event_rx
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap(),
+        handle.recv_timeout(Duration::from_secs(3)).unwrap(),
         WsEvent::Closed {
             code: 1000,
             was_clean: true,
@@ -486,11 +504,11 @@ fn feedback_order_worker_reports_closing_before_peer_reply() {
             ..
         }
     ));
-    handle.thread.unwrap().join().unwrap();
+    handle.worker.thread.unwrap().join().unwrap();
 }
 
 fn connected_loopback_pair() -> (
-    WsHandle,
+    Socket,
     tokio_tungstenite::tungstenite::WebSocket<std::net::TcpStream>,
 ) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -503,7 +521,6 @@ fn connected_loopback_pair() -> (
     let peer = tokio_tungstenite::tungstenite::accept(stream).unwrap();
     assert!(matches!(
         handle
-            .event_rx
             .recv_timeout(std::time::Duration::from_secs(3))
             .unwrap(),
         WsEvent::Connected { .. }
@@ -516,7 +533,7 @@ fn feedback_order_peer_close_sends_reply_before_clean_terminal() {
     use std::time::Duration;
     let (handle, mut peer) = connected_loopback_pair();
     peer.close(None).unwrap();
-    let rx = &handle.event_rx;
+    let rx = &handle;
     assert!(matches!(
         rx.recv_timeout(Duration::from_secs(3)).unwrap(),
         WsEvent::ClosingHandshakeStarted
@@ -531,7 +548,7 @@ fn feedback_order_peer_close_sends_reply_before_clean_terminal() {
             ..
         }
     ));
-    handle.thread.unwrap().join().unwrap();
+    handle.worker.thread.unwrap().join().unwrap();
 }
 
 /// Exercise the broker directly, bypassing constructor validation. A valid offer

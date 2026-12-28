@@ -93,6 +93,7 @@ pub(super) fn dispatch_ws_closed(
             // event fires.
             return;
         }
+        state.pending_bytes = 0;
         let _ = state
             .ready_state
             .transition_to(elidex_api_ws::WsReadyState::Closed);
@@ -202,6 +203,7 @@ pub(super) fn dispatch_ws_bytes_sent(ctx: &mut NativeContext<'_>, instance: Obje
         return;
     };
     if let Some(state) = hd.websocket_states.get_mut(&instance) {
+        state.pending_bytes = state.pending_bytes.saturating_sub(n);
         state.buffered_amount = state.buffered_amount.saturating_sub(n);
     }
 }

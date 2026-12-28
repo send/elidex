@@ -6,14 +6,10 @@
 //! Events use crossbeam unbounded (messages must not be dropped, §9.3.2).
 //! Memory is bounded by the 4 MiB `max_message_size` + TCP backpressure.
 //!
-//! **Architecture note**: In M4-7 (Sandbox Hardening), `spawn_ws_thread` will
-//! migrate from direct thread spawning to Network Process IPC. The JS API layer
-//! and drain logic are unchanged (channel abstraction is the same).
-//!
 //! ## Module layout (slot #10.6a Copilot R6 HX26 split)
 //!
 //! - this file (`ws/mod.rs`) — public surface: handle / event / command
-//!   types, `spawn_ws_thread`, the `WS_OP_TIMEOUT` constant.
+//!   types, `spawn_ws_thread_with_port`, the `WS_OP_TIMEOUT` constant.
 //! - `io_loop` — async I/O loop + per-frame send helpers
 //!   (`send_frame` / `send_close_frame`) + handshake setup.
 //!   `pub(super)` items are exposed to the tests module but not
@@ -31,6 +27,8 @@ use tokio::sync::mpsc;
 use crate::CancelHandle;
 
 mod io_loop;
+#[cfg(feature = "test-hooks")]
+pub(crate) mod test_io;
 
 #[cfg(test)]
 mod tests;
@@ -203,8 +201,8 @@ pub struct WsHandle {
     pub id: WsId,
     /// Send commands to the I/O thread (unbounded — JS `send()` must not block).
     pub command_tx: mpsc::UnboundedSender<WsCommand>,
-    /// Receive events from the I/O thread.
-    pub event_rx: crossbeam_channel::Receiver<WsEvent>,
+    /// Wake the broker once per reserved position.
+    pub(crate) event_rx: crossbeam_channel::Receiver<()>,
     /// Thread join handle.
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal.  Triggered by the broker
@@ -232,29 +230,12 @@ pub struct WsHandle {
     pub(crate) cancel: CancelHandle,
 }
 
-/// Spawn a WebSocket I/O thread.
-///
-/// Creates a background thread that performs the WebSocket handshake and
-/// enters a message loop. Events are sent back via the crossbeam channel.
-///
-/// # Security
-///
-/// The caller is responsible for SSRF validation (`validate_url`) and
-/// mixed-content blocking (`ws://` from `https://`) before calling this.
-///
-/// The shared connector selects a checked peer before the upgrade.
-#[must_use]
-pub fn spawn_ws_thread(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
-    let (_, port) = ws_command_channel();
-    spawn_ws_thread_with_port(url, protocols, origin, port, CancelHandle::new())
-}
-
 pub(crate) fn spawn_ws_thread_with_port(
     url: url::Url,
     protocols: Vec<String>,
     origin: String,
     port: WsCommandPort,
-    cancel: CancelHandle,
+    cancel: Box<crate::broker::realtime::Completion>,
 ) -> WsHandle {
     spawn_with_dial(
         url,
@@ -272,7 +253,7 @@ pub(crate) fn spawn_with_dial(
     origin: String,
     port: WsCommandPort,
     dial: crate::connector::TcpDial,
-    opening: CancelHandle,
+    opening: Box<crate::broker::realtime::Completion>,
 ) -> WsHandle {
     let id = WsId::next();
     let WsCommandPort {
@@ -280,15 +261,15 @@ pub(crate) fn spawn_with_dial(
         rx: cmd_rx,
         ..
     } = port;
-    // Event channel: unbounded per WHATWG §9.3.2 — messages must not be dropped.
-    // Memory is bounded by the 4MiB max_message_size + TCP backpressure.
-    let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<WsEvent>();
+    let mut evt_tx = opening;
+    let opening = evt_tx.cancel.clone();
+    let evt_rx = evt_tx.attach();
 
     // Retirement interrupts the upgrade only. Established connections first
     // receive Close and use this separate signal after the grace period.
     let cancel = CancelHandle::new();
     let worker_cancel = cancel.clone();
-    let thread = std::thread::spawn(move || {
+    let thread = crate::broker::realtime::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -308,7 +289,7 @@ pub(crate) fn spawn_with_dial(
         id,
         command_tx: cmd_tx,
         event_rx: evt_rx,
-        thread: Some(thread),
+        thread: thread.ok(),
         cancel,
     }
 }
