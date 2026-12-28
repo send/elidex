@@ -38,7 +38,7 @@ fn assigned_slot(
         return Ok(JsValue::Null);
     };
     // DOM §4.2.9: find a slot given this and true (open roots only).
-    let slot = ctx.host().dom().current_assigned_slot(node, true);
+    let slot = ctx.host().dom().prepare_assigned_slot(node, true);
     Ok(slot.map_or(JsValue::Null, |slot| {
         JsValue::Object(ctx.vm.create_element_wrapper(slot))
     }))
