@@ -226,7 +226,8 @@ fn compute_element_style(
     let element_ctx = ctx.with_em_base(parent_style.font_size);
 
     // Resolve values → ComputedStyle.
-    let resolved = crate::resolve::resolve_candidates(&winners, parent_style);
+    let resolved =
+        crate::resolve::resolve_in_context(&winners, parent_style, false, stylesheets.base);
     let winners = resolved.ordinary();
     let mut style = build_style_for_subject(
         &winners,
@@ -438,6 +439,7 @@ fn walk_shadow_tree(
         outer_scope,
         shadow_sheets: ElementSheets {
             list: &[ua, shadow_sheet],
+            base: outer_stylesheets.base,
             author_host: Some(host),
             depth: outer_stylesheets.depth + 1,
         },
