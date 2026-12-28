@@ -39,7 +39,7 @@ impl VmInner {
     }
 
     /// [`Self::eval`] for a classic script with the given muted errors (HTML
-    /// §8.1.4.2): [`Self::evaluate_classic_script`], then the drains.
+    /// §8.1.4.1): [`Self::evaluate_classic_script`], then the drains.
     pub(crate) fn run_classic_script(
         &mut self,
         source: &str,

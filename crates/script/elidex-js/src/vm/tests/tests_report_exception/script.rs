@@ -1,6 +1,6 @@
 //! The script of an exception (HTML *report an exception* 3), read from the
 //! error that leaves the VM: "muted" and "plain" are scripts run with their
-//! muted errors true and false (HTML §8.1.4.2).
+//! muted errors true and false (HTML §8.1.4.1).
 
 use std::cell::RefCell;
 

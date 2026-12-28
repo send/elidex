@@ -20,7 +20,7 @@ pub(crate) struct ScriptRecord {
 
 #[derive(Clone, Copy)]
 pub(super) enum ScriptKind {
-    /// A classic script and its muted errors boolean (HTML §8.1.4.2).
+    /// A classic script and its muted errors boolean (HTML §8.1.4.1).
     Classic { muted_errors: bool },
     /// Code whose `[[ScriptOrModule]]` is null: an event handler content
     /// attribute (HTML *get the current value of the event handler* 3.11).
@@ -153,7 +153,7 @@ impl VmInner {
         error.script = self.script_of(error).into();
     }
 
-    /// Whether the muted errors of `script` are true (HTML §8.1.4.2).
+    /// Whether the muted errors of `script` are true (HTML §8.1.4.1).
     pub(super) fn has_muted_errors(&self, script: Option<ScriptId>) -> bool {
         script.is_some_and(|ScriptId(row)| {
             matches!(
