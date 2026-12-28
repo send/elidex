@@ -353,10 +353,13 @@ impl PipelineResult {
         {
             let mut ctx = ScriptContext::new(session, dom, document);
             // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (eval / drain_timers), never touching
+            // assume-bound trait methods (run_microtasks / eval / drain_timers), never touching
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
+                    // HTML §13.2.6.4.8, script end tag: checkpoint before script
+                    // preparation. Parsing currently finishes before this batch.
+                    engine.run_microtasks(ctx);
                     for script in scripts {
                         engine.eval(&script.source_for_vm(), ctx);
                     }

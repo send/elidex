@@ -16,11 +16,8 @@
 //! `create_element_wrapper` is already identity-stable per
 //! `(entity, ComponentKind::Element)`).
 //!
-//! ## Deferred
-//!
-//! VM signal scheduling for native mutations belongs to
-//! `#11-slotchange-signal-scheduling`. This binding schedules changes from
-//! the synchronous manual assignment call.
+//! Manual and named assignments share the agent's signal slots. The VM
+//! schedules their notification at the operation boundary.
 //!
 //! ## Layering
 //!
@@ -39,25 +36,6 @@ use super::super::VmInner;
 use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api, wrap_entities_as_array};
 
 impl VmInner {
-    /// Append `slot` to the signal-slots set and ensure the
-    /// "notify mutation observers" microtask is queued (WHATWG DOM
-    /// §4.2.2.5 + §4.3 step 1).  Deduplicated linear scan — the
-    /// set is typically tiny (a handful of slots per microtask
-    /// burst) so avoiding `HashSet` overhead pays off in the common
-    /// case.  The microtask is coalesced via
-    /// [`Self::mutation_observer_microtask_queued`]: the first signal
-    /// of a tick enqueues a `Microtask::NotifyMutationObservers`;
-    /// subsequent signals piggy-back on the same checkpoint without
-    /// re-enqueuing.  Ordering with `Promise.then` reactions is
-    /// preserved because the microtask lands in `microtask_queue`
-    /// at signal time, NOT at drain-tail.
-    pub(crate) fn signal_slot_change(&mut self, slot: Entity) {
-        if !self.pending_slot_change_signals.contains(&slot) {
-            self.pending_slot_change_signals.push_back(slot);
-        }
-        self.queue_observer_notification();
-    }
-
     /// Allocate `HTMLSlotElement.prototype` chained to
     /// `HTMLElement.prototype` and install the `name` accessor plus
     /// `assign` / `assignedNodes` / `assignedElements` methods.
@@ -243,8 +221,7 @@ fn slot_assign(
         return Ok(JsValue::Undefined);
     }
     // HTML §4.12.4 publishes before the binding signals the changed slots.
-    let changed_slots = ctx
-        .host()
+    ctx.host()
         .with_session_and_dom(|session, dom| session.assign_slot(dom, slot, nodes))
         .map_err(|error| {
             let reason = match error {
@@ -257,9 +234,6 @@ fn slot_assign(
                 "Failed to execute 'assign' on 'HTMLSlotElement': {reason}"
             ))
         })?;
-    for changed in changed_slots {
-        ctx.vm.signal_slot_change(changed);
-    }
     Ok(JsValue::Undefined)
 }
 
@@ -340,56 +314,18 @@ fn slot_assigned_elements(
 }
 
 // -------------------------------------------------------------------------
-// slotchange dispatch (microtask checkpoint tail)
+// slotchange dispatch (after observer callbacks in the notification microtask)
 // -------------------------------------------------------------------------
 
-/// Drain [`VmInner::pending_slot_change_signals`] and fire a
-/// `slotchange` Event (bubbles=true, composed=false) at each slot.
-///
-/// Dispatched by the [`super::super::natives_promise::Microtask::NotifyMutationObservers`]
-/// microtask variant — enqueued at signal time by
-/// [`VmInner::signal_slot_change`] and coalesced per-tick via
-/// [`VmInner::mutation_observer_microtask_queued`].  Drain pass
-/// processes it FIFO with `Promise.then` reactions and
-/// `queueMicrotask` callbacks, so a `Promise.then(cb)` registered
-/// AFTER `slot.assign()` observes the post-slotchange state, while
-/// one registered BEFORE the assign still fires first (WHATWG DOM
-/// §4.3 step 1).  The mutation observer callbacks run in the same
-/// microtask, before the `slotchange` events (step 6 before step 7).
-///
-/// The signal-slots set is **snapshotted before dispatch** per spec
-/// §4.3 "notify mutation observers" steps 4–5 + 7 ("let signalSet be
-/// a clone of signal slots; empty signal slots; ... for each slot of
-/// signalSet: fire an event named `slotchange` at slot").  Signals
-/// enqueued by a `slotchange` listener body (re-entrant
-/// `slot.assign()` calls) re-arm the coalescing flag and enqueue a
-/// fresh notify-MO microtask, which runs later in the SAME drain
-/// pass.  Returns the number of events actually fired (telemetry /
-/// tests).
-/// Clone-and-empty the signal-slots set (WHATWG DOM §4.3 "notify mutation
-/// observers" steps 4–5). Must run **before** the mutation-observer callbacks
-/// (step 6) so a slot signaled by a callback body (re-entrant `slot.assign()`)
-/// is NOT in this checkpoint's snapshot — it re-arms the coalescing flag and
-/// fires from a fresh notify-MO microtask instead (Codex PR379 R2). Returns an
-/// empty vec when nothing is pending or the VM is unbound.
+/// DOM §4.3, steps 4–5. Reentrant signals belong to the next notification.
 pub(in crate::vm) fn snapshot_pending_slot_change_signals(vm: &mut VmInner) -> Vec<Entity> {
-    if vm.pending_slot_change_signals.is_empty() {
-        return Vec::new();
-    }
-    if !vm.is_bound() {
-        // Defensive — `Vm::unbind` clears `pending_slot_change_signals`
-        // (see `vm_api.rs`), so this branch is only reachable on a
-        // torn-down VM that somehow re-enters `drain_microtasks`.
-        // Drop the queue silently rather than panic in `host()` /
-        // `dom()`.
-        vm.pending_slot_change_signals.clear();
-        return Vec::new();
-    }
-    vm.pending_slot_change_signals.drain(..).collect()
+    vm.host_data
+        .as_deref_mut()
+        .filter(|host| host.is_bound())
+        .map_or_else(Vec::new, |host| host.dom().take_signal_slots())
 }
 
-/// Fire a `slotchange` Event at each slot in a previously-taken `snapshot`
-/// (WHATWG DOM §4.3 step 7). Slots destroyed before the fire are skipped.
+/// Fire slotchange in first-signal order, skipping destroyed entities.
 pub(in crate::vm) fn fire_slot_change_signals(vm: &mut VmInner, snapshot: Vec<Entity>) -> usize {
     if snapshot.is_empty() {
         return 0;
