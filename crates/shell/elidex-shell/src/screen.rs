@@ -178,7 +178,6 @@ struct Published {
     duties: FrameDuties,
     screen: Screen,
     inputs: Inputs,
-    #[cfg(test)]
     overflow: ViewportOverflow,
 }
 
@@ -230,6 +229,13 @@ impl Screen {
                 || same_base(&self.base, &last.screen.base))
             && last.layout_inputs_hold(dom, self)
             && last.inputs.states.matches(dom)
+    }
+
+    pub(super) fn open_overflow(&self, dom: &EcsDom) -> Option<ViewportOverflow> {
+        if !self.current(dom, FrameDuties::Open) {
+            return None;
+        }
+        Some(dom.world().get::<&Published>(self.document).ok()?.overflow)
     }
 
     pub fn begin(
@@ -304,7 +310,6 @@ impl Pass {
                     duties: self.duties,
                     screen,
                     inputs,
-                    #[cfg(test)]
                     overflow: self.overflow,
                 },
             );

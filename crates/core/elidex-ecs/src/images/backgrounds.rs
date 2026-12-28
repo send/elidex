@@ -46,6 +46,8 @@ pub(super) struct BackgroundImages(pub(super) HashMap<Slot, Binding>);
 /// Work for the owner of this document's transport.
 #[derive(Default)]
 pub struct BackgroundChanges {
+    /// Rebuild the selecting list when bindings moved or changed under it.
+    pub repaint: bool,
     /// Attempts whose final consumer left before completion.
     pub released: Vec<ImageAttempt>,
     /// First requests only, in selection order.
@@ -112,7 +114,13 @@ impl EcsDom {
         document: Entity,
         sites: impl IntoIterator<Item = (Entity, usize)>,
     ) -> BackgroundChanges {
+        let sites = sites.into_iter();
+        if sites.size_hint().1 == Some(0) && self.world().get::<&DocumentImages>(document).is_err()
+        {
+            return BackgroundChanges::default();
+        }
         let visit = Arc::new(());
+        let mut rebound = false;
         let mut demand = Vec::new();
         {
             let mut styles = self.world().query::<&ComputedStyle>();
@@ -138,7 +146,7 @@ impl EcsDom {
                 let Some(BackgroundImage::Url(value)) = lists.images.values().get(index) else {
                     continue;
                 };
-                if self.keep_background((origin, slot), source, &visit, |url| {
+                if self.keep_background((origin, slot), source, &visit, &mut rebound, |url| {
                     if verified
                         .as_ref()
                         .is_some_and(|known| known.matches(lists, index, url))
@@ -168,7 +176,7 @@ impl EcsDom {
                 // A valid absolute spelling can still normalize to the
                 // existing key. Do not detach and reattach the same user.
                 if url.as_str() != value
-                    && self.keep_background((origin, slot), source, &visit, |old| {
+                    && self.keep_background((origin, slot), source, &visit, &mut rebound, |old| {
                         old.as_ref() == url.as_ref()
                     })
                 {
@@ -185,7 +193,9 @@ impl EcsDom {
                 });
             }
         }
-        self.replace_backgrounds(document, demand, None, &visit)
+        let mut changes = self.replace_backgrounds(document, demand, None, &visit);
+        changes.repaint |= rebound;
+        changes
     }
 
     // A fresh token also distinguishes a traversal abandoned by an unwinding
@@ -195,6 +205,7 @@ impl EcsDom {
         (origin, slot): Key,
         source: Entity,
         visit: &Arc<()>,
+        rebound: &mut bool,
         matches: impl FnOnce(&Arc<Url>) -> bool,
     ) -> bool {
         let Ok(mut layers) = self.world().get::<&mut BackgroundImages>(origin) else {
@@ -210,6 +221,7 @@ impl EcsDom {
             return false;
         }
         binding.visit = Arc::clone(visit);
+        *rebound |= binding.source != source;
         binding.source = source;
         true
     }
@@ -257,6 +269,7 @@ impl EcsDom {
         for list in moved.values_mut() {
             list.sort_unstable_by_key(|(i, _)| std::cmp::Reverse(*i));
         }
+        changes.repaint = !old.is_empty();
         for item in demand {
             let Demand {
                 origin,
@@ -274,6 +287,7 @@ impl EcsDom {
                 attempt
             } else {
                 let (binding, new) = self.bind_image(document, user, &url, None, &url);
+                changes.repaint |= binding.dimensions.is_some();
                 if new {
                     changes.pending.push((binding.attempt.clone(), url.clone()));
                 }
@@ -342,9 +356,13 @@ impl EcsDom {
             .filter_map(|(index, pixels)| {
                 let pixels = pixels?;
                 let url = Self::fixture_url(&pixels);
-                if self.keep_background((origin, Slot(kind, index)), source, &visit, |old| {
-                    old == &url
-                }) {
+                if self.keep_background(
+                    (origin, Slot(kind, index)),
+                    source,
+                    &visit,
+                    &mut false,
+                    |old| old == &url,
+                ) {
                     return None;
                 }
                 Some(Demand {

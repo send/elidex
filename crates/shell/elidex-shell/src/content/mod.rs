@@ -454,9 +454,37 @@ impl ContentState {
         // observer callbacks above, and a frame's `load` listener that ran in the rescan.
         // The message that has a frame's end must show the page as that script left it.
         // `docs/plans/2026-12-frame-display-lists.md` §6.2 removes this build.
-        if iframes_changed || lazy_loaded {
-            self.pipeline.rebuild_screen_list();
+        if !self.refresh_backgrounds() {
+            if iframes_changed || lazy_loaded {
+                self.pipeline.rebuild_screen_list();
+            }
+            self.pipeline.select_backgrounds();
         }
+    }
+
+    // A callback or synchronous read can invalidate the list without changing frames.
+    // Refresh at most once, even when the new pass cannot be retained.
+    fn refresh_backgrounds(&mut self) -> bool {
+        if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
+            return false;
+        }
+        self.render_owed |= self
+            .pipeline
+            .background_frame
+            .as_ref()
+            .is_some_and(|frame| {
+                frame.authored != self.pipeline.dom.authored_revision()
+                    || frame.base.as_ref().is_some_and(|base| {
+                        !crate::screen::same_base(base, &self.pipeline.api_base_url())
+                    })
+            });
+        self.pipeline.refresh_background_layout();
+        scroll::update_viewport_scroll_dimensions(self);
+        self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;
+        self.echo_viewport_scroll();
+        self.pipeline.rebuild_screen_list();
+        self.pipeline.select_backgrounds();
+        true
     }
 
     /// Style, layout and display list of the page as it is now, with this thread's scroll
@@ -722,7 +750,7 @@ fn load_initial_document(
     let (pipeline, entry_url, manifest_url) = match loaded {
         Ok(loaded) => {
             let (entry_url, manifest_url) = (loaded.url.clone(), loaded.manifest_url.clone());
-            let pipeline = crate::build_pipeline_from_loaded(
+            let mut pipeline = crate::build_pipeline_from_loaded(
                 loaded,
                 nh,
                 font_db,
@@ -735,6 +763,7 @@ fn load_initial_document(
                 // Initial document load (not a traversal) → no `history.state` seed.
                 None,
             );
+            pipeline.backgrounds = Some(Box::default());
             (pipeline, entry_url, manifest_url)
         }
         Err(e) => {

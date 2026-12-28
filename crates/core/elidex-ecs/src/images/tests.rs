@@ -523,3 +523,50 @@ fn a_shared_list_cannot_keep_a_different_pending_image() {
     dom.complete_image(&first.pending[0].0, Some(picture(3)));
     assert!(dom.background_source(b).image(0).is_some());
 }
+
+#[test]
+fn two_background_completions_in_a_turn_publish_one_revision() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let node = add(&mut dom, doc, "div");
+    background(
+        &mut dom,
+        node,
+        &["https://example.test/a", "https://example.test/b"],
+    );
+    let changes = dom.reconcile_backgrounds(doc, [(node, 0), (node, 1)]);
+    assert_eq!(changes.pending.len(), 2);
+    let mut batch = crate::ImageCompletions::default();
+    for (attempt, _) in changes.pending {
+        dom.complete_in_batch(&attempt, Some(picture(3)), &mut batch);
+    }
+    assert_eq!(dom.image_paint_revision(doc), 1);
+    for slot in 0..2 {
+        assert!(dom.background_source(node).image(slot).is_some());
+    }
+}
+
+#[test]
+fn only_existing_pixels_need_a_second_list_on_first_selection() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let batch = ParsedImageBatch::new(doc, &base());
+    let img = add(&mut dom, doc, "img");
+    let tile = add(&mut dom, doc, "div");
+    let (attempt, _) = dom.bind_parsed_image(&batch, img, "tile").unwrap().unwrap();
+    dom.complete_image(&attempt, Some(picture(2)));
+    background(&mut dom, tile, &["https://example.test/a/fresh"]);
+    let fresh = dom.reconcile_backgrounds(doc, [(tile, 0)]);
+    assert!(!fresh.repaint);
+    assert_eq!(fresh.pending.len(), 1);
+    assert!(dom.reconcile_backgrounds(doc, []).repaint);
+    background(&mut dom, tile, &["https://example.test/a/tile"]);
+    let shared = dom.reconcile_backgrounds(doc, [(tile, 0)]);
+    assert!(shared.repaint);
+    assert!(shared.pending.is_empty());
+    assert!(!dom.reconcile_backgrounds(doc, [(tile, 0)]).repaint);
+    assert_eq!(
+        dom.background_source(tile).image(0).unwrap().pixels.data(),
+        &[2; 4]
+    );
+}

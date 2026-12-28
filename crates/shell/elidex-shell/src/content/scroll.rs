@@ -24,10 +24,14 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         return;
     }
 
+    let refreshed = state.refresh_backgrounds();
     let vp = state.pipeline.viewport_overflow;
     // Early exit if viewport doesn't allow scrolling on any axis.
     // Per-axis checks happen in apply_viewport_scroll.
     if !vp.allows_scroll() {
+        if refreshed {
+            state.send_picture();
+        }
         return;
     }
 
@@ -71,6 +75,8 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         } else {
             state.pipeline.rebuild_screen_list();
         }
+    }
+    if consumed || refreshed {
         state.send_picture();
     }
 }
