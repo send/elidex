@@ -9,6 +9,7 @@ use crate::app::navigation::resolve_nav_url;
 use crate::ipc::ContentToBrowser;
 use crate::pipeline::error_document::{error_document, LoadFailure, NavigableFacts};
 
+use super::unload_prompt::{UnloadReason, UnloadScope};
 use super::ContentState;
 
 /// How a [`handle_navigate`] load moves the session-history cursor — resolved
@@ -122,10 +123,11 @@ fn entry_key(state: &ContentState, index: usize) -> Option<String> {
 /// in place (a fresh fragment nav, or a same-document traversal that restored + fired
 /// popstate — no rebuild). Returns `false` when this step applied nothing: the scheme of
 /// `url` gives a top-level navigation no document
-/// ([`DocumentScheme::NoDocument`](elidex_navigation::DocumentScheme::NoDocument)), or
-/// the step stopped while it waited for the service worker (a `Shutdown`, or
-/// [`OngoingNavigation::still_applies`]). The document, the history and the URL shown
-/// then stay, and nothing is sent.
+/// ([`DocumentScheme::NoDocument`](elidex_navigation::DocumentScheme::NoDocument)), the
+/// user chose to stay ([`ContentState::may_unload`]), or the step stopped while it waited
+/// for the service worker (the document ended, or [`OngoingNavigation::still_applies`]).
+/// The document, the history and the URL shown then stay, and the browser is told of no
+/// navigation.
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_navigate(
     state: &mut ContentState,
@@ -196,25 +198,31 @@ pub(super) fn handle_navigate(
     // A new document follows, so the old one is asked first. *navigate* (§7.4.2.2)
     // sets the ongoing navigation in step 21 and asks in step 25.1. *apply the history
     // step* (§7.4.6.1), for a reload or a traversal, asks in step 5 and sets the
-    // ongoing navigation in step 8.4.
+    // ongoing navigation in step 8.4. So a refused fresh navigation has ended the one
+    // before it, and a refused reload or traversal has not.
+    let makes_document =
+        elidex_navigation::document_scheme(url) != elidex_navigation::DocumentScheme::NoDocument;
+    let reason = UnloadReason::Navigation { makes_document };
     let ongoing = match cursor_op {
         HistoryCursorOp::Push | HistoryCursorOp::Replace => {
             let ongoing = OngoingNavigation::begin(state, cursor_op);
-            state.pipeline.ask_to_unload(|page| {
-                super::iframe::ask_documents_to_unload(&mut state.iframes, page);
-            });
+            if !state.may_unload(UnloadScope::WithFrames, reason) {
+                return false;
+            }
             ongoing
         }
         HistoryCursorOp::Commit(_) | HistoryCursorOp::Keep => {
             // The top document alone: its frames "would end up unloaded, not traversed".
-            state.pipeline.ask_to_unload(|_| {});
+            if !state.may_unload(UnloadScope::TopDocument, reason) {
+                return false;
+            }
             OngoingNavigation::begin(state, cursor_op)
         }
     };
 
     // HTML §7.4.2.3.1 *finalize a cross-document navigation* step 3: with no document
     // there is no entry and no commit.
-    if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
+    if !makes_document {
         return false;
     }
 
@@ -298,7 +306,7 @@ pub(super) fn handle_navigate(
                         // message (including a `SwFetchResponse` with the wrong
                         // fetch_id). See `drain_host::dispatch_or_buffer_reentrant`.
                         super::drain_host::dispatch_or_buffer_reentrant(state, other);
-                        // A `Shutdown` re-dispatched here is handled IMMEDIATELY (it
+                        // A close re-dispatched here is handled IMMEDIATELY (unless refused, it
                         // ran teardown, which destroyed the document); stop waiting NOW
                         // rather than block to the ~30s deadline (Codex PR#469 R8).
                         // The same holds when the message ended this navigation.
@@ -312,7 +320,7 @@ pub(super) fn handle_navigate(
         }
     }
 
-    // A `Shutdown` seen during the SW-wait already ran unload/teardown
+    // A `Close` or `Shutdown` seen during the SW-wait already ran unload/teardown
     // (`dispatch_or_buffer_reentrant`). Do NOT load/rebuild/commit against the
     // torn-down pipeline — return WITHOUT applying (Codex PR#469 R8). `pump_turn`
     // observes `is_destroyed` right after the drain and breaks the loop.

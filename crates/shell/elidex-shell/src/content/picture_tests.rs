@@ -47,13 +47,13 @@ fn turn(state: &mut ContentState) {
     assert!(pump_turn(state, &mut Instant::now()).is_continue());
 }
 
-fn id_of(state: &ContentState, element: elidex_ecs::Entity) -> NavigableId {
+pub(super) fn id_of(state: &ContentState, element: elidex_ecs::Entity) -> NavigableId {
     let id = state.pipeline.dom.iframe_navigable(element);
     id.expect("a connected frame")
 }
 
 /// The frames that a list refers to.
-fn references(list: &DisplayList) -> Vec<NavigableId> {
+pub(super) fn references(list: &DisplayList) -> Vec<NavigableId> {
     list.iter()
         .filter_map(|item| match item {
             DisplayItem::Frame { navigable, .. } => Some(navigable.clone()),
@@ -62,13 +62,13 @@ fn references(list: &DisplayList) -> Vec<NavigableId> {
         .collect()
 }
 
-fn paints(list: &DisplayList, wanted: CssColor) -> bool {
+pub(super) fn paints(list: &DisplayList, wanted: CssColor) -> bool {
     list.iter()
         .any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == wanted))
 }
 
 /// The changes of one navigable: `None` for its end, else the list that it shows.
-fn changes_of<'a>(
+pub(super) fn changes_of<'a>(
     update: &'a PictureUpdate,
     navigable: &NavigableId,
 ) -> Vec<Option<&'a DisplayList>> {
@@ -205,12 +205,52 @@ fn a_wheel_scroll_sends_the_page_and_leaves_the_frame() {
         let update = sent_once(&browser);
         assert!(update.frames.is_empty());
         picture.apply(update);
-        let shown = picture.page().iter().find_map(|item| match item {
-            DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
-            _ => None,
-        });
-        assert_eq!(shown, Some(offset));
+        assert_eq!(list_offset(picture.page()), Some(offset));
         assert!(Arc::ptr_eq(picture.frame(&id).unwrap(), &list));
+    }
+}
+
+/// The offset of the page's list.
+pub(super) fn list_offset(list: &DisplayList) -> Option<f32> {
+    list.iter().find_map(|item| match item {
+        DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
+        _ => None,
+    })
+}
+
+/// C8f of `docs/plans/2026-12-beforeunload-prompt.md`: the page is at the top, so the list
+/// that was sent before has no offset to patch.
+#[test]
+fn a_scroll_by_script_is_in_the_list_of_its_turn() {
+    let (mut state, browser, picture) = shown("<div style='height:3000px'></div>");
+    assert_eq!(list_offset(picture.page()), None);
+    eval(&mut state.pipeline, "window.scrollTo(0, 100)");
+    turn(&mut state);
+    let page = sent_once(&browser).page.expect("a list of the page");
+    assert_eq!(list_offset(&page), Some(100.));
+}
+
+/// C8i: the document has the scroll state of the layout that followed the script, whether that
+/// layout clamped the offset or not. `scrollIntoView` reads the sizes there.
+#[test]
+fn a_scroll_by_script_leaves_the_document_the_new_sizes() {
+    for (to, clamped) in [(100., false), (99_999., true)] {
+        let (mut state, _browser, _) = shown("<p>x</p>");
+        let script = format!(
+            "const tall = document.createElement('div');
+             tall.style.height = '3000px';
+             document.body.appendChild(tall);
+             window.scrollTo(0, {to});"
+        );
+        eval(&mut state.pipeline, &script);
+        turn(&mut state);
+
+        let document = state.pipeline.document;
+        let world = state.pipeline.dom.world();
+        let told = world.get::<&elidex_ecs::ScrollState>(document).unwrap();
+        assert!(told.scroll_size.height >= 3000., "{told:?}");
+        assert_eq!(told.scroll_offset.y < to, clamped, "{told:?}");
+        assert_eq!(*told, state.viewport_scroll);
     }
 }
 
