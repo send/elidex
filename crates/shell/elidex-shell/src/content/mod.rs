@@ -468,16 +468,7 @@ impl ContentState {
         if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
             return false;
         }
-        self.render_owed |= self
-            .pipeline
-            .background_frame
-            .as_ref()
-            .is_some_and(|frame| {
-                frame.authored != self.pipeline.dom.authored_revision()
-                    || frame.base.as_ref().is_some_and(|base| {
-                        !crate::screen::same_base(base, &self.pipeline.api_base_url())
-                    })
-            });
+        self.render_owed |= self.pipeline.background_inputs_changed();
         self.pipeline.refresh_background_layout();
         scroll::update_viewport_scroll_dimensions(self);
         self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;

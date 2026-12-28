@@ -52,13 +52,13 @@ impl From<&PipelineResult> for Screen {
 // Attaching derived components can move entities between archetypes. Compare
 // by full entity identity, never by query order. The count catches additions
 // and lookup catches removals, including a replacement at the same count.
-struct Snapshot<C, V> {
+pub(super) struct Snapshot<C, V> {
     rows: Vec<(Entity, V)>,
     project: fn(&C) -> V,
 }
 
 impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
-    fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
+    pub(super) fn read(dom: &EcsDom, project: fn(&C) -> V) -> Self {
         let rows = dom
             .world()
             .query::<(Entity, &C)>()
@@ -68,7 +68,7 @@ impl<C: Send + Sync + 'static, V> Snapshot<C, V> {
         Self { rows, project }
     }
 
-    fn matches(&self, dom: &EcsDom) -> bool
+    pub(super) fn matches(&self, dom: &EcsDom) -> bool
     where
         V: PartialEq,
     {

@@ -825,25 +825,34 @@ pub(crate) fn paint(result: &mut PipelineResult) {
 // Inputs to the list, even for a fresh pass an animation prevents retaining.
 struct BackgroundFrame {
     sites: elidex_render::BackgroundUses,
+    states: screen::Snapshot<elidex_ecs::ElementState, elidex_ecs::ElementState>,
+    selected: bool,
     authored: u64,
     generated: u64,
     base: Option<url::Url>,
 }
 
 impl PipelineResult {
+    fn background_inputs_changed(&self) -> bool {
+        self.background_frame.as_ref().is_some_and(|frame| {
+            frame.authored != self.dom.authored_revision()
+                || !frame.states.matches(&self.dom)
+                || frame
+                    .base
+                    .as_ref()
+                    .is_some_and(|base| !screen::same_base(base, &self.api_base_url()))
+        })
+    }
+
     fn background_current(&self) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
-            frame.authored == self.dom.authored_revision()
-                && frame.generated == self.dom.generated_revision()
+            frame.generated == self.dom.generated_revision()
                 && self
                     .dom
                     .published_screen_generation()
                     .and_then(|g| frame.sites.sites(g))
                     .is_some()
-                && frame
-                    .base
-                    .as_ref()
-                    .is_none_or(|base| screen::same_base(base, &self.api_base_url()))
+                && !self.background_inputs_changed()
         })
     }
 
@@ -865,13 +874,20 @@ impl PipelineResult {
         let Some(requests) = &mut self.backgrounds else {
             return;
         };
+        let Some(frame) = &mut self.background_frame else {
+            return;
+        };
+        if frame.selected && !self.dom.has_background_releases(self.document) {
+            return;
+        }
         let Some(sites) = self
             .dom
             .published_screen_generation()
-            .and_then(|g| self.background_frame.as_ref()?.sites.sites(g))
+            .and_then(|g| frame.sites.sites(g))
         else {
             return;
         };
+        frame.selected = true;
         let changes = self.dom.reconcile_backgrounds(
             self.document,
             sites.iter().map(|site| (site.source, site.index)),
@@ -893,7 +909,12 @@ impl PipelineResult {
         );
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
+            if self.background_current() {
+                return;
+            }
             self.background_frame = Some(Box::new(BackgroundFrame {
+                states: screen::Snapshot::read(&self.dom, |state| *state),
+                selected: false,
                 sites,
                 authored: self.dom.authored_revision(),
                 generated: self.dom.generated_revision(),

@@ -1,6 +1,6 @@
 //! The broker assigns starts. Navigation owns only the response timeout
 //! and one document-wide fallback for a broker that stops making progress.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::loader::make_get_request;
@@ -58,7 +58,7 @@ pub(super) struct Transport {
     opening: Option<Opening>,
     waits: HashMap<FetchId, (usize, Deadline)>,
     closed: bool,
-    deferred: BTreeSet<usize>,
+    deferred: VecDeque<usize>,
     peer_settled: bool,
 }
 
@@ -85,13 +85,17 @@ impl Transport {
     // Keep the position but release the id. Only a terminal outcome
     // releases a deferred row. Another refusal cannot wake a peer.
     fn defer(&mut self, row: usize) -> bool {
-        !self.waits.is_empty() && self.deferred.insert(row)
+        if self.waits.is_empty() || self.deferred.contains(&row) {
+            return false;
+        }
+        self.deferred.push_back(row);
+        true
     }
 
     pub(super) fn retry(&mut self) -> Option<usize> {
         if self.waits.is_empty() || self.peer_settled {
             self.peer_settled = false;
-            return self.deferred.pop_first();
+            return self.deferred.pop_front();
         }
         None
     }
@@ -192,7 +196,8 @@ impl Transport {
             self.opening = None;
             return true;
         }
-        if self.deferred.remove(&row) {
+        if let Some(i) = self.deferred.iter().position(|&r| r == row) {
+            self.deferred.remove(i);
             return true;
         }
         let Some(id) = self
@@ -311,5 +316,17 @@ mod tests {
         drop(driver);
         root.end();
         process.shutdown();
+    }
+
+    #[test]
+    fn live_background_retry_keeps_refusal_order_when_rows_are_reused() {
+        let main = NetworkHandle::mock_with_responses(vec![]);
+        let mut transport = Transport::default();
+        assert!(transport.submit(&main, 2, Url::parse("https://example.test/peer").unwrap()));
+        assert!(transport.defer(1));
+        assert!(transport.defer(0));
+        assert!(transport.withdraw(2));
+        assert_eq!(transport.retry(), Some(1));
+        assert_eq!(transport.retry(), Some(0));
     }
 }

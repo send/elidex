@@ -570,3 +570,28 @@ fn only_existing_pixels_need_a_second_list_on_first_selection() {
         &[2; 4]
     );
 }
+
+thread_local! {
+    pub(super) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn live_background_failed_generations_have_linear_paint_cost() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let url = base();
+    let mut nodes = Vec::new();
+    for _ in 0..1000 {
+        let node = add(&mut dom, doc, "div");
+        let (binding, new) =
+            dom.bind_image(doc, (node, None), &Arc::new((*url).clone()), None, &url);
+        assert!(new);
+        dom.complete_image(&binding.attempt, None);
+        nodes.push((node, binding.attempt));
+    }
+    CHECKS.set(0);
+    for (node, attempt) in &nodes {
+        assert!(dom.resolve_image((*node, None), attempt).is_none());
+    }
+    assert!(CHECKS.get() <= nodes.len(), "{} comparisons", CHECKS.get());
+}

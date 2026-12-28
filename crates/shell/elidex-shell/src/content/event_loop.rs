@@ -331,7 +331,10 @@ fn pump_turn_within(
         // `WindowInbox::deliver`, plus the re-render.
         let now = Instant::now();
         let mut render = crate::task_turn::TurnRender::default();
-        let mut needs_render = (!image_wake || now >= *last_frame + FRAME_INTERVAL)
+        let mut needs_render = (!image_wake
+            || (now >= *last_frame + FRAME_INTERVAL
+                && (state.pipeline.needs_animation_frame()
+                    || iframe::any_iframe_needs_animation_frame(state))))
             && iframe::advance_document_animation_frames(state, now);
 
         state.pipeline.run_turn(&mut render);

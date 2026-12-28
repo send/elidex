@@ -32,7 +32,7 @@ fn finish(state: &mut ContentState) {
 #[test]
 fn background_turn_only_paints_new_pixels() {
     let _off = check_off();
-    let (mut state, _browser) = build_test_content_state(
+    let (mut state, browser) = build_test_content_state(
         "<div id=x></div>",
         &format!("#x{{height:20px;background:url({RED})}}"),
     );
@@ -44,6 +44,9 @@ fn background_turn_only_paints_new_pixels() {
     finish(&mut state);
     assert_eq!(before, (SCREEN_PASSES.get(), SNAPSHOTS.get()));
     assert_eq!(take_sends(&mut state), 1);
+    let updates = crate::content::test_support::sent(&browser);
+    assert_eq!(updates.len(), 1);
+    assert!(updates[0].page.as_ref().unwrap().iter().any(|item|matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])));
     let page = &state.pipeline;
     assert_eq!(page.dom.image_paint_revision(page.document), 1);
     let x = page.dom.find_by_id(page.document, "x").unwrap();
@@ -198,4 +201,81 @@ fn removing_a_ready_layer_removes_its_pixels_and_last_binding() {
     let x = page.dom.find_by_id(page.document, "x").unwrap();
     assert!(page.dom.background_source(x).image(0).is_none());
     assert!(!image(page));
+}
+
+#[test]
+fn live_background_focus_from_resize_changes_selection() {
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<button id=x>go</button>",
+        "button:focus{background-image:url(data:,focused)}",
+    );
+    state.pipeline.backgrounds = Some(Box::default());
+    assert!(state.pipeline.eval_script("let target=document.getElementById('x'); new ResizeObserver(()=>target.focus()).observe(target)").outcome.is_ok());
+    state.re_render();
+    let x = state
+        .pipeline
+        .dom
+        .find_by_id(state.pipeline.document, "x")
+        .unwrap();
+    assert_eq!(
+        elidex_dom_api::focus::current_focus(&state.pipeline.dom, state.pipeline.document),
+        Some(x)
+    );
+    assert!(state.pipeline.backgrounds.as_ref().unwrap().busy());
+    assert!(state.render_owed);
+}
+
+#[test]
+fn live_background_wakes_after_deadline_leave_idle_timeline_alone() {
+    use elidex_css_anim::timeline::DocumentTimeline;
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=x></div>",
+        "#x{height:20px;background-image:url(data:,bad)}",
+    );
+    let clock = |page: &crate::PipelineResult| {
+        page.dom
+            .world()
+            .get::<&DocumentTimeline>(page.document)
+            .unwrap()
+            .current_time()
+    };
+    let before = clock(&state.pipeline);
+    let mut last = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+    for _ in 0..3 {
+        start(&mut state);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.pipeline.backgrounds.as_ref().unwrap().busy() {
+            assert!(Instant::now() < deadline);
+            assert!(
+                pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue()
+            );
+            assert_eq!(clock(&state.pipeline), before);
+        }
+        let p = &mut state.pipeline;
+        let _ = p.dom.reconcile_backgrounds(p.document, []);
+    }
+}
+
+#[test]
+fn live_background_reuses_selection_until_a_release() {
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=x></div>",
+        "#x{height:20px;background-image:url(data:,bad)}",
+    );
+    state.pipeline.backgrounds = Some(Box::default());
+    state.re_render();
+    let p = &mut state.pipeline;
+    assert!(p.background_frame.as_ref().unwrap().selected);
+    p.rebuild_screen_list();
+    assert!(p.background_frame.as_ref().unwrap().selected);
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    assert!(p.dom.despawn_subtree(x));
+    assert!(p.dom.has_background_releases(p.document));
+    state.re_render();
+    assert!(!state
+        .pipeline
+        .dom
+        .has_background_releases(state.pipeline.document));
 }

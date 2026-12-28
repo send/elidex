@@ -106,6 +106,14 @@ impl EcsDom {
             .map_or(0, |table| table.revision)
     }
 
+    /// Pending cancellations also need a turn when the selected list is unchanged.
+    #[must_use]
+    pub fn has_background_releases(&self, document: Entity) -> bool {
+        self.world()
+            .get::<&DocumentImages>(document)
+            .is_ok_and(|table| !table.released.is_empty())
+    }
+
     /// Replace all screen references. CSS Values 4 §§4.5.1–2: only resolved,
     /// nonempty URLs can start work. A failed join is never tried again here.
     #[must_use]
@@ -167,27 +175,41 @@ impl EcsDom {
                 }) {
                     continue;
                 }
-                let Some(url) = parsed
-                    .entry(value.as_str())
-                    .or_insert_with(|| Url::parse(value).ok().map(Arc::new))
-                else {
-                    continue;
-                };
-                // A valid absolute spelling can still normalize to the
-                // existing key. Do not detach and reattach the same user.
-                if url.as_str() != value
-                    && self.keep_background((origin, slot), source, &visit, &mut rebound, |old| {
-                        old.as_ref() == url.as_ref()
-                    })
+                let url = if let Some(last) = verified
+                    .as_ref()
+                    .filter(|last| last.index == index && Arc::ptr_eq(&last.lists, lists))
                 {
-                    continue;
-                }
+                    last.url.clone()
+                } else {
+                    let Some(url) = parsed
+                        .entry(value.as_str())
+                        .or_insert_with(|| Url::parse(value).ok().map(Arc::new))
+                    else {
+                        continue;
+                    };
+                    if url.as_str() == value {
+                        verified = Some(Verified {
+                            lists: lists.clone(),
+                            index,
+                            url: url.clone(),
+                        });
+                    } else if self.keep_background(
+                        (origin, slot),
+                        source,
+                        &visit,
+                        &mut rebound,
+                        |old| old.as_ref() == url.as_ref(),
+                    ) {
+                        continue;
+                    }
+                    url.clone()
+                };
                 changed.insert((origin, slot));
                 demand.push(Demand {
                     origin,
                     source,
                     slot,
-                    url: Arc::clone(url),
+                    url,
                     #[cfg(any(test, feature = "fixtures"))]
                     pixels: None,
                 });
@@ -231,12 +253,28 @@ impl EcsDom {
             .world()
             .get::<&mut DocumentImages>(attempt.document)
             .expect("live document");
+        if let Some(entry) = table.failed.get_mut(attempt) {
+            entry.users.insert(user);
+            return;
+        }
         let entry = table
             .buckets
             .get_mut(&attempt.hash)
             .and_then(|bucket| bucket.iter_mut().find(|e| e.attempt.matches(attempt)))
             .expect("live use");
         entry.users.insert(user);
+    }
+
+    fn install_background(&mut self, origin: Entity, slot: Slot, binding: Binding) {
+        if let Ok(mut layers) = self.world().get::<&mut BackgroundImages>(origin) {
+            layers.0.insert(slot, binding);
+            return;
+        }
+        let mut layers = BackgroundImages::default();
+        layers.0.insert(slot, binding);
+        self.world_mut()
+            .insert_one(origin, layers)
+            .expect("live origin");
     }
 
     fn replace_backgrounds(
@@ -250,7 +288,7 @@ impl EcsDom {
         // Exact matches are already marked. Pair the others one-to-one
         // before removing any users so a move cannot restart a request.
         let mut old = Vec::new();
-        let mut moved = HashMap::<_, Vec<_>>::new();
+        let mut moved = HashMap::<_, HashMap<_, Vec<_>>>::new();
         for (origin, layers) in &mut self.world().query::<(Entity, &BackgroundImages)>() {
             for (&slot, binding) in &layers.0 {
                 if binding.attempt.document != document
@@ -261,15 +299,19 @@ impl EcsDom {
                 }
                 old.push(((origin, slot), binding.attempt.clone()));
                 moved
-                    .entry((origin, slot.0, binding.url.clone()))
+                    .entry((origin, slot.0))
+                    .or_default()
+                    .entry(binding.url.clone())
                     .or_default()
                     .push((slot.1, binding.attempt.clone()));
             }
         }
-        for list in moved.values_mut() {
+        for list in moved.values_mut().flat_map(HashMap::values_mut) {
             list.sort_unstable_by_key(|(i, _)| std::cmp::Reverse(*i));
         }
         changes.repaint = !old.is_empty();
+        // Consecutive users of a shared computed list need only one URL hash.
+        let mut last: Option<(Arc<Url>, ImageAttempt)> = None;
         for item in demand {
             let Demand {
                 origin,
@@ -280,9 +322,16 @@ impl EcsDom {
             } = item;
             let user = (origin, Some(slot));
             let prior = moved
-                .get_mut(&(origin, slot.0, url.clone()))
-                .and_then(Vec::pop);
-            let attempt = if let Some((_, attempt)) = prior {
+                .get_mut(&(origin, slot.0))
+                .and_then(|urls| urls.get_mut(&url))
+                .and_then(Vec::pop)
+                .map(|(_, id)| id)
+                .or_else(|| {
+                    last.as_ref()
+                        .filter(|(key, _)| Arc::ptr_eq(key, &url))
+                        .map(|(_, id)| id.clone())
+                });
+            let attempt = if let Some(attempt) = prior {
                 self.move_background(user, &attempt);
                 attempt
             } else {
@@ -291,6 +340,7 @@ impl EcsDom {
                 if new {
                     changes.pending.push((binding.attempt.clone(), url.clone()));
                 }
+                last = Some((url.clone(), binding.attempt.clone()));
                 binding.attempt
             };
             #[cfg(any(test, feature = "fixtures"))]
@@ -303,15 +353,7 @@ impl EcsDom {
                 url,
                 visit: visit.clone(),
             };
-            if let Ok(mut layers) = self.world().get::<&mut BackgroundImages>(origin) {
-                layers.0.insert(slot, binding);
-                continue;
-            }
-            let mut layers = BackgroundImages::default();
-            layers.0.insert(slot, binding);
-            self.world_mut()
-                .insert_one(origin, layers)
-                .expect("live origin");
+            self.install_background(origin, slot, binding);
         }
         for ((origin, slot), attempt) in old {
             let empty = {

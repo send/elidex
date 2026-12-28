@@ -51,6 +51,8 @@ impl std::hash::Hash for ImageAttempt {
 
 impl ImageAttempt {
     fn matches(&self, other: &Self) -> bool {
+        #[cfg(test)]
+        tests::CHECKS.set(tests::CHECKS.get() + 1);
         Arc::ptr_eq(&self.generation, &other.generation)
     }
 }
@@ -114,6 +116,9 @@ struct DocumentImages {
     released: Vec<ImageAttempt>,
     revision: u64,
     buckets: HashMap<u64, Vec<Entry>>,
+    failed: HashMap<ImageAttempt, Entry>,
+    // A failed parsed row is visible only within its original batch.
+    cohorts: HashMap<(usize, u64), Vec<ImageAttempt>>,
 }
 
 impl DocumentImages {
@@ -126,11 +131,25 @@ impl DocumentImages {
         url: &Url,
         hash: u64,
     ) -> (ImageRef, bool) {
+        if let Some(ids) = self.cohorts.get(&(Arc::as_ptr(base) as usize, hash)) {
+            if let Some(id) = ids
+                .iter()
+                .find(|id| self.failed[*id].resolved().as_deref() == Some(url))
+            {
+                self.failed.get_mut(id).unwrap().users.insert(user);
+                return (
+                    ImageRef {
+                        attempt: id.clone(),
+                        dimensions: None,
+                    },
+                    false,
+                );
+            }
+        }
         let bucket = self.buckets.entry(hash).or_default();
-        let found = bucket.iter().position(|e| {
-            (!matches!(e.state, State::Failed) || Arc::ptr_eq(base, &e.base))
-                && e.resolved().as_deref() == Some(url)
-        });
+        let found = bucket
+            .iter()
+            .position(|e| e.resolved().as_deref() == Some(url));
         let index = found.unwrap_or_else(|| {
             bucket.push(Entry {
                 attempt: ImageAttempt {
@@ -156,7 +175,36 @@ impl DocumentImages {
         )
     }
 
+    fn fail(&mut self, attempt: &ImageAttempt) {
+        let bucket = self.buckets.get_mut(&attempt.hash).unwrap();
+        let row = bucket.swap_remove(bucket.iter().position(|e| e.attempt == *attempt).unwrap());
+        if bucket.is_empty() {
+            self.buckets.remove(&attempt.hash);
+        }
+        if row.source.is_some() {
+            self.cohorts
+                .entry((Arc::as_ptr(&row.base) as usize, attempt.hash))
+                .or_default()
+                .push(attempt.clone());
+        }
+        self.failed.insert(attempt.clone(), row);
+    }
+
     fn release(&mut self, user: Consumer, attempt: &ImageAttempt) {
+        if let Some(row) = self.failed.get_mut(attempt) {
+            row.users.remove(&user);
+            if row.users.is_empty() {
+                let key = (Arc::as_ptr(&row.base) as usize, attempt.hash);
+                if let Some(ids) = self.cohorts.get_mut(&key) {
+                    ids.retain(|id| id != attempt);
+                    if ids.is_empty() {
+                        self.cohorts.remove(&key);
+                    }
+                }
+                self.failed.remove(attempt);
+            }
+            return;
+        }
         let Some(bucket) = self.buckets.get_mut(&attempt.hash) else {
             return;
         };
@@ -283,6 +331,9 @@ impl EcsDom {
                 }
             }
         }
+        if size.is_none() {
+            table.fail(attempt);
+        }
         if repaint && batch.0 != Some(attempt.document) {
             batch.0 = Some(attempt.document);
             table.revision = table.revision.wrapping_add(1);
@@ -325,7 +376,12 @@ impl EcsDom {
         self.release_background(entity);
         // Detached consumers can outlive their owner document.
         if let Ok(table) = self.world_mut().remove_one::<DocumentImages>(entity) {
-            for entry in table.buckets.into_values().flatten() {
+            for entry in table
+                .buckets
+                .into_values()
+                .flatten()
+                .chain(table.failed.into_values())
+            {
                 for (node, layer) in entry.users {
                     if layer.is_some() {
                         self.release_background(node);

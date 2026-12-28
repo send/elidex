@@ -81,3 +81,30 @@ fn last_use_cancels_queued_cpu_work_and_wakes_the_waiter() {
     assert!(requests.driver.is_none());
     assert_eq!(dom.image_paint_revision(document), 0);
 }
+
+#[test]
+fn live_background_last_release_discards_finished_unread_pixels() {
+    let _serial = cpu::serial();
+    let (mut dom, document, source) = fixture();
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut driver = Driver::new(main.retirement());
+    driver.manual = true;
+    let mut requests = BackgroundRequests {
+        driver: Some(driver),
+        ..BackgroundRequests::default()
+    };
+    let red="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    requests.update(select(&mut dom, document, source, red));
+    requests.step(&mut dom, &main);
+    let driver = requests.driver.as_ref().unwrap();
+    cpu::available()
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap();
+    driver.tasks[0].run(cpu::Permit);
+    assert_eq!(driver.rx.len(), 2);
+    requests.update(dom.reconcile_backgrounds(document, []));
+    requests.step(&mut dom, &main);
+    assert!(!requests.busy());
+    assert_eq!(dom.image_paint_revision(document), 0);
+    assert!(dom.background_source(source).image(0).is_none());
+}
