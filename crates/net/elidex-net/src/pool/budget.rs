@@ -9,7 +9,7 @@ pub(crate) struct WaitBudget {
     remaining: Option<Duration>,
     until: Option<Instant>,
     #[cfg(test)]
-    departure: Option<Instant>,
+    departures: [Option<Instant>; 2],
 }
 
 impl WaitBudget {
@@ -19,14 +19,19 @@ impl WaitBudget {
             remaining: request.map(|end| end.saturating_duration_since(Instant::now())),
             until: None,
             #[cfg(test)]
-            departure: None,
+            departures: [None; 2],
         }
     }
 
     #[cfg(test)]
     pub(crate) fn set_wait(&mut self, remaining: Duration, departure: Option<Instant>) {
         self.remaining = Some(remaining);
-        self.departure = departure;
+        self.departures = [departure, None];
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_stream_departure(&mut self, at: Instant) {
+        self.departures = [None, Some(at)];
     }
 
     pub(super) fn start(&mut self) {
@@ -70,7 +75,9 @@ impl WaitBudget {
     pub(crate) fn leave(&mut self) -> Result<(), NetError> {
         let now = Instant::now();
         #[cfg(test)]
-        let now = self.departure.take().unwrap_or(now);
+        let now = self.departures[0].take().unwrap_or(now);
+        #[cfg(test)]
+        self.departures.rotate_left(1);
         self.check_at(now)?;
         if let Some(end) = self.until.take() {
             self.remaining = Some(end.saturating_duration_since(now));

@@ -880,13 +880,12 @@ async fn cancelled_waiter_wins_over_deadline_and_stream_changes() {
 
 #[tokio::test(start_paused = true)]
 async fn pool_deadline_after_reservation_stops_before_send() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let (_transport, _peer, request) = setup().await;
     let mut transport = HttpTransport::with_config(TransportConfig {
         max_connections_per_origin: 1,
         ..Default::default()
     });
-    transport.expired_checkout_sends = Some(AtomicUsize::new(0));
+    transport.checkout_departure = Some(tokio::time::Instant::now() + Duration::from_secs(1));
     let pool = &transport.pool;
     let (io, _server) = tokio::io::duplex(4096);
     pool.seed_http1(&request.url, io).await;
@@ -899,15 +898,8 @@ async fn pool_deadline_after_reservation_stops_before_send() {
     assert_eq!(pool.waiting(), 1);
     pool.checkin(&request.url, h, true);
     let result = next.now_or_never();
-    assert_eq!(
-        transport
-            .expired_checkout_sends
-            .as_ref()
-            .unwrap()
-            .load(Ordering::Relaxed),
-        0
-    );
-    assert!(matches!(result,Some(Err(e)) if e.kind == NetErrorKind::Timeout));
+    assert!(matches!(result, Some(Err(e)) if e.kind == NetErrorKind::Timeout));
+    assert!(pool.is_empty());
     let (io, _second) = tokio::io::duplex(4096);
     pool.seed_http1(&request.url, io).await;
     assert!(
@@ -918,4 +910,77 @@ async fn pool_deadline_after_reservation_stops_before_send() {
             .1
     );
     pool.release_h1(&request.url);
+}
+
+#[tokio::test]
+async fn pool_deadline_retires_reuse_but_finishes_the_h2_sibling() {
+    let (mut transport, peer, request) = setup().await;
+    Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+    let expiring = HttpTransport {
+        pool: transport.pool.clone(),
+        checkout_departure: Some(tokio::time::Instant::now() + Duration::from_secs(4)),
+        ..HttpTransport::new()
+    };
+    let server = async {
+        let (mut socket, _) = peer.accept().await.unwrap();
+        socket.read_exact(&mut [0; 24]).await.unwrap();
+        assert_eq!(frame(&mut socket).await.unwrap().0, 4);
+        socket
+            .write_all(&[
+                0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 4, 1, 0, 0, 0, 0,
+            ])
+            .await
+            .unwrap();
+        headers(&mut socket, 1).await;
+        while transport.pool.waiting() == 0 {
+            tokio::task::yield_now().await;
+        }
+        socket
+            .write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 2])
+            .await
+            .unwrap();
+        while transport.pool.test_flow().is_some() {
+            tokio::task::yield_now().await;
+        }
+        socket
+            .write_all(&[0, 0, 1, 1, 5, 0, 0, 0, 1, 0x88])
+            .await
+            .unwrap();
+        handshake(&peer).await
+    };
+    let client = async {
+        let mut sibling = Box::pin(transport.send_with_credentials(&request, None, true));
+        let blocked = async {
+            while transport.pool.test_flow().is_none() {
+                tokio::task::yield_now().await;
+            }
+            let old = Arc::downgrade(&transport.pool.test_driver());
+            let err = expiring
+                .send_with_credentials(&request, None, true)
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind, NetErrorKind::Timeout);
+            assert!(transport.pool.test_flow().is_none());
+            old
+        };
+        let old = tokio::select! {
+            old = blocked => old,
+            _ = &mut sibling => panic!("sibling finished before retirement"),
+        };
+        assert_eq!(sibling.await.unwrap().status, 200);
+        assert_eq!(
+            transport
+                .send_with_credentials(&request, None, true)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+        assert!(!old.ptr_eq(&Arc::downgrade(&transport.pool.test_driver())));
+    };
+    tokio::time::timeout(Duration::from_secs(7), async {
+        tokio::join!(Box::pin(client), server)
+    })
+    .await
+    .unwrap();
 }

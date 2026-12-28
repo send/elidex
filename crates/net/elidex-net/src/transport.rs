@@ -61,7 +61,7 @@ impl Default for TransportConfig {
 /// HTTP transport that sends requests through a connection pool.
 pub struct HttpTransport {
     #[cfg(test)]
-    expired_checkout_sends: Option<std::sync::atomic::AtomicUsize>,
+    checkout_departure: Option<tokio::time::Instant>,
     #[cfg(test)]
     pub(crate) reuse_override: std::sync::OnceLock<Duration>,
     #[cfg(test)]
@@ -108,7 +108,7 @@ impl HttpTransport {
             config,
             reuse_wait: Duration::from_millis(10),
             #[cfg(test)]
-            expired_checkout_sends: None,
+            checkout_departure: None,
             #[cfg(test)]
             reuse_override: std::sync::OnceLock::new(),
             #[cfg(test)]
@@ -160,9 +160,8 @@ impl HttpTransport {
     ) -> Result<(SendGuard, bool), NetError> {
         let mut budget = crate::pool::WaitBudget::new(deadline);
         #[cfg(test)]
-        if self.expired_checkout_sends.is_some() {
-            let wait = Duration::from_secs(1);
-            budget.set_wait(wait, Some(tokio::time::Instant::now() + wait));
+        if let Some(at) = self.checkout_departure {
+            budget.set_wait(Duration::from_secs(1), Some(at));
         }
         let (conn, reused) = self
             .pool
@@ -226,10 +225,6 @@ impl HttpTransport {
                 let (mut guard, reused) = self
                     .acquire_guard(&url, credentials, fresh, deadline, cancel)
                     .await?;
-                #[cfg(test)]
-                if let Some(count) = &self.expired_checkout_sends {
-                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
                 match guard.send(hyper_req).await {
                     Ok((response, version)) => break (response, version, guard),
                     Err((error, retry)) => {

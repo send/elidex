@@ -191,9 +191,27 @@ impl ConnectionPool {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pools.lock().unwrap().is_empty()
+    }
+
+    #[cfg(test)]
     pub(crate) fn table_released(&self) -> impl Fn() -> bool + use<> {
         let table = Arc::downgrade(&self.pools);
         move || table.upgrade().is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_driver(&self) -> Arc<Driver> {
+        self.pools
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|pool| pool.h2_sender.iter().flatten())
+            .next()
+            .unwrap()
+            .id
+            .clone()
     }
 
     #[cfg(test)]

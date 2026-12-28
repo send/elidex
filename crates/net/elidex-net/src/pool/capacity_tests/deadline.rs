@@ -28,7 +28,9 @@ async fn pool_deadline_survives_the_switch_to_permit() {
         .unwrap()
         .insert(OriginKey::from_url(&url).unwrap(), origin);
     let permit = pool.global_semaphore.acquire().await.unwrap();
-    let mut next = Box::pin(timed(&pool, &url, Time::now() + 30 * SECOND));
+    let mut budget = WaitBudget::new(Some(Time::now() + 60 * SECOND));
+    budget.set_wait(30 * SECOND, None);
+    let mut next = Box::pin(pool.acquire(&url, true, false, &mut budget));
     assert!(next.as_mut().now_or_never().is_none());
     advance(29 * SECOND).await;
     pool.release_h1(&url);
@@ -186,4 +188,105 @@ async fn pool_deadline_excludes_dial_time_from_stream_wait() {
             next.now_or_never().unwrap().unwrap();
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pool_deadline_wakes_the_next_waiter_on_timeout() {
+    let (_peer, url) = endpoint().await;
+    let pool = make_pool(1, 1);
+    let mut origin = OriginPool::new();
+    origin.active_h1 = 1;
+    pool.pools
+        .lock()
+        .unwrap()
+        .insert(OriginKey::from_url(&url).unwrap(), origin);
+    let head = Arc::new(Count(AtomicUsize::new(0)));
+    let tail = Arc::new(Count(AtomicUsize::new(0)));
+    let mut a = Box::pin(timed(&pool, &url, Time::now() + SECOND));
+    let mut b = Box::pin(pool.unbounded(&url, true, false));
+    assert!(a
+        .as_mut()
+        .poll(&mut Context::from_waker(&waker(head.clone())))
+        .is_pending());
+    assert!(b
+        .as_mut()
+        .poll(&mut Context::from_waker(&waker(tail.clone())))
+        .is_pending());
+    assert_eq!(pool.waiting(), 2);
+    head.0.store(0, Ordering::Relaxed);
+    advance(SECOND).await;
+    tokio::task::yield_now().await;
+    assert!(head.0.load(Ordering::Relaxed) > 0);
+    assert_eq!(tail.0.load(Ordering::Relaxed), 0);
+    expired(a.now_or_never());
+    assert!(tail.0.load(Ordering::Relaxed) > 0);
+    drop(b);
+    pool.release_h1(&url);
+    assert!(pool.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn pool_deadline_at_dial_departure_returns_both_slots() {
+    let (_peer, url) = endpoint().await;
+    let pool = make_pool(1, 1);
+    let permit = pool.global_semaphore.acquire().await.unwrap();
+    let mut budget = WaitBudget::new(Some(Time::now() + 60 * SECOND));
+    budget.set_wait(30 * SECOND, Some(Time::now() + 30 * SECOND));
+    let mut next = Box::pin(pool.acquire(&url, true, false, &mut budget));
+    assert!(next.as_mut().now_or_never().is_none());
+    advance(29 * SECOND).await;
+    drop(permit);
+    expired(next.now_or_never());
+    assert!(pool.is_empty());
+    assert_eq!(pool.global_semaphore.available_permits(), 1);
+    assert!(pool.cleanup.get().is_none());
+}
+
+#[tokio::test]
+async fn pool_deadline_at_first_stream_closes_unpublished_connection() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    bounded(async {
+        let (peer, url) = endpoint().await;
+        let key = OriginKey::from_url(&url).unwrap();
+        let mut pool = make_pool(1, 1);
+        pool.loopback_h2 = true;
+        pool.wait_for_zero_once = true.into();
+        let mut budget = WaitBudget::new(Some(Time::now() + 60 * SECOND));
+        budget.set_wait(10 * SECOND, None);
+        budget.set_stream_departure(Time::now() + 20 * SECOND);
+        let mut opening = Box::pin(pool.acquire(&url, true, false, &mut budget));
+        let server = async {
+            let (mut tcp, _) = peer.accept().await.unwrap();
+            tcp.read_exact(&mut [0; 24]).await.unwrap();
+            tcp.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0])
+                .await
+                .unwrap();
+            while pool.pools.lock().unwrap()[&key].opening[1].is_empty() {
+                tokio::task::yield_now().await;
+            }
+            tcp
+        };
+        let mut tcp = tokio::select! {
+            socket = server => socket,
+            _ = &mut opening => panic!("first stream bypassed zero SETTINGS"),
+        };
+        let mut next = Box::pin(pool.unbounded(&url, true, false));
+        let count = Arc::new(Count(AtomicUsize::new(0)));
+        assert!(next
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker(count.clone())))
+            .is_pending());
+        count.0.store(0, Ordering::Relaxed);
+        tcp.write_all(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1])
+            .await
+            .unwrap();
+        expired(Some(opening.await));
+        assert!(count.0.load(Ordering::Relaxed) > 0);
+        assert!(pool.test_flow().is_none());
+        drop(next);
+        assert!(pool.is_empty());
+        let mut buf = [0; 256];
+        while tcp.read(&mut buf).await.unwrap() != 0 {}
+    })
+    .await;
 }
