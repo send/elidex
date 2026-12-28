@@ -226,15 +226,23 @@ pub fn begin_upgrade(
 /// reaction queue. The element stays listed in the [`ElementQueues`]; the run
 /// finds nothing on it.
 pub fn finalize_failure(dom: &mut EcsDom, entity: Entity) {
-    if let Ok(mut state) = dom.world_mut().get::<&mut CustomElementState>(entity) {
-        state.state = CEState::Failed;
-        state.reactions.clear();
-    }
+    set_state(dom, entity, CEState::Failed);
 }
 
 fn set_state(dom: &mut EcsDom, entity: Entity, new_state: CEState) {
-    if let Ok(mut state) = dom.world_mut().get::<&mut CustomElementState>(entity) {
-        state.state = new_state;
+    let defined_changed = {
+        let Ok(mut state) = dom.world().get::<&mut CustomElementState>(entity) else {
+            return;
+        };
+        let previous = std::mem::replace(&mut state.state, new_state);
+        if new_state == CEState::Failed {
+            state.reactions.clear();
+        }
+        previous.is_defined() != new_state.is_defined()
+    };
+    // :defined can change style without touching slot assignment inputs.
+    if defined_changed {
+        dom.rev_version_preserving_assignment(entity);
     }
 }
 
@@ -267,6 +275,24 @@ mod tests {
         let _ = dom
             .world_mut()
             .insert_one(entity, CustomElementState::undefined(definition_name));
+    }
+
+    #[test]
+    fn only_crossing_the_defined_boundary_advances_the_revision() {
+        let mut dom = EcsDom::new();
+        let el = dom.create_element_ownerless_fixture("x-box", Attributes::default());
+        mark(&mut dom, el, "x-box");
+        for (next, changed) in [
+            (CEState::Precustomized, false),
+            (CEState::Failed, false),
+            (CEState::Uncustomized, true),
+            (CEState::Custom, false),
+            (CEState::Undefined, true),
+        ] {
+            let before = dom.authored_revision();
+            set_state(&mut dom, el, next);
+            assert_eq!(dom.authored_revision() != before, changed, "{next:?}");
+        }
     }
 
     #[test]
