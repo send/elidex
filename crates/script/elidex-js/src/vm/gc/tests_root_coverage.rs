@@ -35,8 +35,6 @@ const UNTRACED: &[(&str, &str, Why)] = &[
     ("VmInner", "disturbed", Pruned("member is the wrapper")),
     ("VmInner", "detached_buffers", Pruned("member is the buffer")),
     ("VmInner", "wasm_module_storage", Pruned("key is the wrapper")),
-    ("VmInner", "wasm_table_storage", Pruned("key is the wrapper")),
-    ("VmInner", "wasm_global_storage", Pruned("key is the wrapper")),
     ("VmInner", "blob_data", Pruned("key is the wrapper")),
     ("VmInner", "file_data", Pruned("key is the wrapper")),
     ("VmInner", "text_decoder_states", Pruned("key is the wrapper")),

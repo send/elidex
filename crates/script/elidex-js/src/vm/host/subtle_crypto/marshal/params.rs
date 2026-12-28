@@ -12,6 +12,7 @@ use super::super::super::super::value::{
     ElementKind, JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
 use super::super::super::array_buffer::is_buffer_source;
+use super::super::super::crypto_key::crypto_key_of;
 use super::super::super::text_encoding::extract_buffer_source_member;
 
 /// Web IDL conversion of an `AlgorithmIdentifier` argument to its
@@ -393,25 +394,19 @@ fn read_ecdh_public_member(
 /// Brand-check a `CryptoKey`-valued **algorithm dictionary member** (e.g.
 /// `EcdhKeyDeriveParams.public`), returning its `ObjectId`.  Mirrors
 /// `require_crypto_key_arg` but reports a member-named (not parameter-
-/// indexed) WebIDL `TypeError`, and confirms the side-store entry alongside
-/// the brand so the subsequent `crypto_key_states[&id]` index cannot panic.
+/// indexed) WebIDL `TypeError`.
 fn require_crypto_key_member(
     ctx: &NativeContext<'_>,
     value: JsValue,
     method: &str,
     member: &str,
 ) -> Result<ObjectId, VmError> {
-    if let JsValue::Object(id) = value {
-        if matches!(ctx.vm.get_object(id).kind, ObjectKind::CryptoKey)
-            && ctx.vm.crypto_key_states.contains_key(&id)
-        {
-            return Ok(id);
-        }
-    }
-    Err(VmError::type_error(format!(
-        "Failed to execute '{method}' on 'SubtleCrypto': \
-         the '{member}' member is not of type 'CryptoKey'."
-    )))
+    crypto_key_of(ctx, value)?.ok_or_else(|| {
+        VmError::type_error(format!(
+            "Failed to execute '{method}' on 'SubtleCrypto': \
+             the '{member}' member is not of type 'CryptoKey'."
+        ))
+    })
 }
 
 /// Validate an **already-read** required `BufferSource` member's type

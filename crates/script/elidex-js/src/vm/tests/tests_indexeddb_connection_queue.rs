@@ -443,7 +443,7 @@ fn y14_a_connection_kept_by_its_listener_gets_versionchange() {
 
 /// Y15: as X33 for a deletion that waits for the backend.
 #[test]
-fn y15_a_blocked_deletion_happens_at_unbind() {
+fn y15_a_blocked_deletion_happens_at_the_end_of_the_document() {
     let mut vm = Vm::new();
     let backend = with_bound(&mut vm, |vm| {
         let backend = install_backend(vm);
@@ -452,6 +452,7 @@ fn y15_a_blocked_deletion_happens_at_unbind() {
         let log = run_logged(vm, "follow('delete', indexedDB.deleteDatabase('n'));");
         assert_eq!(log, "delete:blocked 1>null", "control");
         assert_eq!(backend.get_version("n").unwrap(), Some(1), "control");
+        vm.release_document_state();
         backend
     });
     assert_eq!(backend.get_version("n").unwrap(), None);

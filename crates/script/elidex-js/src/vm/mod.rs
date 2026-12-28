@@ -1281,8 +1281,9 @@ pub(crate) struct VmInner {
     ///   **correctness** invariant, since `alloc_object` reuses freed
     ///   `ObjectId` slots and a stale entry would otherwise bind another
     ///   wrapper's key material.
-    /// - `Vm::unbind`: cleared (key material → cross-session leak
-    ///   otherwise; same data-class as [`Self::wasm_module_storage`]).
+    ///
+    /// Kept until `Vm::release_document_state`, which lets the key material go
+    /// with the document (VM-defined).
     #[cfg(feature = "engine")]
     pub(crate) crypto_key_states: HashMap<ObjectId, elidex_api_crypto::CryptoKeyData>,
     /// Cached `algorithm` / `usages` ECMAScript objects per `CryptoKey`
@@ -1298,7 +1299,8 @@ pub(crate) struct VmInner {
     ///   reachable, mirroring `[[*_cached]]` slot ownership.
     /// - Sweep tail: pruned with [`Self::crypto_key_states`] (same
     ///   reused-slot correctness concern).
-    /// - `Vm::unbind`: cleared alongside the key state.
+    ///
+    /// Kept as long as the key state.
     #[cfg(feature = "engine")]
     pub(crate) crypto_key_js_cache: HashMap<ObjectId, host::crypto_key::CryptoKeyJsCache>,
     /// `DOMRectReadOnly.prototype` (W3C Geometry Interfaces Module
@@ -1819,9 +1821,8 @@ pub(crate) struct VmInner {
     /// `customSections(name)` lookup).
     ///
     /// GC contract: payload-free trace (no `ObjectId` references);
-    /// sweep tail prunes entries whose key was collected.  Cleared
-    /// on `Vm::unbind` (per-VM identity handle per CLAUDE.md
-    /// side-store→component rule "per-VM identity handle (一時的例外)").
+    /// sweep tail prunes entries whose key was collected.  Kept until
+    /// `Vm::release_document_state`, like the other wasm tables below.
     #[cfg(feature = "engine")]
     pub(crate) wasm_module_storage: HashMap<ObjectId, crate::vm::wasm_payload::WasmModulePayload>,
     /// `WebAssembly.Instance` side-store (WASM JS API §5.2).  Keyed by
@@ -1833,7 +1834,6 @@ pub(crate) struct VmInner {
     ///
     /// GC contract: trace marks `module_id` (always set) + `exports_id`
     /// if `Some`; sweep tail prunes entries whose key was collected.
-    /// Cleared on `Vm::unbind`.
     #[cfg(feature = "engine")]
     pub(crate) wasm_instance_storage:
         HashMap<ObjectId, crate::vm::wasm_payload::WasmInstancePayload>,
@@ -1846,7 +1846,7 @@ pub(crate) struct VmInner {
     /// ArrayBuffer aliasing wasm linear memory must survive while
     /// the Memory is reachable); `view` is engine-bridge-only (no
     /// `ObjectId` reference).  Sweep tail prunes entries whose key
-    /// was collected.  Cleared on `Vm::unbind`.
+    /// was collected.
     #[cfg(feature = "engine")]
     pub(crate) wasm_memory_storage: HashMap<ObjectId, crate::vm::wasm_payload::WasmMemoryPayload>,
     /// `WebAssembly.Table` side-store (WASM JS API §5.4).  Keyed by
@@ -1855,17 +1855,17 @@ pub(crate) struct VmInner {
     /// once via F2 `WasmTable::element_kind()` at ctor / exports-wrap
     /// time, immutable post-build).
     ///
-    /// GC contract: payload-free trace; sweep tail prunes entries
-    /// whose key was collected.  Cleared on `Vm::unbind`.
+    /// GC contract: trace marks `instance_id` if `Some`, so that the
+    /// functions of an exported table keep their wrappers; sweep tail
+    /// prunes entries whose key was collected.
     #[cfg(feature = "engine")]
     pub(crate) wasm_table_storage: HashMap<ObjectId, crate::vm::wasm_payload::WasmTablePayload>,
     /// `WebAssembly.Global` side-store (WASM JS API §5.5).  Keyed by
     /// the JS-visible Global wrapper's `ObjectId`.  Payload carries
-    /// the engine-indep `WasmGlobal` handle only; `value_type` /
+    /// the engine-indep `WasmGlobal` handle; `value_type` /
     /// `mutable` read on demand via handle accessors.
     ///
-    /// GC contract: payload-free trace; sweep tail prunes entries
-    /// whose key was collected.  Cleared on `Vm::unbind`.
+    /// GC contract: as `wasm_table_storage`.
     #[cfg(feature = "engine")]
     pub(crate) wasm_global_storage: HashMap<ObjectId, crate::vm::wasm_payload::WasmGlobalPayload>,
     /// Exported wasm function side-store (WASM JS API §5.6).  Keyed by
@@ -1877,7 +1877,7 @@ pub(crate) struct VmInner {
     /// GC contract: trace marks `instance_id` so the parent Instance
     /// (and through it the module + linker state that keeps the
     /// function callable) survives.  Sweep tail prunes entries whose
-    /// key was collected.  Cleared on `Vm::unbind`.
+    /// key was collected.
     #[cfg(feature = "engine")]
     pub(crate) wasm_exported_func_storage:
         HashMap<ObjectId, crate::vm::wasm_payload::WasmExportedFuncPayload>,
@@ -1898,12 +1898,8 @@ pub(crate) struct VmInner {
     /// independently kept alive via `WasmMemoryPayload.buffer_id`
     /// Some-trace; the value WasmMemory ObjectId is independently
     /// alive as the host object).  Sweep tail prunes entries whose
-    /// ArrayBuffer key was collected.  Cleared on `Vm::unbind`
-    /// (keyed by per-VM identity-handle ArrayBuffer ObjectIds —
-    /// cross-DOM rebind invalidates.  No bind reaches another DOM since
-    /// `WorldBinding`; PR-0b of
-    /// `#11-wasm-objects-lose-storage-across-bind-brackets` removes this
-    /// clear.)
+    /// ArrayBuffer key was collected.  `Vm::release_document_state`
+    /// detaches the buffers and clears the table.
     #[cfg(feature = "engine")]
     pub(crate) wasm_backed_buffers: HashMap<ObjectId, ObjectId>,
     /// Lazily-initialized engine-bridge `WasmRuntime` singleton (slot
@@ -1911,13 +1907,9 @@ pub(crate) struct VmInner {
     /// allocates via `WasmRuntime::new()` (F1 surface — internally
     /// builds fresh `Arc<DomHandlerRegistry>` + `Arc<CssomHandlerRegistry>`).
     ///
-    /// **Retained across `Vm::unbind`** per plan-memo §2.4 — the
-    /// registries `WasmRuntime` owns are runtime-internal (not
-    /// per-DOM-session) and the runtime is cross-DOM reusable per
-    /// CLAUDE.md side-store→component rule "shared cross-cutting
-    /// state (恒久的例外)".  Distinct from the 6 wasm storage maps +
-    /// `wasm_backed_buffers` reverse-lookup which ARE cleared on
-    /// unbind (per-VM identity-handle, "一時的例外").
+    /// Lives as long as the VM, also after the end of the document, which
+    /// clears the wasm tables above: the registries that `WasmRuntime` owns
+    /// hold nothing of a document.
     #[cfg(feature = "engine")]
     pub(crate) wasm_runtime: std::cell::OnceCell<std::sync::Arc<elidex_wasm_runtime::WasmRuntime>>,
     /// `WebAssembly.Module.prototype` (WASM JS API §5.1).  Chains to
@@ -2275,23 +2267,19 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) idb_backend: Option<std::rc::Rc<elidex_indexeddb::IdbBackend>>,
     /// IDBRequest / IDBOpenDBRequest per-`ObjectId` state (W3C IDB §4.1 /
-    /// §2.8).  Side-store (exception (a): per-VM identity handles —
-    /// `onsuccess`/`onerror` callbacks + `addEventListener` listeners).
+    /// §2.8).  A side-store, because a request is a JS object and no entity.
     ///
     /// GC contract: trace marks handlers / listeners / result / error /
-    /// source / transaction; sweep prunes dead keys; cleared on
-    /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
-    /// (No bind reaches another DOM since `WorldBinding`; PR-0b of
-    /// `#11-wasm-objects-lose-storage-across-bind-brackets` removes this
-    /// clear.)
+    /// source / transaction; sweep prunes dead keys.  Kept until
+    /// `Vm::release_document_state`, like the other IndexedDB tables below
+    /// except the snapshots (`idb_key_range_states`, `idb_record_states`).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
-    /// At least the number of entries of `idb_request_states` that have a
-    /// `conn_queue`, so that a checkpoint need not look through all requests.
-    /// Goes up with every new `conn_queue`; corrected by
-    /// [`VmInner::conn_queue_requests`].
+    /// The transactions and open requests that still have something to do, and the
+    /// connections that are not closed, so that a checkpoint need not look through
+    /// all of them.
     #[cfg(feature = "engine")]
-    pub(crate) idb_conn_queue_bound: usize,
+    pub(crate) idb_unfinished: host::indexeddb::schedule::IdbUnfinished,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,
@@ -2316,7 +2304,7 @@ pub(crate) struct VmInner {
     /// vending-store back-ref; metadata read on demand from the backend.
     ///
     /// GC contract: trace marks the owning object store; sweep prunes dead
-    /// keys; cleared on [`Vm::unbind`].
+    /// keys.
     #[cfg(feature = "engine")]
     pub(crate) idb_index_states: HashMap<ObjectId, host::indexeddb::IdbIndexState>,
     /// IDBCursor / IDBCursorWithValue per-`ObjectId` state (§4.9).  Holds the
@@ -2324,7 +2312,7 @@ pub(crate) struct VmInner {
     /// attribute snapshots (plan §3).
     ///
     /// GC contract: trace marks source / request / key / primaryKey / value
-    /// snapshots; sweep prunes dead keys; cleared on [`Vm::unbind`].
+    /// snapshots; sweep prunes dead keys.
     #[cfg(feature = "engine")]
     pub(crate) idb_cursor_states: HashMap<ObjectId, host::indexeddb::IdbCursorState>,
     /// IDBRecord per-`ObjectId` attribute values.
@@ -2367,9 +2355,7 @@ pub(crate) struct VmInner {
     /// entity).
     ///
     /// GC contract: payload-free (only a `String`); sweep prunes dead keys
-    /// (`gc/collect.rs`); cleared on [`Vm::unbind`] (the backend handle is
-    /// origin-shared / cross-thread, so retained handles must not outlive
-    /// the bind).
+    /// (`gc/prune.rs`).  Kept until `Vm::release_document_state`.
     #[cfg(feature = "engine")]
     pub(crate) cache_handle_states: HashMap<ObjectId, host::cache::CacheHandleState>,
     /// `CacheStorage.prototype` / `Cache.prototype` (installed once at

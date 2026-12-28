@@ -4,6 +4,8 @@
 //! - HTTP/2: one shared sender per origin and credentials flag
 
 use std::collections::HashMap;
+mod budget;
+pub(crate) use budget::WaitBudget;
 mod connection;
 pub(crate) mod streams;
 mod wait;
@@ -189,9 +191,27 @@ impl ConnectionPool {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pools.lock().unwrap().is_empty()
+    }
+
+    #[cfg(test)]
     pub(crate) fn table_released(&self) -> impl Fn() -> bool + use<> {
         let table = Arc::downgrade(&self.pools);
         move || table.upgrade().is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_driver(&self) -> Arc<Driver> {
+        self.pools
+            .lock()
+            .unwrap()
+            .values()
+            .flat_map(|pool| pool.h2_sender.iter().flatten())
+            .next()
+            .unwrap()
+            .id
+            .clone()
     }
 
     #[cfg(test)]
@@ -205,6 +225,17 @@ impl ConnectionPool {
             .map(|h| Arc::clone(&h.flow))
     }
 
+    #[cfg(test)]
+    pub(crate) async fn unbounded(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+        fresh: bool,
+    ) -> Result<(PooledConnection, bool), NetError> {
+        self.acquire(url, credentials, fresh, &mut WaitBudget::new(None))
+            .await
+    }
+
     /// Checkout a connection for the given URL.
     ///
     /// Returns a reused idle connection if available, or creates a new one.
@@ -214,10 +245,11 @@ impl ConnectionPool {
         url: &url::Url,
         credentials: bool,
         fresh: bool,
+        budget: &mut WaitBudget,
     ) -> Result<(PooledConnection, bool), NetError> {
         let key = OriginKey::from_url(url)?;
 
-        self.checkout(&key, credentials, fresh).await
+        self.checkout(&key, credentials, fresh, budget).await
     }
 
     /// Return an HTTP/1.1 connection to the pool for reuse.
@@ -281,6 +313,7 @@ impl ConnectionPool {
         credentials: bool,
         mut slot: SpeculativeSlotGuard<'_>,
         permit: tokio::sync::SemaphorePermit<'_>,
+        budget: &mut WaitBudget,
     ) -> Result<PooledConnection, NetError> {
         let runtime = crate::runtime::acquire().await?;
         self.cleanup.get_or_init(|| {
@@ -337,7 +370,7 @@ impl ConnectionPool {
             }
             let _opening =
                 wait::Opening::begin(self, key, credentials, sender.id.clone(), &mut slot, permit);
-            sender.flow.first().await?;
+            sender.flow.first(budget).await?;
             self.update(key, |pool| {
                 pool.h2_sender[usize::from(credentials)] = Some(sender.clone());
             });
@@ -630,7 +663,7 @@ mod tests {
         let mut peers = Vec::new();
         for credentials in [true, false, true] {
             let PooledConnection::H1(mut sender) =
-                pool.acquire(&url, credentials, false).await.unwrap().0
+                pool.unbounded(&url, credentials, false).await.unwrap().0
             else {
                 panic!("expected HTTP/1")
             };
@@ -675,7 +708,7 @@ mod tests {
         });
         let key = OriginKey::from_url(&url).unwrap();
         pool.pools.lock().unwrap().insert(key.clone(), origin);
-        let mut next = Box::pin(pool.acquire(&url, true, false));
+        let mut next = Box::pin(pool.unbounded(&url, true, false));
         assert!(next.as_mut().now_or_never().is_none());
         pool.release_h1(&url);
         let conn = tokio::time::timeout(Duration::from_secs(3), next)

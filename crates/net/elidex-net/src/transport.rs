@@ -61,6 +61,8 @@ impl Default for TransportConfig {
 /// HTTP transport that sends requests through a connection pool.
 pub struct HttpTransport {
     #[cfg(test)]
+    checkout_departure: Option<tokio::time::Instant>,
+    #[cfg(test)]
     pub(crate) reuse_override: std::sync::OnceLock<Duration>,
     #[cfg(test)]
     pub(crate) deadline_override: std::sync::OnceLock<(url::Url, Duration)>,
@@ -106,6 +108,8 @@ impl HttpTransport {
             config,
             reuse_wait: Duration::from_millis(10),
             #[cfg(test)]
+            checkout_departure: None,
+            #[cfg(test)]
             reuse_override: std::sync::OnceLock::new(),
             #[cfg(test)]
             deadline_override: std::sync::OnceLock::new(),
@@ -146,6 +150,42 @@ impl HttpTransport {
             .await
     }
 
+    async fn acquire_guard(
+        &self,
+        url: &url::Url,
+        credentials: bool,
+        fresh: bool,
+        deadline: Option<tokio::time::Instant>,
+        cancel: Option<&crate::CancelHandle>,
+    ) -> Result<(SendGuard, bool), NetError> {
+        let mut budget = crate::pool::WaitBudget::new(deadline);
+        #[cfg(test)]
+        if let Some(at) = self.checkout_departure {
+            budget.set_wait(Duration::from_secs(1), Some(at));
+        }
+        let (conn, reused) = self
+            .pool
+            .acquire(url, credentials, fresh, &mut budget)
+            .await?;
+        let guard = SendGuard {
+            conn: Some(conn),
+            uploaded: None,
+            pool: self.pool.clone(),
+            url: url.clone(),
+            credentials,
+        };
+        if cancel.is_some_and(crate::CancelHandle::is_cancelled) {
+            return Err(NetError::new(
+                NetErrorKind::Cancelled,
+                "request cancelled before send",
+            ));
+        }
+        // Reuse transfers the reservation directly to the guard. A late
+        // timeout must release it even when no send has started.
+        budget.leave()?;
+        Ok((guard, reused))
+    }
+
     pub(crate) async fn send_with_credentials(
         &self,
         request: &Request,
@@ -182,26 +222,9 @@ impl HttpTransport {
             let mut fresh = false;
             let (hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
-                let (conn, reused) = self.pool.acquire(&url, credentials, fresh).await?;
-                let mut guard = SendGuard {
-                    conn: Some(conn),
-                    uploaded: None,
-                    pool: self.pool.clone(),
-                    url: url.clone(),
-                    credentials,
-                };
-                if cancel.is_some_and(crate::CancelHandle::is_cancelled) {
-                    return Err(NetError::new(
-                        NetErrorKind::Cancelled,
-                        "request cancelled before send",
-                    ));
-                }
-                if deadline.is_some_and(|at| tokio::time::Instant::now() >= at) {
-                    return Err(NetError::new(
-                        NetErrorKind::Timeout,
-                        "request timed out before send",
-                    ));
-                }
+                let (mut guard, reused) = self
+                    .acquire_guard(&url, credentials, fresh, deadline, cancel)
+                    .await?;
                 match guard.send(hyper_req).await {
                     Ok((response, version)) => break (response, version, guard),
                     Err((error, retry)) => {

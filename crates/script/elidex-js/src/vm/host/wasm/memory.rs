@@ -35,6 +35,7 @@ use super::super::super::error::VmError;
 use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind};
 use super::super::super::wasm_payload::WasmMemoryPayload;
 use super::super::array_buffer;
+use super::super::dom_exception::released_row_error;
 use super::errors::wasm_error_to_vm_error;
 use super::table::coerce_uint32;
 
@@ -66,6 +67,7 @@ pub(super) fn native_wasm_memory_constructor(
         unreachable!("ensure_instance_or_alloc returns an Object");
     };
     ctx.vm.get_object_mut(id).kind = ObjectKind::WasmMemory;
+    ctx.vm.charge_wasm_bytes(memory.take_grown_bytes());
     ctx.vm.wasm_memory_storage.insert(
         id,
         WasmMemoryPayload {
@@ -152,7 +154,9 @@ pub(super) fn native_wasm_memory_grow(
         .expect("brand-check guarantees storage entry exists")
         .memory
         .clone();
-    let grow_result = match memory.grow(delta) {
+    let grown = memory.grow(delta);
+    ctx.vm.charge_wasm_bytes(memory.take_grown_bytes());
+    let grow_result = match grown {
         Ok(r) => r,
         Err(e) => return Err(wasm_error_to_vm_error(ctx, &e)),
     };
@@ -188,13 +192,15 @@ fn require_memory_this(
             "WebAssembly.Memory.prototype.{method} called on non-Memory"
         )));
     };
-    if matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmMemory) {
-        Ok(id)
-    } else {
-        Err(VmError::type_error(format!(
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmMemory) {
+        return Err(VmError::type_error(format!(
             "WebAssembly.Memory.prototype.{method} called on non-Memory"
-        )))
+        )));
     }
+    if !ctx.vm.wasm_memory_storage.contains_key(&id) {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Memory"));
+    }
+    Ok(id)
 }
 
 /// Coerce the `MemoryDescriptor` JS dict into engine-indep parts per

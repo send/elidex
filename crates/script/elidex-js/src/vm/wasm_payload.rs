@@ -22,16 +22,13 @@
 //! the type-level `None` makes "not yet allocated" structurally visible
 //! and avoids genesis-object aliasing.  GC trace skips `None` arms.
 //!
-//! ## Cross-DOM unbind
+//! ## Lifetime
 //!
-//! All 6 storage maps + the `wasm_backed_buffers` reverse-lookup map
-//! are flushed in `Vm::unbind` per plan-memo §2.4 — the payloads carry
-//! per-VM identity handles whose `WasmStoreHandle` lifetime is bounded
-//! to the bind cycle.  The `wasm_runtime: OnceCell<Arc<WasmRuntime>>`
-//! field is **retained** across unbind (the runtime owns its own
-//! `Arc<DomHandlerRegistry>` independently of the per-DOM session
-//! state — shared cross-cutting state per CLAUDE.md
-//! side-store→component rule).
+//! A row of the 6 storage maps lives as long as its wrapper, as the store
+//! of the agent does in the specification (WASM JS API 2 §4.1): the sweep
+//! drops it, and `Vm::release_document_state` drops what is left when the
+//! document ends, with the `wasm_backed_buffers` reverse-lookup map.  The
+//! rows hold no value that depends on a binding.
 
 #![cfg(feature = "engine")]
 
@@ -95,9 +92,15 @@ pub(crate) struct WasmMemoryPayload {
 /// at ctor / exports-wrap time (IMMUTABLE post-build: wasm validation
 /// fixes the table element type) and cached for JS-side `.set(idx,
 /// value)` coerce per declared kind.
+///
+/// `instance_id` is the `WasmInstance` that exports the table, `None` for one
+/// made by the constructor.  GC trace marks it: a function read from the table
+/// is given the wrapper it already has (WASM JS API §4.2), which the exports of
+/// the instance keep.
 pub(crate) struct WasmTablePayload {
     pub table: WasmTable,
     pub element_kind: WasmValueType,
+    pub instance_id: Option<ObjectId>,
 }
 
 /// `WebAssembly.Global` side-store payload (WASM JS API §5.5).
@@ -105,8 +108,11 @@ pub(crate) struct WasmTablePayload {
 /// `value_type` / `mutable` are read on demand via
 /// `WasmGlobal::value_type()` / `mutable()` (sentinel discipline per
 /// plan-memo §2.2 — no duplicate metadata fields).
+///
+/// `instance_id` as in [`WasmTablePayload`], for a global that holds a function.
 pub(crate) struct WasmGlobalPayload {
     pub global: WasmGlobal,
+    pub instance_id: Option<ObjectId>,
 }
 
 /// Exported function side-store payload (WASM JS API §5.6).

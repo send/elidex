@@ -103,6 +103,13 @@ impl WasmInstance {
             .collect()
     }
 
+    /// The bytes by which the linear memories and tables of the store have grown
+    /// since any handle of the store was last asked. A new store counts what it
+    /// is created with.
+    pub fn take_grown_bytes(&self) -> usize {
+        self.store.take_grown_bytes()
+    }
+
     pub fn get_func(&self, name: &str) -> Option<WasmFunc> {
         let mut store = self.store.borrow_mut();
         let f = self.inner.get_func(&mut *store, name)?;

@@ -2144,6 +2144,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-form",
  "elidex-html-parser",
+ "elidex-indexeddb",
  "elidex-js",
  "elidex-layout",
  "elidex-navigation",

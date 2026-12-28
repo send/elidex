@@ -24,6 +24,7 @@ use elidex_wasm_runtime::{
 use super::super::super::error::VmError;
 use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind};
 use super::super::super::wasm_payload::WasmTablePayload;
+use super::super::dom_exception::released_row_error;
 use super::errors::wasm_error_to_vm_error;
 
 /// `new WebAssembly.Table({element, initial, maximum?}, value?)` —
@@ -68,11 +69,13 @@ pub(super) fn native_wasm_table_constructor(
         unreachable!("ensure_instance_or_alloc returns an Object");
     };
     ctx.vm.get_object_mut(id).kind = ObjectKind::WasmTable;
+    ctx.vm.charge_wasm_bytes(table.take_grown_bytes());
     ctx.vm.wasm_table_storage.insert(
         id,
         WasmTablePayload {
             table,
             element_kind,
+            instance_id: None,
         },
     );
     Ok(receiver)
@@ -176,7 +179,9 @@ pub(super) fn native_wasm_table_grow(
         (payload.table.clone(), payload.element_kind)
     };
     let init_ref = js_value_to_wasm_ref(ctx, value_arg, element_kind)?;
-    let prev = match table.grow(delta, init_ref) {
+    let grown = table.grow(delta, init_ref);
+    ctx.vm.charge_wasm_bytes(table.take_grown_bytes());
+    let prev = match grown {
         Ok(p) => p,
         // WASM JS API §5.4 Table.prototype.grow step 9 — `table_grow`
         // failure (insufficient memory or invalid size per spec note)
@@ -205,13 +210,15 @@ fn require_table_this(
             "WebAssembly.Table.prototype.{method} called on non-Table"
         )));
     };
-    if matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmTable) {
-        Ok(id)
-    } else {
-        Err(VmError::type_error(format!(
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmTable) {
+        return Err(VmError::type_error(format!(
             "WebAssembly.Table.prototype.{method} called on non-Table"
-        )))
+        )));
     }
+    if !ctx.vm.wasm_table_storage.contains_key(&id) {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Table"));
+    }
+    Ok(id)
 }
 
 /// Coerce the `TableDescriptor` JS dict into engine-indep parts per
@@ -286,12 +293,12 @@ fn js_value_to_wasm_ref(
                     "WebAssembly.Table funcref value must be a wasm exported function or null",
                 ));
             };
-            let payload = ctx.vm.wasm_exported_func_storage.get(&id).ok_or_else(|| {
+            let func = super::exported_func::exported_func_of(ctx, id)?.ok_or_else(|| {
                 VmError::type_error(
                     "WebAssembly.Table funcref value must be a wasm exported function",
                 )
             })?;
-            Ok(WasmRef::Func(payload.func.clone()))
+            Ok(WasmRef::Func(func))
         }
         HeapType::Extern => Err(VmError::type_error(
             "WebAssembly.Table non-null externref values are not yet supported from JS",
