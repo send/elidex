@@ -384,3 +384,83 @@ fn group_declarations_preserve_literal_names_and_eof_on_reinsertion() {
         r#"--a\+b: 1 !important; --x\;color: red; --end: "open"|true|3|1|important|red||"open""#
     );
 }
+
+#[test]
+fn put_forwards_preserves_identity_and_invokes_the_current_setter() {
+    let mut failed = Vec::new();
+    for (receiver, key, forward, value, check) in [
+        ("div", "style", "cssText", "width:12px", "q.width==='12px'"),
+        ("div", "classList", "value", "a b", "e.className==='a b'"),
+        ("a", "relList", "value", "next", "e.rel==='next'"),
+        ("area", "relList", "value", "next", "e.rel==='next'"),
+        ("link", "relList", "value", "next", "e.rel==='next'"),
+        (
+            "link",
+            "sizes",
+            "value",
+            "16x16",
+            "e.getAttribute('sizes')==='16x16'",
+        ),
+        (
+            "output",
+            "htmlFor",
+            "value",
+            "a b",
+            "e.getAttribute('for')==='a b'",
+        ),
+        // Rule declarations remain read-only until #11-css-rule-mutation.
+        (
+            "rule",
+            "style",
+            "cssText",
+            "width:12px",
+            "received==='width:12px'",
+        ),
+        (
+            "media",
+            "media",
+            "mediaText",
+            "print",
+            "q.mediaText==='print'",
+        ),
+    ] {
+        let object = match receiver {
+            "rule" => "document.styleSheets[0].cssRules[0]".to_owned(),
+            "media" => "document.styleSheets[0].cssRules[1]".to_owned(),
+            tag => format!("document.createElement('{tag}')"),
+        };
+        let setup = if receiver == "rule" {
+            "var received; Object.defineProperty(q,'cssText',{configurable:true,set(v){received=v;}});"
+        } else {
+            ""
+        };
+        let out = run_with_css(
+            "div{} @media screen{}",
+            &format!(
+                r"
+            'use strict';
+            var e={object}, q=e.{key}, p=e, desc, result='ok';
+            while(p && !(desc=Object.getOwnPropertyDescriptor(p,'{key}'))) p=Object.getPrototypeOf(p);
+            try {{
+                {setup}
+                e.{key}='{value}';
+                if (e.{key}!==q || !({check})) throw 'write:'+q.{forward};
+                var seen, token={{}};
+                Object.defineProperty(q,'{forward}',{{set(v){{seen=v;}}}});
+                e.{key}=token;
+                if (seen!==token) throw 'setter';
+                var bad={{}}, reads=0;
+                Object.defineProperty(bad,'{key}',{{get(){{reads++;return q;}}}});
+                try {{ desc.set.call(bad,token); throw 'accepted'; }}
+                catch(ex) {{ if (ex.name!=='TypeError' || reads!==0) throw 'receiver'; }}
+            }} catch(ex) {{ result=String(ex); }}
+            result;
+        "
+            ),
+        );
+        if out != "ok" {
+            failed.push((receiver, key, out));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
