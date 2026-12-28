@@ -292,7 +292,7 @@ fn publish_relative_offset(
     let delta = offset_lb.content.origin - lb.content.origin;
     dom.put_output(entity, offset_lb, input.placement());
     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
-        let children: Vec<_> = dom.children_iter(entity).collect();
+        let children = positioned::positioned_children(dom, entity);
         elidex_layout_block::block::shift_descendants(dom, &children, delta, input.is_probe);
     }
 }
