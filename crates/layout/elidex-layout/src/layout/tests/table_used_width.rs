@@ -241,8 +241,8 @@ fn a_vertical_table() {
     }
 }
 
-/// A percentage height without a height to resolve against "behaves as auto" (CSS Sizing 3
-/// §5.2.1), so the table is in auto mode (CSS Tables 3 §3.5.1) and as high as its two cells of 40.
+/// A percentage height without a height to resolve against behaves as `auto` (CSS Sizing 3 §3.2.1,
+/// CSS 2 §10.5), so the table is in auto mode (CSS Tables 3 §3.5.1), as high as its cells of 40.
 /// With a height of 300 around it, the table is in fixed mode and fills it.
 #[test]
 fn a_vertical_fixed_table_with_a_percentage_height() {
