@@ -137,7 +137,7 @@ impl EcsDom {
     // ---- Tree navigation ----
 
     /// Number of direct children in DOM order, excluding internal shadow
-    /// roots, as for [`Self::child_list_uncapped`]. A missing node has none.
+    /// roots, as for [`Self::children`]. A missing node has none.
     #[must_use]
     pub fn exposed_child_count(&self, parent: Entity) -> usize {
         self.read_rel(parent, |rel| rel.exposed_child_count as usize)
@@ -397,17 +397,11 @@ impl EcsDom {
     }
 
     /// Collect every direct tree child in order (WHATWG DOM §1.1 Trees).
-    /// Internal shadow roots are skipped. The elidex corruption guard
-    /// stops after at most `world.len()` physical links, even on a cycle.
+    /// Skip internal shadow roots. On a corrupt sibling cycle, return each
+    /// child once, stopping the list before the first repeat. The allocation-free
+    /// forward and reverse iterators instead bound physical steps by `world.len()`.
     #[must_use]
     pub fn children(&self, parent: Entity) -> Vec<Entity> {
-        self.children_iter(parent).collect()
-    }
-
-    /// The same children as [`Self::children`] on a well-formed chain.
-    /// On a corrupt chain this reader stops before the first repeated child.
-    /// Reader consolidation belongs to #11-capped-child-reader-width PR-2.
-    pub fn child_list_uncapped(&self, parent: Entity) -> Vec<Entity> {
         let mut result = Vec::new();
         let mut current = self.read_rel(parent, |rel| rel.first_child);
         // Termination: `mark` moves to the current child at each power of two

@@ -361,7 +361,7 @@ mod tests {
         dom.prepare_slot_projections();
         let record =
             apply_set_inner_html(&mut dom, target, "", SetInnerHtmlOptions::default()).unwrap();
-        let physical = dom.child_list_uncapped(target);
+        let physical = dom.children(target);
         let shared = dom.checked_composed_children(slot);
         dom.retire_root_projection_fixture(root);
         assert_eq!(shared, dom.checked_composed_children(slot));

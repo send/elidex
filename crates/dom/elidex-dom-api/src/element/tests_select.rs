@@ -390,7 +390,7 @@ fn options_set_length_grows_past_ten_thousand() {
     OptionsSetLength
         .invoke(select, &[JsValue::Number(10_001.0)], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(select).len(), 10_001);
+    assert_eq!(dom.children(select).len(), 10_001);
 }
 
 #[test]

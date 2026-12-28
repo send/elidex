@@ -577,10 +577,7 @@ fn shadow_contents_c() {
     live.select_node_contents(t.sr, &t.dom).unwrap();
     let r = live.read(&t.dom).unwrap();
     let resolved = containment::resolve((&r).into(), &t.dom).unwrap();
-    assert_eq!(
-        containment::contained_roots(&resolved),
-        t.dom.child_list_uncapped(t.sr)
-    );
+    assert_eq!(containment::contained_roots(&resolved), [inside]);
     assert_eq!(
         containment::contained_text_nodes(&resolved, &t.dom),
         [t.sp_text]
@@ -594,7 +591,7 @@ fn shadow_contents_c() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].target, t.sr);
     assert_eq!(records[0].removed_nodes, [inside]);
-    assert!(t.dom.child_list_uncapped(t.sr).is_empty());
+    assert!(t.dom.children(t.sr).is_empty());
     let adjusted = registry.range_ref(other).unwrap().read(&t.dom).unwrap();
     assert!(adjusted.collapsed());
     assert_eq!((adjusted.start_container, adjusted.start_offset), (t.sr, 0));
