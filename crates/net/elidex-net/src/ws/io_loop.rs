@@ -140,7 +140,7 @@ pub(super) async fn ws_io_loop(
     origin: String,
     mut cmd_rx: mpsc::UnboundedReceiver<WsCommand>,
     evt_tx: Sender<WsEvent>,
-    cancel: CancelHandle,
+    (opening, cancel): (CancelHandle, CancelHandle),
     dial: crate::connector::TcpDial,
 ) {
     use futures_util::{SinkExt, StreamExt};
@@ -200,6 +200,7 @@ pub(super) async fn ws_io_loop(
     };
     let established = tokio::select! {
         biased;
+        () = opening.cancelled() => None,
         () = cancel.cancelled() => None,
         // WebSockets §3.1: close is the only permitted script command during
         // the upgrade. A queued close or a dropped sender abandons the attempt.

@@ -48,6 +48,8 @@ pub(crate) enum DispatchTarget {
 /// is not a dispatchable EventTarget (silent no-op surface, unchanged from
 /// the pre-generalization `entity_from_this` policy).
 ///
+/// - A null or undefined `this` is the realm's global object (Web IDL §3.7.7
+///   Operations), which then resolves as below.
 /// - A primary `HostObject { entity_bits }` wrapper → [`DispatchTarget::Node`], but
 ///   ONLY while `HostData` is bound (a post-unbind retained wrapper must
 ///   not panic on the later `host.dom()` deref — the unbound-receiver
@@ -63,12 +65,15 @@ pub(crate) enum DispatchTarget {
 ///   suffices — unlike the Node arm, no *bound* check applies.
 /// - Anything else → `None`.
 pub(crate) fn target_from_this(ctx: &NativeContext<'_>, this: JsValue) -> Option<DispatchTarget> {
-    let JsValue::Object(id) = this else {
-        return None;
+    let id = match this {
+        JsValue::Null | JsValue::Undefined => ctx.vm.global_object,
+        JsValue::Object(id) => id,
+        _ => return None,
     };
     match ctx.vm.get_object(id).kind {
         ObjectKind::HostObject { .. } => {
-            super::event_target::entity_from_this(ctx, this).map(DispatchTarget::Node)
+            super::event_target::entity_from_this(ctx, JsValue::Object(id))
+                .map(DispatchTarget::Node)
         }
         // Every non-Node EventTarget brand (AbortSignal / IDB family /
         // WebSocket / EventSource / FileReader / serviceWorker clients /

@@ -142,7 +142,7 @@ async fn credentialless_client_releases_socket_and_table() {
         tcp
     };
     let broker = crate::broker::spawn_network_process(crate::NetClient::default());
-    let root = broker.create_renderer_handle();
+    let (owner, root) = broker.create_root();
     let transport = Arc::downgrade(&client.transport);
     let (frame, _held_broker) = root
         .create_frame_network(|| crate::broker::try_spawn_network_process(client))
@@ -155,7 +155,7 @@ async fn credentialless_client_releases_socket_and_table() {
     let (result, mut tcp) = tokio::join!(fetch, server);
     let _held_frame = result.unwrap();
     let released = transport.upgrade().unwrap().pool.table_released();
-    broker.end_family(root.family());
+    owner.end();
     tokio::time::timeout(Duration::from_secs(3), async {
         assert_eq!(tcp.read(&mut [0]).await.unwrap(), 0);
         while !released() {

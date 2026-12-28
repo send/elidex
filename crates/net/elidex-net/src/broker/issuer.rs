@@ -1,229 +1,277 @@
-//! Issue one client at a time. A tab owns the lifetime shared by its brokers.
-//! Brokers check the shared flag at assignment even before control delivery.
-
+//! Browser-owned roots and renderer endpoints in the session client tree.
 use crossbeam_channel::Sender;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::register::{register_with_timeout, REGISTER_ACK_TIMEOUT};
-use super::{FamilyId, NetworkHandle, NetworkProcessControl, RegistrationError};
+use super::register::REGISTER_ACK_TIMEOUT;
+#[cfg(test)]
+pub(super) use super::registry::test_client_id;
+use super::registry::ClientRegistry;
+use super::{NetworkHandle, NetworkProcessControl, RegistrationError};
 
 type Control = Sender<NetworkProcessControl>;
-#[derive(Debug)]
-enum Target {
-    Shared(Weak<Control>),
-    Dedicated(Weak<Control>),
-}
-impl Target {
-    fn control(&self) -> &Weak<Control> {
-        match self {
-            Self::Shared(tx) | Self::Dedicated(tx) => tx,
-        }
-    }
-}
-#[derive(Debug, Default)]
-struct Targets {
-    brokers: Vec<Target>,
-    tables: Vec<Weak<dyn FamilyTable>>,
+
+// Bind a newly spawned broker once, either to its own session or to a
+// dedicated branch in the embedding session. Closing wins over late binding.
+#[derive(Default)]
+enum Binding {
+    #[default]
+    Fresh,
+    Active(Scope),
+    Closed,
 }
 
-/// Storage owned by one subscriber or image driver. A family never
-/// holds its registration lock while calling a table.
-pub trait FamilyTable: Send + Sync {
-    /// Detach unread payloads under the table lock, then drop them outside it.
-    fn retire(&self);
-    /// The owner is leaving. Empty the table before unregistering it,
-    /// even if a producer has already upgraded its weak reference.
-    fn depart(&self);
-}
+#[derive(Clone, Default)]
+pub(super) struct BrokerLifetime(Arc<std::sync::Mutex<Binding>>);
 
-/// Keeps a table registered until its owner goes away.
-#[must_use]
-pub struct FamilyRegistration {
-    family: NetworkFamily,
-    table: Weak<dyn FamilyTable>,
-}
-
-impl Drop for FamilyRegistration {
-    fn drop(&mut self) {
-        if let Some(table) = self.table.upgrade() {
-            table.depart();
-        }
-        if let Some(targets) = self.family.targets().as_mut() {
-            targets.tables.retain(|table| !table.ptr_eq(&self.table));
-        }
-    }
-}
-
-static NEXT: AtomicU64 = AtomicU64::new(1);
-
-#[cfg(test)]
-pub(super) fn test_client_id() -> u64 {
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-/// A tab's network lifetime, shared across documents and dedicated brokers.
-/// Dropping a single renderer only unregisters that client.
-#[derive(Clone, Debug)]
-pub struct NetworkFamily {
-    id: FamilyId,
-    ended: Arc<AtomicBool>,
-    targets: Arc<Mutex<Option<Targets>>>,
-}
-
-impl NetworkFamily {
-    fn new(brokers: Vec<Target>) -> Self {
-        Self {
-            id: FamilyId(NEXT.fetch_add(1, Ordering::Relaxed)),
-            ended: Arc::default(),
-            targets: Arc::new(Mutex::new(Some(Targets {
-                brokers,
-                ..Targets::default()
-            }))),
-        }
-    }
-
-    pub(super) fn disconnected() -> Self {
-        Self {
-            id: FamilyId(0),
-            ended: Arc::new(AtomicBool::new(true)),
-            targets: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    #[cfg(feature = "test-hooks")]
-    pub(super) fn mock() -> Self {
-        Self::new(Vec::new())
-    }
-
-    fn targets(&self) -> std::sync::MutexGuard<'_, Option<Targets>> {
-        self.targets
+impl BrokerLifetime {
+    fn binding(&self) -> std::sync::MutexGuard<'_, Binding> {
+        self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(super) fn live(&self) -> bool {
-        !self.ended.load(Ordering::Acquire)
+    pub(super) fn scope(&self) -> Scope {
+        let mut binding = self.binding();
+        if matches!(*binding, Binding::Fresh) {
+            *binding = Binding::Active(Scope::new(ClientRegistry::default()));
+        }
+        match &*binding {
+            Binding::Active(scope) => scope.clone(),
+            _ => Scope::disconnected(),
+        }
     }
 
-    /// A missing network connection still permits local work. Only an
-    /// explicit family end revokes an owner's authority to run locally.
+    pub(super) fn bind(&self, scope: Scope) -> bool {
+        let mut binding = self.binding();
+        if !matches!(*binding, Binding::Fresh) {
+            return false;
+        }
+        *binding = Binding::Active(scope);
+        true
+    }
+
+    pub(super) fn close(&self) {
+        let previous = std::mem::replace(&mut *self.binding(), Binding::Closed);
+        if let Binding::Active(scope) = previous {
+            scope.end();
+        }
+    }
+}
+
+pub(super) struct BrokerExit(pub(super) BrokerLifetime);
+
+impl Drop for BrokerExit {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// Sole browser-side authority for retiring a network client tree.
+#[must_use = "dropping the root retires all its clients"]
+#[derive(Debug)]
+pub struct NetworkRoot(Scope);
+
+impl NetworkRoot {
+    /// An inert root for use without a broker.
+    pub fn disconnected() -> Self {
+        Self(Scope::disconnected())
+    }
+
+    /// Retire this tree. Repeated calls and dropping the root are harmless.
+    pub fn end(&self) {
+        self.0.end();
+    }
+}
+
+impl Drop for NetworkRoot {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+#[derive(Debug)]
+struct Branch {
+    registry: ClientRegistry,
+    id: u64,
+    // A dedicated broker may outlive its first document.
+    _parent: Option<Scope>,
+}
+
+impl Drop for Branch {
+    fn drop(&mut self) {
+        self.registry.retire(self.id);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Scope(Arc<Branch>);
+
+impl NetworkHandle {
+    /// Observe this client, or the issuing scope after a failed registration.
     #[must_use]
-    pub fn retired(&self) -> bool {
-        self.id.0 != 0 && !self.live()
-    }
-
-    /// Register once per table. A table arriving after shutdown is
-    /// retired immediately. A disconnected local client has no family.
-    pub fn register_table<T: FamilyTable + 'static>(&self, table: &Arc<T>) -> FamilyRegistration {
-        let weak: Weak<dyn FamilyTable> = Arc::<T>::downgrade(table);
-        let registered = {
-            let mut guard = self.targets();
-            if let Some(targets) = guard.as_mut() {
-                targets.tables.push(weak.clone());
-                true
-            } else {
-                false
-            }
+    pub fn retirement(&self) -> super::NetworkRetirement {
+        let id = if self.client_id == 0 {
+            self.scope.0.id
+        } else {
+            self.client_id
         };
-        if !registered && self.retired() {
-            table.retire();
-        }
-        FamilyRegistration {
-            family: self.clone(),
-            table: weak,
-        }
+        super::NetworkRetirement::new(self.scope.registry().clone(), id)
+    }
+}
+
+impl Scope {
+    pub(super) fn disconnected() -> Self {
+        Self(Arc::new(Branch {
+            registry: ClientRegistry::default(),
+            id: 0,
+            _parent: None,
+        }))
     }
 
-    /// Retire every member without waiting for a renderer or a broker reply.
-    pub(super) fn end(self) {
-        let Some(targets) = ({
-            let mut guard = self.targets();
-            self.ended.store(true, Ordering::Release);
-            guard.take()
-        }) else {
-            return;
+    pub(super) fn new(registry: ClientRegistry) -> Self {
+        let id = registry.root().unwrap_or(0);
+        Self(Arc::new(Branch {
+            registry,
+            id,
+            _parent: None,
+        }))
+    }
+
+    pub(super) fn live(&self) -> bool {
+        self.0.registry.live(self.0.id)
+    }
+
+    pub(super) fn end(&self) {
+        self.0.registry.retire(self.0.id);
+    }
+
+    pub(super) fn registry(&self) -> &ClientRegistry {
+        &self.0.registry
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub(super) fn mock_client(&self, handle: &mut NetworkHandle, parent: Option<u64>) -> bool {
+        let (output, rx) = handle.pending.channel();
+        let Some(id) = self.0.registry.mock(
+            parent.unwrap_or(self.0.id),
+            &handle.control_tx,
+            output.clone(),
+        ) else {
+            return false;
         };
-        for table in targets.tables.into_iter().filter_map(|weak| weak.upgrade()) {
-            table.retire();
-        }
-        for target in targets.brokers {
-            if let Some(control) = target.control().upgrade() {
-                let _ = control.send(match target {
-                    Target::Shared(_) => NetworkProcessControl::EndFamily(self.id),
-                    Target::Dedicated(_) => NetworkProcessControl::Shutdown,
-                });
-            }
-        }
+        handle.client_id = id;
+        handle.scope = self.clone();
+        handle.local_output = Some(output);
+        handle.response_rx = rx;
+        true
     }
 
-    pub(super) fn root(control: &Arc<Control>) -> NetworkHandle {
-        Self::new(vec![Target::Shared(Arc::downgrade(control))])
-            .issue(control, "create_renderer_handle", REGISTER_ACK_TIMEOUT)
-            .0
+    pub(super) fn retire(&self, client: u64) {
+        self.0.registry.retire(client);
     }
 
-    pub(super) fn attach(&self, control: &Arc<Control>) -> NetworkHandle {
-        {
-            let mut guard = self.targets();
-            let Some(targets) = guard.as_mut() else {
-                return NetworkHandle::disconnected();
-            };
-            targets
-                .brokers
-                .retain(|target| target.control().strong_count() != 0);
-            targets
-                .brokers
-                .push(Target::Dedicated(Arc::downgrade(control)));
+    pub(super) fn child(&self) -> Self {
+        let Some(id) = self.0.registry.branch(self.0.id) else {
+            return Self::disconnected();
+        };
+        Self(Arc::new(Branch {
+            registry: self.0.registry.clone(),
+            id,
+            _parent: Some(self.clone()),
+        }))
+    }
+
+    pub(super) fn first_renderer(&self, control: &Arc<Control>) -> NetworkHandle {
+        self.issue(
+            control,
+            None,
+            "create_renderer_handle",
+            REGISTER_ACK_TIMEOUT,
+        )
+        .0
+    }
+
+    pub(super) fn create_root(&self, control: &Arc<Control>) -> (NetworkRoot, NetworkHandle) {
+        let scope = self.child();
+        let handle = scope.first_renderer(control);
+        (NetworkRoot(scope), handle)
+    }
+
+    pub(super) fn attach(
+        &self,
+        control: &Arc<Control>,
+        lifetime: &BrokerLifetime,
+    ) -> NetworkHandle {
+        let Some(id) = self.0.registry.dedicated(self.0.id, control) else {
+            return NetworkHandle::disconnected();
+        };
+        let child = Self(Arc::new(Branch {
+            registry: self.0.registry.clone(),
+            id,
+            _parent: Some(self.clone()),
+        }));
+        if !lifetime.bind(child.clone()) {
+            return NetworkHandle::disconnected();
         }
-        self.issue(control, "create_frame_handle", REGISTER_ACK_TIMEOUT)
+        child
+            .issue(control, None, "create_frame_handle", REGISTER_ACK_TIMEOUT)
             .0
     }
 
     pub(super) fn issue(
         &self,
-        control: &Control,
+        control: &Arc<Control>,
+        parent: Option<u64>,
         label: &'static str,
         timeout: Duration,
     ) -> (NetworkHandle, Result<(), RegistrationError>) {
-        if !self.live() {
-            return rejected(RegistrationError::Disconnected);
-        }
-        let client_id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.issue_until(
+            control,
+            parent,
+            label,
+            std::time::Instant::now() + timeout.min(REGISTER_ACK_TIMEOUT),
+        )
+    }
+
+    pub(super) fn issue_until(
+        &self,
+        control: &Arc<Control>,
+        parent: Option<u64>,
+        label: &'static str,
+        deadline: std::time::Instant,
+    ) -> (NetworkHandle, Result<(), RegistrationError>) {
         let pending = super::renderer::Pending::default();
         let (response_tx, response_rx) = pending.channel();
-        let sender = match register_with_timeout(
-            control,
-            client_id,
-            self.id,
-            Arc::clone(&self.ended),
-            response_tx,
-            label,
-            timeout,
-        ) {
-            Ok(sender) => sender,
-            Err(error) => {
-                let (mut failed, result) = rejected(error);
-                if self.live() {
-                    failed.family = self.clone();
-                    failed.control_tx = control.clone();
-                }
-                return (failed, result);
-            }
+        let failed = |error| {
+            let (mut handle, result) = rejected(error);
+            handle.scope = self.clone();
+            handle.control_tx = control.clone();
+            (handle, result)
         };
-        // EndFamily racing the handshake either prevents the ack or closes
-        // the new client. Never publish the acknowledged sender in that case.
-        if !self.live() {
-            return rejected(RegistrationError::Disconnected);
-        }
-
+        let registration = match self.0.registry.start(
+            parent.unwrap_or(self.0.id),
+            control,
+            response_tx.clone(),
+            label,
+            deadline,
+        ) {
+            Ok(pending) => pending,
+            Err(error) => return failed(error),
+        };
+        let client_id = registration.id();
+        let sender = match registration.receive() {
+            Ok(sender) => sender,
+            Err(error) => return failed(error),
+        };
         (
             NetworkHandle {
                 client_id,
-                family: self.clone(),
+                scope: self.clone(),
                 request_tx: sender,
                 control_tx: control.clone(),
+                local_output: Some(response_tx),
                 response_rx,
                 buffered: std::cell::RefCell::default(),
                 unregistered: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -256,129 +304,63 @@ mod tests {
     use crate::broker::requests::Requests;
 
     #[test]
-    fn tables_retire_once_outside_the_registration_lock() {
-        struct Probe(NetworkFamily, AtomicBool);
-        impl FamilyTable for Probe {
-            fn depart(&self) {
-                assert!(self.0.targets.try_lock().is_ok());
-            }
-            fn retire(&self) {
-                assert!(self.0.targets.try_lock().is_ok());
-                assert!(!self.1.swap(true, Ordering::Relaxed));
-            }
-        }
-        let family = NetworkFamily::new(Vec::new());
-        let probe = || Arc::new(Probe(family.clone(), AtomicBool::default()));
-        let removed = probe();
-        drop(family.register_table(&removed));
-        assert!(family.targets().as_ref().unwrap().tables.is_empty());
-        let live = probe();
-        let _registration = family.register_table(&live);
-        family.clone().end();
-        family.clone().end();
-        let late = probe();
-        let _late = family.register_table(&late);
-        assert!(!removed.1.load(Ordering::Relaxed));
-        assert!(live.1.load(Ordering::Relaxed));
-        assert!(late.1.load(Ordering::Relaxed));
-    }
-
-    fn success(body: bytes::Bytes) -> crate::Response {
-        crate::Response {
-            status: 200,
-            headers: vec![],
-            body,
-            url: url::Url::parse("https://example.test/").unwrap(),
-            version: crate::HttpVersion::H1,
-            url_list: vec![],
-            is_redirect_tainted: false,
-        }
-    }
-
-    #[test]
-    fn consume_rejects_success_before_the_family_reaches_this_table() {
-        use crate::broker::{FetchEvent, FetchId};
-        let family = NetworkFamily::new(Vec::new());
-        let (publisher, events) = crate::broker::delivery::for_family(family.clone());
-        let id = FetchId::next();
-        events.reserve(id);
-        publisher
-            .send(FetchEvent::Response(id, Ok(success(bytes::Bytes::new()))))
+    fn broker_exit_closes_issuance_before_an_ack_can_publish() {
+        let broker = BrokerLifetime::default();
+        let scope = broker.scope().child();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let tx = Arc::new(tx);
+        let (output, _events) = super::super::renderer::Pending::default().channel();
+        let registration = scope
+            .0
+            .registry
+            .start(
+                scope.0.id,
+                &tx,
+                output,
+                "test",
+                std::time::Instant::now() + REGISTER_ACK_TIMEOUT,
+            )
             .unwrap();
-        // Pause end after publishing its flag, before draining the tables.
-        family.ended.store(true, Ordering::Release);
-        assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
-        );
-    }
-
-    #[test]
-    fn ending_the_family_revokes_a_subscription_body_before_consumption() {
-        use crate::broker::{FetchEvent, FetchId};
-        let family = NetworkFamily::new(Vec::new());
-        let (publisher, events) = crate::broker::delivery::for_family(family.clone());
-        let a = FetchId::next();
-        let b = FetchId::next();
-        let id = FetchId::next();
-        let late = FetchId::next();
-        events.reserve(a);
-        events.reserve(b);
-        events.reserve(late);
-        publisher.send(FetchEvent::NotStarted(a)).unwrap();
-        publisher
-            .send(FetchEvent::Response(b, Err("refused".into())))
-            .unwrap();
-        events.reserve(id);
-        let body = bytes::Bytes::from(vec![1, 2, 3]);
-        let response = success(body.clone());
-        let mut other = response.clone();
-        other.body = bytes::Bytes::new();
-        publisher
-            .send(FetchEvent::Response(id, Ok(response)))
-            .unwrap();
-        assert!(!body.is_unique());
-        publisher
-            .send(FetchEvent::Started(late, std::time::Instant::now()))
-            .unwrap();
-        family.end();
-        assert!(body.is_unique());
-        publisher
-            .send(FetchEvent::Response(late, Ok(other)))
-            .unwrap();
-        assert!(matches!(events.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==a));
-        assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e=="refused")
-        );
-        assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
-        );
-        assert!(matches!(events.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==late));
-        assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e=="aborted")
-        );
+        let NetworkProcessControl::RegisterRenderer {
+            client_id, ack_tx, ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected registration");
+        };
+        let mut requests = Requests::new();
+        ack_tx.send(requests.register(client_id)).unwrap();
+        drop(BrokerExit(broker.clone()));
+        assert!(!scope.live());
+        assert!(!broker.scope().child().live());
         assert!(matches!(
-            events.try_recv(),
-            Err(crossbeam_channel::TryRecvError::Empty)
+            registration.receive(),
+            Err(RegistrationError::Disconnected)
         ));
+        assert_eq!(
+            rx.try_iter()
+                .filter(|msg| matches!(msg, NetworkProcessControl::UnregisterRenderer { .. }))
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn end_does_not_wait_for_an_ack_and_the_late_ack_grants_no_sender() {
         let (tx, rx) = crossbeam_channel::unbounded();
         let tx = Arc::new(tx);
-        let family = NetworkFamily::new(vec![Target::Shared(Arc::downgrade(&tx))]);
-        let pending = family.clone();
+        let scope = Scope::new(ClientRegistry::default());
+        let pending = scope.clone();
         let timeout = Duration::from_secs(10);
-        let waiter = std::thread::spawn(move || pending.issue(&tx, "pending", timeout));
+        let waiter = std::thread::spawn(move || pending.issue(&tx, None, "pending", timeout));
         let NetworkProcessControl::RegisterRenderer {
             client_id, ack_tx, ..
         } = rx.recv_timeout(timeout).unwrap()
         else {
             panic!("expected registration");
         };
-        family.clone().end();
+        scope.clone().end();
         assert!(
-            matches!(rx.recv_timeout(timeout).unwrap(), NetworkProcessControl::EndFamily(id) if id == family.id)
+            matches!(rx.recv_timeout(timeout).unwrap(), NetworkProcessControl::UnregisterRenderer { client_id: id } if id == client_id)
         );
         let mut requests = Requests::new();
         ack_tx.send(requests.register(client_id)).unwrap();
@@ -390,12 +372,11 @@ mod tests {
     #[test]
     fn registration_timeout_does_not_orphan_the_next_document() {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let family = NetworkFamily::new(Vec::new());
-        let (failed, result) = family.issue(&tx, "timeout", Duration::ZERO);
+        let scope = Scope::new(ClientRegistry::default());
+        let (failed, result) = scope.issue(&Arc::new(tx), None, "timeout", Duration::ZERO);
         assert_eq!(result, Err(RegistrationError::Timeout));
         assert!(failed.unregistered.load(Ordering::Acquire));
-        let _registration = rx.try_recv().unwrap();
-        let _retirement = rx.try_recv().unwrap();
+        assert!(rx.is_empty());
         let sibling = std::thread::spawn(move || failed.register_sibling(Duration::from_secs(5)));
         let NetworkProcessControl::RegisterRenderer {
             client_id, ack_tx, ..
@@ -407,6 +388,20 @@ mod tests {
         ack_tx.send(requests.register(client_id)).unwrap();
         let (handle, result) = sibling.join().unwrap();
         assert_eq!(result, Ok(()));
-        assert_eq!(handle.family().id, family.id);
+        assert_eq!(handle.scope.0.id, scope.0.id);
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn gate_expired_entry_sends_no_registration() {
+        let scope = Scope::new(ClientRegistry::default());
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (_, status) = scope.issue(&Arc::new(tx), None, "deadline", Duration::ZERO);
+        assert_eq!(status, Err(RegistrationError::Timeout));
+        assert!(rx.is_empty());
     }
 }

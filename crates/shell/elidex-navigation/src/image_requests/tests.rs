@@ -43,15 +43,18 @@ fn register(dom: &mut EcsDom, inputs: &mut [ImageSource]) -> Entity {
 fn publish(main: &NetworkHandle, inputs: &mut [ImageSource]) -> (EcsDom, Vec<Row>) {
     let mut dom = EcsDom::new();
     let document = register(&mut dom, inputs);
-    let rows =
-        Driver::new(main.family()).drive(&mut dom, main, Parsed::new(document, &page(), inputs));
+    let rows = Driver::new(main.retirement()).drive(
+        &mut dom,
+        main,
+        Parsed::new(document, &page(), inputs),
+    );
     (dom, rows)
 }
 
 fn test_driver(dom: &mut EcsDom, names: &[&str]) -> Driver {
     let mut inputs = sources(names);
     let document = register(dom, &mut inputs);
-    let mut driver = Driver::new(NetworkHandle::disconnected().family());
+    let mut driver = Driver::new(NetworkHandle::disconnected().retirement());
     driver.manual = true;
     let batch = ParsedImageBatch::new(document, &page());
     for (representative, input) in inputs.iter().enumerate() {
@@ -153,7 +156,7 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
         .unwrap();
     for inline in [false, true] {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let jobs = cpu::Jobs::new(NetworkHandle::disconnected().family(), tx);
+        let jobs = cpu::Jobs::new(NetworkHandle::disconnected().retirement(), tx);
         for (row, input) in [Input::Panic, Input::Body(png())].into_iter().enumerate() {
             let task = Task::new(&jobs, input, row).unwrap();
             if inline {
@@ -560,7 +563,7 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
     let base = page();
     let mut parsed = Parsed::new(document, &base, &inputs);
     let main = NetworkHandle::disconnected();
-    let mut driver = Driver::new(main.family());
+    let mut driver = Driver::new(main.retirement());
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.positions, 1);
     assert_eq!(driver.failures.len(), 1);
@@ -628,7 +631,7 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     let base = page();
     let mut parsed = Parsed::new(document, &base, &inputs);
     let main = NetworkHandle::mock_with_responses(vec![]);
-    let mut driver = Driver::new(main.family());
+    let mut driver = Driver::new(main.retirement());
     let (tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
     driver.step(&mut dom, &main, &mut parsed, 1);
@@ -720,12 +723,11 @@ fn owner_stops_taking_permits_between_claim_and_start() {
 }
 
 #[test]
-fn family_end_wakes_publication_while_the_last_decoder_is_running() {
+fn root_end_wakes_publication_while_the_last_decoder_is_running() {
     let _serial = cpu::serial();
     let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-    let main = process.create_renderer_handle();
-    let family = main.family();
-    let mut driver = Driver::new(family.clone());
+    let (root, main) = process.create_root();
+    let mut driver = Driver::new(main.retirement());
     let (release, blocked) = crossbeam_channel::bounded(1);
     driver.positions = 1;
     driver.enqueue(0, Input::Block(blocked));
@@ -756,7 +758,7 @@ fn family_end_wakes_publication_while_the_last_decoder_is_running() {
     wait.recv_timeout(Duration::from_secs(60)).unwrap();
     let (ended, end_notice) = crossbeam_channel::bounded(1);
     let closer = std::thread::spawn(move || {
-        process.end_family(family);
+        root.end();
         ended.send(()).unwrap();
         process
     });
@@ -776,12 +778,11 @@ fn family_end_wakes_publication_while_the_last_decoder_is_running() {
 }
 
 #[test]
-fn family_end_releases_queued_bodies_and_unread_pixels() {
+fn root_end_releases_queued_bodies_and_unread_pixels() {
     let _serial = cpu::serial();
     let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-    let main = process.create_renderer_handle();
-    let family = main.family();
-    let mut driver = Driver::new(family.clone());
+    let (root, main) = process.create_root();
+    let mut driver = Driver::new(main.retirement());
     driver.manual = true;
     let owner = Arc::new(vec![1u8; 4]);
     let weak = Arc::downgrade(&owner);
@@ -807,7 +808,7 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
     driver.enqueue(1, Input::Body(body.clone()));
     assert!(!body.is_unique());
     assert!(weak.upgrade().is_some());
-    process.end_family(family);
+    root.end();
     assert!(weak.upgrade().is_none());
     assert!(body.is_unique());
     let Event::Finished(0) = driver.rx.try_recv().unwrap() else {
@@ -834,7 +835,7 @@ fn family_end_releases_queued_bodies_and_unread_pixels() {
 fn ending_many_documents_releases_all_queued_inputs() {
     let _serial = cpu::serial();
     let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-    let main = process.create_renderer_handle();
+    let (root, main) = process.create_root();
     let take = || {
         cpu::available()
             .recv_timeout(Duration::from_secs(60))
@@ -845,7 +846,7 @@ fn ending_many_documents_releases_all_queued_inputs() {
     let body = png();
     let mut documents = Vec::new();
     for _ in 0..101 {
-        let mut driver = Driver::new(main.family());
+        let mut driver = Driver::new(main.retirement());
         for row in 0..WINDOW {
             driver.enqueue(row, Input::Body(body.clone()));
         }
@@ -853,7 +854,7 @@ fn ending_many_documents_releases_all_queued_inputs() {
     }
     assert!(!body.is_unique());
     let start = Instant::now();
-    process.end_family(main.family());
+    root.end();
     assert!(body.is_unique());
     drop(documents);
     eprintln!("101 documents, 606 queued inputs: {:?}", start.elapsed());
@@ -865,17 +866,17 @@ fn ending_many_documents_releases_all_queued_inputs() {
 fn retired_document_does_not_return_a_pending_attempt() {
     let _serial = cpu::serial();
     let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-    let main = process.create_renderer_handle();
+    let (root, main) = process.create_root();
     let mut dom = EcsDom::new();
     let mut inputs = sources(&["data:,first"]);
     let document = register(&mut dom, &mut inputs);
     let base = page();
-    let mut driver = Driver::new(main.family());
+    let mut driver = Driver::new(main.retirement());
     driver.manual = true;
     let mut parsed = Parsed::new(document, &base, &inputs);
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.tasks.len(), 1);
-    process.end_family(main.family());
+    root.end();
     assert!(matches!(
         driver.step(&mut dom, &main, &mut parsed, 1),
         Progress::Done

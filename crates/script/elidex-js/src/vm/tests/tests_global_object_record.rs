@@ -281,6 +281,7 @@ fn window_global_object_has_exactly_the_listed_properties() {
                     ACCESSOR_PROBE,
                     "name",
                     "origin",
+                    "screenX screenLeft screenY screenTop outerWidth outerHeight",
                     WINDOW_COMPAT_ATTRIBUTES,
                     &window_handlers(),
                 ],

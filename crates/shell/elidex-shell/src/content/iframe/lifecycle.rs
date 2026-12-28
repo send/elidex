@@ -478,7 +478,7 @@ fn build_load_context<'a>(
         registry: &state.pipeline.registry,
         // Inherit the parent's live device facts — window/display facts the sub-frame
         // shares (C3). Read from the shell-owned `ContentState` SoT (B20 — the parent's
-        // `SetDeviceFacts`/`SetViewport` arms fold every dppx/color-scheme change into
+        // `SetDeviceFacts`/`SetViewport` arms fold every device-fact change into
         // `state.pipeline.device_facts`, so it is current by construction at build time).
         device_facts: state.pipeline.device_facts,
     }
