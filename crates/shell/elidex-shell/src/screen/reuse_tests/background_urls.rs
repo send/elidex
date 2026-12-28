@@ -2,6 +2,7 @@
 use super::{eval, SCREEN_PASSES};
 use crate::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_ecs::LinkStylesheet;
+use elidex_script_session::HostDriver;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -195,7 +196,7 @@ fn cloned_link_does_not_supply_a_location_to_inline_style() {
     let mut p = page(&[("b", "#x{background-image:url(x)}")]);
     eval(
         &mut p,
-        r#"
+        r"
         check(image(held),expected('b/x'));
         var owner=document.getElementById('l0'), clone=owner.cloneNode(true);
         owner.parentNode.appendChild(clone);
@@ -204,7 +205,115 @@ fn cloned_link_does_not_supply_a_location_to_inline_style() {
         check(image(held),'none');
         target.style.setProperty('background-image','url(x)');
         void held.width;
-        check(image(held),'url("x")');
+        check(image(held),expected('doc/x'));
+    ",
+    );
+}
+
+#[test]
+fn history_rebases_inline_but_not_linked_images_in_the_same_callback() {
+    let mut p = build_pipeline_interactive(
+        "<link rel=stylesheet id=l href='/linked/t.css'><div id=x style='background-image:url(tile)'></div><div id=y></div>",""
+    );
+    p.runtime.set_current_url(Some(
+        url::Url::parse("https://example.test/old/doc").unwrap(),
+    ));
+    let owner = p.dom.find_by_id(p.document, "l").unwrap();
+    p.dom
+        .world_mut()
+        .insert_one(
+            owner,
+            LinkStylesheet {
+                source: "#y{background-image:url(icon)}".into(),
+                version: 1,
+                href: "https://example.test/linked/t.css".into(),
+            },
+        )
+        .unwrap();
+    re_render(&mut p);
+    let inputs = p.render_inputs();
+    let authored = p.dom.authored_revision();
+    eval(
+        &mut p,
+        r#"
+        var inlineStyle=getComputedStyle(document.getElementById('x'));
+        var linkedStyle=getComputedStyle(document.getElementById('y'));
+        function check(style,path) {
+            var image=style.getPropertyValue('background-image');
+            if(image!=='url("https://example.test/'+path+'")') throw Error(image);
+        }
+        check(inlineStyle,'old/tile');
+        history.pushState(null,'','/new/doc');
+        check(inlineStyle,'new/tile');
+        check(linkedStyle,'linked/icon');
+        history.replaceState(null,'','/last/doc');
+        check(inlineStyle,'last/tile');
     "#,
     );
+    assert_eq!(p.dom.authored_revision(), authored);
+    assert!(p.render_changed(&inputs));
+}
+
+#[test]
+fn absolute_base_edits_update_a_retained_background_shorthand() {
+    let mut p = build_pipeline_interactive(
+        "<html><head></head><body><div id=x style='background:url(tile#part)'></div></body></html>",
+        "",
+    );
+    p.runtime.set_current_url(Some(
+        url::Url::parse("https://example.test/start/doc").unwrap(),
+    ));
+    re_render(&mut p);
+    eval(
+        &mut p,
+        r#"
+        var held=getComputedStyle(document.getElementById('x'));
+        function verify(dir) {
+            var image=held.getPropertyValue('background-image');
+            if(image!=='url("https://example.test/'+dir+'/tile#part")') throw Error(image);
+        }
+        verify('start');
+        var base=document.createElement('base');
+        base.setAttribute('href','https://example.test/first/');
+        document.head.appendChild(base);
+        verify('first');
+        base.setAttribute('href','https://example.test/second/');
+        verify('second');
+        base.remove();
+        verify('start');
+    "#,
+    );
+    re_render(&mut p);
+    let inputs = p.render_inputs();
+    eval(&mut p, "history.replaceState(null,'','/next/doc')");
+    assert!(p.render_changed(&inputs));
+    re_render(&mut p);
+    eval(&mut p, "verify('next')");
+    let before = SCREEN_PASSES.get();
+    let inputs = p.render_inputs();
+    eval(
+        &mut p,
+        "history.replaceState(null,'','/next/doc#location'); verify('next')",
+    );
+    assert!(!p.render_changed(&inputs));
+    re_render(&mut p);
+    assert_eq!(before, SCREEN_PASSES.get());
+}
+
+#[test]
+fn history_alone_does_not_relayout_a_page_without_images() {
+    let mut p = build_pipeline_interactive("<div id=x></div>", "");
+    p.runtime.set_current_url(Some(
+        url::Url::parse("https://example.test/old/doc").unwrap(),
+    ));
+    re_render(&mut p);
+    for path in ["/new/doc", "/new/doc#fragment"] {
+        let inputs = p.render_inputs();
+        let before = SCREEN_PASSES.get();
+        eval(&mut p, &format!("history.replaceState(null,'','{path}')"));
+        assert!(!p.render_changed(&inputs));
+        eval(&mut p, super::READ);
+        re_render(&mut p);
+        assert_eq!(before, SCREEN_PASSES.get());
+    }
 }

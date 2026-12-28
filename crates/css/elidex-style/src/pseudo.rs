@@ -43,7 +43,8 @@ pub(crate) fn generate_pseudo_entity(
     }
 
     // Build computed style for the pseudo-element (inherits from originating element).
-    let resolved = crate::resolve::resolve_candidates(&winners, parent_style);
+    let resolved =
+        crate::resolve::resolve_in_context(&winners, parent_style, false, stylesheets.base);
     let winners = resolved.ordinary();
     let mut pe_style = build_style_for_subject(
         &winners,
