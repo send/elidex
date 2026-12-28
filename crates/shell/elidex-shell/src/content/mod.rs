@@ -888,6 +888,10 @@ mod location_replace_tests;
 mod unload_tests;
 
 #[cfg(test)]
+#[path = "../content_unload_prompt_tests.rs"]
+mod unload_prompt_tests;
+
+#[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
 mod eh_attrs_bind_tests;
 

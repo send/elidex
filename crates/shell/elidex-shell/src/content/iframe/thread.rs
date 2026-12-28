@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use elidex_plugin::{SecurityOrigin, Size};
 use elidex_script_session::HostDriver;
 
-use super::types::{BrowserToIframe, IframeToBrowser};
+use super::types::{BrowserToIframe, FrameAnswer, IframeToBrowser};
 
 use crate::content::user_activation::key_activates;
 use crate::document_activation::UrlLoadTarget;
@@ -68,8 +68,7 @@ pub(super) fn iframe_thread_main(
         match channel.recv_timeout(message_wait(&pipeline).min(frame_interval)) {
             Ok(msg) => match msg {
                 BrowserToIframe::BeforeUnload(answer) => {
-                    pipeline.fire_beforeunload();
-                    let _ = answer.send(());
+                    answer_before_unload(&mut pipeline, &answer);
                 }
                 BrowserToIframe::Unload => {
                     // What a frame's document queues for others has no reader.
@@ -168,6 +167,22 @@ pub(super) fn iframe_thread_main(
         tell_wish(&pipeline, channel, &mut told_wish);
     }
     pipeline.destroy();
+}
+
+/// Fire `beforeunload` and answer. A document that wants a prompt pauses its event loop
+/// (HTML §7.4.2.4 *steps to fire beforeunload* step 6.4.1): this returns when the parent
+/// drops the end that it got with the answer.
+fn answer_before_unload(
+    pipeline: &mut crate::PipelineResult,
+    answer: &crossbeam_channel::Sender<FrameAnswer>,
+) {
+    if pipeline.fire_beforeunload() {
+        let (end, held) = crossbeam_channel::bounded(0);
+        let _ = answer.send(FrameAnswer::WantsPrompt(end));
+        let _ = held.recv();
+    } else {
+        let _ = answer.send(FrameAnswer::Continue);
+    }
 }
 
 /// Render what the tasks changed and send the parent the display list.
@@ -352,7 +367,8 @@ pub(in crate::content) fn handle_navigate(
     // handoff are out of scope until a production Navigate sender exists.
     let activation = activation.after_publication();
     let target = UrlLoadTarget::Framed(Box::new(inputs.clone()));
-    pipeline.fire_beforeunload();
+    // The navigation goes on whatever the document answers.
+    let _ = pipeline.fire_beforeunload();
     // The new document also keeps Web Storage in its own VM.
     let Some(outcome) = build(url, viewport, activation, target, None).transpose() else {
         return false;

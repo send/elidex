@@ -196,18 +196,19 @@ pub(super) fn handle_navigate(
     // A new document follows, so the old one is asked first. *navigate* (§7.4.2.2)
     // sets the ongoing navigation in step 21 and asks in step 25.1. *apply the history
     // step* (§7.4.6.1), for a reload or a traversal, asks in step 5 and sets the
-    // ongoing navigation in step 8.4.
+    // ongoing navigation in step 8.4. The navigation goes on whatever the documents
+    // answer, and the held frame threads go on where the ask ends.
     let ongoing = match cursor_op {
         HistoryCursorOp::Push | HistoryCursorOp::Replace => {
             let ongoing = OngoingNavigation::begin(state, cursor_op);
-            state.pipeline.ask_to_unload(|page| {
-                super::iframe::ask_documents_to_unload(&mut state.iframes, page);
-            });
+            drop(state.pipeline.ask_to_unload(|page| {
+                super::iframe::ask_documents_to_unload(&mut state.iframes, page)
+            }));
             ongoing
         }
         HistoryCursorOp::Commit(_) | HistoryCursorOp::Keep => {
             // The top document alone: its frames "would end up unloaded, not traversed".
-            state.pipeline.ask_to_unload(|_| {});
+            let _ = state.pipeline.ask_to_unload(|_| {});
             OngoingNavigation::begin(state, cursor_op)
         }
     };

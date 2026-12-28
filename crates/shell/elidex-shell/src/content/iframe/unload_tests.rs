@@ -97,7 +97,7 @@ fn log_and_answer(end: &FrameEnd, log: &Log) {
         let line = match message {
             BrowserToIframe::BeforeUnload(answer) => {
                 log.lock().unwrap().push("BeforeUnload".to_owned());
-                answer.send(()).unwrap();
+                answer.send(FrameAnswer::Continue).unwrap();
                 continue;
             }
             BrowserToIframe::Unload => "Unload",
@@ -443,7 +443,8 @@ fn a_frame_thread_answers_unloads_or_only_ends() {
                 .channel
                 .send(BrowserToIframe::BeforeUnload(answer))
                 .unwrap();
-            answered.recv_timeout(Duration::from_secs(20)).unwrap();
+            let got = answered.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert!(matches!(got, FrameAnswer::Continue));
             assert_eq!(posted.try_recv().unwrap().data, "beforeunload");
             assert!(posted.try_recv().is_err());
         }
@@ -478,7 +479,7 @@ fn the_document_waits_for_its_frame_threads() {
                         let asked = std::iter::from_fn(|| sent.try_recv().ok())
                             .any(|m| matches!(m, ContentToBrowser::SwFetchRequest { .. }));
                         note(format!("requested before the answer: {asked}"));
-                        answer.send(()).unwrap();
+                        answer.send(FrameAnswer::Continue).unwrap();
                     }
                     BrowserToIframe::Unload => {
                         std::thread::sleep(Duration::from_millis(50));
@@ -606,4 +607,165 @@ fn a_busy_frame_thread_is_asked_after_its_initial_scripts() {
         wait_for(&log, 5),
         ["ready", "beforeunload", "GET /next", "unload", "GET /n"]
     );
+}
+
+/// A listener that asks for the prompt.
+const ASKS: &str = "window.addEventListener('beforeunload', e => e.preventDefault());";
+
+/// Sends `BeforeUnload` and returns where the answer comes.
+fn ask(
+    channel: &LocalChannel<BrowserToIframe, IframeToBrowser>,
+) -> crossbeam_channel::Receiver<FrameAnswer> {
+    let (answer, answered) = crossbeam_channel::bounded(1);
+    channel.send(BrowserToIframe::BeforeUnload(answer)).unwrap();
+    answered
+}
+
+/// The end that comes with the answer of a document that wants a prompt.
+#[track_caller]
+fn held_by(
+    answered: &crossbeam_channel::Receiver<FrameAnswer>,
+) -> crossbeam_channel::Sender<std::convert::Infallible> {
+    match answered.recv_timeout(Duration::from_secs(20)).unwrap() {
+        FrameAnswer::WantsPrompt(end) => end,
+        FrameAnswer::Continue => panic!("the document wants a prompt"),
+    }
+}
+
+/// C12b of `docs/plans/2026-12-beforeunload-prompt.md`: a frame thread whose document wants
+/// a prompt handles no message until the end that came with its answer is dropped.
+#[test]
+fn a_frame_thread_that_wants_a_prompt_stands_still() {
+    let IframeHandle::OutOfProcess(frame) = posting_thread(ASKS).handle else {
+        panic!("expected a frame in a thread");
+    };
+    let OutOfProcessIframe {
+        channel, thread, ..
+    } = frame;
+    let (routes, _posted) = capture_routes();
+    for message in [
+        BrowserToIframe::Activate {
+            visible: true,
+            routes,
+        },
+        BrowserToIframe::KeyEvent {
+            event_type: "keydown".to_owned(),
+            key: "a".to_owned(),
+            code: String::new(),
+            repeat: false,
+            mods: crate::ipc::ModifierState::default(),
+        },
+    ] {
+        channel.send(message).unwrap();
+    }
+
+    let end = held_by(&ask(&channel));
+    let second = ask(&channel);
+    assert_eq!(
+        second.recv_timeout(Duration::from_millis(200)).err(),
+        Some(crossbeam_channel::RecvTimeoutError::Timeout)
+    );
+    drop(end);
+    let end = held_by(&second);
+
+    // The parent is gone, and the thread ends once nothing holds it.
+    drop(channel);
+    let thread = thread.unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!thread.is_finished());
+    drop(end);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !thread.is_finished() {
+        assert!(Instant::now() < deadline, "the thread is still held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    thread.join().unwrap();
+}
+
+/// Asks for a prompt, notes when it goes on, and then does what [`log_and_answer`] does.
+fn want_prompt_and_log(end: &FrameEnd, log: &Log) {
+    let answer = loop {
+        match end.recv_timeout(Duration::from_secs(20)) {
+            Ok(BrowserToIframe::BeforeUnload(answer)) => break answer,
+            Ok(_) => {}
+            Err(_) => return,
+        }
+    };
+    let (held, release) = crossbeam_channel::bounded(0);
+    answer.send(FrameAnswer::WantsPrompt(held)).unwrap();
+    let line = match release.recv_timeout(Duration::from_secs(20)) {
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => "released",
+        _ => "held to the limit",
+    };
+    log.lock().unwrap().push(line.to_owned());
+    log_and_answer(end, log);
+}
+
+/// The answers of a frame in this thread and of a frame thread, which is held as long as
+/// the answers live.
+#[test]
+fn the_answers_of_the_frames_hold_their_threads() {
+    for (in_process, in_a_thread) in [(false, false), (true, false), (false, true), (true, true)] {
+        let html = format!("{}<iframe id='t'></iframe>", logging_frame("f", ""));
+        let (mut state, _browser, _network) = page(&html);
+        let log = Log::default();
+        let stub_log = Arc::clone(&log);
+        stub_frame(&mut state, "t", move |end| {
+            if in_a_thread {
+                want_prompt_and_log(&end, &stub_log);
+            } else {
+                log_and_answer(&end, &stub_log);
+            }
+        });
+        let element = entity(&state, "f");
+        let IframeHandle::InProcess(frame) = &mut state.iframes.get_mut(element).unwrap().handle
+        else {
+            panic!("expected an in-process frame");
+        };
+        frame.needs_render = false;
+        if in_process {
+            eval(&mut frame.pipeline, ASKS);
+            frame.pipeline.notify_user_activation();
+        }
+
+        let asked = ask_documents_to_unload(&mut state.iframes, &state.pipeline);
+
+        assert_eq!(asked.wants_prompt, in_process || in_a_thread);
+        // The listener can have changed the frame, whose document may stay.
+        let IframeHandle::InProcess(frame) = &state.iframes.get(element).unwrap().handle else {
+            panic!("expected an in-process frame");
+        };
+        assert!(frame.needs_render);
+        if in_a_thread {
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(log.lock().unwrap().is_empty());
+            drop(asked);
+            assert_eq!(wait_for(&log, 1), ["released"]);
+        }
+    }
+}
+
+/// A held frame thread goes on before anything waits for its end: at a navigation of the
+/// page, at its close, and at a navigation of the frame.
+#[test]
+fn a_held_frame_thread_is_released_before_its_unload() {
+    for way in ["navigate", "close", "frame"] {
+        let (mut state, _browser, _network) = page("<iframe id='f'></iframe>");
+        let log = Log::default();
+        let stub_log = Arc::clone(&log);
+        let element = stub_frame(&mut state, "f", move |end| {
+            want_prompt_and_log(&end, &stub_log);
+        });
+
+        match way {
+            "navigate" => send(&mut state, BrowserToContent::Navigate(url(NEXT))),
+            "close" => assert!(!crate::content::message_dispatch::handle_message(
+                BrowserToContent::Shutdown,
+                &mut state
+            )),
+            _ => navigate_iframe(&mut state, element, &url(NEXT)),
+        }
+
+        assert_eq!(wait_for(&log, 2), ["released", "Unload"], "{way}");
+    }
 }

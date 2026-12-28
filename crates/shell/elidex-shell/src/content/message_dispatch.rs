@@ -88,10 +88,11 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
     match msg {
         BrowserToContent::Shutdown => {
             // HTML §7.3.1.6 *definitely close a top-level traversable*: ask, then
-            // unload the frames and the document.
-            state.pipeline.ask_to_unload(|page| {
-                super::iframe::ask_documents_to_unload(&mut state.iframes, page);
-            });
+            // unload the frames and the document, whatever they answer. The held frame
+            // threads go on before the unload, which waits for their end.
+            drop(state.pipeline.ask_to_unload(|page| {
+                super::iframe::ask_documents_to_unload(&mut state.iframes, page)
+            }));
             let queued = state
                 .pipeline
                 .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));

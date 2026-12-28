@@ -577,15 +577,13 @@ pub trait HostDriver {
     #[must_use]
     fn popups_allowed(&self) -> bool;
 
-    // `modals_allowed` is intentionally NOT on this trait: unlike
-    // `forms_allowed` / `popups_allowed` (consulted shell-side for the
-    // form-submit / link-target gates), the *sandboxed modals flag* (§7.1.5)
-    // is enforced entirely inside the engine's `alert`/`confirm`/`prompt`
-    // natives (HTML §8.9.1 *cannot show simple dialogs* step 1) — the shell
-    // has no modal gate to drive. So it lives only as the engine-internal
-    // predicate (`HostData::modals_allowed` → `elidex_plugin::sandbox`),
-    // matching the `scripts_allowed` precedent (also engine-internal, off
-    // this trait). Adding it here would be an unconsumed trait surface.
+    // `modals_allowed` is intentionally NOT on this trait. The *sandboxed
+    // modals flag* (§7.1.5) has two gates: the engine's `alert`/`confirm`/
+    // `prompt` natives (HTML §8.9.1 *cannot show simple dialogs* step 1) use
+    // the engine-internal `HostData::modals_allowed`, and the shell's
+    // `beforeunload` (HTML §7.4.2.4 *steps to fire beforeunload* step 6) asks
+    // `elidex_plugin::sandbox::modals_allowed` over `sandbox_flags()`. Both
+    // answer via the one predicate, so a method here would add nothing.
 
     /// The iframe nesting depth of this document (`0` = top-level).
     #[must_use]

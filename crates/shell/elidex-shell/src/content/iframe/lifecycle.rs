@@ -5,7 +5,7 @@ use elidex_script_session::HostDriver;
 
 use super::load::{load_iframe, IframeSource};
 use super::types::{
-    BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext, OutOfProcessIframe,
+    BrowserToIframe, FrameAnswer, IframeEntry, IframeHandle, IframeLoadContext, OutOfProcessIframe,
 };
 use super::IframeRegistry;
 
@@ -122,20 +122,37 @@ fn release_frame_focus(state: &mut crate::content::ContentState, entity: Entity)
     }
 }
 
+/// What the documents of the frames answered to `beforeunload`. The frame threads whose
+/// document wants a prompt stand still until this is dropped. While it lives, this thread
+/// must run no script and must not wait for a frame thread.
+#[must_use]
+#[derive(Default)]
+pub(in crate::content) struct FramesAsked {
+    /// Whether the document of a frame wants a prompt.
+    #[allow(dead_code)] // The callers go on whatever the answer is.
+    pub(in crate::content) wants_prompt: bool,
+    /// The ends that hold the threads.
+    _held: Vec<crossbeam_channel::Sender<std::convert::Infallible>>,
+}
+
 /// Ask the documents of the frames in the document of `parent` whether they can be
 /// unloaded (HTML §7.4.2.4 *checking if unloading is canceled*, steps 7 and 8), in tree
 /// order. Every one of them is asked. Returns when every one has answered.
 pub(in crate::content) fn ask_documents_to_unload(
     iframes: &mut IframeRegistry,
     parent: &crate::PipelineResult,
-) {
-    ask_frames_to_unload(iframes, &parent.dom, &connected_iframes(parent));
+) -> FramesAsked {
+    ask_frames_to_unload(iframes, &parent.dom, &connected_iframes(parent))
 }
 
 /// `beforeunload` at the documents of those of `frames` that are registered and still
 /// connected. A frame thread answers on a channel of its own, so the parent handles no
-/// other message while it waits. A thread that has ended counts as done.
-fn ask_frames_to_unload(iframes: &mut IframeRegistry, dom: &elidex_ecs::EcsDom, frames: &[Entity]) {
+/// other message while it waits. A thread that ends without an answer wants no prompt.
+fn ask_frames_to_unload(
+    iframes: &mut IframeRegistry,
+    dom: &elidex_ecs::EcsDom,
+    frames: &[Entity],
+) -> FramesAsked {
     let mut answers = Vec::new();
     for &entity in frames {
         let Some(entry) = iframes.current_mut(dom, entity) else {
@@ -152,17 +169,28 @@ fn ask_frames_to_unload(iframes: &mut IframeRegistry, dom: &elidex_ecs::EcsDom, 
             }
         }
     }
+    let mut wants_prompt = false;
     for &entity in frames {
         if let Some(IframeEntry {
             handle: IframeHandle::InProcess(ip),
             ..
         }) = iframes.current_mut(dom, entity)
         {
-            ip.pipeline.fire_beforeunload();
+            wants_prompt |= ip.pipeline.fire_beforeunload();
+            // The document may stay, as its listener left it.
+            ip.needs_render = true;
         }
     }
+    let mut held = Vec::new();
     for answered in answers {
-        let _ = answered.recv();
+        if let Ok(FrameAnswer::WantsPrompt(end)) = answered.recv() {
+            wants_prompt = true;
+            held.push(end);
+        }
+    }
+    FramesAsked {
+        wants_prompt,
+        _held: held,
     }
 }
 
@@ -311,7 +339,13 @@ fn try_load_iframe_entity(
     state.iframes.remove_lazy_pending(entity);
     // HTML §7.4.2.2 *navigate* step 25.1 asks the frame's document and the documents in it.
     // Frames in frames are not loaded (`#11-nested-iframe-loading`), so that is the frame alone.
-    ask_frames_to_unload(&mut state.iframes, &state.pipeline.dom, &[entity]);
+    // The load goes on whatever the answer is. A held thread goes on first: the load can run
+    // scripts, and the unload waits for the thread.
+    drop(ask_frames_to_unload(
+        &mut state.iframes,
+        &state.pipeline.dom,
+        &[entity],
+    ));
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
     let Some(entry) = load_iframe(source, &data, &ctx) else {
         // The frame keeps its document, and these attributes have been processed.

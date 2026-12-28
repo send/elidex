@@ -73,11 +73,22 @@ pub enum BrowserToIframe {
     },
     /// Fire `beforeunload` at the document, then answer. A thread that ends without an
     /// answer closes the channel.
-    BeforeUnload(crossbeam_channel::Sender<()>),
+    BeforeUnload(crossbeam_channel::Sender<FrameAnswer>),
     /// Unload the document and end the thread.
     Unload,
     /// Destroy the document without any event and end the thread.
     Shutdown,
+}
+
+/// What a frame thread answers to [`BrowserToIframe::BeforeUnload`].
+#[derive(Debug)]
+pub enum FrameAnswer {
+    /// The document wants no prompt, and its thread goes on.
+    Continue,
+    /// The document wants a prompt. Its event loop is paused (HTML §7.4.2.4 *steps to fire
+    /// beforeunload* step 6.4.1): the thread stands still until this end is dropped.
+    /// Nothing is ever sent on it.
+    WantsPrompt(crossbeam_channel::Sender<std::convert::Infallible>),
 }
 
 /// Messages sent from a cross-origin iframe thread to the parent content thread.

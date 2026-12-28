@@ -59,6 +59,12 @@ impl PipelineResult {
             .is_some_and(|window| self.dom.has_transient_activation(window, Instant::now()))
     }
 
+    pub(crate) fn has_sticky_activation(&self) -> bool {
+        self.runtime
+            .window_entity()
+            .is_some_and(|window| self.dom.has_sticky_activation(window))
+    }
+
     pub(crate) fn consume_user_activation(&mut self) {
         if let Some(window) = self.runtime.window_entity() {
             self.dom.consume_user_activation(window);
@@ -67,7 +73,7 @@ impl PipelineResult {
 }
 
 impl ContentState {
-    /// The *activation notification* steps 2 to 5.1 (HTML §6.4.2) for an input to
+    /// The *activation notification* steps 2 to 5.3 (HTML §6.4.2) for an input to
     /// `source`, over the Windows of this thread: the document's own, its ancestors',
     /// and those of its descendants with the same origin.
     ///
