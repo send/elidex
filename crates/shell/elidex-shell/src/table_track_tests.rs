@@ -12,10 +12,11 @@ use elidex_render::{DisplayItem, DisplayList};
 
 /// Two 40px columns and 10px spacing: cells start at x 10 and 60, rows at y 10 and 50.
 /// The default family `serif` has no font on the Linux CI, and text without a font is not painted.
+/// The text of a cell fits in its 40px, so no column grows to hold it.
 const BASE: &str = "* { font-family: Arial, Liberation Sans, DejaVu Sans, Noto Sans } \
     body { margin: 0 } \
     table, .table { display: table; width: 110px; border-spacing: 10px } \
-    td, .cell { display: table-cell; width: 40px; height: 30px; padding: 0 } \
+    td, .cell { display: table-cell; width: 40px; height: 30px; padding: 0; font-size: 10px } \
     .row { display: table-row }";
 
 const GROUPED: &str = "<table id='t'><tbody id='g'>\

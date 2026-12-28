@@ -169,7 +169,7 @@ impl EcsDom {
     /// clone elements deeper than the cap without the custom-element and form
     /// processing the spec gives them; the work-list is bounded by the clone's
     /// own size.
-    // #11-capped-walker-deep-element-processing: the capped `for_each_shadow_inclusive_descendant` and this uncapped walk coexist only until that slot's PR replaces both with one bounding rule.
+    // #11-capped-walker-deep-element-processing: the depth-limited `for_each_shadow_inclusive_descendant` and this uncapped walk coexist only until that slot's PR replaces both with one bounding rule.
     pub fn for_each_clone_created<F>(&self, root: Entity, scope: CloneScope, visit: &mut F)
     where
         F: FnMut(Entity),

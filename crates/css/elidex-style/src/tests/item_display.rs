@@ -211,3 +211,14 @@ fn shadow_style_after_text_stays_generated_across_restyle() {
         assert_eq!(get_style(&dom, span).width, Dimension::Auto, "pass {pass}");
     }
 }
+
+#[test]
+fn pair_content_does_not_change_ordinary_normal() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let div = child(&mut dom, body, "div");
+    resolve(&mut dom, "div { content: normal }");
+    assert_eq!(
+        get_style(&dom, div).content,
+        elidex_plugin::ContentValue::Normal
+    );
+}

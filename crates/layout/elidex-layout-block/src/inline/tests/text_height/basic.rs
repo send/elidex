@@ -22,7 +22,8 @@ fn empty_text_zero_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env).height;
@@ -43,7 +44,8 @@ fn no_children_zero_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &[], 800.0, parent_entity, Point::ZERO, &env).height;
@@ -66,7 +68,8 @@ fn single_line_text() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env).height;
@@ -91,7 +94,8 @@ fn normal_collapses_newline_to_space() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env).height;
@@ -121,7 +125,8 @@ fn pre_preserves_newline_as_break() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env).height;
@@ -151,7 +156,8 @@ fn pre_blank_line_keeps_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env).height;
@@ -183,7 +189,8 @@ fn pre_newline_only_keeps_line_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env).height;
@@ -214,7 +221,8 @@ fn pre_spaces_only_keeps_line_height() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env).height;
@@ -240,7 +248,8 @@ fn collapsible_whitespace_only_generates_no_line_box() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let result = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env);
@@ -274,7 +283,8 @@ fn nbsp_only_line_generates_a_box() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     };
     let result = layout_inline_context(&mut dom, &children, 8000.0, parent, Point::ZERO, &env);

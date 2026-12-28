@@ -8,6 +8,7 @@ mod columns;
 mod counter;
 mod display_types;
 mod document_root;
+mod empty_cells;
 mod font_selection;
 mod fragment_walk;
 mod inline_flow;

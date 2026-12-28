@@ -888,9 +888,7 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
 }
 
 #[test]
-fn real_cell_probes_exclude_cyclic_padding() {
-    thread_local! {static PROBES:std::cell::Cell<[usize;2]>=const{std::cell::Cell::new([0;2])};}
-    PROBES.set([0; 2]);
+fn cell_sizes_exclude_cyclic_padding() {
     let (mut dom, table, cells) = create_simple_table(
         1,
         2,
@@ -931,19 +929,16 @@ fn real_cell_probes_exclude_cyclic_padding() {
         0,
         FormattingDispatch::new(
             |dom, cell, input| {
-                let outcome = layout_block_only(dom, cell, input);
-                if input.basis.inline().is_none() {
-                    assert!(input.is_probe);
-                    assert_eq!(outcome.layout_box.padding.left, 0.);
-                    assert_eq!(outcome.layout_box.border.right, 4.);
-                    let mut visits = PROBES.get();
-                    visits[usize::from(input.containing.width > 1.)] += 1;
-                    PROBES.set(visits);
-                }
-                outcome
+                assert_eq!(input.basis.inline(), Some(60.), "no layout to size a cell");
+                layout_block_only(dom, cell, input)
             },
             elidex_layout_block::intrinsic::compute_block_intrinsic,
         ),
     );
-    assert_eq!(PROBES.get(), [2, 2]);
+    // The columns are the content of 40px and the border; the padding is 6px in layout.
+    for cell in cells {
+        let cell = get_layout(&dom, cell);
+        assert_eq!([cell.padding.left, cell.border.right], [6., 4.]);
+        assert_eq!(cell.border_box().size.width, 44.);
+    }
 }
