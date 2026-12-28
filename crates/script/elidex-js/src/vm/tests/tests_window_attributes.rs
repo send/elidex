@@ -1,0 +1,267 @@
+//! `origin`, `isSecureContext`, `crossOriginIsolated`, `originAgentCluster`,
+//! `status` and `clientInformation` of a Window, and the `origin` and
+//! `crossOriginIsolated` of a worker.
+
+#![cfg(feature = "engine")]
+#![allow(unsafe_code)]
+
+use elidex_ecs::EcsDom;
+use elidex_plugin::SecurityOrigin;
+use elidex_script_session::SessionCore;
+use url::Url;
+
+use super::super::test_helpers::bind_vm;
+use super::super::Vm;
+use super::assert_eval_string;
+use super::tests_worker::{with_service_worker_vm, with_worker_vm, WORKER_URL};
+
+/// Run `f` against a VM bound to one document whose URL is `url`.
+fn with_window_at(url: &str, f: impl FnOnce(&mut Vm)) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    // SAFETY: `session` / `dom` outlive the binding, which ends below.
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.inner
+        .navigation
+        .set_current_url(Some(Url::parse(url).unwrap()));
+    f(&mut vm);
+    vm.unbind();
+}
+
+fn with_window(f: impl FnOnce(&mut Vm)) {
+    with_window_at("https://example.com/", f);
+}
+
+/// Script helpers: `thrown` is what a call throws, `own(name)` the descriptor.
+const HELPERS: &str = "'use strict';
+    globalThis.thrown = (f) => {
+        try { f(); return 'nothing'; } catch (e) { return e.name; }
+    };
+    globalThis.own = (name) => Object.getOwnPropertyDescriptor(globalThis, name);
+";
+
+fn check(vm: &mut Vm, source: &str, expected: &str) {
+    assert_eval_string(vm, &format!("{HELPERS}{source}"), expected);
+}
+
+const VALUES: &str = "[origin, isSecureContext, crossOriginIsolated, originAgentCluster].join()";
+
+/// HTML: `origin` serializes the settings object's origin, `crossOriginIsolated`
+/// is false while the group's isolation mode is "none", and a document with a
+/// tuple origin is not origin-keyed here.
+#[test]
+fn values_follow_the_document() {
+    for (url, expected) in [
+        (
+            "https://example.com/a",
+            "https://example.com,true,false,false",
+        ),
+        (
+            "http://example.com/a",
+            "http://example.com,false,false,false",
+        ),
+        (
+            "https://example.com:8443/a",
+            "https://example.com:8443,true,false,false",
+        ),
+    ] {
+        with_window_at(url, |vm| check(vm, VALUES, expected));
+    }
+}
+
+/// An opaque origin serializes to "null", and its agent cluster is always
+/// origin-keyed.
+#[test]
+fn a_sandboxed_document_has_an_opaque_origin() {
+    with_window(|vm| {
+        vm.host_data().unwrap().set_origin(SecurityOrigin::opaque());
+        check(vm, "[origin, originAgentCluster].join()", "null,true");
+    });
+}
+
+/// The core attributes and, with `compat-webapi`, the compat ones are own
+/// enumerable configurable accessors (Web IDL §3.8).
+#[test]
+fn attributes_are_own_accessors() {
+    with_window(|vm| {
+        let mut names = vec![
+            ("origin", true),
+            ("isSecureContext", false),
+            ("crossOriginIsolated", false),
+            ("originAgentCluster", false),
+        ];
+        if cfg!(feature = "compat-webapi") {
+            names.extend([("status", true), ("clientInformation", true)]);
+        }
+        for (name, settable) in names {
+            let source = format!(
+                "const d = own('{name}');
+                 [d.enumerable, d.configurable, d.get.name, d.get.length,
+                  d.set === undefined ? 'none' : d.set.name + ' ' + d.set.length].join()"
+            );
+            let setter = if settable {
+                format!("set {name} 1")
+            } else {
+                "none".to_string()
+            };
+            check(vm, &source, &format!("true,true,get {name},0,{setter}"));
+        }
+    });
+}
+
+/// The setters of `name` and `location` take one argument too.
+#[test]
+fn own_setters_have_length_one() {
+    with_window(|vm| {
+        check(
+            vm,
+            "[own('name').set.length, own('location').set.length].join()",
+            "1,1",
+        );
+    });
+}
+
+/// Web IDL §3.7.6: a null or undefined receiver is the global object, another
+/// non-Window is a TypeError.
+#[test]
+fn accessors_check_the_receiver() {
+    with_window(|vm| {
+        let mut names = vec![
+            "origin",
+            "isSecureContext",
+            "crossOriginIsolated",
+            "originAgentCluster",
+        ];
+        if cfg!(feature = "compat-webapi") {
+            names.extend(["status", "clientInformation"]);
+        }
+        for name in names {
+            let source = format!(
+                "const d = own('{name}');
+                 const out = [thrown(() => d.get.call({{}})), thrown(() => d.get.call(undefined)),
+                     thrown(() => d.get.call(null))];
+                 if (d.set) {{
+                     out.push(thrown(() => d.set.call({{}}, 'x')));
+                 }}
+                 out.join()"
+            );
+            let settable = matches!(name, "origin" | "status" | "clientInformation");
+            let expected = if settable {
+                "TypeError,nothing,nothing,TypeError"
+            } else {
+                "TypeError,nothing,nothing"
+            };
+            check(vm, &source, expected);
+        }
+    });
+}
+
+/// `[Replaceable]`: the assigned value becomes an own data property, without a
+/// conversion.
+#[test]
+fn replaceable_attributes_become_data_properties() {
+    with_window(|vm| {
+        let mut names = vec!["origin"];
+        if cfg!(feature = "compat-webapi") {
+            names.push("clientInformation");
+        }
+        for name in names {
+            let source = format!(
+                "{name} = 42;
+                 const d = own('{name}');
+                 [d.value === 42, d.writable, d.enumerable, d.configurable].join()"
+            );
+            check(vm, &source, "true,true,true,true");
+        }
+    });
+}
+
+/// A global `var` of the same name assigns through the setter.
+#[test]
+fn a_var_declaration_reaches_the_setter() {
+    with_window(|vm| {
+        check(vm, "var origin = 5; String(origin === 5)", "true");
+        #[cfg(feature = "compat-webapi")]
+        check(vm, "var status = 1; String(status === '1')", "true");
+    });
+}
+
+/// A read-only attribute refuses a strict write.
+#[test]
+fn read_only_attributes_refuse_writes() {
+    with_window(|vm| {
+        check(
+            vm,
+            "[thrown(() => { isSecureContext = 1; }),
+              thrown(() => { crossOriginIsolated = 1; }),
+              thrown(() => { originAgentCluster = 1; })].join()",
+            "TypeError,TypeError,TypeError",
+        );
+    });
+}
+
+/// `status` keeps the last string set, converted by ToString.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn status_keeps_the_last_string() {
+    with_window(|vm| {
+        check(
+            vm,
+            "const out = [status === ''];
+             status = 'a';
+             out.push(status, thrown(() => { status = Symbol(); }), status);
+             status = null;
+             out.push(status, typeof status);
+             out.join()",
+            "true,a,TypeError,a,null,string",
+        );
+    });
+}
+
+/// `clientInformation` answers the Navigator object, whatever `navigator` is.
+#[cfg(feature = "compat-webapi")]
+#[test]
+fn client_information_is_the_navigator_object() {
+    with_window(|vm| {
+        check(
+            vm,
+            "navigator.marker = 7;
+             const same = clientInformation === navigator;
+             delete globalThis.navigator;
+             String(same && typeof navigator === 'undefined')",
+            "true",
+        );
+        vm.inner.collect_garbage();
+        check(
+            vm,
+            "const filler = [];
+             for (let i = 0; i < 1000; i++) filler.push({ i });
+             String(clientInformation.marker === 7)",
+            "true",
+        );
+    });
+}
+
+/// HTML, set up a worker environment settings object: a `data:` worker's origin
+/// is opaque, any other has its creator's, which its script URL shares.
+#[test]
+fn worker_values() {
+    let source = "[self.origin, self.crossOriginIsolated].join()";
+    for (url, expected) in [
+        (WORKER_URL, "https://example.com,false"),
+        (
+            "https://example.com:8443/w.js",
+            "https://example.com:8443,false",
+        ),
+        ("data:text/plain,1", "null,false"),
+    ] {
+        with_worker_vm("", url, true, |vm| assert_eval_string(vm, source, expected));
+    }
+    with_service_worker_vm(|vm| {
+        assert_eval_string(vm, source, "https://example.com,false");
+    });
+}

@@ -428,6 +428,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 location_instance: None,
                 #[cfg(feature = "engine")]
+                navigator_instance: None,
+                #[cfg(feature = "engine")]
                 associated_document: None,
                 #[cfg(feature = "engine")]
                 visual_viewport_prototype: None,
@@ -910,6 +912,8 @@ impl Vm {
                 viewport: host::window_viewport::ViewportState::new(),
                 #[cfg(feature = "engine")]
                 window_name: initial_window_name,
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                window_status: initial_window_name,
                 #[cfg(feature = "engine")]
                 global_scope_kind,
                 #[cfg(feature = "engine")]

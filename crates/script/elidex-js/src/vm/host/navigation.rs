@@ -384,6 +384,18 @@ impl super::super::VmInner {
         })
     }
 
+    /// Whether the agent cluster of this realm's Window is origin-keyed. The
+    /// key of an opaque origin is that origin, as its site is (HTML, obtain a
+    /// site, step 1); a tuple origin's key is its site, since the engine reads
+    /// no `Origin-Agent-Cluster` header and keeps no key map per group (to come
+    /// with `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §5 req 1).
+    pub(crate) fn window_is_origin_keyed(&self) -> bool {
+        matches!(
+            self.document_origin(),
+            elidex_plugin::SecurityOrigin::Opaque(_)
+        )
+    }
+
     /// The referrer source of a request that this realm makes, before
     /// stripping (Referrer Policy §8.3 step 3, "client"); `None` for no
     /// referrer.

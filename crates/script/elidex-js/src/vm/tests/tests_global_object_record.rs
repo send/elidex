@@ -201,6 +201,13 @@ const STORAGE: &str = if cfg!(feature = "compat-webapi") {
     ""
 };
 
+/// The `Legacy` attributes of `Window`.
+const WINDOW_COMPAT_ATTRIBUTES: &str = if cfg!(feature = "compat-webapi") {
+    "status clientInformation"
+} else {
+    ""
+};
+
 /// Test-only probes of the install gate (`register_globals`).
 const PROBE: &str = if cfg!(feature = "compat-webapi") {
     "__a1LegacyProbe"
@@ -268,7 +275,16 @@ fn window_global_object_has_exactly_the_listed_properties() {
             ),
             ("-EC", &["crypto customElements"]),
             ("aE-", &["window document location top"]),
-            ("aEC", &[ACCESSOR_PROBE, "name", &window_handlers()]),
+            (
+                "aEC",
+                &[
+                    ACCESSOR_PROBE,
+                    "name",
+                    "origin isSecureContext crossOriginIsolated originAgentCluster",
+                    WINDOW_COMPAT_ATTRIBUTES,
+                    &window_handlers(),
+                ],
+            ),
         ],
     );
 }
@@ -283,7 +299,8 @@ fn worker_interfaces() -> [&'static str; 4] {
 }
 
 /// The members a worker shares through `WorkerGlobalScope`, on its prototype.
-const WORKER_SHARED: &str = "performance indexedDB caches self location navigator isSecureContext";
+const WORKER_SHARED: &str = "performance indexedDB caches self location navigator isSecureContext \
+    origin crossOriginIsolated";
 
 #[test]
 fn dedicated_worker_has_exactly_the_listed_properties() {
@@ -546,7 +563,8 @@ fn worker_scope_members_are_on_the_prototype() {
     check_workers(
         &format!(
             "const members = {OPERATIONS}.concat('performance', 'indexedDB', 'caches', 'crypto',
-                 'self', 'location', 'navigator', 'isSecureContext');
+                 'self', 'location', 'navigator', 'isSecureContext', 'origin',
+                 'crossOriginIsolated');
              const walked = [];
              for (const name in self) walked.push(name);
              ['fetch' in self, self.hasOwnProperty('fetch'),

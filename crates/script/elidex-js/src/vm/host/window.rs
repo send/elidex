@@ -24,14 +24,19 @@
 //! accessors (`self` / `parent` / `frames` / `frameElement` /
 //! `opener` / `length` / `closed`, WHATWG HTML §7.2.2).
 //!
-//! `window`, `document`, `location`, `top`, `name` and the event handler
-//! attributes are own accessors of `globalThis`
+//! `window`, `document`, `location`, `top`, `name`, `origin`,
+//! `isSecureContext`, `crossOriginIsolated`, `originAgentCluster`, the compat
+//! `status` / `clientInformation` pair and the event handler attributes are own
+//! accessors of `globalThis`
 //! ([`install_window_own_members`](crate::vm::VmInner::install_window_own_members)).
 //! `navigator`, `history` and `performance` are own data properties
 //! installed by their `register_*_global()` helpers.
 
 #![cfg(feature = "engine")]
 
+// Read only by the compat-webapi-gated installs.
+#[cfg(feature = "compat-webapi")]
+use elidex_plugin::WebApiSpecLevel;
 // Read only by the (compat-webapi-gated) Web Storage accessor install (A2).
 #[cfg(feature = "compat-webapi")]
 use elidex_script_session::web_storage_spec_level;
@@ -271,6 +276,85 @@ pub(super) fn native_window_set_name(
     Ok(JsValue::Undefined)
 }
 
+/// `origin` (HTML, `WindowOrWorkerGlobalScope`): the settings object's origin,
+/// serialized.
+fn native_window_get_origin(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "origin")?;
+    let origin = ctx.vm.document_origin().serialize();
+    Ok(JsValue::String(ctx.vm.strings.intern(&origin)))
+}
+
+fn native_window_get_is_secure_context(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "isSecureContext")?;
+    Ok(JsValue::Boolean(ctx.vm.window_is_secure_context()))
+}
+
+/// The engine reads neither COOP nor COEP, so the cross-origin isolation mode
+/// of every browsing context group is "none".
+fn native_window_get_cross_origin_isolated(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "crossOriginIsolated")?;
+    Ok(JsValue::Boolean(false))
+}
+
+fn native_window_get_origin_agent_cluster(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "originAgentCluster")?;
+    Ok(JsValue::Boolean(ctx.vm.window_is_origin_keyed()))
+}
+
+/// `status` (HTML `#dom-window-status`): the last string it was set to.
+#[cfg(feature = "compat-webapi")]
+fn native_window_get_status(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "status")?;
+    Ok(JsValue::String(ctx.vm.window_status))
+}
+
+#[cfg(feature = "compat-webapi")]
+fn native_window_set_status(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "status")?;
+    let val = args.first().copied().unwrap_or(JsValue::Undefined);
+    ctx.vm.window_status = coerce::to_string(ctx.vm, val)?;
+    Ok(JsValue::Undefined)
+}
+
+/// `clientInformation` (HTML, the `Window` IDL): the `Navigator` object,
+/// whatever the `navigator` property holds now.
+#[cfg(feature = "compat-webapi")]
+fn native_window_get_client_information(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "clientInformation")?;
+    Ok(ctx
+        .vm
+        .navigator_instance
+        .map_or(JsValue::Undefined, JsValue::Object))
+}
+
 /// The setter of every `[Replaceable]` attribute, whose name is the bound key:
 /// Web IDL §3.7.6, attribute setter, step 4.5.5 does CreateDataPropertyOrThrow
 /// on the Window, without converting the value.
@@ -374,29 +458,7 @@ impl VmInner {
         for &(name, getter, ref setter) in WINDOW_ACCESSORS {
             let name_sid = self.strings.intern(name);
             let getter = self.create_native_function(&format!("get {name}"), getter);
-            let set_name = format!("set {name}");
-            let setter = match *setter {
-                WindowSetter::NoSetter => None,
-                WindowSetter::Replaceable => Some(self.create_native_function_bound(
-                    &set_name,
-                    native_window_set_replaceable,
-                    name_sid,
-                )),
-                WindowSetter::Native(f) => Some(self.create_native_function(&set_name, f)),
-            };
-            if let Some(setter) = setter {
-                self.define_shaped_property(
-                    setter,
-                    PropertyKey::String(self.well_known.length),
-                    PropertyValue::Data(JsValue::Number(1.0)),
-                    shape::PropertyAttrs {
-                        writable: false,
-                        enumerable: false,
-                        configurable: true,
-                        is_accessor: false,
-                    },
-                );
-            }
+            let setter = self.create_window_setter(name, setter);
             self.define_shaped_property(
                 proto_id,
                 PropertyKey::String(name_sid),
@@ -409,12 +471,43 @@ impl VmInner {
         }
     }
 
+    /// The setter function of the attribute `name`, whose `length` is 1.
+    fn create_window_setter(&mut self, name: &str, setter: &WindowSetter) -> Option<ObjectId> {
+        let set_name = format!("set {name}");
+        let setter = match *setter {
+            WindowSetter::NoSetter => return None,
+            WindowSetter::Replaceable => {
+                let name_sid = self.strings.intern(name);
+                self.create_native_function_bound(
+                    &set_name,
+                    native_window_set_replaceable,
+                    name_sid,
+                )
+            }
+            WindowSetter::Native(f) => self.create_native_function(&set_name, f),
+        };
+        self.define_shaped_property(
+            setter,
+            PropertyKey::String(self.well_known.length),
+            PropertyValue::Data(JsValue::Number(1.0)),
+            shape::PropertyAttrs {
+                writable: false,
+                enumerable: false,
+                configurable: true,
+                is_accessor: false,
+            },
+        );
+        Some(setter)
+    }
+
     /// Define the own accessor properties of a Window's global object:
     /// `window`, `document`, `location` and `top`, which are
-    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name` and the event
-    /// handler attributes. Web IDL §3.8 puts the regular members of a
-    /// `[Global]` interface on the object itself; these are own so that a
-    /// script's global declaration meets the real descriptor.
+    /// `[LegacyUnforgeable]` in the HTML §7.2.2 IDL, then `name`, the
+    /// attributes of [`WINDOW_OWN_ACCESSORS`] and, with compat, of
+    /// `WINDOW_COMPAT_OWN_ACCESSORS`, and the event handler attributes.
+    /// Web IDL §3.8 puts the regular members of a `[Global]` interface on the
+    /// object itself; these are own so that a script's global declaration
+    /// meets the real descriptor.
     pub(in crate::vm) fn install_window_own_members(&mut self) {
         type Unforgeable = (
             &'static str,
@@ -445,10 +538,11 @@ impl VmInner {
             ("top", native_window_get_top, None, None),
         ];
         for (name, getter, setter, answer) in unforgeable {
+            let setter = setter.map_or(WindowSetter::NoSetter, WindowSetter::Native);
             let getter = self.define_window_accessor(
                 name,
                 getter,
-                setter,
+                &setter,
                 shape::PropertyAttrs::WEBIDL_UNFORGEABLE_ACCESSOR,
             );
             if let ObjectKind::NativeFunction(native) = &mut self.get_object_mut(getter).kind {
@@ -458,9 +552,14 @@ impl VmInner {
         self.define_window_accessor(
             "name",
             native_window_get_name,
-            Some(native_window_set_name),
+            &WindowSetter::Native(native_window_set_name),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
+        self.define_window_attributes(WINDOW_OWN_ACCESSORS);
+        #[cfg(feature = "compat-webapi")]
+        if self.installs(WebApiSpecLevel::Legacy) {
+            self.define_window_attributes(WINDOW_COMPAT_OWN_ACCESSORS);
+        }
         // Event-handler IDL attributes (WHATWG HTML §8.1.8.2.1): Window
         // mixes in GlobalEventHandlers + WindowEventHandlers.  Both
         // target the Window entity directly (`entity_from_this(window)`),
@@ -476,15 +575,27 @@ impl VmInner {
         );
     }
 
+    /// Define regular attributes of `Window` on the global object.
+    fn define_window_attributes(&mut self, attributes: &[WindowAttribute]) {
+        for &(name, getter, ref setter) in attributes {
+            self.define_window_accessor(
+                name,
+                getter,
+                setter,
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+        }
+    }
+
     fn define_window_accessor(
         &mut self,
         name: &str,
         getter: super::super::NativeFn,
-        setter: Option<super::super::NativeFn>,
+        setter: &WindowSetter,
         attrs: shape::PropertyAttrs,
     ) -> ObjectId {
         let getter = self.create_native_function(&format!("get {name}"), getter);
-        let setter = setter.map(|f| self.create_native_function(&format!("set {name}"), f));
+        let setter = self.create_window_setter(name, setter);
         let key = self.strings.intern(name);
         self.define_global_property(
             key,
@@ -541,6 +652,49 @@ enum WindowSetter {
     /// Setter steps of the attribute's own.
     Native(super::super::NativeFn),
 }
+
+/// A `Window` attribute: its name, getter and setter.
+type WindowAttribute = (&'static str, super::super::NativeFn, WindowSetter);
+
+/// Own accessors of the global object, so that a script's global declaration
+/// of one of the names reaches its setter (Web IDL §3.8).
+const WINDOW_OWN_ACCESSORS: &[WindowAttribute] = &[
+    (
+        "origin",
+        native_window_get_origin,
+        WindowSetter::Replaceable,
+    ),
+    (
+        "isSecureContext",
+        native_window_get_is_secure_context,
+        WindowSetter::NoSetter,
+    ),
+    (
+        "crossOriginIsolated",
+        native_window_get_cross_origin_isolated,
+        WindowSetter::NoSetter,
+    ),
+    (
+        "originAgentCluster",
+        native_window_get_origin_agent_cluster,
+        WindowSetter::NoSetter,
+    ),
+];
+
+/// The same for the `Legacy` attributes.
+#[cfg(feature = "compat-webapi")]
+const WINDOW_COMPAT_OWN_ACCESSORS: &[WindowAttribute] = &[
+    (
+        "status",
+        native_window_get_status,
+        WindowSetter::Native(native_window_set_status),
+    ),
+    (
+        "clientInformation",
+        native_window_get_client_information,
+        WindowSetter::Replaceable,
+    ),
+];
 
 // The accessors on `Window.prototype`, apart from Web Storage's gated pair.
 // `pageXOffset` / `pageYOffset` are spec aliases for `scrollX` / `scrollY`;
