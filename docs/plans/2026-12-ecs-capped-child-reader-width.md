@@ -143,9 +143,9 @@ Keep both streaming iterators allocation-free with their physical step budget.
 - Remove the old accessor, migrate callers and comments (§5.5), correct the
   umbrella §1.3 and tidx §0.1 names, and remove the obsolete tool entry.
   Run the render constructs ratchet suite and verify all four affected crates.
-- Reapply the former physical width limit to the list walk for W7b, E9,
-  W9, W1, W4, W9b and W10 (§7). The iterator-only M1 no longer reaches
-  lists that have their own cycle check.
+- Reapply the former physical width limit to the list walk. Check that
+  W7b, E9, W9 and W9b detect the truncation (§7). The iterator-only M1
+  no longer reaches lists that have their own cycle check.
 - Close the slot on landing after checking the ledger against these items.
   The depth budget and reverse traversal work in §0.3 remain separate.
 
@@ -759,8 +759,11 @@ PM judges from the numbers. No ceiling is set in advance.
   has at most `world.len() − 1` members); not run.
 
 **Every PR-1 cell is killed by PR-1's own mutants** (PM 1572: PR-1's own mutants must kill PR-1's own cells). The
-adopted `tidx` cells are the one accepted exception: they are killed after PR-2's rename (PM 1572; §7 "Adopted from
-`tidx`").
+adopted `tidx` cells have separate expectations for the PR-2 list limit (§1.1).
+W7b and E9 read a child span. W9 and W9b use the list to find the insertion reference.
+These cases should fail. W1, W4 and W10 should stay green because length uses the
+stored count and positions use the preceding sibling walk (`range/mod.rs`, `node_length`
+and `child_index`). Neither read depends on the collected list.
 
 | Cell | Killed by |
 |---|---|
