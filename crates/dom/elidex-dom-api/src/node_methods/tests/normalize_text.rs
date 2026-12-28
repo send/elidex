@@ -738,3 +738,63 @@ mod prefix_trace {
         check_trace(&[Some(65), None, Some(66), None, Some(67)]);
     }
 }
+
+fn normalize_generated_case(parts: &[&str]) {
+    use crate::range::{registered, Range};
+    use elidex_css::{parse_stylesheet, Origin};
+    use elidex_plugin::Size;
+    let (mut dom, mut session) = setup();
+    let doc = dom.create_document_root();
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, host));
+    let nodes: Vec<_> = parts
+        .iter()
+        .map(|s| dom.create_text_ownerless_fixture(*s))
+        .collect();
+    assert!(dom.insert_children_before(host, &nodes, None));
+    let css = parse_stylesheet(
+        "div::before {content:'L'} div::after {content:'R'}",
+        Origin::Author,
+    );
+    elidex_style::resolve_styles(&mut dom, &[&css], Size::new(800.0, 600.0));
+    let physical = dom.children(host);
+    assert_eq!(physical.len(), nodes.len() + 2);
+    let before = physical[0];
+    let after = *physical.last().unwrap();
+    let last = *nodes.last().unwrap();
+    let last_len = parts.last().unwrap().encode_utf16().count();
+    let mut range = Range::new(last);
+    range.set_end(last, last_len);
+    let live = registered(&mut dom, range);
+    Normalize.invoke(host, &[], &mut session, &mut dom).unwrap();
+    let mut authored = Vec::new();
+    dom.visit_authored_children(host, |node| authored.push(node));
+    let data = parts.concat();
+    let total = data.encode_utf16().count();
+    assert_eq!(dom.child_text_content(host), data.as_str());
+    let range = live.read(&dom).unwrap();
+    assert_eq!(authored, [nodes[0]]);
+    assert_eq!(dom.children(host), [before, nodes[0], after]);
+    assert_eq!(dom.world().get::<&TextContent>(before).unwrap().0, "L");
+    assert_eq!(dom.world().get::<&TextContent>(after).unwrap().0, "R");
+    assert_eq!(
+        (range.start_container, range.start_offset),
+        (nodes[0], total - last_len)
+    );
+    assert_eq!((range.end_container, range.end_offset), (nodes[0], total));
+}
+
+#[test]
+fn normalize_generated_single() {
+    normalize_generated_case(&["A"]);
+}
+
+#[test]
+fn normalize_generated_pair() {
+    normalize_generated_case(&["A", "B"]);
+}
+
+#[test]
+fn normalize_generated_empty() {
+    normalize_generated_case(&["😀", "", "BC"]);
+}

@@ -54,9 +54,8 @@ fn adjust_ranges_for_removal_container_is_removed() {
 
 #[test]
 fn adjust_ranges_for_removal_descendant_container_collapses() {
-    // WHATWG DOM §5.6 live range pre-remove steps 4–7: boundaries whose
-    // container is an inclusive descendant of the removed node must
-    // collapse to (parent, index), not just direct-equality containers.
+    // DOM §4.2.3 remove step 3 invokes §5.6 live range pre-remove steps 4–7.
+    // Boundaries inside the removed subtree collapse to (parent, index).
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
     let section = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -170,7 +169,7 @@ fn adjust_ranges_for_replace_data_collapse_inside_splice() {
 
 #[test]
 fn adjust_ranges_for_replace_data_shift_past_splice() {
-    // DOM §4.10 steps 10–11 shift start and end strictly beyond the removed span by
+    // DOM §4.10 “replace data” steps 10–11 shift start and end strictly beyond the removed span by
     // `new_data_len - count`. Replace (offset=1, count=3, new_data=3)
     // → boundary at off=5 stays at 5 (delta=0).
     // Replace (offset=1, count=3, new_data=5) → boundary at off=5
@@ -256,74 +255,51 @@ fn adjust_ranges_for_split_text_migrates_past_offset() {
     assert_eq!(ranges[0].end_offset, 3);
 }
 
-#[test]
-fn adjust_ranges_for_normalize_merge_migrates_merged_child() {
-    // DOM §4.4 normalize() steps 6–7: a boundary on merged_child at off moves to
-    // (prev, prev_old_len + off). prev_old_len = 5 ("hello").
+fn normalize_points(on_child: bool, start: usize, end: usize) -> (Range, Entity, Entity) {
+    use crate::node_methods::Normalize;
+    use elidex_script_session::{DomApiHandler, SessionCore};
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
-    let prev = dom.create_text_ownerless_fixture("helloworld"); // post-merge state
-    let merged = dom.create_text_ownerless_fixture(""); // post-merge empty, pre-detach
-    dom.append_child(parent, prev);
-    dom.append_child(parent, merged);
+    let prev = dom.create_text_ownerless_fixture("hello");
+    let merged = dom.create_text_ownerless_fixture("world");
+    let trailing = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.insert_children_before(parent, &[prev, merged, trailing], None));
+    let container = if on_child { merged } else { parent };
+    let mut range = Range::new(container);
+    range.set_start(container, start);
+    range.set_end(container, end);
+    let live = registered(&mut dom, range);
+    Normalize
+        .invoke(parent, &[], &mut SessionCore::new(), &mut dom)
+        .unwrap();
+    assert_eq!(dom.children(parent), [prev, trailing]);
+    assert_eq!(dom.child_text_content(parent), "helloworld");
+    (live.read(&dom).unwrap(), parent, prev)
+}
 
-    let mut r = Range::new(merged);
-    r.set_start(merged, 2);
-    r.set_end(merged, 4);
-    let mut ranges = [r];
-    super::adjust_ranges_for_normalize_merge(&mut ranges, merged, prev, 5, Some(parent), Some(1));
-
-    // Boundary migrated to (prev, 5 + off).
-    assert_eq!(ranges[0].start_container, prev);
-    assert_eq!(ranges[0].start_offset, 7);
-    assert_eq!(ranges[0].end_container, prev);
-    assert_eq!(ranges[0].end_offset, 9);
+#[test]
+fn adjust_ranges_for_normalize_merge_migrates_merged_child() {
+    // DOM §4.4 normalize() steps 6–7 add the survivor's original length.
+    let (range, _, prev) = normalize_points(true, 2, 4);
+    assert_eq!((range.start_container, range.start_offset), (prev, 7));
+    assert_eq!((range.end_container, range.end_offset), (prev, 9));
 }
 
 #[test]
 fn adjust_ranges_for_normalize_merge_parent_boundary_at_merged_idx() {
-    // Parent boundary AT merged_child's index migrates to (prev,
-    // prev_old_len) — the merge splice point.
-    let mut dom = EcsDom::new();
-    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
-    let prev = dom.create_text_ownerless_fixture("helloworld");
-    let merged = dom.create_text_ownerless_fixture("");
-    dom.append_child(parent, prev);
-    dom.append_child(parent, merged);
-
-    let mut r = Range::new(parent);
-    r.set_start(parent, 1);
-    r.set_end(parent, 1);
-    let mut ranges = [r];
-    super::adjust_ranges_for_normalize_merge(&mut ranges, merged, prev, 5, Some(parent), Some(1));
-
-    assert_eq!(ranges[0].start_container, prev);
-    assert_eq!(ranges[0].start_offset, 5);
-    assert_eq!(ranges[0].end_container, prev);
-    assert_eq!(ranges[0].end_offset, 5);
+    // DOM §4.4 normalize() steps 8–9 migrate the parent boundary before removal.
+    let (range, _, prev) = normalize_points(false, 1, 1);
+    assert_eq!((range.start_container, range.start_offset), (prev, 5));
+    assert_eq!((range.end_container, range.end_offset), (prev, 5));
 }
 
 #[test]
 fn adjust_ranges_for_normalize_merge_parent_boundary_past_merged_idx() {
-    // Parent boundary AT idx > merged_child_index → decrement (parent
-    // loses one child).
-    let mut dom = EcsDom::new();
-    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
-    let prev = dom.create_text_ownerless_fixture("helloworld");
-    let merged = dom.create_text_ownerless_fixture("");
-    let trailing = dom.create_element_ownerless_fixture("span", Attributes::default());
-    dom.append_child(parent, prev);
-    dom.append_child(parent, merged);
-    dom.append_child(parent, trailing);
-
-    let mut r = Range::new(parent);
-    r.set_start(parent, 3);
-    r.set_end(parent, 3);
-    let mut ranges = [r];
-    super::adjust_ranges_for_normalize_merge(&mut ranges, merged, prev, 5, Some(parent), Some(1));
-
-    assert_eq!(ranges[0].start_offset, 2);
-    assert_eq!(ranges[0].end_offset, 2);
+    // DOM §4.4 normalize() step 10 invokes §4.2.3 remove step 3.
+    // §5.6 live range pre-remove steps 6–7 decrement later offsets once.
+    let (range, parent, _) = normalize_points(false, 3, 3);
+    assert_eq!((range.start_container, range.start_offset), (parent, 2));
+    assert_eq!((range.end_container, range.end_offset), (parent, 2));
 }
 
 #[test]
