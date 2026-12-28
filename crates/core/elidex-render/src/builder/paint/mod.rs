@@ -748,7 +748,7 @@ pub(crate) fn find_nearest_layout_box(dom: &EcsDom, entity: Entity) -> Option<La
         if let Ok(lb) = dom.world().get::<&LayoutBox>(current) {
             return Some((*lb).clone());
         }
-        current = dom.get_parent(current)?;
+        current = elidex_layout_block::helpers::box_parent_of_reached_child(dom, current)?;
     }
     None
 }

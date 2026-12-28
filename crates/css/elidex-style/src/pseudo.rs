@@ -2,7 +2,7 @@
 
 use elidex_css::media::MediaEnvironment;
 use elidex_css::PseudoElement;
-use elidex_ecs::{EcsDom, Entity, PseudoElementMarker};
+use elidex_ecs::{BackgroundOwner, EcsDom, Entity, PseudoElementMarker};
 use elidex_plugin::{ComputedStyle, ContentValue, Display};
 
 use crate::cascade::collect_and_cascade_pseudo;
@@ -64,11 +64,11 @@ pub(crate) fn generate_pseudo_entity(
     let owner = dom.node_document_for_new_nodes(entity);
     let pe_entity = dom.create_text_with_owner(String::new(), owner);
     dom.put_style_output(pe_entity, pe_style);
-    let _ = dom.world_mut().insert_one(
+    let _ = dom.world_mut().insert(
         pe_entity,
         match pseudo {
-            PseudoElement::Before => PseudoElementMarker::Before,
-            PseudoElement::After => PseudoElementMarker::After,
+            PseudoElement::Before => (PseudoElementMarker::Before, BackgroundOwner::before(entity)),
+            PseudoElement::After => (PseudoElementMarker::After, BackgroundOwner::after(entity)),
         },
     );
 

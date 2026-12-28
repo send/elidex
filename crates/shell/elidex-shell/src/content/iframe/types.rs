@@ -190,7 +190,7 @@ impl IframeEntry {
 /// Context from the parent document needed to load an iframe.
 pub struct IframeLoadContext<'a> {
     pub(super) activation: crate::DocumentActivation,
-    pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(super) transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
     /// The referrer source of the parent document (Referrer Policy §8.3 step 3,
@@ -205,10 +205,10 @@ pub struct IframeLoadContext<'a> {
     /// the frame's Document takes.
     pub top_level_creation_url: url::Url,
     /// Shared font database.
-    pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
+    pub font_db: std::sync::Arc<elidex_text::FontDatabase>,
     /// The parent document's network handle. What a frame loads with, and what the
     /// handles of its documents are siblings of, is chosen in `load_iframe`.
-    pub network_handle: &'a std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    pub network_handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     /// The parent document's cookie jar.
     pub cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
     /// The parent document's `localStorage` backend, which is process-wide
@@ -217,7 +217,7 @@ pub struct IframeLoadContext<'a> {
     /// Iframe nesting depth (for `MAX_IFRAME_DEPTH` enforcement).
     pub depth: usize,
     /// Shared CSS property registry.
-    pub registry: &'a std::sync::Arc<elidex_plugin::CssPropertyRegistry>,
+    pub registry: std::sync::Arc<elidex_plugin::CssPropertyRegistry>,
     /// The parent's current device facts (dppx / color-scheme / geometry). These are **window /
     /// display** facts (the same for every browsing context sharing the output device),
     /// not iframe-box facts, so a sub-frame inherits the parent's — unlike the iframe's

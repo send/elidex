@@ -895,3 +895,90 @@ fn propagated_break_values() {
         "should propagate break-after from last row"
     );
 }
+
+fn slotted_group(display: Display) -> (EcsDom, elidex_ecs::Entity, Vec<crate::RowInfo>) {
+    use elidex_ecs::ShadowRootMode;
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, host));
+    let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let group = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    assert!(dom.append_child(shadow, group));
+    dom.world_mut()
+        .insert_one(
+            group,
+            ComputedStyle {
+                display,
+                position: elidex_plugin::Position::Relative,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let row = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    assert!(dom.append_child(host, row));
+    dom.world_mut()
+        .insert_one(
+            row,
+            ComputedStyle {
+                display: Display::TableRow,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    dom.prepare_slot_projections();
+    let rows = crate::grid::collect_all_rows(&mut dom, &[group], &[]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].entity, row);
+    assert_eq!(rows[0].group, Some(group));
+    (dom, group, rows)
+}
+
+#[test]
+fn box_parent_owns_positioned_rows_through_a_slot() {
+    let (dom, group, rows) = slotted_group(Display::TableHeaderGroup);
+    let owners = crate::structure::positioned_row_owners(&dom, &rows, rows.len());
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0].entity, group);
+}
+
+#[test]
+fn box_parent_counts_slotted_header_and_footer_in_continuations() {
+    for header in [true, false] {
+        let (mut dom, group, mut rows) = slotted_group(if header {
+            Display::TableHeaderGroup
+        } else {
+            Display::TableFooterGroup
+        });
+        let table = dom.create_element_ownerless_fixture("table", Attributes::default());
+        for _ in 0..3 {
+            let entity = dom.create_element_ownerless_fixture("tr", Attributes::default());
+            rows.push(crate::RowInfo {
+                entity,
+                group: None,
+                group_end_row: 4,
+            });
+        }
+        if !header {
+            rows.rotate_left(1);
+        }
+        let (token, _, _) = crate::fragment::compute_table_fragmentation(
+            &dom,
+            table,
+            &rows,
+            &[20.; 4],
+            0.,
+            FragmentainerContext {
+                available_block_size: 85.,
+                fragmentation_type: FragmentationType::Column,
+            },
+            1,
+            header.then_some(group),
+            (!header).then_some(group),
+        );
+        assert!(matches!(
+            token.and_then(|t| t.mode_data),
+            Some(BreakTokenData::Table { row_index: 3, .. })
+        ));
+    }
+}

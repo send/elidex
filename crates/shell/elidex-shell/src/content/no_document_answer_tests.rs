@@ -247,7 +247,7 @@ fn a_frame_thread_keeps_its_document_for_an_answer_without_one() {
             &capture_routes().0,
             &SecurityOrigin::from_url(&base()),
             |url, viewport, grant, inputs, storage| {
-                crate::document_activation::build_url_with_handle(
+                crate::document_activation::prepare_url_with_handle(
                     url,
                     viewport,
                     grant,

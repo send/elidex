@@ -352,7 +352,7 @@ and style rules that BX-3 and BX-4 will call from there.
 | Component | On | Content |
 |---|---|---|
 | `BoxRelation` (NEW) | each member | the box parent (none on the root) and the ordered box children, as one shared immutable slice |
-| `BoxProvenance` (NEW) | each member | `Principal`. BX-3 adds `Pseudo` and `PseudoBoxes`, BX-4 `Anonymous` |
+| `BoxProvenance` (NEW) | each member | `Principal`. BX-3 adds `Pseudo` and `PseudoBoxes`, BX-4 `Anonymous`. The BX-3 producer also writes `BackgroundOwner` so image reconciliation keeps its current input. |
 | `BoxStamp` (NEW) | the rendering root | the tree version and the style generation it was built from |
 
 All three types are private to the crate. Reading goes through a view:

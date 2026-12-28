@@ -15,7 +15,10 @@ mod images;
 mod script_state;
 
 pub use elidex_plugin::NavigableId;
-pub use images::{BackgroundSource, ImageAttempt, ImageRef, ParsedImageBatch};
+pub use images::{
+    BackgroundChanges, BackgroundOwner, BackgroundSource, ImageAttempt, ImageCompletions, ImageRef,
+    ParsedImageBatch,
+};
 
 /// The placeholder `about:blank` base URL used while
 /// `#11-document-base-url` slot is pending (no real
