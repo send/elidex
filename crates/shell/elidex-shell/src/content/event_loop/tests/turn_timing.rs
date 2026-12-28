@@ -81,7 +81,8 @@ fn row(
         act(&mut page, n);
         page.turn();
     }
-    let time = start.elapsed().as_secs_f64() * 1e6 / count as f64;
+    let turns = u32::try_from(count).unwrap();
+    let time = start.elapsed().as_secs_f64() * 1e6 / f64::from(turns);
     eprintln!("{name}: {time:.2} us a turn, {count} turns");
 }
 
@@ -144,10 +145,10 @@ fn turn_timing() {
     row("timer-in-frame", 40, ticking_frame, |_, _| {});
     row("timer-in-page", 40, ticking_page, |_, _| {});
     row("click-in-page", 40, with_frame, |page, _| {
-        page.send(click(200.))
+        page.send(click(200.));
     });
     row("click-in-frame", 40, with_frame, |page, _| {
-        page.send(click(50.))
+        page.send(click(50.));
     });
     row("idle-0-targets", 20_000, || observed(0), |_, _| {});
     row("idle-1000-targets", 2_000, || observed(1_000), |_, _| {});
