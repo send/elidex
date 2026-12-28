@@ -619,7 +619,7 @@ fn intrinsic_flex_gap_keeps_the_fixed_term() {
         None,
         "div",
         with(Display::Flex, |s| {
-            s.column_gap = elidex_plugin::Gap::Value(gap)
+            s.column_gap = elidex_plugin::Gap::Value(gap);
         }),
     );
     ib(&mut dom, d, 20.);

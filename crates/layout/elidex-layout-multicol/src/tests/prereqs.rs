@@ -342,10 +342,10 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
         FormattingDispatch::new(layout_child_nested, compute_block_intrinsic),
     );
 
-    // Outer 600 wide / 2 columns → outer column width 300; the nested multicol sits
+    // Outer 600 wide / 2 columns → outer column width 292; the nested multicol sits
     // in outer column 1, so its content (and its grandchild's box fragments) are
-    // offset by ~300. The grandchild's first nested-column fragment must therefore
-    // be at x ≳ 300, NOT at x≈0.
+    // offset by ~308. The grandchild's first nested-column fragment must therefore
+    // be at x ≳ 308, NOT at x≈0.
     let frags = box_fragment_cols(&dom, gspan);
     assert_eq!(
         frags.len(),
@@ -354,7 +354,7 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
     );
     assert!(
         frags[0].1 >= 290.0,
-        "nested grandchild's fragments are in outer column 1 (x≈300, not 0), got {}",
+        "nested grandchild's fragments are in outer column 1 (x≈308, not 0), got {}",
         frags[0].1
     );
 }
@@ -384,8 +384,8 @@ fn p3_deferred_whole_child_is_in_its_column_without_a_fragment() {
     let input = make_input(&font_db);
     layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
-    // Container 600 wide, 2 columns, gap 0 → column width 300. B is deferred whole
-    // to column 1, so its single LayoutBox sits at x≈300.
+    // Container 600 wide, 2 columns, gap 16 → column width 292. B is deferred whole
+    // to column 1, so its single LayoutBox sits at x≈308.
     let b_x = dom
         .world()
         .get::<&LayoutBox>(b)
@@ -394,8 +394,8 @@ fn p3_deferred_whole_child_is_in_its_column_without_a_fragment() {
         .origin
         .x;
     assert!(
-        (b_x - 300.0).abs() < 1.0,
-        "deferred-whole B at column-1 offset x≈300, got {b_x}"
+        (b_x - 308.0).abs() < 1.0,
+        "deferred-whole B at column-1 offset x≈308, got {b_x}"
     );
     assert_eq!(
         box_fragment_cols(&dom, b).len(),

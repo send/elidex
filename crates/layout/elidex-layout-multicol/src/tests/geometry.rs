@@ -585,6 +585,7 @@ fn multicol_3c3_used_width_floor_and_placement() {
             height: Dimension::Length(10.),
             column_width: width.clone(),
             column_count: count,
+            column_gap: elidex_plugin::Gap::Value(Dimension::ZERO),
             column_fill: ColumnFill::Auto,
             ..ComputedStyle::default()
         };
