@@ -230,6 +230,30 @@ fn a_scroll_by_script_is_in_the_list_of_its_turn() {
     assert_eq!(list_offset(&page), Some(100.));
 }
 
+/// C8i: the document has the scroll state of the layout that followed the script, whether that
+/// layout clamped the offset or not. `scrollIntoView` reads the sizes there.
+#[test]
+fn a_scroll_by_script_leaves_the_document_the_new_sizes() {
+    for (to, clamped) in [(100., false), (99_999., true)] {
+        let (mut state, _browser, _) = shown("<p>x</p>");
+        let script = format!(
+            "const tall = document.createElement('div');
+             tall.style.height = '3000px';
+             document.body.appendChild(tall);
+             window.scrollTo(0, {to});"
+        );
+        eval(&mut state.pipeline, &script);
+        turn(&mut state);
+
+        let document = state.pipeline.document;
+        let world = state.pipeline.dom.world();
+        let told = world.get::<&elidex_ecs::ScrollState>(document).unwrap();
+        assert!(told.scroll_size.height >= 3000., "{told:?}");
+        assert_eq!(told.scroll_offset.y < to, clamped, "{told:?}");
+        assert_eq!(*told, state.viewport_scroll);
+    }
+}
+
 /// R10: inline mode loads no frame. Its picture has the reference and an empty table. R2
 /// has the drawing half.
 #[test]
