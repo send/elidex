@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, TryRecvError};
 use elidex_ecs::{EcsDom, Entity, ImageAttempt, ParsedImageBatch};
-use elidex_net::broker::{FamilyRegistration, FetchEvent, NetworkFamily, NetworkHandle};
+use elidex_net::broker::{FetchEvent, NetworkHandle, NetworkRetirement, RetirementRegistration};
 use url::Url;
 
 use crate::loader::{display_reference, is_ok_status};
@@ -58,7 +58,7 @@ impl<'a> Parsed<'a> {
 
 struct Driver {
     // Clear the table before dropping the owner reference or queued tasks.
-    _registration: FamilyRegistration,
+    _registration: RetirementRegistration,
     jobs: Arc<cpu::Jobs>,
     rows: Vec<Row>,
     transport: Transport,
@@ -84,11 +84,11 @@ enum Notice {
 }
 
 impl Driver {
-    fn new(family: NetworkFamily) -> Self {
+    fn new(retirement: NetworkRetirement) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let jobs = cpu::Jobs::new(family, tx);
+        let jobs = cpu::Jobs::new(retirement, tx);
         Self {
-            _registration: jobs.family.register_table(&jobs),
+            _registration: jobs.retirement.register_table(&jobs),
             jobs,
             rows: Vec::new(),
             transport: Transport::default(),
@@ -271,7 +271,7 @@ impl Driver {
         budget: usize,
     ) -> Progress {
         for _ in 0..budget {
-            if self.jobs.family.retired() {
+            if self.jobs.retirement.retired() {
                 // Publication can still return its document after forced close.
                 // No worker remains responsible for settling these attempts.
                 for row in &self.rows {
@@ -347,9 +347,11 @@ pub(super) fn load_images(dom: &mut EcsDom, document: Entity, base: &Url, main: 
     if sources.is_empty() {
         return;
     }
-    let family = main.family();
-    for row in Driver::new(family.clone()).drive(dom, main, Parsed::new(document, base, &sources)) {
-        if family.retired() {
+    let retirement = main.retirement();
+    for row in
+        Driver::new(retirement.clone()).drive(dom, main, Parsed::new(document, base, &sources))
+    {
+        if retirement.retired() {
             break;
         }
         let failed = dom

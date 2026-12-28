@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
 use elidex_ecs::ImageData;
-use elidex_net::broker::{FamilyTable, NetworkFamily};
+use elidex_net::broker::{NetworkRetirement, RetirementTable};
 use url::Url;
 
 use crate::image_decode::decode_image;
@@ -62,12 +62,12 @@ struct Payloads {
 }
 
 pub(super) struct Jobs {
-    pub(super) family: NetworkFamily,
+    pub(super) retirement: NetworkRetirement,
     sender: Sender<Event>,
     payloads: Mutex<Payloads>,
 }
 
-impl FamilyTable for Jobs {
+impl RetirementTable for Jobs {
     fn depart(&self) {
         let unread = std::mem::replace(
             &mut *self.lock(),
@@ -87,9 +87,9 @@ impl FamilyTable for Jobs {
 }
 
 impl Jobs {
-    pub(super) fn new(family: NetworkFamily, sender: Sender<Event>) -> Arc<Self> {
+    pub(super) fn new(retirement: NetworkRetirement, sender: Sender<Event>) -> Arc<Self> {
         Arc::new(Self {
-            family,
+            retirement,
             sender,
             payloads: Mutex::default(),
         })
@@ -103,7 +103,7 @@ impl Jobs {
 
     fn input(&self, row: usize) -> Option<Input> {
         let mut data = self.lock();
-        if data.departed || self.family.retired() {
+        if data.departed || self.retirement.retired() {
             return None;
         }
         let pos = data.inputs.iter().position(|(i, _)| *i == row)?;
@@ -112,7 +112,7 @@ impl Jobs {
 
     pub(super) fn image(&self, row: usize) -> Option<ImageData> {
         let mut data = self.lock();
-        if data.departed || self.family.retired() {
+        if data.departed || self.retirement.retired() {
             return None;
         }
         let pos = data.images.iter().position(|(i, _)| *i == row)?;
@@ -122,7 +122,7 @@ impl Jobs {
     fn finish(&self, row: usize, result: Option<ImageData>) {
         if let Some(image) = result {
             let mut data = self.lock();
-            if data.departed || self.family.retired() {
+            if data.departed || self.retirement.retired() {
                 return;
             }
             data.images.push((row, image));
@@ -229,7 +229,7 @@ pub(super) struct Task {
 impl Task {
     pub(super) fn new(jobs: &Arc<Jobs>, input: Input, row: usize) -> Option<Arc<Self>> {
         let mut data = jobs.lock();
-        if data.departed || jobs.family.retired() {
+        if data.departed || jobs.retirement.retired() {
             return None;
         }
         data.inputs.push((row, input));
@@ -292,8 +292,8 @@ mod tests {
     fn late_pixels_do_not_survive_retirement_or_owner_departure() {
         for end in [true, false] {
             let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-            let main = process.create_renderer_handle();
-            let mut driver = super::super::Driver::new(main.family());
+            let (root, main) = process.create_root();
+            let mut driver = super::super::Driver::new(main.retirement());
             driver.manual = true;
             let body = bytes::Bytes::from(vec![1, 2, 3]);
             driver.enqueue(1, Input::Body(body.clone()));
@@ -306,7 +306,7 @@ mod tests {
                 pixels: elidex_ecs::Blob::new(owner),
             };
             if end {
-                process.end_family(main.family());
+                root.end();
             } else {
                 drop(driver);
             }
@@ -327,8 +327,8 @@ mod tests {
         };
         let first = take();
         let second = take();
-        let family = elidex_net::broker::NetworkHandle::disconnected().family();
-        let table = Jobs::new(family, tx);
+        let retirement = elidex_net::broker::NetworkHandle::disconnected().retirement();
+        let table = Jobs::new(retirement, tx);
         let jobs: Vec<_> = (0..4)
             .map(|i| Task::new(&table, Input::Body(bytes::Bytes::new()), i).unwrap())
             .collect();

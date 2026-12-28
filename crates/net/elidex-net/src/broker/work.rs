@@ -1,0 +1,63 @@
+//! The client row and the broker share the same set of running operations.
+//! A start either installs its cancellation signal or observes retirement.
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use super::FetchId;
+use crate::CancelHandle;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(super) enum Operation {
+    Fetch(FetchId),
+    WebSocket(u64),
+    EventSource(u64),
+}
+
+#[derive(Debug)]
+pub(super) struct ClientWork(Mutex<Option<HashMap<Operation, CancelHandle>>>);
+
+impl Default for ClientWork {
+    fn default() -> Self {
+        Self(Mutex::new(Some(HashMap::new())))
+    }
+}
+
+impl ClientWork {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<HashMap<Operation, CancelHandle>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    pub(super) fn start(&self, op: Operation) -> Option<CancelHandle> {
+        self.start_with(op, || ()).map(|(cancel, ())| cancel)
+    }
+
+    // Reserve the Started notice before detach can reserve the terminal.
+    // The caller flushes the notice after releasing this lock.
+    pub(super) fn start_with<T>(
+        &self,
+        op: Operation,
+        reserve: impl FnOnce() -> T,
+    ) -> Option<(CancelHandle, T)> {
+        let mut state = self.lock();
+        let std::collections::hash_map::Entry::Vacant(slot) = state.as_mut()?.entry(op) else {
+            return None;
+        };
+        Some((slot.insert(CancelHandle::new()).clone(), reserve()))
+    }
+
+    pub(super) fn finish(&self, op: Operation) {
+        if let Some(work) = self.lock().as_mut() {
+            work.remove(&op);
+        }
+    }
+
+    pub(super) fn detach(&self) -> Option<HashMap<Operation, CancelHandle>> {
+        self.lock().take()
+    }
+}
