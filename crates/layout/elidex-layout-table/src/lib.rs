@@ -254,7 +254,7 @@ pub fn layout_table(
     let structure = structure::table_structure(dom, entity, fixes);
     // The cells are measured once, for the width of the table and for its columns.
     let table_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
-    let fixed_mode = is_fixed(&style, true);
+    let fixed_mode = is_fixed(&style, child_flow, true);
     let sizes = cell_sizes(dom, fixed_mode, &structure.cells, child_flow, &table_env);
     if assigned_inline.is_none() {
         // CSS Tables 3 §3.9.1. An `auto` width is at most what the margins, border and padding

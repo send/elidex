@@ -23,7 +23,7 @@ pub fn compute_table_intrinsic(
     let flow = env.scroll_limits.flow_for_children(dom, table, style);
     let fixes = crate::fixup::fixes_inside_layout(dom, table);
     let structure = table_structure(dom, table, fixes);
-    let fixed_mode = is_fixed(style, false);
+    let fixed_mode = is_fixed(style, flow, false);
     let sizes = cell_sizes(dom, fixed_mode, &structure.cells, flow, env);
     table_sizes(dom, style, fixed_mode, flow, &structure, &sizes, env)
 }
@@ -45,7 +45,7 @@ pub(crate) fn table_sizes(
     // A percentage of the size that is asked is cyclic (CSS Sizing 3 §5.2.1): no width.
     let (col_widths, _, _) = collect_col_info(dom, &structure.children, num_cols, None);
     let (grid_min, grid_max) = if fixed_mode {
-        let sum = fixed_sum(dom, cells, &col_widths);
+        let sum = fixed_sum(dom, flow, cells, &col_widths);
         (sum, sum)
     } else {
         let columns = column_measures(num_cols, cells, sizes, &col_widths, f32::INFINITY);

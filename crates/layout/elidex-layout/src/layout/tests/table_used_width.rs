@@ -197,17 +197,23 @@ fn the_margins_of_an_auto_table() {
     }
 }
 
-/// The inline axis is the vertical one (CSS Writing Modes 4 §7.1). A cell is 40 high.
+/// The inline axis is the vertical one (CSS Writing Modes 4 §7.1). A cell is 40 high. The width
+/// that decides about fixed mode, and that a fixed table reads of its cells, is the height.
 #[test]
 fn a_vertical_table() {
     const SQUARE: Cell = (Block(10, 40), 1, 1, "");
+    const STATED: Cell = (Block(10, 40), 1, 1, "width:200px;height:60px");
     let row = Row(&[SQUARE, SQUARE]);
+    let stated = Row(&[STATED, STATED]);
     for (css, parts, want) in [
         ("", &[row][..], 80.),
         ("height:20px", &[row], 80.),
         ("height:300px", &[row], 300.),
         ("", &[Caption(10, 100), row], 100.),
         ("", &[Caption(10, 100)], 100.),
+        ("table-layout:fixed;width:100px", &[row], 80.),
+        ("table-layout:fixed;height:20px", &[row], 20.),
+        ("table-layout:fixed;height:20px", &[stated], 120.),
     ] {
         let mut page = Page::new();
         let holder = "writing-mode:vertical-lr;width:500px;height:500px";

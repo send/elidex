@@ -307,23 +307,39 @@ pub(crate) struct TableColumnInput<'a> {
     pub(crate) is_collapse: bool,
 }
 
+/// The size that `style` states on the inline axis of `flow`, and its maximum. "width" in CSS
+/// Tables 3 is that size.
+fn inline_width(style: &ComputedStyle, flow: WritingModeContext) -> (&Dimension, &Dimension) {
+    if flow.is_horizontal() {
+        (&style.width, &style.max_width)
+    } else {
+        (&style.height, &style.max_height)
+    }
+}
+
 /// Whether a table is "laid out in fixed mode": its width is not `auto` (CSS Tables 3 §3.5.1).
-/// `resolves`: whether a percentage has something to resolve against. The measure has not: a
+/// `flow` is the flow of its cells. `resolves`: whether a percentage has something to resolve against. The measure has not: a
 /// contribution "is calculated as if its width were auto" (CSS Sizing 3 §5.2.1).
-pub(crate) fn is_fixed(style: &ComputedStyle, resolves: bool) -> bool {
-    let auto = style.width.is_auto() || (!resolves && style.width.depends_on_percentage());
+pub(crate) fn is_fixed(style: &ComputedStyle, flow: WritingModeContext, resolves: bool) -> bool {
+    let (width, _) = inline_width(style, flow);
+    let auto = width.is_auto() || (!resolves && width.depends_on_percentage());
     style.table_layout == TableLayout::Fixed && !auto
 }
 
 /// The sum of the column widths that the first row and `columns` specify for a fixed table (CSS
 /// Tables 3 §3.8.3). A percentage is none here, although §3.8.3 has it of a definite table width.
 /// Collapsed borders are not taken off (`#11-collapsed-border-half-used-inconsistently`).
-pub(crate) fn fixed_sum(dom: &EcsDom, cells: &[CellInfo], columns: &[Column]) -> f32 {
+pub(crate) fn fixed_sum(
+    dom: &EcsDom,
+    flow: WritingModeContext,
+    cells: &[CellInfo],
+    columns: &[Column],
+) -> f32 {
     let first_row = cells.iter().filter(|cell| cell.row == 0);
     let first_row: Vec<CellInfo> = first_row.cloned().collect();
     let width = |cell: &CellInfo| {
         let style = elidex_layout_block::get_style(dom, cell.entity);
-        resolve_width(&style.width, None).specified()
+        resolve_width(inline_width(&style, flow).0, None).specified()
     };
     let widths: Vec<ColumnWidth> = first_row.iter().map(width).collect();
     let columns: Vec<ColumnWidth> = columns.iter().map(|column| column.fixed).collect();
@@ -358,8 +374,8 @@ pub(crate) fn compute_column_widths(
         let first_row_explicit: Vec<ColumnWidth> = first_row
             .iter()
             .map(|&(i, _)| {
-                let cs = &cell_styles[i];
-                let raw = resolve_width(&cs.width, Some(available_for_cols)).specified();
+                let (width, _) = inline_width(&cell_styles[i], params.cell_flow);
+                let raw = resolve_width(width, Some(available_for_cols)).specified();
                 // In the collapsing border model, subtract collapsed border half-widths
                 // from explicit cell widths (CSS 2.1 §17.6.2, F-4 fix).
                 if is_collapse {
@@ -394,11 +410,7 @@ pub(crate) fn compute_column_widths(
         widths
     } else {
         for (sizes, style) in sizes.iter_mut().zip(cell_styles) {
-            let (width, max) = if params.cell_flow.is_horizontal() {
-                (&style.width, &style.max_width)
-            } else {
-                (&style.height, &style.max_height)
-            };
+            let (width, max) = inline_width(style, params.cell_flow);
             if sizes.width == ColumnWidth::Auto {
                 sizes.width = limited_width(width, max, Some(available_for_cols));
             }
