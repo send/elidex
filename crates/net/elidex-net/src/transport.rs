@@ -61,6 +61,8 @@ impl Default for TransportConfig {
 /// HTTP transport that sends requests through a connection pool.
 pub struct HttpTransport {
     #[cfg(test)]
+    expired_checkout_sends: Option<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
     pub(crate) reuse_override: std::sync::OnceLock<Duration>,
     #[cfg(test)]
     pub(crate) deadline_override: std::sync::OnceLock<(url::Url, Duration)>,
@@ -105,6 +107,8 @@ impl HttpTransport {
             pool,
             config,
             reuse_wait: Duration::from_millis(10),
+            #[cfg(test)]
+            expired_checkout_sends: None,
             #[cfg(test)]
             reuse_override: std::sync::OnceLock::new(),
             #[cfg(test)]
@@ -201,6 +205,10 @@ impl HttpTransport {
                         NetErrorKind::Timeout,
                         "request timed out before send",
                     ));
+                }
+                #[cfg(test)]
+                if let Some(count) = &self.expired_checkout_sends {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 match guard.send(hyper_req).await {
                     Ok((response, version)) => break (response, version, guard),

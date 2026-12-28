@@ -490,3 +490,5 @@ async fn cancelling_an_in_progress_dial_wakes_the_registered_successor() {
     })
     .await;
 }
+
+mod deadline;

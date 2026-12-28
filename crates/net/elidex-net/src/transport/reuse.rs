@@ -877,3 +877,45 @@ async fn cancelled_waiter_wins_over_deadline_and_stream_changes() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn pool_deadline_after_reservation_stops_before_send() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (_transport, _peer, request) = setup().await;
+    let mut transport = HttpTransport::with_config(TransportConfig {
+        max_connections_per_origin: 1,
+        ..Default::default()
+    });
+    transport.expired_checkout_sends = Some(AtomicUsize::new(0));
+    let pool = &transport.pool;
+    let (io, _server) = tokio::io::duplex(4096);
+    pool.seed_http1(&request.url, io).await;
+    let (PooledConnection::H1(h), true) = pool.acquire(&request.url, true, false).await.unwrap()
+    else {
+        panic!()
+    };
+    let mut next = Box::pin(transport.send_with_credentials(&request, None, true));
+    assert!(next.as_mut().now_or_never().is_none());
+    assert_eq!(pool.waiting(), 1);
+    pool.checkin(&request.url, h, true);
+    let result = next.now_or_never();
+    assert_eq!(
+        transport
+            .expired_checkout_sends
+            .as_ref()
+            .unwrap()
+            .load(Ordering::Relaxed),
+        0
+    );
+    assert!(matches!(result,Some(Err(e)) if e.kind == NetErrorKind::Timeout));
+    let (io, _second) = tokio::io::duplex(4096);
+    pool.seed_http1(&request.url, io).await;
+    assert!(
+        pool.acquire(&request.url, true, false)
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .1
+    );
+    pool.release_h1(&request.url);
+}
