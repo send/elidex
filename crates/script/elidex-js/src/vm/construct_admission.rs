@@ -3,16 +3,18 @@
 //! entry.
 //!
 //! Holds three items, one IsConstructor unit:
-//! - [`classify_construct_target`], the classifier: whether a non-bound
-//!   object has a `[[Construct]]` internal method, and if not, which
-//!   refusal it gets ([`ConstructAdmission`]);
+//! - [`classify_construct_target`], the classifier: whether the construction
+//!   of a non-bound object is admitted, and if not, which refusal it gets
+//!   ([`ConstructAdmission`]);
 //! - [`is_constructor`], the predicate (the class heritage check,
 //!   `customElements.define`, the `%TypedArray%` statics, species
 //!   constructors, NewPromiseCapability);
 //! - [`VmInner::admit_construct`], the admission helper both construct
 //!   entries call before any callee effect — `do_new` (`new`) and
 //!   `construct_synchronous` (`super(...)`, written or in the default
-//!   derived constructor, and the custom-element upgrade).
+//!   derived constructor, and the custom-element upgrade) — and the
+//!   `%TypedArray%` statics and species, which do not construct
+//!   (`#11-vm-typed-array-create-construct`), call in place of one.
 //!
 //! The bound-chain walk is one depth loop in `vm/` core, the private
 //! `walk_bound_chain` in `vm/dispatch_class.rs`.
@@ -23,8 +25,8 @@
 use super::value::{CallShape, JsValue, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
 use super::VmInner;
 
-/// The classifier's answer for a non-bound object: has it a
-/// `[[Construct]]` internal method, and if not, which refusal applies.
+/// The classifier's answer for a non-bound object: is its construction
+/// admitted, and if not, which refusal applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConstructAdmission {
     /// Has `[[Construct]]`.
@@ -96,9 +98,7 @@ pub(crate) fn classify_construct_target(vm: &VmInner, id: ObjectId) -> Construct
 /// construct entries share (`unwrap_bound_function_chain`) — and the
 /// target classified by [`classify_construct_target`].  A chain past
 /// [`crate::vm::MAX_BIND_CHAIN_DEPTH`] answers `false`: a predicate
-/// answers rather than throws, and its callers (ClassDefinitionEvaluation
-/// step 8.g, `customElements.define`, the `%TypedArray%` statics) raise
-/// their own TypeError.
+/// answers rather than throws, and its callers raise their own TypeError.
 pub(crate) fn is_constructor(vm: &VmInner, id: ObjectId) -> bool {
     vm.bound_chain_target(id).is_ok_and(|target| {
         matches!(

@@ -430,17 +430,17 @@ fn t_messages() {
 }
 
 /// Every global interface object with no constructor operation, in a Window
-/// and in a worker, is valid class heritage; the object, a class over it and
+/// and in both workers, is valid class heritage; the object, a class over it and
 /// a bound form of it throw when constructed (WebIDL §3.7.1 step 1.1).
 #[cfg(feature = "engine")]
 #[test]
 fn an_interface_without_a_constructor_is_a_constructor_that_throws() {
     use super::super::test_helpers::eval_str;
     use super::super::value::{CallShape, ObjectKind, PropertyKey};
-    use super::tests_worker::{with_worker_vm, WORKER_URL};
+    use super::tests_worker::{with_service_worker_vm, with_worker_vm, WORKER_URL};
     use super::tests_worker_parent::with_main_vm;
 
-    fn check(vm: &mut Vm) -> (usize, Vec<String>) {
+    fn check(vm: &mut Vm) -> (Vec<String>, Vec<String>) {
         let global = vm.inner.global_object;
         let names: Vec<String> = eval_str(
             vm,
@@ -449,7 +449,7 @@ fn an_interface_without_a_constructor_is_a_constructor_that_throws() {
         .split(',')
         .map(str::to_owned)
         .collect();
-        let mut checked = 0;
+        let mut checked = Vec::new();
         let mut failures = Vec::new();
         for name in names {
             let key = PropertyKey::String(vm.inner.strings.intern(&name));
@@ -461,7 +461,6 @@ fn an_interface_without_a_constructor_is_a_constructor_that_throws() {
             {
                 continue;
             }
-            checked += 1;
             let got = eval_str(
                 vm,
                 &format!(
@@ -480,15 +479,27 @@ fn an_interface_without_a_constructor_is_a_constructor_that_throws() {
             if got != want {
                 failures.push(format!("{name}: {got}"));
             }
+            checked.push(name);
         }
         (checked, failures)
     }
 
-    for (realm, (checked, failures)) in [
-        ("window", with_main_vm(check)),
-        ("worker", with_worker_vm("", WORKER_URL, true, check)),
+    for (realm, known, (checked, failures)) in [
+        ("window", "Crypto FileList Selection", with_main_vm(check)),
+        (
+            "worker",
+            "Crypto FileList",
+            with_worker_vm("", WORKER_URL, true, check),
+        ),
+        (
+            "service worker",
+            "Client Clients Crypto ExtendableEvent FetchEvent",
+            with_service_worker_vm(check),
+        ),
     ] {
-        assert!(checked > 0, "{realm}");
+        for name in known.split(' ') {
+            assert!(checked.iter().any(|n| n == name), "{realm}: {name}");
+        }
         assert!(failures.is_empty(), "{realm}: {failures:#?}");
     }
 }
