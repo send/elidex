@@ -57,9 +57,7 @@ pub fn sanitize_edge_values(top: f32, right: f32, bottom: f32, left: f32) -> Edg
 }
 
 /// Whether the box of `style` is laid out as a table whose borders collapse. Its padding and
-/// border are zero for the table and for every box around it. Layout chooses the table formatter
-/// by `display` alone, so this holds for a replaced element too
-/// (`#11-replaced-element-with-table-display`).
+/// border are zero. Wrong for a replaced box (`#11-collapsed-border-half-used-inconsistently`).
 fn is_collapsed_table(style: &ComputedStyle) -> bool {
     matches!(style.display, Display::Table | Display::InlineTable)
         && style.border_collapse == BorderCollapse::Collapse
@@ -536,6 +534,17 @@ pub fn is_container_item(style: Option<&elidex_plugin::ComputedStyle>) -> bool {
 #[must_use]
 pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
     with_replaced_content(dom, entity, |content| content.substitutes()).unwrap_or(false)
+}
+
+/// Whether the element is a replaced element (CSS Display 3 §A): an image with its picture, a
+/// drawn canvas or an iframe. Unlike [`is_replaced`] this leaves out the controls that the engine
+/// draws.
+#[must_use]
+pub fn is_replaced_element(dom: &EcsDom, entity: Entity) -> bool {
+    with_replaced_content(dom, entity, |content| {
+        !matches!(content, ReplacedContent::Control { .. })
+    })
+    .unwrap_or(false)
 }
 
 /// Whether an element with `display: inline` is one atomic item on its line (CSS Display 3

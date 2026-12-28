@@ -60,8 +60,7 @@ fn wrapped(dom: &EcsDom, node: Entity) -> bool {
 /// Make `node` replaced, as a stand-in for a form control: elidex-layout has no
 /// `elidex-form`. Layout tells a replaced element by `is_replaced` (elidex-layout-block
 /// helpers), which answers the same for `ImageData` as for a control the engine draws; layout
-/// dispatch, the walk and `collect_positioned_descendants` all ask it, and
-/// `dispatch_inner` picks flex, grid and table by `display` before any of them asks.
+/// dispatch, the walk and `collect_positioned_descendants` all ask it.
 fn replaced(p: &mut Page, node: Entity) {
     let image = elidex_ecs::ImageData {
         width: 1,
@@ -231,8 +230,8 @@ fn cell_in_a_block_in_an_inline_and_in_an_inline_block() {
 
 // F3.
 
-/// A `block` control wraps its direct children and lays out nothing below them; as `flex`
-/// it is a container, the walk goes on, and the wrapper made while it was `block` stays.
+/// A `block` control wraps its direct children and lays out nothing below them; as `flex` it is
+/// no container either (CSS Display 3 §2.2), and the wrapper made while it was `block` stays.
 #[test]
 fn control_that_becomes_flex() {
     let mut p = Page::new();
@@ -254,11 +253,11 @@ fn control_that_becomes_flex() {
     screen(&mut p);
     assert_eq!(p.dom.get_parent(row), table);
     assert!(wrapped(&p.dom, outer));
-    assert!(wrapped(&p.dom, inner));
+    assert!(!wrapped(&p.dom, inner));
 }
 
-/// A `flex` control from the start: a direct cell computes to `block` (it is a flex item)
-/// and gets no wrapper; a cell in a block child gets one.
+/// A `flex` control from the start is replaced and no flex container (CSS Display 3 §2.2):
+/// nothing below it is laid out.
 #[test]
 fn control_that_is_flex() {
     let mut p = Page::new();
@@ -268,9 +267,9 @@ fn control_that_is_flex() {
     let item = p.add(button, Display::Block);
     let block = p.add(button, Display::Block);
     let cell = p.add(block, Display::TableCell);
-    screen(&mut p);
-    assert!(!wrapped(&p.dom, item));
-    assert!(wrapped(&p.dom, cell));
+    let visited = screen(&mut p);
+    assert!(!visited.contains(&item) && !visited.contains(&block));
+    assert!(!wrapped(&p.dom, cell));
 }
 
 // F2b.
@@ -394,11 +393,10 @@ fn containers() -> [(&'static str, ComputedStyle); 4] {
     ]
 }
 
-/// A block child of a replaced container. Only `layout_block_inner` asks whether its own box
-/// is replaced, and then lays out nothing below it.
+/// A block child of a replaced container of any kind: nothing below it is laid out.
 #[test]
 fn block_in_a_replaced_container_of_each_kind() {
-    for ((kind, style), reached) in containers().into_iter().zip([false, true, true, true]) {
+    for (kind, style) in containers() {
         let mut p = Page::new();
         let body = p.body;
         let container = el(&mut p, body, style);
@@ -406,8 +404,8 @@ fn block_in_a_replaced_container_of_each_kind() {
         let inner = p.add(container, Display::Block);
         let cell = p.add(inner, Display::TableCell);
         let visited = screen(&mut p);
-        assert_eq!(visited.contains(&inner), reached, "{kind}");
-        assert_eq!(wrapped(&p.dom, cell), reached, "{kind}");
+        assert!(!visited.contains(&inner), "{kind}");
+        assert!(!wrapped(&p.dom, cell), "{kind}");
     }
 }
 
@@ -459,8 +457,9 @@ fn fixed_box_in_a_relative_child_of_a_container_of_each_kind() {
     }
 }
 
-/// A table, plain and replaced. Only its own arm runs fixup on the table, which gives the
-/// direct cell a row, and goes on to the block in the cell.
+/// A table, plain and replaced. Its own arm runs fixup on the table, which gives the direct
+/// cell a row, and goes on to the block in the cell. A replaced one is no table (CSS Tables 3
+/// §2.1): nothing below it is laid out.
 #[test]
 fn table_with_a_direct_cell_plain_and_replaced() {
     for is_replaced in [false, true] {
@@ -474,9 +473,9 @@ fn table_with_a_direct_cell_plain_and_replaced() {
         let inner = p.add(direct, Display::Block);
         let cell = p.add(inner, Display::TableCell);
         let visited = screen(&mut p);
-        assert!(visited.contains(&table), "replaced: {is_replaced}");
-        assert!(wrapped(&p.dom, direct), "replaced: {is_replaced}");
-        assert!(visited.contains(&inner), "replaced: {is_replaced}");
-        assert!(wrapped(&p.dom, cell), "replaced: {is_replaced}");
+        assert_eq!(visited.contains(&table), !is_replaced);
+        assert_eq!(wrapped(&p.dom, direct), !is_replaced);
+        assert_eq!(visited.contains(&inner), !is_replaced);
+        assert_eq!(wrapped(&p.dom, cell), !is_replaced);
     }
 }
