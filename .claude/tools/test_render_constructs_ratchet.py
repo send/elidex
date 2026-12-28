@@ -562,7 +562,8 @@ def c_census_fixture(case, m=mod):
             "    // dom.get_parent(e) in a comment\n    let s = \"dom.children_iter(e)\";\n    dom.tree_order_cmp(a, b);\n}\n"
             "pub fn composed_children_flat(dom: &D, e: Entity) -> Vec<Entity> { dom.composed_children(e) }\n"
             "#[cfg(test)]\nmod tests {\n    fn t(dom: &D, e: Entity) { dom.get_parent(e); dom.children(e); }\n}\n"
-            "fn after(dom: &D, e: Entity) { dom.get_first_child(e); }\n")
+            "fn after(dom: &D, e: Entity) { dom.get_first_child(e); }\n"
+            "fn reached(dom: &D, e: Entity) { dom.parent_of_reached_child(e); }\n")
     rows, _ = census_fx(case, {CENSUS_FX: code}, m)
     # the call split over lines 3-5 is one row on its token's line (5); the comment (6) and the string (7) are no rows; line
     # 10 holds the helper's definition and a call in its body; the test module (11-14) is no row
@@ -571,7 +572,8 @@ def c_census_fixture(case, m=mod):
                 (5, "composed_children", "child", "x", "hit", "five-helper"),
                 (8, "tree_order_cmp", "order", "x", "hit", "-"),
                 (10, "composed_children_flat,composed_children", "child", "x", "hit", "five-helper"),
-                (15, "get_first_child", "child", "x", "hit", "-")], got)
+                (15, "get_first_child", "child", "x", "hit", "-"),
+                (16, "parent_of_reached_child", "parent", "x", "hit", "-")], got)
     # a fn definition alone is a row with class `-`
     rows, _ = census_fx(case, {LX: "pub fn composed_children_flat(dom: &D) {}\nfn g(dom: &D) { dom.get_parent(e); }\n"}, m)
     chk([(r[1], r[6]) for r in rows] == [(1, "-"), (2, "-")], rows)

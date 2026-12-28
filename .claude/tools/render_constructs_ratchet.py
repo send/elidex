@@ -671,7 +671,7 @@ READER_ACCESSORS = {
     "for_each_uncapped_shadow_inclusive": CHILD, "find_by_id": CHILD, "get_shadow_root": CHILD,
     "assigned_nodes": CHILD, "assigned_nodes_exclusive": CHILD, "slot_expansion": CHILD,
     "visit_flattened_slot": CHILD, "scoped_slot_members": CHILD,
-    "get_parent": PARENT, "flat_tree_parent": PARENT, "is_ancestor": PARENT, "is_ancestor_or_self": PARENT,
+    "get_parent": PARENT, "flat_tree_parent": PARENT, "parent_of_reached_child": PARENT, "is_ancestor": PARENT, "is_ancestor_or_self": PARENT,
     "is_child_of": PARENT, "find_tree_root": PARENT, "find_tree_root_composed": PARENT, "index_in_parent": PARENT,
     "is_connected": PARENT, "is_light_tree_ancestor_or_self": PARENT, "is_host_including_ancestor_or_self": PARENT,
     "shadow_host": PARENT, "current_assigned_slot": PARENT, "slot_for": PARENT, "prepare_flat_tree_parent": PARENT,

@@ -10,6 +10,26 @@ use super::whitespace::{collapse_inline_whitespace, collapses_away};
 use super::{InlineItem, StyledRun};
 use crate::MAX_LAYOUT_DEPTH;
 
+/// CSS Display 3 §2.5. Flattening can leave Text directly under a box whose
+/// style it does not inherit. Only a boxless parent supplies a missing
+/// style here: an anonymous table wrapper keeps its own style.
+pub fn with_text_style<T>(
+    dom: &EcsDom,
+    text: Entity,
+    owner: Entity,
+    style: &ComputedStyle,
+    emit: impl FnOnce(Entity, &ComputedStyle) -> T,
+) -> T {
+    if let Some(parent) = dom.parent_of_reached_child(text).filter(|&p| p != owner) {
+        if let Ok(flat) = dom.world().get::<&ComputedStyle>(parent) {
+            if flat.display == Display::Contents {
+                return emit(parent, &flat);
+            }
+        }
+    }
+    emit(owner, style)
+}
+
 /// Returns true if `display` is an atomic inline-level box that establishes
 /// its own formatting context (e.g. `inline-block`, `inline-flex`).
 fn is_atomic_inline(display: Display) -> bool {
@@ -350,7 +370,9 @@ pub enum InlineChild {
 pub fn inline_child(dom: &EcsDom, child: Entity, style: &ComputedStyle) -> InlineChild {
     if style.display == Display::None {
         InlineChild::Hidden
-    } else if crate::positioned::is_absolutely_positioned(style) {
+    } else if style.display != Display::Contents
+        && crate::positioned::is_absolutely_positioned(style)
+    {
         InlineChild::OutOfFlow
     } else if is_atomic_inline(style.display)
         || (style.display == Display::Inline
@@ -499,7 +521,10 @@ fn collect_inline_items_inner(
             // gap) — unless the subtree is not single-linear-representable, in which
             // case `positioned_subflow_key` returns `None` and it falls to render's
             // legacy path. A non-positioned inline stays in the enclosing group.
-            let child_group = if matches!(style.position, Position::Relative | Position::Sticky) {
+            // CSS Display 3 §2.5: a boxless ancestor cannot start a positioned flow.
+            let child_group = if style.display != Display::Contents
+                && matches!(style.position, Position::Relative | Position::Sticky)
+            {
                 positioned_subflow_key(dom, &grandchildren, &style, around.root_horizontal)
             } else {
                 group_key
@@ -537,14 +562,18 @@ fn collect_inline_items_inner(
             // text-transform is applied in-place after collapse
             // (`apply_text_transforms`, threaded via `StyledRun::text_transform`).
             if track_source || !tc.0.is_empty() {
-                items.push(InlineItem::Text(StyledRun::from_style(
-                    parent_entity,
-                    around.box_element,
-                    child,
-                    tc.0.to_scalar().into_owned(),
-                    parent_style,
-                    group_key,
-                )));
+                let run =
+                    with_text_style(dom, child, parent_entity, parent_style, |owner, style| {
+                        StyledRun::from_style(
+                            owner,
+                            around.box_element,
+                            child,
+                            tc.0.to_scalar().into_owned(),
+                            style,
+                            group_key,
+                        )
+                    });
+                items.push(InlineItem::Text(run));
                 store_ancestor(items, since, around.level);
             }
         }

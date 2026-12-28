@@ -247,6 +247,11 @@ fn collect_inner(
         if style.display == Display::None {
             continue;
         }
+        // CSS Display 3 §2.5: only the descendants generate boxes.
+        if style.display == Display::Contents {
+            collect_inner(dom, child, abs, fixed, depth + 1);
+            continue;
+        }
         match style.position {
             Position::Absolute => abs.push(child),
             Position::Fixed => fixed.push(child),

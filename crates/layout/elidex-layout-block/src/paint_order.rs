@@ -182,6 +182,11 @@ fn bubble_children(
         if style.display == Display::None {
             continue;
         }
+        // CSS Display 3 §2.5: only the descendants generate boxes.
+        if style.display == Display::Contents {
+            bubble_up(dom, child, style.display, layers, depth + 1);
+            continue;
+        }
         if style.position != Position::Static {
             if style.creates_stacking_context() {
                 classify_by_z(&style, child, layers);

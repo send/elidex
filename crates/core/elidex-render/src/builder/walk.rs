@@ -76,8 +76,6 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) open: Vec<Open>,
     /// Opacity starts under clips and the shallowest depth reached by their children.
     pub(crate) clipped_groups: Vec<ClippedGroup>,
-    /// Verified inline edges shared by all runs in this paint pass.
-    pub(crate) inline_parents: super::inline::InlineParents,
 }
 
 /// Pre-order walk: emit paint commands for this entity, then recurse.

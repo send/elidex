@@ -240,6 +240,12 @@ fn contents_position_does_not_trap_paint_or_hits() {
             .get::<&mut ComputedStyle>(blue)
             .unwrap()
             .position = Position::Fixed;
+        let layers = elidex_layout_block::paint_order::collect_sc_participants(
+            &dom,
+            &[block],
+            Some(Display::Block),
+        );
+        assert_eq!(layers.layer6, [red, blue], "{position:?}");
         check(dom, &[red, blue]);
     }
 }
@@ -295,11 +301,75 @@ fn contents_position_text(nested: bool, layout: bool) {
 fn contents_position_nested_text() {
     contents_position_text(true, true);
 }
+
 #[test]
 fn contents_position_direct_text() {
     contents_position_text(false, true);
 }
+
 #[test]
 fn contents_position_legacy_text() {
     contents_position_text(false, false);
+}
+
+#[test]
+fn contents_position_alternating_blocks_and_text_do_not_rescan_siblings() {
+    let (mut dom, root) = context(Display::Block);
+    let wrapper = add(&mut dom, root, "span", Display::Contents, 0);
+    for _ in 0..1000 {
+        add(&mut dom, wrapper, "div", Display::Block, 0);
+        let text = dom.create_text_ownerless_fixture("2");
+        assert!(dom.append_child(wrapper, text));
+    }
+    let flat = elidex_layout_block::composed_children_flat(&dom, root);
+    assert_eq!(flat.len(), 2000);
+    let style = dom.world().get::<&ComputedStyle>(root).unwrap();
+    let before = dom.slot_work_fixture()[0];
+    for &text in flat.iter().skip(1).step_by(2) {
+        let source =
+            elidex_layout_block::inline::with_text_style(&dom, text, root, &style, |owner, _| {
+                owner
+            });
+        assert_eq!(source, wrapper);
+    }
+    assert_eq!(dom.slot_work_fixture()[0], before);
+}
+
+#[test]
+fn contents_position_text_inherits_from_slot_or_innermost_wrapper() {
+    let fonts = elidex_text::FontDatabase::from_fixture(include_bytes!(
+        "../../../tests/fixtures/digits.ttf"
+    ));
+    for assigned in [false, true] {
+        for nested in [false, true] {
+            let (mut dom, root) = context(Display::Block);
+            let host = add(&mut dom, root, "div", Display::Block, 0);
+            let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+            let slot = add(&mut dom, shadow, "slot", Display::Contents, 0);
+            let mut parent = if assigned { host } else { slot };
+            if nested {
+                parent = add(&mut dom, parent, "span", Display::Contents, 0);
+                parent = add(&mut dom, parent, "span", Display::Contents, 0);
+            }
+            let source = if nested { parent } else { slot };
+            {
+                let mut style = dom.world().get::<&mut ComputedStyle>(source).unwrap();
+                style.color = CssColor::BLUE;
+                style.font_family = vec!["Elidex Test Digits".into()];
+            }
+            let text = dom.create_text_ownerless_fixture("2");
+            assert!(dom.append_child(parent, text));
+            dom.prepare_slot_projections();
+            elidex_layout::layout_tree(&mut dom, elidex_plugin::Size::new(400., 400.), &fonts);
+            let list = build_display_list(&dom, &fonts);
+            let colors: Vec<_> = list
+                .iter()
+                .filter_map(|item| match item {
+                    DisplayItem::Text { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(colors, [CssColor::BLUE], "{assigned:?} {nested:?}");
+        }
+    }
 }

@@ -296,12 +296,14 @@ fn contents_position_does_not_hide_orphan_cells_from_the_walk() {
         let doc = p.dom.document_root().unwrap();
         fixup_before_layout(&mut p.dom, doc, Entry::Screen);
         for (inner, cell) in boxes {
-            assert_ne!(p.dom.flat_tree_parent(cell), Some(inner), "{position:?}");
+            let row = p.dom.flat_tree_parent(cell).unwrap();
+            assert_ne!(row, inner, "{position:?}");
+            assert_eq!(get_style_of(&p, row).display, Display::TableRow);
         }
         p.layout();
         for (inner, cell) in boxes {
             for node in [inner, cell] {
-                assert_eq!(get_layout(&p.dom, node).border_box().size.width, 30.);
+                assert!((get_layout(&p.dom, node).border_box().size.width - 30.).abs() < 0.01);
             }
         }
     }

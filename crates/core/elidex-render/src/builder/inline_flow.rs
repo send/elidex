@@ -133,7 +133,7 @@ pub(super) fn emit_inline_flow(
             let fonts = ctx.output.font_db;
             let order = visual_order(&text_runs, direction);
             let mut emit = |entity, text: &str, cursor: &mut f32| {
-                groups.path_to(dom, parent, Some(entity), &mut ctx.inline_parents);
+                groups.path_to(dom, parent, Some(entity));
                 let dl = if let Some(tree) = &mut tree {
                     tree.text(parent, &groups.path)
                 } else {
@@ -258,15 +258,12 @@ impl FragmentPaint {
                 };
                 // Top-level run members have no intervening box (only
                 // display:contents is flattened). Bound the membership
-                // scan so long runs still use the shared parent cache.
+                // scan to keep the cost per atomic box constant.
                 if run.len() <= 8 && run.contains(entity) {
                     return false;
                 }
-                let owner = ctx.inline_parents.parent_of(dom, *entity);
-                !groups
-                    .path_to(dom, parent, owner, &mut ctx.inline_parents)
-                    .path
-                    .is_empty()
+                let owner = dom.parent_of_reached_child(*entity);
+                !groups.path_to(dom, parent, owner).path.is_empty()
             })
             .then(Self::default)
     }
@@ -303,8 +300,8 @@ impl FragmentPaint {
         atomics: impl Iterator<Item = Entity>,
     ) {
         for atomic in atomics {
-            let owner = ctx.inline_parents.parent_of(ctx.dom, atomic);
-            groups.path_to(ctx.dom, parent, owner, &mut ctx.inline_parents);
+            let owner = ctx.dom.parent_of_reached_child(atomic);
+            groups.path_to(ctx.dom, parent, owner);
             self.children(parent, &groups.path)
                 .push(Piece::Atomic(atomic));
         }
