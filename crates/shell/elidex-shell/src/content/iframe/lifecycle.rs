@@ -280,6 +280,9 @@ fn try_load_iframe_entity(
     entity: Entity,
     request: FrameLoad<'_>,
 ) {
+    if state.pipeline.network_handle.retirement().retired() {
+        return;
+    }
     let Some(navigable) = state.pipeline.dom.iframe_navigable(entity) else {
         return;
     };
@@ -314,8 +317,8 @@ fn try_load_iframe_entity(
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
         let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
-            if let Some(initial) = load_iframe(source, &data, &ctx) {
-                register_iframe_entry(state, entity, &data, initial(), FrameLoadEvent::Now);
+            if let Some(initial) = load_iframe(source, &data, &ctx).and_then(|publish| publish()) {
+                register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
             }
             return;
         }
@@ -324,8 +327,8 @@ fn try_load_iframe_entity(
             &data,
             &ctx,
         );
-        if let Some(initial) = initial {
-            register_iframe_entry(state, entity, &data, initial(), FrameLoadEvent::Never);
+        if let Some(initial) = initial.and_then(|publish| publish()) {
+            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
         }
     }
     if matches!(request, FrameLoad::Attributes)
@@ -349,29 +352,49 @@ fn try_load_iframe_entity(
         return;
     }
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
-    let from_url = matches!(source, IframeSource::Url(_));
-    let Some(publish) = load_iframe(source, &data, &ctx) else {
-        keep_document(state, entity, &data);
-        return;
-    };
-    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable) {
+    let publish = load_iframe(source, &data, &ctx);
+    finish_load(state, entity, navigable, &data, publish);
+}
+
+/// A response belongs to the connection that started the load. Reattaching
+/// the element can give the same entity a different document.
+pub(super) fn finish_load(
+    state: &mut crate::content::ContentState,
+    entity: Entity,
+    navigable: elidex_ecs::NavigableId,
+    data: &elidex_ecs::IframeData,
+    publish: Option<impl FnOnce() -> Option<IframeEntry>>,
+) {
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable)
+        || state.pipeline.network_handle.retirement().retired()
+    {
         return;
     }
+    let Some(publish) = publish else {
+        keep_document(state, entity, data);
+        return;
+    };
     // Keep the navigable while this connection changes documents.
     if let Some(previous) = state.iframes.remove(entity) {
         unload_entries(vec![previous]);
         release_frame_focus(state, entity);
     }
-    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable) {
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable)
+        || state.pipeline.network_handle.retirement().retired()
+    {
         return;
     }
-    let mut entry = publish();
-    if from_url && state.pipeline.network_handle.retirement().retired() {
+    let Some(mut entry) = publish() else {
+        return;
+    };
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable)
+        || state.pipeline.network_handle.retirement().retired()
+    {
         destroy_iframe_handle(entry.handle);
         return;
     }
     entry.navigable = Some(navigable);
-    register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
+    register_iframe_entry(state, entity, data, entry, FrameLoadEvent::AfterLoading);
 }
 
 /// The frame at `entity` keeps its document, because the answer to the request makes none or
@@ -577,8 +600,7 @@ fn register_iframe_entry(
         .navigable
         .as_ref()
         .is_some_and(|expected| expected != &id)
-        || (matches!(entry.handle, IframeHandle::OutOfProcess(_))
-            && state.pipeline.network_handle.retirement().retired())
+        || state.pipeline.network_handle.retirement().retired()
     {
         destroy_iframe_handle(entry.handle);
         return;

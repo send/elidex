@@ -149,8 +149,8 @@ pub(super) fn build_test_content_state_with_url(
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
-    let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
-    build_test_content_state_with_network(html, url, nh)
+    let nh = elidex_net::broker::NetworkHandle::disconnected();
+    build_test_content_state_with_network(html, url, &nh)
 }
 
 /// Like [`build_test_content_state_with_url`], with `nh` as the network of the shell
@@ -158,7 +158,7 @@ pub(super) fn build_test_content_state_with_url(
 pub(super) fn build_test_content_state_with_network(
     html: &str,
     url: url::Url,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &elidex_net::broker::NetworkHandle,
 ) -> (
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
@@ -171,7 +171,7 @@ pub(super) fn build_test_content_state_with_network(
 pub(super) fn build_test_content_state_with_storage(
     html: &str,
     url: url::Url,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &elidex_net::broker::NetworkHandle,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
 ) -> (
     ContentState,
@@ -182,7 +182,7 @@ pub(super) fn build_test_content_state_with_storage(
         html,
         Some(url),
         std::sync::Arc::clone(elidex_text::FontDatabase::system()),
-        nh,
+        crate::DocumentInput::for_test(nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
         Some(std::sync::Arc::clone(&web_storage)),

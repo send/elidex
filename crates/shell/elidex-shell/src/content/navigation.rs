@@ -282,7 +282,17 @@ pub(super) fn handle_navigate(
                 if remaining.is_zero() {
                     break; // Timeout — fall through to normal fetch.
                 }
-                match state.channel.recv_timeout(remaining) {
+                // Navigation lookahead may have held an input that precedes
+                // every reply on the channel. A traversal keeps its guard.
+                let next = if state.traversal_queue.is_applying() {
+                    None
+                } else {
+                    state
+                        .looked_ahead
+                        .take()
+                        .or_else(|| state.deferred_reentrant_messages.pop_front())
+                };
+                match next.map_or_else(|| state.channel.recv_timeout(remaining), Ok) {
                     Ok(crate::ipc::BrowserToContent::SwFetchResponse {
                         fetch_id: resp_id,
                         response: Some(resp),
@@ -334,23 +344,17 @@ pub(super) fn handle_navigate(
         return false;
     }
 
-    let network_handle = &state.pipeline.network_handle;
+    let network_handle = state.pipeline.navigation_source();
     let accepted = elidex_navigation::receive_document(url, request, network_handle)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
     // The answer makes no document: as for a scheme that makes none, nothing is replaced.
     let Some(accepted) = accepted.transpose() else {
         return false;
     };
-    let failed = accepted.as_ref().err().map(ToString::to_string);
-    replace_document(state, url, accepted, ongoing.target_index(), replace);
-    if let Some(error) = failed {
-        eprintln!("Content thread navigation error: {error}");
-        state.notify_browser(ContentToBrowser::NavigationFailed {
-            url: url.clone(),
-            error,
-        });
+    if network_handle.retirement().retired() || !ongoing.still_applies(state) {
+        return false;
     }
-    true
+    replace_document(state, url, accepted, ongoing.target_index(), replace)
 }
 
 /// Replace the current document with the result of a load of `requested`: the accepted
@@ -363,8 +367,8 @@ fn replace_document(
     accepted: Result<elidex_navigation::AcceptedResponse, elidex_navigation::LoadError>,
     target_index: Option<usize>,
     replace: bool,
-) {
-    let network_handle = Rc::clone(&state.pipeline.network_handle);
+) -> bool {
+    let network_handle = Rc::clone(state.pipeline.navigation_source());
     let font_db = Arc::clone(&state.pipeline.font_db);
     // Unload the OUTGOING document before the new one is built (cross-document
     // navigation / history-traversal rebuild both funnel through this single
@@ -376,13 +380,15 @@ fn replace_document(
         .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
     state.focused_iframe = None;
     super::event_loop::send_queued_for_others(state, queued);
-    let loaded = accepted.map(|accepted| {
-        elidex_navigation::publish_document(
-            accepted,
-            &network_handle,
-            elidex_plugin::SandboxingFlagSet::unsandboxed(),
-        )
-    });
+    let Some(crate::document_activation::PublishedDocument {
+        input,
+        loaded,
+        retry_source,
+    }) = crate::document_activation::publish_top_level(&network_handle, accepted)
+    else {
+        return false;
+    };
+    let failed = loaded.as_ref().err().map(ToString::to_string);
     // The entry has the committed document's URL, which is the post-redirect
     // `LoadedDocument::url` and not the requested one. An error document has no URL, and
     // its entry has the requested one. Read here, before `loaded` moves into the builder.
@@ -438,7 +444,7 @@ fn replace_document(
     let mut new_pipeline = match loaded {
         Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
-            network_handle,
+            input,
             font_db,
             cookie_jar,
             // Re-install the SAME process-wide manager into the rebuilt
@@ -457,7 +463,7 @@ fn replace_document(
             LoadFailure::from(&e),
             requested.host_str(),
             font_db,
-            network_handle,
+            input,
             Arc::clone(&state.pipeline.registry),
             cookie_jar,
             viewport,
@@ -465,6 +471,10 @@ fn replace_document(
             activation,
         ),
     };
+    if network_handle.retirement().retired() {
+        return false;
+    }
+    new_pipeline.retry_source = retry_source;
     new_pipeline.backgrounds = backgrounds;
     new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
     state.pipeline = new_pipeline;
@@ -513,6 +523,14 @@ fn replace_document(
         state.pipeline.select_backgrounds();
     }
     state.notify_navigation();
+    if let Some(error) = failed {
+        eprintln!("Content thread navigation error: {error}");
+        state.notify_browser(ContentToBrowser::NavigationFailed {
+            url: requested.clone(),
+            error,
+        });
+    }
+    true
 }
 
 /// Move the session-history cursor onto the document [`replace_document`] just

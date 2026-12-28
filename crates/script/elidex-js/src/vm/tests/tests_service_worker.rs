@@ -930,3 +930,54 @@ fn the_first_script_of_a_core_realm_keeps_the_error() {
     }
     h.shutdown();
 }
+
+#[test]
+fn inactive_wait_until_converts_before_state_check() {
+    with_service_worker_vm(|vm| {
+        let id = super::super::host::service_worker::event::create_extendable_event(
+            &mut vm.inner,
+            "install",
+        );
+        vm.set_global("inactive", JsValue::Object(id));
+        let result = vm
+            .eval(
+                r"
+            var log = '';
+            var argument = { get then() { log += 'get '; } };
+            try { inactive.waitUntil.call({}, argument); } catch (e) { log += e.name + ' '; }
+            try { inactive.waitUntil(); } catch (e) { log += e.name + ' '; }
+            try { inactive.waitUntil(argument); } catch (e) { log += e.name; }
+            log === 'TypeError TypeError get InvalidStateError'
+        ",
+            )
+            .unwrap();
+        assert_eq!(result, JsValue::Boolean(true));
+    });
+}
+
+#[test]
+fn reentrant_respond_with_keeps_the_inner_response() {
+    let h = Harness::spawn(
+        "self.onfetch = e => {
+            let resolve;
+            let name = 'no-throw';
+            try {
+                e.respondWith({ get then() {
+                    e.respondWith(new Promise(r => { resolve = r; }));
+                    return r => r(new Response('outer'));
+                }});
+            } catch (err) { name = err.name; }
+            let missing = 'no-throw';
+            try { e.respondWith(); } catch (err) { missing = err.name; }
+            resolve(new Response(name + ' ' + missing));
+        };",
+    );
+    h.send(fetch_event("https://example.com/x", "c1"));
+    match h.recv() {
+        SwToContent::FetchResponse { response, .. } => {
+            assert_eq!(body_string(&response), "InvalidStateError TypeError");
+        }
+        other => panic!("expected FetchResponse, got {other:?}"),
+    }
+    h.shutdown();
+}

@@ -15,7 +15,7 @@ fn same_thread_initial_script_is_released_by_registration() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx).expect("a document")();
+    let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     let observed = |entry: &IframeEntry| {
         let IframeHandle::InProcess(child) = &entry.handle else {
             panic!("expected in-process child")
@@ -69,7 +69,7 @@ fn a_child_document_has_its_own_global_properties() {
         ..elidex_ecs::IframeData::default()
     };
     let source = IframeSource::from_attributes(&data, &ctx.creator_base_url);
-    let entry = load_iframe(source, &data, &ctx).expect("a document")();
+    let entry = load_iframe(source, &data, &ctx).expect("a document")().unwrap();
     register_iframe_entry(
         &mut state,
         entity,
@@ -119,7 +119,7 @@ fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
     let (_browser, content) = crate::ipc::channel_pair();
     let state = crate::content::load_initial_document(
         crate::content::BrowserChannel::new(content, Box::new(|| {})),
-        std::rc::Rc::new(handle),
+        &std::rc::Rc::new(handle),
         std::sync::Arc::new(elidex_net::CookieJar::new()),
         crate::content::test_support::test_web_storage(),
         &url("/page"),
@@ -506,7 +506,7 @@ fn a_lost_receiver_cannot_install_a_document_in_a_removed_frame() {
     let target = url("https://other.example/page");
     let network = crate::net_test_support::page_with_headers(&target, &[], "child");
     let (mut state, _browser) =
-        build_test_content_state_with_network("<iframe id=f></iframe>", base(), network);
+        build_test_content_state_with_network("<iframe id=f></iframe>", base(), &network);
     let entity = single_iframe_entity(&state);
     let old = state.iframes.remove(entity).unwrap();
     destroy_iframe_handle(old.handle);
@@ -515,7 +515,7 @@ fn a_lost_receiver_cannot_install_a_document_in_a_removed_frame() {
     let ctx = build_load_context(&state, entity, &parent, state.pipeline.api_base_url());
     let data = elidex_ecs::IframeData::default();
     FAIL_NEXT.set(Some(StartFailure::Activate));
-    let entry = load_iframe(IframeSource::Url(target), &data, &ctx).expect("a document")();
+    let entry = load_iframe(IframeSource::Url(target), &data, &ctx).expect("a document")().unwrap();
     assert!(FAIL_NEXT.take().is_none());
     eval(&mut state.pipeline, "document.getElementById('f').remove()");
     assert!(state.pipeline.dom.iframe_navigable(entity).is_none());
@@ -541,7 +541,7 @@ fn accepting_a_frame_response_does_not_request_its_stylesheet() {
     ] {
         let network = page_with_headers(&target, &[], "<link rel=stylesheet href='/child.css'>");
         let (mut state, _browser) =
-            build_test_content_state_with_network("<iframe></iframe>", base(), network.clone());
+            build_test_content_state_with_network("<iframe></iframe>", base(), &network);
         let entity = single_iframe_entity(&state);
         let parent = state.pipeline.runtime.origin();
         let ctx = build_load_context(&state, entity, &parent, state.pipeline.api_base_url());
@@ -550,7 +550,7 @@ fn accepting_a_frame_response_does_not_request_its_stylesheet() {
         assert_eq!(sent_requests(&network), [format!("GET {target}")]);
         unload_entries(vec![state.iframes.remove(entity).unwrap()]);
         assert!(sent_requests(&network).is_empty());
-        let entry = publish();
+        let entry = publish().unwrap();
         assert_eq!(
             sent_requests(&network),
             [format!("GET {}", target.join("/child.css").unwrap())]

@@ -297,11 +297,14 @@ impl App {
         {
             return None;
         }
-        let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
+        let network_handle = std::rc::Rc::clone(interactive.pipeline.navigation_source());
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
         let accepted = elidex_navigation::receive_document(url, None, &network_handle)
             .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
             .transpose()?;
+        if network_handle.retirement().retired() {
+            return None;
+        }
         if let Err(e) = &accepted {
             eprintln!("Navigation error: {e}");
         }
@@ -323,13 +326,11 @@ impl App {
         // / `device_facts`) were cloned out above.
         // App mode hands on nothing that a document queues.
         let _ = interactive.pipeline.unload_with_frames(|_| {});
-        let loaded = accepted.map(|accepted| {
-            elidex_navigation::publish_document(
-                accepted,
-                &network_handle,
-                elidex_plugin::SandboxingFlagSet::unsandboxed(),
-            )
-        });
+        let crate::document_activation::PublishedDocument {
+            input,
+            loaded,
+            retry_source,
+        } = crate::document_activation::publish_top_level(&network_handle, accepted)?;
         let entry_url = loaded
             .as_ref()
             .map_or_else(|_| url.clone(), |document| document.url.clone());
@@ -338,7 +339,7 @@ impl App {
         let mut new_pipeline = match loaded {
             Ok(loaded) => crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
-                network_handle,
+                input,
                 font_db,
                 cookie_jar,
                 Some(web_storage),
@@ -361,7 +362,7 @@ impl App {
                 LoadFailure::from(&e),
                 url.host_str(),
                 font_db,
-                network_handle,
+                input,
                 std::sync::Arc::clone(&interactive.pipeline.registry),
                 cookie_jar,
                 viewport,
@@ -369,6 +370,10 @@ impl App {
                 activation,
             ),
         };
+        if network_handle.retirement().retired() {
+            return None;
+        }
+        new_pipeline.retry_source = retry_source;
         // The network process behind the handles of both documents.
         new_pipeline.broker_keepalive = interactive.pipeline.broker_keepalive.take();
         interactive.pipeline = new_pipeline;
@@ -741,7 +746,7 @@ fn apply_state_change(
 ///
 /// `javascript:` and `vbscript:` URLs execute code in the current context
 /// rather than navigating. Allowing them would bypass security boundaries.
-const BLOCKED_NAV_SCHEMES: &[&str] = &["javascript", "vbscript"];
+pub(crate) const BLOCKED_NAV_SCHEMES: &[&str] = &["javascript", "vbscript"];
 
 /// Resolve a navigation URL string against the current page URL.
 ///

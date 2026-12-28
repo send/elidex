@@ -145,10 +145,10 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
     let mut entry = state.iframes.remove(entity).unwrap();
-    let activation = crate::DocumentActivation::new(true);
+    let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
-        generation: activation.generation,
+        generation,
         needs_animation_frame: false,
         channel: parent,
         thread: None,
@@ -178,18 +178,15 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
             reply => panic!("unexpected frame reply {reply:?}"),
         }
     };
-    assert!(admit(&mut state, activation.generation));
+    assert!(admit(&mut state, generation));
     state.system_visible = false;
-    assert!(!admit(&mut state, activation.generation));
+    assert!(!admit(&mut state, generation));
     state.system_visible = true;
-    assert!(!admit(
-        &mut state,
-        crate::DocumentActivation::new(true).generation
-    ));
+    assert!(!admit(&mut state, crate::DocumentGeneration::fresh()));
     let parent = state.pipeline.dom.get_parent(entity).unwrap();
     assert!(state.pipeline.dom.remove_child(parent, entity));
     assert!(state.pipeline.dom.append_child(parent, entity));
-    assert!(!admit(&mut state, activation.generation));
+    assert!(!admit(&mut state, generation));
 }
 
 #[test]
@@ -198,7 +195,7 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
     let mut entry = state.iframes.remove(entity).unwrap();
-    let generation = crate::DocumentActivation::new(true).generation;
+    let generation = crate::DocumentGeneration::fresh();
     let (parent, child) = crate::ipc::channel_pair();
     entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
         generation,
@@ -291,7 +288,6 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     </script>"#,
         child_url,
     );
-    let activation = crate::DocumentActivation::new(true);
     let frame_state = crate::PreEvalFrameState {
         origin: elidex_plugin::SecurityOrigin::from_url(&url::Url::parse(child_url).unwrap()),
         sandbox_flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
@@ -307,7 +303,6 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         frame_state,
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        activation,
         elidex_plugin::SecurityOrigin::from_url(&base()),
     );
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
@@ -325,7 +320,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     // A delayed write for another live generation on this endpoint must be ignored.
     oop.channel
         .send(BrowserToIframe::VisibilityChanged {
-            generation: crate::DocumentActivation::new(false).generation,
+            generation: crate::DocumentGeneration::fresh(),
             visible: false,
         })
         .unwrap();
@@ -563,7 +558,6 @@ fn synthetic_oop_navigation_observes_replacement_visibility_before_parser_script
             )
         },
     );
-    assert_eq!(state.pipeline.generation, activation.generation);
     assert_ne!(state.pipeline.generation, old);
     assert_eq!(
         probe_attr(&state.pipeline, "x", "first").as_deref(),

@@ -2162,6 +2162,7 @@ dependencies = [
  "image",
  "percent-encoding",
  "pollster",
+ "static_assertions",
  "tracing",
  "url",
  "uuid",
