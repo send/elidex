@@ -793,7 +793,9 @@ VM answers false.
 
 The change is in `vm/construct_admission.rs`: `is_constructor` also accepts `IllegalConstructorNative`.
 `admit_construct` still refuses it with the same message, and `call_dispatch` refuses it in every mode. So every path
-that asks `is_constructor` and then constructs still ends in "Illegal constructor".
+that asks `is_constructor` and then constructs still ends in "Illegal constructor". The `%TypedArray%` statics and the
+species of a typed array ask `is_constructor` and do not construct: they walk the prototype chain of the constructor
+(`#11-vm-typed-array-create-construct`). PR 7 sends that walk through `admit_construct` first.
 
 What script sees: `class X extends Crypto {}` is defined and `new X()` throws. `customElements.define('a-b', Crypto)`
 no longer fails at the IsConstructor step. This does not depend on the installer.

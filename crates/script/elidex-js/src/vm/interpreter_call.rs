@@ -91,8 +91,8 @@ impl VmInner {
                     //   * `ConstructorOnly` IS constructable, so it guards on
                     //     `!mode.is_construct()` — only the bare-call is rejected;
                     //     `new` falls through to run the ctor body.
-                    //   * `IllegalConstructor` has no `[[Construct]]` at all, so
-                    //     it throws UNCONDITIONALLY in both modes. (A direct
+                    //   * `IllegalConstructor` throws UNCONDITIONALLY: the
+                    //     first step of both modes is the throw. (A direct
                     //     `new X()` and `super()` are in practice rejected
                     //     upstream by the construct admission
                     //     (`VmInner::admit_construct`, called by `do_new` and
