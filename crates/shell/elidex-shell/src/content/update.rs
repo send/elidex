@@ -110,7 +110,9 @@ impl ContentState {
     }
 
     /// Choose the background images of the list. What script changed after the list was
-    /// built waits for the next update. Script that only read the layout can have published
+    /// built waits for the next update. For a resize observer that is a defect against HTML
+    /// §8.1.7.3 "update the rendering" step 16.2, which lays out again after the callbacks
+    /// of the same update (`#11-resize-observer-no-loop-back`). Script that only read the layout can have published
     /// boxes that the list does not have; the list is then built again, without an update,
     /// because a layout observer that reads in each call would have no last one.
     fn settle_backgrounds(&mut self) {

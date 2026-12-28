@@ -263,6 +263,7 @@ The row of 100 idle frames is judged by its absolute time, not by the ratio: a t
 - `fire_beforeunload` returns first for a destroyed document; the baseline goes around the dispatch and `flush_with_ce_reactions`, both.
 - `needs_update`, `with_baseline`, `set_visible` and `update_frame` go into `task_turn.rs` (244 lines). `lib.rs` (914) gets two fields, the statement in the settling and the one after the paint.
 - Commit 2: T4 and T23. Then the question and its writers, `update_documents`, the wheel, the wait.
+- With the background images of #1567, an update ends with their selection (`settle_backgrounds`). If script changed an input, the flag is raised. If it only read the layout, the list is built again without an update. A turn in which only pixels arrived builds the page's list and moves no clock.
 - Expected: about 370 lines of code changed, 750 of tests, without the move and the renames in tests. An estimate.
 
 **Read again on main before code**: the three lists of §5; whether another change of `lib.rs` and `crates/core/elidex-render/src/builder/` landed in between; §1.3 and §5 of the animation frame plan.
@@ -274,5 +275,5 @@ The row of 100 idle frames is judged by its absolute time, not by the ratio: a t
 | a frame thread updates only when it needs to, and its picture reaches the tab | PR 4, `#11-oop-iframe-parent-rerender-on-child-frame` |
 | the root of an observer in a frame | PR 5, `#11-frame-intersection-observer-implicit-root` |
 | one time for an update, and the lower bound between updates | `docs/plans/2026-12-vm-animation-frame-callbacks.md`; `#11-input-renders-once-per-message` |
-| resize observations loop back before the paint | `#11-resize-observer-no-loop-back` |
+| resize observations loop back before the paint (HTML §8.1.7.3 "update the rendering" step 16.2). Until then a change by a `ResizeObserver` waits for the next update, which is a defect against that step | `#11-resize-observer-no-loop-back` |
 | each step over all documents | `#11-cross-document-rendering-order` |

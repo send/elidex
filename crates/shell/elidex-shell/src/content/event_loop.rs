@@ -43,8 +43,10 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 ///
 /// While the page is visible, a reason for an update that the last turn left, of the page
 /// or of a frame in its thread, ends the wait at the next frame, as an animation frame
-/// does. HTML §8.1.7.3 serves it at the next rendering opportunity. Not at once: a layout
-/// observer that always changes its document would run without a pause.
+/// does. Not at once: a layout observer that always changes its document would run without
+/// a pause. What a resize observer changed would not be left at all if its update laid out
+/// again, as HTML §8.1.7.3 "update the rendering" step 16.2 does
+/// (`#11-resize-observer-no-loop-back`).
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,

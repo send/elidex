@@ -8,6 +8,7 @@ use super::super::test_support::{eval, glyphs, sent, take_updates, Browser};
 use super::super::{ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 use super::{child, number, page, settle, turn, FONT};
 use crate::ipc::BrowserToContent;
+use crate::screen::check::SCREEN_PASSES;
 
 fn visibility(state: &mut ContentState, visible: bool) {
     let message = BrowserToContent::VisibilityChanged { visible };
@@ -253,6 +254,41 @@ fn a_settled_page_with_generated_content_and_observers_stays_idle() {
 #[test]
 fn a_paused_animation_leaves_the_page_idle() {
     assert_idle("#q { animation: k 20s paused }");
+}
+
+/// U12: a page that loads background images has an observer that reads the layout in each
+/// call. A paused animation keeps the boxes of an update from being used again, so each
+/// read publishes boxes that the list does not have.
+#[test]
+fn an_observer_that_only_reads_the_layout_leaves_the_page_idle() {
+    let _off = crate::screen::check::check_off();
+    let (mut state, browser) = page(
+        "<style>@keyframes k { to { opacity: 0 } } #a { animation: k 20s paused }</style>
+         <div id=a>x</div><div id=t style='width:10px;height:10px'>x</div>",
+    );
+    state.pipeline.backgrounds = Some(Box::default());
+    eval(
+        &mut state.pipeline,
+        "globalThis.n = 0; const t = document.getElementById('t');
+         new ResizeObserver(() => { n++; t.innerText }).observe(t);",
+    );
+    settle(&mut state, &browser);
+    assert_eq!(number(&mut state.pipeline, "n"), 1.0);
+    eval(
+        &mut state.pipeline,
+        "t.setAttribute('style', 'width:20px;height:10px')",
+    );
+    let before = SCREEN_PASSES.get();
+    turn(&mut state);
+    assert_eq!(take_updates(&mut state).0, 1);
+    assert_eq!(number(&mut state.pipeline, "n"), 2.0);
+    assert!(SCREEN_PASSES.get() > before + 1, "the read lays out");
+    assert!(state.pipeline.background_current());
+    for _ in 0..3 {
+        turn(&mut state);
+    }
+
+    assert_eq!(take_updates(&mut state).0, 0);
 }
 
 /// U4: a hidden tab whose page and frame need an update.
