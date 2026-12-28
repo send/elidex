@@ -27,7 +27,8 @@ pub(super) fn env(font_db: &FontDatabase) -> crate::LayoutEnv<'_> {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
-        no_probe: false,
+        no_probe: crate::NoProbe::Off,
+        in_cell_question: false,
         measures_cell: false,
     }
 }

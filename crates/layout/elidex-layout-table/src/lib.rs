@@ -23,6 +23,7 @@ mod fixup;
 mod fragment;
 mod grid;
 mod helpers;
+mod intrinsic;
 mod row_heights;
 mod structure;
 mod tracks;
@@ -53,9 +54,10 @@ pub(crate) use grid::{
     RowInfo,
 };
 use helpers::{
-    build_table_layout_box, collect_col_info, compute_column_widths, layout_caption,
-    TableColumnInput,
+    build_table_layout_box, collect_col_info, column_spacing, compute_column_widths,
+    layout_caption, TableColumnInput,
 };
+pub use intrinsic::compute_table_intrinsic;
 use row_heights::{final_heights, share_spans, RowSize, Span};
 pub use structure::{fixup_table, in_left_out_table, visit_table_text_boxes, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
@@ -408,11 +410,7 @@ pub fn layout_table(
         return finish_table(dom, lb, cursor, std::collections::HashMap::new());
     }
 
-    let spacing_h = if is_collapse {
-        0.0
-    } else {
-        style.border_spacing_h
-    };
+    let spacing_h = column_spacing(&style);
     let spacing_v = if is_collapse {
         0.0
     } else {
@@ -439,7 +437,7 @@ pub fn layout_table(
     // Extract <col>/<colgroup> widths and border styles in a single walk
     // (CSS 2.1 §17.5.2.1 + §17.6.2.1).
     let (col_element_widths, col_border_styles, col_group_border_infos) =
-        collect_col_info(dom, &children, num_cols, available_for_cols);
+        collect_col_info(dom, &children, num_cols, Some(available_for_cols));
 
     // Resolve collapsed borders if needed.
     let collapsed_borders: Vec<CollapsedBorders> = if is_collapse {
