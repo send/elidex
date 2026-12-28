@@ -154,7 +154,7 @@ Preflight semantics:
 - **Soft-warn** (exit 0, surfaced in output): K≥4/M≥20 SPLIT-RECOMMENDED, K≥6/M≥30 SPLIT-DEFAULT, unrecognized spec labels, grep-pass Check 2/3 (default mode).
 - **Flags**: `--strict-breadth` (SPLIT-DEFAULT → hard fail) / `--no-verify` (skip citation verify, offline) / `--no-grep-pass` (skip grep-pass entirely) / `--strict-symbols` (Check 2 → hard fail) / `--strict-enum` (Check 3 → hard fail). See Pre-condition #2 for grep-pass details.
 
-When preflight surfaces SPLIT-DEFAULT / SPLIT-RECOMMENDED, **stop and ask user** whether to split before continuing to Step 1. Single-PR justification belongs in plan-memo §3 narrative (per `feedback_ideal-over-pragmatic.md` — default = split, single-PR requires positive appeal).
+When preflight surfaces SPLIT-DEFAULT / SPLIT-RECOMMENDED, **stop and ask** whether to split before continuing to Step 1 (a lane asks the architect, `/drive` §2; outside a lane, ask the user). Single-PR justification belongs in plan-memo §3 narrative (per `feedback_ideal-over-pragmatic.md` — default = split, single-PR requires positive appeal).
 
 ### Step 1 — Plan-memo size sanity + stale-state clear
 
@@ -197,7 +197,7 @@ Plan-memo size > 1000 行なら user 確認 (通常 ~200-500 行)。
 
 Step 4 通過後 (lens 収束 → そのまま進行 / genuinely user-owned な fork があった場合はその回答後):
 
-1. Plan-memo edit (Step 3.5 block の `Concrete action` に従って)
+1. Plan-memo edit (Step 3.5 block の `Concrete action` に従って)。lane の plan では、指摘の採否は architect が決める (`/architect` §2)
 2. 適用した各 fix を `workflow.md` § "Step 4.5" の 2 trigger (A: design-affecting / B: symptom-shaped) で screen。**plan-stage は blast-radius 最大ゆえ即時** (workflow.md "Placement" 節参照、plan fix は後続 design 判断が乗って compound する)。
 3. 変更タイプによる分岐:
    - **clerical のみ** (citation / wording / scope-doc) → re-review skip 可、implementation 着手 OR prereq PR carve-out

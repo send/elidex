@@ -1,6 +1,6 @@
 ---
 name: drive
-description: elidex lane-driver session. Start or resume a lane with just `/drive <lane>`; also run it after a compaction or restart. The driver owns its lane's PRs, branches and plan memos, routes every confirmation meant for the human through the PM session (cross-session SendMessage), decides and runs its own merges on the fixed merge criteria (the merge report), sending the PM only the lines that do not pass, and writes nothing but its own lane SSoT block. The PM's kickoff brief carries only lane-specific facts.
+description: elidex lane-driver session. Start or resume a lane with just `/drive <lane>`; also run it after a compaction or restart. The driver owns its lane's PRs, branches and plan memos, routes every confirmation meant for the human through the PM session (cross-session SendMessage), sends design questions to the architect, decides how to build inside a settled design, decides and runs its own merges on the fixed merge criteria (the merge report), sending the PM only the lines that do not pass, and writes nothing but its own lane SSoT block. The PM's kickoff brief carries only lane-specific facts.
 user-invocable: true
 argument-hint: <lane>
 ---
@@ -25,7 +25,7 @@ lane 固有の事実 (lane 名、持つ PR / branch / memo、最初の成果物�
 | push 前の gate の段と各段の判定 | repo `.claude/skills/pre-push/SKILL.md` (review の段は Stage 4 の表) |
 | review / converge / plan-review の手順 | `/external-review` / `/external-converge` / `/elidex-plan-review` / `/elidex-review` |
 | edge-dense の規則 (umbrella + per-PR plan、実装前 plan-review) | repo `CLAUDE.md`「Edge-dense work」 |
-| architect の 4 責務と umbrella の構造 review の中身 | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
+| 誰が何を決めるか (PM・architect・lane・独立の Codex session)、architect の 5 責務、umbrella の構造 review の中身 | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
 | merge の基準 (checklist)、比例性の閾値、着地後の台帳の更新 | `/pm` §4 / §2 行 7 / §5 |
 | 台帳・PORTFOLIO・MEMORY Active state の書き方 | `~/.claude/agents/pmo.md` (書くのは pmo、渡すのは PM) |
 | Codex CLI で driver を務める時の道具の差分 (Codex の driver は本 skill と併せて読む) | `.claude/skills/drive/codex.md` |
@@ -71,13 +71,19 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 9. lane SSoT の「次の 1 手」から始める。commit するブランチは専用 worktree で
    (`git worktree add -b <branch> <dir> origin/main`、規則の正は repo `CLAUDE.md` Workflow)。
 
-## 2. 人間への確認はすべて PM へ
+## 2. 問いの送り先 (人間への確認はすべて PM へ)
 
-- **対象**: push / PR の作成 / GitHub への書き込み (`@codex review`、thread の返信・resolve を含む) /
-  terminator の帰結 / ratify 済み規則の読み / lane 内の設計の問い / **repo `CLAUDE.md` の文言の承認**。
+- **送り先** (誰が何を決めるかの正は `/architect` §2 の表、PM 4386):
+  - 設計、担当の境目、仕様と ratify 済み規則の読み、PR の分け方 (計画に無い時)、計画から外れる時 → **architect**。Claude の lane は
+    `SendMessage` で直接、Codex の lane は PM の中継。問いは 1 枚の file にまとめ、案と自分の推しを書く。迷ったら architect。
+  - 決まった設計の中の作り方、計画の中の小さい調整 → **lane が決め**、報告に 1 行書く。PM の返事を待たない。
+  - 順、持ち主、期限、枠、着地の手続き、slot の登録、user への確認 → **PM**。slot の技術の文は lane か architect が書く。
+  - architect の裁定は、返ってきた時に効く (user gate と second opinion の付いたものは別)。反対する時の道は `/architect` §5.3。
+- **PM に出すもの**: push / PR の作成 / GitHub への書き込み (`@codex review`、thread の返信・resolve を含む) /
+  terminator の帰結 / **repo `CLAUDE.md` の文言の承認**。
   選択肢と推奨を付けて PM に `SendMessage` する。PM が決めるか user に上げるかの一覧は memory
   `feedback_consult-pm-before-asking-user.md`。merge は §6 (基準が通れば PM に聞かない)。
-- **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
+- **umbrella plan は plan-review の前に architect へ** (PM 1355 / 4386): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を architect に出し (Codex の lane は PM の中継)、PM に 1 行で知らせる。verdict は architect から返る。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
 - **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
 - **PM への報告は 1 行の要旨と file の path**: 新しく書く詳細 (表、log、finding の一覧、案) は driver が書ける
   場所 (§0 の lane SSoT と自分の PR・branch・plan memo、PM が書き先として指定した file。Codex driver は lane dir)
@@ -116,6 +122,8 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 
 ## 5. Review loop と比例性
 
+- **指摘の処分**: 誰が決めるかは `/architect` §2「審査の指摘」。直しの差分は PM に読ませない: 設計が変わらず小さければ lane の試験と PR の `@codex review` で足り、設計が変わるか大きければ
+  独立の審査をもう 1 回 PM に頼む (PM 4386)。
 - post-push の review は `/external-review` (既定の single-pass) か、合意した PR だけ `/external-converge`。
   手順は各 skill が正。`@codex review` を撃つのも PM の go の後 (§2)。
 - **回数の報告**: review loop の round の報告と merge の報告に、その PR の **`@codex review` の回数** と
@@ -125,7 +133,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   「次に出たら user へ」を既定の終わり方にしない。plan の re-check loop の既定の終わり方は
   `elidex-review/workflow.md`「Loop end」(driver は loop を止めず、書き手を替えた時と PM に上げる時に報告する)。
 - **範囲を広げる指摘** (PM 959 (4)): advisory な下見や gate の指摘が PR に crate・利用者の群・不変条件の軸を足すものなら、
-  その場で直さず PM への範囲の問いにする (§2)。
+  その場で直さず architect への問いにする (§2)。順や枠が動くなら PM にも 1 行。
 - **trigger を投稿したら見張りを張る** (user 12-05。CI/tools の PM 697 をここに移した): `@codex review` を投稿したら、
   同じ turn で `python3 .claude/tools/review_watch.py --control --pr <N> --head <headRefOid の 40 桁> --trigger <UTC の時刻>` を回して
   `CONTROL ok` を確かめ、続けて `--control` を除いた同じ引数で見張りを背景で起動する。`止まる理由` にはその task を書く。

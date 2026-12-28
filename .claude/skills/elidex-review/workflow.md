@@ -235,9 +235,9 @@ decides only who writes the next revision of a region and who decides it:
   capability stop under `~/.claude/CLAUDE.md`「サブエージェント振り分け」rule 5), rewrites the region once from the loop's
   full finding list and the settled constraints. Re-check the rewritten region as a whole. A driver with no
   subagents reports to the PM at this point instead.
-- **Still there after the rewrite.** Do not patch again. Report to the PM that the rule or design the region states
-  is undecided. Other regions continue.
-- **Waiting on a ruling.** While a finding in a region waits for a PM or architect answer, do not revise or re-check
+- **Still there after the rewrite.** Do not patch again. Ask the architect (`/drive` §2) to rule on the rule or design
+  the region states: it is undecided. Tell the PM in one line. Other regions continue.
+- **Waiting on a ruling.** While a finding in a region waits for an architect or PM answer, do not revise or re-check
   that region. Fold the answers already in hand into one revision, then run one pass.
 
 ## Anti-patterns (common to both skills)
