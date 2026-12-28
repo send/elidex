@@ -103,6 +103,7 @@ fn assert_released(vm: &Vm) {
     }
     assert!(vm.inner.idb_unfinished.transactions.is_empty());
     assert!(vm.inner.idb_unfinished.open_requests.is_empty());
+    assert!(vm.inner.idb_unfinished.connections.is_empty());
 }
 
 /// Checks the name of the exception of each of `cases`.

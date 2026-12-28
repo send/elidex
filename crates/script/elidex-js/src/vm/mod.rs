@@ -2268,8 +2268,9 @@ pub(crate) struct VmInner {
     /// except the snapshots (`idb_key_range_states`, `idb_record_states`).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
-    /// The transactions and open requests that still have something to do, so
-    /// that a checkpoint need not look through all of them.
+    /// The transactions and open requests that still have something to do, and the
+    /// connections that are not closed, so that a checkpoint need not look through
+    /// all of them.
     #[cfg(feature = "engine")]
     pub(crate) idb_unfinished: host::indexeddb::schedule::IdbUnfinished,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.

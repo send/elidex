@@ -248,6 +248,7 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
   - 抜く所は走査そのもの: 見た時に用の済んだもの・行が無いものを `retain` で落とす。終わりの 2 か所 (`txn.rs`) に外す処理は足さない。取引の「用が済んだ」は **`Finished` で、かつ `upgrade_request` が `None`**。upgrade の取引は commit の時に `Finished` になるが、open request への結果はその後の task の中の `settle_open_request` が渡し、そこで初めて `upgrade_request` が消える。その間も `has_running_upgrade` は「まだ」と答えなければならない (次の request が先に進む)。`Finished` だけで抜くとこの窓の答えが変わる。`connections_to` と `reserve_backend`、`gc/roots.rs` は今と同じ `Finished` の判定を残す。
   - GC の prune は、mark の無い id を 2 つの一覧からも落とす (`ObjectId` は再利用される)。終わっていない取引と queue の request は root なので、落ちるのは終わったものだけ。`vm/gc/roots.rs` のその 2 つの走査も一覧を見る。
   - 同じ一覧に替える所: `idb_cleanup_transactions`・`reserve_backend`・`conn_queue_requests` (upgrade の request を先に探す枝は要らなくなり、消す)・`connections_to`・`has_running_upgrade`。`idb_roll_back_and_delete` は表のまま。
+  - **connection も同じ形にする**: 待っている open があると、checkpoint ごとに `connections_to` が `idb_database_states` の全行を見て並べ替える。閉じた connection の行も残るので、それまでに開いた数だけ遅くなる (測定で見つけた)。`IdbUnfinished` に 3 つ目の一覧 `connections` を足す。入れるのは `create_database_wrapper` の 1 か所。抜くのは `connections_to` の走査で、条件は §5.2 step 3 の「閉じた」= close pending で、終わっていない取引が無い。`close()` の後も取引が走っている connection は残る。閉じた connection には取引を作れないので、抜けたものは戻らない。**root ではない**: 前の 2 つと違い、`gc/roots.rs` はこの一覧を見ない。script が離した connection が回収されて閉じる規則 (§4.4) は変わらない。event の順は今と同じ id 順で、一覧の順には依らない。
   - 行は getter のために残す。
   **[設計原則: One issue, one way (「まだ動いているもの」の答えを 1 つに)。PM 4189]**
 - **測り方**: `crates/script/elidex-js/benches/idb_put_get.rs` に group を 1 つ足す。前の turn までに `keep.push(db.transaction("s"))` で作って終わった取引を K 個 (K = 0 / 1,000 / 10,000) 持たせ、(a) microtask checkpoint だけの bracket、(b) `put` の発行から `complete` まで (複数の bracket)、(c) `unbind` と GC を含む 1 turn、(d) 待っている open が 1 つある時の (a) を測る。main の `db` は bracket の終わりに失効するので、測る connection は両側とも測る turn の中で開き直し、`success` と `complete` が届いたことを毎回確かめる。既存の group も測る。
@@ -368,7 +369,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — K・T�
 - **T4b (D12)**: 同じ名前の 2 つ目の open が並んでいる時、upgrade の commit と、その open request の `success` の間に checkpoint をはさんでも、2 つ目は進まない。`success` の後に進む。
 - **T5 (受け入れ条件)**: 前の bracket が開いて閉じていない connection は、後の bracket の `open(name, 2)` で `versionchange` (1 → 2) を受け取る。(a) handler がその場で `close()` すると `blocked` は出ず `upgradeneeded` に進む (§5.1 step 10.4 は閉じていない時だけ)。(b) handler が閉じなければ `blocked` が出て、後の bracket の `close()` で進む。
 - **T7 (D9)**: 参照も listener も無い connection が version を保っていて open が `blocked` の時、`Vm::unbind` の GC がその connection を落とすと、入力も timer も無しで `upgradeneeded` → `success` に進む。対照: 待ちが無い時は GC が task を積まない。GC の前、connection が参照されている間は進まない。
-- **T8 (D12)**: 終わった取引を持たせたまま、2 つの一覧が空に戻る。GC で刈られた id を新しい取引が再利用しても一覧に 2 度入らない。
+- **T8 (D12)**: 終わった取引を持たせたまま、2 つの一覧が空に戻る。GC で刈られた id を新しい取引が再利用しても一覧に 2 度入らない。 connection の一覧も同じ: 閉じた connection を script が持っていても、待っている open が見るのは開いているものだけ。一覧にあるだけの connection は回収され、id の再利用で 2 度入らない。
 - **T6**: 待っている `deleteDatabase` は bracket の終わりでは実行されず、後の bracket の task で event つきで終わる。文書の終わりまで待っていた削除は解放で実行され、通知していなければ `versionchange` の要求が 1 つ積まれる。
 
 ### R. 解放 (VM)
@@ -397,7 +398,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — K・T�
 - **S-pin (D3-2)**: content の navigation の後、前の文書が `globalThis` に置いた印と鍵の global が新しい文書から見えない。pipeline を 2 つ作り、一方の印が他方から見えない。app の navigation と frame の経路の pin は §10 U2。
 - **S-e2e**: `build_pipeline_interactive` の pipeline で `eval_script` を 2 回 (鍵・wasm・database を 1 本ずつ) と、timer をまたぐ 1 本。
 
-**mutation** (最終の head で 1 回、並列 2 本まで): `Vm::unbind` に 16 の clear のどれか 1 つを戻す → K か R1 が落ちる。`unbind` に巻き戻しを戻す → T1〜T3。`release_object_stores` から 1 つ消す → R1。巻き戻しを消す → T1・R3。行の検査を 1 つ消す → R2。`unload` の 2 度目の take を消す → S-doc-end-notice。量を足す所を 1 つ消す → L2。待ちの見直しの task を消す → T7。Table の trace を消す → L3。
+**mutation** (最終の head で 1 回、並列 2 本まで): `Vm::unbind` に 16 の clear のどれか 1 つを戻す → K か R1 が落ちる。`unbind` に巻き戻しを戻す → T1〜T3。`release_object_stores` から 1 つ消す → R1。巻き戻しを消す → T1・R3。行の検査を 1 つ消す → R2。`unload` の 2 度目の take を消す → S-doc-end-notice。量を足す所を 1 つ消す → L2。待ちの見直しの task を消す → T7。Table の trace を消す → L3。`connections_to` を全行の走査に戻す・connection の一覧を root にする → T8。`close()` だけで一覧から抜く → Y3。
 
 **守り方** (Supported-surface testing): VM の unit / integration と shell の integration。WPT の subset は足さない (`elidex-wpt` が IndexedDB と Cache の subset を宣言しているかは §10 U6)。
 

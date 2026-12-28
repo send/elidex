@@ -30,6 +30,7 @@ pub(crate) fn create_database_wrapper(vm: &mut VmInner, db_name: &str, version: 
             ..Default::default()
         },
     );
+    vm.idb_unfinished.connections.push(id);
     id
 }
 

@@ -7,6 +7,7 @@
 use elidex_indexeddb::scheduling::ConnQueueStage;
 use elidex_indexeddb::{IdbKey, IdbTransactionMode};
 
+use super::super::host::indexeddb::database::create_database_wrapper;
 use super::super::host::indexeddb::IdbTxnState;
 use super::super::host::pending_tasks::PendingTask;
 use super::super::value::{JsValue, ObjectId};
@@ -18,7 +19,7 @@ use super::tests_indexeddb_common::{
 };
 use super::tests_indexeddb_open_step::stages;
 
-/// The lengths of the two lists of `IdbUnfinished`: transactions, open requests.
+/// The lengths of two lists of `IdbUnfinished`: transactions, open requests.
 fn unfinished(vm: &Vm) -> (usize, usize) {
     let lists = &vm.inner.idb_unfinished;
     (lists.transactions.len(), lists.open_requests.len())
@@ -413,6 +414,66 @@ fn t8_a_reused_id_is_listed_once() {
     });
 }
 
+/// T8: an open that waits looks only at the connections that are not closed,
+/// however many script has opened and closed.
+#[test]
+fn t8_closed_connections_leave_the_list() {
+    with_vm(|vm| {
+        open_stores(vm, "many", "'s'");
+        call_only(
+            vm,
+            "globalThis.keep = [];
+             for (let i = 0; i < 9; i++) {
+                 indexedDB.open('many').onsuccess = (e) => {
+                     keep.push(e.target.result);
+                     e.target.result.close();
+                 };
+             }",
+        );
+        finish(vm);
+        assert_eq!(eval_number(vm, "keep.length"), 9.0, "control");
+        call_only(vm, "watch('2', indexedDB.open('many', 2));");
+        assert_eq!(finish(vm), "");
+        assert_eq!(unfinished(vm).1, 1, "control: the open waits");
+
+        assert!(vm.inner.idb_database_states.len() >= 10, "control: held");
+        let many = signal_id(vm, "many");
+        assert_eq!(vm.inner.idb_unfinished.connections, [many]);
+        // Without its entry in the list, a connection is not found.
+        vm.inner.idb_unfinished.connections.clear();
+        assert!(vm.inner.connections_to("many").0.is_empty());
+        vm.inner.idb_unfinished.connections.push(many);
+
+        call_only(vm, "many.close();");
+        assert_eq!(finish(vm), "2:upgradeneeded 1,2:success");
+        assert!(eval_bool(vm, "keep.every((db) => db.name === 'many')"));
+    });
+}
+
+/// T8: the list of connections keeps none alive, and the id of a collected one
+/// leaves it before a new connection is given it.
+#[test]
+fn t8_a_listed_connection_is_collected_and_its_id_listed_once() {
+    with_vm(|vm| {
+        open_stores(vm, "d", "'s'");
+        let old = signal_id(vm, "d");
+        assert_eq!(vm.inner.idb_unfinished.connections, [old], "control");
+        vm.eval("d = undefined;").unwrap();
+        vm.inner.collect_garbage();
+        assert!(!vm.inner.idb_database_states.contains_key(&old));
+        assert!(vm.inner.idb_unfinished.connections.is_empty());
+
+        // The next allocation takes the last free slot.
+        let free = &mut vm.inner.free_objects;
+        let at = free.iter().position(|slot| *slot == old.0).expect("freed");
+        let last = free.len() - 1;
+        free.swap(at, last);
+        let new = create_database_wrapper(&mut vm.inner, "d", 1);
+        assert_eq!(new, old, "control: the id is reused");
+        assert_eq!(vm.inner.idb_unfinished.connections, [old]);
+    });
+}
+
 /// The lists are emptied with the tables when the backend is replaced.
 #[test]
 fn a_backend_swap_empties_the_lists() {
@@ -423,8 +484,10 @@ fn a_backend_swap_empties_the_lists() {
             "d.transaction('s').objectStore('s').get(1); indexedDB.open('d', 2);",
         );
         assert_eq!(unfinished(vm), (1, 1), "control");
+        assert_eq!(vm.inner.idb_unfinished.connections.len(), 1, "control");
         install_backend(vm);
         assert_eq!(unfinished(vm), (0, 0));
+        assert!(vm.inner.idb_unfinished.connections.is_empty());
     });
 }
 

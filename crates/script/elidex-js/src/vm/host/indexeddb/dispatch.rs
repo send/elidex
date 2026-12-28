@@ -173,7 +173,7 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
-        let targets = self.connections_named(db_name);
+        let targets = self.connections_to(db_name).0;
         let versionchange_sid = self.well_known.versionchange;
         {
             // A listener may close the other connections and drop them.  The

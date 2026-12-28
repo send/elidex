@@ -24,15 +24,18 @@ use super::super::pending_tasks::PendingTask;
 use super::conn_queue::{IdbConnQueueEntry, OpenRequestKind};
 use super::{factory, IdbTransactionState, IdbTxnState};
 
-/// The transactions and open requests that every checkpoint looks at.  Their
-/// tables also hold the finished ones, for as long as script has the wrapper.
+/// The transactions, open requests and connections that a checkpoint looks at.
+/// Their tables also hold the finished ones, for as long as script has the
+/// wrapper.
 ///
 /// An id enters with its row or its `conn_queue`, and leaves in the walk that
-/// finds it through; so either list can name some that are through already, and
+/// finds it through; so each list can name some that are through already, and
 /// who reads it still asks the row.
 ///
-/// GC contract: the ids that are not through are roots (`gc/roots.rs`); the prune
-/// drops the ids of collected objects, which can be given out again.
+/// GC contract: the transactions and requests that are not through are roots
+/// (`gc/roots.rs`).  A connection is none: one that nothing else keeps is
+/// collected, which closes it (§4.4).  The prune drops the ids of collected
+/// objects, which can be given out again.
 #[derive(Debug, Default)]
 pub(crate) struct IdbUnfinished {
     /// The transactions that are not settled
@@ -40,6 +43,8 @@ pub(crate) struct IdbUnfinished {
     pub(crate) transactions: Vec<ObjectId>,
     /// The requests with an `IdbRequestState::conn_queue`.
     pub(crate) open_requests: Vec<ObjectId>,
+    /// The connections that are not closed (§5.2 step 3).
+    pub(crate) connections: Vec<ObjectId>,
 }
 
 impl IdbUnfinished {
@@ -47,12 +52,14 @@ impl IdbUnfinished {
     pub(crate) fn clear(&mut self) {
         self.transactions.clear();
         self.open_requests.clear();
+        self.connections.clear();
     }
 
     /// Keep the ids for which `live` holds.
     pub(crate) fn retain_live(&mut self, live: impl Fn(ObjectId) -> bool) {
         self.transactions.retain(|id| live(*id));
         self.open_requests.retain(|id| live(*id));
+        self.connections.retain(|id| live(*id));
     }
 }
 

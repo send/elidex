@@ -104,38 +104,37 @@ impl VmInner {
         ids.filter_map(|id| self.idb_transaction_states.get(id))
     }
 
-    /// The connections to `db_name`, with what decides whether each is closed.
-    /// One without an entry is closed: it was collected (§4.4), or its document
-    /// or backend is gone.
-    fn connections_to(&self, db_name: &str) -> (Vec<ObjectId>, Vec<ConnFact>) {
+    /// The connections to `db_name` that are not closed, in the order in which
+    /// they get their events, with what decides whether each still blocks.  One
+    /// without an entry is closed: it was collected (§4.4), or its document or
+    /// backend is gone.
+    pub(super) fn connections_to(&mut self, db_name: &str) -> (Vec<ObjectId>, Vec<ConnFact>) {
         let in_use: HashSet<ObjectId> = self
             .unfinished_transactions()
             .filter(|t| t.state != IdbTxnState::Finished)
             .filter_map(|t| t.db)
             .collect();
-        let ids = self.connections_named(db_name);
-        let facts = ids
-            .iter()
-            .map(|id| ConnFact {
-                close_pending: self.idb_close_pending(*id),
+        let rows = &self.idb_database_states;
+        let mut found: Vec<(ObjectId, ConnFact)> = Vec::new();
+        // A closed one stays closed: `transaction()` refuses it.
+        self.idb_unfinished.connections.retain(|id| {
+            let Some(row) = rows.get(id) else {
+                return false;
+            };
+            let fact = ConnFact {
+                close_pending: row.closed,
                 has_unfinished_txn: in_use.contains(id),
-            })
-            .collect();
-        (ids, facts)
-    }
-
-    /// The connections to `db_name` that have an entry, closing ones included,
-    /// in the order in which they get their events.
-    pub(super) fn connections_named(&self, db_name: &str) -> Vec<ObjectId> {
-        let mut ids: Vec<ObjectId> = self
-            .idb_database_states
-            .iter()
-            .filter_map(|(id, st)| (st.db_name == db_name).then_some(*id))
-            .collect();
-        // VM-defined: the specification gives the events no order.  By id,
-        // because the order of the table differs from run to run.
-        ids.sort_unstable_by_key(|id| id.0);
-        ids
+            };
+            let open = !fact.is_closed();
+            if open && row.db_name == db_name {
+                found.push((*id, fact));
+            }
+            open
+        });
+        // VM-defined: the specification gives the events no order.  By id, which
+        // is not the order of the list: a collected object's id is given out again.
+        found.sort_unstable_by_key(|(id, _)| id.0);
+        found.into_iter().unzip()
     }
 
     /// Whether an upgrade still owes `request_id` its outcome.
