@@ -153,3 +153,66 @@ fn absolute_host_before_stays_before_shadow_content() {
     let child = item(&mut dom, shadow, 0, None, CssColor::BLUE);
     check(dom, &[before, child]);
 }
+
+#[test]
+fn legacy_text_under_contents_uses_the_shadow_block_as_run_parent() {
+    let fonts = elidex_text::FontDatabase::from_fixture(include_bytes!(
+        "../../../tests/fixtures/digits.ttf"
+    ));
+    for wrap in [false, true] {
+        let (mut dom, root) = context(Display::Block);
+        let host = add(&mut dom, root, "div", Display::Block, 0);
+        let parent = if wrap {
+            add(&mut dom, host, "span", Display::Contents, 0)
+        } else {
+            host
+        };
+        let text = dom.create_text_ownerless_fixture("2");
+        assert!(dom.append_child(parent, text));
+        let shadow = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let block = add(&mut dom, shadow, "div", Display::Block, 0);
+        dom.world()
+            .get::<&mut ComputedStyle>(block)
+            .unwrap()
+            .font_family = vec!["Elidex Test Digits".into()];
+        dom.world()
+            .get::<&mut LayoutBox>(block)
+            .unwrap()
+            .content
+            .origin
+            .x = 17.;
+        add(&mut dom, block, "slot", Display::Contents, 0);
+        dom.prepare_slot_projections();
+        // Deliberately omit InlineFlow so the legacy geometry lookup must run.
+        assert_eq!(
+            elidex_layout_block::composed_children_flat(&dom, block),
+            [text]
+        );
+        let list = build_display_list(&dom, &fonts);
+        let starts: Vec<_> = list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::Text { glyphs, .. } => Some(glyphs[0].position.x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts.len(), 1);
+        assert!((starts[0] - 17.).abs() < 0.01, "{starts:?}");
+    }
+}
+
+#[test]
+fn host_before_survives_an_empty_shadow_tree() {
+    let (mut dom, root) = context(Display::Block);
+    let host = add(&mut dom, root, "div", Display::Block, 0);
+    let before = item(&mut dom, host, 0, None, CssColor::RED);
+    dom.world_mut()
+        .insert_one(before, elidex_ecs::PseudoElementMarker::Before)
+        .unwrap();
+    dom.world()
+        .get::<&mut ComputedStyle>(before)
+        .unwrap()
+        .position = Position::Absolute;
+    dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    check(dom, &[before]);
+}
