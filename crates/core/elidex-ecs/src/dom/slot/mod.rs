@@ -290,6 +290,22 @@ impl EcsDom {
         self.specialized_flat_parent(child, parent)
     }
 
+    /// CSS Shadow 1 §4.1. Only for a child already reached by following
+    /// composed edges in this snapshot. This does **not** check membership:
+    /// the forward traversal already did so. Use [`Self::flat_tree_parent`]
+    /// for arbitrary nodes. Rechecking every sibling prefix for every run
+    /// would make alternating text and blocks quadratic.
+    #[must_use]
+    pub fn parent_of_reached_child(&self, child: Entity) -> Option<Entity> {
+        let parent = self.get_parent(child)?;
+        if self.world.get::<&crate::ShadowHost>(parent).is_ok()
+            && self.world.get::<&PseudoElementMarker>(child).is_err()
+        {
+            return self.current_assigned_slot(child, false);
+        }
+        Some(self.shadow_host(parent).unwrap_or(parent))
+    }
+
     /// Inverse of a verified composed child edge (CSS Shadow 1 §4.1).
     #[must_use]
     pub fn flat_tree_parent(&self, child: Entity) -> Option<Entity> {
@@ -311,16 +327,13 @@ impl EcsDom {
         if self.is_shadow_root(child) {
             return None;
         }
-        if self.world.get::<&crate::ShadowHost>(parent).is_ok()
-            && self.world.get::<&PseudoElementMarker>(child).is_err()
-        {
-            return self.current_assigned_slot(child, false);
+        let owner = self.parent_of_reached_child(child)?;
+        if self.is_shadow_root(parent) {
+            self.checked_shadow_host(parent).ok()??;
+        } else if owner != parent {
+            // current_assigned_slot already verified this edge.
+            return Some(owner);
         }
-        let owner = if self.is_shadow_root(parent) {
-            self.checked_shadow_host(parent).ok()??
-        } else {
-            parent
-        };
         self.checked_composed_children(owner)
             .0
             .contains(&child)

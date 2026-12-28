@@ -259,3 +259,52 @@ fn positioned_block_in_a_relative_row_group_is_measured_after_fixup() {
     let [first, second] = positioned_block_in_a_relative_part(true);
     assert_eq!(first, second);
 }
+
+#[test]
+fn contents_position_does_not_hide_orphan_cells_from_the_walk() {
+    use crate::layout::fixup_walk::{fixup_before_layout, Entry};
+    for position in [Position::Static, Position::Absolute, Position::Fixed] {
+        let mut p = Page::new();
+        let body = p.body;
+        let block = el(
+            &mut p,
+            body,
+            ComputedStyle {
+                position: Position::Relative,
+                ..styled(Display::Block)
+            },
+        );
+        let wrapper = el(
+            &mut p,
+            block,
+            ComputedStyle {
+                position,
+                ..styled(Display::Contents)
+            },
+        );
+        let boxes = [Position::Absolute, Position::Fixed].map(|position| {
+            let inner = el(
+                &mut p,
+                wrapper,
+                ComputedStyle {
+                    position,
+                    ..styled(Display::Block)
+                },
+            );
+            (inner, cell(&mut p, inner, Display::TableCell, 30.))
+        });
+        let doc = p.dom.document_root().unwrap();
+        fixup_before_layout(&mut p.dom, doc, Entry::Screen);
+        for (inner, cell) in boxes {
+            let row = p.dom.flat_tree_parent(cell).unwrap();
+            assert_ne!(row, inner, "{position:?}");
+            assert_eq!(get_style_of(&p, row).display, Display::TableRow);
+        }
+        p.layout();
+        for (inner, cell) in boxes {
+            for node in [inner, cell] {
+                assert!((get_layout(&p.dom, node).border_box().size.width - 30.).abs() < 0.01);
+            }
+        }
+    }
+}

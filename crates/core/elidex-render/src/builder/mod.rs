@@ -221,7 +221,6 @@ fn walk_output(dom: &EcsDom, mut output: Output, scroll_offset: Vector) -> Displ
         columns: columns::PaintColumns::default(),
         open: Vec::new(),
         clipped_groups: Vec::new(),
-        inline_parents: inline::InlineParents::default(),
     };
     if let Some(document) = dom.document_root() {
         walk(

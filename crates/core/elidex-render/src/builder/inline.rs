@@ -186,7 +186,7 @@ pub(crate) fn emit_inline_run(
         lb: &lb,
         parent_style: &parent_style,
     };
-    emit_styled_segments(&run_ctx, fonts, ctx.dl, &mut ctx.inline_parents);
+    emit_styled_segments(&run_ctx, fonts, ctx.dl);
 }
 
 /// Recursively collect styled text segments from inline entities.
@@ -246,17 +246,23 @@ fn collect_styled_inline_text(
             continue;
         }
 
-        // Text node: produce a segment with the parent's style.
-        // Inherits parent's visibility.
-        if parent_style.visibility == Visibility::Visible {
-            if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
-                if !tc.0.is_empty() {
-                    segments.push(StyledTextSegment::from_style(
-                        owner,
-                        tc.0.to_scalar().into_owned(),
-                        parent_style,
-                    ));
-                }
+        if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
+            if !tc.0.is_empty() {
+                elidex_layout_block::inline::with_text_style(
+                    dom,
+                    entity,
+                    owner,
+                    parent_style,
+                    |source, style| {
+                        if style.visibility == Visibility::Visible {
+                            segments.push(StyledTextSegment::from_style(
+                                source,
+                                tc.0.to_scalar().into_owned(),
+                                style,
+                            ));
+                        }
+                    },
+                );
             }
         }
     }
@@ -269,12 +275,7 @@ fn collect_styled_inline_text(
 /// modes, segments are placed left-to-right; for vertical modes, top-to-bottom.
 /// Text-align is applied to the total run width (horizontal) or height (vertical).
 // Vertical path already extracted; horizontal path is a single linear pass.
-fn emit_styled_segments(
-    ctx: &InlineRunContext<'_>,
-    font_db: &FontDatabase,
-    dl: &mut DisplayList,
-    parents: &mut InlineParents,
-) {
+fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: &mut DisplayList) {
     let InlineRunContext {
         dom,
         parent,
@@ -287,7 +288,7 @@ fn emit_styled_segments(
     let is_vertical = !parent_style.writing_mode.is_horizontal();
 
     if is_vertical {
-        emit_styled_segments_vertical(ctx, font_db, dl, parents);
+        emit_styled_segments_vertical(ctx, font_db, dl);
         return;
     }
 
@@ -315,7 +316,7 @@ fn emit_styled_segments(
             continue;
         };
         groups
-            .path_to(dom, parent, seg.owner, parents)
+            .path_to(dom, parent, seg.owner)
             .switch(|item| dl.push(item));
         // The whole horizontal run shares one line at the parent content-box top
         // (this legacy path does not line-break — see `emit_inline_flow` for the
@@ -442,7 +443,6 @@ fn emit_styled_segments_vertical(
     ctx: &InlineRunContext<'_>,
     font_db: &FontDatabase,
     dl: &mut DisplayList,
-    parents: &mut InlineParents,
 ) {
     let InlineRunContext {
         dom,
@@ -486,7 +486,7 @@ fn emit_styled_segments_vertical(
             continue;
         };
         groups
-            .path_to(dom, parent, seg.owner, parents)
+            .path_to(dom, parent, seg.owner)
             .switch(|item| dl.push(item));
         emit_vertical_text_segment(
             text,
@@ -839,34 +839,12 @@ pub(super) struct InlineGroups {
     pub(super) path: Vec<(Entity, f32)>,
 }
 
-#[derive(Default)]
-pub(crate) struct InlineParents {
-    parents: std::collections::HashMap<Entity, Entity>,
-}
-
-impl InlineParents {
-    /// Cache the verified edges for the whole sibling list on the first
-    /// inverse lookup. Without a prepared prefix, flat_tree_parent alone
-    /// walks all siblings for every run. The DOM is immutable during paint.
-    pub(super) fn parent_of(&mut self, dom: &EcsDom, child: Entity) -> Option<Entity> {
-        if let Some(parent) = self.parents.get(&child) {
-            return Some(*parent);
-        }
-        let parent = dom.flat_tree_parent(child)?;
-        for sibling in dom.composed_children(parent) {
-            self.parents.insert(sibling, parent);
-        }
-        Some(parent)
-    }
-}
-
 impl InlineGroups {
     pub(super) fn path_to(
         &mut self,
         dom: &EcsDom,
         parent: Entity,
         mut owner: Option<Entity>,
-        parents: &mut InlineParents,
     ) -> &mut Self {
         self.path.clear();
         for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
@@ -879,7 +857,7 @@ impl InlineGroups {
                     self.path.push((entity, alpha));
                 }
             }
-            owner = parents.parent_of(dom, entity);
+            owner = dom.parent_of_reached_child(entity);
         }
         self
     }
