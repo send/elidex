@@ -1,5 +1,5 @@
 //! A synchronous fetch has exactly one private return path.
-use super::super::{FetchId, NetworkHandle, NetworkToRenderer, Request, WsEvent};
+use super::super::{FetchId, NetworkHandle, NetworkToRenderer, WsEvent};
 use std::time::Duration;
 
 #[test]

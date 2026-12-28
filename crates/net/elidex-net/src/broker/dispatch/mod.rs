@@ -187,10 +187,10 @@ impl Drop for NetworkProcessState {
 impl NetworkProcessState {
     #[cfg(test)]
     fn new(max_concurrent_fetches: usize) -> Self {
-        Self {
-            broker_limit: max_concurrent_fetches,
-            ..Self::with_runtime(max_concurrent_fetches, crate::runtime::broker().unwrap())
-        }
+        let mut state =
+            Self::with_runtime(max_concurrent_fetches, crate::runtime::broker().unwrap());
+        state.broker_limit = max_concurrent_fetches;
+        state
     }
 
     fn with_runtime(
