@@ -131,3 +131,45 @@ fn auto_button_submit_listener_changes_override_but_keeps_entry() {
         assert_eq!(actual, expected, "{attrs} {listener}");
     }
 }
+
+/// HTML §4.10.18.3: a button's `form` attribute names its form owner, wherever the
+/// button is. A press submits or resets that form and no other.
+#[test]
+fn a_press_acts_on_the_form_that_the_button_names() {
+    for (kind, event) in [("submit", "submit"), ("reset", "reset")] {
+        for (button_in, attrs, expected) in [
+            ("body", "form=f", "f"),
+            ("other", "form=f", "f"),
+            ("other", "", "other"),
+            ("other", "form=none", ""),
+            ("body", "", ""),
+        ] {
+            let button = format!("<button id=b type={kind} {attrs}>go</button>");
+            let (inside, outside) = match button_in {
+                "other" => (button.as_str(), ""),
+                _ => ("", button.as_str()),
+            };
+            // The template's form has the same ID in another tree.
+            let html = format!(
+                "<!doctype html><template><form id=f class=template></form></template>\
+                 <form id=other>{inside}</form><form id=f></form>{outside}<div id=log></div>"
+            );
+            let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+            click_button(
+                &mut state,
+                &format!(
+                    "document.addEventListener('{event}', function(e) {{
+                        e.preventDefault();
+                        log.setAttribute('data-forms',
+                            (log.getAttribute('data-forms') || '') + e.target.id + e.target.className);
+                    }});"
+                ),
+            );
+            assert_eq!(
+                probe_attr(&state.pipeline, "log", "data-forms").unwrap_or_default(),
+                expected,
+                "{kind} {button_in} {attrs}"
+            );
+        }
+    }
+}
