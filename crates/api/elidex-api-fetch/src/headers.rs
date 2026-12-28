@@ -52,31 +52,13 @@ pub fn is_forbidden_request_header<V: AsRef<str>>(
         ) && contains_forbidden_method(value().as_ref()))
 }
 
-/// Fetch §2.2.2, get, decode, and split a header value, step 5.
-/// Input is already isomorphically decoded. Keep quoted strings and escapes
-/// intact and trim only HTTP tabs and spaces around each part.
-pub fn split_header_value(value: &str) -> impl Iterator<Item = &str> {
-    let mut quoted = false;
-    let mut escaped = false;
-    value
-        .split(move |c| {
-            if escaped {
-                escaped = false;
-            } else if quoted && c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                quoted = !quoted;
-            }
-            !quoted && c == ','
-        })
-        .map(|item| item.trim_matches([' ', '\t']))
-}
+pub use elidex_plugin::split_header_value;
 
 fn contains_forbidden_method(value: &str) -> bool {
     split_header_value(value).any(is_forbidden_method)
 }
 
-/// JavaScript MIME types accepted for worker scripts (WHATWG HTML §10.2.4 —
+/// JavaScript MIME types accepted for worker scripts (WHATWG HTML §8.1.4.2 —
 /// "fetch a classic worker script", essence check against the JavaScript MIME
 /// type set defined in MIME Sniffing §4.6 — the full essence list, incl. the
 /// `ecmascript` / `x-` family and the legacy `text/javascript1.x` essences).
@@ -99,22 +81,11 @@ pub const JS_MIME_TYPES: &[&str] = &[
     "text/x-javascript",
 ];
 
-/// Fetch §2.2.2, extract a MIME type, steps 4–6. Only the essence
+/// Fetch §3.5, extract a MIME type, steps 4–6. Only the essence
 /// matters here. Parameters do not affect JavaScript classification.
 #[must_use]
-pub fn script_mime_essence(content_type: &str) -> Option<&str> {
-    split_header_value(content_type)
-        .filter_map(|item| {
-            // MIME Sniffing #parse-a-mime-type, steps 1–10.
-            let essence = item
-                .split(';')
-                .next()?
-                .trim_matches([' ', '\t', '\r', '\n']);
-            let (top, sub) = essence.split_once('/')?;
-            (essence != "*/*" && is_valid_header_name(top) && is_valid_header_name(sub))
-                .then_some(essence)
-        })
-        .last()
+pub fn script_mime_essence(content_type: &str) -> Option<String> {
+    elidex_plugin::MimeType::extract([content_type]).map(|mime| mime.essence().to_owned())
 }
 
 /// MIME Sniffing, JavaScript MIME type, compared by essence.
@@ -162,13 +133,7 @@ impl HeaderGuard {
 /// (`field-name = token`), whose `token` is RFC 9110 §5.6.2. It must not be empty.
 #[must_use]
 pub fn is_valid_header_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.bytes().all(|b| {
-            matches!(b,
-                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.'
-                | b'0'..=b'9' | b'A'..=b'Z' | b'^' | b'_' | b'`' | b'a'..=b'z' | b'|' | b'~'
-            )
-        })
+    elidex_plugin::is_http_token(name)
 }
 
 /// Validate a header value per Fetch spec §2.2.2.

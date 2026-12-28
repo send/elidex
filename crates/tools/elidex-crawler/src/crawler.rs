@@ -241,13 +241,15 @@ async fn fetch_and_analyze(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let mime = content_type.split(';').next().unwrap_or("").trim();
-    if !mime.is_empty()
-        && mime != "text/html"
-        && mime != "application/xhtml+xml"
-        && mime != "text/xml"
+    if !content_type.is_empty()
+        && elidex_plugin::MimeType::parse(content_type).is_none_or(|mime| {
+            !matches!(
+                mime.essence(),
+                "text/html" | "application/xhtml+xml" | "text/xml"
+            )
+        })
     {
-        anyhow::bail!("non-HTML content type: {mime}");
+        anyhow::bail!("non-HTML content type: {content_type}");
     }
 
     // Enforce response size limit.

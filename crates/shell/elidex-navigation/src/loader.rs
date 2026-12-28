@@ -149,28 +149,6 @@ impl From<NetError> for LoadError {
     }
 }
 
-/// Extract a charset from a `Content-Type` header value.
-///
-/// Iterates all `;`-separated parameters for a case-insensitive `charset=`
-/// prefix (RFC 7231: parameter names are case-insensitive).
-/// Returns `None` if no charset parameter is found.
-///
-/// Note: A similar function exists in `elidex_html_parser::charset::extract_charset_from_content_type`
-/// for `<meta>` tag prescan. That version handles quote styles differently and operates
-/// on raw byte prescan results. Keeping both avoids a cross-crate dependency for a
-/// small function with slightly different input contexts (HTTP header vs. HTML attribute).
-fn extract_charset(content_type: &str) -> Option<String> {
-    let prefix = "charset=";
-    for part in content_type.split(';').skip(1) {
-        let trimmed = part.trim();
-        if trimmed.len() >= prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            let value = &trimmed[prefix.len()..];
-            return Some(value.trim_matches('"').trim().to_string());
-        }
-    }
-    None
-}
-
 /// Create a GET request with no headers or body for the given URL.
 pub(super) fn make_get_request(url: url::Url) -> elidex_net::Request {
     elidex_net::Request {
@@ -311,15 +289,18 @@ pub fn publish_document(
     let AcceptedResponse(response) = accepted;
 
     // 1. Extract charset from Content-Type header.
-    let charset_hint = response
-        .headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .and_then(|(_, v)| extract_charset(v));
+    let mime = elidex_plugin::MimeType::extract(
+        response
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value),
+    );
+    let charset_hint = mime.as_ref().and_then(|m| m.parameter("charset"));
 
     // 2. Parse the HTML with design doc §11.3 progressive degradation
     //    (strict-first, tolerant fallback) and log which tier produced it.
-    let parse_result = parse_body(&response.body, charset_hint.as_deref(), &response.url);
+    let parse_result = parse_body(&response.body, charset_hint, &response.url);
     let mut dom = parse_result.dom;
     let document = parse_result.document;
 
