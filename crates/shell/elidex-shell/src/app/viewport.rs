@@ -387,6 +387,7 @@ mod tests {
         logical_px, window_geometry, ContentAreaPlacement, DeviceFacts, PhysicalSize, Size,
         ViewportProducer,
     };
+    use crate::chrome::{content_size, TabBarPosition};
     use elidex_script_session::WindowGeometry;
 
     /// Minimized, moved and restored: the place the window ends at is published
@@ -395,11 +396,7 @@ mod tests {
     fn a_minimized_window_publishes_its_new_place_once_when_restored() {
         let mut producer = ViewportProducer::new(800.0, 600.0);
         let mut refresh = |inner: (u16, u16), x: f64| {
-            let content = crate::chrome::content_size(
-                f32::from(inner.0),
-                f32::from(inner.1),
-                crate::chrome::TabBarPosition::Top,
-            );
+            let content = content_size(f32::from(inner.0), f32::from(inner.1), TabBarPosition::Top);
             let placement = ContentAreaPlacement {
                 origin_logical: elidex_plugin::Point::new(0.0, 0.0),
                 size_logical: content,
