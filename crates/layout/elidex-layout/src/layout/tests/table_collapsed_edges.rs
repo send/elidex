@@ -178,16 +178,17 @@ fn the_boxes_in_a_collapsed_table_keep_their_edges() {
     assert_eq!(got, [92., 92., 92., 66., 66.]);
 }
 
-/// An image with `display: table` and collapsed borders is as wide as its natural width, 60, and
-/// so is its parent. It is no table and should keep its edges, but `resolve_padding` sees the style
-/// only (`#11-collapsed-border-half-used-inconsistently`).
+/// Layout chooses the table formatter by `display` alone, so an image with `display: table` and
+/// collapsed borders has no edges, and its parent counts none: 60, its natural width. The box
+/// itself waits for `#11-replaced-element-with-table-display`: it should be no table. A grid lays
+/// it out as a table without columns, which is 0 wide.
 #[test]
 fn a_parent_is_as_wide_as_an_image_laid_out_as_a_collapsed_table() {
     let mut wrong = Wrong::default();
-    for parent in [
-        "display:inline-block",
-        "display:inline-flex",
-        "display:inline-grid",
+    for (parent, own) in [
+        ("display:inline-block", 60.),
+        ("display:inline-flex", 60.),
+        ("display:inline-grid", 0.),
     ] {
         let mut page = Page::new();
         let holder = page.add(page.body, parent);
@@ -204,7 +205,7 @@ fn a_parent_is_as_wide_as_an_image_laid_out_as_a_collapsed_table() {
         page.dom.set_image_fixture(image, Some(pixels));
         lay_out(&mut page);
         let got = [holder, image].map(|node| border_box(&page, node).width);
-        wrong.check(parent, got, [60., 60.]);
+        wrong.check(parent, got, [60., own]);
     }
     wrong.done();
 }

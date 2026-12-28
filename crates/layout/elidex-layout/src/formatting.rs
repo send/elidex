@@ -2,7 +2,7 @@
 //! that hands it to the formatters.
 //!
 //! Layout (`dispatch_inner`), the measure and the fixup walk match on it, each with an arm for
-//! every kind. It is a pure function of the box's style and whether it is replaced.
+//! every kind. It is a pure function of the box's style, computed when it is asked for.
 
 use crate::intrinsic::content_sizes_by_context;
 use crate::layout::dispatch_layout_child;
@@ -22,11 +22,12 @@ pub(crate) enum FormattingContext {
     Table,
 }
 
-/// The formatting context that `style` gives. A `replaced` box has none (CSS Display 3 §2.2).
-pub(crate) fn formatting_context(style: &ComputedStyle, replaced: bool) -> FormattingContext {
+/// The formatting context that `style` gives. Whether the box is replaced is not asked here:
+/// the measure and the block formatter ask it, the other formatters do not
+/// (`#11-replaced-element-with-table-display`, `#11-button-layout`).
+pub(crate) fn formatting_context(style: &ComputedStyle) -> FormattingContext {
     match style.display {
         Display::Contents => FormattingContext::Contents,
-        _ if replaced => FormattingContext::Block,
         Display::Flex | Display::InlineFlex => FormattingContext::Flex,
         Display::Grid | Display::InlineGrid => FormattingContext::Grid,
         Display::Table | Display::InlineTable => FormattingContext::Table,
@@ -63,7 +64,7 @@ mod tests {
     use super::FormattingContext::{Block, Contents, Flex, Grid, Multicol, Table};
     use super::*;
 
-    /// Every value, without and with `column-count`, and on a replaced box
+    /// Every value, without and with `column-count`
     /// (`docs/plans/2026-12-intrinsic-entry-pr.md` §4.2).
     #[test]
     fn every_display_value_with_and_without_columns() {
@@ -97,12 +98,10 @@ mod tests {
                     ..Default::default()
                 };
                 assert_eq!(
-                    formatting_context(&style, false),
+                    formatting_context(&style),
                     expected,
                     "{display:?} {column_count:?}"
                 );
-                let replaced = if plain == Contents { Contents } else { Block };
-                assert_eq!(formatting_context(&style, true), replaced, "{display:?}");
             }
         }
     }

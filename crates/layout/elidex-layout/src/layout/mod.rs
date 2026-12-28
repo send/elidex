@@ -7,8 +7,8 @@
 use crate::formatting::{formatting_context, FormattingContext, DISPATCH};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
+use elidex_layout_block::positioned;
 use elidex_layout_block::LayoutInput;
-use elidex_layout_block::{helpers::is_replaced, positioned};
 use elidex_plugin::{
     ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
     WritingModeContext,
@@ -220,7 +220,7 @@ fn dispatch_inner(
             tests::TRACK_WIDTH.set(Some(input.containing.width));
         }
     }
-    let mut outcome = match formatting_context(style, is_replaced(dom, entity)) {
+    let mut outcome = match formatting_context(style) {
         // display: contents — element generates no box (CSS Display Level 3 §2.5).
         // Children are promoted to the parent's formatting context via
         // flatten_contents(). Return a zero-size box at the given position.
