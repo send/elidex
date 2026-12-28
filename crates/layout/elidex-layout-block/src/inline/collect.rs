@@ -39,8 +39,8 @@ fn is_atomic_inline(display: Display) -> bool {
     )
 }
 
-/// Render's `run[0]` for the inline run rooted at the element whose composed
-/// children are `children` — it MUST match `paint_non_sc` / Layer-5 grouping
+/// Render's `run[0]` for the inline run whose contents-flattened children
+/// are `children` — it MUST match `paint_non_sc` / Layer-5 grouping
 /// exactly (`crates/core/elidex-render/src/builder/walk.rs`), since layout persists
 /// the group's `InlineFlow` on this entity and render reads it off `run.first()`.
 /// Render's run builder: skip `is_positioned` children (`position != static` —

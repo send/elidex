@@ -373,3 +373,52 @@ fn contents_position_text_inherits_from_slot_or_innermost_wrapper() {
         }
     }
 }
+
+#[test]
+fn contents_position_first_in_relative_inline_matches_unwrapped_glyphs() {
+    let fonts = elidex_text::FontDatabase::from_fixture(include_bytes!(
+        "../../../tests/fixtures/digits.ttf"
+    ));
+    let draw = |position: Option<Position>| {
+        let (mut dom, root) = context(Display::Block);
+        let span = add(&mut dom, root, "span", Display::Inline, 0);
+        dom.world()
+            .get::<&mut ComputedStyle>(span)
+            .unwrap()
+            .position = Position::Relative;
+        let first = position.map_or(span, |position| {
+            let wrapper = add(&mut dom, span, "span", Display::Contents, 0);
+            dom.world()
+                .get::<&mut ComputedStyle>(wrapper)
+                .unwrap()
+                .position = position;
+            wrapper
+        });
+        for node in [root, span, first] {
+            dom.world()
+                .get::<&mut ComputedStyle>(node)
+                .unwrap()
+                .font_family = vec!["Elidex Test Digits".into()];
+        }
+        for (parent, digit) in [(first, "1"), (span, "2")] {
+            let text = dom.create_text_ownerless_fixture(digit);
+            assert!(dom.append_child(parent, text));
+        }
+        elidex_layout::layout_tree(&mut dom, elidex_plugin::Size::new(400., 400.), &fonts);
+        let list = build_display_list(&dom, &fonts);
+        list.iter()
+            .filter_map(|item| match item {
+                DisplayItem::Text { glyphs, .. } => Some(glyphs),
+                _ => None,
+            })
+            .flatten()
+            .map(|g| (g.glyph_id, g.position))
+            .collect::<Vec<_>>()
+    };
+    let expected = draw(None);
+    assert_eq!(expected.iter().map(|g| g.0).collect::<Vec<_>>(), [2, 3]);
+    assert!(expected[0].1.x < expected[1].1.x);
+    for position in [Position::Static, Position::Relative, Position::Absolute] {
+        assert_eq!(draw(Some(position)), expected, "{position:?}");
+    }
+}
