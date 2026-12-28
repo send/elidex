@@ -794,6 +794,16 @@ fn col_width_in_fixed_layout_no_col() {
     assert!(approx_eq(widths[1], 800.0 / 3.0));
 }
 
+/// Two cells of `width: 2px` with collapsed borders of 4px on both sides leave no width.
+#[test]
+fn fixed_layout_shares_equally_where_every_width_is_zero() {
+    let cells = vec![make_cell(0, 0), make_cell(1, 0)];
+    let widths = [algo::ColumnWidth::Length(0.0); 2];
+    let columns = [algo::ColumnWidth::Auto; 2];
+    let widths = algo::fixed_column_widths(2, &cells, &widths, &columns, 400.0);
+    assert!(approx_eq(widths[0], 200.0) && approx_eq(widths[1], 200.0));
+}
+
 #[test]
 fn col_element_width_integrated() {
     // Full integration: table with <col> elements specifying widths.
