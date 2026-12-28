@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::loader::make_get_request;
 use elidex_net::broker::{
-    FetchEvent, FetchId, FetchSubscription, NetworkHandle, RegistrationError,
+    FetchEvent, FetchId, FetchSubscription, NetworkHandle, PendingSubscription, RegistrationError,
 };
 use url::Url;
 
@@ -27,9 +27,35 @@ impl Deadline {
 
 pub(super) type Delivery = (usize, Result<elidex_net::Response, String>);
 
+// The first network row retains its place while the broker registers the
+// connection. A retry gets another acknowledgement deadline, not another start budget.
+struct Opening {
+    row: usize,
+    url: Url,
+    start_by: Instant,
+    reply: Option<PendingSubscription>,
+}
+
+impl Opening {
+    fn poll(
+        &mut self,
+        main: &NetworkHandle,
+    ) -> Result<Option<FetchSubscription>, RegistrationError> {
+        let reply = match &mut self.reply {
+            Some(reply) => reply,
+            None if Instant::now() >= self.start_by => return Err(RegistrationError::Timeout),
+            None => self
+                .reply
+                .insert(main.begin_subscribe_fetches(self.start_by)?),
+        };
+        reply.try_finish()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Transport {
     pub(super) subscription: Option<FetchSubscription>,
+    opening: Option<Opening>,
     waits: HashMap<FetchId, (usize, Deadline)>,
     closed: bool,
     deferred: BTreeSet<usize>,
@@ -46,7 +72,14 @@ impl Transport {
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.waits.values().map(|(_, d)| d.at()).min()
+        // Requests cannot be in flight before the subscription exists.
+        self.registration()
+            .map(PendingSubscription::deadline)
+            .or_else(|| self.waits.values().map(|(_, d)| d.at()).min())
+    }
+
+    pub(super) fn registration(&self) -> Option<&PendingSubscription> {
+        self.opening.as_ref()?.reply.as_ref()
     }
 
     // Keep the position but release the id. Only a terminal outcome
@@ -64,7 +97,7 @@ impl Transport {
     }
 
     pub(super) fn can_fill(&self) -> bool {
-        self.deferred.is_empty()
+        self.opening.is_none() && self.deferred.is_empty()
     }
 
     pub(super) fn submission_error(&self) -> &'static str {
@@ -80,20 +113,46 @@ impl Transport {
             return false;
         }
         let start_by = Instant::now() + TIMEOUT;
-        while self.subscription.is_none() {
-            let remaining = start_by.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return false;
-            }
-            match main.subscribe_fetches(remaining.min(Duration::from_millis(500))) {
-                Ok(sub) => self.subscription = Some(sub),
-                Err(RegistrationError::Timeout) => {}
-                Err(RegistrationError::Disconnected) => {
-                    self.closed = true;
-                    return false;
-                }
-            }
+        if self.subscription.is_some() {
+            return self.send(row, url, start_by);
         }
+        debug_assert!(self.opening.is_none());
+        self.opening = Some(Opening {
+            row,
+            url,
+            start_by,
+            reply: None,
+        });
+        !matches!(self.advance(main), Some(Err(_)))
+    }
+
+    // At most one registration per step. None means idle or still waiting.
+    // An immediate mock reply can submit in the same operation as inspection.
+    pub(super) fn advance(&mut self, main: &NetworkHandle) -> Option<Result<(), usize>> {
+        let opening = self.opening.as_mut()?;
+        match opening.poll(main) {
+            Ok(None) => return None,
+            Err(RegistrationError::Timeout) if Instant::now() < opening.start_by => {
+                opening.reply = None;
+                return Some(Ok(()));
+            }
+            Err(RegistrationError::Disconnected) => self.closed = true,
+            Err(RegistrationError::Timeout) => {}
+            Ok(Some(sub)) => self.subscription = Some(sub),
+        }
+        let Opening {
+            row, url, start_by, ..
+        } = self.opening.take().expect("pending row");
+        Some(
+            if self.subscription.is_some() && self.send(row, url, start_by) {
+                Ok(())
+            } else {
+                Err(row)
+            },
+        )
+    }
+
+    fn send(&mut self, row: usize, url: Url, start_by: Instant) -> bool {
         if Instant::now() >= start_by {
             return false;
         }
@@ -174,5 +233,63 @@ impl Drop for Transport {
                 let _ = sub.cancel(*id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_requests::{Driver, Notice};
+
+    #[test]
+    fn retry_after_a_budget_cut_cannot_reopen_an_expired_row() {
+        let main = NetworkHandle::mock_with_responses(vec![]);
+        let mut transport = Transport {
+            opening: Some(Opening {
+                row: 3,
+                url: Url::parse("https://example.invalid/image").unwrap(),
+                start_by: Instant::now(),
+                reply: None,
+            }),
+            ..Transport::default()
+        };
+        assert_eq!(transport.advance(&main), Some(Err(3)));
+        assert!(transport.subscription.is_none());
+        assert!(main.drain_recorded_requests().is_empty());
+        assert!(transport.can_fill());
+        assert_eq!(transport.advance(&main), None);
+    }
+
+    #[test]
+    fn registration_wakes_the_driver_without_extending_the_row_start_budget() {
+        let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+        let (root, main) = process.create_root();
+        let mut driver = Driver::new(main.retirement());
+        let reply = main
+            .begin_subscribe_fetches(Instant::now() + TIMEOUT)
+            .unwrap();
+        let deadline = reply.deadline();
+        // Model a budget cut after registration, with the row expiring before resumption.
+        driver.transport.opening = Some(Opening {
+            row: 7,
+            url: Url::parse("https://example.invalid/image").unwrap(),
+            start_by: Instant::now(),
+            reply: Some(reply),
+        });
+        assert!(!driver.transport.can_fill());
+        assert_eq!(driver.transport.deadline(), Some(deadline));
+        loop {
+            assert!(matches!(driver.receive(true), Some(Notice::Wake)));
+            if let Some(result) = driver.transport.advance(&main) {
+                assert_eq!(result, Err(7));
+                break;
+            }
+        }
+        assert!(driver.transport.can_fill());
+        assert_eq!(driver.transport.deadline(), None);
+        assert_eq!(driver.transport.advance(&main), None);
+        drop(driver);
+        root.end();
+        process.shutdown();
     }
 }
