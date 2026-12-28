@@ -465,7 +465,13 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
-        if self.notify_one(record) && !self.mutation_observer_microtask_queued {
+        if self.notify_one(record) {
+            self.queue_observer_notification();
+        }
+    }
+
+    pub(super) fn queue_observer_notification(&mut self) {
+        if !self.mutation_observer_microtask_queued {
             self.mutation_observer_microtask_queued = true;
             self.microtask_queue
                 .push_back(super::super::natives_promise::Microtask::NotifyMutationObservers);
@@ -548,31 +554,13 @@ impl VmInner {
     /// Whether the record needs the microtask of DOM §4.3: an observer is
     /// interested, or a transient observer has to be removed.
     fn notify_one(&mut self, record: &elidex_script_session::MutationRecord) -> bool {
-        use elidex_script_session::MutationKind;
-
+        use elidex_script_session::DomOperationEffects;
         let host = self
             .host_data
             .as_deref_mut()
-            .expect("notify_one: HostData required when bound");
-        // §4.2.3 "remove" step 15: append transient registered observers to the
-        // removed nodes (so an ancestor's `subtree:true` observer keeps seeing
-        // mutations in the now-detached subtree until the next microtask). Keyed
-        // on the removal record — `record.target` is the parent the nodes left
-        // (for a move-adopt, the source-removal record's target is the *old*
-        // parent, §4.5), `record.removed_nodes` the detached set (covers
-        // coalesced replace / replace-all removals too). Not gated by
-        // `suppressObservers` (step 15 ≠ step 16).
-        let installed =
-            if record.kind == MutationKind::ChildList && !record.removed_nodes.is_empty() {
-                let (dom, observers) = host.split_dom_mut_and_observers();
-                observers.add_transient_observers(dom, record.target, &record.removed_nodes)
-            } else {
-                false
-            };
-        // Always match the removal itself, even when cleanup is scheduled.
-        let (dom, observers) = host.split_dom_and_observers();
-        let enqueued = observers.notify(dom, record);
-        installed || enqueued
+            .expect("HostData required when bound");
+        let (dom, observers) = host.split_dom_mut_and_observers();
+        observers.match_record(dom, record)
     }
 }
 

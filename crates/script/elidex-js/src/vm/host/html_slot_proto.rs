@@ -55,11 +55,7 @@ impl VmInner {
         if !self.pending_slot_change_signals.contains(&slot) {
             self.pending_slot_change_signals.push_back(slot);
         }
-        if !self.mutation_observer_microtask_queued {
-            self.mutation_observer_microtask_queued = true;
-            self.microtask_queue
-                .push_back(super::super::natives_promise::Microtask::NotifyMutationObservers);
-        }
+        self.queue_observer_notification();
     }
 
     /// Allocate `HTMLSlotElement.prototype` chained to
