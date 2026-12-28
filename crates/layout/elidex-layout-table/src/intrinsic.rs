@@ -6,7 +6,7 @@ use elidex_layout_block::intrinsic::{intrinsic_contribution, ContentQuestion};
 use elidex_layout_block::{
     inline_pb, sanitize_border, sanitize_padding, IntrinsicSizes, LayoutEnv,
 };
-use elidex_plugin::{ComputedStyle, Size, WritingModeContext};
+use elidex_plugin::{BorderCollapse, ComputedStyle, Size, WritingModeContext};
 
 use crate::algo::{column_measures, CellSizes, Column};
 use crate::helpers::{cell_sizes, collect_col_info, column_spacing, fixed_sum, is_fixed};
@@ -56,7 +56,8 @@ pub(crate) fn table_sizes(
         let sum = |size: fn(&Column) -> f32| columns.iter().map(size).sum::<f32>();
         (sum(|column| column.min), sum(|column| column.max))
     } else {
-        let sum = fixed_sum(dom, flow, cells, &col_widths);
+        let collapse = style.border_collapse == BorderCollapse::Collapse;
+        let sum = fixed_sum(dom, collapse, flow, cells, &col_widths);
         (sum, sum)
     };
 
