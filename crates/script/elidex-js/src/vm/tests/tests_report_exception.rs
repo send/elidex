@@ -12,6 +12,9 @@ use super::super::Vm;
 mod listeners;
 #[cfg(feature = "engine")]
 mod records;
+#[cfg(feature = "engine")]
+mod rejection;
+mod script;
 
 /// Run `script` with `mark(text)` defined, and forget what it marked.
 fn set_up(vm: &mut Vm, script: &str) {

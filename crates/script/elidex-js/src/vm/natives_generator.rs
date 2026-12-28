@@ -10,7 +10,8 @@ use super::natives_promise::Settle;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     FrameCompletion, GeneratorStatus, JsValue, NativeContext, Object, ObjectId, ObjectKind,
-    PropertyKey, PropertyStorage, PropertyValue, ReactionOwner, SuspendedFrame, VmError,
+    PropertyKey, PropertyStorage, PropertyValue, ReactionOwner, SuspendedFrame, ThrowScript,
+    VmError,
 };
 use super::VmInner;
 
@@ -266,7 +267,7 @@ impl VmInner {
                 (GeneratorStatus::Completed, FrameCompletion::Return(v)) => {
                     return Ok((v, true));
                 }
-                (GeneratorStatus::Completed, FrameCompletion::Throw(e)) => {
+                (GeneratorStatus::Completed, FrameCompletion::Throw(e, _)) => {
                     // ECMA-262 §27.8.3.4 GeneratorResumeAbrupt step 3: the
                     // completion itself.
                     return Err(VmError::throw(e));
@@ -284,7 +285,7 @@ impl VmInner {
                     state.suspended = None;
                     return Ok((v, true));
                 }
-                (GeneratorStatus::SuspendedStart, FrameCompletion::Throw(e)) => {
+                (GeneratorStatus::SuspendedStart, FrameCompletion::Throw(e, _)) => {
                     state.status = GeneratorStatus::Completed;
                     state.suspended = None;
                     return Err(VmError::throw(e));
@@ -369,10 +370,11 @@ impl VmInner {
                     return Ok((v, true));
                 }
             }
-            FrameCompletion::Throw(reason) => {
+            FrameCompletion::Throw(reason, _) => {
                 self.frames.push(frame);
+                let script = self.active_script();
                 let entry_frames_post = self.frames.len() - 1;
-                if !self.handle_exception(reason, entry_frames_post) {
+                if !self.handle_exception(reason, script, entry_frames_post) {
                     // No handler — frame was left in place
                     // (handle_exception stops at entry_frame_depth).
                     // Clean up the frame properly: close any upvalues
@@ -393,7 +395,7 @@ impl VmInner {
                     self.stack.truncate(new_base);
                     self.frames.pop();
                     mark_completed(self);
-                    return Err(VmError::throw(reason));
+                    return Err(VmError::throw(reason).or_script(script));
                 }
             }
         }
@@ -563,7 +565,8 @@ pub(super) fn native_generator_throw(
         ));
     }
     let reason = args.first().copied().unwrap_or(JsValue::Undefined);
-    ctx.vm.resume_sync(gen_id, FrameCompletion::Throw(reason))
+    ctx.vm
+        .resume_sync(gen_id, FrameCompletion::Throw(reason, ThrowScript::UNSET))
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +591,7 @@ pub(crate) fn drive_async_coroutine(
 ) -> Result<(), VmError> {
     // Resume: either with a value (from fulfill) or a throw (from reject).
     let completion = if is_throw {
-        FrameCompletion::Throw(value)
+        FrameCompletion::Throw(value, ThrowScript::UNSET)
     } else {
         FrameCompletion::Normal(value)
     };
@@ -636,10 +639,9 @@ pub(crate) fn drive_async_coroutine(
             let _ = super::natives_promise::settle_promise(vm, wrapper, false, return_value);
         }
         Err(e) => {
-            let reason = vm.vm_error_to_thrown(&e);
             // AsyncBlockStart step 1.h's channel, through the resolver's gate
             // (the same rejection as `reject_async_wrapper`).
-            let _ = super::natives_promise::settle_promise_gated(vm, wrapper, true, reason);
+            let _ = super::natives_promise::reject_with_error(vm, wrapper, &e);
         }
     }
     Ok(())
@@ -656,15 +658,15 @@ fn async_wrapper(vm: &VmInner, gen_id: ObjectId) -> Option<ObjectId> {
 
 /// The async-function owner's sink of a failed reaction step (plan P0a-1
 /// §5.5, `ReactionOwner::AsyncFunction`): reject `gen_id`'s wrapper with
-/// `reason`; the generator stays suspended and is not resumed.  A `gen_id`
+/// `error`; the generator stays suspended and is not resumed.  A `gen_id`
 /// without a wrapper (not an async coroutine) answers
 /// [`Settle::AlreadyFinal`]: nothing was settled, so the caller reports the
 /// error (the fail-safe direction for a case no subscriber reaches).
-pub(crate) fn reject_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, reason: JsValue) -> Settle {
+pub(crate) fn reject_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, error: &VmError) -> Settle {
     match async_wrapper(vm, gen_id) {
         // AsyncBlockStart step 1.h's channel, through the resolver's gate
         // (the same rejection as `drive_async_coroutine`'s `Err` arm).
-        Some(wrapper) => super::natives_promise::settle_promise_gated(vm, wrapper, true, reason),
+        Some(wrapper) => super::natives_promise::reject_with_error(vm, wrapper, error),
         None => Settle::AlreadyFinal,
     }
 }

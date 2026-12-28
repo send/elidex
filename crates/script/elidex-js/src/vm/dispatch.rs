@@ -26,11 +26,21 @@ impl VmInner {
 
     /// Only a frame paused at YieldStar supplies a completion. Its first
     /// instruction consumes it, so a nested call has its own independent input.
-    #[allow(clippy::too_many_lines)] // single dispatch loop
+    ///
+    /// The one exit of the loop: an error that left it without a handler search
+    /// gets its script here, while the frame it was made in is still there.
     pub(super) fn run_with_delegate(
         &mut self,
-        mut received: Option<FrameCompletion>,
+        received: Option<FrameCompletion>,
     ) -> Result<JsValue, VmError> {
+        self.run_loop(received).map_err(|mut error| {
+            self.record_script(&mut error);
+            error
+        })
+    }
+
+    #[allow(clippy::too_many_lines)] // single dispatch loop
+    fn run_loop(&mut self, mut received: Option<FrameCompletion>) -> Result<JsValue, VmError> {
         let entry_frame_depth = self.frames.len() - 1;
 
         loop {
@@ -277,13 +287,7 @@ impl VmInner {
                     let a = self.pop()?;
                     match abstract_eq(self, a, b) {
                         Ok(r) => self.stack.push(JsValue::Boolean(r)),
-                        Err(e) => {
-                            let thrown = self.vm_error_to_thrown(&e);
-                            if self.handle_exception(thrown, entry_frame_depth) {
-                                continue;
-                            }
-                            return Err(e);
-                        }
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
                 Op::NotEq => {
@@ -291,13 +295,7 @@ impl VmInner {
                     let a = self.pop()?;
                     match abstract_eq(self, a, b) {
                         Ok(r) => self.stack.push(JsValue::Boolean(!r)),
-                        Err(e) => {
-                            let thrown = self.vm_error_to_thrown(&e);
-                            if self.handle_exception(thrown, entry_frame_depth) {
-                                continue;
-                            }
-                            return Err(e);
-                        }
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
                 }
                 Op::StrictEq => {
@@ -722,11 +720,18 @@ impl VmInner {
                 }
                 Op::Throw => {
                     let val = self.pop()?;
-                    self.throw_value(val, entry_frame_depth)?;
+                    let script = self.active_script();
+                    self.throw_value(val, script, entry_frame_depth)?;
                 }
                 Op::PushException => {
-                    let exc = self.current_exception;
-                    self.stack.push(exc);
+                    let (value, _) = self.take_exception();
+                    self.stack.push(value);
+                }
+                Op::HoldException => {
+                    let (value, script) = self.take_exception();
+                    self.frames[frame_idx]
+                        .exception_handlers
+                        .push(HandlerEntry::Finally(FrameCompletion::Throw(value, script)));
                 }
                 Op::BeginFinally => {
                     self.frames[frame_idx]
@@ -743,8 +748,8 @@ impl VmInner {
                     };
                     match saved {
                         FrameCompletion::Normal(_) => {}
-                        FrameCompletion::Throw(e) => {
-                            self.throw_value(e, entry_frame_depth)?;
+                        FrameCompletion::Throw(e, script) => {
+                            self.throw_value(e, script.get(), entry_frame_depth)?;
                         }
                         FrameCompletion::Return(value) => {
                             if !self.route_abrupt(saved) {
@@ -1007,7 +1012,7 @@ impl VmInner {
     /// must read the live receiver before dropping a constructor frame.
     fn finish_frame(&mut self, value: JsValue) -> Result<JsValue, VmError> {
         let frame = self.frames.last().unwrap();
-        let result = if !frame.mode.is_construct() || matches!(value, JsValue::Object(_)) {
+        let mut result = if !frame.mode.is_construct() || matches!(value, JsValue::Object(_)) {
             Ok(value)
         } else if !self.get_compiled(frame.func_id).is_derived_ctor {
             Ok(frame.new_instance.map_or(value, JsValue::Object))
@@ -1018,6 +1023,11 @@ impl VmInner {
         } else {
             self.this_binding(&frame.this_env)?
         };
+        if let Err(error) = &mut result {
+            // The script of the constructor (VM-defined: step 9 removes its
+            // context before step 14 throws).
+            self.record_script(error);
+        }
         self.pop_frame();
         result
     }

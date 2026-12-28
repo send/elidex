@@ -73,8 +73,7 @@ pub(super) fn native_wasm_instance_constructor(
     // Build ImportObject + instantiate, installing the brand + payload
     // onto the receiver in place (no second alloc).  Errors thrown
     // synchronously per §5.2 ctor semantics.
-    instantiate_module(ctx, module_id, import_object_arg, Some(receiver_id))
-        .map_err(VmError::throw)?;
+    instantiate_module(ctx, module_id, import_object_arg, Some(receiver_id))?;
     Ok(receiver)
 }
 
@@ -138,11 +137,10 @@ fn require_module(ctx: &NativeContext<'_>, module_arg: JsValue) -> Result<Object
 /// WebAssembly.Instance(...)` ctor and the async
 /// `WebAssembly.instantiate(...)` namespace method.
 ///
-/// Returns `Ok(instance_id)` on success or `Err(JsValue)` with the
-/// JS-formatted rejection reason (CompileError / LinkError /
-/// RuntimeError / TypeError instance) on failure.  The async
-/// namespace caller settles the Promise with the value; the sync
-/// ctor caller wraps as `VmError::throw`.
+/// Returns `Ok(instance_id)` on success or the error (CompileError /
+/// LinkError / RuntimeError / TypeError) on failure.  The async
+/// namespace caller settles the Promise with it; the sync ctor caller
+/// throws it.
 ///
 /// `import_object_arg` is the user-supplied JS value (typically a
 /// record-of-records or `undefined`).  Per F1 D-vi, this Stage 3
@@ -161,37 +159,33 @@ pub(super) fn instantiate_module(
     module_id: ObjectId,
     import_object_arg: JsValue,
     target: Option<ObjectId>,
-) -> Result<ObjectId, JsValue> {
+) -> Result<ObjectId, VmError> {
     // CP-3b (P0a-1 §4.3): first, before the ImportObject build, the lazy
     // `vm_wasm_runtime()` init, `Store::new` and the start function.  The
-    // error is materialised by `vm_error_to_thrown` (a RangeError), never
-    // by `wasm_error_to_js_value`.
-    crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmInstantiate)
-        .map_err(|e| ctx.vm.vm_error_to_thrown(&e))?;
+    // error is a RangeError, not made by `wasm_error_to_js_value`.
+    crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmInstantiate)?;
     // Build ImportObject from JS record-of-records.  Stage 3 walks
     // the user dict but rejects non-empty cases via the engine-bridge
     // guard; the JS-side walk catches non-Object `importObject` (per
     // WebIDL `optional object importObject` — TypeError on non-object
     // / non-undefined value).
-    let import_object = coerce_import_object(ctx, import_object_arg)
-        .map_err(|err| ctx.vm.vm_error_to_thrown(&err))?;
+    let import_object = coerce_import_object(ctx, import_object_arg)?;
 
     // Clone the module out of the side-store so we can drop the
     // borrow before calling `runtime.instantiate` (which takes
     // `&WasmModule` — needs the clone to survive the storage borrow).
     let Some(payload) = ctx.vm.wasm_module_storage.get(&module_id) else {
-        let released = released_row_error(ctx.vm, "WebAssembly.Module");
-        return Err(ctx.vm.vm_error_to_thrown(&released));
+        return Err(released_row_error(ctx.vm, "WebAssembly.Module"));
     };
     let module = payload.module.clone();
 
     let runtime = match ctx.vm.vm_wasm_runtime() {
         Ok(rt) => rt.clone(),
-        Err(e) => return Err(wasm_error_to_js_value(ctx, &e)),
+        Err(e) => return Err(VmError::throw(wasm_error_to_js_value(ctx, &e))),
     };
     let instance = match runtime.instantiate(&module, &import_object) {
         Ok(i) => i,
-        Err(e) => return Err(wasm_error_to_js_value(ctx, &e)),
+        Err(e) => return Err(VmError::throw(wasm_error_to_js_value(ctx, &e))),
     };
 
     let instance_id = if let Some(receiver_id) = target {

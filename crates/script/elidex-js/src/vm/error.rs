@@ -7,7 +7,8 @@
 use std::fmt;
 
 use super::coerce;
-use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId};
+use super::script_table::ScriptId;
+use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId, ThrowScript};
 use super::VmInner;
 
 /// The message of the [`VmErrorKind::ResourceLimit`] error of a stack probe
@@ -70,7 +71,16 @@ impl ErrorClass {
 pub struct VmError {
     pub kind: VmErrorKind,
     pub message: Box<str>,
+    /// The script that was active when the exception was thrown. Set once
+    /// (`VmInner::record_script`), and nothing on the way changes it.
+    pub(super) script: ThrowScript,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    size_of::<VmError>() == 40 && size_of::<Result<JsValue, VmError>>() == 40,
+    "every call returns one"
+);
 
 /// The kind of VM error.
 #[derive(Debug)]
@@ -317,7 +327,16 @@ impl VmError {
         Self {
             kind,
             message: message.into().into_boxed_str(),
+            script: ThrowScript::UNSET,
         }
+    }
+
+    /// The same error, with `script` as its script if it has none yet.
+    pub(super) fn or_script(mut self, script: Option<ScriptId>) -> Self {
+        if self.script == ThrowScript::UNSET {
+            self.script = script.into();
+        }
+        self
     }
 
     /// Build a VmError carrying a user-thrown JS value.  Used to propagate

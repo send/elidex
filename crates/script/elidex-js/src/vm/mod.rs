@@ -229,9 +229,10 @@ pub(crate) struct VmInner {
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
-    /// The source text of each registered script that has functions, with the
-    /// id of its first function; in id order, as a script's ids are one run.
-    pub(crate) script_sources: Vec<(value::FuncId, std::sync::Arc<str>)>,
+    /// One row for each registered script. Rows are never removed.
+    pub(crate) scripts: Vec<script_table::ScriptRecord>,
+    /// The active script that was kept for the callback of the running job.
+    pub(crate) job_script: Option<script_table::ScriptId>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
@@ -314,8 +315,9 @@ pub(crate) struct VmInner {
     /// What [`Self::write_to_console`] wrote, and the marks of a test's script.
     #[cfg(test)]
     pub(crate) console_lines: Vec<String>,
-    /// The most recently thrown/caught exception value (for PushException).
-    pub(crate) current_exception: JsValue,
+    /// The exception on its way to a `catch` target, with its script. The first
+    /// instruction there takes it (`Self::take_exception`).
+    pub(crate) current_exception: (JsValue, value::ThrowScript),
     /// xorshift64 PRNG state for `Math.random()`.
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.

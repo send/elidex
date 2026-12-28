@@ -32,7 +32,7 @@ use super::super::VmInner;
 use super::readable_stream as streams;
 use std::sync::Arc;
 
-use super::super::natives_promise::create_promise;
+use super::super::natives_promise::{create_promise, reject_with_error};
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 use super::blob::{create_blob_from_bytes, reject_promise_sync, resolve_promise_sync};
 
@@ -314,7 +314,7 @@ pub(super) fn native_body_json(
             let sid = ctx.vm.strings.intern(&text);
             // Delegate to `JSON.parse` — matches spec §5 "consume
             // body" → "parse JSON from bytes" step.  Errors
-            // propagate via `vm_error_to_thrown`.
+            // propagate via `reject_with_error`.
             let parse_result = super::super::natives_json::native_json_parse(
                 ctx,
                 JsValue::Undefined,
@@ -323,8 +323,7 @@ pub(super) fn native_body_json(
             match parse_result {
                 Ok(val) => resolve_promise_sync(ctx.vm, promise, val),
                 Err(err) => {
-                    let reason = ctx.vm.vm_error_to_thrown(&err);
-                    reject_promise_sync(ctx.vm, promise, reason);
+                    let _ = reject_with_error(ctx.vm, promise, &err);
                 }
             }
         }

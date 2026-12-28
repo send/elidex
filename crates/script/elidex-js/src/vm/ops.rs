@@ -9,9 +9,10 @@ use super::coerce_ops::{
     NumericBinaryOp, NumericOperands,
 };
 use super::frame::{HandlerEntry, Upvalue, UpvalueState};
+use super::script_table::ScriptId;
 use super::value::{
     ErrorClass, FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue,
-    UpvalueId, VmError, VmErrorKind,
+    ThrowScript, UpvalueId, VmError, VmErrorKind,
 };
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
@@ -132,13 +133,16 @@ impl VmInner {
     /// it through the exception handling chain.  Returns `Ok(())` if the
     /// exception was caught (caller should `continue` the dispatch loop) or
     /// `Err(error)` if no handler exists (caller should `return Err`).
+    /// The error gets the active script as its script if it has none.
     pub(crate) fn throw_error(
         &mut self,
-        error: VmError,
+        mut error: VmError,
         entry_frame_depth: usize,
     ) -> Result<(), VmError> {
+        let script = self.script_of(&error);
+        error.script = script.into();
         let thrown = self.vm_error_to_thrown(&error);
-        if self.handle_exception(thrown, entry_frame_depth) {
+        if self.handle_exception(thrown, script, entry_frame_depth) {
             Ok(()) // caught — caller continues
         } else {
             Err(error) // uncaught
@@ -393,27 +397,27 @@ impl VmInner {
     pub(super) fn throw_value(
         &mut self,
         value: JsValue,
+        script: Option<ScriptId>,
         entry_frame_depth: usize,
     ) -> Result<(), VmError> {
-        if self.handle_exception(value, entry_frame_depth) {
+        if self.handle_exception(value, script, entry_frame_depth) {
             Ok(())
         } else {
-            Err(VmError::new(
-                VmErrorKind::ThrowValue(value),
-                "uncaught throw",
-            ))
+            let error = VmError::new(VmErrorKind::ThrowValue(value), "uncaught throw");
+            Err(error.or_script(script))
         }
     }
 
     /// Try to handle an exception by finding a handler in the current or parent frames.
     /// Returns `true` if a handler was found and ip was redirected, `false` if unhandled.
+    /// `script` is the script of the exception: it is read before this removes
+    /// the frame that the exception was thrown in.
     pub(crate) fn handle_exception(
         &mut self,
         thrown_value: JsValue,
+        script: Option<ScriptId>,
         entry_frame_depth: usize,
     ) -> bool {
-        self.current_exception = thrown_value;
-
         // Search from the current frame outward.
         loop {
             if self.frames.is_empty() {
@@ -421,7 +425,7 @@ impl VmInner {
             }
             let frame_idx = self.frames.len() - 1;
 
-            if self.route_abrupt(FrameCompletion::Throw(thrown_value)) {
+            if self.route_abrupt(FrameCompletion::Throw(thrown_value, script.into())) {
                 return true;
             }
 
@@ -448,7 +452,8 @@ impl VmInner {
             else {
                 continue;
             };
-            if let (FrameCompletion::Throw(_), Some(ip)) = (completion, catch_ip) {
+            if let (FrameCompletion::Throw(value, script), Some(ip)) = (completion, catch_ip) {
+                self.current_exception = (value, script);
                 self.stack.truncate(stack_depth);
                 frame.ip = ip as usize;
                 return true;
@@ -463,6 +468,15 @@ impl VmInner {
             }
         }
         false
+    }
+
+    /// Take the exception that branched to the `catch` target being entered.
+    /// The register is left empty, so it roots no value after that.
+    pub(super) fn take_exception(&mut self) -> (JsValue, ThrowScript) {
+        std::mem::replace(
+            &mut self.current_exception,
+            (JsValue::Undefined, ThrowScript::UNSET),
+        )
     }
 
     pub(crate) fn pop_frame(&mut self) {

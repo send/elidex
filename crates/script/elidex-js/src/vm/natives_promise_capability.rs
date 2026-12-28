@@ -1,6 +1,8 @@
 //! Promise capabilities for public constructors and reactions (ECMA-262 §27.5.1.5).
 use super::construct_admission::{is_constructor, species_constructor, ConstructEntry};
-use super::natives_promise::{create_promise, settle_promise_gated};
+use super::natives_promise::{
+    create_promise, reject_capability, reject_with_error, settle_promise_gated,
+};
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     CallMode, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -146,10 +148,25 @@ pub(super) fn native_promise_try(
     ) {
         Ok(value) => super::natives_promise_resolve::resolve_with(ctx.vm, ctor, value),
         Err(error) => {
-            let reason = ctx.vm.vm_error_to_thrown(&error);
             let mut roots = ctx.vm.push_stack_scope();
-            roots.stack.push(reason);
-            static_call(&mut roots, ctor, true, reason)
+            roots.stack.push(error.thrown_value());
+            let (result, target) = capability(&mut roots, ctor)?;
+            match target {
+                ReactionTarget::Capability(id) => {
+                    let _ = reject_with_error(&mut roots, id, &error);
+                }
+                ReactionTarget::Custom(record) => {
+                    roots.stack.push(JsValue::Object(record));
+                    let ObjectKind::PromiseCapability { reject, .. } =
+                        roots.get_object(record).kind
+                    else {
+                        unreachable!()
+                    };
+                    reject_capability(&mut roots, reject, &error)?;
+                }
+                ReactionTarget::Internal(_) => unreachable!(),
+            }
+            Ok(result)
         }
     }
     .map(JsValue::Object)

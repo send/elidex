@@ -403,6 +403,7 @@ pub(super) fn mark_roots(
             promise,
             receiver,
             then,
+            script: _,
         } => {
             for id in [promise, receiver, then] {
                 mark_object(*id, obj_marks, work);
@@ -543,7 +544,7 @@ pub(super) fn mark_roots(
                 mark_object(*promise_id, obj_marks, work);
                 match outcome {
                     super::super::host::cache::CacheDelivery::Resolve(v)
-                    | super::super::host::cache::CacheDelivery::Reject(v) => {
+                    | super::super::host::cache::CacheDelivery::Reject(v, _) => {
                         mark_value(*v, obj_marks, work);
                     }
                 }

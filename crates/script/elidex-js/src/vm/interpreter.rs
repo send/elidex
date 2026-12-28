@@ -11,6 +11,7 @@ use crate::bytecode::compiled::CompiledScript;
 use std::sync::Arc;
 
 use super::frame::FrameKind;
+use super::script_table::ScriptKind;
 use super::value::{FuncId, JsValue, ObjectId, VmError};
 use super::VmInner;
 
@@ -34,11 +35,17 @@ impl VmInner {
     /// tasks; the outer drain here clears any microtasks queued by
     /// the tasks' listener bodies.
     pub fn eval(&mut self, source: &str) -> Result<JsValue, VmError> {
-        // D-13 (P0a-1 §4.1 item 3): the compile channel's kind is kept — a
-        // resource limit is not a parse error (HTML §8.1.4.3 *create a
-        // classic script* steps 10-11; ECMA-262 §17 paragraph 3).
-        let script = crate::compiler::compile_script(source, self.compile_options())?;
-        let result = self.run_script(script);
+        self.run_classic_script(source, false)
+    }
+
+    /// [`Self::eval`] for a classic script with the given muted errors (HTML
+    /// §8.1.4.2): [`Self::evaluate_classic_script`], then the drains.
+    pub(crate) fn run_classic_script(
+        &mut self,
+        source: &str,
+        muted_errors: bool,
+    ) -> Result<JsValue, VmError> {
+        let result = self.evaluate_classic_script(source, muted_errors);
         // The result value crosses the drains below, which run user JS (and
         // so may collect): the root keeps it (GC safety) — the `Ok` value and
         // a thrown value (`ThrowValue`, read later through `exception_text`)
@@ -69,7 +76,15 @@ impl VmInner {
     /// global environment, whose GetThisBinding (§9.1.1.4.9) returns
     /// `[[GlobalThisValue]]`.
     pub fn run_script(&mut self, script: CompiledScript) -> Result<JsValue, VmError> {
-        let func_id = self.register_script(script);
+        let kind = ScriptKind::Classic {
+            muted_errors: false,
+        };
+        let top_level = self.register_script(script, kind);
+        self.run_top_level(top_level)
+    }
+
+    /// Run the registered top level of a script.
+    pub(super) fn run_top_level(&mut self, func_id: FuncId) -> Result<JsValue, VmError> {
         self.run_function(func_id, JsValue::Object(self.global_object), &[])
     }
 

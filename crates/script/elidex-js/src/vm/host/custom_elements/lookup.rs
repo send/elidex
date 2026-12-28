@@ -57,8 +57,7 @@ pub(crate) fn native_ce_when_defined(
             "Failed to execute 'whenDefined' on 'CustomElementRegistry': \
              host environment is not bound.",
         );
-        let reason_value = ctx.vm.vm_error_to_thrown(&reason);
-        let _ = natives_promise::settle_promise(ctx.vm, promise, true, reason_value);
+        let _ = natives_promise::reject_with_error(ctx.vm, promise, &reason);
         return Ok(JsValue::Object(promise));
     }
 
@@ -76,8 +75,7 @@ pub(crate) fn native_ce_when_defined(
             ctx.vm.well_known.dom_exc_syntax_error,
             format!("'{name}' is not a valid custom element name"),
         );
-        let reason_value = ctx.vm.vm_error_to_thrown(&reason);
-        let _ = natives_promise::settle_promise(ctx.vm, promise, true, reason_value);
+        let _ = natives_promise::reject_with_error(ctx.vm, promise, &reason);
         return Ok(JsValue::Object(promise));
     }
 

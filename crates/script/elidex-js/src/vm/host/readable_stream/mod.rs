@@ -52,7 +52,7 @@
 
 use std::collections::VecDeque;
 
-use super::super::natives_promise::{create_promise, settle_promise, Settle};
+use super::super::natives_promise::{create_promise, reject_with_error, settle_promise, Settle};
 use super::super::natives_promise_reaction::subscribe_then;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
@@ -616,8 +616,7 @@ pub(super) fn native_readable_stream_cancel(
         let err = VmError::type_error(
             "Failed to execute 'cancel' on 'ReadableStream': cannot cancel a locked stream",
         );
-        let reason = ctx.vm.vm_error_to_thrown(&err);
-        let _ = settle_promise(ctx.vm, p, true, reason);
+        let _ = reject_with_error(ctx.vm, p, &err);
         return Ok(JsValue::Object(p));
     }
     let reason = args.first().copied().unwrap_or(JsValue::Undefined);
@@ -707,8 +706,7 @@ pub(super) fn do_stream_cancel(vm: &mut VmInner, stream_id: ObjectId, reason: Js
                 drop(g_inner);
             }
             Err(err) => {
-                let r = g_p.vm_error_to_thrown(&err);
-                let _ = settle_promise(&mut g_p, p, true, r);
+                let _ = reject_with_error(&mut g_p, p, &err);
             }
         }
     } else {
