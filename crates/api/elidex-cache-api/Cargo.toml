@@ -11,7 +11,7 @@ keywords = ["browser-engine", "cache-api", "service-worker"]
 categories = ["web-programming"]
 
 [dependencies]
-base64.workspace = true
+elidex-plugin.workspace = true
 elidex-storage-core.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true

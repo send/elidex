@@ -1,3 +1,5 @@
+use elidex_plugin::{forgiving_base64_decode, forgiving_base64_encode};
+
 /// Response type (Fetch spec §3.1.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseType {
@@ -100,7 +102,7 @@ impl CachedEntry {
             "response_status": self.response_status,
             "response_status_text": self.response_status_text,
             "response_headers": self.response_headers,
-            "response_body": base64_encode(&self.response_body),
+            "response_body": forgiving_base64_encode(&self.response_body),
             "response_url_list": self.response_url_list,
             "response_type": self.response_type.as_str(),
             "vary_headers": self.vary_headers,
@@ -120,7 +122,9 @@ impl CachedEntry {
                 .unwrap_or("")
                 .to_owned(),
             response_headers: parse_header_pairs(json.get("response_headers")),
-            response_body: base64_decode(json.get("response_body")?.as_str()?),
+            // A body that does not decode reads as an empty one.
+            response_body: forgiving_base64_decode(json.get("response_body")?.as_str()?.as_bytes())
+                .unwrap_or_default(),
             response_url_list: json
                 .get("response_url_list")
                 .and_then(|v| v.as_array())
@@ -294,16 +298,6 @@ fn parse_header_pairs(val: Option<&serde_json::Value>) -> Vec<(String, String)> 
                 .collect()
         })
         .unwrap_or_default()
-}
-
-use base64::{engine::general_purpose::STANDARD, Engine};
-
-fn base64_encode(data: &[u8]) -> String {
-    STANDARD.encode(data)
-}
-
-fn base64_decode(s: &str) -> Vec<u8> {
-    STANDARD.decode(s).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -611,12 +605,29 @@ mod tests {
         assert!(compute_vary_key(&resp, &[]).unwrap().is_empty());
     }
 
+    /// A body stored as padded RFC 4648 base64 reads back byte for byte; one that
+    /// is no base64 reads as empty.
     #[test]
-    fn base64_roundtrip() {
-        let data = b"Hello, World! \x00\xFF";
-        let encoded = base64_encode(data);
-        let decoded = base64_decode(&encoded);
-        assert_eq!(decoded, data);
+    fn stored_body_text() {
+        let body_of = |text: &str| {
+            let json = serde_json::json!({
+                "request_url": "https://example.com/",
+                "request_method": "GET",
+                "response_status": 200,
+                "response_body": text,
+            });
+            let entry = CachedEntry::deserialize(&serde_json::to_vec(&json).unwrap()).unwrap();
+            entry.response_body
+        };
+        for (text, body) in [
+            ("", &b""[..]),
+            ("SGVsbG8sIFdvcmxkISAA/w==", b"Hello, World! \x00\xFF"),
+            ("+/8=", b"\xFB\xFF"),
+            ("AAEC", b"\x00\x01\x02"),
+            ("not base64!", b""),
+        ] {
+            assert_eq!(body_of(text), body, "{text}");
+        }
     }
 
     #[test]

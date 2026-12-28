@@ -345,12 +345,13 @@ pub(super) mod static_range_proto;
 // A2: the Web Storage glue (`Storage` + `StorageEvent`) is `Legacy`, so it is
 // compile-excluded from `App`-profile builds (`engine` without `compat-webapi`).
 #[cfg(feature = "engine")]
+pub(super) mod base64_utility;
+#[cfg(feature = "engine")]
 mod restricted_window;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 pub(super) mod storage;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 pub(super) mod storage_event;
-#[cfg(feature = "engine")]
 pub(super) mod structured_clone_binding;
 #[cfg(feature = "engine")]
 pub(super) mod structured_serialize;

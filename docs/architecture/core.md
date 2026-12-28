@@ -9,6 +9,7 @@
 - **JsValue**: `#[non_exhaustive]` enum (Undefined/Null/Bool/Number/String/ObjectRef) — cross-engine JS value type.
 - **Network types**: `HttpRequest` (method/url/headers), `HttpResponse` (status/headers), `NetworkError` (kind/message), `NetworkErrorKind` enum.
 - **PlatformInterface** (`platform_interface.rs`): the identity of a Web IDL interface whose instances are platform objects, with its identifier and its parent interface.
+- **Forgiving base64** (`forgiving_base64.rs`): the one encoder and decoder (Infra) for `btoa` / `atob`, `data:` URLs, `FileReader` and the stored Cache API bodies.
 - **ProcessModel**: `SiteIsolation`/`PerTab`/`Shared{max_renderers}`/`SingleProcess` — `#[non_exhaustive]`, Phase 3.5 implements `SingleProcess` only.
 - **Sandbox types** (`sandbox.rs`): `FilesystemAccess` (None/ReadOnly/ReadWrite), `NetworkAccess` (None/SameOrigin/Full), `SandboxPolicy` (filesystem/network/ipc/gpu) with `strict()`/`permissive()`/`web_content()` constructors, `PlatformSandbox` (LinuxSeccomp/MacOSAppSandbox/WindowsRestricted/Unsandboxed). Type-only — enforcement deferred to OS process isolation phase.
 - **Built-in handlers** (`handlers/`): Demo trait implementations for HTML and layout plugins. `create_html_element_registry()` (div/a/img/script/button), `create_layout_registry()` (block/flex/grid/table). Layout models use stub layout (actual dispatch remains in elidex-layout). CSS property handlers moved to dedicated plugin crates (elidex-css-{box,text,flex,grid,table,float}).

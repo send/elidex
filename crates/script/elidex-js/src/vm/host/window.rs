@@ -51,8 +51,9 @@ use super::super::VmInner;
 use super::window_viewport::{
     native_window_get_device_pixel_ratio, native_window_get_inner_height,
     native_window_get_inner_width, native_window_get_screen, native_window_get_scroll_x,
-    native_window_get_scroll_y, native_window_get_visual_viewport, native_window_scroll_by,
-    native_window_scroll_to,
+    native_window_get_scroll_y, native_window_get_visual_viewport, native_window_move_by,
+    native_window_move_to, native_window_resize_by, native_window_resize_to,
+    native_window_scroll_by, native_window_scroll_to,
 };
 
 /// `window.focus()` — WHATWG HTML §6.6.6 Focus management APIs, the `Window`
@@ -74,6 +75,15 @@ pub(super) fn native_window_focus(
     if let Some(host) = ctx.vm.host_data.as_deref_mut() {
         host.request_window_focus();
     }
+    Ok(JsValue::Undefined)
+}
+
+/// HTML §6.6.6 `window.blur()`: "The blur() method steps are to do nothing."
+fn native_window_blur(
+    _ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
     Ok(JsValue::Undefined)
 }
 
@@ -619,6 +629,11 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
     // HTML §6.6.6 `window.focus()` (`#dom-window-focus`) — stages the
     // pending-focus flag the shell drains (`take_pending_focus`).
     ("focus", native_window_focus),
+    ("blur", native_window_blur),
+    ("moveTo", native_window_move_to),
+    ("moveBy", native_window_move_by),
+    ("resizeTo", native_window_resize_to),
+    ("resizeBy", native_window_resize_by),
     (
         "postMessage",
         super::pending_tasks::native_window_post_message,
@@ -637,6 +652,7 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
     // sandbox-gated method group (S5-4c); marshal-only natives live in the
     // sibling `window_dialogs` module.
     ("alert", super::window_dialogs::native_window_alert),
+    ("print", super::window_dialogs::native_window_print),
     ("confirm", super::window_dialogs::native_window_confirm),
     ("prompt", super::window_dialogs::native_window_prompt),
     ("open", super::window_dialogs::native_window_open),
