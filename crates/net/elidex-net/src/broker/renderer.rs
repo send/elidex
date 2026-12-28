@@ -35,25 +35,27 @@ impl From<Sender<NetworkToRenderer>> for Output {
 
 impl Output {
     pub(super) fn send(&self, event: NetworkToRenderer) -> Result<(), ()> {
+        outbox::flush(self.stage(event)?)
+    }
+
+    pub(super) fn stage(&self, event: NetworkToRenderer) -> Result<Option<Batch>, ()> {
         match self {
             #[cfg(test)]
-            Self::Probe(tx) => tx.send(event).map_err(|_| ()),
-            Self::Renderer { tx, rows } => {
-                outbox::flush(outbox::stage(rows, tx, |slots, queue| {
-                    queue.push_back(match event {
-                        NetworkToRenderer::FetchResponse(id, result) => {
-                            let slot = slots.get_mut(&id.0).ok_or(())?;
-                            if slot.is_some() {
-                                return Err(());
-                            }
-                            *slot = Some(result);
-                            Notice::Fetch(id)
+            Self::Probe(tx) => tx.send(event).map(|()| None).map_err(|_| ()),
+            Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
+                queue.push_back(match event {
+                    NetworkToRenderer::FetchResponse(id, result) => {
+                        let slot = slots.get_mut(&id.0).ok_or(())?;
+                        if slot.is_some() {
+                            return Err(());
                         }
-                        other => Notice::Event(other),
-                    });
-                    Ok(())
-                })?)
-            }
+                        *slot = Some(result);
+                        Notice::Fetch(id)
+                    }
+                    other => Notice::Event(other),
+                });
+                Ok(())
+            }),
         }
     }
 
@@ -147,7 +149,20 @@ impl Drop for FetchBatch<'_> {
 }
 
 impl NetworkHandle {
+    pub(super) fn stage_local(&self, id: FetchId, value: Value) -> Option<Batch> {
+        let output = self.local_output.as_ref()?;
+        self.pending.reserve(id);
+        output
+            .stage(NetworkToRenderer::FetchResponse(id, value))
+            .ok()
+            .flatten()
+    }
+
     pub(super) fn local_reply(&self, id: FetchId, value: Value) {
+        if self.local_output.is_some() {
+            let _ = outbox::flush(self.stage_local(id, value));
+            return;
+        }
         self.pending.lock().rows.insert(id.0, Some(value));
         self.buffered.borrow_mut().push_back(Notice::Fetch(id));
     }

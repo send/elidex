@@ -123,6 +123,7 @@ pub struct NetworkHandle {
     /// Control channel for registering sibling handles (e.g., for workers).
     pub(super) control_tx: Arc<crossbeam_channel::Sender<NetworkProcessControl>>,
     /// Dedicated response channel (Network Process → this renderer).
+    pub(super) local_output: Option<super::renderer::Output>,
     pub(super) response_rx: crossbeam_channel::Receiver<Notice>,
     /// Events buffered while checking for retirement (drained by `drain_events()`).
     /// Uses `RefCell` for interior mutability (content thread is single-threaded).
@@ -226,6 +227,7 @@ impl NetworkHandle {
             scope: Scope::disconnected(),
             request_tx,
             control_tx: Arc::new(control_tx),
+            local_output: None,
             response_rx,
             buffered: std::cell::RefCell::new(VecDeque::new()),
             // Disconnected handles never see a broker-side
@@ -434,13 +436,15 @@ impl NetworkHandle {
         #[cfg(feature = "test-hooks")]
         if self.mock_responses.is_some() {
             let result = self.fetch_blocking(request);
-            if self
+            let batch = self
                 .scope
                 .registry()
-                .with_client(self.client_id, |_| self.local_reply(fetch_id, result))
-                .is_none()
-            {
-                self.local_reply(fetch_id, Err("renderer unregistered".into()));
+                .with_client(self.client_id, |_| self.stage_local(fetch_id, result));
+            match batch {
+                Some(batch) => {
+                    let _ = super::outbox::flush(batch);
+                }
+                None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
             }
             return fetch_id;
         }
@@ -468,17 +472,18 @@ impl NetworkHandle {
             if submit().is_err() && !self.check_unregistered() {
                 self.local_reply(fetch_id, Err("network process disconnected".into()));
             }
-        } else if self
-            .scope
-            .registry()
-            .with_client(self.client_id, |_| {
-                if submit().is_err() {
-                    self.local_reply(fetch_id, Err("network process disconnected".into()));
+        } else {
+            let batch = self.scope.registry().with_client(self.client_id, |_| {
+                submit().err().and_then(|_| {
+                    self.stage_local(fetch_id, Err("network process disconnected".into()))
+                })
+            });
+            match batch {
+                Some(batch) => {
+                    let _ = super::outbox::flush(batch);
                 }
-            })
-            .is_none()
-        {
-            self.local_reply(fetch_id, Err("renderer unregistered".into()));
+                None => self.local_reply(fetch_id, Err("renderer unregistered".into())),
+            }
         }
     }
 
@@ -859,5 +864,27 @@ mod tests {
             root.subscribe_fetches(Duration::from_secs(1)),
             Err(super::super::RegistrationError::Disconnected)
         ));
+    }
+}
+
+#[cfg(test)]
+mod ordering_tests {
+    use super::*;
+
+    #[test]
+    fn gate_local_rejection_follows_an_earlier_abort() {
+        let broker = spawn_network_process(NetClient::default());
+        let (root, handle) = broker.create_root();
+        let first = FetchId::next();
+        handle.pending.reserve(first);
+        assert!(!handle.check_unregistered());
+        root.end();
+        let second = FetchId::next();
+        handle.submit_async(second, Request::default());
+        let replies = handle.drain_fetch_responses_only();
+        assert!(
+            matches!(replies.as_slice(), [(a, Err(_)),(b, Err(_))] if *a == first && *b == second),
+            "{replies:?}"
+        );
     }
 }

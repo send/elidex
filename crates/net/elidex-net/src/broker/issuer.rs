@@ -154,15 +154,16 @@ impl Scope {
     #[cfg(feature = "test-hooks")]
     pub(super) fn mock_client(&self, handle: &mut NetworkHandle, parent: Option<u64>) -> bool {
         let (output, rx) = handle.pending.channel();
-        let Some(id) =
-            self.0
-                .registry
-                .mock(parent.unwrap_or(self.0.id), &handle.control_tx, output)
-        else {
+        let Some(id) = self.0.registry.mock(
+            parent.unwrap_or(self.0.id),
+            &handle.control_tx,
+            output.clone(),
+        ) else {
             return false;
         };
         handle.client_id = id;
         handle.scope = self.clone();
+        handle.local_output = Some(output);
         handle.response_rx = rx;
         true
     }
@@ -237,7 +238,7 @@ impl Scope {
         let Ok(registration) = self.0.registry.start(
             parent.unwrap_or(self.0.id),
             control,
-            response_tx,
+            response_tx.clone(),
             label,
             timeout,
         ) else {
@@ -254,6 +255,7 @@ impl Scope {
                 scope: self.clone(),
                 request_tx: sender,
                 control_tx: control.clone(),
+                local_output: Some(response_tx),
                 response_rx,
                 buffered: std::cell::RefCell::default(),
                 unregistered: Arc::new(std::sync::atomic::AtomicBool::new(false)),
