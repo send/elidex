@@ -12,6 +12,7 @@
 
 pub mod background;
 mod channel;
+mod closing_flag;
 mod color;
 pub mod component_values;
 mod computed_style;
@@ -43,6 +44,7 @@ pub mod url_security;
 mod values;
 
 pub use channel::{channel_pair, LocalChannel};
+pub use closing_flag::ClosingFlag;
 /// CSS `<color>` grammar, co-located with the [`CssColor`] type it produces so
 /// CSS (`elidex-css`) and form (`elidex-form`) share one parse home.
 pub use color::{named_color, parse_color};

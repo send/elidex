@@ -15,7 +15,7 @@
 use super::RegistrationError;
 use std::time::Duration;
 
-use super::{requests::RequestSender, FamilyId, NetworkProcessControl, NetworkToRenderer};
+use super::{requests::RequestSender, FamilyId, NetworkProcessControl};
 
 /// Slot #10.6c: upper bound a renderer-creation call waits for
 /// the broker's `RegisterRenderer` ack.
@@ -79,7 +79,7 @@ pub(super) fn register_with_timeout(
     client_id: u64,
     family: FamilyId,
     ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
+    response_tx: super::renderer::Output,
     caller_label: &'static str,
     timeout: Duration,
 ) -> Result<RequestSender, RegistrationError> {
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn timeout_emits_followup_unregister_to_clean_late_register() {
         let (control_tx, control_rx) = crossbeam_channel::unbounded();
-        let (response_tx, _response_rx) = crossbeam_channel::unbounded();
+        let (response_tx, _response_rx) = super::super::renderer::Pending::default().channel();
 
         let started = std::time::Instant::now();
         let sender = register_with_timeout(
@@ -258,7 +258,7 @@ mod tests {
     fn send_error_fast_fail_when_broker_already_gone() {
         let (control_tx, control_rx) = crossbeam_channel::unbounded();
         drop(control_rx);
-        let (response_tx, _response_rx) = crossbeam_channel::unbounded();
+        let (response_tx, _response_rx) = super::super::renderer::Pending::default().channel();
 
         let started = std::time::Instant::now();
         let sender = register_with_timeout(
@@ -289,7 +289,7 @@ mod tests {
             BrokerRequest, RendererToNetwork,
         };
         let (control_tx, control_rx) = crossbeam_channel::unbounded();
-        let (response_tx, _response_rx) = crossbeam_channel::unbounded();
+        let (response_tx, _response_rx) = super::super::renderer::Pending::default().channel();
         let surrogate = std::thread::spawn(move || {
             let mut requests = Requests::new();
             let NetworkProcessControl::RegisterRenderer {
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn disconnected_path_returns_pre_unregistered_without_followup_unregister() {
         let (control_tx, control_rx) = crossbeam_channel::unbounded();
-        let (response_tx, _response_rx) = crossbeam_channel::unbounded();
+        let (response_tx, _response_rx) = super::super::renderer::Pending::default().channel();
 
         // Run the helper on a separate thread so the test
         // thread can play the surrogate broker role inline:

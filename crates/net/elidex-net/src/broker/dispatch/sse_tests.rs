@@ -35,7 +35,7 @@ async fn run(
             started: 0,
             family: FamilyId(1),
             ended: Arc::default(),
-            response_tx: tx,
+            response_tx: tx.into(),
         },
     );
     state.handle_request(

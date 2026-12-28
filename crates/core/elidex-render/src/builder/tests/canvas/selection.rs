@@ -1,5 +1,5 @@
 use super::*;
-use crate::{background_uses, BackgroundSite, BackgroundUse};
+use crate::{build_screen_list, BackgroundSite, BackgroundUse};
 
 fn selected(dom: &mut EcsDom) -> Vec<BackgroundUse> {
     let viewport = Size::new(300., 200.);
@@ -7,9 +7,14 @@ fn selected(dom: &mut EcsDom) -> Vec<BackgroundUse> {
     elidex_style::resolve_styles(dom, &[], viewport);
     elidex_layout::layout_tree(dom, viewport, &fonts);
     let generation = dom.published_screen_generation().unwrap();
-    let sites = background_uses(dom, generation).unwrap();
+    let (list, recorded) = build_screen_list(dom, &fonts, true, Vector::<f32>::ZERO);
+    assert_eq!(
+        format!("{list:?}"),
+        format!("{:?}", crate::build_display_list(dom, &fonts))
+    );
+    let sites = recorded.sites(generation).unwrap().to_vec();
     assert_eq!(dom.published_screen_generation(), Some(generation));
-    assert!(background_uses(dom, generation.wrapping_add(1)).is_none());
+    assert!(recorded.sites(generation.wrapping_add(1)).is_none());
     sites
 }
 

@@ -54,8 +54,8 @@ async fn receive(requester: &NetworkHandle, id: FetchId) -> Result<crate::Respon
         .await
         .unwrap()
         .unwrap();
-    let mut delivered = Vec::new();
-    requester.process_response(reply, &mut |event| delivered.push(event));
+    requester.process_response(reply);
+    let mut delivered = requester.drain_events();
     assert_eq!(delivered.len(), 1);
     let NetworkToRenderer::FetchResponse(received, result) = delivered.pop().unwrap() else {
         panic!("expected fetch response");

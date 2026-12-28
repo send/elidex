@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::thread::JoinHandle;
 
-use elidex_plugin::{channel_pair, spawn_script_thread, LocalChannel};
+use elidex_plugin::{channel_pair, spawn_script_thread, ClosingFlag, LocalChannel};
 
 use crate::handle::WorkerHandle;
 use crate::types::{ParentToWorker, WorkerToParent};
@@ -107,20 +107,22 @@ impl WorkerRegistry {
 /// `body` runs **on the worker thread** and is supplied by the binding layer:
 /// it builds + runs the worker JS runtime (engine-bound, `!Send` internally,
 /// but constructed inside the thread so nothing `!Send` crosses the boundary).
-/// Only the worker-side channel endpoint is handed to `body`; everything the
-/// runtime needs (e.g. a `Send` network factory) must be captured by `body`
-/// before this call.
+/// Only the worker-side channel endpoint and the closing flag are handed to
+/// `body`; everything the runtime needs (e.g. a `Send` network factory) must be
+/// captured by `body` before this call.
 ///
 /// This is the engine-independent half of the spawn: channel-pair creation,
 /// thread spawn, and handle assembly. No JS-runtime type appears in the
 /// signature — `body` is an opaque `FnOnce`, not a runtime trait.
 pub fn spawn_worker<F>(name: String, body: F) -> WorkerHandle
 where
-    F: FnOnce(LocalChannel<WorkerToParent, ParentToWorker>) + Send + 'static,
+    F: FnOnce(LocalChannel<WorkerToParent, ParentToWorker>, ClosingFlag) + Send + 'static,
 {
     let (parent_channel, worker_channel) = channel_pair::<ParentToWorker, WorkerToParent>();
-    let thread: JoinHandle<()> = spawn_script_thread(move || body(worker_channel));
-    WorkerHandle::new(name, parent_channel, thread)
+    let closing = ClosingFlag::default();
+    let worker_closing = closing.clone();
+    let thread: JoinHandle<()> = spawn_script_thread(move || body(worker_channel, worker_closing));
+    WorkerHandle::new(name, parent_channel, closing, thread)
 }
 
 #[cfg(test)]
@@ -130,8 +132,8 @@ mod tests {
     #[test]
     fn ids_are_monotonic_and_unique() {
         let mut reg = WorkerRegistry::new();
-        let a = spawn_worker("a".into(), |_ch| {});
-        let b = spawn_worker("b".into(), |_ch| {});
+        let a = spawn_worker("a".into(), |_ch, _closing| {});
+        let b = spawn_worker("b".into(), |_ch, _closing| {});
         let id_a = reg.register(a);
         let id_b = reg.register(b);
         assert_eq!(id_a, 1);
@@ -153,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_message_is_a_delivery_until_it_is_taken() {
-        let handle = spawn_worker("messages".into(), |ch| {
+        let handle = spawn_worker("messages".into(), |ch, _closing| {
             while let Ok(ParentToWorker::PostMessage { data }) =
                 ch.recv_timeout(std::time::Duration::from_secs(20))
             {
@@ -178,7 +180,7 @@ mod tests {
 
     #[test]
     fn the_end_of_the_thread_is_a_delivery_without_a_message() {
-        let mut handle = spawn_worker("ends".into(), |_ch| {});
+        let mut handle = spawn_worker("ends".into(), |_ch, _closing| {});
         wait_for_delivery(&handle);
         assert!(matches!(
             handle.try_recv(),
@@ -192,9 +194,27 @@ mod tests {
     }
 
     #[test]
+    fn terminate_and_drop_set_the_closing_flag() {
+        for terminate in [true, false] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut handle = spawn_worker("flag".into(), move |_ch, closing| {
+                tx.send(closing).unwrap();
+            });
+            let closing = rx.recv().unwrap();
+            assert!(!closing.is_set());
+            if terminate {
+                handle.terminate();
+            } else {
+                drop(handle);
+            }
+            assert!(closing.is_set());
+        }
+    }
+
+    #[test]
     fn spawn_runs_body_with_worker_channel() {
         let (tx, rx) = crossbeam_channel::unbounded::<String>();
-        let handle = spawn_worker("echo".into(), move |ch| {
+        let handle = spawn_worker("echo".into(), move |ch, _closing| {
             // Worker side: wait for one PostMessage, echo its data back out.
             if let Ok(ParentToWorker::PostMessage { data, .. }) =
                 ch.recv_timeout(std::time::Duration::from_secs(2))

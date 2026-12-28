@@ -370,7 +370,8 @@ fn a_broken_box_on_paper_has_a_clip_for_each_part() {
     let mut dl = crate::display_list::DisplayList::default();
     let mut ctx = PaintContext {
         dom: &dom,
-        output: crate::builder::Output::Paint {
+        output: crate::builder::Output {
+            sites: None,
             font_db: &font_db,
             caret_visible: false,
         },

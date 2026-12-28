@@ -34,7 +34,7 @@
 //!   panic-safe RAII guards that keep it bounded.
 //! - `buffered` — [`NetworkHandle::drain_events`] /
 //!   [`NetworkHandle::drain_fetch_responses_only`] /
-//!   [`NetworkHandle::rebuffer_events`] partial-drain helpers.
+//!   `NetworkHandle::rebuffer_events` partial-drain helpers.
 //! - `register` — slot #10.6c `RegisterRenderer` ack handshake
 //!   (`REGISTER_ACK_TIMEOUT` + `register_with_timeout`).  Split out
 //!   of `handle` once the helper + its unit tests pushed the
@@ -50,10 +50,12 @@ use crate::{Request, Response};
 mod admission;
 mod buffered;
 mod cancel;
+mod delivery;
 mod dispatch;
 mod handle;
 mod issuer;
 mod register;
+mod renderer;
 mod requests;
 
 pub use admission::{FetchEvent, FetchSubscription, RegistrationError, SendFailed};
@@ -103,7 +105,7 @@ impl FetchId {
 #[derive(Debug)]
 enum BrokerRequest {
     Fetch(FetchId, Request),
-    Subscribe(crossbeam_channel::Sender<FetchEvent>),
+    Subscribe(delivery::Publisher),
     Scheduled(
         FetchId,
         Request,
@@ -202,7 +204,7 @@ enum NetworkProcessControl {
         family: FamilyId,
         ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
         /// Channel to send responses/events to this renderer.
-        response_tx: crossbeam_channel::Sender<NetworkToRenderer>,
+        response_tx: renderer::Output,
         /// One-shot registration reply. Its sender can submit requests
         /// as soon as the renderer receives it.
         ack_tx: crossbeam_channel::Sender<requests::RequestSender>,

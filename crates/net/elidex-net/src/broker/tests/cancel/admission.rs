@@ -31,7 +31,7 @@ fn blocked() -> (
         )
         .unwrap();
     entered.recv_timeout(WAIT).unwrap();
-    assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::Started(id,_)) if id==gate));
+    assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(id,_)) if id==gate));
     (broker, root, sub, gate, release)
 }
 
@@ -39,39 +39,37 @@ fn blocked() -> (
 fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
     let (broker, root, sub, gate, release) = blocked();
     let other = root.subscribe_fetches(WAIT).unwrap();
-    assert!(matches!(
-        other.events().try_recv(),
-        Err(TryRecvError::Empty)
-    ));
+    assert!(matches!(other.try_recv(), Err(TryRecvError::Empty)));
     let mut select = crossbeam_channel::Select::new();
-    let index = select.recv(sub.events());
+    let index = sub.register(&mut select);
     let deadline = Instant::now() + Duration::from_millis(60);
     let waiting = sub.submit(Request::default(), None).unwrap();
     let expired = sub.submit(Request::default(), Some(deadline)).unwrap();
     assert_eq!(select.ready_timeout(WAIT).unwrap(), index);
-    assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
+    assert!(matches!(sub.try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
     assert!(Instant::now() >= deadline);
     assert!(sub.cancel(expired));
     assert!(sub.cancel(waiting));
     assert!(sub.cancel(waiting));
     assert!(
-        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason=="aborted")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason=="aborted")
     );
     assert!(sub.cancel(gate));
     assert!(
-        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason=="aborted")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason=="aborted")
     );
     sub.submit(Request::default(), Some(Instant::now() + WAIT))
         .unwrap();
     broker.end_family(root.family());
     assert!(matches!(
-        other.events().recv_timeout(WAIT),
+        other.recv_timeout(WAIT),
         Err(RecvTimeoutError::Disconnected)
     ));
     assert!(matches!(
         other.submit(Request::default(), None),
         Err(SendFailed(_))
     ));
+    assert!(matches!(other.try_recv(), Err(TryRecvError::Disconnected)));
     assert!(matches!(
         root.subscribe_fetches(WAIT),
         Err(RegistrationError::Disconnected)
@@ -109,24 +107,25 @@ fn more_than_sixty_five_requests_rotate_before_backlog_drains() {
     let one = other.submit(request.clone(), None).unwrap();
     let ordinary = root.fetch_async(request);
     let consume = |stream: &FetchSubscription, id| {
-        let FetchEvent::Started(actual, at) = stream.events().recv_timeout(WAIT).unwrap() else {
+        let FetchEvent::Started(actual, at) = stream.recv_timeout(WAIT).unwrap() else {
             panic!("expected assignment")
         };
         assert_eq!(actual, id);
         assert!(
-            matches!(stream.events().recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Ok(response))) if actual==id && response.body.as_ref()==b"ok")
+            matches!(stream.recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Ok(response))) if actual==id && response.body.as_ref()==b"ok")
         );
         at
     };
     let next = consume(&other, one);
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(id,Ok(_))) if id==ordinary)
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(id,Ok(_))) if id==ordinary)
     );
-    assert!(sub.events().is_empty());
+    assert!(matches!(
+        sub.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Empty)
+    ));
     assert!(sub.cancel(gate));
-    assert!(
-        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(_))) if id==gate)
-    );
+    assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(_))) if id==gate));
     drop(release);
     assert!(next <= consume(&sub, ids[0]));
     consume(&sub, ids[1]);
@@ -136,7 +135,7 @@ fn more_than_sixty_five_requests_rotate_before_backlog_drains() {
     server.join().unwrap();
     broker.shutdown();
     assert!(matches!(
-        sub.events().recv_timeout(WAIT),
+        sub.recv_timeout(WAIT),
         Err(RecvTimeoutError::Disconnected)
     ));
 }
@@ -150,19 +149,17 @@ fn buffered_start_then_immediate_response_precede_disconnect() {
         .submit(Request::default(), Some(Instant::now() + WAIT))
         .unwrap();
     let mut select = crossbeam_channel::Select::new();
-    let index = select.recv(sub.events());
+    let index = sub.register(&mut select);
     assert_eq!(select.ready_timeout(WAIT).unwrap(), index);
     let mut select = crossbeam_channel::Select::new();
-    let index = select.recv(sub.events());
+    let index = sub.register(&mut select);
     assert_eq!(select.ready_timeout(WAIT).unwrap(), index);
-    assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==id));
+    assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==id));
     assert_eq!(select.ready_timeout(WAIT).unwrap(), index);
     broker.shutdown();
-    assert!(
-        matches!(sub.events().try_recv(),Ok(FetchEvent::Response(actual,Err(_))) if actual==id)
-    );
+    assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(actual,Err(_))) if actual==id));
     assert!(matches!(
-        sub.events().recv_timeout(WAIT),
+        sub.recv_timeout(WAIT),
         Err(RecvTimeoutError::Disconnected)
     ));
 }
@@ -172,34 +169,30 @@ fn panic_after_assignment_finishes_once_and_releases_the_only_slot() {
     let (broker, root, sub, gate, release) = blocked();
     assert!(sub.cancel(gate));
     release.send(()).unwrap();
-    assert!(
-        matches!(sub.events().recv_timeout(WAIT), Ok(FetchEvent::Response(id, Err(_))) if id == gate)
-    );
+    assert!(matches!(sub.recv_timeout(WAIT), Ok(FetchEvent::Response(id, Err(_))) if id == gate));
     let request = Request {
         method: "GET".into(),
         url: "http://127.0.0.1:1/panic".parse().unwrap(),
         ..Default::default()
     };
     let id = sub.submit(request.clone(), None).unwrap();
+    assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Started(actual,_)) if actual==id));
     assert!(
-        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Started(actual,_)) if actual==id)
-    );
-    assert!(
-        matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Err(reason))) if actual==id && reason=="fetch worker stopped")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Err(reason))) if actual==id && reason=="fetch worker stopped")
     );
     assert!(sub.cancel(id));
     let ordinary = root.fetch_async(request);
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason=="fetch worker stopped")
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason=="fetch worker stopped")
     );
     assert!(root.cancel_fetch(ordinary));
     let barrier = root.fetch_async(Request::default());
     assert!(
-        matches!(root.response_rx.recv_timeout(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,_)) if actual==barrier)
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,_)) if actual==barrier)
     );
     broker.shutdown();
     assert!(matches!(
-        sub.events().recv_timeout(WAIT),
+        sub.recv_timeout(WAIT),
         Err(RecvTimeoutError::Disconnected)
     ));
 }
@@ -267,18 +260,21 @@ fn subscribed_mock_shares_the_response_and_request_log() {
     let expired = sub.submit(request.clone(), Some(Instant::now())).unwrap();
     let live = sub.submit(request.clone(), None).unwrap();
     let missing = sub.submit(request.clone(), None).unwrap();
-    assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
+    assert!(matches!(sub.try_recv(),Ok(FetchEvent::NotStarted(id)) if id==expired));
     for (wanted, message) in [
         (live, "shared".to_owned()),
         (missing, format!("mock: no response for {}", request.url)),
     ] {
-        assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::Started(id,_)) if id==wanted));
+        assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(id,_)) if id==wanted));
         assert!(
-            matches!(sub.events().try_recv(),Ok(FetchEvent::Response(id,Err(reason))) if id==wanted && reason==message)
+            matches!(sub.try_recv(),Ok(FetchEvent::Response(id,Err(reason))) if id==wanted && reason==message)
         );
     }
     assert_eq!(root.drain_recorded_requests().len(), 2);
-    assert!(sub.events().is_empty());
+    assert!(matches!(
+        sub.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Empty)
+    ));
 }
 
 #[test]
@@ -313,8 +309,8 @@ fn running_timeout_has_no_second_terminal_event() {
     let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
     let event = root.response_rx.recv_timeout(WAIT).unwrap();
-    let mut replies = Vec::new();
-    root.process_response(event, &mut |e| replies.push(e));
+    root.process_response(event);
+    let replies = root.drain_events();
     assert!(
         matches!(replies.as_slice(), [NetworkToRenderer::FetchResponse(actual,_)] if *actual==barrier)
     );
@@ -415,14 +411,9 @@ fn shutdown_waits_for_parent_after_disconnect() {
     running.recv_timeout(WAIT).unwrap();
     let thread = std::thread::spawn(move || broker.shutdown());
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joining)));
-    assert!(matches!(
-        sub.events().try_recv(),
-        Ok(FetchEvent::Started(..))
-    ));
-    assert!(matches!(
-        sub.events().try_recv(),
-        Err(TryRecvError::Disconnected)
-    ));
+    assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(..))));
+    assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e=="aborted"));
+    assert!(matches!(sub.try_recv(), Err(TryRecvError::Disconnected)));
     release.send(()).unwrap();
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joined)));
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Stopped)));
@@ -451,17 +442,18 @@ fn lookup_keeps_the_slot_and_wakes_the_waiting_broker() {
         let Ok(Probe::Lookup(release)) = events.recv_timeout(WAIT) else {
             panic!("lookup did not inherit the connection reservation")
         };
-        assert!(matches!(sub.events().try_recv(),Ok(FetchEvent::Started(key,_)) if key==id));
+        assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(key,_)) if key==id));
         let next = sub.submit(Request::default(), None).unwrap();
         assert!(sub.cancel(id));
-        assert!(
-            matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(_))) if key==id)
-        );
+        assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(_))) if key==id));
         assert!(matches!(
             events.recv_timeout(WAIT),
             Ok(Probe::IdleWithChild)
         ));
-        assert!(sub.events().is_empty());
+        assert!(matches!(
+            sub.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Empty)
+        ));
         if shutdown {
             let (done, observed) = crossbeam_channel::bounded(1);
             std::thread::spawn(move || {
@@ -469,16 +461,12 @@ fn lookup_keeps_the_slot_and_wakes_the_waiting_broker() {
                 let _ = done.send(());
             });
             observed.recv_timeout(WAIT).unwrap();
-            assert!(matches!(
-                sub.events().try_recv(),
-                Err(TryRecvError::Disconnected)
-            ));
+            assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e=="aborted"));
+            assert!(matches!(sub.try_recv(), Err(TryRecvError::Disconnected)));
             release.send(()).unwrap();
         } else {
             release.send(()).unwrap();
-            assert!(
-                matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==next)
-            );
+            assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==next));
             broker.shutdown();
         }
     }
@@ -558,9 +546,7 @@ fn starts_are_independent_across_subscriptions() {
                     ..Default::default()
                 };
                 let id = sub.submit(request, None).unwrap();
-                assert!(
-                    matches!(sub.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==id)
-                );
+                assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==id));
                 let end = Instant::now() + WAIT;
                 let stream = loop {
                     match listener.accept() {
@@ -593,13 +579,16 @@ fn starts_are_independent_across_subscriptions() {
     let next = a.submit(Request::default(), None).unwrap();
     let _second = hold(&b, 2);
     let _third = hold(&c, 1);
-    assert!(a.events().is_empty() && b.events().is_empty());
+    assert!(
+        matches!(a.try_recv(), Err(crossbeam_channel::TryRecvError::Empty))
+            && matches!(b.try_recv(), Err(crossbeam_channel::TryRecvError::Empty))
+    );
     let (id, mut stream) = first.pop().unwrap();
     stream
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
         .unwrap();
-    assert!(matches!(a.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if key==id));
-    assert!(matches!(a.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==next));
+    assert!(matches!(a.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Ok(_))) if key==id));
+    assert!(matches!(a.recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==next));
     broker.shutdown();
 }
 
@@ -657,7 +646,7 @@ fn residual_dns_counts_across_real_brokers() {
         .collect();
     let rejected = next.submit(Request::default(), None).unwrap();
     assert!(
-        matches!(next.events().recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e=="too many concurrent fetches")
+        matches!(next.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e=="too many concurrent fetches")
     );
     release.send(()).unwrap();
     let end = Instant::now() + WAIT;
@@ -666,9 +655,7 @@ fn residual_dns_counts_across_real_brokers() {
         std::thread::yield_now();
     }
     let accepted = next.submit(Request::default(), None).unwrap();
-    assert!(
-        matches!(next.events().recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==accepted)
-    );
+    assert!(matches!(next.recv_timeout(WAIT),Ok(FetchEvent::Started(key,_)) if key==accepted));
     b.shutdown();
     drop(held);
     assert_eq!(PROCESS.usage(), (0, 0));

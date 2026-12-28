@@ -49,7 +49,7 @@ pub(super) fn paint(
     // when the body supplies the background.
     let color = style.background_color;
     let mut layers = output.layers(BackgroundSite::Canvas, source);
-    if layers.painting() && color.a > 0 {
+    if color.a > 0 {
         dl.push(DisplayItem::SolidRect {
             rect: viewport,
             color,
@@ -87,9 +87,7 @@ pub(super) fn paint(
             } else {
                 continue;
             };
-            if !layers.paint(i, &layer) {
-                continue;
-            }
+            layers.record(i, &layer);
             let Some(item) = background_layer(
                 &layer,
                 i,

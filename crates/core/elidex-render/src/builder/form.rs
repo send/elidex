@@ -89,13 +89,8 @@ pub(crate) fn emit_form_control(
     style: &ComputedStyle,
     ctx: &mut super::PaintContext<'_>,
 ) {
-    let super::Output::Paint {
-        font_db,
-        caret_visible,
-    } = ctx.output
-    else {
-        return;
-    };
+    let font_db = ctx.output.font_db;
+    let caret_visible = ctx.output.caret_visible;
     let dl = &mut *ctx.dl;
     let is_focused = ctx
         .dom

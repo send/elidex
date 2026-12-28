@@ -166,7 +166,7 @@ fn main_worker_messageerror_origin_is_empty() {
             .values()
             .next()
             .expect("worker entity exists");
-        let peer = spawn_worker(String::new(), move |ch| {
+        let peer = spawn_worker(String::new(), move |ch, _closing| {
             let _ = ch.send(WorkerToParent::MessageError);
         });
         let peer_id = vm.inner.worker_registry.register(peer);
@@ -351,7 +351,7 @@ fn a_worker_whose_thread_ends_is_released_by_the_next_delivery() {
         let ended = vm
             .inner
             .worker_registry
-            .register(spawn_worker(String::new(), |_channel| {}));
+            .register(spawn_worker(String::new(), |_channel, _closing| {}));
         vm.inner.worker_entities.insert(ended, entity);
 
         let deadline = Instant::now() + Duration::from_secs(10);

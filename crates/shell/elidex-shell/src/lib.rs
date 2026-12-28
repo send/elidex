@@ -75,7 +75,7 @@ use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
 mod screen;
 use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
-use elidex_render::{build_display_list_with_scroll, DisplayList};
+use elidex_render::DisplayList;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
 use elidex_text::FontDatabase;
@@ -798,7 +798,7 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 pub(crate) fn paint(result: &mut PipelineResult) {
     let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
         || style_and_layout(result) == LayoutRun::Kept;
-    result.display_list = display_list(result);
+    result.rebuild_screen_list();
     #[cfg(not(test))]
     let _ = kept;
     #[cfg(test)]
@@ -807,14 +807,27 @@ pub(crate) fn paint(result: &mut PipelineResult) {
     }
 }
 
-/// The display list of the page as style and layout left it.
-fn display_list(page: &PipelineResult) -> Arc<DisplayList> {
-    Arc::new(build_display_list_with_scroll(
-        &page.dom,
-        &page.font_db,
-        page.caret_visible,
-        page.scroll_offset,
-    ))
+impl PipelineResult {
+    fn rebuild_screen_list(&mut self) {
+        let (list, _) = elidex_render::build_screen_list(
+            &self.dom,
+            &self.font_db,
+            self.caret_visible,
+            self.scroll_offset,
+        );
+        self.display_list = Arc::new(list);
+    }
+
+    /// Paint without publishing. The reuse check can replay this part alone.
+    #[cfg(test)]
+    fn paint_screen_list(&self) -> Arc<DisplayList> {
+        Arc::new(elidex_render::build_display_list_with_scroll(
+            &self.dom,
+            &self.font_db,
+            self.caret_visible,
+            self.scroll_offset,
+        ))
+    }
 }
 
 /// The style and layout of one frame, from the transition baseline to the published
