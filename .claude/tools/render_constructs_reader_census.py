@@ -49,7 +49,7 @@ READER_ACCESSORS = {
     "is_child_of": PARENT, "find_tree_root": PARENT, "find_tree_root_composed": PARENT, "index_in_parent": PARENT,
     "is_connected": PARENT, "is_light_tree_ancestor_or_self": PARENT, "is_host_including_ancestor_or_self": PARENT,
     "shadow_host": PARENT, "current_assigned_slot": PARENT, "slot_for": PARENT, "prepare_flat_tree_parent": PARENT,
-    "in_document_flat_tree": PARENT,
+    "in_document_flat_tree": PARENT, "box_parent_of_reached_child": PARENT,
     "tree_order_cmp": ORDER,
 }
 CHECKED_CHILDREN_DIRECTION = CHILD  # `checked_[a-z_]*children`
@@ -81,11 +81,9 @@ KNOWN_MEMBERS = (
     ("is-root", "crates/layout/elidex-layout-table/src/lib.rs", "&& (dom.get_parent(entity).is_none()"),
     ("is-root", "crates/core/elidex-render/src/builder/walk.rs", "|| ctx.dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout/src/hit_test.rs", "|| dom.get_parent(entity).is_none();"),
-    ("membership-walk", "crates/layout/elidex-layout-table/src/fragment.rs", "if dom.get_parent(ri.entity) == Some(thead) {"),
-    # BF-2 stores the group on each row. The first-row parent lookup now identifies
-    # the owner of a positioned range, not the group used for track sizing.
-    ("membership-walk", "crates/layout/elidex-layout-table/src/structure.rs", "if let Some(entity) = dom.get_parent(rows[group.start_row].entity) {"),
-    ("membership-walk", "crates/core/elidex-render/src/builder/paint/mod.rs", "current = dom.get_parent(current)?;"),
+    # BF-4 takes membership from the row grid. The two remaining box walks use the inverse of flattening.
+    ("membership-walk", _HELPERS + "block/children/shift.rs", "let is_vertical = crate::helpers::box_parent_of_reached_child(dom, child)"),
+    ("membership-walk", "crates/core/elidex-render/src/builder/paint/mod.rs", "current = elidex_layout_block::helpers::box_parent_of_reached_child(dom, current)?;"),
     ("membership-walk", "crates/dom/elidex-a11y/src/tree.rs", "let mut parent = dom.get_parent(entity);"),
     ("accessibility", "crates/dom/elidex-a11y/src/tree.rs", "for c in dom.composed_children(document) {"),
     ("accessibility", "crates/dom/elidex-a11y/src/tree.rs", "for c in dom.composed_children(entity) {"),
