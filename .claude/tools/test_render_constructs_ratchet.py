@@ -532,9 +532,13 @@ def c_lex_eof(case, m=mod):
 TSV = os.path.join(REPO, mod.CENSUS_DEFAULT_OUT)
 HIT_TEST = "crates/layout/elidex-layout/src/hit_test.rs"
 # The ten lines section 1.4's widening adds, by (path, masked line text); a line number would not survive a move.
-WIDENING = (
+# K1b and K6 removed three physical tree reads. Keep them out of both consumers.
+RETIRED_POSITIONED_READS = (
+    ("crates/layout/elidex-layout-block/src/paint_order.rs", "for child in dom.children_iter(entity) {"),
     ("crates/core/elidex-render/src/builder/walk.rs", "layer6.sort_by(|&a, &b| ctx.dom.tree_order_cmp(a, b));"),
     (HIT_TEST, "layer6.sort_by(|&a, &b| dom.tree_order_cmp(a, b));"),
+)
+WIDENING = (
     ("crates/css/elidex-style/src/walk.rs", "match dom.slot_expansion(entity) {"),
     ("crates/css/elidex-style/src/walk.rs", "let Some(root) = dom.get_shadow_root(host) else {"),
     ("crates/shell/elidex-shell/src/animation.rs", "if let Some(slot) = dom.current_assigned_slot(entity, false) {"),
@@ -588,15 +592,17 @@ def c_census_repo(case, m=mod, an=None):
     for path, line, names, text, _ in m.reader_census_lines(an):
         by_key.setdefault((path, text), []).append(line)
     chk(len(rows) > 0 and len({(r[0], r[1]) for r in rows}) == len(rows), "rows are one per line")
-    # the 14 remaining known members (#1062 took some; the painter takes the columns' axis from their container, not
+    # the 13 remaining known members (#1062 took some; the painter takes the columns' axis from their container, not
     # from a walk up the tree), the 3 accessibility lines and the 5 hit-result consumers: each once
     for cls, path, text in m.KNOWN_MEMBERS:
         chk(len(by_key.get((path, text), [])) == 1, "known member %s %s %r: %r" % (cls, path, text, by_key.get((path, text))))
     classes = collections.Counter(c for c, _, _ in m.KNOWN_MEMBERS)
-    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [4, 6, 4], classes)
+    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [3, 6, 4], classes)
     chk(classes["accessibility"] == 3 and classes["hit-result-consumer"] == 5, classes)
     chk(sum(known.values()) == len(m.KNOWN_MEMBERS), known)
-    # the 10 widening lines of section 1.4
+    for path, text in RETIRED_POSITIONED_READS:
+        chk((path, text) not in by_key, "retired positioned read %s %r" % (path, text))
+    # the eight remaining widening lines of section 1.4
     for path, text in WIDENING:
         chk(len(by_key.get((path, text), [])) == 1, "widening line %s %r: %r" % (path, text, by_key.get((path, text))))
     # no line of a `#[cfg(test)]` item: hit_test.rs's test module is the named case
