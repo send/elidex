@@ -1,6 +1,7 @@
 //! The CSSOM View part of `Window`: the device facts the shell pushes
 //! ([`ViewportState`]), `scrollTo` / `scrollBy`, and the getters of the viewport,
-//! `screen` and `visualViewport`. The tables in `window.rs` install the natives.
+//! the client window, `screen` and `visualViewport`. The tables in `window.rs`
+//! install the natives.
 
 #![cfg(feature = "engine")]
 
@@ -8,10 +9,12 @@ use elidex_css::media::{ColorScheme, ReducedMotion};
 
 use super::super::coerce;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
+use super::window::require_window_receiver;
 
 /// The single transported device-facts SoT for this window, backing the
 /// `innerWidth` / `innerHeight` / `scrollX` / `scrollY` / `devicePixelRatio`
-/// window getters, the `screen.*` monitor-dims getters, the `visualViewport`
+/// window getters, the client window's `screenX` / `outerWidth` and their
+/// siblings, the `screen.*` monitor-dims getters, the `visualViewport`
 /// geometry getters, AND the media-query evaluator. It holds viewport geometry
 /// (`inner_width` / `inner_height` / `device_pixel_ratio`), live scroll, the
 /// monitor dims (`screen_width` / `screen_height` / `avail_width` /
@@ -26,13 +29,14 @@ use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError
 /// (one-issue-one-way). The name reads "viewport" for history; it is a
 /// **superset** of geometry — the prefs + monitor-dims fields are device facts
 /// too. The viewport/prefs fields are pushed by `set_media_environment`; the
-/// monitor dims by the dedicated `set_screen_dimensions` endpoint (NOT a media
+/// client window's and the monitor's by `set_window_geometry` (NOT a media
 /// input — no `change` event, no media re-eval turn).
 ///
 /// Defaults: 1024×768 CSS px viewport, 1.0 dppx, `Light` / `NoPreference`, and a
 /// 1920×1080 monitor (DISTINCT from the viewport default so `screen.width !==
 /// innerWidth` out of the box), until the shell pushes real values (`scroll_x` /
-/// `scroll_y` are driven by `scrollTo` / `scrollBy`).
+/// `scroll_y` are driven by `scrollTo` / `scrollBy`). The client window is at
+/// zero with zero size, the answer of a host without one.
 #[derive(Debug)]
 pub(crate) struct ViewportState {
     pub(crate) inner_width: f64,
@@ -42,31 +46,37 @@ pub(crate) struct ViewportState {
     pub(crate) device_pixel_ratio: f64,
     /// The **monitor** (display) CSS-px width (CSSOM-View §4.3 `Screen.width`).
     /// A device fact DISTINCT from `inner_width` (the layout viewport): a
-    /// non-maximized window has `inner_width < screen_width`. Pushed by the
-    /// shell's `set_screen_dimensions` transport (the producer rides the S5-6
-    /// flip); a realistic 1920×1080 desktop default until then. Read only by
-    /// the `screen.*` getters — NOT a `MediaEnvironment` input (no media
-    /// feature reads it, no `change` event for `screen`).
+    /// non-maximized window has `inner_width < screen_width`. Pushed by
+    /// `set_window_geometry`; a realistic 1920×1080 desktop default until then.
+    /// Read only by the `screen.*` getters — NOT a `MediaEnvironment` input (no
+    /// media feature reads it, no `change` event for `screen`).
     pub(crate) screen_width: f64,
     /// The monitor CSS-px height (CSSOM-View §4.3 `Screen.height`). Sibling of
     /// [`Self::screen_width`].
     pub(crate) screen_height: f64,
     /// The **available** monitor CSS-px width (CSSOM-View §4.3
     /// `Screen.availWidth`) — the OS-chrome-excluded screen area. winit exposes
-    /// no cross-platform work-area API, so the shell pushes the full monitor
-    /// dims here (boa parity, common UA fallback; the real work-area source is
-    /// `#11-screen-available-area-workarea-source`).
+    /// no cross-platform work-area API, so this is the full monitor width until
+    /// `#11-screen-available-area-workarea-source`.
     pub(crate) avail_width: f64,
     /// The available monitor CSS-px height (CSSOM-View §4.3 `Screen.availHeight`).
     /// Sibling of [`Self::avail_width`].
     pub(crate) avail_height: f64,
+    /// The client window's left from the origin of the screen, CSS px.
+    pub(crate) window_x: f64,
+    /// The client window's top from the origin of the screen, CSS px.
+    pub(crate) window_y: f64,
+    /// The client window's width, CSS px.
+    pub(crate) outer_width: f64,
+    /// The client window's height, CSS px.
+    pub(crate) outer_height: f64,
     /// `prefers-color-scheme` user preference (MQ5 §12.5). Defaults to
-    /// `Light` (UA convention, no active preference); the shell's
-    /// theme-change producer (carved `#11-media-prefers-features`) will drive
-    /// it via `set_media_environment`. VM tests drive it directly.
+    /// `Light` (UA convention, no active preference); the shell pushes the
+    /// window's theme via `set_media_environment`.
     pub(crate) color_scheme: ColorScheme,
     /// `prefers-reduced-motion` user preference (MQ5 §12.1). Defaults to
-    /// `NoPreference`; producer wiring carved like `color_scheme`.
+    /// `NoPreference`, which is all the shell has to push
+    /// (`#11-screen-monitor-dimensions-producer`).
     pub(crate) reduced_motion: ReducedMotion,
     /// Scroll offset a script requested via `scrollTo` / `scrollBy`
     /// (CSSOM View §4) that the shell has not yet applied + echoed back.
@@ -87,15 +97,17 @@ impl ViewportState {
             device_pixel_ratio: 1.0,
             // Realistic desktop monitor default (1920×1080), DISTINCT from the
             // 1024×768 viewport default so a test/page can observe `screen.width
-            // !== innerWidth` out of the box; overridden by the
-            // `set_screen_dimensions` producer at the flip. `avail_* = full`
-            // until a work-area source lands (§9).
+            // !== innerWidth` out of the box; overridden by
+            // `set_window_geometry`.
             screen_width: 1920.0,
             screen_height: 1080.0,
             avail_width: 1920.0,
             avail_height: 1080.0,
-            // #360 `MediaEnvironment::default` prefs (MQ5 §12.5 / §12.1) until
-            // the shell producer wiring lands (`#11-media-prefers-features`).
+            window_x: 0.0,
+            window_y: 0.0,
+            outer_width: 0.0,
+            outer_height: 0.0,
+            // #360 `MediaEnvironment::default` prefs (MQ5 §12.5 / §12.1).
             color_scheme: ColorScheme::Light,
             reduced_motion: ReducedMotion::NoPreference,
             pending_scroll: None,
@@ -301,6 +313,52 @@ pub(super) fn native_window_get_device_pixel_ratio(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     Ok(JsValue::Number(ctx.vm.viewport.device_pixel_ratio))
+}
+
+/// A client window attribute as its WebIDL `long`. Adding `0.0` turns the `-0`
+/// that truncating `-0.4` gives into the integer's zero.
+fn window_long(value: f64) -> JsValue {
+    JsValue::Number(value.trunc() + 0.0)
+}
+
+/// `screenX` / `screenLeft` (CSSOM View "Extensions to the Window Interface").
+pub(super) fn native_window_get_screen_x(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "screenX")?;
+    Ok(window_long(ctx.vm.viewport.window_x))
+}
+
+/// `screenY` / `screenTop`.
+pub(super) fn native_window_get_screen_y(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "screenY")?;
+    Ok(window_long(ctx.vm.viewport.window_y))
+}
+
+/// `outerWidth`.
+pub(super) fn native_window_get_outer_width(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "outerWidth")?;
+    Ok(window_long(ctx.vm.viewport.outer_width))
+}
+
+/// `outerHeight`.
+pub(super) fn native_window_get_outer_height(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    require_window_receiver(ctx, this, "outerHeight")?;
+    Ok(window_long(ctx.vm.viewport.outer_height))
 }
 
 /// `window.screen` getter (CSSOM-View §4) — `[SameObject]`: returns the same

@@ -26,9 +26,9 @@
 //!   NOT the layout viewport (`inner_width`). A non-maximized window legitimately
 //!   has `screen.width > window.innerWidth` (the boa parity: boa reads
 //!   `bridge.monitor_width()`, not the viewport). The dims arrive over the
-//!   dedicated [`set_screen_dimensions`](crate::vm::Vm::set_screen_dimensions)
-//!   transport endpoint (a device-fact push with no delivery turn — there is no
-//!   `change` event for `screen`); the live shell observe rides the S5-6 flip.
+//!   [`set_window_geometry`](crate::vm::Vm::set_window_geometry) transport
+//!   endpoint (a device-fact push with no delivery turn — there is no `change`
+//!   event for `screen`).
 //!   `availWidth`/`availHeight` use the full monitor dims until a work-area
 //!   source lands (`#11-screen-available-area-workarea-source`).
 //! - `colorDepth` / `pixelDepth` report `24` (8 bits per RGB

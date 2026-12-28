@@ -27,6 +27,7 @@ mod outcome;
 pub mod scripting;
 mod session;
 mod types;
+mod window_geometry;
 mod window_message;
 
 pub use cssom_api::CssomApiHandler;
@@ -76,4 +77,5 @@ pub use session::{CssomSheetState, DetachedRules, LayoutReader, SessionCore};
 pub use types::{
     ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState,
 };
+pub use window_geometry::WindowGeometry;
 pub use window_message::{DocumentTarget, NavigableId, TargetOrigin, WindowMessage, WindowRoutes};

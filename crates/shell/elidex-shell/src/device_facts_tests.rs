@@ -2,8 +2,12 @@
 //! and shows it to scripts and to media queries, and the delivery of a size and facts in
 //! one `SetViewport`. `viewport_tests` covers the size alone.
 
-use super::test_support::{build_test_content_state, probe_attr};
+use super::iframe;
+use super::test_support::{
+    build_test_content_state, count_pictures, drain_browser, iframe_entity, probe_attr,
+};
 use crate::ipc::{self, BrowserToContent};
+use elidex_script_session::WindowGeometry;
 
 /// C3 D3: device facts (dppx / color-scheme) are **orthogonal to the `seq`**. A
 /// pure-scale change the OS absorbs (physical size changes, CSS-logical size preserved)
@@ -25,6 +29,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Light,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
+            geometry: Default::default(),
         },
     );
     assert!(!delta.size_changed, "preserved size must not bump seq");
@@ -43,6 +48,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Dark,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
+            geometry: Default::default(),
         },
     );
     assert!(!delta.size_changed);
@@ -57,6 +63,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Dark,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
+            geometry: Default::default(),
         },
     );
     assert!(!delta.size_changed);
@@ -69,6 +76,7 @@ fn publish_device_state_facts_are_seq_orthogonal() {
             dppx: 2.0,
             color_scheme: ColorScheme::Dark,
             reduced_motion: elidex_css::media::ReducedMotion::NoPreference,
+            geometry: Default::default(),
         },
     );
     assert!(delta.size_changed);
@@ -105,6 +113,7 @@ fn set_device_facts_activates_device_pixel_ratio_and_color_scheme() {
             dppx: 2.0,
             // First real-facts generation after the seed (build high-water mark = 0).
             facts_seq: 1,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -146,6 +155,7 @@ fn supports_keyframes_follow_live_device_facts() {
                 color_scheme,
                 dppx,
                 facts_seq,
+                geometry: Default::default(),
             },
             &mut state,
         );
@@ -194,6 +204,7 @@ fn device_facts_restyle_open_pages_without_resizing() {
                     color_scheme,
                     dppx,
                     facts_seq,
+                    geometry: Default::default(),
                 },
                 &mut state,
             );
@@ -220,7 +231,7 @@ fn grouping_media_matches_and_repaint_link() {
 }
 
 fn check_grouping_repaint(link: bool) {
-    use super::test_support::{count_pictures, drain_browser, eval};
+    use super::test_support::eval;
     use elidex_css::media::ColorScheme;
     use elidex_plugin::{ComputedStyle, CssColor};
     use elidex_script_session::HostDriver;
@@ -278,6 +289,7 @@ fn check_grouping_repaint(link: bool) {
             color_scheme: ColorScheme::Dark,
             dppx: 2.,
             facts_seq: 1,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -348,6 +360,7 @@ fn set_device_facts_flips_matchmedia_and_fires_change() {
             dppx: 1.0,
             // First real-facts generation after the seed (build high-water mark = 0).
             facts_seq: 1,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -380,6 +393,7 @@ fn stale_device_facts_delivery_is_dropped() {
             color_scheme: ColorScheme::Dark,
             dppx: 2.0,
             facts_seq: 2,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -402,6 +416,7 @@ fn stale_device_facts_delivery_is_dropped() {
             color_scheme: ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 1,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -426,6 +441,7 @@ fn stale_device_facts_delivery_is_dropped() {
             color_scheme: ColorScheme::Light,
             dppx: 1.0,
             facts_seq: 3,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -490,6 +506,7 @@ fn atomic_size_and_facts_delivery_fires_no_intermediate_mql_change() {
             color_scheme: ColorScheme::Dark,
             dppx: 2.0,
             facts_seq: 1,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -521,6 +538,7 @@ fn atomic_size_and_facts_delivery_fires_no_intermediate_mql_change() {
             color_scheme: ColorScheme::Light,
             dppx: 2.0,
             facts_seq: 2,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -570,6 +588,7 @@ fn fractional_dppx_is_lossless_to_devicepixelratio_and_media() {
             color_scheme: ColorScheme::Light,
             dppx: 1.2,
             facts_seq: 1,
+            geometry: Default::default(),
         },
         &mut state,
     );
@@ -593,5 +612,193 @@ fn fractional_dppx_is_lossless_to_devicepixelratio_and_media() {
         probe_attr(&state.pipeline, "probe", "data-dpr").as_deref(),
         Some("1.2"),
         "window.devicePixelRatio must be exactly 1.2, not 1.2000000476837158"
+    );
+}
+
+fn geometry(x: f64, outer_width: f64) -> WindowGeometry {
+    WindowGeometry {
+        x,
+        y: 20.0,
+        outer_width,
+        outer_height: 700.0,
+        screen: Some((2560.0, 1440.0)),
+    }
+}
+
+fn geometry_message(geometry: WindowGeometry, dppx: f64, facts_seq: u64) -> BrowserToContent {
+    BrowserToContent::SetDeviceFacts {
+        color_scheme: elidex_css::media::ColorScheme::Light,
+        dppx,
+        facts_seq,
+        geometry,
+    }
+}
+
+const GEOMETRY: &str = "[screenX, screenY, outerWidth, outerHeight, screen.width].join()";
+
+/// The cell reports a geometry change as facts to deliver, without a new size
+/// generation.
+#[test]
+fn a_geometry_change_is_facts_without_a_size_generation() {
+    let size = elidex_plugin::Size::new(800.0, 600.0);
+    let cell = ipc::ViewportCell::new(size);
+    let facts = ipc::DeviceFacts {
+        geometry: geometry(10.0, 900.0),
+        ..Default::default()
+    };
+    let delta = cell.publish_device_state(size, facts);
+    assert!(delta.facts_changed && !delta.size_changed);
+    let read = cell.read();
+    assert_eq!((read.seq, read.facts_seq), (0, 1));
+    assert_eq!(read.facts, facts);
+    let delta = cell.publish_device_state(size, facts);
+    assert_eq!(delta, ipc::DeviceDelta::default());
+    assert_eq!(cell.read().facts_seq, 1);
+}
+
+/// A change of the geometry alone reaches the engine and nothing else: no
+/// frame, no `resize`, no media `change`. A stale delivery is dropped.
+#[test]
+fn geometry_alone_is_handed_to_the_engine_and_redraws_nothing() {
+    let (mut state, browser) = build_test_content_state(
+        "<div id='probe' data-events='none'></div>\
+         <script>\
+           var probe = document.getElementById('probe');\
+           var note = function(e) { probe.setAttribute('data-events', e.type); };\
+           addEventListener('resize', note);\
+           matchMedia('(min-width: 1px)').addEventListener('change', note);\
+         </script>",
+        "",
+    );
+    drain_browser(&browser);
+    super::message_dispatch::handle_message_public(
+        geometry_message(geometry(10.0, 900.0), 1.0, 2),
+        &mut state,
+    );
+    assert_eq!(
+        state.pipeline.runtime.eval_string(GEOMETRY),
+        "10,20,900,700,2560"
+    );
+    assert_eq!(count_pictures(&browser), 0);
+    assert_eq!(
+        probe_attr(&state.pipeline, "probe", "data-events").as_deref(),
+        Some("none")
+    );
+
+    super::message_dispatch::handle_message_public(
+        geometry_message(geometry(99.0, 99.0), 1.0, 1),
+        &mut state,
+    );
+    assert_eq!(
+        state.pipeline.runtime.eval_string(GEOMETRY),
+        "10,20,900,700,2560"
+    );
+}
+
+/// Geometry and dppx in one delivery: one re-evaluation, whose `change`
+/// listeners read the new geometry.
+#[test]
+fn a_change_listener_reads_the_geometry_delivered_with_the_facts() {
+    let (mut state, browser) = build_test_content_state(
+        "<div id='probe' data-seen=''></div>\
+         <script>\
+           var probe = document.getElementById('probe');\
+           matchMedia('(resolution: 2dppx)').addEventListener('change', function() {\
+             probe.setAttribute('data-seen', probe.getAttribute('data-seen') + screenX + ';');\
+           });\
+         </script>",
+        "",
+    );
+    drain_browser(&browser);
+    super::message_dispatch::handle_message_public(
+        geometry_message(geometry(30.0, 900.0), 2.0, 1),
+        &mut state,
+    );
+    assert_eq!(
+        probe_attr(&state.pipeline, "probe", "data-seen").as_deref(),
+        Some("30;")
+    );
+    assert_eq!(count_pictures(&browser), 1);
+}
+
+/// Geometry and size in one delivery: `resize` listeners read the new geometry.
+#[test]
+fn a_resize_listener_reads_the_geometry_delivered_with_the_size() {
+    let (mut state, _browser) = build_test_content_state(
+        "<div id='probe'></div>\
+         <script>\
+           addEventListener('resize', function() {\
+             document.getElementById('probe').setAttribute('data-outer', String(outerWidth));\
+           });\
+         </script>",
+        "",
+    );
+    super::message_dispatch::handle_message_public(
+        BrowserToContent::SetViewport {
+            width: 1400.0,
+            height: 768.0,
+            seq: 1,
+            color_scheme: elidex_css::media::ColorScheme::Light,
+            dppx: 1.0,
+            facts_seq: 1,
+            geometry: geometry(0.0, 1410.0),
+        },
+        &mut state,
+    );
+    assert_eq!(
+        probe_attr(&state.pipeline, "probe", "data-outer").as_deref(),
+        Some("1410")
+    );
+}
+
+/// The geometry is a construction input: the first script reads it.
+#[test]
+fn the_first_script_reads_the_geometry() {
+    let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
+    let pipeline = crate::build_pipeline_interactive_with_network(
+        "<div id='probe'></div>\
+         <script>\
+           document.getElementById('probe').setAttribute('data-geometry',\
+             [screenX, screenY, outerWidth, outerHeight, screen.width].join());\
+         </script>",
+        "",
+        nh,
+        std::sync::Arc::new(elidex_net::CookieJar::new()),
+        super::test_support::test_web_storage(),
+        elidex_plugin::Size::new(800.0, 600.0),
+        ipc::DeviceFacts {
+            geometry: geometry(10.0, 900.0),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        probe_attr(&pipeline, "probe", "data-geometry").as_deref(),
+        Some("10,20,900,700,2560")
+    );
+}
+
+/// A frame made after a delivery is built with its parent's geometry.
+#[test]
+fn a_new_frame_reads_the_parents_geometry() {
+    let (mut state, _browser) = build_test_content_state("<body></body>", "");
+    super::message_dispatch::handle_message_public(
+        geometry_message(geometry(10.0, 900.0), 1.0, 1),
+        &mut state,
+    );
+    let r = state.pipeline.eval_script(
+        "globalThis.f = document.createElement('iframe');\
+         f.srcdoc = '<p>child</p>';\
+         document.body.appendChild(f);",
+    );
+    assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
+    let f = iframe_entity(&state);
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    let entry = state.iframes.get_mut(f).expect("iframe must be loaded");
+    let iframe::IframeHandle::InProcess(ip) = &mut entry.handle else {
+        panic!("a same-origin srcdoc iframe loads in-process");
+    };
+    assert_eq!(
+        ip.pipeline.runtime.eval_string(GEOMETRY),
+        "10,20,900,700,2560"
     );
 }

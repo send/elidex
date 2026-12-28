@@ -294,8 +294,8 @@ pub(super) struct InteractiveState {
     pub(super) drain_in_progress: bool,
     pub(super) window_title: String,
     pub(super) chrome: crate::chrome::ChromeState,
-    /// The window's current device facts (dppx / color-scheme / reduced-motion) —
-    /// the shell-owned SoT the VM's getterless media surface replaced (B20). Inline
+    /// The window's current device facts (dppx / color-scheme / reduced-motion /
+    /// geometry) — the shell-owned SoT the VM's getterless media surface replaced (B20). Inline
     /// mode has no dynamic device-facts writer, so this is seed-at-construction +
     /// read-at-rebuild only (parity: facts were static-after-construction under boa).
     pub(super) device_facts: crate::ipc::DeviceFacts,
@@ -702,6 +702,11 @@ impl ApplicationHandler<crate::WakeEvent> for App {
             event_loop.exit();
             return;
         }
+        // A move is read once a turn of the event loop, however often it came.
+        let size = self.render_state.as_ref().map(|s| s.window.inner_size());
+        if size.is_some_and(|s| self.viewport.take_move((s.width, s.height))) {
+            self.refresh_viewport_cell();
+        }
         let runnable = self.pump_inline_tasks();
         let flow =
             self.render_state
@@ -885,6 +890,9 @@ impl ApplicationHandler<crate::WakeEvent> for App {
                 }
                 return;
             }
+            // `about_to_wait` reads the new place; the per-mode dispatch below
+            // still sees the event. Nothing drawn depends on it.
+            WindowEvent::Moved(_) => self.viewport.moved = true,
             WindowEvent::ThemeChanged(_) => {
                 // The OS color scheme changed (macOS / Windows; winit emits no theme
                 // event on X11 / Wayland, where `prefers-color-scheme` stays `Light`).

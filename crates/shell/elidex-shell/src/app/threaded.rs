@@ -488,8 +488,9 @@ impl App {
     /// `Resized`/`ScaleFactorChanged` arms preserve by touching neither). Idempotent: a
     /// call with no real change bumps no seq and broadcasts nothing.
     ///
-    /// Called at **two** chokepoints, both of which must see the settled state in the
-    /// `ViewportCell` (the construction-input pull source spawns clone):
+    /// `about_to_wait` calls it after a window move, which asks for no redraw. The
+    /// other two chokepoints must see the settled state in the `ViewportCell` (the
+    /// construction-input pull source spawns clone):
     /// 1. **redraw-top** (`handle_redraw_threaded`) — before `drain_content_messages`, so a
     ///    `window.open()` spawn drained there reads the fresh cell.
     /// 2. **`open_new_tab`** — before cloning the cell for the new content thread. This
@@ -504,7 +505,7 @@ impl App {
     /// in one message → one content re-eval, no intermediate. `broadcast_device_facts` is
     /// sent **only** for a facts-only change (mutually exclusive). Size bumps `seq` (the C2
     /// input-drop discipline); facts ride their own `facts_seq` (orthogonal, D3).
-    fn refresh_viewport_cell(&mut self) {
+    pub(super) fn refresh_viewport_cell(&mut self) {
         if let Some(window) = self
             .render_state
             .as_ref()
