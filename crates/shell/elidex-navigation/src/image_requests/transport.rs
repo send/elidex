@@ -244,15 +244,14 @@ mod tests {
     #[test]
     fn retry_after_a_budget_cut_cannot_reopen_an_expired_row() {
         let main = NetworkHandle::mock_with_responses(vec![]);
-        let mut transport = Transport {
-            opening: Some(Opening {
-                row: 3,
-                url: Url::parse("https://example.invalid/image").unwrap(),
-                start_by: Instant::now(),
-                reply: None,
-            }),
-            ..Transport::default()
-        };
+        let mut driver = Driver::new(main.retirement());
+        let transport = &mut driver.transport;
+        transport.opening = Some(Opening {
+            row: 3,
+            url: Url::parse("https://example.invalid/image").unwrap(),
+            start_by: Instant::now(),
+            reply: None,
+        });
         assert_eq!(transport.advance(&main), Some(Err(3)));
         assert!(transport.subscription.is_none());
         assert!(main.drain_recorded_requests().is_empty());
