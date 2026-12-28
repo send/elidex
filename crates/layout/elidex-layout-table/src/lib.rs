@@ -40,7 +40,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-    Point, VerticalAlign, Visibility, WritingModeContext,
+    Point, Size, VerticalAlign, Visibility, WritingModeContext,
 };
 
 use algo::resolve_collapsed_borders;
@@ -54,10 +54,11 @@ pub(crate) use grid::{
     RowInfo,
 };
 use helpers::{
-    build_table_layout_box, collect_col_info, column_spacing, compute_column_widths,
+    build_table_layout_box, cell_sizes, collect_col_info, column_spacing, compute_column_widths,
     layout_caption, TableColumnInput,
 };
 pub use intrinsic::compute_table_intrinsic;
+use intrinsic::table_sizes;
 use row_heights::{final_heights, share_spans, RowSize, Span};
 pub use structure::{fixup_table, in_left_out_table, visit_table_text_boxes, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
@@ -219,13 +220,13 @@ pub fn layout_table(
     let b_pb = block_pb(&wm, &padding, &border);
 
     let InlineGeometry {
-        size: content_inline,
-        margin,
+        size: mut content_inline,
+        mut margin,
         ..
     } = inline_geometry(&style, input, i_pb, None);
     let assigned_inline = input.assigned.axis(is_horizontal_wm).used;
     let assigned_block = input.assigned.axis(!is_horizontal_wm);
-    let content_origin = Point::new(
+    let mut content_origin = Point::new(
         offset_x + margin.left + border.left + padding.left,
         offset_y + margin.top + border.top + padding.top,
     );
@@ -252,13 +253,37 @@ pub fn layout_table(
         return lb.into();
     }
 
-    let block_reference = if is_horizontal_wm {
-        input.basis.size.height
+    let Size { width, height } = input.basis.size;
+    let (inline_reference, block_reference) = if is_horizontal_wm {
+        (width, height)
     } else {
-        input.basis.size.width
+        (height, width)
     };
     let block_axis = AxisSizing::for_box(&style, input.assigned, !is_horizontal_wm);
     let explicit_block = || block_axis.specified(block_reference, b_pb);
+
+    let fixes = fixup::fixes_inside_layout(dom, entity);
+    // Fixup, rows and the grid come first: nothing is measured on loose table parts.
+    let structure = structure::table_structure(dom, entity, fixes);
+    // The cells are measured once, for the width of the table and for its columns.
+    let table_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
+    let sizes = cell_sizes(dom, &style, &structure.cells, child_flow, &table_env);
+    if assigned_inline.is_none() {
+        // CSS Tables 3 §3.9.1. An `auto` width is at most what the margins, border and padding
+        // leave of the containing block: §3.9.1 does not name the margins, and they are those of
+        // the wrapper box (CSS 2 §17.4). The maximum limits the width before the content does.
+        let content = table_sizes(dom, &style, child_flow, &structure, &sizes, &table_env);
+        let axis = AxisSizing::for_box(&style, input.assigned, is_horizontal_wm);
+        if axis.specified(inline_reference, i_pb).is_none() {
+            let auto = content_inline.min(content.max_content);
+            content_inline = axis.constrained(auto, inline_reference, i_pb);
+        }
+        content_inline = content_inline.max(content.min_content);
+        let solved = inline_geometry(&style, input, i_pb, Some(content_inline)).margin;
+        content_origin.x += solved.left - margin.left;
+        content_origin.y += solved.top - margin.top;
+        margin = solved;
+    }
 
     // The start of the content along the inline axis, and that of the wrapper box, whose
     // inline extent is the border box of the grid (CSS 2 §17.4). `cursor` runs along the
@@ -269,8 +294,6 @@ pub fn layout_table(
         (content_origin.y, offset_y + margin.top, content_origin.x)
     };
 
-    let fixes = fixup::fixes_inside_layout(dom, entity);
-    // Fixup, rows and the grid come first: nothing is measured on loose table parts.
     let structure::TableStructure {
         children,
         captions,
@@ -279,7 +302,7 @@ pub fn layout_table(
         cells,
         num_cols,
         num_rows,
-    } = structure::table_structure(dom, entity, fixes);
+    } = structure;
 
     // Partition captions by position relative to the table grid.
     // CSS Tables L3 §4.1: `top`/`bottom` are physical; `block-start`/`block-end`
@@ -386,18 +409,10 @@ pub fn layout_table(
             let grid = explicit_block().unwrap_or(0.0);
             caption_top_height + block_axis.constrained(grid, block_reference, b_pb)
         });
-        // An `auto` width fills the containing block; an `auto` height is that of the content,
-        // of which there is none (`#11-auto-width-table-fills-container`).
-        let height_axis = AxisSizing::for_box(&style, input.assigned, false);
-        let height_reference = input.basis.size.height;
         let (width, height) = if is_horizontal_wm {
             (content_inline, block)
-        } else if assigned_inline.is_some()
-            || height_axis.specified(height_reference, i_pb).is_some()
-        {
-            (block, content_inline)
         } else {
-            (block, height_axis.constrained(0.0, height_reference, i_pb))
+            (block, content_inline)
         };
         let lb = build_table_layout_box(
             &padding,
@@ -469,8 +484,7 @@ pub fn layout_table(
         available_for_cols,
         is_collapse,
     };
-    let table_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
-    let col_widths = compute_column_widths(dom, &col_input, &table_env);
+    let col_widths = compute_column_widths(&col_input, sizes);
 
     let total_table_width = col_widths.iter().sum::<f32>() + spacing_overhead_h;
     // A fitted table must enclose its used columns and both outer spacing edges.
