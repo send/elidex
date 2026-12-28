@@ -78,7 +78,10 @@ fn queued_established_task_sets_open_after_local_close() {
         assert_eval_number(vm, "s.readyState", 2.0);
         // Deliver both tasks in a single tick, preserving the worker's FIFO.
         let handle = vm.inner.network_handle.as_ref().unwrap();
-        let established = handle.pop_buffered_front().unwrap();
+        let established = handle
+            .visit_fetches(|_, _| unreachable!())
+            .pop_front()
+            .unwrap();
         handle.rebuffer_events(vec![
             established,
             WebSocketEvent(0, WsEvent::ClosingHandshakeStarted),

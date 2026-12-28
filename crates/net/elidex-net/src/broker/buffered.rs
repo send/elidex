@@ -64,13 +64,13 @@ impl NetworkHandle {
 
     /// Number of queued notices already collected from the channel.
     #[must_use]
-    pub fn buffered_len(&self) -> usize {
+    fn buffered_len(&self) -> usize {
         self.buffered.borrow().len()
     }
 
     /// Consume one collected event without polling for later arrivals.
     #[must_use]
-    pub fn pop_buffered_front(&self) -> Option<NetworkToRenderer> {
+    fn pop_buffered_front(&self) -> Option<NetworkToRenderer> {
         let notice = self.buffered.borrow_mut().pop_front()?;
         self.consume_buffered(notice)
     }

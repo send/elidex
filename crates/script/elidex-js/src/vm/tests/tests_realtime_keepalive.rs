@@ -825,7 +825,7 @@ fn nested_tick_consumes_the_shared_prefix_once() {
             // The inner tick has consumed the entire prefix. Simulate a GC
             // probe making the next event visible in the empty buffer.
             let client = ctx.vm.network_handle.as_ref().unwrap();
-            assert_eq!(client.buffered_len(), 0);
+            assert!(!client.has_events());
             client.rebuffer_events(vec![NetworkToRenderer::WebSocketEvent(
                 0,
                 WsEvent::TextMessage("c".into()),

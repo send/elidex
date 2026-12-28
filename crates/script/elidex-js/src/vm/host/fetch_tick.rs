@@ -528,7 +528,7 @@ mod tests {
             }
             // A GC probe collects the notice without consuming the value.
             assert!(!handle.has_pending_event_for_conn(1));
-            assert_eq!(handle.buffered_len(), 1);
+            assert!(handle.has_events());
             if retire_first {
                 root.end();
             }
