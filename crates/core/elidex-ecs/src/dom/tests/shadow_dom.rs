@@ -375,7 +375,10 @@ fn slot_assign_named_mode_preserves_named_distribution() {
     assert!(dom.append_child(sr, slot));
     let a = elem(&mut dom, "span");
     assert!(dom.append_child(host, a));
-    assert_eq!(dom.slot_assign(slot, vec![a]), Ok(vec![]));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![a])),
+        (Ok(()), vec![])
+    );
 }
 
 #[test]
@@ -407,11 +410,17 @@ fn slot_assign_validation_errors() {
 
     // Ineligible nodes may acquire manual intent before insertion.
     let stray = elem(&mut dom, "span");
-    assert_eq!(dom.slot_assign(slot, vec![stray]), Ok(vec![]));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![stray])),
+        (Ok(()), vec![])
+    );
 
     // A detached slot also accepts manual intent.
     let orphan_slot = elem(&mut dom, "slot");
-    assert_eq!(dom.slot_assign(orphan_slot, vec![]), Ok(vec![]));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(orphan_slot, vec![])),
+        (Ok(()), vec![])
+    );
 }
 
 #[test]
@@ -510,10 +519,16 @@ fn manual_reinsert_separates_live_membership_from_publication() {
     assert!(dom.append_child(host, x));
     assert_eq!(dom.assigned_nodes(slot, false), vec![y]);
     assert_eq!(dom.assigned_nodes(slot, true), vec![x, y]);
-    assert_eq!(dom.slot_assign(slot, vec![x, y]), Ok(vec![slot]));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![x, y])),
+        (Ok(()), vec![slot])
+    );
     assert_eq!(dom.assigned_nodes(slot, false), vec![x, y]);
     assert_eq!(dom.historical_assigned_slot(x), Some(slot));
-    assert_eq!(dom.slot_assign(slot, vec![x, y]), Ok(vec![]));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![x, y])),
+        (Ok(()), vec![])
+    );
 }
 
 fn summary_host(dom: &mut EcsDom, doc: Entity) -> (Entity, Entity, Entity) {
@@ -685,7 +700,10 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
             dom.current_assigned_slot(x, false),
             (!break_first).then_some(s)
         );
-        assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![other]));
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.slot_assign(other, vec![z])),
+            (Ok(()), vec![other])
+        );
         let ((), signals) = dom.with_slot_changes(|dom| {
             dom.edit_slot_topology_fixture(bad, |world| {
                 world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = previous;
@@ -697,7 +715,10 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
         for member in [x, y] {
             assert_eq!(dom.current_assigned_slot(member, false), Some(s));
         }
-        assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![]));
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.slot_assign(other, vec![z])),
+            (Ok(()), vec![])
+        );
         assert_eq!(
             dom.with_slot_changes(|dom| dom.remove_child(host, y)),
             (true, vec![s])
@@ -731,8 +752,14 @@ fn manual_transfer_across_roots_moves_intent_before_prior_publication() {
     };
     let x = elem(&mut dom, "span");
     assert!(dom.append_child(h1, x));
-    assert_eq!(dom.slot_assign(s1, vec![x]), Ok(vec![s1]));
-    assert_eq!(dom.slot_assign(s2, vec![x]), Ok(vec![]));
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(s1, vec![x])),
+        (Ok(()), vec![s1])
+    );
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(s2, vec![x])),
+        (Ok(()), vec![])
+    );
     assert_eq!(dom.assigned_nodes(s1, false), vec![x]);
     assert_eq!(dom.current_assigned_slot(x, false), None);
     assert_eq!(dom.historical_assigned_slot(x), Some(s1));
@@ -780,7 +807,10 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
                 dom.retire_root_projection(root);
             }
             let before = dom.slot_work_fixture();
-            assert_eq!(dom.slot_assign(slot, vec![]), Ok(vec![]));
+            assert_eq!(
+                dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![])),
+                (Ok(()), vec![])
+            );
             let after = dom.slot_work_fixture();
             let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
             assert_eq!(lookups, if cold { names * 2 + 1 } else { 0 });
@@ -812,7 +842,10 @@ fn slot_attribute_publishes_newly_eligible_manual_member() {
     let slot = elem(&mut dom, "slot");
     assert!(dom.append_child(root, slot));
     let child = elem(&mut dom, "span");
-    assert!(dom.slot_assign(slot, vec![child]).unwrap().is_empty());
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![child])),
+        (Ok(()), vec![])
+    );
     assert_eq!(
         dom.with_slot_changes(|dom| dom.append_child(host, child)),
         (true, vec![])
@@ -924,7 +957,7 @@ fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publicati
         let writes = dom.slot_work_fixture()[2];
         assert_eq!(
             dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![x, y, z])),
-            (Ok(vec![]), vec![])
+            (Ok(()), vec![])
         );
         assert_eq!(dom.slot_work_fixture()[2], writes);
         assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);

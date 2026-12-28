@@ -29,8 +29,7 @@ impl Vm {
         //   them);
         // - child C3: the events-modern-input tables and the
         //   IntersectionObserver root; it also pins the transient queues
-        //   (MutationObserver records, slot changes, custom element
-        //   reactions) empty;
+        //   (MutationObserver records and custom element reactions) empty;
         // - child C4: the mutation dispatcher, and the Range, NodeIterator and
         //   Selection rows.
         //
@@ -337,27 +336,12 @@ impl Vm {
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
             }
-            // Drop any signal-slots queued from the previous DOM —
-            // their entities live in the old world, so firing
-            // slotchange post-rebind would either resolve to a
-            // recycled slot or panic in `dom_shared().contains`.
-            // Also strip any stale `NotifyMutationObservers`
-            // microtask from the queue: if it remained, a new
-            // `slot.assign()` in the rebound VM would land its
-            // signal behind a pre-existing notify task, and that
-            // stale task would dispatch the new signal at the
-            // wrong queue position (ahead of any Promise reactions
-            // the new tick has registered).  Clearing the
-            // coalescing flag in addition lets the first signal
-            // after rebind enqueue a FRESH notify-MO microtask in
-            // the correct queue slot.
-            self.inner.pending_slot_change_signals.clear();
-            self.inner.mutation_observer_microtask_queued = false;
+            // A later bind resumes the same World. Preserve the notification's
+            // position relative to Promise reactions already in the queue.
             self.inner.microtask_queue.retain(|task| {
                 !matches!(
                     task,
-                    super::natives_promise::Microtask::NotifyMutationObservers
-                        | super::natives_promise::Microtask::InvokeBackupReactions
+                    super::natives_promise::Microtask::InvokeBackupReactions
                 )
             });
             // Cached `crypto` / `crypto.subtle` singletons.  Wrappers
@@ -445,6 +429,7 @@ impl Vm {
     /// terminates no worker.
     #[cfg(feature = "engine")]
     pub(crate) fn release_document_state(&mut self) {
+        self.inner.discard_document_notifications();
         // The promises stay unsettled: no reaction runs in a document that ends.
         let _ = self.inner.take_and_cancel_pending_fetches();
 
@@ -465,14 +450,12 @@ impl Vm {
         // Held in a temporary so the broker `send` calls don't
         // interleave with the `HostData::*` clears (clean borrow
         // split: snapshot first, send after).
-        let realtime_teardown: Option<(Vec<u64>, Vec<u64>)> =
-            self.inner.host_data.as_deref_mut().and_then(|hd| {
-                if hd.is_bound() {
-                    Some(hd.drain_realtime_for_unbind())
-                } else {
-                    None
-                }
-            });
+        let realtime_teardown = self
+            .inner
+            .host_data
+            .as_deref_mut()
+            .filter(|hd| hd.is_bound())
+            .map(super::host_data::HostData::drain_realtime_for_unbind);
         if let Some((ws_conns, sse_conns)) = realtime_teardown {
             if let Some(handle) = self.inner.realtime_handle() {
                 for conn_id in ws_conns {
@@ -628,6 +611,18 @@ impl Vm {
 
 #[cfg(feature = "engine")]
 impl super::VmInner {
+    fn discard_document_notifications(&mut self) {
+        // Today each VM serves one document. An unbound World owns its own lifetime.
+        drop(super::host::html_slot_proto::snapshot_pending_slot_change_signals(self));
+        self.mutation_observer_microtask_queued = false;
+        self.microtask_queue.retain(|task| {
+            !matches!(
+                task,
+                super::natives_promise::Microtask::NotifyMutationObservers
+            )
+        });
+    }
+
     /// Release the state behind the WebAssembly, `CryptoKey`, IndexedDB and Cache
     /// objects.  Reads nothing of the document, so it needs no binding.  A wrapper
     /// that is still held answers with `released_row_error`.

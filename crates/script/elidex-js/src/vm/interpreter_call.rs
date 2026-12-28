@@ -67,6 +67,8 @@ impl VmInner {
                     let resolved_this =
                         Self::this_env_for_call(fo.this_mode, effective_this, fo.this_env);
                     let call_args = owned_args.as_deref().unwrap_or(args);
+                    #[cfg(feature = "engine")]
+                    self.schedule_pending_notifications();
                     return self.call_internal(
                         func_id,
                         resolved_this,

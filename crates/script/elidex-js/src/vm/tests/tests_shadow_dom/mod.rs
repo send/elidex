@@ -11,7 +11,7 @@
 //!   accessors + manual / named-mode `slot.assign()` distribution.
 //! - [`events`] — slotchange microtask ordering / re-entrancy / cross-slot
 //!   dedup / WebIDL brand checks introduced via Copilot R-loop /
-//!   lifecycle (unbind clear of wrappers + signals + microtask).
+//!   lifecycle (unbind clear of wrappers + microtask).
 //! - [`child_mutations`] — insertion and removal of a shadow root's own
 //!   children: custom element reactions, live ranges, node iterators,
 //!   event handler attributes, form controls.

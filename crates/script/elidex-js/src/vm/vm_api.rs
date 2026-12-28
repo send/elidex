@@ -425,6 +425,7 @@ impl Vm {
         // prior survives unbind, the BATCH-BIND model); the per-turn producer
         // advances it thereafter.
         self.inner.seed_visual_viewport_baseline_if_unseeded();
+        self.inner.schedule_pending_notifications();
     }
 
     /// Bind a dedicated-worker VM against its (empty) `EcsDom` + worker-scope
@@ -484,6 +485,7 @@ impl Vm {
         {
             *entity_bits = target_bits;
         }
+        self.inner.schedule_pending_notifications();
     }
 
     /// Resolve an ECS `Entity` to its shared JS wrapper `ObjectId`,
