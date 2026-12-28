@@ -216,12 +216,12 @@ impl NetworkHandle {
 
     /// Process the fetches present on entry. Returning false abandons the
     /// rest of this batch. No queue borrow crosses a callback. Returns
-    /// the count of realtime events collected before the first callback.
+    /// the realtime prefix fixed before the first callback.
     /// If a callback unwinds, the next drain receives the unvisited replies.
     pub fn visit_fetches(
         &self,
         mut visit: impl FnMut(FetchId, Result<Response, String>) -> bool,
-    ) -> usize {
+    ) -> super::RealtimeBatch<'_> {
         self.collect_arrivals();
         let mut batch = Vec::new();
         self.buffered.borrow_mut().retain(|notice| {
@@ -232,7 +232,7 @@ impl NetworkHandle {
                 true
             }
         });
-        let realtime = self.buffered_len();
+        let realtime = self.realtime_batch();
         let mut guard = FetchBatch {
             handle: self,
             remaining: batch.into_iter(),

@@ -66,6 +66,7 @@ mod work;
 pub use admission::{
     FetchEvent, FetchSubscription, PendingSubscription, RegistrationError, SendFailed,
 };
+pub use buffered::RealtimeBatch;
 pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };

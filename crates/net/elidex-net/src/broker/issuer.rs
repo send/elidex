@@ -319,6 +319,7 @@ impl Endpoint {
             control_tx: self.control,
             local_output: Some(self.output),
             response_rx: self.events,
+            realtime_consumed: std::cell::Cell::default(),
             buffered: std::cell::RefCell::default(),
             unregistered: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pending: self.pending,

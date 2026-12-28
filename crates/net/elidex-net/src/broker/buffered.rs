@@ -2,14 +2,47 @@
 //! probes, partitioning and callbacks for earlier events.
 use super::{renderer::Notice, FetchId, NetworkHandle, NetworkToRenderer, Response};
 
+/// The realtime prefix present before a turn's first callback.
+/// Nested turns advance the same cursor, including past this turn's end.
+pub struct RealtimeBatch<'a> {
+    handle: &'a NetworkHandle,
+    end: u64,
+}
+
+impl RealtimeBatch<'_> {
+    /// Consume the next event in this prefix without collecting new arrivals.
+    #[must_use]
+    pub fn pop_front(&self) -> Option<NetworkToRenderer> {
+        if self.handle.realtime_consumed.get() >= self.end {
+            return None;
+        }
+        self.handle.pop_buffered_front()
+    }
+}
+
 impl NetworkHandle {
+    /// Called after partitioning out fetches, before running any callbacks.
+    pub(super) fn realtime_batch(&self) -> RealtimeBatch<'_> {
+        RealtimeBatch {
+            handle: self,
+            end: self.realtime_consumed.get() + self.buffered_len() as u64,
+        }
+    }
+
+    fn consume_buffered(&self, notice: Notice) -> Option<NetworkToRenderer> {
+        if matches!(notice, Notice::Event(_)) {
+            self.realtime_consumed.set(self.realtime_consumed.get() + 1);
+        }
+        self.consume(notice)
+    }
+
     /// Consume the current snapshot in arrival order.
     pub fn drain_events(&self) -> Vec<NetworkToRenderer> {
         self.collect_arrivals();
         self.buffered
             .borrow_mut()
             .drain(..)
-            .filter_map(|notice| self.consume(notice))
+            .filter_map(|notice| self.consume_buffered(notice))
             .collect()
     }
 
@@ -39,7 +72,7 @@ impl NetworkHandle {
     #[must_use]
     pub fn pop_buffered_front(&self) -> Option<NetworkToRenderer> {
         let notice = self.buffered.borrow_mut().pop_front()?;
-        self.consume(notice)
+        self.consume_buffered(notice)
     }
 
     /// Inspect pending SSE events for GC without consuming fetch values.
@@ -408,33 +441,73 @@ mod tests {
     }
 
     #[test]
-    fn count_bounded_batch_leaves_mid_loop_channel_arrival_for_next_tick() {
-        // Codex R4 F1 (hard-bound the tick) at broker level: the VM's
-        // `tick_network` runs a COUNT-BOUNDED batch — snapshot `batch =
-        // buffered_len()` after the fetch drain, then pop exactly `batch` events
-        // buffered-only.  A mid-loop channel arrival lands PAST the batch
-        // boundary and is NOT consumed this tick (the old whole-buffer pop
-        // re-settled the channel every iteration and livelocked under a busy
-        // stream).  The arrival is recovered by the next tick's drain.
+    fn nested_drain_advances_the_outer_boundary() {
+        for full_drain in [false, true] {
+            let (client, tx) = handle_with_injectable_channel();
+            tx.send(ws_text(1, "a")).unwrap();
+            tx.send(sse_event(2, "b")).unwrap();
+            let outer = client.visit_fetches(|_, _| unreachable!());
+            assert!(matches!(
+                outer.pop_front(),
+                Some(NetworkToRenderer::WebSocketEvent(1, _))
+            ));
+            if full_drain {
+                // The inner drain can also advance past the outer boundary.
+                tx.send(ws_text(3, "inner")).unwrap();
+                assert_eq!(client.drain_events().len(), 2);
+            } else {
+                let inner = client.visit_fetches(|_, _| unreachable!());
+                assert!(matches!(
+                    inner.pop_front(),
+                    Some(NetworkToRenderer::EventSourceEvent(2, _))
+                ));
+            }
+            tx.send(sse_event(4, "c")).unwrap();
+            assert!(client.has_pending_event_for_conn(4));
+            assert!(outer.pop_front().is_none());
+            let next = client.visit_fetches(|_, _| unreachable!());
+            assert!(matches!(
+                next.pop_front(),
+                Some(NetworkToRenderer::EventSourceEvent(4, _))
+            ));
+            assert!(next.pop_front().is_none());
+            assert!(!client.has_events());
+        }
+    }
+
+    #[test]
+    fn realtime_boundary_precedes_fetch_callbacks() {
+        let (client, tx) = handle_with_injectable_channel();
+        let id = FetchId::next();
+        client.pending.reserve(id);
+        tx.send(NetworkToRenderer::FetchResponse(id, Ok(ok_response())))
+            .unwrap();
+        tx.send(ws_text(1, "a")).unwrap();
+        let outer = client.visit_fetches(|received, _| {
+            assert_eq!(received, id);
+            let inner = client.visit_fetches(|_, _| unreachable!());
+            assert!(inner.pop_front().is_some());
+            tx.send(sse_event(2, "b")).unwrap();
+            assert!(client.has_pending_event_for_conn(2));
+            true
+        });
+        assert!(outer.pop_front().is_none());
+        assert!(matches!(
+            client.drain_events().as_slice(),
+            [NetworkToRenderer::EventSourceEvent(2, _)]
+        ));
+    }
+
+    #[test]
+    fn realtime_batch_leaves_mid_loop_channel_arrival_for_next_tick() {
         let (renderer, response_tx) = handle_with_injectable_channel();
         renderer.rebuffer_events(vec![ws_text(1, "w1"), ws_text(1, "w2")]);
-        let batch = renderer.buffered_len();
-        assert_eq!(batch, 2);
+        let batch = renderer.visit_fetches(|_, _| unreachable!());
 
         // Simulate a mid-loop network-thread arrival on the channel.
         response_tx.send(ws_text(1, "w3")).unwrap();
 
-        // The count-bounded loop: exactly `batch` pops, buffered-only.
-        let mut dispatched: Vec<NetworkToRenderer> = Vec::new();
-        let mut iters = 0;
-        for _ in 0..batch {
-            iters += 1;
-            let Some(ev) = renderer.pop_buffered_front() else {
-                break;
-            };
-            dispatched.push(ev);
-        }
-        assert_eq!(iters, batch, "the loop ran exactly `batch` times");
+        let dispatched: Vec<_> = std::iter::from_fn(|| batch.pop_front()).collect();
         assert_eq!(dispatched.len(), 2);
         let texts: Vec<String> = dispatched
             .iter()
@@ -463,22 +536,10 @@ mod tests {
     }
 
     #[test]
-    fn count_bounded_batch_does_not_drop_mid_loop_fetch_reply() {
-        // Codex R4 F2 (fetch reply not pulled into the realtime batch) at broker
-        // level: a `FetchResponse` arriving mid-callback (on the channel, after
-        // the fetch drain ran this tick) must NOT be pulled into the realtime
-        // batch — the old per-iteration settle pulled it into `buffered`, cleared
-        // its `pending` id, and the realtime arm then dropped it →
-        // Promise leak.  Count-bounded buffered-only pops leave it in
-        // `response_rx` for the next tick's `drain_fetch_responses_only`.  (The
-        // arm-level safety net is now settle-not-drop — Codex R5-F1 Fix B — so a
-        // reply that DID reach the arm would be settled anyway; this test pins the
-        // complementary guarantee that the count bound keeps it off the realtime
-        // path in the first place.)
+    fn realtime_batch_does_not_drop_mid_loop_fetch_reply() {
         let (renderer, response_tx) = handle_with_injectable_channel();
         renderer.rebuffer_events(vec![ws_text(1, "w1")]);
-        let batch = renderer.buffered_len();
-        assert_eq!(batch, 1);
+        let batch = renderer.visit_fetches(|_, _| unreachable!());
 
         // Simulate a mid-callback fetch reply on the channel.
         let fid = FetchId::next();
@@ -487,14 +548,8 @@ mod tests {
             .send(NetworkToRenderer::FetchResponse(fid, Ok(ok_response())))
             .unwrap();
 
-        // The count-bounded loop dispatches only the buffered WS event.
-        let mut dispatched: Vec<NetworkToRenderer> = Vec::new();
-        for _ in 0..batch {
-            let Some(ev) = renderer.pop_buffered_front() else {
-                break;
-            };
-            dispatched.push(ev);
-        }
+        // The realtime batch dispatches only the buffered WS event.
+        let dispatched: Vec<_> = std::iter::from_fn(|| batch.pop_front()).collect();
         assert_eq!(dispatched.len(), 1);
         assert!(
             matches!(
@@ -512,26 +567,15 @@ mod tests {
     }
 
     #[test]
-    fn count_bounded_batch_does_not_drop_gc_settled_fetch_reply() {
-        // Codex R4 F2 GC-settle residual — the path the count bound closes but the
-        // pure-channel F2 test (`count_bounded_batch_does_not_drop_mid_loop_fetch_reply`)
-        // does NOT exercise. During batch dispatch a GC fires and
-        // `has_pending_event_for_conn` runs `collect_arrivals`, appending a
-        // mid-callback FetchResponse to the BACK of `buffered` (past the batch
-        // boundary snapshotted before the loop). The count bound must NOT pop it this
-        // tick; the next tick's `drain_fetch_responses_only` recovers + settles it.
+    fn realtime_batch_does_not_drop_gc_settled_fetch_reply() {
         let (renderer, response_tx) = handle_with_injectable_channel();
         renderer.rebuffer_events(vec![ws_text(1, "w1"), ws_text(1, "w2")]);
-        let batch = renderer.buffered_len();
-        assert_eq!(batch, 2);
+        let batch = renderer.visit_fetches(|_, _| unreachable!());
 
         let mut dispatched: Vec<NetworkToRenderer> = Vec::new();
-        for i in 0..batch {
-            let Some(ev) = renderer.pop_buffered_front() else {
-                break;
-            };
+        while let Some(ev) = batch.pop_front() {
             dispatched.push(ev);
-            if i == 0 {
+            if dispatched.len() == 1 {
                 // Simulate a GC firing during dispatch of event 0: a mid-callback
                 // FetchResponse arrives on the channel and a keepalive peek
                 // (`has_pending_event_for_conn`) settles it into `buffered`'s BACK.
@@ -546,7 +590,7 @@ mod tests {
             }
         }
         // Only the two batched WS events were dispatched — the GC-settled
-        // FetchResponse was NOT popped by the count-bounded loop.
+        // FetchResponse was NOT popped by the realtime batch.
         assert_eq!(dispatched.len(), 2);
         assert!(dispatched
             .iter()
@@ -579,14 +623,14 @@ mod snapshot_tests {
         reply(first);
         reply(second);
         let mut seen = Vec::new();
-        let count = handle.visit_fetches(|id, _| {
+        let batch = handle.visit_fetches(|id, _| {
             seen.push(id);
             assert!(handle.pending.ready(second));
             reply(later);
             assert!(!handle.has_pending_event_for_conn(5));
             false
         });
-        assert_eq!(count, 0);
+        assert!(batch.pop_front().is_none());
         assert_eq!(seen, [first]);
         assert!(matches!(handle.drain_fetch_responses_only().as_slice(),[(id,_)] if *id==later));
         assert!(handle.pending.is_empty());

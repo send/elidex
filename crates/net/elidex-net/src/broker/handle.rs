@@ -128,13 +128,10 @@ pub struct NetworkHandle {
     /// Dedicated response channel (Network Process → this renderer).
     pub(super) local_output: Option<super::renderer::Output>,
     pub(super) response_rx: crossbeam_channel::Receiver<Notice>,
-    /// Events buffered while checking for retirement (drained by `drain_events()`).
-    /// Uses `RefCell` for interior mutability (content thread is single-threaded).
-    /// `VecDeque` for O(1) front-pop: the elidex-js VM's `tick_network`
-    /// realtime drain pops `batch` events off the FRONT
-    /// ([`pop_buffered_front`](Self::pop_buffered_front)); with a `Vec`
-    /// each `remove(0)` was O(n), making the drain O(n²) per tick on a
-    /// busy WS/SSE stream (Codex R5-F2).
+    /// Number of realtime positions removed from the shared buffer by all drains.
+    pub(super) realtime_consumed: std::cell::Cell<u64>,
+    /// A callback may collect new arrivals while the current prefix is being
+    /// dispatched. Keep the unconsumed events visible to GC and pop in O(1).
     pub(super) buffered: std::cell::RefCell<VecDeque<Notice>>,
     /// Slot #10.6b: set to `true` once this handle's drain has
     /// observed the [`NetworkToRenderer::RendererUnregistered`]
@@ -248,6 +245,7 @@ impl NetworkHandle {
             control_tx: Arc::new(control_tx),
             local_output: None,
             response_rx,
+            realtime_consumed: std::cell::Cell::default(),
             buffered: std::cell::RefCell::new(VecDeque::new()),
             // Disconnected handles never see a broker-side
             // marker (the response channel is closed at
