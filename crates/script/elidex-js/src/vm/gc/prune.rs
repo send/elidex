@@ -463,7 +463,7 @@ impl VmInner {
             }
             // D-12 `#11-net-ws-sse` — WebSocket / EventSource
             // side-table prune.  Standard mark-the-key contract
-            // PLUS emit a `WebSocketClose(conn_id)` /
+            // PLUS emit a `WebSocketCollected(conn_id)` /
             // `EventSourceClose(conn_id)` per swept instance so
             // the broker terminates the underlying I/O thread
             // before the renderer-side state vanishes.  Without
@@ -610,9 +610,9 @@ impl VmInner {
                     .or_else(|| hd.standalone_realtime.get())
                 {
                     for conn_id in dead_ws_conns {
-                        let _ = handle.send(elidex_net::broker::RendererToNetwork::WebSocketClose(
-                            conn_id,
-                        ));
+                        let _ = handle.send(
+                            elidex_net::broker::RendererToNetwork::WebSocketCollected(conn_id),
+                        );
                     }
                     for conn_id in dead_sse_conns {
                         let _ = handle.send(

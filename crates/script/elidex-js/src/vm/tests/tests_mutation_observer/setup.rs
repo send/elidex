@@ -259,53 +259,89 @@ fn mutation_observer_observe_attribute_filter_non_iterable_throws() {
 }
 
 #[test]
-fn mutation_observer_observe_attribute_filter_negative_length_clamps_to_zero() {
-    // Regression: prior `to_uint32` length conversion wrapped
-    // `length: -1` to `u32::MAX`, triggering a ~4 GiB
-    // `Vec::with_capacity` and an OOM abort.  ToLength clamps
-    // negative / NaN to 0; the iteration produces an empty filter.
-    let out = run("var mo = new MutationObserver(function(){}); \
-         try { mo.observe(document, {attributes:true, attributeFilter:{length:-1}}); 'ok' } \
-         catch(e) { 'threw: ' + e.message; }");
-    assert_eq!(out, "ok");
-    let out = run("var mo = new MutationObserver(function(){}); \
-         try { mo.observe(document, {attributes:true, attributeFilter:{length:NaN}}); 'ok' } \
-         catch(e) { 'threw: ' + e.message; }");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn mutation_observer_observe_attribute_filter_oversize_length_throws() {
-    // Lengths exceeding u32::MAX (4_294_967_295) are not
-    // representable as array indices in this VM; surface a
-    // RangeError rather than silently truncating or attempting a
-    // pathological allocation.
-    let err = run_throws(
-        "var mo = new MutationObserver(function(){}); \
-         mo.observe(document, {attributes:true, attributeFilter:{length:4294967296}});",
-    );
-    assert!(
-        err.contains("supported maximum"),
-        "expected attributeFilter oversize RangeError, got: {err}"
+fn attribute_filter_rejects_array_like_without_reading_length() {
+    // Web IDL §3.2.21 steps 2–3. Even hostile lengths are irrelevant.
+    assert_eq!(
+        run(r"
+        var mo = new MutationObserver(function(){});
+        var count = 0;
+        for (var filter of [{length:-1}, {length:NaN}, {length:4294967296},
+                           {get length(){throw 1;}}, {[Symbol.iterator]:null},
+                           {[Symbol.iterator]:1}, {[Symbol.iterator](){return 1;}}]) {
+            try { mo.observe(document, {attributeFilter:filter}); }
+            catch(e) { if (e instanceof TypeError) count++; }
+        }
+        String(count)
+    "),
+        "7"
     );
 }
 
 #[test]
-fn mutation_observer_observe_attribute_filter_dos_length_cap_enforced() {
-    // Regression: prior code accepted any `length` up to `u32::MAX`
-    // and iterated `"0".."N-1"` interning each numeric index into
-    // the permanent `StringPool` — a hostile length (e.g. 4 billion)
-    // would have ballooned CPU + memory on a single observe() call.
-    // The new cap matches the IntersectionObserver threshold cap
-    // (65_536).  A length far below `u32::MAX` but above the cap
-    // must throw RangeError, NOT enter the per-index loop.
-    let err = run_throws(
-        "var mo = new MutationObserver(function(){}); \
-         mo.observe(document, {attributes:true, attributeFilter:{length:100000}});",
+fn attribute_filter_honors_array_iterator_and_converts_before_next() {
+    assert_eq!(
+        run(r"
+        var el = document.createElement('div');
+        var mo = new MutationObserver(function(){});
+        var filter = ['id'], trace = '';
+        filter[Symbol.iterator] = function() {
+            trace += this === filter ? 'i' : 'x';
+            var done = false;
+            return {next() {
+                trace += 'n';
+                if (done) return {done:true};
+                done = true;
+                return {value:{toString(){ trace += 's'; return 'title'; }}};
+            }};
+        };
+        mo.observe(el, {attributeFilter:filter, get attributes(){trace += 'a'; return true;}});
+        el.setAttribute('id', 'x');
+        el.setAttribute('title', 'y');
+        var q = mo.takeRecords();
+        trace + ':' + q.length + ':' + (q.length && q[0].attributeName)
+    "),
+        "insna:1:title"
     );
-    assert!(
-        err.contains("supported maximum"),
-        "expected attributeFilter DoS cap RangeError, got: {err}"
+}
+
+#[test]
+fn attribute_filter_conversion_failure_preserves_registration() {
+    // Web IDL §3.2.21.1 step 3.3 propagates the conversion error directly.
+    assert_eq!(
+        run(r"
+        var el = document.createElement('div');
+        var mo = new MutationObserver(function(){});
+        mo.observe(el, {attributeFilter:['id']});
+        var token = {}, trace = '';
+        var filter = {[Symbol.iterator]() { return {
+            next(){ trace += 'n'; return {value:{toString(){throw token;}}}; },
+            return(){ trace += 'r'; return {}; }
+        }; }};
+        try { mo.observe(el, {attributeFilter:filter, get attributes(){ trace += 'a'; }}); }
+        catch(e) { if (e === token) trace += 't'; }
+        el.setAttribute('id', 'x');
+        trace + mo.takeRecords().length
+    "),
+        "nt1"
+    );
+}
+
+#[test]
+fn attribute_filter_caps_yielded_items_and_closes_iterator() {
+    assert_eq!(
+        run(r"
+        var mo = new MutationObserver(function(){});
+        var count = 0, closed = 0, filter = {get length(){throw 1;}};
+        filter[Symbol.iterator] = function(){ return {
+            next(){ return {value:'id', done:++count > 65537}; },
+            return(){ closed++; return {}; }
+        }; };
+        var result = 'no error';
+        try { mo.observe(document, {attributeFilter:filter}); }
+        catch(e) { result = e.name + ':' + count + ':' + closed; }
+        result
+    "),
+        "TypeError:65537:1"
     );
 }
 

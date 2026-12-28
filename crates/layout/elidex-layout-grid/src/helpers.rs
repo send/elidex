@@ -33,21 +33,6 @@ use crate::GridItem;
 // Item collection
 // ---------------------------------------------------------------------------
 
-/// Write each item's blockified `display` (CSS Grid 2 §6.1) back to its style. Layout does
-/// this and the grid measure does not; BX-2b removes the write from layout too.
-pub(crate) fn blockify_item_styles(dom: &mut EcsDom, items: &[GridItem]) {
-    for item in items {
-        let Some(mut style) = elidex_layout_block::try_get_style(dom, item.entity) else {
-            continue;
-        };
-        let blockified = style.display.blockify();
-        if blockified != style.display {
-            style.display = blockified;
-            let _ = dom.world_mut().insert_one(item.entity, style);
-        }
-    }
-}
-
 /// Collect grid items from children, skipping `display:none` and text nodes.
 pub(crate) fn collect_grid_items(
     dom: &EcsDom,
@@ -58,21 +43,16 @@ pub(crate) fn collect_grid_items(
     for (i, &child) in children.iter().enumerate() {
         // #11-intrinsic-contribution-producer: visible text still needs an anonymous grid item.
         // Absolutely positioned grid children are removed from grid layout.
-        let Some(mut child_style) = elidex_layout_block::try_get_style(dom, child)
+        let Some(child_style) = elidex_layout_block::try_get_style(dom, child)
             .filter(|style| elidex_layout_block::helpers::is_container_item(Some(style)))
         else {
             continue;
         };
 
-        // Grid §6.1: blockify grid items. The collector classifies on its local copy and
-        // writes no style; `layout_grid` writes the blockified `display` back
-        // (`blockify_item_styles`), so the grid measure writes none.
-        child_style.display = child_style.display.blockify();
-
         let align = effective_align(child_style.align_self, container_style.align_items);
         let justify = effective_justify(child_style.justify_self, container_style.justify_items);
 
-        // Detect subgrid (CSS Grid Level 2 §2).
+        // Detect subgrid (CSS Grid Level 2 §2). The cascade has blockified the item (§6.1).
         let child_is_grid = matches!(child_style.display, Display::Grid | Display::InlineGrid);
         let is_subgrid_cols = child_is_grid && child_style.grid_template_columns.is_subgrid();
         let is_subgrid_rows = child_is_grid && child_style.grid_template_rows.is_subgrid();
@@ -225,9 +205,6 @@ pub(crate) fn measure_item_content(
         };
 
         // Min-content probe: layout at near-zero width (CSS Grid §12.3).
-        // Save descendant styles first — layout probes can mutate styles
-        // (e.g. flex's place_items overwrites child widths).
-        let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
             assigned,
@@ -245,8 +222,6 @@ pub(crate) fn measure_item_content(
             min_lb.content.size.width + item.pb.horizontal(),
             min_lb.content.size.height + item.pb.vertical(),
         );
-        // Restore styles corrupted by the min-content probe.
-        elidex_layout_block::restore_descendant_styles(dom, &saved_styles);
 
         // Max-content probe: layout at container width.
         let max_input = LayoutInput {

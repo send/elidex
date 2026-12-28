@@ -36,15 +36,27 @@ impl EcsDom {
 
     /// Replace an entire Text payload and notify live ranges of its new length.
     pub fn set_text_data(&mut self, entity: Entity, text: impl Into<DomString>) -> Option<usize> {
-        let text = text.into();
+        self.swap_text_data(entity, text.into()).map(|(_, len)| len)
+    }
+
+    /// As [`Self::set_text_data`], retaining the previous payload by move
+    /// for callers that need the pre-write value (DOM §4.10 replace data).
+    pub fn swap_text_data(
+        &mut self,
+        entity: Entity,
+        text: DomString,
+    ) -> Option<(DomString, usize)> {
         let new_utf16_len = text.len();
-        self.world.get::<&mut TextContent>(entity).ok()?.0 = text;
+        let old = std::mem::replace(
+            &mut self.world.get::<&mut TextContent>(entity).ok()?.0,
+            text,
+        );
         self.rev_version_preserving_assignment(entity);
         self.dispatch_event(&MutationEvent::TextChange {
             node: entity,
             new_utf16_len,
         });
-        Some(new_utf16_len)
+        Some((old, new_utf16_len))
     }
 
     /// Splice a Text or CDATASection payload at a UTF-16 boundary.

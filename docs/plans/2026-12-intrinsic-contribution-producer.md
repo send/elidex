@@ -371,7 +371,7 @@ In the order of §1.
 | Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `content_sizes_of` of elidex-layout-block, in `dispatch_inner` and in the fixup walk; the orchestrator's wrapper `compute_intrinsic_sizes` (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
 | PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum` where the main axis is the item's inline axis; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate. In a column the probe in `collect_flex_items` stays, as the item's one probe; the probe of `compute_automatic_minimum` goes too: the minimum comes from the same layout as the base size, or from a rule PR 5's plan states (umbrella §5.1 (c)); and the measuring call in `layout_items_cross` goes instead, except for an item whose inline size depends on its block size (docs/plans/2026-12-layout-reuse-within-pass.md §5.1) | Nothing for a row; one probe per item of a column |
-| PR 4 | The two probe layouts in `measure_item_content` and the style save and restore around them | Nothing for grid |
+| PR 4 | The two probe layouts in `measure_item_content` (the style save and restore around them went in the writer-removal PR) | Nothing for grid |
 | PR 2 | `compute_table_intrinsic` and its file; the two probe layouts per cell in `compute_column_widths` | Nothing for tables |
 | PR 3 | `max_content_width`; `shrink_to_fit_width` in positioned/constraints.rs (the second function of that name); the inline min(preferred, available) in `layout_float`; "a float is a block-level child" in the block measure | No second measure anywhere |
 
@@ -863,10 +863,10 @@ Today an unused answer is cheap, because `explicit_intrinsic` returns a stated w
 `GridItemSizing`, derived from `resolve` as it stands on the main PR 1 starts from and covering both
 branches, read by `resolve` and by the caller; the caller asks only when it holds.
 
-`collect_grid_items` writes the blockified `display` back to each item's style, and the grid measure
-calls it (read). The atomic term brings the measure to an `inline-grid` in a run, so PR 1 moves that
-write into `layout_grid`: the collector classifies on its local copy, and the measure writes no style.
-The writer-removal PR (PM 2755) removes the write from layout too. No value changes: `compute_intrinsic_sizes` picks the same
+`collect_grid_items` wrote the blockified `display` back to each item's style, and the grid measure
+called it (read). The atomic term brings the measure to an `inline-grid` in a run, so PR 1 moved that
+write into `layout_grid`: the collector classified on its local copy, and the measure wrote no style.
+The writer-removal PR (PM 2755) removed the write from layout too. No value changes: `compute_intrinsic_sizes` picks the same
 content measure for an inline-level `display` and its block-level twin (read).
 
 **(c) The inline measure** — inline/measure.rs. L1's first font PR (#1100) edited this file: text is

@@ -6,7 +6,7 @@ use elidex_layout_block::intrinsic::{intrinsic_contribution, ContentQuestion};
 use elidex_layout_block::{
     inline_pb, sanitize_border, sanitize_padding, IntrinsicSizes, LayoutEnv,
 };
-use elidex_plugin::{BorderCollapse, ComputedStyle, Size, WritingModeContext};
+use elidex_plugin::{ComputedStyle, Size, WritingModeContext};
 
 use crate::algo::{column_measures, CellSizes, Column};
 use crate::helpers::{cell_sizes, collect_col_info, column_spacing, fixed_sum, is_fixed};
@@ -71,14 +71,11 @@ pub(crate) fn table_sizes(
         let sizes = intrinsic_contribution(dom, caption, flow, indefinite, &caption_env);
         min.max(sizes.min_content)
     });
-    let edges = match style.border_collapse {
-        BorderCollapse::Collapse => 0.0,
-        BorderCollapse::Separate => inline_pb(
-            &WritingModeContext::new(style.writing_mode, style.direction),
-            &sanitize_padding(style),
-            &sanitize_border(style),
-        ),
-    };
+    let edges = inline_pb(
+        &WritingModeContext::new(style.writing_mode, style.direction),
+        &sanitize_padding(style),
+        &sanitize_border(style),
+    );
     let caption_min = caption_min - edges;
 
     IntrinsicSizes {
