@@ -619,21 +619,8 @@ fn cancel_fetch_and_send_after_unregister_return_false() {
     np.shutdown();
 }
 
-/// **Load-bearing** for the `outstanding_fetches` mechanism:
-/// a fetch submitted in the same broker-loop iteration that
-/// processes `UnregisterRenderer` (i.e. *after* the
-/// `synthesise_aborted_replies_for_client` step but *before*
-/// `clients.remove`) is dropped silently by the broker's
-/// stale-cid gate (`dispatch::handle_request`).  Without
-/// `outstanding_fetches` the renderer-side
-/// `pending_fetches[id]` Promise would leak forever.
-///
-/// We engineer the race by submitting an in-flight stalled
-/// fetch (which the broker DOES register in `cancel_tokens`,
-/// so it gets the broker-side synthetic aborted reply), then
-/// firing `unregister_renderer` and immediately —
-/// without yielding to the broker — calling `fetch_async`
-/// again on the surviving handle. Both must settle exactly once.
+/// Registry retirement settles prior submissions and rejects new ones,
+/// independently of when the broker reads the unregister request.
 #[test]
 fn fetches_on_both_sides_of_retirement_settle() {
     let stall_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -652,16 +639,7 @@ fn fetches_on_both_sides_of_retirement_settle() {
         ..Default::default()
     };
 
-    // Pre-flight A: enters cancel_tokens before unregister →
-    // covered by the broker's `synthesise_aborted_replies_for_client`.
     let id_a = renderer.fetch_async(mk_stall());
-    // Yield so worker reaches transport.send.
-    std::thread::sleep(Duration::from_millis(40));
-
-    // Race-window submit C: issued AFTER unregister, no yield
-    // between the two so the broker may or may not have
-    // processed UnregisterRenderer yet — the assertion holds
-    // either way (layer 1 or layer 2 catches it).
     np.unregister_renderer(cid);
     let id_c = renderer.fetch_async(mk_stall());
 
@@ -676,20 +654,18 @@ fn fetches_on_both_sides_of_retirement_settle() {
         && (!settled.contains_key(&id_a) || !settled.contains_key(&id_c))
     {
         for ev in renderer.drain_events() {
-            if let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev {
-                settled.entry(rid).or_insert(msg);
-            }
+            let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev else {
+                panic!("expected a terminal error, got {ev:?}");
+            };
+            assert!(rid == id_a || rid == id_c);
+            assert!(settled.insert(rid, msg).is_none(), "duplicate {rid:?}");
         }
         if !settled.contains_key(&id_a) || !settled.contains_key(&id_c) {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    let msg_a = settled
-        .get(&id_a)
-        .expect("A never settled (broker synthesise step)");
-    let msg_c = settled
-        .get(&id_c)
-        .expect("C never settled — race-window submit leaked despite outstanding_fetches");
+    let msg_a = settled.get(&id_a).expect("prior submission never settled");
+    let msg_c = settled.get(&id_c).expect("late submission never settled");
     assert!(
         msg_a.contains("aborted") || msg_a.contains("renderer unregistered"),
         "A's terminal Err: {msg_a:?}"
@@ -700,6 +676,7 @@ fn fetches_on_both_sides_of_retirement_settle() {
     );
 
     np.shutdown();
+    assert!(renderer.drain_events().is_empty());
 }
 
 /// `RendererUnregistered` is internal: `drain_events` consumes
