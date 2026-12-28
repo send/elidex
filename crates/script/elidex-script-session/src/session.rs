@@ -10,6 +10,14 @@ use crate::identity_map::IdentityMap;
 use crate::mutation::{apply_mutation, Mutation, MutationRecord};
 use crate::types::{ComponentKind, JsObjectRef, ReadyState};
 
+/// Synchronous DOM effects, matched before the next operation can change ancestry.
+/// A Wasm host that permits JS reentry (#11-wasm-user-import-host-fn-builder)
+/// must schedule pending notifications before reentering JS.
+pub trait DomOperationEffects {
+    /// DOM §4.3.2. Return whether delivery or transient cleanup is needed.
+    fn match_record(&mut self, dom: &mut EcsDom, record: &MutationRecord) -> bool;
+}
+
 /// CSSOM §6.1.2. Parsed owner generation.
 #[derive(Debug)]
 pub struct CssomSheetState {
@@ -219,14 +227,13 @@ impl SessionCore {
     /// Record a `MutationRecord` for an **already-applied** synchronous DOM
     /// operation, to be delivered via `notify` + the §4.3 microtask. Pushed by
     /// engine-independent DOM-algorithm handlers (e.g. `appendChild`); drained
-    /// by the VM at the `invoke_dom_api` boundary via [`Self::take_notify_records`].
+    /// at the JS or Wasm handler boundary via [`Self::take_notify_records`].
     pub fn push_notify_record(&mut self, record: MutationRecord) {
         self.notify_records.push(record);
     }
 
     /// Drain the synchronous-op `MutationRecord` scratch (see
-    /// [`Self::push_notify_record`]). The VM calls this once per bridge op and
-    /// feeds each record to `Vm::queue_mutation_record`.
+    /// [`Self::push_notify_record`]). Both bridges match records in operation order.
     #[must_use]
     pub fn take_notify_records(&mut self) -> Vec<MutationRecord> {
         std::mem::take(&mut self.notify_records)
