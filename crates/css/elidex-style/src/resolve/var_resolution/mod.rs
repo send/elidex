@@ -39,17 +39,19 @@ fn insert<'a, T>(
     entry.insert_entry((candidate, value));
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_candidates<'a>(
     candidates: &[CascadeEntry<'a>],
     parent: &ComputedStyle,
 ) -> Resolved<'a> {
-    resolve_in_context(candidates, parent, false)
+    resolve_in_context(candidates, parent, false, None)
 }
 
 pub(crate) fn resolve_in_context<'a>(
     candidates: &[CascadeEntry<'a>],
     parent: &ComputedStyle,
     page_descriptors: bool,
+    base: Option<(&url::Url, &std::cell::Cell<bool>)>,
 ) -> Resolved<'a> {
     let mut locals = HashMap::new();
     for &entry in candidates {
@@ -127,25 +129,33 @@ pub(crate) fn resolve_in_context<'a>(
         }
     }
     if let Some((entry, value)) = ordinary.get_mut("background-image") {
-        resolve_winning_images(*entry, value);
+        resolve_winning_images(*entry, value, base);
     }
     Resolved { custom, ordinary }
 }
 
 // CSS Variables 1 §2.1: the winning consumer supplies the location even
 // after shorthand replay. Only static declarations share a computed result.
-fn resolve_winning_images<'a>(entry: CascadeEntry<'a>, value: &mut Cow<'a, CssValue>) {
+fn resolve_winning_images<'a>(
+    entry: CascadeEntry<'a>,
+    value: &mut Cow<'a, CssValue>,
+    base: Option<(&url::Url, &std::cell::Cell<bool>)>,
+) {
     let Some((sheet, block)) = entry.location else {
+        // The document base can change without changing the declaration.
+        if let Some((location, used)) = base {
+            resolve_images(value, location, Some(used));
+        }
         return;
     };
     let location = sheet.url();
     let Some(cell) = sheet.image(block, entry.position) else {
-        resolve_images(value, location);
+        resolve_images(value, location, None);
         return;
     };
     let changed = cell.get_or_init(|| {
         let mut result = Cow::Borrowed(&entry.declaration.value);
-        resolve_images(&mut result, location);
+        resolve_images(&mut result, location, None);
         match result {
             Cow::Borrowed(_) => None,
             Cow::Owned(resolved) => Some(Box::new(resolved)),
@@ -157,20 +167,42 @@ fn resolve_winning_images<'a>(entry: CascadeEntry<'a>, value: &mut Cow<'a, CssVa
 }
 
 // CSS Values 4 §§4.5.1–2, 4.5.4: preserve local, empty and failed URLs.
-fn resolved_url(value: &CssValue, location: &url::Url) -> Option<CssValue> {
+fn resolved_url(
+    value: &CssValue,
+    location: &url::Url,
+    used: Option<&std::cell::Cell<bool>>,
+) -> Option<CssValue> {
     let CssValue::Url(raw) = value else {
         return None;
     };
     if raw.is_empty() || raw.starts_with('#') {
         return None;
     }
-    let absolute = location.join(raw).ok()?;
+    // Mark failed relative references too: a different base can make them
+    // valid. Special schemes can be relative even with a scheme (https:x).
+    let joined = location.join(raw);
+    if let Some(flag) = used {
+        let independent = joined.as_ref().is_ok_and(|url| {
+            raw.split_once(':').is_some_and(|(scheme, rest)| {
+                scheme.eq_ignore_ascii_case(url.scheme())
+                    && (!url.has_authority() || rest.starts_with("//"))
+            })
+        });
+        if !independent {
+            flag.set(true);
+        }
+    }
+    let absolute = joined.ok()?;
     (absolute.as_str() != raw).then(|| CssValue::Url(absolute.into()))
 }
 
-fn resolve_images(value: &mut Cow<'_, CssValue>, location: &url::Url) {
+fn resolve_images(
+    value: &mut Cow<'_, CssValue>,
+    location: &url::Url,
+    used: Option<&std::cell::Cell<bool>>,
+) {
     let CssValue::List(items) = value.as_ref() else {
-        if let Some(absolute) = resolved_url(value, location) {
+        if let Some(absolute) = resolved_url(value, location, used) {
             *value = Cow::Owned(absolute);
         }
         return;
@@ -180,12 +212,12 @@ fn resolve_images(value: &mut Cow<'_, CssValue>, location: &url::Url) {
     let first = items
         .iter()
         .enumerate()
-        .find_map(|(i, item)| resolved_url(item, location).map(|url| (i, url)));
+        .find_map(|(i, item)| resolved_url(item, location, used).map(|url| (i, url)));
     if let Some((i, url)) = first {
         if let CssValue::List(items) = value.to_mut() {
             items[i] = url;
             for item in &mut items[i + 1..] {
-                if let Some(url) = resolved_url(item, location) {
+                if let Some(url) = resolved_url(item, location, used) {
                     *item = url;
                 }
             }

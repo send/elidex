@@ -163,8 +163,15 @@ fn prepare_script_runtime(
     // Initial style resolution (with compat layer) at the real content-area
     // viewport — so `@media (width)` evaluates correctly at the first cascade.
     let media = device_facts.media_environment(viewport);
+    let base = elidex_dom_api::api_base_url(
+        dom,
+        document,
+        &current_url
+            .cloned()
+            .unwrap_or_else(elidex_ecs::about_blank_url),
+    );
     let viewport_overflow =
-        screen_cascade(dom, &stylesheets, registry, viewport, media, engine_mode);
+        screen_cascade(dom, &stylesheets, Some(&base), viewport, media, engine_mode);
 
     // Script execution phase.
     // S5-6b construction chokepoint (§3.1 / §5 item 2): boa

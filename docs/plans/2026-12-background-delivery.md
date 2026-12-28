@@ -21,7 +21,7 @@ Each change before ④b must pass on its own with pictures unchanged.
 |---|---|---|
 | ② Finite steps and CPU dispatch | The subscription receive migration in navigation (register, ready_deadline and try_recv) | Parsed publication keeps blocking registration. No dependency on ① |
 | ②b Forced close | Shared CPU and fetch steps | Parsed publication can exit on family retirement |
-| ③ Demand and generated sources | The document writer and 3a selection contract | Background fixtures use the production batch. No transport dependency |
+| ③ Document-relative images | Winning image values and the live document base | Style and screen invalidation without transport |
 | ① Registration | The broker registration migration in admission and handle, including separate request and acknowledgement | Synchronous subscription uses both halves |
 | ④a Screen list builder | Retained layout. Independent of ③ | Combine the four callers with identical pixels and pass counts |
 | ④b Active turns | All preceding steps | Top-level and same-thread children. Other hosts start no CSS requests through this step |
@@ -81,9 +81,7 @@ lines 104–117 and 162–166), and queued callbacks hold no permit
 | Disconnection × fairness | Thousands of immediate failures yield after the budget. Another owner progresses |
 | Callback × inline | One-worker nested publication, two occupied permits, dropped task and racing claims. No starvation or double release |
 
-### §1.2 Step ③. Demand, URL inputs and the writer
-
-Supply the step with the next attempt and URL and a lookup of the original URL for retries.
+### §1.2 Step ③. Document-relative image URLs
 
 For [Computed background URLs §4](2026-12-computed-background-urls.md)
 use the existing PipelineResult::api_base_url at each read, including
@@ -101,6 +99,9 @@ pushState without DOM edits. Recompute style and demand and repaint on a
 change. The remaining getComputedStyle work stays
 with the base and style-read programs.
 
+### Step ④b. Demand and the writer
+
+Supply the step with the next attempt and URL and a lookup of the original URL for retries.
 Deduplicate by computed source and original slot across all sites.
 Compare full keys in the document bucket. Keep logical pseudo edges on
 the origin by kind and index. Record before versus after at creation in
@@ -261,16 +262,18 @@ fragment publication revisions, effective base and live child membership.
 An empty cell gaining a child changes demand even without new box
 coordinates. A style-only publication can change demand with retained
 layout. Preserve the current binding set on an unchanged stamp.
-Run selection only once per new screen publication and only when the
-document has a URL background. In ③ compare an ECS query over computed
-styles with a marker maintained by style resolution. Record the measured
-choice and a one-line rationale. Include generated entities, retained and
-animated styles, canvas and tracks. Keep no separate registry. On 2,000
-boxes without URLs the additional cost must stay within 1% of list
-construction time. Report the same measurement with one URL alongside it.
-Step ④a must select and paint during the same display-list walk before ④b.
-Only a proven absence permits an empty batch. Unknown requires a walk.
-Even an empty batch releases the previous uses.
+Step ④a records sites while painting. Determine absence from that same
+walk so generated and animated styles, canvas and tracks need no separate
+query or marker. Only a current publication can establish an empty batch.
+Unknown requires a walk. Even an empty batch releases the previous uses.
+Keep the added cost within 1% of list construction on 2,000 boxes without URLs.
+
+On 2,000 boxes with zero or one URL, a separate computed-style query
+took 3.22 or 3.09 µs. Looking up a preinstalled marker took 0.015 or
+0.112 µs before maintenance costs. The single walk took 1.003 or 0.997
+times the original list build time, respectively, and 1.016 times with
+2,000 URL sites. In a trial including reconciliation, 2,000 sites added
+0.333 ms to a plain list build (median of 16 paired samples).
 
 ### §4.2 Wait and turn
 
