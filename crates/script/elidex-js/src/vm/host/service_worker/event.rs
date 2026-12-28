@@ -159,8 +159,18 @@ pub(crate) fn dispatch_event_at_sw_scope(
 // Natives
 // ---------------------------------------------------------------------------
 
+/// Web IDL §§3.7.7, 3.6, 3.2.24: after checking the receiver and before
+/// running the method steps, resolve a fresh promise. Getting `then` can
+/// reenter the event, so no method state may be cached across this call.
+fn promise_argument(vm: &mut VmInner, args: &[JsValue]) -> Result<ObjectId, VmError> {
+    let value = args
+        .first()
+        .ok_or_else(|| VmError::type_error("Missing required promise argument"))?;
+    Ok(super::promise_resolve(vm, *value))
+}
+
 /// `ExtendableEvent.waitUntil(f)` (SW §4.4.1 + Install/Activate `#install` /
-/// `#activate`): add `Promise.resolve(f)` to the event's lifetime-promise
+/// `#activate`): add the converted promise to the event's lifetime-promise
 /// list; the lifecycle loop holds `LifecycleComplete` until all settle (a
 /// rejection / timeout → `success:false`).  Throws `InvalidStateError` if the
 /// event is no longer *active* (SW §4.4.1).
@@ -179,6 +189,7 @@ fn native_extendable_wait_until(
             "Illegal invocation: receiver is not an ExtendableEvent",
         ));
     }
+    let promise = promise_argument(ctx.vm, args)?;
     // SW §4.4.1: `waitUntil` throws `InvalidStateError` unless the event is
     // *active* = (dispatch flag set) OR (pending-promises count > 0).  The
     // dispatch-flag half is enforced here via the shared `dispatched_events`
@@ -194,15 +205,16 @@ fn native_extendable_wait_until(
             "ExtendableEvent.waitUntil: the event is no longer active",
         ));
     }
-    let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    let promise = super::promise_resolve(ctx.vm, value);
-    if let Some(state) = ctx.vm.extendable_event_states.get_mut(&id) {
-        state.lifetime_promises.push(promise);
-    }
+    let state = ctx
+        .vm
+        .extendable_event_states
+        .get_mut(&id)
+        .ok_or_else(|| VmError::type_error("ExtendableEvent is no longer available"))?;
+    state.lifetime_promises.push(promise);
     Ok(JsValue::Undefined)
 }
 
-/// `FetchEvent.respondWith(r)` (SW §4.6.7): store `Promise.resolve(r)` as
+/// `FetchEvent.respondWith(r)` (SW §4.6.7): store the converted promise as
 /// the event's response promise (the SW loop drains it to a `SwResponse`).
 /// A second call — or any call after dispatch settled the event — throws
 /// `InvalidStateError`.
@@ -216,11 +228,12 @@ fn native_fetch_event_respond_with(
             "Illegal invocation: receiver is not a FetchEvent",
         ));
     };
-    let Some(state) = ctx.vm.fetch_event_states.get(&id) else {
+    if !ctx.vm.fetch_event_states.contains_key(&id) {
         return Err(VmError::type_error(
             "Illegal invocation: receiver is not a FetchEvent",
         ));
-    };
+    }
+    let promise = promise_argument(ctx.vm, args)?;
     // SW §4.6.7 step 2: `respondWith` throws `InvalidStateError` if the event's
     // dispatch flag is unset (a late call from a microtask/timer after dispatch
     // settled) — checked via the shared `dispatched_events` §2.9 bracket, before
@@ -235,17 +248,18 @@ fn native_fetch_event_respond_with(
             "FetchEvent.respondWith: the event is no longer active",
         ));
     }
+    let state = ctx
+        .vm
+        .fetch_event_states
+        .get_mut(&id)
+        .ok_or_else(|| VmError::type_error("FetchEvent is no longer available"))?;
     if state.responded {
         return Err(VmError::dom_exception(
             ctx.vm.well_known.dom_exc_invalid_state_error,
             "FetchEvent.respondWith: respondWith() was already called",
         ));
     }
-    let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    let promise = super::promise_resolve(ctx.vm, value);
-    if let Some(state) = ctx.vm.fetch_event_states.get_mut(&id) {
-        state.responded = true;
-        state.response_promise = Some(promise);
-    }
+    state.responded = true;
+    state.response_promise = Some(promise);
     Ok(JsValue::Undefined)
 }
