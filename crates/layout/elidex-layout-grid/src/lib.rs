@@ -167,7 +167,8 @@ pub fn layout_grid(
     let limited = |size| block_sizing.constrained(size, block_reference, block_edges);
     let mut gap_col =
         elidex_layout_block::resolve_gap(&style.column_gap, Some(container_inline_size), 0.0);
-    // CSS Grid 2 §9: use the parent gutter. Explicit subgrid gap adjustments are pending.
+    // CSS Grid 2 §9: use the parent gutter. Explicit adjustments are tracked
+    // in #11-subgrid-explicit-gap-adjustment.
     let parent_row_gap = input
         .subgrid
         .filter(|_| style.grid_template_rows.is_subgrid())
