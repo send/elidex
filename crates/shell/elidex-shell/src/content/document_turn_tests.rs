@@ -608,3 +608,89 @@ fn the_rejections_of_both_deliveries_are_reported_in_the_same_turn() {
         );
     }
 }
+
+/// No children or callbacks can invalidate the screen on the constructor's behalf.
+fn defined_turn(by: &str, succeeds: bool) {
+    use crate::screen::check::SCREEN_PASSES;
+    use elidex_custom_elements::{CEState, CustomElementState};
+    use elidex_plugin::{ComputedStyle, Display};
+    let (mut state, _browser) = build_test_content_state_with_network(
+        "<style>x-box{display:block;width:20px;height:20px;background:red}x-box:defined{display:none}</style><body><x-box></x-box></body>",
+        base(),
+        network(vec![answer("https://example.com/data", "x")]),
+    );
+    for _ in 0..3 {
+        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+    }
+    let x = state.pipeline.dom.query_by_tag("x-box")[0];
+    let version = |p: &PipelineResult| p.dom.inclusive_descendants_version(p.document);
+    let before = version(&state.pipeline);
+    let display = |p: &PipelineResult| p.dom.world().get::<&ComputedStyle>(x).unwrap().display;
+    assert_eq!(display(&state.pipeline), Display::Block);
+    let passes = SCREEN_PASSES.get();
+    let fail = if succeeds { "" } else { "throw Error();" };
+    let define = format!("customElements.define('x-box', class extends HTMLElement {{ constructor(){{ super(); {fail} }} connectedCallback(){{}} }}); globalThis.ran=1;");
+    eval(
+        &mut state.pipeline,
+        &format!("globalThis.ran=0; {}", by.replace("RUN", &define)),
+    );
+    assert_eq!(state.pipeline.runtime.eval_f64("ran"), 0.0);
+    let deadline = Instant::now() + LIMIT;
+    while state.pipeline.runtime.eval_f64("ran") == 0.0 {
+        assert!(Instant::now() < deadline, "{by}");
+        assert!(pump_turn(&mut state, &mut Instant::now()).is_continue());
+    }
+    let expected = if succeeds {
+        CEState::Custom
+    } else {
+        CEState::Failed
+    };
+    assert_eq!(
+        state
+            .pipeline
+            .dom
+            .world()
+            .get::<&CustomElementState>(x)
+            .unwrap()
+            .state,
+        expected
+    );
+    assert_eq!(
+        display(&state.pipeline),
+        if succeeds {
+            Display::None
+        } else {
+            Display::Block
+        },
+        "{by}"
+    );
+    assert_eq!(SCREEN_PASSES.get() != passes, succeeds, "{by}");
+    assert_eq!(version(&state.pipeline) != before, succeeds, "{by}");
+}
+
+#[test]
+fn defined_after_timer() {
+    // Timers already request paint. The document version must also advance.
+    defined_turn("setTimeout(()=>{ RUN },0);", true);
+}
+
+#[test]
+fn defined_after_fetch() {
+    defined_turn("fetch('https://example.com/data').then(()=>{ RUN });", true);
+}
+
+#[test]
+fn defined_after_worker_message() {
+    defined_turn(ON_MESSAGE, true);
+}
+
+#[test]
+fn failed_upgrade_keeps_the_picture_and_version() {
+    for by in [
+        "setTimeout(()=>{ RUN },0);",
+        "fetch('https://example.com/data').then(()=>{ RUN });",
+        ON_MESSAGE,
+    ] {
+        defined_turn(by, false);
+    }
+}

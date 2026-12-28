@@ -87,9 +87,6 @@ fn recorded(state: &mut ContentState, attr: &str) -> Option<String> {
     probe_attr(&state.pipeline, "x", attr)
 }
 
-/// `versionchange` is `None` because a page's connections do not outlive its turn yet
-/// (`#11-idb-transaction-turn-spanning`). The change that keeps them turns it into
-/// `Some("1:2")`.
 #[test]
 fn a_document_of_the_origin_gets_the_notices() {
     let (mut state, browser) = tab_at_a();
@@ -98,21 +95,21 @@ fn a_document_of_the_origin_gets_the_notices() {
     assert_eq!(deliver(&mut state), 2);
 
     assert_eq!(recorded(&mut state, "storage").as_deref(), Some("new"));
-    assert_eq!(recorded(&mut state, "versionchange"), None);
+    assert_eq!(
+        recorded(&mut state, "versionchange").as_deref(),
+        Some("1:2")
+    );
 }
 
 /// The comparison is with the document that is there when the notice arrives, so the next
 /// page of the origin gets it too. That is a defect against HTML §12.2.1 *broadcast*, which
 /// takes the `Storage` objects of the moment of the change
 /// (`#11-storage-broadcast-per-document-recipient`).
-///
-/// The rows for `versionchange` test nothing until a page's connections outlive its turn
-/// (see [`a_document_of_the_origin_gets_the_notices`]).
 #[test]
 fn the_notices_are_for_the_documents_that_receive_them() {
-    for (next, storage) in [
-        (page_a().join("/next").unwrap(), Some("new")),
-        (page_b(), None),
+    for (next, storage, versionchange) in [
+        (page_a().join("/next").unwrap(), Some("new"), Some("1:2")),
+        (page_b(), None, None),
     ] {
         let (mut state, browser) = tab_at_a();
         send_notices(&browser, &SecurityOrigin::from_url(&page_a()));
@@ -126,7 +123,11 @@ fn the_notices_are_for_the_documents_that_receive_them() {
             storage,
             "{next}"
         );
-        assert_eq!(recorded(&mut state, "versionchange"), None, "{next}");
+        assert_eq!(
+            recorded(&mut state, "versionchange").as_deref(),
+            versionchange,
+            "{next}"
+        );
     }
 }
 

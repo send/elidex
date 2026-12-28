@@ -18,7 +18,7 @@ use super::{
 };
 use elidex_css::media::MediaEnvironment;
 use elidex_css_anim::engine::ActiveAnimations;
-use elidex_custom_elements::{CEState, CustomElementState};
+use elidex_custom_elements::CustomElementState;
 use elidex_ecs::{ElementState, IframeData, ImageData, ImageRef, LinkStylesheet};
 use elidex_form::{FormControlKind, FormControlState};
 use elidex_plugin::CssPropertyRegistry;
@@ -129,7 +129,7 @@ impl Inputs {
             revision: dom.authored_revision(),
             scripting_disabled: Self::scripting_disabled(dom, document),
             states: Snapshot::read(dom, |s| *s),
-            defined: Snapshot::read(dom, |s| matches!(s.state, CEState::Custom)),
+            defined: Snapshot::read(dom, |s| s.state.is_defined()),
             controls: Snapshot::read(dom, |c| (c.kind, elidex_form::form_intrinsic_size(c))),
             frames: Snapshot::read(dom, |f| (f.width, f.height)),
             images: Snapshot::read(dom, ImageRef::dimensions),

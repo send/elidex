@@ -251,7 +251,13 @@ impl VmInner {
             proto_id,
             self.well_known.class_list,
             native_element_get_class_list,
-            None,
+            Some(|ctx, this, args| {
+                super::dom_bridge::forward_tokens(ctx, this, args, "classList", |ctx, this, key| {
+                    super::event_target::require_receiver(ctx, this, "Element", key, |k| {
+                        k == elidex_ecs::NodeKind::Element
+                    })
+                })
+            }),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
 
@@ -282,6 +288,10 @@ impl VmInner {
             ),
             (
                 self.well_known.set_attribute_node,
+                native_element_set_attribute_node,
+            ),
+            (
+                self.well_known.set_attribute_node_ns,
                 native_element_set_attribute_node,
             ),
             (

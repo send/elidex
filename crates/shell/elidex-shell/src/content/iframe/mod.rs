@@ -23,9 +23,10 @@ mod turn;
 mod types;
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::Arc;
 
-use crossbeam_channel::TryRecvError;
+use crossbeam_channel::{Sender, TryRecvError};
 use elidex_ecs::{Entity, NavigableId};
 use elidex_render::{DisplayList, FrameChange};
 use elidex_script_session::{HostDriver, WindowRoutes};
@@ -111,6 +112,18 @@ impl IframeRegistry {
             }
             IframeHandle::InProcess(ip) => ip.pipeline.runtime.install_window_routes(routes),
         }
+    }
+
+    /// Tell every frame thread that this thread reads nothing until the returned end is
+    /// dropped.
+    pub(in crate::content) fn stop_reading(&self) -> Sender<Infallible> {
+        let (end, open) = crossbeam_channel::bounded(0);
+        for entry in self.entries.values() {
+            if let IframeHandle::OutOfProcess(oop) = &entry.handle {
+                let _ = oop.channel.send(BrowserToIframe::ParentWaits(open.clone()));
+            }
+        }
+        end
     }
 
     /// Remove an iframe entry, returning it if present.

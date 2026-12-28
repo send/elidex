@@ -707,6 +707,8 @@ mod document_turn_tests;
 #[cfg(test)]
 mod document_update_tests;
 #[cfg(test)]
+mod idb_document_end_tests;
+#[cfg(test)]
 mod worker_end_tests;
 
 #[cfg(test)]

@@ -196,16 +196,10 @@ fn require_cursor_this(
 
 /// The cursor's owning transaction (via its iteration request, §4.9).
 fn cursor_txn(ctx: &NativeContext<'_>, cursor_id: ObjectId) -> Result<ObjectId, VmError> {
-    let request = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .map(|c| c.request)
-        .ok_or_else(|| VmError::type_error("IDBCursor state missing"))?;
+    let request = ctx.vm.idb_cursor(cursor_id)?.request;
     ctx.vm
-        .idb_request_states
-        .get(&request)
-        .and_then(|s| s.transaction)
+        .idb_request(request)?
+        .transaction
         .ok_or_else(|| VmError::type_error("IDBCursor has no transaction"))
 }
 
@@ -225,11 +219,7 @@ pub(crate) fn native_cursor_get_direction(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_cursor_this(ctx, this, "direction")?;
-    let dir = ctx
-        .vm
-        .idb_cursor_states
-        .get(&id)
-        .map_or(CursorDirection::Next, |c| c.backend.direction());
+    let dir = ctx.vm.idb_cursor(id)?.backend.direction();
     Ok(JsValue::String(ctx.vm.strings.intern(direction_str(dir))))
 }
 
@@ -240,11 +230,7 @@ pub(crate) fn native_cursor_get_key(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_cursor_this(ctx, this, "key")?;
-    Ok(ctx
-        .vm
-        .idb_cursor_states
-        .get(&id)
-        .map_or(JsValue::Undefined, |c| c.values.key))
+    Ok(ctx.vm.idb_cursor(id)?.values.key)
 }
 
 /// `cursor.primaryKey` — the per-iteration primary-key snapshot (§4.9).
@@ -254,11 +240,7 @@ pub(crate) fn native_cursor_get_primary_key(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_cursor_this(ctx, this, "primaryKey")?;
-    Ok(ctx
-        .vm
-        .idb_cursor_states
-        .get(&id)
-        .map_or(JsValue::Undefined, |c| c.values.primary_key))
+    Ok(ctx.vm.idb_cursor(id)?.values.primary_key)
 }
 
 /// `cursor.source` → the `IDBObjectStore` / `IDBIndex` (§4.9).
@@ -268,11 +250,7 @@ pub(crate) fn native_cursor_get_source(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_cursor_this(ctx, this, "source")?;
-    Ok(ctx
-        .vm
-        .idb_cursor_states
-        .get(&id)
-        .map_or(JsValue::Null, |c| JsValue::Object(c.source)))
+    Ok(JsValue::Object(ctx.vm.idb_cursor(id)?.source))
 }
 
 /// `cursor.request` → the iteration `IDBRequest` (§4.9).
@@ -282,11 +260,7 @@ pub(crate) fn native_cursor_get_request(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_cursor_this(ctx, this, "request")?;
-    Ok(ctx
-        .vm
-        .idb_cursor_states
-        .get(&id)
-        .map_or(JsValue::Null, |c| JsValue::Object(c.request)))
+    Ok(JsValue::Object(ctx.vm.idb_cursor(id)?.request))
 }
 
 /// `cursor.value` — the per-iteration value snapshot (IDBCursorWithValue,
@@ -297,11 +271,7 @@ pub(crate) fn native_cursor_get_value(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_cursor_this(ctx, this, "value")?;
-    Ok(ctx
-        .vm
-        .idb_cursor_states
-        .get(&id)
-        .map_or(JsValue::Undefined, |c| c.values.value))
+    Ok(ctx.vm.idb_cursor(id)?.values.value)
 }
 
 // ---------------------------------------------------------------------------
@@ -311,8 +281,7 @@ pub(crate) fn native_cursor_get_value(
 /// §4.9: `InvalidStateError` when the got-value flag is false (the cursor is
 /// between iterations or exhausted — the double-`continue` guard, DR-2).
 fn require_got_value(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> Result<(), VmError> {
-    let state = ctx.vm.idb_cursor_states.get(&cursor_id);
-    if state.is_some_and(|c| c.got_value) {
+    if ctx.vm.idb_cursor(cursor_id)?.got_value {
         return Ok(());
     }
     Err(invalid_state(
@@ -343,10 +312,7 @@ fn run_check(
     cursor_id: ObjectId,
     check: impl FnOnce(&elidex_indexeddb::cursor::IdbCursorState) -> Result<(), BackendError>,
 ) -> Result<(), VmError> {
-    let checked = match ctx.vm.idb_cursor_states.get(&cursor_id) {
-        Some(state) => check(&state.backend),
-        None => Ok(()),
-    };
+    let checked = check(&ctx.vm.idb_cursor(cursor_id)?.backend);
     checked.map_err(|e| value::backend_error_as_throw(ctx, &e))
 }
 
@@ -360,13 +326,10 @@ fn refire(
     op: RequestOperation,
 ) -> Result<JsValue, VmError> {
     let txn = cursor_txn(ctx, cursor_id)?;
-    let state = ctx
-        .vm
-        .idb_cursor_states
-        .get_mut(&cursor_id)
-        .ok_or_else(|| VmError::type_error("IDBCursor state missing"))?;
-    state.got_value = false;
-    let request = state.request;
+    let request = ctx.vm.idb_cursor(cursor_id)?.request;
+    if let Some(state) = ctx.vm.idb_cursor_states.get_mut(&cursor_id) {
+        state.got_value = false;
+    }
     request::async_execute(ctx, request, txn, op, Some(cursor_id))?;
     Ok(JsValue::Undefined)
 }
@@ -458,11 +421,8 @@ fn require_writable_cursor(
     object_store::require_active(ctx, txn, method)?;
     object_store::require_writable(ctx, txn, method)?;
     object_store::require_live(ctx, cursor_id, method)?;
-    let (got_value, key_only) = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .map_or((false, true), |c| (c.got_value, c.backend.is_key_only()));
+    let state = ctx.vm.idb_cursor(cursor_id)?;
+    let (got_value, key_only) = (state.got_value, state.backend.is_key_only());
     if !got_value {
         return Err(invalid_state(
             ctx,
@@ -485,9 +445,7 @@ fn in_line_key(
     cursor_id: ObjectId,
 ) -> Result<Option<(KeyPath, IdbKey)>, VmError> {
     let backend = ctx.vm.require_idb_backend()?;
-    let Some(state) = ctx.vm.idb_cursor_states.get(&cursor_id) else {
-        return Ok(None);
-    };
+    let state = ctx.vm.idb_cursor(cursor_id)?;
     let (db_name, store_name) = state.backend.source().db_and_store();
     let effective_key = state.backend.current().map(|c| c.primary_key.clone());
     let (key_path, _) = backend

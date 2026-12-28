@@ -3,7 +3,7 @@
 - **Umbrella**: `docs/plans/2026-12-frame-display-lists.md`, §6 and the row of PR 3 in §8. This file says how; the reasons are there. Where the two differ, §7 below says so and the PR changes the umbrella.
 - **Tier (1)**: engine work.
 - **Slot**: the PR 3 part of `#11-parent-display-list-holds-child-lists`. The slot stays open for PR 4 and PR 5.
-- **Base**: `unload-prompt-3b` at `dd5fcee2f`, the change that lands first. Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`. Everything was read, nothing was run. §9 is read again on main before code.
+- **Base**: written on the unload prompt (#1537), read again on main at `893971636`: the lists of §5 are the same. Paths are under `crates/shell/elidex-shell/src/` unless they start with `crates/`.
 - **On main already**: PR 0, PR 1, PR O (the threshold index and `isIntersecting` in the registration) and PR 2.
 
 ## §1. What changes
@@ -103,12 +103,12 @@ fn page_changed(&mut self) {
 ```
 
 - `update_documents` does not send. Its callers send afterwards, as today: a click sends after its navigations were drained.
-- It writes no time. **The first statement of its body is where the frame clock of the animation frame plan goes in**; nothing else has to move for it.
+- It writes no time. **The first statement of its body is where the frame clock of the animation frame plan (not on main yet) goes in**; nothing else has to move for it.
 - **`#11-input-renders-once-per-message`** later changes "an input handler sets the flag and calls `update_documents`" to "only sets the flag". That is the body of `page_changed`, once.
 - `re_render` keeps its order. It loses three things: the call of `re_render_all_iframes`; the second list at its end, because a change by the observers or by a `load` listener in the rescan is now a reason that stays; and the first of the two calls of `reconcile_focused_iframe`. The call after the settling sees what a script moved and what the focus fixup moved, and both come before any frame updates. Without an update of the page the same call stands in `update_documents`: a click in a frame can end with the page's focus where it was, because a `blur` listener of the page took it back. The page then has no reason to update, and the frame has to lose the focus that the click gave it.
 - `after_list(tree_changed)` (NEW) is the tail of today's `re_render`: clear `wheel_scrolled`, deliver the page's layout observations, rescan if the tree changed, load near lazy frames. `re_render` passes whether `listed_version` is another one than before this update. After a wheel it is `false`: a page whose tree changed needs an update, which is the other branch.
 - `render_frames` (NEW, `content/iframe/render.rs`): the current frames of this thread that need an update, in the order of `document_order_key`; `update_frame`; record `Shows`. It shares the selection and the order with `advance_document_animation_frames` through one helper with a filter. It returns whether one updated.
-- `PipelineResult::update_frame` (NEW, `task_turn.rs`): `render_after_tasks`, then `deliver_layout_observations`. Frame threads call it in `render_and_send` in place of `render_after_tasks`.
+- `PipelineResult::update_frame` (NEW, `task_turn.rs`): `render_after_tasks`, then `deliver_layout_observations`. Frame threads call it in `render_and_send` in place of `render_after_tasks`. Whether the list is sent is asked after it (`ParentWaits`), so a held list does not hold back the update.
 - `deliver_layout_observations` returns at once if the document is hidden or has no target. Otherwise it runs in `with_baseline`. A document without targets has no bracket and copies no form values; every bracket before it ended in its own checkpoint, so none is owed.
 
 ### §4.3 Step 5 of the turn

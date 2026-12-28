@@ -95,11 +95,7 @@ pub(super) fn store_ctx(
     ctx: &NativeContext<'_>,
     store_id: ObjectId,
 ) -> Result<(String, String, ObjectId), VmError> {
-    let st = ctx
-        .vm
-        .idb_object_store_states
-        .get(&store_id)
-        .ok_or_else(|| VmError::type_error("IDBObjectStore state missing"))?;
+    let st = ctx.vm.idb_object_store(store_id)?;
     let txn = st
         .transaction
         .ok_or_else(|| VmError::type_error("IDBObjectStore has no transaction"))?;
@@ -197,11 +193,7 @@ fn store_meta_ctx(
 ) -> Result<(String, String), VmError> {
     let backend = ctx.vm.require_idb_backend()?;
     check_source(ctx.vm, &backend, store_id).map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    let st = ctx
-        .vm
-        .idb_object_store_states
-        .get(&store_id)
-        .ok_or_else(|| VmError::type_error("IDBObjectStore state missing"))?;
+    let st = ctx.vm.idb_object_store(store_id)?;
     Ok((st.db_name.clone(), st.store_name.clone()))
 }
 
@@ -272,11 +264,7 @@ pub(crate) fn native_os_get_transaction(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_store_this(ctx, this, "transaction")?;
-    let txn = ctx
-        .vm
-        .idb_object_store_states
-        .get(&id)
-        .and_then(|s| s.transaction);
+    let txn = ctx.vm.idb_object_store(id)?.transaction;
     Ok(txn.map_or(JsValue::Null, JsValue::Object))
 }
 

@@ -17,11 +17,14 @@
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
-use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
+use super::dom_bridge::{coerce_first_arg_to_string_id, dom_api_error_to_vm_error, invoke_dom_api};
 use super::event_target::entity_from_this;
 
 use elidex_ecs::Entity;
-use elidex_script_session::{apply_remove_attribute, apply_set_attribute};
+use elidex_script_session::{
+    apply_remove_attribute, apply_remove_attribute_node, apply_set_attribute,
+    apply_set_attribute_node, AttributeNodeSet,
+};
 
 // ---------------------------------------------------------------------------
 // Natives: attribute manipulation + id / className / tagName
@@ -179,7 +182,7 @@ pub(super) fn attr_set<'a>(
 /// removal lands. This is the *marshalling* half of an attribute removal that
 /// the engine-independent `removeAttribute` / `toggleAttribute` handler cannot
 /// do — it has no access to the per-VM JS wrapper cache / `attr_states`.
-struct AttrWrapperSnapshot {
+pub(super) struct AttrWrapperSnapshot {
     /// `intern(name)` — the wrapper-cache key (`getAttributeNode`,
     /// `nnm.{item,getNamedItem,…}` all cache under `intern_dom(name)`, so this
     /// re-intern lands on the same `StringId` and the invalidation is observed).
@@ -197,7 +200,7 @@ struct AttrWrapperSnapshot {
 /// DOM/strings split borrow (intern lands on the borrowed `&str`, no
 /// `String::from` clone) and probes the wrapper cache — `.copied()` drops the
 /// `&ObjectId` so a later `attr_states.get_mut` is conflict-free.
-fn snapshot_attr_wrapper<'a>(
+pub(super) fn snapshot_attr_wrapper<'a>(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     name: impl Into<elidex_ecs::AttributeKey<'a>>,
@@ -209,6 +212,17 @@ fn snapshot_attr_wrapper<'a>(
             v.map(|s| strings.intern_or_alias(empty, s))
         })
     });
+    snapshot_attr_wrapper_with_value(ctx, entity, qname_sid, prev_sid)
+}
+
+/// A caller that already read the attribute (dataset deletion) can
+/// reuse its value without looking up the same DOM attribute again.
+pub(super) fn snapshot_attr_wrapper_with_value(
+    ctx: &NativeContext<'_>,
+    entity: Entity,
+    qname_sid: StringId,
+    prev_sid: Option<StringId>,
+) -> AttrWrapperSnapshot {
     let cached_attr_id = ctx.vm.get_wrapper(WrapperKey::entity_named(
         entity,
         WrapperKind::Attr,
@@ -229,7 +243,7 @@ fn snapshot_attr_wrapper<'a>(
 /// JS-held Attr would read live DOM state and appear to re-attach to the new
 /// write). `attr_set` deliberately does NOT snapshot — same-name value writes
 /// preserve Attr identity, so removal is the only observable detach point.
-fn freeze_detached_attr_wrapper(
+pub(super) fn freeze_detached_attr_wrapper(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     snap: &AttrWrapperSnapshot,
@@ -271,75 +285,51 @@ pub(super) fn attr_remove(ctx: &mut NativeContext<'_>, entity: Entity, name: &st
     ctx.vm.commit_notify_records(record.into_iter().collect());
 }
 
-/// The detached `Attr` a node-identity removal (`removeAttributeNode` /
-/// `removeNamedItem`) hands back — the ONE point the two APIs differ (§4.3
-/// A2×A3). Both run the SAME `snapshot → apply_remove_attribute → freeze →
-/// commit` detach mechanism ([`remove_attribute_via_node`]); only *which
-/// ObjectId* is detached + returned varies, so it is a parameter, not a forked
-/// path.
-#[derive(Clone, Copy)]
-pub(super) enum DetachReturn {
-    /// `removeAttributeNode` — freeze the caller's passed-in `Attr` in place
-    /// (identity-preserving: the caller keeps the same object, now detached
-    /// with a snapshot of the removed value) and return it.
-    PassedNode(ObjectId),
-    /// `removeNamedItem` — the caller passed a *name*, so allocate a FRESH
-    /// detached `Attr` over the removed value and return that.
-    FreshNode,
+/// DOM §4.9 remove step 3 and replace step 5. Return the original
+/// attribute object, allocating a wrapper only if nobody held it.
+fn detached_result(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    qname: StringId,
+    old_value: Option<&elidex_plugin::DomString>,
+) -> JsValue {
+    let Some(old_value) = old_value else {
+        return JsValue::Null;
+    };
+    let value = ctx.vm.strings.intern_dom(old_value);
+    let snap = snapshot_attr_wrapper_with_value(ctx, entity, qname, Some(value));
+    freeze_detached_attr_wrapper(ctx, entity, &snap);
+    JsValue::Object(snap.cached_attr_id.unwrap_or_else(|| {
+        ctx.vm.alloc_attr(super::attr_proto::AttrState {
+            owner: entity,
+            qualified_name: snap.qname_sid,
+            detached_value: Some(value),
+        })
+    }))
 }
 
-/// Shared node-identity attribute-removal convergence (§4.3 / I-ONE-DETACH):
-/// `snapshot_attr_wrapper → apply_remove_attribute (record) →
-/// freeze_detached_attr_wrapper → commit_notify_records`, mirroring
-/// [`attr_remove`]. The caller has already validated its precondition
-/// (`removeAttributeNode` owner-check / both APIs' attribute-present check) and
-/// captured `prev_sid` for the returned Attr's snapshot; this runs the
-/// structural detach (so the CRITICAL "every removal path invalidates the
-/// cache" invariant lives in ONE place, not a per-site reminder) and builds the
-/// `ret`-shaped detached `Attr`. `name`/`qname_sid` are the resolved-or-verbatim
-/// removal key (the caller owns resolution — §4.2). `prev_sid` is the removed
-/// value snapshot the returned Attr reports through `.value`.
+/// DOM §4.9 removeAttributeNode step 1 requires the specific node.
+/// NamedNodeMap removal instead selects the current attribute by name.
 pub(super) fn remove_attribute_via_node(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     name: &elidex_plugin::DomString,
     qname_sid: StringId,
-    prev_sid: StringId,
-    ret: DetachReturn,
-) -> JsValue {
-    let snap = snapshot_attr_wrapper(ctx, entity, name, qname_sid);
-    // snapshot → remove → freeze → commit (the `attr_remove` shape). The
-    // `apply_remove_attribute` record fires only when something was removed
-    // (I11); the caller's attribute-present precondition guarantees it here.
-    let record = ctx
-        .host_if_bound()
-        .and_then(|host| apply_remove_attribute(host.dom(), entity, name));
-    // Freeze the cached wrapper (covers `removeNamedItem`'s any-cached-handle +
-    // `removeAttributeNode` when the passed node IS the cached one) and
-    // structurally invalidate the cache entry.
-    freeze_detached_attr_wrapper(ctx, entity, &snap);
-    let returned = match ret {
-        DetachReturn::PassedNode(attr_id) => {
-            // Identity-preserving: detach the SAME object the caller passed in
-            // (it may be a JS-held handle distinct from the cache after a prior
-            // invalidation, so freeze it explicitly — `freeze_detached_attr_wrapper`
-            // only touched the cached wrapper).
-            if let Some(state_mut) = ctx.vm.attr_states.get_mut(&attr_id) {
-                state_mut.detached_value = Some(prev_sid);
-            }
-            JsValue::Object(attr_id)
-        }
-        DetachReturn::FreshNode => {
-            let fresh = ctx.vm.alloc_attr(super::attr_proto::AttrState {
-                owner: entity,
-                qualified_name: qname_sid,
-                detached_value: Some(prev_sid),
-            });
-            JsValue::Object(fresh)
-        }
+    expected: Option<ObjectId>,
+) -> Result<JsValue, VmError> {
+    let key = WrapperKey::entity_named(entity, WrapperKind::Attr, qname_sid);
+    let is_current = expected.is_none_or(|id| ctx.vm.get_wrapper(key) == Some(id));
+    let Some(host) = ctx.host_if_bound() else {
+        return Err(dom_api_error_to_vm_error(
+            ctx.vm,
+            elidex_script_session::DomApiError::not_found("element not bound"),
+        ));
     };
-    ctx.vm.commit_notify_records(record.into_iter().collect());
-    returned
+    let record = apply_remove_attribute_node(host.dom(), entity, name, is_current)
+        .map_err(|err| dom_api_error_to_vm_error(ctx.vm, err))?;
+    let result = detached_result(ctx, entity, qname_sid, record.old_value.as_ref());
+    ctx.vm.commit_notify_records(vec![record]);
+    Ok(result)
 }
 
 pub(super) fn native_element_get_attribute(
@@ -524,10 +514,6 @@ pub(super) fn native_element_get_attribute_node(
     Ok(JsValue::Object(attr_id))
 }
 
-/// `element.setAttributeNode(attr)` — write the Attr's value onto
-/// the receiver under the Attr's name.  Returns the previous Attr
-/// (wrapper over the old value) or `null` when no attribute of
-/// that name existed.
 pub(super) fn native_element_set_attribute_node(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -536,130 +522,61 @@ pub(super) fn native_element_set_attribute_node(
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let JsValue::Object(attr_id) = arg else {
-        return Err(VmError::type_error(
-            "Failed to execute 'setAttributeNode' on 'Element': argument is not an Attr"
-                .to_string(),
-        ));
+    set_attribute_node(ctx, entity, args)
+}
+
+/// DOM §4.9 set an attribute, shared by Element and NamedNodeMap,
+/// including their namespace variants.
+pub(super) fn set_attribute_node(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(&JsValue::Object(id)) = args.first() else {
+        return Err(VmError::type_error("argument is not an Attr".to_owned()));
     };
-    if !matches!(ctx.vm.get_object(attr_id).kind, ObjectKind::Attr) {
-        return Err(VmError::type_error(
-            "Failed to execute 'setAttributeNode' on 'Element': argument is not an Attr"
-                .to_string(),
-        ));
-    }
-    let Some(state) = ctx.vm.attr_states.get(&attr_id) else {
-        return Err(VmError::type_error(
-            "Failed to execute 'setAttributeNode' on 'Element': Attr has no backing state"
-                .to_string(),
-        ));
+    let Some(state) = ctx.vm.attr_states.get(&id) else {
+        return Err(VmError::type_error("argument is not an Attr".to_owned()));
     };
-    let source_owner = state.owner;
-    let qname_sid = state.qualified_name;
-    let source_detached = state.detached_value;
-    let empty = ctx.vm.well_known.empty;
-    // Mirror `Attr.prototype.value`: detached snapshot first, else
-    // the source owner's current attribute value.  Capture both
-    // values + the prior-target snapshot in one split-borrow pass
-    // so prev_value can be interned directly from the borrowed
-    // `&str` (no `String::from` clone).
-    let (name_str, new_value, prev_sid) = match ctx.dom_and_strings_if_bound() {
-        Some((dom, strings)) => {
-            let name_str = strings.dom_string(qname_sid);
-            let new_value = if let Some(snapshot_sid) = source_detached {
-                strings.dom_string(snapshot_sid)
-            } else {
-                dom.with_attribute(source_owner, &name_str, |v| v.cloned().unwrap_or_default())
-            };
-            let prev_sid = dom.with_attribute(entity, &name_str, |v| {
-                v.map(|s| strings.intern_or_alias(empty, s))
-            });
-            (name_str, new_value, prev_sid)
-        }
-        None => return Ok(JsValue::Null),
-    };
-    // WHATWG DOM §4.9 "set an attribute" step 4 (A1×A5 corner): if
-    // oldAttr IS attr, return attr WITHOUT any write — so NO chokepoint
-    // write and NO MutationObserver record. oldAttr is the attribute
-    // currently on `entity` for this qualified name = the canonical live
-    // wrapper cached under `(entity, qname_sid)`; oldAttr == attr exactly
-    // when that cached wrapper IS the passed `attr_id` AND the attribute is
-    // present (`prev_sid`). This is IDENTITY (same ObjectId), not a
-    // name/value match. Must short-circuit BEFORE `apply_set_attribute` —
-    // else routing the unconditional write through the record seam would
-    // wrongly emit a same-value record (today's pre-record impl re-wrote
-    // unconditionally, which was record-silently harmless; with records it
-    // is not).
-    let old_attr_is_attr = prev_sid.is_some()
-        && ctx.vm.get_wrapper(WrapperKey::entity_named(
-            entity,
-            WrapperKind::Attr,
-            qname_sid,
-        )) == Some(attr_id);
-    if old_attr_is_attr {
-        return Ok(JsValue::Object(attr_id));
-    }
-    // Snapshot the prev value BEFORE overwriting so the returned
-    // detached Attr observes the replaced value, not the just-written
-    // one (WHATWG §4.9.2).  Surface a post-snapshot unbind as `Null`
-    // (no mutation, no "previous" Attr) instead of panicking via
-    // `HostData::dom()`'s `is_bound` assert.
+    let qname = state.qualified_name;
+    let owner = state.owner;
+    let detached = state.detached_value;
+    let name = ctx.vm.strings.dom_string(qname);
     let Some(host) = ctx.host_if_bound() else {
         return Ok(JsValue::Null);
     };
-    // B2-Slice-3: route the §4.9 "set an attribute" step 6/7 write through
-    // the record-producing `apply_set_attribute` seam (replace = ONE change
-    // record / append = ONE record with oldValue=null, A1×A2 corner),
-    // mirroring `attr_set`. The Attr's verbatim qualified name is used (NO
-    // resolver — node-identity op, §4.2). `commit_notify_records` binds the
-    // push to its drain (I9).
-    let record = apply_set_attribute(host.dom(), entity, &name_str, new_value);
-    ctx.vm.commit_notify_records(record.into_iter().collect());
-    // Sync the identity cache for `(entity, qname_sid)`:
-    // - Same-element source (`source_owner == entity`), whether live
-    //   or detached: insert/refresh so reattachment after a prior
-    //   `removeAttribute` keeps `el.getAttributeNode(name) === a`.
-    //   The snapshot-on-`removeAttribute` path
-    //   (`super::element_attrs::attr_remove`) sets
-    //   `detached_value` on the cached wrapper (DOM §4.9.2: an Attr keeps its
-    //   own value after removal); reattaching to the original owner
-    //   revives the wrapper by clearing the snapshot so subsequent
-    //   reads track the live attribute again.
-    // - Cross-element source: the engine path doesn't retarget the
-    //   passed-in Attr's `AttrState.owner` (Phase 2 limitation), so
-    //   drop the cache entry instead and let the next
-    //   `getAttributeNode` allocate a fresh canonical wrapper.
-    if source_owner == entity {
-        if source_detached.is_some() {
-            if let Some(state_mut) = ctx.vm.attr_states.get_mut(&attr_id) {
-                state_mut.detached_value = None;
-            }
-        }
-        ctx.vm.set_wrapper(
-            WrapperKey::entity_named(entity, WrapperKind::Attr, qname_sid),
-            attr_id,
-        );
-    } else {
-        ctx.vm.invalidate_attr_cache_entry(entity, qname_sid);
+    let attached = detached.is_none() && host.dom().has_attribute(owner, &name);
+    // A removal outside the VM supplies no snapshot. Match Attr.value.
+    if detached.is_none() && !attached {
+        ctx.vm.invalidate_attr_cache_entry(owner, qname);
     }
-    Ok(match prev_sid {
-        Some(sid) => {
-            let prev = ctx.vm.alloc_attr(super::attr_proto::AttrState {
-                owner: entity,
-                qualified_name: qname_sid,
-                detached_value: Some(sid),
-            });
-            JsValue::Object(prev)
-        }
-        None => JsValue::Null,
-    })
+    let value = ctx
+        .vm
+        .strings
+        .dom_string(detached.unwrap_or(ctx.vm.well_known.empty));
+    let result = apply_set_attribute_node(
+        ctx.host().dom(),
+        entity,
+        &name,
+        attached.then_some(owner),
+        value,
+    )
+    .map_err(|err| dom_api_error_to_vm_error(ctx.vm, err))?;
+    let AttributeNodeSet::Written(record) = result else {
+        return Ok(JsValue::Object(id));
+    };
+    let result = detached_result(ctx, entity, qname, record.old_value.as_ref());
+    let state = ctx.vm.attr_states.get_mut(&id).expect("validated Attr");
+    state.owner = entity;
+    state.detached_value = None;
+    ctx.vm.set_wrapper(
+        WrapperKey::entity_named(entity, WrapperKind::Attr, qname),
+        id,
+    );
+    ctx.vm.commit_notify_records(vec![record]);
+    Ok(result)
 }
 
-/// `element.removeAttributeNode(attr)` — detach the attribute
-/// identified by the Attr from the receiver.  Throws
-/// `NotFoundError` when the receiver has no attribute with the
-/// matching qualified name (WHATWG §4.9.2 step 2).
 pub(super) fn native_element_remove_attribute_node(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -687,76 +604,9 @@ pub(super) fn native_element_remove_attribute_node(
                 .to_string(),
         ));
     };
-    let attr_owner = state.owner;
-    let qname_sid = state.qualified_name;
-    // WHATWG §4.9.2 step 1: the Attr must be attached to THIS
-    // element.  Without the owner check, passing an Attr from a
-    // different Element that happens to share a qualified name
-    // would remove the wrong attribute.
-    let name_str = ctx.vm.strings.dom_string(qname_sid);
-    if attr_owner != entity {
-        let not_found = ctx.vm.well_known.dom_exc_not_found_error;
-        return Err(VmError::dom_exception(
-            not_found,
-            format!(
-                "Failed to execute 'removeAttributeNode' on 'Element': \
-                 '{}' is not an attribute of this element",
-                name_str.to_scalar()
-            ),
-        ));
-    }
-    let empty = ctx.vm.well_known.empty;
-    // Snapshot the prior value via the split-borrow path so the
-    // intern happens directly on the borrowed `&str` (no
-    // `String::from` clone).  Absence is the spec's
-    // `NotFoundError` trigger — an unbound receiver is treated the
-    // same way (no readable attribute).
-    let prev_sid = ctx.dom_and_strings_if_bound().and_then(|(dom, strings)| {
-        dom.with_attribute(entity, &name_str, |v| {
-            v.map(|s| strings.intern_or_alias(empty, s))
-        })
-    });
-    let Some(prev_sid) = prev_sid else {
-        let not_found = ctx.vm.well_known.dom_exc_not_found_error;
-        return Err(VmError::dom_exception(
-            not_found,
-            format!(
-                "Failed to execute 'removeAttributeNode' on 'Element': '{}' not found",
-                name_str.to_scalar()
-            ),
-        ));
-    };
-    // Guard the unbound case BEFORE the shared detach — if the host happens
-    // to be unbound between the snapshot and the write, surface the
-    // recoverable `NotFoundError` without leaving the passed Attr observably
-    // detached (the prior contract). `is_bound` here lets the shared helper's
-    // `apply_remove_attribute` land the chokepoint write + §4.9 record.
-    if ctx.host_if_bound().is_none() {
-        let not_found = ctx.vm.well_known.dom_exc_not_found_error;
-        return Err(VmError::dom_exception(
-            not_found,
-            format!(
-                "Failed to execute 'removeAttributeNode' on 'Element': '{}' not found",
-                name_str.to_scalar()
-            ),
-        ));
-    }
-    // B2-Slice-3 / §4.3: converge onto the shared
-    // `snapshot → apply_remove_attribute (record) → freeze → commit` detach
-    // (I-ONE-DETACH — cache invalidation is structural, not a per-site
-    // reminder). `removeAttributeNode` freezes + returns the SAME passed-in
-    // Attr, identity-preserving (`DetachReturn::PassedNode`); its `.value`
-    // reports the removal-time snapshot so caller-side reinsertion still works.
-    // The verbatim `qname_sid` (the Attr's stored name) is the removal key (NO
-    // resolver — node-identity op, §4.2).
-    Ok(remove_attribute_via_node(
-        ctx,
-        entity,
-        &name_str,
-        qname_sid,
-        prev_sid,
-        DetachReturn::PassedNode(attr_id),
-    ))
+    let qname = state.qualified_name;
+    let name = ctx.vm.strings.dom_string(qname);
+    remove_attribute_via_node(ctx, entity, &name, qname, Some(attr_id))
 }
 
 pub(super) fn native_element_toggle_attribute(

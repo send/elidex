@@ -243,6 +243,44 @@ fn a_held_frame_that_the_listener_navigates_is_asked_after_the_answer() {
     }
 }
 
+/// C12j: the prompt of one frame's navigation. Every frame thread is told that nobody reads,
+/// also one that is not asked, and the end that it got is dropped with the answer.
+#[test]
+fn every_frame_thread_knows_how_long_the_page_waits_for_the_user() {
+    let (mut state, browser, _network) =
+        touched(&format!("{}<iframe id='s'></iframe>", asking_frame("f")));
+    let log = Log::default();
+    let stub_log = Arc::clone(&log);
+    stub_frame(&mut state, "s", move |end| {
+        let open = loop {
+            match end.recv_timeout(Duration::from_secs(20)) {
+                Ok(BrowserToIframe::ParentWaits(open)) => break open,
+                Ok(BrowserToIframe::BeforeUnload(_)) => panic!("not asked"),
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        };
+        stub_log.lock().unwrap().push("waits".to_owned());
+        let line = match open.recv_timeout(Duration::from_secs(20)) {
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => "reads",
+            _ => "waits to the limit",
+        };
+        stub_log.lock().unwrap().push(line.to_owned());
+    });
+    let (seen, look) = look_at(&log);
+    let answering = answering_with(browser, [], [Stay], look);
+
+    eval(
+        &mut state.pipeline,
+        "document.getElementById('f').src = '/frame'",
+    );
+    assert!(rescan_iframes_by_diff(&mut state));
+
+    assert_eq!(wait_for(&log, 2), ["waits", "reads"]);
+    assert_eq!(*seen.lock().unwrap(), ["waits"]);
+    assert_eq!(answering.prompts(), [Navigation]);
+}
+
 /// C12e: nor does the prompt wait for the thread of a frame that a listener removed.
 #[test]
 fn a_frame_that_the_listener_removes_ends_after_the_answer() {

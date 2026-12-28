@@ -2,8 +2,8 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{
-    AlignItems, AlignSelf, ComputedStyle, Dimension, Direction, Display, EdgeSizes, Size,
-    WritingMode, WritingModeContext,
+    AlignItems, AlignSelf, BorderCollapse, ComputedStyle, Dimension, Direction, Display, EdgeSizes,
+    Size, WritingMode, WritingModeContext,
 };
 
 use super::MAX_LAYOUT_DEPTH;
@@ -56,15 +56,28 @@ pub fn sanitize_edge_values(top: f32, right: f32, bottom: f32, left: f32) -> Edg
     }
 }
 
+/// Whether the box of `style` is laid out as a table whose borders collapse. Its padding and
+/// border are zero for the table and for every box around it. Layout chooses the table formatter
+/// by `display` alone, so this holds for a replaced element too
+/// (`#11-replaced-element-with-table-display`).
+fn is_collapsed_table(style: &ComputedStyle) -> bool {
+    matches!(style.display, Display::Table | Display::InlineTable)
+        && style.border_collapse == BorderCollapse::Collapse
+}
+
 /// Resolve padding from a computed style against the containing block's inline size.
 ///
 /// CSS Box Model L3 5.3: padding percentages (including block-axis sides) refer
 /// to the **inline size** of the containing block. In `horizontal-tb` this equals
 /// the physical width; in vertical writing modes it equals the physical height.
 /// Callers must pass `containing_inline_size` (not necessarily physical width).
-/// The result is clamped to non-negative.
+/// The result is clamped to non-negative. A table with collapsed borders has no padding
+/// (CSS 2 §17.6.2).
 #[must_use]
 pub fn resolve_padding(style: &ComputedStyle, containing_width: f32) -> EdgeSizes {
+    if is_collapsed_table(style) {
+        return EdgeSizes::default();
+    }
     EdgeSizes {
         top: sanitize_non_negative(resolve_dimension_value(
             &style.padding.top,
@@ -100,8 +113,15 @@ pub fn sanitize_padding(style: &ComputedStyle) -> EdgeSizes {
 }
 
 /// Sanitize border widths from a computed style (non-negative, finite).
+///
+/// Zero for a table with collapsed borders. This is a gap: CSS 2 §17.6.2 counts half of the
+/// collapsed borders in the table, and that half belongs here
+/// (`#11-collapsed-border-half-used-inconsistently`).
 #[must_use]
 pub fn sanitize_border(style: &ComputedStyle) -> EdgeSizes {
+    if is_collapsed_table(style) {
+        return EdgeSizes::default();
+    }
     sanitize_edge_values(
         style.border_top.width,
         style.border_right.width,
