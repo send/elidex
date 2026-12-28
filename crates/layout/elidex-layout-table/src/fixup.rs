@@ -238,9 +238,8 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     if written {
         dom.prepare_slot_projections();
     }
-    let after_walk = AFTER_WALK.with_borrow(Option::is_some);
     #[cfg(feature = "fixtures")]
-    trace::record(parent, after_walk, false);
+    trace::record(parent, AFTER_WALK.with_borrow(Option::is_some), false);
     debug_assert!(
         !written || fixes_inside_layout(dom, parent),
         "table fixup inside layout wrote to {parent:?}, a parent the fixup walk did not visit"
