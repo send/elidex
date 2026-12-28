@@ -1,13 +1,13 @@
 //! A renderer queues fetch IDs in order with its realtime events.
+use super::outbox::{self, Flush, Store};
 use super::{FetchId, NetworkHandle, NetworkToRenderer, Response};
 use crossbeam_channel::{Receiver, Sender};
-use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 type Value = Result<Response, String>;
-// Rows store values only. The family and retirement marker determine liveness.
-type Rows = Mutex<BTreeMap<u64, Option<Value>>>;
+type Rows = Store<Option<Value>, Notice>;
+pub(super) type Batch = Flush<Option<Value>, Notice>;
 
 #[derive(Debug)]
 pub(super) enum Notice {
@@ -35,32 +35,63 @@ impl From<Sender<NetworkToRenderer>> for Output {
 
 impl Output {
     pub(super) fn send(&self, event: NetworkToRenderer) -> Result<(), ()> {
+        outbox::flush(self.stage(event)?)
+    }
+
+    pub(super) fn stage(&self, event: NetworkToRenderer) -> Result<Option<Batch>, ()> {
         match self {
             #[cfg(test)]
-            Self::Probe(tx) => tx.send(event).map_err(|_| ()),
-            Self::Renderer { tx, rows } => match event {
-                NetworkToRenderer::FetchResponse(id, result) => {
-                    let rows = rows.upgrade().ok_or(())?;
-                    let mut rows = rows
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let slot = rows.get_mut(&id.0).ok_or(())?;
-                    if slot.is_some() {
-                        return Err(());
+            Self::Probe(tx) => tx.send(event).map(|()| None).map_err(|_| ()),
+            Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
+                queue.push_back(match event {
+                    NetworkToRenderer::FetchResponse(id, result) => {
+                        let slot = slots.get_mut(&id.0).ok_or(())?;
+                        if slot.is_some() {
+                            return Err(());
+                        }
+                        *slot = Some(result);
+                        Notice::Fetch(id)
                     }
-                    *slot = Some(result);
-                    tx.try_send(Notice::Fetch(id)).map_err(|_| {
-                        rows.remove(&id.0);
-                    })
+                    other => Notice::Event(other),
+                });
+                Ok(())
+            }),
+        }
+    }
+
+    pub(super) fn retire(&self, discard: &mut Vec<Response>) -> Option<Batch> {
+        match self {
+            #[cfg(test)]
+            Self::Probe(_) => None,
+            Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
+                #[cfg(test)]
+                super::visits::record(|v| v.replies += slots.len());
+                for (&id, slot) in slots {
+                    match slot {
+                        Some(Err(_)) => continue,
+                        Some(Ok(_)) => {}
+                        None => queue.push_back(Notice::Fetch(FetchId(id))),
+                    }
+                    if let Some(Ok(body)) = slot.replace(Err("aborted".into())) {
+                        discard.push(body);
+                    }
                 }
-                other => tx.try_send(Notice::Event(other)).map_err(|_| ()),
-            },
+                Ok(())
+            })
+            .ok()
+            .flatten(),
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Pending(Arc<Rows>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        outbox::discard(&self.0);
+    }
+}
 
 impl Pending {
     pub(super) fn channel(&self) -> (Output, Receiver<Notice>) {
@@ -74,28 +105,28 @@ impl Pending {
         )
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Option<Value>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, outbox::Queue<Option<Value>, Notice>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn reserve(&self, id: FetchId) {
-        self.lock().insert(id.0, None);
+        self.lock().rows.insert(id.0, None);
     }
 
     #[cfg(test)]
     pub(super) fn ready(&self, id: FetchId) -> bool {
-        matches!(self.lock().get(&id.0), Some(Some(_)))
+        matches!(self.lock().rows.get(&id.0), Some(Some(_)))
     }
 
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
-        self.lock().is_empty()
+        self.lock().rows.is_empty()
     }
 
     fn take(&self, id: FetchId) -> Option<Value> {
-        self.lock().remove(&id.0).flatten()
+        self.lock().rows.remove(&id.0).flatten()
     }
 }
 
@@ -118,8 +149,21 @@ impl Drop for FetchBatch<'_> {
 }
 
 impl NetworkHandle {
+    pub(super) fn stage_local(&self, id: FetchId, value: Value) -> Option<Batch> {
+        let output = self.local_output.as_ref()?;
+        self.pending.reserve(id);
+        output
+            .stage(NetworkToRenderer::FetchResponse(id, value))
+            .ok()
+            .flatten()
+    }
+
     pub(super) fn local_reply(&self, id: FetchId, value: Value) {
-        self.pending.lock().insert(id.0, Some(value));
+        if self.local_output.is_some() {
+            let _ = outbox::flush(self.stage_local(id, value));
+            return;
+        }
+        self.pending.lock().rows.insert(id.0, Some(value));
         self.buffered.borrow_mut().push_back(Notice::Fetch(id));
     }
 
@@ -130,14 +174,6 @@ impl NetworkHandle {
             Notice::Event(NetworkToRenderer::RendererUnregistered)
         ) {
             self.unregistered.store(true, Ordering::Release);
-            // The broker has committed all earlier replies. Retain those
-            // notifications and only fill the remaining holes in ID order.
-            for (&id, slot) in self.pending.lock().iter_mut() {
-                if slot.is_none() {
-                    *slot = Some(Err("renderer unregistered".into()));
-                    buffer.push_back(Notice::Fetch(FetchId(id)));
-                }
-            }
         } else {
             buffer.push_back(notice);
         }
@@ -149,12 +185,22 @@ impl NetworkHandle {
         }
     }
 
+    // Call only after releasing the delivery lock. Retirement holds the
+    // registry lock across the sweep of every client in this branch.
+    pub(super) fn checked_result(&self, result: Value) -> Value {
+        if result.is_ok() && self.client_id != 0 && !self.scope.registry().live(self.client_id) {
+            Err("aborted".into())
+        } else {
+            result
+        }
+    }
+
     pub(super) fn consume(&self, notice: Notice) -> Option<NetworkToRenderer> {
         match notice {
             Notice::Fetch(id) => self
                 .pending
                 .take(id)
-                .map(|r| NetworkToRenderer::FetchResponse(id, r)),
+                .map(|r| NetworkToRenderer::FetchResponse(id, self.checked_result(r))),
             Notice::Event(event) => Some(event),
         }
     }
@@ -195,7 +241,7 @@ impl NetworkHandle {
         for id in guard.remaining.by_ref() {
             if let Some(value) = self.pending.take(id) {
                 if active {
-                    active = visit(id, value);
+                    active = visit(id, self.checked_result(value));
                 }
             }
         }
@@ -209,7 +255,7 @@ impl NetworkHandle {
         for event in events.into_iter().rev() {
             let notice = match event {
                 NetworkToRenderer::FetchResponse(id, result) => {
-                    self.pending.lock().insert(id.0, Some(result));
+                    self.pending.lock().rows.insert(id.0, Some(result));
                     Notice::Fetch(id)
                 }
                 other => Notice::Event(other),

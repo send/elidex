@@ -7,6 +7,7 @@ const WAIT: Duration = Duration::from_secs(5);
 
 fn blocked() -> (
     NetworkProcessHandle,
+    crate::broker::NetworkRoot,
     NetworkHandle,
     FetchSubscription,
     FetchId,
@@ -18,7 +19,7 @@ fn blocked() -> (
     client.add_middleware(Box::new(PanicMiddleware));
     *client.assignment_gate.get_mut().unwrap() = Some((entered_tx, release_rx));
     let broker = spawn_network_process_with_limit(client, 1).unwrap();
-    let root = broker.create_renderer_handle();
+    let (owner, root) = broker.create_root();
     let sub = root.subscribe_fetches(WAIT).unwrap();
     let gate = sub
         .submit(
@@ -32,12 +33,12 @@ fn blocked() -> (
         .unwrap();
     entered.recv_timeout(WAIT).unwrap();
     assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(id,_)) if id==gate));
-    (broker, root, sub, gate, release)
+    (broker, owner, root, sub, gate, release)
 }
 
 #[test]
 fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
-    let (broker, root, sub, gate, release) = blocked();
+    let (broker, owner, root, sub, gate, release) = blocked();
     let other = root.subscribe_fetches(WAIT).unwrap();
     assert!(matches!(other.try_recv(), Err(TryRecvError::Empty)));
     let mut select = crossbeam_channel::Select::new();
@@ -60,7 +61,7 @@ fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
     );
     sub.submit(Request::default(), Some(Instant::now() + WAIT))
         .unwrap();
-    broker.end_family(root.family());
+    owner.end();
     assert!(matches!(
         other.recv_timeout(WAIT),
         Err(RecvTimeoutError::Disconnected)
@@ -81,7 +82,7 @@ fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
 #[test]
 fn more_than_sixty_five_requests_rotate_before_backlog_drains() {
     use std::io::{Read, Write};
-    let (broker, root, sub, gate, release) = blocked();
+    let (broker, _owner, root, sub, gate, release) = blocked();
     let other = root.subscribe_fetches(WAIT).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let request = Request {
@@ -166,7 +167,7 @@ fn buffered_start_then_immediate_response_precede_disconnect() {
 
 #[test]
 fn panic_after_assignment_finishes_once_and_releases_the_only_slot() {
-    let (broker, root, sub, gate, release) = blocked();
+    let (broker, _owner, root, sub, gate, release) = blocked();
     assert!(sub.cancel(gate));
     release.send(()).unwrap();
     assert!(matches!(sub.recv_timeout(WAIT), Ok(FetchEvent::Response(id, Err(_))) if id == gate));

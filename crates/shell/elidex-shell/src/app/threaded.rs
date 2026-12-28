@@ -546,8 +546,7 @@ impl App {
         let Some(np) = &self.network_process else {
             return;
         };
-        let nh = np.create_renderer_handle();
-        let family = nh.family();
+        let (network_root, nh) = np.create_root();
         let jar = std::sync::Arc::clone(np.cookie_jar());
         let web_storage = std::sync::Arc::clone(self.origin_storage.web_storage());
         let (browser_ch, content_ch) =
@@ -577,7 +576,7 @@ impl App {
             thread,
             crate::chrome::ChromeState::new(None),
             "New Tab".to_string(),
-            family,
+            network_root,
         );
     }
 }
