@@ -12,7 +12,7 @@ fn expire(attempt: &mut PendingSubscription) {
     let Some(Registration::Broker(issue)) = &mut attempt.state else {
         panic!("expected a pending broker reply");
     };
-    attempt.deadline = Instant::now() - Duration::from_secs(1);
+    attempt.deadline = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     issue.registration.expire_at(attempt.deadline);
 }
 
