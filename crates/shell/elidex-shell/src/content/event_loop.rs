@@ -42,6 +42,8 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// ticks it without a poll-interval delay. A frame element's `load` event that is
 /// still to fire folds in too. Timer deadlines only shorten the wait: the poll
 /// interval is an upper bound because periodic work (caret blink) runs on poll turns.
+/// While the page is visible, a render that a prompt left ([`ContentState::render_owed`])
+/// ends the wait at the next frame, as an animation frame does.
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,
@@ -61,7 +63,8 @@ pub(super) fn idle_wait_timeout(
         .min()
         .map(|d| d.saturating_duration_since(now));
         if state.system_visible
-            && (state.pipeline.needs_animation_frame()
+            && (state.render_owed
+                || state.pipeline.needs_animation_frame()
                 || iframe::any_iframe_needs_animation_frame(state))
         {
             let next_frame = last_frame + FRAME_INTERVAL;
@@ -184,8 +187,8 @@ fn pump_turn_within(
         // === Step 2: teardown-priority (plan §4 :49) ===
         // A `Close` or `Shutdown` already in hand is handled BEFORE any Phase-2 work — no
         // `popstate` handler / cross-document load runs on a closing tab. Decided on
-        // the ALREADY-HELD message, so no channel peek is needed. If the document is
-        // still there, the turn goes on without a message. elidex teardown-priority policy,
+        // the ALREADY-HELD message, so no channel peek is needed. If the user refuses a
+        // `Close`, the turn goes on without a message. elidex teardown-priority policy,
         // permitted by §8.1.7.3 step 2.1 (the event loop picks "one such task queue,
         // chosen in an implementation-defined manner").
         let msg = match msg {
@@ -367,6 +370,9 @@ fn pump_turn_within(
         if iframe::any_iframe_needs_render(state) {
             needs_render = true;
         }
+
+        // A listener that only moved the focus changes no version.
+        needs_render |= state.render_owed;
 
         if needs_render {
             *last_frame = now;

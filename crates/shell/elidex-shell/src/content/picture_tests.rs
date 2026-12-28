@@ -47,13 +47,13 @@ fn turn(state: &mut ContentState) {
     assert!(pump_turn(state, &mut Instant::now()).is_continue());
 }
 
-fn id_of(state: &ContentState, element: elidex_ecs::Entity) -> NavigableId {
+pub(super) fn id_of(state: &ContentState, element: elidex_ecs::Entity) -> NavigableId {
     let id = state.pipeline.dom.iframe_navigable(element);
     id.expect("a connected frame")
 }
 
 /// The frames that a list refers to.
-fn references(list: &DisplayList) -> Vec<NavigableId> {
+pub(super) fn references(list: &DisplayList) -> Vec<NavigableId> {
     list.iter()
         .filter_map(|item| match item {
             DisplayItem::Frame { navigable, .. } => Some(navigable.clone()),
@@ -62,13 +62,13 @@ fn references(list: &DisplayList) -> Vec<NavigableId> {
         .collect()
 }
 
-fn paints(list: &DisplayList, wanted: CssColor) -> bool {
+pub(super) fn paints(list: &DisplayList, wanted: CssColor) -> bool {
     list.iter()
         .any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == wanted))
 }
 
 /// The changes of one navigable: `None` for its end, else the list that it shows.
-fn changes_of<'a>(
+pub(super) fn changes_of<'a>(
     update: &'a PictureUpdate,
     navigable: &NavigableId,
 ) -> Vec<Option<&'a DisplayList>> {
@@ -211,7 +211,7 @@ fn a_wheel_scroll_sends_the_page_and_leaves_the_frame() {
 }
 
 /// The offset of the page's list.
-fn list_offset(list: &DisplayList) -> Option<f32> {
+pub(super) fn list_offset(list: &DisplayList) -> Option<f32> {
     list.iter().find_map(|item| match item {
         DisplayItem::PushScrollOffset { scroll_offset } => Some(scroll_offset.y),
         _ => None,

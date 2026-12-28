@@ -32,7 +32,7 @@ use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
     ask_documents_to_unload, check_lazy_iframes, find_iframe_by_name, fire_finished_frame_loads,
-    navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames,
+    navigate_iframe, rescan_iframes_by_diff, scan_initial_iframes, unload_frames, FramesAsked,
 };
 // Exposed within `content` for the OOP-path ordering tests
 // (`content_iframe_security_tests`), which drive the OOP entry directly with a
@@ -298,6 +298,8 @@ impl IframeRegistry {
 
 #[cfg(test)]
 mod frame_network_tests;
+#[cfg(test)]
+mod unload_prompt_tests;
 #[cfg(test)]
 mod unload_tests;
 

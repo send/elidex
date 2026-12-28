@@ -14,6 +14,7 @@ use elidex_script_session::HostDriver;
 
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
+use super::unload_prompt::{UnloadReason, UnloadScope};
 use super::{dispatch_storage_event, event_handlers, ime, navigation, scroll, ContentState};
 
 /// Whether a coordinate-bearing input event mapped against `placement_seq` is stale:
@@ -75,8 +76,8 @@ fn apply_device_facts(
     }
 }
 
-/// Handle a single message. Returns `false` if it ended the document, as `Close` and
-/// `Shutdown` do.
+/// Handle a single message. Returns `false` if it ended the document: a `Shutdown`, or a
+/// `Close` that the user did not refuse.
 ///
 /// Also exposed as `handle_message_public` for re-dispatch from navigation.rs.
 #[allow(clippy::too_many_lines)]
@@ -88,12 +89,16 @@ pub(super) fn handle_message_public(msg: BrowserToContent, state: &mut ContentSt
 pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) -> bool {
     match msg {
         BrowserToContent::Close | BrowserToContent::Shutdown => {
-            // HTML §7.3.1.6 *definitely close a top-level traversable*: ask, then
-            // unload the frames and the document, whatever they answer. The held frame
-            // threads go on before the unload, which waits for their end.
-            drop(state.pipeline.ask_to_unload(|page| {
-                super::iframe::ask_documents_to_unload(&mut state.iframes, page)
-            }));
+            // HTML §7.3.1.6 *definitely close a top-level traversable*: check over the
+            // documents (step 2), then unload the frames and the document (step 3). The
+            // held frame threads go on before the unload, which waits for their end.
+            let reason = match msg {
+                BrowserToContent::Close => UnloadReason::Close,
+                _ => UnloadReason::ForcedEnd,
+            };
+            if !state.may_unload(UnloadScope::WithFrames, reason) {
+                return true;
+            }
             let queued = state
                 .pipeline
                 .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));

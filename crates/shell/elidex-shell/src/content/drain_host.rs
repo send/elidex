@@ -80,7 +80,7 @@ use super::ContentState;
 /// `SwFetchResponse`) is only at the ~30s navigation deadline. So a tab/window
 /// close during an SW-controlled cross-document traversal would hang teardown for
 /// up to 30s even though the message was already consumed from the channel.
-/// Instead, handle both IMMEDIATELY here: run unload/teardown
+/// Instead, handle both IMMEDIATELY here: ask, and run unload/teardown
 /// (`handle_message_public`), which destroys the top document. That
 /// breaks the SW-wait loop, aborts the in-flight `handle_navigate` before it can
 /// load/commit against the torn-down pipeline, no-ops the remaining Phase-2 apply
@@ -91,7 +91,8 @@ use super::ContentState;
 /// `ControlFlow` exit-propagation is unnecessary).
 pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: BrowserToContent) {
     if msg.is_close() {
-        // Teardown NOW: ask, unload the frames, unload the document.
+        // Teardown NOW: ask, unload the frames, unload the document. If the user refuses a
+        // `Close`, the document is not destroyed and the wait goes on.
         super::message_dispatch::handle_message_public(msg, state);
     } else if state.traversal_queue.is_applying() {
         // Buffer EVERY other reentrant message (not just nav-mutating ones):

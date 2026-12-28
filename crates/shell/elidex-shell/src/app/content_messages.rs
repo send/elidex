@@ -123,6 +123,8 @@ impl App {
                     ContentToBrowser::FocusWindow => {
                         self.pending_focus = true;
                     }
+                    // No prompt is shown. The dropped end means "continue".
+                    ContentToBrowser::UnloadPrompt { answer, .. } => drop(answer),
                     ContentToBrowser::StorageChanged {
                         origin,
                         key,

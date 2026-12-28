@@ -22,6 +22,7 @@ mod place_alignment_tests;
 #[cfg(test)]
 mod pointer_events_tests;
 pub(crate) mod scroll;
+mod unload_prompt;
 pub(crate) mod user_activation;
 #[cfg(test)]
 mod user_activation_tests;
@@ -144,6 +145,10 @@ struct ContentState {
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
     /// flush-record stream + `needs_render` bool.
     last_render_dom_version: u64,
+    /// The page was painted for a prompt, without the parts of a render that run script. The
+    /// next turn renders in full, also if the tree did not change. [`Self::re_render`] clears
+    /// it.
+    render_owed: bool,
     /// The page's display list sent last, an empty one before the first send. Holding it
     /// keeps its address from being used again, and makes `Arc::make_mut` patch a copy.
     sent_list: Arc<elidex_render::DisplayList>,
@@ -281,6 +286,7 @@ impl ContentState {
             // invalidates the fresh (`None`) focusable cache + walks iframes
             // (`scan_initial_iframes` still owns the initial load).
             last_render_dom_version: 0,
+            render_owed: false,
             sent_list: Arc::default(),
             #[cfg(test)]
             picture_sends: 0,
@@ -329,6 +335,9 @@ impl ContentState {
     ///
     /// Invalidates `focusable_cache` on any document-tree version change.
     fn re_render(&mut self) {
+        // First, because a prompt inside this render (a frame that the rescan below
+        // navigates) owes the next one.
+        self.render_owed = false;
         self.pipeline.sync_dirty_canvases();
 
         // Drain any pending JS scroll (scrollTo/scrollBy) and apply the requested

@@ -506,15 +506,16 @@ pub enum BrowserToContent {
         /// SW response, or `None` for passthrough (no respondWith called).
         response: Option<Box<elidex_api_sw::SwResponse>>,
     },
-    /// The user closes the tab: unload its documents and end the content thread.
+    /// The user closes the tab: unload its documents and end the content thread, unless the
+    /// user then chooses to stay.
     Close,
     /// Shut down the content thread: the forced end, at the end of the application.
     Shutdown,
 }
 
 impl BrowserToContent {
-    /// Whether the message ends the documents and the thread. The content thread takes such
-    /// a message before all others that wait.
+    /// Whether the message is to end the documents and the thread. The content thread takes
+    /// such a message before all others that wait.
     pub(crate) fn is_close(&self) -> bool {
         matches!(self, Self::Close | Self::Shutdown)
     }
@@ -531,6 +532,24 @@ pub enum ImeKind {
     Enabled,
     /// IME disabled.
     Disabled,
+}
+
+/// What unloads the page if the user confirms [`ContentToBrowser::UnloadPrompt`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnloadPurpose {
+    /// A navigation or a traversal of the page or of one of its frames.
+    Navigation,
+    /// The close of the tab.
+    Close,
+}
+
+/// The answer of the user to [`ContentToBrowser::UnloadPrompt`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnloadAnswer {
+    /// The page may be unloaded.
+    Leave,
+    /// The page stays.
+    Stay,
 }
 
 /// Messages sent from the content thread to the browser thread.
@@ -566,6 +585,15 @@ pub enum ContentToBrowser {
     OpenNewTab(url::Url),
     /// Request the browser thread to focus the window (from `window.focus()`).
     FocusWindow,
+    /// A document asks for the prompt of `beforeunload` (HTML §7.4.2.4 *steps to fire
+    /// beforeunload* step 6.4). The content thread is paused until `answer` gets a value or
+    /// is dropped, which means "continue".
+    UnloadPrompt {
+        /// What the user would confirm.
+        purpose: UnloadPurpose,
+        /// Takes the answer of the user.
+        answer: crossbeam_channel::Sender<UnloadAnswer>,
+    },
     /// `IndexedDB` open/delete is requesting a version change (W3C `IndexedDB` §5.1
     /// step 10, §5.3).
     ///

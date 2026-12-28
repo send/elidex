@@ -18,15 +18,16 @@ use crate::content::test_support::{
     base, build_test_content_state_with_network, build_test_content_state_with_url, capture_routes,
     entity, eval, in_process_entry, send, serve_page, synth_loaded, url,
 };
+use crate::content::unload_prompt_tests::answering;
 use crate::content::ContentState;
-use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
+use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel, UnloadAnswer};
 use crate::net_test_support::{client, sent_requests};
 
-type Browser = LocalChannel<BrowserToContent, ContentToBrowser>;
-type FrameEnd = LocalChannel<IframeToBrowser, BrowserToIframe>;
-type Log = Arc<Mutex<Vec<String>>>;
+pub(super) type Browser = LocalChannel<BrowserToContent, ContentToBrowser>;
+pub(super) type FrameEnd = LocalChannel<IframeToBrowser, BrowserToIframe>;
+pub(super) type Log = Arc<Mutex<Vec<String>>>;
 
-const NEXT: &str = "https://example.com/next";
+pub(super) const NEXT: &str = "https://example.com/next";
 
 /// A script that appends `name` and the type of both events to the storage's `log`.
 fn logging(name: &str) -> String {
@@ -38,7 +39,7 @@ fn logging(name: &str) -> String {
 }
 
 /// An `<iframe id>` whose document logs under its id and then has `html`.
-fn logging_frame(id: &str, html: &str) -> String {
+pub(super) fn logging_frame(id: &str, html: &str) -> String {
     let srcdoc = format!("{}{html}", logging(id)).replace('"', "&quot;");
     format!("<iframe id=\"{id}\" srcdoc=\"{srcdoc}\"></iframe>")
 }
@@ -48,7 +49,7 @@ fn silent() -> Rc<NetworkHandle> {
 }
 
 /// A page at [`base`] that logs as `top` and then has `html`.
-fn page(html: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
+pub(super) fn page(html: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
     let network = silent();
     let (mut state, browser) = build_test_content_state_with_network(
         &format!("{}{html}", logging("top")),
@@ -59,14 +60,14 @@ fn page(html: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
     (state, browser, network)
 }
 
-fn stored_log(state: &ContentState) -> String {
+pub(super) fn stored_log(state: &ContentState) -> String {
     let origin = base().origin().ascii_serialization();
     let log = state.web_storage.local_get(&origin, "log");
     log.unwrap_or_default()
 }
 
 /// Puts an entry for the element `id` in the registry whose thread is `run`.
-fn stub_frame(
+pub(super) fn stub_frame(
     state: &mut ContentState,
     id: &str,
     run: impl FnOnce(FrameEnd) + Send + 'static,
@@ -92,7 +93,7 @@ fn stub_frame(
 }
 
 /// Logs the messages that ask or end, answers, and ends as a frame thread does.
-fn log_and_answer(end: &FrameEnd, log: &Log) {
+pub(super) fn log_and_answer(end: &FrameEnd, log: &Log) {
     while let Ok(message) = end.recv_timeout(Duration::from_secs(20)) {
         let line = match message {
             BrowserToIframe::BeforeUnload(answer) => {
@@ -284,7 +285,7 @@ fn page_on_the_network(html: &str, at: &url::Url) -> (ContentState, Browser, Net
 }
 
 /// The log, once it has `count` lines.
-fn wait_for(log: &Log, count: usize) -> Vec<String> {
+pub(super) fn wait_for(log: &Log, count: usize) -> Vec<String> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let lines = log.lock().unwrap().clone();
@@ -610,7 +611,7 @@ fn a_busy_frame_thread_is_asked_after_its_initial_scripts() {
 }
 
 /// A listener that asks for the prompt.
-const ASKS: &str = "window.addEventListener('beforeunload', e => e.preventDefault());";
+pub(super) const ASKS: &str = "window.addEventListener('beforeunload', e => e.preventDefault());";
 
 /// Sends `BeforeUnload` and returns where the answer comes.
 fn ask(
@@ -682,8 +683,8 @@ fn a_frame_thread_that_wants_a_prompt_stands_still() {
     thread.join().unwrap();
 }
 
-/// Asks for a prompt, notes when it goes on, and then does what [`log_and_answer`] does.
-fn want_prompt_and_log(end: &FrameEnd, log: &Log) {
+/// Asks for a prompt, logs when it goes on, and then does what [`log_and_answer`] does.
+pub(super) fn want_prompt_and_log(end: &FrameEnd, log: &Log) {
     let answer = loop {
         match end.recv_timeout(Duration::from_secs(20)) {
             Ok(BrowserToIframe::BeforeUnload(answer)) => break answer,
@@ -691,6 +692,7 @@ fn want_prompt_and_log(end: &FrameEnd, log: &Log) {
             Err(_) => return,
         }
     };
+    log.lock().unwrap().push("BeforeUnload".to_owned());
     let (held, release) = crossbeam_channel::bounded(0);
     answer.send(FrameAnswer::WantsPrompt(held)).unwrap();
     let line = match release.recv_timeout(Duration::from_secs(20)) {
@@ -738,34 +740,38 @@ fn the_answers_of_the_frames_hold_their_threads() {
         assert!(frame.needs_render);
         if in_a_thread {
             std::thread::sleep(Duration::from_millis(50));
-            assert!(log.lock().unwrap().is_empty());
+            assert_eq!(*log.lock().unwrap(), ["BeforeUnload"]);
             drop(asked);
-            assert_eq!(wait_for(&log, 1), ["released"]);
+            assert_eq!(wait_for(&log, 2), ["BeforeUnload", "released"]);
         }
     }
 }
 
 /// A held frame thread goes on before anything waits for its end: at a navigation of the
-/// page, at its close, and at a navigation of the frame.
+/// page, at its close, at the forced end, and at a navigation of the frame.
 #[test]
 fn a_held_frame_thread_is_released_before_its_unload() {
-    for way in ["navigate", "close", "frame"] {
-        let (mut state, _browser, _network) = page("<iframe id='f'></iframe>");
+    use crate::content::message_dispatch::handle_message;
+
+    for way in ["navigate", "close", "forced end", "frame"] {
+        let (mut state, browser, _network) = page("<iframe id='f'></iframe>");
         let log = Log::default();
         let stub_log = Arc::clone(&log);
         let element = stub_frame(&mut state, "f", move |end| {
             want_prompt_and_log(&end, &stub_log);
         });
+        let answering = answering(browser, [], [UnloadAnswer::Leave]);
 
         match way {
             "navigate" => send(&mut state, BrowserToContent::Navigate(url(NEXT))),
-            "close" => assert!(!crate::content::message_dispatch::handle_message(
-                BrowserToContent::Shutdown,
-                &mut state
-            )),
+            "close" => assert!(!handle_message(BrowserToContent::Close, &mut state)),
+            "forced end" => assert!(!handle_message(BrowserToContent::Shutdown, &mut state)),
             _ => navigate_iframe(&mut state, element, &url(NEXT)),
         }
 
-        assert_eq!(wait_for(&log, 2), ["released", "Unload"], "{way}");
+        let lines = ["BeforeUnload", "released", "Unload"];
+        assert_eq!(wait_for(&log, 3), lines, "{way}");
+        let asked = usize::from(way != "forced end");
+        assert_eq!(answering.prompts().len(), asked, "{way}");
     }
 }
