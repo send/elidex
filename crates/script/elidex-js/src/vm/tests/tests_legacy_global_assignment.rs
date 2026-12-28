@@ -221,6 +221,9 @@ mod legacy {
             "top",
             "closed",
             "frameElement",
+            "isSecureContext",
+            "crossOriginIsolated",
+            "originAgentCluster",
             "localStorage",
             "sessionStorage",
         ] {

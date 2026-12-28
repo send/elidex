@@ -507,3 +507,31 @@ fn storage_globals_absent_in_worker_realm_under_compat() {
         "service worker must not expose StorageEvent ([Exposed=Window])"
     );
 }
+
+#[test]
+fn window_status_and_client_information_legacy_gated() {
+    for mode in [
+        EngineMode::BrowserCompat,
+        EngineMode::BrowserCore,
+        EngineMode::App,
+    ] {
+        let (mut engine, mut session, mut dom, doc) = fresh(mode);
+        let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+        let r = ScriptEngine::eval(
+            &mut engine,
+            "globalThis.core = ['origin', 'isSecureContext', 'crossOriginIsolated',
+                 'originAgentCluster'].every((k) => k in globalThis);
+             globalThis.status_in = 'status' in globalThis;
+             globalThis.info_in = 'clientInformation' in globalThis;",
+            &mut ctx,
+        );
+        assert!(r.outcome.is_ok(), "eval failed");
+        assert!(
+            global_true(&mut engine, "core"),
+            "{mode:?}: core attributes"
+        );
+        let compat = cfg!(feature = "compat-webapi") && matches!(mode, EngineMode::BrowserCompat);
+        assert_eq!(global_true(&mut engine, "status_in"), compat, "{mode:?}");
+        assert_eq!(global_true(&mut engine, "info_in"), compat, "{mode:?}");
+    }
+}
