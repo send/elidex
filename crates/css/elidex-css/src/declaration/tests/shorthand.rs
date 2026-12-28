@@ -257,16 +257,16 @@ fn parse_gap_normal_keyword() {
     let decls = parse_single("gap", "normal");
     assert_eq!(decls.len(), 2);
     assert_eq!(decls[0].property, "row-gap");
-    assert_eq!(decls[0].value, CssValue::Length(0.0, LengthUnit::Px));
+    assert_eq!(decls[0].value, CssValue::Keyword("normal".into()));
     assert_eq!(decls[1].property, "column-gap");
-    assert_eq!(decls[1].value, CssValue::Length(0.0, LengthUnit::Px));
+    assert_eq!(decls[1].value, CssValue::Keyword("normal".into()));
 }
 
 #[test]
 fn parse_row_gap_normal_keyword() {
     let decls = parse_single("row-gap", "normal");
     assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].value, CssValue::Length(0.0, LengthUnit::Px));
+    assert_eq!(decls[0].value, CssValue::Keyword("normal".into()));
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn parse_gap_shorthand_normal_and_length() {
     let decls = parse_single("gap", "normal 10px");
     assert_eq!(decls.len(), 2);
     assert_eq!(decls[0].property, "row-gap");
-    assert_eq!(decls[0].value, CssValue::Length(0.0, LengthUnit::Px));
+    assert_eq!(decls[0].value, CssValue::Keyword("normal".into()));
     assert_eq!(decls[1].property, "column-gap");
     assert_eq!(decls[1].value, CssValue::Length(10.0, LengthUnit::Px));
 }
@@ -286,7 +286,7 @@ fn parse_gap_shorthand_length_and_normal() {
     assert_eq!(decls[0].property, "row-gap");
     assert_eq!(decls[0].value, CssValue::Length(10.0, LengthUnit::Px));
     assert_eq!(decls[1].property, "column-gap");
-    assert_eq!(decls[1].value, CssValue::Length(0.0, LengthUnit::Px));
+    assert_eq!(decls[1].value, CssValue::Keyword("normal".into()));
 }
 
 #[test]

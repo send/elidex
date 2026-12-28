@@ -166,15 +166,16 @@ pub fn layout_grid(
     // The grid's own limits, for a size that comes from its rows.
     let limited = |size| block_sizing.constrained(size, block_reference, block_edges);
     let mut gap_col =
-        elidex_layout_block::resolve_gap(&style.column_gap, Some(container_inline_size));
-    // CSS Grid L2 §2.4: a subgridded axis inherits the parent's gap.
+        elidex_layout_block::resolve_gap(&style.column_gap, Some(container_inline_size), 0.0);
+    // CSS Grid 2 §9: use the parent gutter. Explicit subgrid gap adjustments are pending.
     let parent_row_gap = input
         .subgrid
         .filter(|_| style.grid_template_rows.is_subgrid())
         .and_then(|sg| sg.row_gap);
     // CSS Gaps 1 §2.3: a percentage is zero while the size is indefinite.
     let row_gap_in = |size: Option<f32>| {
-        parent_row_gap.unwrap_or_else(|| elidex_layout_block::resolve_gap(&style.row_gap, size))
+        parent_row_gap
+            .unwrap_or_else(|| elidex_layout_block::resolve_gap(&style.row_gap, size, 0.0))
     };
     let unsized_gap_row = row_gap_in(block_available);
 

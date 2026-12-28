@@ -4,8 +4,8 @@
 //! applying interpolated values from active transitions and animations.
 
 use elidex_plugin::{
-    ComputedStyle, CssColor, CssValue, Dimension, FlexBasis, FontStyle, LengthUnit, LineHeight,
-    ListStylePosition, ListStyleType, VerticalAlign, Visibility,
+    ComputedStyle, CssColor, CssValue, Dimension, FlexBasis, FontStyle, Gap, LengthUnit,
+    LineHeight, ListStylePosition, ListStyleType, VerticalAlign, Visibility,
 };
 
 /// Range of an animated property backed by a computed dimension.
@@ -142,7 +142,7 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         "border-top-right-radius" => apply_px(&mut style.border_radii[1], value),
         "border-bottom-right-radius" => apply_px(&mut style.border_radii[2], value),
         "border-bottom-left-radius" => apply_px(&mut style.border_radii[3], value),
-        "row-gap" => apply_dimension(&mut style.row_gap, value),
+        "row-gap" => apply_gap(&mut style.row_gap, value),
         // CSS Multicol 1 §§3.1–3.2, 4.2, 4.4. Rule widths arrive in
         // computed pixels, including inherited and implicit endpoints.
         "column-width" => apply_dimension(&mut style.column_width, value),
@@ -153,7 +153,7 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         },
         "column-rule-color" => apply_color(&mut style.column_rule_color, value),
         "column-rule-width" => apply_px(&mut style.column_rule_width, value),
-        "column-gap" => apply_dimension(&mut style.column_gap, value),
+        "column-gap" => apply_gap(&mut style.column_gap, value),
         "flex-basis" => apply_flex_basis(&mut style.flex_basis, value),
         "flex-grow" => apply_non_negative_number(&mut style.flex_grow, value),
         "flex-shrink" => apply_non_negative_number(&mut style.flex_shrink, value),
@@ -243,6 +243,18 @@ fn apply_dimension(field: &mut Dimension, value: &CssValue) {
             *field = Dimension::Auto;
         }
         _ => {}
+    }
+}
+
+fn apply_gap(field: &mut Gap, value: &CssValue) {
+    if matches!(value, CssValue::Keyword(k) if k == "normal") {
+        *field = Gap::Normal;
+    } else {
+        let mut size = Dimension::Auto;
+        apply_dimension(&mut size, value);
+        if size != Dimension::Auto {
+            *field = Gap::Value(size);
+        }
     }
 }
 
@@ -523,6 +535,29 @@ mod tests {
             &CssValue::Length(8.0, LengthUnit::Px),
         );
         assert_eq!(style.border_radii, [8.0; 4]);
+    }
+
+    #[test]
+    fn gap_normal_is_discrete_and_does_not_start_a_length_transition() {
+        use crate::interpolate::{interpolate, transitionable_pair};
+        let normal = CssValue::Keyword("normal".into());
+        let px = CssValue::Length(8., LengthUnit::Px);
+        let mut style = ComputedStyle::default();
+        for property in ["column-gap", "row-gap"] {
+            assert!(!transitionable_pair(property, &normal, &px));
+            assert!(!transitionable_pair(property, &px, &normal));
+            for (time, expected) in [(0.49, &normal), (0.5, &px)] {
+                let sample = interpolate(&normal, &px, time, property).unwrap();
+                assert_eq!(&sample, expected);
+                apply_animated_value(&mut style, property, &sample);
+                let gap = if property == "column-gap" {
+                    &style.column_gap
+                } else {
+                    &style.row_gap
+                };
+                assert_eq!(&gap.to_css_value(), expected);
+            }
+        }
     }
 
     #[test]

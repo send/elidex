@@ -148,8 +148,9 @@ impl CssPropertyHandler for BoxHandler {
                 }
             }
 
-            "border-radius" | "row-gap" | "column-gap" | "padding-top" | "padding-right"
-            | "padding-bottom" | "padding-left" => parse_non_negative_length_or_percentage(input)?,
+            "row-gap" | "column-gap" => elidex_css::parse_gap_value(input)?,
+            "border-radius" | "padding-top" | "padding-right" | "padding-bottom"
+            | "padding-left" => parse_non_negative_length_or_percentage(input)?,
 
             "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
                 parse_length_percentage_auto(input)?
@@ -310,8 +311,8 @@ impl CssPropertyHandler for BoxHandler {
             }
 
             "content" => resolve_content(value, &mut style.content),
-            "row-gap" => style.row_gap = resolve_spacing_dimension(value, ctx),
-            "column-gap" => style.column_gap = resolve_spacing_dimension(value, ctx),
+            "row-gap" => style.row_gap = elidex_plugin::Gap::resolve(value, ctx),
+            "column-gap" => style.column_gap = elidex_plugin::Gap::resolve(value, ctx),
 
             "top" => style.top = resolve_dimension(value, ctx),
             "right" => style.right = resolve_dimension(value, ctx),
@@ -376,9 +377,8 @@ impl CssPropertyHandler for BoxHandler {
             | "border-top-left-radius"
             | "border-top-right-radius"
             | "border-bottom-right-radius"
-            | "border-bottom-left-radius"
-            | "row-gap"
-            | "column-gap" => CssValue::Length(0.0, LengthUnit::Px),
+            | "border-bottom-left-radius" => CssValue::Length(0.0, LengthUnit::Px),
+            "row-gap" | "column-gap" => CssValue::Keyword("normal".into()),
 
             "border-top-width"
             | "border-right-width"

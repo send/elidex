@@ -29,9 +29,9 @@ mod values;
 // Re-exported here so existing `elidex_css::parse_color` callers stay unchanged.
 pub use declaration::{
     css_style_attributes, declaration_members, parse_declaration_block,
-    parse_declaration_block_with_registry, parse_inline_style, parse_value_for_property,
-    parse_var_function, serialize_declaration_value_for_storage, shorthand_family,
-    shorthand_longhands, Declaration, Origin,
+    parse_declaration_block_with_registry, parse_gap_value, parse_inline_style,
+    parse_value_for_property, parse_var_function, serialize_declaration_value_for_storage,
+    shorthand_family, shorthand_longhands, Declaration, Origin,
 };
 pub use escape::escape_ident;
 pub use page::{parse_page_size, PageAlternative, PageRule};

@@ -9,7 +9,7 @@ pub mod strict;
 pub use strict::{parse_flex_basis, parse_flex_factor};
 
 use crate::{
-    CalcExpr, CssColor, CssValue, Dimension, LengthUnit, ParseError, ResolveContext,
+    CalcExpr, CssColor, CssValue, Dimension, Gap, LengthUnit, ParseError, ResolveContext,
     TransformFunction,
 };
 
@@ -138,6 +138,27 @@ pub fn dimension_with_range(
         _ => return Dimension::Auto,
     };
     Dimension::from_computed(terms)
+}
+
+impl Gap {
+    /// Preserve the keyword until layout (CSS Gaps 1 §2.1).
+    #[must_use]
+    pub fn resolve(value: &CssValue, ctx: &ResolveContext) -> Self {
+        if matches!(value, CssValue::Keyword(k) if k == "normal") {
+            Self::Normal
+        } else {
+            Self::Value(resolve_spacing_dimension(value, ctx))
+        }
+    }
+
+    /// Computed value for CSSOM and animation endpoints.
+    #[must_use]
+    pub fn to_css_value(&self) -> CssValue {
+        match self {
+            Self::Normal => CssValue::Keyword("normal".into()),
+            Self::Value(value) => value.to_css_value(),
+        }
+    }
 }
 
 /// Resolve sizes whose grammar excludes auto (padding and gaps).
