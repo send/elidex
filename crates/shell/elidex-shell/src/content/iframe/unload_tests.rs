@@ -754,7 +754,12 @@ fn the_answers_of_the_frames_hold_their_threads() {
         else {
             panic!("expected an in-process frame");
         };
-        frame.needs_render = false;
+        eval(
+            &mut frame.pipeline,
+            "const i = document.createElement('input'); document.body.append(i);
+             window.addEventListener('beforeunload', () => { i.value = 'changed'; });",
+        );
+        frame.pipeline.update_due = false;
         if in_process {
             eval(&mut frame.pipeline, ASKS);
             frame.pipeline.notify_user_activation();
@@ -763,11 +768,11 @@ fn the_answers_of_the_frames_hold_their_threads() {
         let asked = ask_documents_to_unload(&mut state.iframes, &state.pipeline);
 
         assert_eq!(asked.wants_prompt, in_process || in_a_thread);
-        // The listener can have changed the frame, whose document may stay.
+        // The listener changed the frame, whose document may stay.
         let IframeHandle::InProcess(frame) = &state.iframes.get(element).unwrap().handle else {
             panic!("expected an in-process frame");
         };
-        assert!(frame.needs_render);
+        assert!(frame.pipeline.update_due);
         if in_a_thread {
             std::thread::sleep(Duration::from_millis(50));
             assert_eq!(*log.lock().unwrap(), ["BeforeUnload"]);

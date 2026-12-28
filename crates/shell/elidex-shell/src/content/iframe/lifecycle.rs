@@ -16,7 +16,7 @@ use crate::ipc::UnloadPurpose;
 /// VM flip: VM-native DOM mutations write the `EcsDom` immediately and never enter
 /// `SessionCore::pending`, so `crate::re_render`'s flush produces an empty record
 /// stream and the record-fed add/remove/re-nav detection never fires. Instead the
-/// shell's version-delta (`ContentState::last_render_dom_version`) gates ONE full
+/// shell's version-delta (`PipelineResult::listed_version`) gates ONE full
 /// document walk that diffs the connected `<iframe>` set against the registry,
 /// idempotently reproducing all three behaviors of the old record scan:
 ///
@@ -30,9 +30,9 @@ use crate::ipc::UnloadPurpose;
 ///   attributes"; both `src` and `srcdoc` trigger, `srcdoc` taking precedence in
 ///   `load_iframe`).
 ///
-/// Returns `true` iff a load/unload/re-nav happened (the caller then builds the page's
-/// list again). Only runs when the caller has already observed a document-tree
-/// change this turn, so a full walk is acceptable. `connected_iframes` walks
+/// Returns `true` iff a load/unload/re-nav happened. Only runs when the caller has
+/// already observed a document-tree change this turn, so a full walk is acceptable.
+/// `connected_iframes` walks
 /// from the document root, so it yields exactly the CONNECTED iframe entities —
 /// connectedness (the old `is_connected` gate) is structural here: a detached
 /// iframe simply is not in the set, so it neither loads (ADD) nor survives
@@ -177,8 +177,6 @@ fn ask_frames_to_unload(
         }) = iframes.current_mut(dom, entity)
         {
             wants_prompt |= ip.pipeline.fire_beforeunload();
-            // The document may stay, as its listener left it.
-            ip.needs_render = true;
         }
     }
     let mut held = Vec::new();
@@ -589,7 +587,10 @@ fn register_iframe_entry(
         state.iframes.finished_documents.push((entity, generation));
     }
     if matches!(load_event, FrameLoadEvent::Now) {
-        dispatch_iframe_load_event(state, entity);
+        // Outside a turn, or in an update of the page after its settling.
+        state
+            .pipeline
+            .with_baseline(|page| dispatch_iframe_load_event(page, entity));
     }
 }
 
@@ -610,17 +611,17 @@ pub(in crate::content) fn fire_finished_frame_loads(
         });
         if shown {
             render.before_script(&state.pipeline);
-            dispatch_iframe_load_event(state, entity);
+            dispatch_iframe_load_event(&mut state.pipeline, entity);
         }
     }
 }
 
 /// Dispatch a "load" event on an iframe element entity in the parent document.
-fn dispatch_iframe_load_event(state: &mut crate::content::ContentState, iframe_entity: Entity) {
+fn dispatch_iframe_load_event(page: &mut crate::PipelineResult, iframe_entity: Entity) {
     let mut event = elidex_script_session::DispatchEvent::new("load", iframe_entity);
     event.bubbles = false;
     event.cancelable = false;
-    state.pipeline.dispatch_event(&mut event);
+    page.dispatch_event(&mut event);
 }
 
 /// Walk connected iframe containers, including those in shadow trees.

@@ -13,7 +13,7 @@ use super::iframe::{
 };
 use super::test_support::{
     base, build_test_content_state_with_url, capture_routes, entity, eval, fire_frame_loads,
-    probe_body_attr, serve_page, take_sends, url,
+    forget_sends, probe_body_attr, serve_page, take_sends, url,
 };
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
@@ -52,13 +52,13 @@ fn drain_frames(state: &mut ContentState) {
     state.iframes.drain_frames(&state.pipeline.dom, true);
 }
 
-/// The frame `a` asks for no rendering update of its own.
-fn clear_child_render(state: &mut ContentState) {
+/// Updates the document of the frame `a`, which then needs no update.
+fn update_frame(state: &mut ContentState) {
     let element = entity(state, "a");
     let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(element).unwrap().handle else {
         panic!("expected an in-process frame");
     };
-    ip.needs_render = false;
+    ip.pipeline.update_frame();
 }
 
 /// Appends a frame `a` with `attribute` and registers its document.
@@ -167,7 +167,7 @@ fn a_navigated_frame_loads_in_the_next_turn() {
         append(&mut state, attribute);
         assert_eq!(log(&state), "", "{attribute}");
         // Only the event that waits can shorten the wait.
-        clear_child_render(&mut state);
+        update_frame(&mut state);
         assert_eq!(
             idle_wait_timeout(&mut state, Instant::now(), Instant::now()),
             Duration::ZERO
@@ -290,9 +290,8 @@ fn a_change_made_by_a_load_listener_is_rendered_in_that_turn() {
             ),
         );
         assert!(iframe::rescan_iframes_by_diff(&mut state));
-        state.re_render();
-        clear_child_render(&mut state);
-        take_sends(&mut state);
+        state.page_changed();
+        forget_sends(&mut state);
         turn(&mut state);
         assert_eq!(state.pipeline.runtime.eval_string("String(loads)"), "1");
         assert_eq!(take_sends(&mut state), painted, "{value:?}");

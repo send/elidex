@@ -1,4 +1,5 @@
-//! The rendering update of the page (HTML §8.1.7.3 "update the rendering").
+//! The rendering updates of the page and of the frames in its thread (HTML §8.1.7.3
+//! "update the rendering").
 
 use std::sync::Arc;
 
@@ -7,21 +8,41 @@ use elidex_script_session::HostDriver;
 use super::{event_handlers, iframe, scroll, ContentState};
 
 impl ContentState {
-    /// Bring the page up to date and build its display list: script gets what is due
-    /// before and after the paint, and the frames follow the tree.
+    /// Update the documents of this thread that need it: the page, then its frames in tree
+    /// order (HTML §8.1.7.3 "update the rendering" step 2). Returns whether one was updated.
+    /// It sends nothing. The caller does ([`Self::send_picture`]), when its other work for
+    /// the message is done.
+    pub(super) fn update_documents(&mut self) -> bool {
+        let page = self.pipeline.needs_update();
+        if page {
+            self.re_render();
+        } else {
+            // A click in a frame can end with the focus of the page where it was, because a
+            // `blur` listener took it back. The page has nothing to update then, but the
+            // frame has to lose the focus that the click gave it.
+            event_handlers::reconcile_focused_iframe(self);
+            if self.wheel_scrolled {
+                self.after_list(false);
+            }
+        }
+        iframe::render_frames(self) | page
+    }
+
+    /// The page changed in a way that its version does not show.
+    pub(super) fn page_changed(&mut self) {
+        self.pipeline.update_due = true;
+        self.update_documents();
+    }
+
+    /// The update of the page: script gets what is due before the paint, the list is built,
+    /// and [`Self::after_list`] follows. [`Self::update_documents`] is the only caller.
     ///
     /// Canvas `ImageData` sync is deferred to this point (once per frame)
     /// instead of per-draw-call for efficiency.
     ///
-    /// After re-render, delivers observer callbacks (`MutationObserver`,
-    /// `ResizeObserver`, `IntersectionObserver`) per WHATWG spec ordering:
-    /// mutations first, then resize, then intersection.
-    ///
-    /// Invalidates `focusable_cache` on any document-tree version change.
-    pub(super) fn re_render(&mut self) {
-        // First, because a prompt inside this render (a frame that the rescan below
-        // navigates) owes the next one.
-        self.render_owed = false;
+    /// Observer callbacks run in this order: `MutationObserver` before the paint, then
+    /// `ResizeObserver` and `IntersectionObserver` after the list.
+    fn re_render(&mut self) {
         self.pipeline.sync_dirty_canvases();
 
         // Drain any pending JS scroll (scrollTo/scrollBy) and apply the requested
@@ -43,104 +64,48 @@ impl ContentState {
         // Echo to the JS-observable consumers (scrollX/scrollY + the document-root
         // ScrollState for getBoundingClientRect) through the shared chokepoint.
         self.echo_viewport_scroll();
-        // Reconcile the focused-iframe side field against the parent's canonical
-        // FOCUS bit — pass 1 of 2, the SYNCHRONOUS case, BEFORE the iframe render
-        // pass below. A parent-side script `focus()` this turn may have moved the
-        // FOCUS bit off the `<iframe>` element without `handle_click`'s blur path,
-        // leaving a STILL-VISIBLE in-process child painting `:focus` / caret with
-        // a stale `activeElement`. `current_focus` reads the canonical bit the
-        // script already moved, so `reconcile_focused_iframe` blurs the child and
-        // flags it `needs_render` here, before `re_render_all_iframes` rebuilds
-        // the child display list — otherwise the visible iframe's blur lands a
-        // frame late (Codex S2 R5). The complementary ASYNCHRONOUS case (the
-        // iframe element made non-focusable by any mutation, VM-native included,
-        // e.g. `iframe.hidden = true`) is reconciled only by the ungated step-17
-        // focus fixup inside `crate::settle_before_paint` — see pass 2 below.
-        event_handlers::reconcile_focused_iframe(self);
-
-        // The update of a frame in this thread runs in the page's. Its new list is
-        // recorded for the message that also carries the page's.
-        iframe::re_render_all_iframes(self);
-
         crate::settle_before_paint(&mut self.pipeline);
         let clamped = self.paint();
+        // The version of this list. The style pass of the paint gives a new one, and script
+        // that runs from here on gives another, which is a reason for the next update.
+        let version = self.pipeline.tree_version();
+        let tree_changed = self.pipeline.listed_version.replace(version) != Some(version);
         if pending_scroll.is_some() && !clamped {
             // The echo above had the content size from before this layout.
             self.echo_viewport_scroll();
         }
 
-        // §4.3.8 version-delta — the ONE "did the DOM tree change this turn?"
-        // signal replacing the boa flush-record stream. Snapshot AFTER
-        // `crate::settle_before_paint` so any external-record flush mutations are folded in.
-        // Every DOM-mutation class (childList / attribute / characterData) bumps
-        // the document root's `inclusive_descendants_version` via `rev_version`'s
-        // ancestor propagation; a detached-subtree mutation does NOT move the root
-        // version, which is correct — rendering / in-document iframes / focusables
-        // are document-tree facts.
-        let current_dom_version = self
-            .pipeline
-            .dom
-            .inclusive_descendants_version(self.pipeline.document);
-        let dom_changed = current_dom_version != self.last_render_dom_version;
-        self.last_render_dom_version = current_dom_version;
-
-        // Invalidate the focusable cache on any document-tree change. The
-        // §4.3.8 version-delta replaces the record-fed
-        // `should_invalidate_focusable_cache`: under the VM flip the flush record
-        // stream starves, so the coarser "tree changed at all" signal is used —
-        // a superset of the old childList/focusability-attribute triggers (a
-        // stale Tab order is never worse than an occasional harmless rebuild).
-        if dom_changed {
+        // Every DOM-mutation class (childList / attribute / characterData) moves the
+        // version of the document root. A mutation of a detached subtree does not, which is
+        // correct: rendering, connected iframes and focusable elements are document-tree
+        // facts. A stale Tab order is worse than a harmless rebuild, so any change drops
+        // the cache.
+        if tree_changed {
             self.focusable_cache = None;
         }
 
-        // Reconcile the focused-iframe side field — pass 2 of 2, the ASYNCHRONOUS
-        // case, AFTER the step-17 focus fixup of `crate::settle_before_paint`. When a parent
-        // mutation makes the focused `<iframe>` non-focusable (e.g.
-        // `iframe.hidden = true`), the fixup (WHATWG HTML "update the rendering"
-        // step 17) runs INSIDE `crate::settle_before_paint` above — after pass 1 ran with the
-        // bit still set — and moves the parent's focus to the viewport through the
-        // canonical transition, which also fired `blur` at the `<iframe>` element.
-        // By now the bit is cleared, so `current_focus` no longer points at the
-        // `<iframe>` and this pass blurs the child, clearing
-        // its JS-observable `activeElement` and dropping `focused_iframe` so key
-        // routing stops. A non-focusable iframe is not composited, so its display
-        // list staleness is moot — `blur_iframe_focus` flags `needs_render`, which the
-        // next turn consumes (`any_iframe_needs_render`; Codex S2 R8). (The parent / in-process / OOP step-17
-        // fixup itself shares the one `crate::settle_before_paint` chokepoint — see there.)
+        // Script can have moved the focus of the page off the `<iframe>` element, and the
+        // focus fixup of the settling (HTML §8.1.7.3 "update the rendering" step 17) moves
+        // it if the element is no longer focusable. The frame then loses its focus here,
+        // before it is updated, so its list in the same message is without it.
         event_handlers::reconcile_focused_iframe(self);
 
-        // `MutationObserver` + CE delivery for the flushed records is now internal
-        // to `crate::settle_before_paint` (via `deliver_records_and_drain`); re-delivering
-        // here would DOUBLE-FIRE observers, so this stage no longer delivers the
-        // records after layout — only the layout-derived observers below.
+        self.after_list(tree_changed);
+    }
 
-        // Deliver the queued ResizeObserver + IntersectionObserver callbacks
-        // (spec order: resize before intersection) after layout is complete. The
-        // VM reads the viewport from bound state, so no `Rect` is passed.
+    /// What follows a new list or a scroll by the wheel: the layout observers of the page
+    /// (HTML §8.1.7.3 "update the rendering" steps 16 and 19), the frames that the tree
+    /// gained, lost or navigated, and the lazy frames that came near the viewport.
+    ///
+    /// `tree_changed`: the tree is not the one of the update before, so the frames have to
+    /// be compared with it.
+    fn after_list(&mut self, tree_changed: bool) {
+        self.wheel_scrolled = false;
         self.pipeline.deliver_layout_observations();
-
-        // Detect iframe additions/removals/re-navigations via the §4.3.8
-        // version-delta: when the document tree changed this turn, a full-document
-        // diff-scan reconciles the registry (the record-fed `detect_iframe_mutations`
-        // starved under the VM flush). Gated on `dom_changed` so the full walk runs
-        // only when something actually moved.
-        let iframes_changed = if dom_changed {
-            iframe::rescan_iframes_by_diff(self)
-        } else {
-            false
-        };
-
-        // Check lazy iframes: load those that have entered the viewport.
-        let lazy_loaded = iframe::check_lazy_iframes(self);
-
-        // A second list, of what script changed after the first one was built: the
-        // observer callbacks above, and a frame's `load` listener that ran in the rescan.
-        // The message that has a frame's end must show the page as that script left it.
-        // `docs/plans/2026-12-frame-display-lists.md` §6.2 removes this build.
-        if iframes_changed || lazy_loaded {
-            self.pipeline.rebuild_screen_list();
+        if tree_changed {
+            iframe::rescan_iframes_by_diff(self);
         }
+        iframe::check_lazy_iframes(self);
     }
 
     /// Style, layout and display list of the page as it is now, with this thread's scroll

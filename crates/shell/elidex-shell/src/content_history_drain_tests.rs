@@ -36,7 +36,7 @@ use elidex_script_session::HistoryAction;
 use super::drain_host::apply_traversal_delta;
 use super::navigation::{handle_history_action, handle_navigate, HistoryCursorOp};
 use super::test_support::{
-    base, build_test_content_state_with_url, count_pictures, drain_browser, take_sends,
+    base, build_test_content_state_with_url, count_pictures, drain_browser, take_send_calls,
 };
 use super::ContentState;
 use crate::ipc::ContentToBrowser;
@@ -67,7 +67,7 @@ fn history_drains_before_navigation() {
         .runtime
         .vm()
         .eval("history.pushState(null, '', '/a'); location.assign('/b');");
-    take_sends(&mut state);
+    take_send_calls(&mut state);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
 
@@ -84,7 +84,7 @@ fn history_drains_before_navigation() {
     // No redundant double-send: the pushState (which renders nothing) adds no
     // display list; the navigation ships its pre-send and that of the new document.
     assert_eq!(
-        take_sends(&mut state),
+        take_send_calls(&mut state),
         2,
         "history + navigation ships exactly the navigation's display lists (no redundant history send)"
     );
@@ -183,7 +183,7 @@ fn pure_pushstate_turn_unchanged() {
         .runtime
         .vm()
         .eval("history.pushState(null, '', '/a');");
-    take_sends(&mut state);
+    take_send_calls(&mut state);
 
     let outcome = DrainCoordinator::drain_synchronous_phase(&mut state);
 
@@ -197,7 +197,7 @@ fn pure_pushstate_turn_unchanged() {
         Some("https://example.com/a"),
     );
     assert_eq!(
-        take_sends(&mut state),
+        take_send_calls(&mut state),
         1,
         "a pure-history turn ships exactly one display list (unchanged single-action behavior)"
     );

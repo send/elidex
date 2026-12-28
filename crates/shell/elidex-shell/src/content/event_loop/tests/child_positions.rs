@@ -1,8 +1,8 @@
 //! Synchronous membership and ordinary style turns over the same edits.
 
 use super::super::{pump_turn_within, ContentState};
-use super::PRE_VERSION_RENDER;
-use crate::content::test_support::{build_test_content_state, take_sends};
+use super::UPDATE_DUE;
+use crate::content::test_support::{build_test_content_state, forget_sends, take_sends};
 use elidex_plugin::{ComputedStyle, CssColor};
 use elidex_script_session::HostDriver;
 use std::time::Duration;
@@ -93,7 +93,7 @@ fn exercise<'a>(
         {tag}{selector} {{background-color:green}} {tag}:first-child {{color:blue}}"
     );
     let (mut state, _browser) = build_test_content_state(html, &css);
-    take_sends(&mut state);
+    forget_sends(&mut state);
     let doc = state.pipeline.document;
     let parents = ["p", "q"].map(|id| state.pipeline.dom.find_by_id(doc, id));
     eval(
@@ -107,7 +107,7 @@ fn exercise<'a>(
     for (edit, hits, first) in steps {
         let before = state.pipeline.dom.inclusive_descendants_version(doc);
         let previous = versions(&state);
-        assert_eq!(state.last_render_dom_version, before);
+        assert_eq!(state.pipeline.listed_version, Some(before));
         let source = format!(
             r"
             (() => {{
@@ -154,11 +154,11 @@ fn exercise<'a>(
             assert!(!state.pipeline.has_running_animations());
             assert!(state.pipeline.runtime.next_timer_deadline().is_none());
             assert!(!state.pipeline.runtime.has_pending_scroll());
-            PRE_VERSION_RENDER.with(|sample| sample.set(None));
+            UPDATE_DUE.with(|sample| sample.set(None));
             assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
-            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+            assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), 1);
-            assert_eq!(state.last_render_dom_version, after);
+            assert_eq!(state.pipeline.listed_version, Some(after));
         }
         check_styles(&state, ids, hits, first, edit == "p.removeChild(a)");
         assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
@@ -294,7 +294,7 @@ fn live_edits(name: &str) {
         "<div id=p class=group><span id=a class=hit></span><span id=b></span><span id=c></span></div>",
         &format!("span {{background-color:white}} {selector} {{background-color:green}} span.hit {{background-color:red}}"),
     );
-    take_sends(&mut state);
+    forget_sends(&mut state);
     let doc = state.pipeline.document;
     let [a, b, c] = ["a", "b", "c"].map(|id| state.pipeline.dom.find_by_id(doc, id).unwrap());
     eval(
@@ -350,12 +350,12 @@ fn live_edits(name: &str) {
         let after = state.pipeline.dom.inclusive_descendants_version(doc);
         if !edit.is_empty() {
             assert_ne!(before, after);
-            PRE_VERSION_RENDER.with(|v| v.set(None));
+            UPDATE_DUE.with(|v| v.set(None));
             assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
-            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+            assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), 1);
         }
-        assert_eq!(state.last_render_dom_version, after);
+        assert_eq!(state.pipeline.listed_version, Some(after));
         for (id, node) in [('a', a), ('b', b), ('c', c)] {
             let expected = if id == 'a' && (red || (name == "where" && hits.contains(id))) {
                 CssColor::RED

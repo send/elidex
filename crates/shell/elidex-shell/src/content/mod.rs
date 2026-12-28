@@ -142,19 +142,17 @@ struct ContentState {
     /// so a navigation racing rapid DPI/theme changes or window moves does not
     /// replay an obsolete fact backward.
     applied_facts_seq: u64,
-    /// The document-root `inclusive_descendants_version` as of the last completed
-    /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
-    /// flush-record stream + `needs_render` bool.
-    last_render_dom_version: u64,
-    /// The page was painted for a prompt, without the parts of a render that run script. The
-    /// next turn renders in full, also if the tree did not change. [`Self::re_render`] clears
-    /// it.
-    render_owed: bool,
+    /// The wheel scrolled the page since [`Self::after_list`] ran last. The list is patched
+    /// for the new offset, so this is no reason for an update.
+    wheel_scrolled: bool,
     /// The page's display list sent last, an empty one before the first send. Holding it
     /// keeps its address from being used again, and makes `Arc::make_mut` patch a copy.
     sent_list: Arc<elidex_render::DisplayList>,
     /// Calls of [`Self::send_picture`] for a document that is not destroyed, with or
     /// without a message.
+    #[cfg(test)]
+    picture_send_calls: usize,
+    /// The messages of [`Self::send_picture`].
     #[cfg(test)]
     picture_sends: usize,
 }
@@ -177,7 +175,7 @@ impl ContentState {
         }
         #[cfg(test)]
         {
-            self.picture_sends += 1;
+            self.picture_send_calls += 1;
         }
         let list = &self.pipeline.display_list;
         let page = if Arc::ptr_eq(&self.sent_list, list) {
@@ -189,6 +187,10 @@ impl ContentState {
         let frames = self.iframes.take_changes();
         let update = PictureUpdate { page, frames };
         if !update.is_empty() {
+            #[cfg(test)]
+            {
+                self.picture_sends += 1;
+            }
             self.notify_browser(ContentToBrowser::Picture(update));
         }
     }
@@ -283,12 +285,10 @@ impl ContentState {
             viewport_cell,
             applied_viewport_seq,
             applied_facts_seq,
-            // §4.3.8: 0 → the first `re_render` sees a delta and harmlessly
-            // invalidates the fresh (`None`) focusable cache + walks iframes
-            // (`scan_initial_iframes` still owns the initial load).
-            last_render_dom_version: 0,
-            render_owed: false,
+            wheel_scrolled: false,
             sent_list: Arc::default(),
+            #[cfg(test)]
+            picture_send_calls: 0,
             #[cfg(test)]
             picture_sends: 0,
         }
@@ -488,9 +488,9 @@ fn content_thread_main(
     // Mutation-based detection only catches dynamically added iframes;
     // statically parsed iframes need an explicit initial scan.
     iframe::scan_initial_iframes(&mut state);
-    // Render after the initial scan, so that the frames have run their first update
-    // before the first send.
-    state.re_render();
+    // After the initial scan, so that the frames have run their first update before the
+    // first send.
+    state.update_documents();
     state.send_picture();
     event_loop::run_event_loop(&mut state);
 }
@@ -619,7 +619,7 @@ fn load_initial_document(
 
     // Scan for <iframe> elements present in the initial parsed DOM.
     iframe::scan_initial_iframes(&mut state);
-    state.re_render();
+    state.update_documents();
     state.notify_navigation();
     if let Some(error) = failed {
         eprintln!(
@@ -667,7 +667,9 @@ fn dispatch_storage_event(
         new_value,
         url,
     };
-    state.pipeline.dispatch_event(&mut event);
+    state
+        .pipeline
+        .with_baseline(|page| page.dispatch_event(&mut event));
 }
 
 #[cfg(test)]

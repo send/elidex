@@ -83,9 +83,7 @@ pub(super) fn iframe_thread_main(
                 } => {
                     if generation == pipeline.generation {
                         system_visible = visible;
-                        pipeline
-                            .dom
-                            .set_document_visibility(pipeline.document, visible);
+                        pipeline.set_visible(visible);
                     }
                 }
                 BrowserToIframe::FrameAdmission {
@@ -150,7 +148,7 @@ pub(super) fn iframe_thread_main(
         // Frame tick: one turn of the document. Whether it needs a render is not
         // asked: the block below renders at every frame interval.
         let now = Instant::now();
-        let _ = super::turn::run_frame_turn(&mut pipeline);
+        super::turn::run_frame_turn(&mut pipeline);
 
         // Re-render and send updated display list.
         if now.duration_since(last_frame) >= frame_interval {

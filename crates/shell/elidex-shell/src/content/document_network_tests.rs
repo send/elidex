@@ -38,10 +38,12 @@ fn document(state: &mut ContentState, of: Of) -> &mut PipelineResult {
 /// One turn of the document, as the loop runs it.
 fn run_turn(state: &mut ContentState, of: Of) {
     let pipeline = document(state, of);
-    let _ = match of {
-        Of::Parent => pipeline.pump_host_turn().unwrap_or(false),
+    match of {
+        Of::Parent => {
+            pipeline.pump_host_turn();
+        }
         Of::Frame => run_frame_turn(pipeline),
-    };
+    }
 }
 
 fn log(state: &mut ContentState, of: Of) -> Option<String> {

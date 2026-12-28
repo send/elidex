@@ -15,6 +15,7 @@ categories = ["web-programming"]
 arboard.workspace = true
 bytes.workspace = true
 elidex-api-fetch.workspace = true
+elidex-api-observers.workspace = true
 elidex-api-sw.workspace = true
 elidex-ecs.workspace = true
 elidex-storage-core.workspace = true

@@ -394,6 +394,15 @@ impl IntersectionObserverRegistry {
     }
 }
 
+/// Whether `wanted` holds for one of the observed targets. It is given whether an update
+/// has queued the first entry of the target.
+pub(crate) fn any_target(dom: &EcsDom, wanted: impl Fn(bool) -> bool) -> bool {
+    dom.world()
+        .query::<&IntersectionObservedBy>()
+        .iter()
+        .any(|by| by.0.iter().any(|o| wanted(o.previous.is_some())))
+}
+
 /// Collect the ids of observers with active targets. Intersection Observer §3.3
 /// keeps an observer alive while it has scripting references or observed targets.
 /// This query covers the target condition using the per-entity registrations

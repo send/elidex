@@ -12,7 +12,7 @@ use super::iframe::{BrowserToIframe, IframeHandle, IframeToBrowser, OutOfProcess
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
     base, build_test_content_state_with_url, entity, eval, glyphs, iframe_entity, sent, serve_page,
-    take_sends, url, Browser,
+    take_send_calls, url, Browser,
 };
 use super::{
     iframe, message_dispatch, scroll, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL,
@@ -187,9 +187,9 @@ fn a_frame_that_navigates_ends_and_shows_under_one_id() {
 #[test]
 fn a_send_with_nothing_new_is_no_message() {
     let (mut state, browser, _) = shown(RED_FRAME);
-    take_sends(&mut state);
+    take_send_calls(&mut state);
     state.send_picture();
-    assert_eq!(take_sends(&mut state), 1);
+    assert_eq!(take_send_calls(&mut state), 1);
     assert!(browser.try_recv().is_err());
 }
 
@@ -300,7 +300,7 @@ fn a_frame_that_gets_no_document_keeps_its_list() {
     let next = url("https://example.com/next");
     state.pipeline.network_handle = crate::net_test_support::status_handle(204, &next, &[], "");
     iframe::navigate_iframe(&mut state, element, &next);
-    state.re_render();
+    state.page_changed();
     state.send_picture();
 
     let update = sent_once(&browser);
@@ -365,9 +365,9 @@ const INPUT: &str = "<style>* { font-family: Arial, Liberation Sans, DejaVu Sans
     </style><input id=i>";
 
 /// T2: the `load` event of a frame that keeps its initial document fires after the page's
-/// first list of the turn was built.
+/// list of the turn was built.
 #[test]
-fn what_a_load_listener_changes_is_in_the_message_of_the_turn() {
+fn what_a_load_listener_changes_is_in_the_next_list() {
     let (mut state, browser, picture) = shown(INPUT);
     assert_eq!(glyphs(picture.page()), 0);
     eval(
@@ -380,7 +380,9 @@ fn what_a_load_listener_changes_is_in_the_message_of_the_turn() {
 
     let page = sent_once(&browser).page.unwrap();
     assert_eq!(references(&page).len(), 1);
-    assert_eq!(glyphs(&page), 4);
+    assert_eq!(glyphs(&page), 0);
+    turn(&mut state);
+    assert_eq!(glyphs(&sent_once(&browser).page.unwrap()), 4);
 }
 
 /// T2b
@@ -398,7 +400,7 @@ fn a_destroyed_document_sends_no_end_of_its_frames() {
 
 /// T2c
 #[test]
-fn the_end_of_a_frame_comes_with_what_an_observer_changed() {
+fn the_end_of_a_frame_comes_before_the_list_with_what_an_observer_changed() {
     let (mut state, browser, _) = shown(&format!(
         "{INPUT}<div id=box style='height:10px'></div>{RED_FRAME}"
     ));
@@ -411,7 +413,7 @@ fn the_end_of_a_frame_comes_with_what_an_observer_changed() {
          }).observe(document.getElementById('box'));",
     );
     // The first report of the target.
-    state.re_render();
+    state.page_changed();
     state.send_picture();
     assert_eq!(glyphs(&sent_once(&browser).page.unwrap()), 0);
 
@@ -425,7 +427,9 @@ fn the_end_of_a_frame_comes_with_what_an_observer_changed() {
     assert!(changes_of(&update, &id).last().unwrap().is_none());
     let page = update.page.unwrap();
     assert!(references(&page).is_empty());
-    assert_eq!(glyphs(&page), 4);
+    assert_eq!(glyphs(&page), 0);
+    turn(&mut state);
+    assert_eq!(glyphs(&sent_once(&browser).page.unwrap()), 4);
 }
 
 /// How long the page waits for a message if nothing happens.
@@ -450,7 +454,7 @@ fn a_frame_thread_that_is_gone_asks_for_no_animation_frame() {
     state
         .iframes
         .insert(element, entry, true, &mut state.pipeline);
-    state.re_render();
+    state.page_changed();
     state.iframes.drain_frames(&state.pipeline.dom, true);
     assert_eq!(idle_wait(&mut state), FRAME_INTERVAL);
 
@@ -481,7 +485,7 @@ fn a_frame_thread_tells_each_change_of_its_wish_once() {
             "let f = document.createElement('iframe'); f.src = 'https://child.example/page';
              document.body.appendChild(f);",
         );
-        state.re_render();
+        state.page_changed();
         let element = iframe_entity(&state);
         let IframeHandle::OutOfProcess(oop) = &mut state.iframes.get_mut(element).unwrap().handle
         else {

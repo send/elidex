@@ -101,7 +101,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
                 state.pipeline.dispatch_event(&mut event);
 
                 // Re-render to show preedit text visually (P12).
-                state.re_render();
+                state.page_changed();
                 state.send_picture();
             }
         }
@@ -154,7 +154,7 @@ pub(super) fn handle_ime(state: &mut ContentState, kind: ImeKind) {
             }
 
             state.reset_caret_blink();
-            state.re_render();
+            state.page_changed();
             state.send_picture();
         }
         ImeKind::Enabled | ImeKind::Disabled => {

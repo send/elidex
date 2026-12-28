@@ -36,23 +36,21 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// traversal into the timeout as `0` — like a due timer — so an idle turn
 /// with a queued traversal returns immediately and step 3 applies it without
 /// a poll-interval delay (plan §4.1 Liveness). Same category as the existing
-/// animation/timer timeout inputs. A pending in-process child rendering update
-/// (an iframe registered after this turn's `re_render_all_iframes`) folds in the
-/// same way, and so is an in-process child's earliest timer deadline, so step 5 renders /
-/// ticks it without a poll-interval delay. A frame element's `load` event that is
-/// still to fire folds in too. Timer deadlines only shorten the wait: the poll
+/// animation/timer timeout inputs. An in-process child's earliest timer deadline folds
+/// in, so step 5 ticks it without a poll-interval delay. A frame element's `load` event
+/// that is still to fire folds in as `0`. Timer deadlines only shorten the wait: the poll
 /// interval is an upper bound because periodic work (caret blink) runs on poll turns.
-/// While the page is visible, a render that a prompt left ([`ContentState::render_owed`])
-/// ends the wait at the next frame, as an animation frame does.
+///
+/// While the page is visible, a reason for an update that the last turn left, of the page
+/// or of a frame in its thread, ends the wait at the next frame, as an animation frame
+/// does. HTML §8.1.7.3 serves it at the next rendering opportunity. Not at once: a layout
+/// observer that always changes its document would run without a pause.
 pub(super) fn idle_wait_timeout(
     state: &mut ContentState,
     last_frame: Instant,
     now: Instant,
 ) -> Duration {
-    if state.traversal_queue.is_empty()
-        && !iframe::any_iframe_needs_render(state)
-        && !state.iframes.has_finished_documents()
-    {
+    if state.traversal_queue.is_empty() && !state.iframes.has_finished_documents() {
         // Parent and in-process child timers share one earliest deadline.
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
@@ -63,9 +61,10 @@ pub(super) fn idle_wait_timeout(
         .min()
         .map(|d| d.saturating_duration_since(now));
         if state.system_visible
-            && (state.render_owed
-                || state.pipeline.needs_animation_frame()
-                || iframe::any_iframe_needs_animation_frame(state))
+            && (state.pipeline.needs_animation_frame()
+                || iframe::any_iframe_needs_animation_frame(state)
+                || state.pipeline.needs_update()
+                || iframe::any_iframe_needs_update(state))
         {
             let next_frame = last_frame + FRAME_INTERVAL;
             let frame_remaining = next_frame
@@ -304,10 +303,10 @@ fn pump_turn_within(
         // === Step 5: frame tick (animations / timers / iframe / network / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
         // drain): `run_turn` (tasks, timers, network events, worker messages) and
-        // `WindowInbox::deliver`, plus the re-render.
+        // `WindowInbox::deliver`, plus the updates of the documents.
         let now = Instant::now();
         let mut render = crate::task_turn::TurnRender::default();
-        let mut needs_render = iframe::advance_document_animation_frames(state, now);
+        iframe::advance_document_animation_frames(state, now);
 
         state.pipeline.run_turn(&mut render);
 
@@ -344,10 +343,10 @@ fn pump_turn_within(
         // edge E4). Same ordered routing as the Phase-1a `route_window_opens` seam
         // (driven by `drain_synchronous_phase` on an input turn): a named-target
         // open from a pure-async turn (timer / postMessage) MUST drain here too,
-        // not only `_blank`, or it would strand forever. A routed named HIT
-        // re-navigates an iframe → re-render.
+        // not only `_blank`, or it would strand forever. A frame that a routed named
+        // HIT navigated has a new document, which was never listed and so is updated below.
         let window_opens = state.pipeline.runtime.take_pending_window_opens();
-        needs_render |= super::navigation::route_window_opens(state, window_opens).navigated_iframe;
+        super::navigation::route_window_opens(state, window_opens);
 
         // NOTE: Phase 2 (§7.4.6.1 *apply the history step*) is applied at step 3 of
         // the turn, NOT here — so a traversal enqueued by THIS turn's input handler
@@ -358,45 +357,23 @@ fn pump_turn_within(
             state.notify_browser(ContentToBrowser::FocusWindow);
         }
 
-        needs_render |= render.needs_render(&state.pipeline);
+        state.pipeline.update_due |= render.needs_render(&state.pipeline);
 
         iframe::run_frame_turns(state);
 
         if state.update_caret_blink() {
-            needs_render = true;
+            state.pipeline.update_due = true;
         }
 
-        // §4.3.8: any DOM-tree mutation this turn (worker/timer/dispatch-driven) moved the
-        // document-root version — restore the needs_render signal the boa per-drain bools carried.
+        // The reasons above are in the flag of each document. `needs_update` also sees a new
+        // version of the tree, a pending scroll and a dirty canvas.
         #[cfg(test)]
-        tests::PRE_VERSION_RENDER.with(|sample| sample.set(Some(needs_render)));
-        if state
-            .pipeline
-            .dom
-            .inclusive_descendants_version(state.pipeline.document)
-            != state.last_render_dom_version
-        {
-            needs_render = true;
-        }
-
-        needs_render |=
-            state.pipeline.runtime.has_pending_scroll() || state.pipeline.has_dirty_canvas();
-
-        // §4.3.8: an in-process child's rendering update runs only inside the parent's
-        // (`re_render_all_iframes`), so a child `needs_render` (child timer, late
-        // registration) schedules the parent render. PEEK — `re_render_all_iframes` clears it.
-        if iframe::any_iframe_needs_render(state) {
-            needs_render = true;
-        }
-
-        // A listener that only moved the focus changes no version.
-        needs_render |= state.render_owed;
-
-        if needs_render {
+        tests::UPDATE_DUE.with(|sample| sample.set(Some(state.pipeline.update_due)));
+        if state.update_documents() {
             *last_frame = now;
-            state.re_render();
-            state.send_picture();
         }
+        // Also without an update: a frame that ended is a change of the picture.
+        state.send_picture();
 
         // === Step 6: R9 bottom drain (FULL Phase 1, incl. 1c cross-document nav) ===
         // Phase 1 (§7.4.2 last-wins navigation / §7.4.4 synchronous history
@@ -586,18 +563,18 @@ mod tests {
     use crate::build_pipeline_interactive;
 
     thread_local! {
-        pub(super) static PRE_VERSION_RENDER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+        pub(super) static UPDATE_DUE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
 
     #[test]
     fn hidden_attribute_cascade_and_script_removal() {
-        use super::super::test_support::{build_test_content_state, take_sends};
+        use super::super::test_support::{build_test_content_state, forget_sends, take_sends};
         use elidex_plugin::{ComputedStyle, Dimension, Display};
         let (mut state, _browser) = build_test_content_state(
             "<div id=a hidden></div><div id=b hidden=false></div><div id=c hidden=UNTIL-Found></div><embed hidden><noscript>fallback</noscript>",
             "div{height:23px}#b{display:block}noscript{display:block!important}",
         );
-        take_sends(&mut state);
+        forget_sends(&mut state);
         let dom = &state.pipeline.dom;
         let divs = ["a", "b", "c"].map(|id| dom.find_by_id(state.pipeline.document, id).unwrap());
         let geometry = dom.screen_geometry().unwrap();
@@ -633,7 +610,7 @@ mod tests {
 
     #[test]
     fn script_only_slot_assignment_redraws_the_current_frame() {
-        use super::super::test_support::{build_test_content_state, take_sends};
+        use super::super::test_support::{build_test_content_state, forget_sends, take_sends};
         use elidex_plugin::CssColor;
         use elidex_render::DisplayItem;
         let (mut state, _browser) = build_test_content_state(
@@ -654,8 +631,8 @@ mod tests {
             window.aSlots[0].assign(window.x);
         ");
         assert!(setup.error.is_none(), "{:?}", setup.error);
-        state.re_render();
-        take_sends(&mut state);
+        state.page_changed();
+        forget_sends(&mut state);
         let hosts = ["a", "b"].map(|id| {
             state
                 .pipeline
@@ -699,7 +676,7 @@ mod tests {
             ),
         ] {
             let before = versions(&state);
-            assert_eq!(before[2], state.last_render_dom_version);
+            assert_eq!(Some(before[2]), state.pipeline.listed_version);
             let result = state.pipeline.eval_script(script);
             assert!(result.error.is_none(), "{:?}", result.error);
             let after = versions(&state);
@@ -711,18 +688,18 @@ mod tests {
             assert!(!state.pipeline.has_running_animations());
             assert!(!state.pipeline.runtime.has_pending_scroll());
             assert!(!state.pipeline.has_dirty_canvas());
-            PRE_VERSION_RENDER.with(|sample| sample.set(None));
+            UPDATE_DUE.with(|sample| sample.set(None));
             assert!(super::pump_turn(&mut state, &mut frame).is_continue());
-            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+            assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), usize::from(changed[2]));
             assert_eq!(red_top(&state), expected_y);
-            assert_eq!(state.last_render_dom_version, after[2]);
+            assert_eq!(state.pipeline.listed_version, Some(after[2]));
         }
     }
 
     #[test]
     fn retiring_physically_detached_root_schedules_idle_redraw() {
-        use super::super::test_support::{build_test_content_state, take_sends};
+        use super::super::test_support::{build_test_content_state, forget_sends, take_sends};
         for bulk in [false, true] {
             let (mut state, _browser) =
                 build_test_content_state("<section id='host'><b></b></section>", "");
@@ -733,11 +710,11 @@ mod tests {
                 .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
                 .unwrap();
             assert!(dom.remove_child(host, root));
-            state.re_render();
-            take_sends(&mut state);
+            state.page_changed();
+            forget_sends(&mut state);
             let dom = &mut state.pipeline.dom;
             let before = dom.inclusive_descendants_version(document);
-            assert_eq!(state.last_render_dom_version, before);
+            assert_eq!(state.pipeline.listed_version, Some(before));
             assert!(if bulk {
                 dom.despawn_subtree(root)
             } else {
@@ -746,20 +723,19 @@ mod tests {
             let after = dom.inclusive_descendants_version(document);
             assert!(after > before);
             let mut frame = std::time::Instant::now();
-            PRE_VERSION_RENDER.with(|sample| sample.set(None));
+            UPDATE_DUE.with(|sample| sample.set(None));
             assert!(super::pump_turn(&mut state, &mut frame).is_continue());
-            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+            assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), 1);
-            assert_eq!(state.last_render_dom_version, after);
+            assert_eq!(state.pipeline.listed_version, Some(after));
         }
     }
 
     /// Regression (S5-6b flip): a turn whose ONLY visible effect is a
-    /// `window.scrollTo` moves NO DOM-tree version, so the event loop's
-    /// inclusive-descendants version-delta render-dirty check (event_loop.rs
-    /// `if needs_render` gate) would miss it and the scroll would stall. The
-    /// scroll drains INSIDE `re_render` (`take_pending_scroll`), so the loop must
-    /// peek `has_pending_scroll()` to schedule that render. Proves the peek fires
+    /// `window.scrollTo` moves NO DOM-tree version, so the version
+    /// term of `PipelineResult::needs_update` would miss it and the scroll would
+    /// stall. The scroll drains INSIDE `re_render` (`take_pending_scroll`), so the
+    /// question also peeks `has_pending_scroll()`. Proves the peek fires
     /// while the DOM version is unchanged, and that peeking does NOT consume.
     #[test]
     fn scroll_only_turn_flags_render_without_dom_version_bump() {
@@ -790,9 +766,9 @@ mod tests {
             "a scroll-only turn bumps no DOM-tree version"
         );
 
-        // The gate expression the event loop evaluates fires.
-        let needs_render = pipeline.runtime.has_pending_scroll() || pipeline.has_dirty_canvas();
-        assert!(needs_render, "scroll-only turn must schedule re_render");
+        // The document needs an update for it.
+        pipeline.listed_version = Some(pipeline.tree_version());
+        assert!(pipeline.needs_update(), "scroll-only turn needs an update");
 
         // re_render's drain (take_pending_scroll) clears the signal.
         assert_eq!(pipeline.runtime.take_pending_scroll(), Some((0.0, 100.0)));
@@ -801,9 +777,9 @@ mod tests {
 
     /// Regression (S5-6b flip): a turn whose ONLY visible effect is a canvas draw
     /// inserts a `CanvasDirty` marker but bumps NO DOM-tree version, so the
-    /// version-delta gate would miss it and the draw would stall until a later
-    /// render. The pixels flush INSIDE `re_render` (`sync_dirty_canvases`), so the
-    /// loop must peek `has_dirty_canvas()`. Proves the peek fires while the DOM
+    /// version term of `PipelineResult::needs_update` would miss it and the draw would
+    /// stall until a later update. The pixels flush INSIDE `re_render`
+    /// (`sync_dirty_canvases`), so the question also peeks `has_dirty_canvas()`. Proves the peek fires while the DOM
     /// version is unchanged.
     #[test]
     fn canvas_only_turn_flags_render_without_dom_version_bump() {
@@ -828,13 +804,9 @@ mod tests {
             "marking a canvas dirty bumps no DOM-tree version"
         );
 
-        // The event-loop render-dirty gate now picks it up where the version-delta
-        // signal alone would not.
-        let needs_render = pipeline.runtime.has_pending_scroll() || pipeline.has_dirty_canvas();
-        assert!(
-            needs_render,
-            "canvas-only turn must schedule re_render via has_dirty_canvas()"
-        );
+        // The document needs an update where the version alone would not say so.
+        pipeline.listed_version = Some(pipeline.tree_version());
+        assert!(pipeline.needs_update(), "canvas-only turn needs an update");
     }
 }
 

@@ -154,7 +154,7 @@ fn renders_of(
 }
 
 fn after_a_frame_load(state: &mut ContentState) {
-    state.re_render();
+    state.page_changed();
     let frame = find_iframe_by_name(state, &"f".into()).unwrap();
     let child = base().join("child").unwrap();
     let mut before = 0;
@@ -207,7 +207,7 @@ fn sends_with_frames(frames: usize) {
             let change = format!("document.getElementById('t').textContent = '{n}'");
             eval(&mut state.pipeline, &change);
             let start = Instant::now();
-            state.re_render();
+            state.page_changed();
             state.send_picture();
             for update in sent(&browser) {
                 picture.apply(update);

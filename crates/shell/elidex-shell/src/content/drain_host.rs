@@ -194,7 +194,7 @@ impl DrainHost for ContentState {
         let outcome = route_window_opens(self, window_opens);
         if outcome.any_effect {
             if outcome.navigated_iframe {
-                self.re_render();
+                self.update_documents();
             }
             self.send_picture();
         }

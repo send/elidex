@@ -84,6 +84,41 @@ impl TurnRender {
 }
 
 impl PipelineResult {
+    /// The version of the document's tree. Each change of the tree gives a new one.
+    pub(crate) fn tree_version(&self) -> u64 {
+        self.dom.inclusive_descendants_version(self.document)
+    }
+
+    /// Whether this document needs an update: the one question for the page, for a frame in
+    /// its thread and for a frame in a thread of its own. If the answer is no, an update
+    /// would have no visible effect (HTML §8.1.7.3 "update the rendering" step 4).
+    pub(crate) fn needs_update(&self) -> bool {
+        self.update_due
+            || self.listed_version != Some(self.tree_version())
+            || self.runtime.has_pending_scroll()
+            || self.has_dirty_canvas()
+            // Only a visible document delivers, so only there does an update end this.
+            || (self.is_visible() && elidex_api_observers::has_unreported_target(&self.dom))
+    }
+
+    /// Run `script` for this document outside a turn. If it changed something that is
+    /// painted, an update is due. A turn has its own baseline ([`Self::run_turn`]).
+    pub(crate) fn with_baseline<R>(&mut self, script: impl FnOnce(&mut Self) -> R) -> R {
+        let mut render = TurnRender::default();
+        render.before_script(self);
+        let result = script(self);
+        self.update_due |= render.needs_render(self);
+        result
+    }
+
+    /// Set the visibility of this document, and return whether it changed. A document that
+    /// becomes visible needs an update: while it was hidden, no layout observer was called.
+    pub(crate) fn set_visible(&mut self, visible: bool) -> bool {
+        let changed = self.dom.set_document_visibility(self.document, visible);
+        self.update_due |= changed && visible;
+        changed
+    }
+
     pub(super) fn render_inputs(&self) -> RenderInputs {
         #[cfg(test)]
         SNAPSHOTS.with(|count| count.set(count.get() + 1));
@@ -109,7 +144,7 @@ impl PipelineResult {
         RenderInputs {
             base: elidex_style::uses_document_base(&self.dom, self.document)
                 .then(|| self.api_base_url()),
-            version: self.dom.inclusive_descendants_version(self.document),
+            version: self.tree_version(),
             viewport: self.viewport,
             focus: elidex_dom_api::focus::current_focus(&self.dom, self.document),
             controls,
@@ -119,7 +154,7 @@ impl PipelineResult {
     pub(super) fn render_changed(&self, before: &RenderInputs) -> bool {
         self.runtime.has_pending_scroll()
             || self.has_dirty_canvas()
-            || self.dom.inclusive_descendants_version(self.document) != before.version
+            || self.tree_version() != before.version
             || before
                 .base
                 .as_ref()

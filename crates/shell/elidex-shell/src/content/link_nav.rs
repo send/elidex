@@ -97,7 +97,7 @@ pub(super) fn perform_link_default_navigation(
                             .and_then(|name| super::iframe::find_iframe_by_name(state, name))
                         {
                             super::iframe::navigate_iframe(state, iframe_entity, &target_url);
-                            state.re_render();
+                            state.update_documents();
                             state.send_picture();
                             return;
                         }

@@ -505,7 +505,7 @@ fn replace_document(
     super::iframe::scan_initial_iframes(state);
     if let Some((x, y)) = restored_scroll {
         state.viewport_scroll.scroll_offset = super::scroll::scroll_offset_from_position((x, y));
-        state.re_render();
+        state.page_changed();
     }
     state.notify_navigation();
 }
@@ -613,10 +613,7 @@ fn same_document_step(
             state.nav_controller.set_current_state(None);
         }
         SameDocStep::Traversal { target_index, .. } => {
-            state
-                .pipeline
-                .dom
-                .set_document_visibility(state.pipeline.document, state.system_visible);
+            state.pipeline.set_visible(state.system_visible);
             state.nav_controller.commit_index(*target_index);
         }
     }
@@ -671,7 +668,7 @@ fn same_document_step(
     if let Some(offset) = offset {
         state.viewport_scroll.scroll_offset = offset;
     }
-    state.re_render();
+    state.page_changed();
     // Ship the scrolled frame + the new title / URL / nav-state (mirrors the
     // normal `Push` path's `notify_navigation`, MINUS the rebuild).
     state.notify_navigation();
@@ -680,12 +677,13 @@ fn same_document_step(
     if let Some(hashchange) =
         (current.fragment() != target.fragment()).then(|| (current.to_string(), target.to_string()))
     {
-        state
-            .pipeline
-            .deliver_history_step_events(HistoryStepEvents {
+        // The update for this step has run already.
+        state.pipeline.with_baseline(|page| {
+            page.deliver_history_step_events(HistoryStepEvents {
                 popstate_state: None,
                 hashchange: Some(hashchange),
             });
+        });
     }
     true
 }
@@ -714,8 +712,8 @@ fn capture_scroll_on_leave(state: &mut ContentState) {
 /// The observable outcome of routing a `window.open` intent batch — what the
 /// caller needs to decide render + "did an action happen".
 pub(crate) struct WindowOpenOutcome {
-    /// A named HIT re-navigated an iframe → OUR render changed, so the caller
-    /// must re-render before flushing the display list.
+    /// A named HIT navigated an iframe, whose new document needs its first update before
+    /// the caller sends.
     pub navigated_iframe: bool,
     /// Any REAL browser effect occurred — a tab was opened (`OpenNewTab`) or an
     /// iframe was navigated — as opposed to every intent being a dropped no-op

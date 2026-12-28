@@ -4,7 +4,7 @@ use super::iframe;
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
     base, build_test_content_state_with_url, iframe_entity, in_process_entry, probe_attr,
-    serve_page,
+    serve_page, take_updates,
 };
 use super::{ContentState, FRAME_INTERVAL};
 use crate::ipc::BrowserToContent;
@@ -213,7 +213,7 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         child.try_recv(),
         Ok(BrowserToIframe::Activate { .. })
     ));
-    state.re_render();
+    state.page_changed();
     for _ in 0..2 {
         let mut last = Instant::now().checked_sub(FRAME_INTERVAL * 3).unwrap();
         child
@@ -711,7 +711,10 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
             "visible: {visible}"
         );
         let painted = format!("{:?}", child.pipeline.display_list) != before;
-        assert!(painted || child.needs_render, "visible: {visible}");
+        assert!(
+            painted || child.pipeline.needs_update(),
+            "visible: {visible}"
+        );
         assert!(painted || !visible, "visible: {visible}");
     }
 }
@@ -728,7 +731,7 @@ fn posted_turns_only_render_changes() {
                 .dom
                 .set_attribute(frame, "srcdoc", "<body>child</body>");
             iframe::rescan_iframes_by_diff(&mut state);
-            state.re_render();
+            state.page_changed();
             let p = if child {
                 let iframe::IframeHandle::InProcess(ip) =
                     &mut state.iframes.get_mut(frame).unwrap().handle
@@ -748,7 +751,7 @@ fn posted_turns_only_render_changes() {
                 ))
                 .outcome
                 .is_ok());
-            crate::RENDER_PASSES.with(|n| n.set(0));
+            take_updates(&mut state);
             let mut last = Instant::now();
             for _ in 0..100 {
                 assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
@@ -767,10 +770,9 @@ fn posted_turns_only_render_changes() {
                 &state.pipeline
             };
             assert!(!p.runtime.has_queued_tasks());
-            let count = crate::RENDER_PASSES.with(std::cell::Cell::get);
             assert_eq!(
-                count,
-                u32::from(mutate) * (1 + u32::from(child)),
+                take_updates(&mut state),
+                (u32::from(mutate && !child), u32::from(mutate && child)),
                 "child={child} mutate={mutate}"
             );
         }
@@ -791,7 +793,7 @@ fn idle_and_timer_turns_skip_control_snapshots() {
             .set_attribute(frame, "srcdoc", "<body><textarea></textarea></body>");
         iframe::rescan_iframes_by_diff(&mut state);
         super::test_support::fire_frame_loads(&mut state);
-        state.re_render();
+        state.page_changed();
         let mut last = Instant::now();
         crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
         assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
@@ -807,11 +809,11 @@ fn idle_and_timer_turns_skip_control_snapshots() {
             &mut state.pipeline
         };
         assert!(p.eval_script("setTimeout(()=>{},0)").outcome.is_ok());
-        crate::RENDER_PASSES.with(|n| n.set(0));
+        take_updates(&mut state);
         assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
         assert_eq!(
-            crate::RENDER_PASSES.with(std::cell::Cell::get),
-            1 + u32::from(child)
+            take_updates(&mut state),
+            (u32::from(!child), u32::from(child))
         );
         assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
     }
@@ -823,11 +825,11 @@ fn later_message_drains_paint_live_values() {
     for generation in [2, 3, 4] {
         let (mut state, _browser) =
             build_test_content_state_with_url("<body><input id=x></body>", base());
-        state.re_render();
+        state.page_changed();
         assert!(state.pipeline.eval_script(&format!(
             "onmessage=e=>{{globalThis.last=e.data;if(e.data<3)postMessage(e.data+1,'*');if(e.data==={generation})document.getElementById('x').value='painted'}};postMessage(0,'*')"
         )).outcome.is_ok());
-        crate::RENDER_PASSES.with(|n| n.set(0));
+        state.pipeline.render_passes = 0;
         // The script's own end ran generation 0. Each turn runs the next one, with one
         // baseline. A paint has checkpoints of its own, which can run one more.
         let mut turns = 0;
@@ -835,7 +837,7 @@ fn later_message_drains_paint_live_values() {
             turns += 1;
             assert!(turns <= 3, "generation {generation}");
             let last = state.pipeline.runtime.eval_f64("last");
-            let painted = crate::RENDER_PASSES.with(std::cell::Cell::get);
+            let painted = state.pipeline.render_passes;
             let now = Instant::now();
             assert_eq!(
                 super::event_loop::idle_wait_timeout(&mut state, now, now),
@@ -845,7 +847,7 @@ fn later_message_drains_paint_live_values() {
             crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
             assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
             let ran = state.pipeline.runtime.eval_f64("last") - last;
-            if crate::RENDER_PASSES.with(std::cell::Cell::get) == painted {
+            if state.pipeline.render_passes == painted {
                 assert_eq!(ran, 1.0, "one generation in a turn");
             } else {
                 assert!(ran >= 1.0, "the turn of a paint");
@@ -866,7 +868,7 @@ fn later_message_drains_paint_live_values() {
             if generation == 4 { "" } else { "painted" }
         );
         assert_eq!(
-            crate::RENDER_PASSES.with(std::cell::Cell::get),
+            state.pipeline.render_passes,
             u32::from(generation != 4),
             "generation {generation}"
         );

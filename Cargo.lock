@@ -2134,6 +2134,7 @@ dependencies = [
  "elidex-a11y",
  "elidex-api-canvas",
  "elidex-api-fetch",
+ "elidex-api-observers",
  "elidex-api-sw",
  "elidex-api-workers",
  "elidex-css",

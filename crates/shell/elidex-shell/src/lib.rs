@@ -237,6 +237,7 @@ fn finish_static_tasks(result: &mut PipelineResult) {
 /// Result of the interactive rendering pipeline.
 ///
 /// Contains all state needed to handle user events and re-render.
+#[allow(clippy::struct_excessive_bools)] // Independent facts of one document.
 pub struct PipelineResult {
     pending_initial_scripts: Option<Vec<elidex_navigation::ResolvedScript>>,
     generation: DocumentGeneration,
@@ -318,6 +319,15 @@ pub struct PipelineResult {
     /// precondition (`#11-async-core-storage-cookiestore`) before a real session
     /// selects them — until then they are exercised by tests only.
     pub engine_mode: EngineMode,
+    /// The version of the tree in the list of the last update. `None`: no update has built
+    /// a list yet. A paint without the settling before it is no update.
+    listed_version: Option<u64>,
+    /// An update is due for a reason that the version does not show. An update clears it
+    /// before it settles, so a reason that is raised later stays for the next one.
+    update_due: bool,
+    /// The updates of this document.
+    #[cfg(test)]
+    render_passes: u32,
 }
 
 struct ScreenRead {
@@ -577,10 +587,9 @@ impl PipelineResult {
     /// Non-consuming peek at whether any `<canvas>` is dirty — the render-dirty
     /// signal for a turn whose only visible effect is a canvas draw. A draw
     /// inserts a `CanvasDirty` marker (HTML §4.12.5) but bumps no DOM-tree
-    /// version, so the event loop's tree-delta render-dirty check would miss it;
-    /// the loop peeks this to schedule `re_render` (whose drain is
-    /// [`sync_dirty_canvases`](Self::sync_dirty_canvases)). Peek, don't consume —
-    /// `re_render` stays the single drain point. Reads the pipeline's own `dom`
+    /// version, so [`needs_update`](Self::needs_update) asks this too. Peek, don't
+    /// consume — an update stays the single drain point
+    /// ([`sync_dirty_canvases`](Self::sync_dirty_canvases)). Reads the pipeline's own `dom`
     /// directly (not through a `with_bound` bracket): the marker is a plain
     /// component read, no JS runs.
     #[must_use]
@@ -595,8 +604,17 @@ impl PipelineResult {
     /// spec order (resize before intersection). `drain_reactions` follows the
     /// bracket contract, draining the microtask + CE reactions the observer
     /// callbacks produced.
-    #[allow(unsafe_code)]
+    ///
+    /// Nothing for a document that is hidden (HTML §8.1.7.3 "update the rendering" step 3
+    /// removes it before steps 16 and 19), nor for one without an observed target.
     pub fn deliver_layout_observations(&mut self) {
+        if self.is_visible() && elidex_api_observers::has_layout_target(&self.dom) {
+            self.with_baseline(Self::call_layout_observers);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn call_layout_observers(&mut self) {
         self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
@@ -716,6 +734,9 @@ impl PipelineResult {
 pub(crate) fn re_render(result: &mut PipelineResult) {
     settle_before_paint(result);
     paint(result);
+    // After the paint: the style pass takes generated content out of the tree and puts it in
+    // again, which gives a new version.
+    result.listed_version = Some(result.tree_version());
 }
 
 /// The part of a render before the paint, which can run script: the mutation records,
@@ -726,12 +747,16 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
 /// fixup runs every update, independent of it. The
 /// shell's former record consumers (focusable-cache invalidation, iframe
 /// add/remove detection) moved to the §4.3.8 version-delta
-/// (`ContentState::last_render_dom_version`), because under the VM flip this flush
+/// (`PipelineResult::listed_version`), because under the VM flip this flush
 /// is usually EMPTY — VM-native mutations write the `EcsDom` directly and never
 /// enter `SessionCore::pending`, so a record stream would starve those consumers.
 pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
+    // First: a reason that is raised from here on stays for the next update.
+    result.update_due = false;
     #[cfg(test)]
-    RENDER_PASSES.with(|n| n.set(n.get() + 1));
+    {
+        result.render_passes += 1;
+    }
     // Flush applies buffered mutations to the DOM. `flush` runs OUTSIDE any
     // batch bracket — it takes `&mut dom`, which the bound `*mut dom` aliasing
     // contract forbids overlapping (§4.1). It returns a flat record stream (a
@@ -783,7 +808,7 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
     // the `EcsDom` directly and leave the flush record stream empty; an idle
     // frame fires nothing (no holder, or a focusable one). Every pipeline
     // funnels through this function, so the parent document, in-process iframes
-    // (`content::iframe::render::re_render_all_iframes`) and OOP iframes
+    // (`content::iframe::render::render_frames`) and OOP iframes
     // (`content::iframe::thread::iframe_thread_main`) each run their own fixup.
     //
     // Position: after this frame's observer delivery above, so a
@@ -791,11 +816,14 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
     // pre-fixup holder as `activeElement`; before style resolution, layout and
     // display-list build, so the listeners' writes and the cleared `FOCUS` bit
     // (`:focus`, caret) show this frame. Not spec order: ResizeObserver delivery
-    // (step 16) runs after this, in `ContentState::re_render`; moving the fixup
-    // after style/layout is obligation O1 on `#11-focusable-area-being-rendered`
+    // (step 16) runs after this, in `PipelineResult::deliver_layout_observations`;
+    // moving the fixup after style/layout is obligation O1 on `#11-focusable-area-being-rendered`
     // (plan docs/plans/2026-11-focus-fixup-canonical-steps.md §8).
     // Listener JS running mid-render → `#11-fixup-author-js-render-phase`.
     crate::content::focus::focus_fixup(result);
+    // A listener of the fixup can focus another control and disable it. The version of this
+    // update includes that change, so the next update has to be asked for here.
+    result.update_due |= elidex_dom_api::focus::focus_needs_fixup(&result.dom, result.document);
 }
 
 /// Re-resolve styles and re-layout, unless the published pass still holds
@@ -902,12 +930,6 @@ pub fn run_url(url_str: &str) -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run_app(&mut app)?;
 
     Ok(())
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Calls of [`settle_before_paint`], one for each render of a page or a frame.
-    static RENDER_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
