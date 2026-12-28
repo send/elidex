@@ -118,6 +118,9 @@ pub struct SessionCore {
 
 /// Rendering owner supplied at document binding. Refresh must not dispatch script.
 pub trait LayoutReader: std::fmt::Debug + Send + Sync {
+    /// Update the fallback URL for synchronous reads in this callback.
+    fn document_url_changed(&mut self, url: &url::Url);
+
     /// Publish current screen geometry and report whether `property` applies to the target's
     /// box (`width`: CSS 2 §10.2; `transform-origin`: CSS Transforms 1 §4), which decides
     /// whether its resolved value is the used value (CSSOM §9).
@@ -136,6 +139,13 @@ impl SessionCore {
     #[must_use]
     pub fn cssom_identity(&self) -> std::sync::Weak<()> {
         std::sync::Arc::downgrade(&self.cssom_identity)
+    }
+
+    /// Keep same-script reads current after a synchronous history write.
+    pub fn document_url_changed(&mut self, url: &url::Url) {
+        if let Some(reader) = self.layout_reader.as_mut() {
+            reader.document_url_changed(url);
+        }
     }
 
     /// Install the current document and viewport inputs before entering script.

@@ -134,7 +134,7 @@ fn prepare_geometry(
             }
         }
     }
-    let resolved = resolve_in_context(&candidates, root, true);
+    let resolved = resolve_in_context(&candidates, root, true, None);
     let winners = resolved.ordinary();
     let mut parent = crate::resolve::build_computed_style(&winners, root, &ctx);
     let font = parent.font_size;
@@ -157,7 +157,7 @@ fn prepare_geometry(
         .iter()
         .filter_map(|&name| boxes.remove(name).map(|entries| (name, entries)))
         .map(|(name, entries)| {
-            let box_style = resolve_in_context(&entries, &parent, false);
+            let box_style = resolve_in_context(&entries, &parent, false, None);
             let mut winners = box_style.ordinary();
             let content = winners
                 .remove("content")
@@ -366,7 +366,7 @@ pub fn prepare_print_style_at_scale(
     let root = crate::walk::preliminary_root(dom, &sheets, &ctx, &media, hints);
     let (mut first, font) = prepare_geometry(&sheets, device, media, &root, 1, false, ctx.viewport);
     let viewport = first.geometry.area().size;
-    crate::apply_document_style(dom, &sheets, hints, viewport, media);
+    crate::apply_document_style(dom, &sheets, hints, viewport, media, None);
     let final_font = dom
         .document_root()
         .and_then(|r| dom.first_element_child(r))

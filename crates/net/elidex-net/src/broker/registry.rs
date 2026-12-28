@@ -42,6 +42,7 @@ struct Row {
     state: State,
     work: Arc<super::work::ClientWork>,
     destinations: Destinations,
+    tables: Vec<Weak<dyn RetirementTable>>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -71,6 +72,7 @@ impl ClientRegistry {
                 state,
                 work: Arc::default(),
                 destinations: Destinations::default(),
+                tables: Vec::new(),
             },
         );
         Some(id)
@@ -224,6 +226,9 @@ impl ClientRegistry {
         let branch = removed.len() > 1;
         let mut affected = HashMap::new();
         for (client_id, row, operations, replies, notices) in removed.into_iter().rev() {
+            for table in row.tables.into_iter().filter_map(|weak| weak.upgrade()) {
+                table.retire();
+            }
             let _ = outbox::flush(replies);
             let _ = outbox::flush(notices);
             for tx in row.destinations.blocking.into_values() {
@@ -253,6 +258,75 @@ impl ClientRegistry {
         }
         for target in affected.into_values() {
             let _ = target.send(NetworkProcessControl::PruneRetired);
+        }
+    }
+}
+
+/// Payloads owned outside the broker. Callbacks run without the registry lock:
+/// an image job may hold its own lock while checking retirement.
+pub trait RetirementTable: Send + Sync {
+    /// Discard queued work and wake the owner after retirement.
+    fn retire(&self);
+    /// Discard unread payloads when the owner leaves, even if a producer is active.
+    fn depart(&self);
+}
+
+/// Observation only. A missing broker still permits local image conversion.
+#[derive(Clone)]
+pub struct NetworkRetirement {
+    registry: ClientRegistry,
+    id: u64,
+}
+
+impl NetworkRetirement {
+    pub(super) fn new(registry: ClientRegistry, id: u64) -> Self {
+        Self { registry, id }
+    }
+
+    /// Whether this client or its issuing scope has been retired.
+    #[must_use]
+    pub fn retired(&self) -> bool {
+        self.id != 0 && !self.registry.live(self.id)
+    }
+
+    /// Register once per table. Late registration immediately retires the table.
+    pub fn register_table<T: RetirementTable + 'static>(
+        &self,
+        table: &Arc<T>,
+    ) -> RetirementRegistration {
+        let weak: Weak<dyn RetirementTable> = Arc::<T>::downgrade(table);
+        if self.id != 0 {
+            let mut rows = self.registry.rows();
+            if let Some(row) = rows.get_mut(&self.id) {
+                row.tables.push(weak.clone());
+            } else {
+                drop(rows);
+                table.retire();
+            }
+        }
+        RetirementRegistration {
+            owner: self.clone(),
+            table: weak,
+        }
+    }
+}
+
+/// Keeps a table registered until its owner leaves.
+#[must_use]
+pub struct RetirementRegistration {
+    owner: NetworkRetirement,
+    table: Weak<dyn RetirementTable>,
+}
+
+impl Drop for RetirementRegistration {
+    fn drop(&mut self) {
+        if let Some(table) = self.table.upgrade() {
+            table.depart();
+        }
+        if self.owner.id != 0 {
+            if let Some(row) = self.owner.registry.rows().get_mut(&self.owner.id) {
+                row.tables.retain(|weak| !weak.ptr_eq(&self.table));
+            }
         }
     }
 }
@@ -359,5 +433,133 @@ mod work_tests {
             assert!(token.is_cancelled());
             assert!(work.start(op).is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod retirement_tests {
+    use super::*;
+    use crate::broker::{issuer::Scope, spawn_network_process, NetworkHandle, RegistrationError};
+    use std::sync::atomic::AtomicBool;
+
+    struct Probe(NetworkRetirement, AtomicBool);
+
+    impl RetirementTable for Probe {
+        fn depart(&self) {
+            assert!(self.0.registry.0.try_lock().is_ok());
+        }
+
+        fn retire(&self) {
+            assert!(self.0.registry.0.try_lock().is_ok());
+            assert!(self.0.retired());
+            assert!(!self.1.swap(true, Ordering::Relaxed));
+        }
+    }
+
+    fn probe(owner: &NetworkRetirement) -> Arc<Probe> {
+        Arc::new(Probe(owner.clone(), AtomicBool::default()))
+    }
+
+    #[test]
+    fn tables_retire_once_outside_the_registration_lock() {
+        let scope = Scope::new(ClientRegistry::default());
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (handle, result) =
+            scope.issue(&Arc::new(tx), None, "timeout", std::time::Duration::ZERO);
+        assert_eq!(result, Err(RegistrationError::Timeout));
+        let owner = handle.retirement();
+        assert!(!owner.retired());
+        let removed = probe(&owner);
+        drop(owner.register_table(&removed));
+        assert!(owner.registry.rows()[&owner.id].tables.is_empty());
+        let live = probe(&owner);
+        let _registration = owner.register_table(&live);
+        scope.end();
+        scope.end();
+        let late = probe(&owner);
+        let _late = owner.register_table(&late);
+        assert!(!removed.1.load(Ordering::Relaxed));
+        assert!(live.1.load(Ordering::Relaxed));
+        assert!(late.1.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn failed_registration_observes_the_tab_until_it_ends() {
+        let scope = Scope::new(ClientRegistry::default());
+        let (tx, rx) = crossbeam_channel::unbounded();
+        drop(rx);
+        let (failed, result) =
+            scope.issue(&Arc::new(tx), None, "closed", std::time::Duration::ZERO);
+        assert_eq!(result, Err(RegistrationError::Disconnected));
+        let owner = failed.retirement();
+        assert!(!owner.retired());
+        scope.end();
+        assert!(owner.retired());
+        assert!(!NetworkHandle::disconnected().retirement().retired());
+    }
+
+    #[test]
+    fn registering_after_client_removal_retires_immediately() {
+        let broker = spawn_network_process(crate::NetClient::new());
+        let (_root, handle) = broker.create_root();
+        let owner = handle.retirement();
+        drop(handle);
+        let late = probe(&owner);
+        let _registration = owner.register_table(&late);
+        assert!(late.1.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn sibling_departure_spares_the_table_but_broker_exit_retires_it() {
+        let broker = spawn_network_process(crate::NetClient::new());
+        let (_root, handle) = broker.create_root();
+        let owner = handle.retirement();
+        let live = probe(&owner);
+        let _registration = owner.register_table(&live);
+        drop(handle.create_sibling_handle());
+        assert!(!live.1.load(Ordering::Relaxed));
+        broker.shutdown();
+        assert!(live.1.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn consume_rejects_success_before_the_first_external_callback_returns() {
+        use crate::broker::FetchEvent;
+        struct Reader(delivery::Deliveries, FetchId, AtomicBool);
+        impl RetirementTable for Reader {
+            fn depart(&self) {}
+            fn retire(&self) {
+                assert!(
+                    matches!(self.0.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == self.1 && e == "aborted")
+                );
+                self.2.store(true, Ordering::Relaxed);
+            }
+        }
+        let registry = ClientRegistry::default();
+        let root = registry.root().unwrap();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let control = Arc::new(tx);
+        let client = registry.reserve(root, &control).unwrap();
+        assert!(registry.publish(
+            client,
+            std::time::Instant::now() + std::time::Duration::from_secs(3)
+        ));
+        let (publisher, events) = delivery::channel();
+        let id = FetchId::next();
+        events.reserve(id);
+        publisher
+            .send(FetchEvent::Response(
+                id,
+                Ok(super::super::tests::ok_response()),
+            ))
+            .unwrap();
+        registry
+            .with_client(client, |dest| dest.subscriber = Some(publisher))
+            .unwrap();
+        let observer = NetworkRetirement::new(registry.clone(), client);
+        let reader = Arc::new(Reader(events, id, AtomicBool::default()));
+        let _registration = observer.register_table(&reader);
+        registry.retire(root);
+        assert!(reader.2.load(Ordering::Relaxed));
     }
 }

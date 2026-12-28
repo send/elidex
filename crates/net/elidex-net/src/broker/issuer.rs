@@ -108,6 +108,19 @@ impl Drop for Branch {
 #[derive(Clone, Debug)]
 pub(super) struct Scope(Arc<Branch>);
 
+impl NetworkHandle {
+    /// Observe this client, or the issuing scope after a failed registration.
+    #[must_use]
+    pub fn retirement(&self) -> super::NetworkRetirement {
+        let id = if self.client_id == 0 {
+            self.scope.0.id
+        } else {
+            self.client_id
+        };
+        super::NetworkRetirement::new(self.scope.registry().clone(), id)
+    }
+}
+
 impl Scope {
     pub(super) fn disconnected() -> Self {
         Self(Arc::new(Branch {
@@ -215,6 +228,12 @@ impl Scope {
     ) -> (NetworkHandle, Result<(), RegistrationError>) {
         let pending = super::renderer::Pending::default();
         let (response_tx, response_rx) = pending.channel();
+        let failed = |error| {
+            let (mut handle, result) = rejected(error);
+            handle.scope = self.clone();
+            handle.control_tx = control.clone();
+            (handle, result)
+        };
         let Ok(registration) = self.0.registry.start(
             parent.unwrap_or(self.0.id),
             control,
@@ -222,19 +241,12 @@ impl Scope {
             label,
             timeout,
         ) else {
-            return rejected(RegistrationError::Disconnected);
+            return failed(RegistrationError::Disconnected);
         };
         let client_id = registration.id();
         let sender = match registration.receive() {
             Ok(sender) => sender,
-            Err(error) => {
-                let (mut failed, result) = rejected(error);
-                if self.live() {
-                    failed.scope = self.clone();
-                    failed.control_tx = control.clone();
-                }
-                return (failed, result);
-            }
+            Err(error) => return failed(error),
         };
         (
             NetworkHandle {

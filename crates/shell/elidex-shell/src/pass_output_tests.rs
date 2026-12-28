@@ -424,7 +424,7 @@ fn a3_the_text_of_a_contents_element_has_its_color() {
 fn probe_keeps_the_box_of(children: &str) {
     let html = |wrapper: &str| {
         format!(
-            "<div style='columns:2;column-fill:auto;height:100px;width:200px;line-height:20px'>\
+            "<div style='columns:2;column-gap:0;column-fill:auto;height:100px;width:200px;line-height:20px'>\
              <div style='{wrapper}'>{children}</div></div>"
         )
     };

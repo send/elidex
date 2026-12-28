@@ -43,14 +43,18 @@ fn register(dom: &mut EcsDom, inputs: &mut [ImageSource]) -> Entity {
 fn publish(main: &NetworkHandle, inputs: &mut [ImageSource]) -> (EcsDom, Vec<Row>) {
     let mut dom = EcsDom::new();
     let document = register(&mut dom, inputs);
-    let rows = Driver::new().drive(&mut dom, main, Parsed::new(document, &page(), inputs));
+    let rows = Driver::new(main.retirement()).drive(
+        &mut dom,
+        main,
+        Parsed::new(document, &page(), inputs),
+    );
     (dom, rows)
 }
 
 fn test_driver(dom: &mut EcsDom, names: &[&str]) -> Driver {
     let mut inputs = sources(names);
     let document = register(dom, &mut inputs);
-    let mut driver = Driver::new();
+    let mut driver = Driver::new(NetworkHandle::disconnected().retirement());
     driver.manual = true;
     let batch = ParsedImageBatch::new(document, &page());
     for (representative, input) in inputs.iter().enumerate() {
@@ -152,8 +156,9 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
         .unwrap();
     for inline in [false, true] {
         let (tx, rx) = crossbeam_channel::unbounded();
+        let jobs = cpu::Jobs::new(NetworkHandle::disconnected().retirement(), tx);
         for (row, input) in [Input::Panic, Input::Body(png())].into_iter().enumerate() {
-            let task = Task::new(input, row, tx.clone());
+            let task = Task::new(&jobs, input, row).unwrap();
             if inline {
                 pool.install(|| {
                     cpu::available()
@@ -171,7 +176,9 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
             }
             let event = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
             assert!(matches!(event(),Event::Started(i) if i==row));
-            assert!(matches!(event(),Event::Finished(i,img) if i==row && img.is_some()==(row==1)));
+            assert!(
+                matches!(event(),Event::Finished(i) if i==row && jobs.image(i).is_some()==(row==1))
+            );
         }
         assert!(rx.is_empty());
     }
@@ -300,7 +307,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     );
     assert!(driver.transport.subscription.is_none());
     assert_eq!(driver.positions, 1);
-    assert!(driver.tasks.contains_key(&0));
+    assert!(driver.tasks.iter().any(|task| task.row == 0));
     assert_eq!(driver.rows[0].http_error, Some(404));
     assert_eq!(
         driver.rows[1].fetch_error.as_deref(),
@@ -327,7 +334,12 @@ fn a_worker_start_releases_a_position_before_completion() {
         );
     }
     assert_eq!(driver.positions, WINDOW);
-    let task = driver.tasks[&0].clone();
+    let task = driver
+        .tasks
+        .iter()
+        .find(|task| task.row == 0)
+        .unwrap()
+        .clone();
     rayon::spawn(move || {
         cpu::available().recv().unwrap();
         task.run(cpu::Permit);
@@ -344,7 +356,7 @@ fn a_worker_start_releases_a_position_before_completion() {
     release.send(()).unwrap();
     assert!(matches!(
         driver.rx.recv_timeout(Duration::from_secs(60)),
-        Ok(Event::Finished(0, None))
+        Ok(Event::Finished(0))
     ));
 }
 
@@ -451,7 +463,7 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
             .transport
             .expire(deadline + Duration::from_millis(100))
             .is_empty());
-        assert!(driver.tasks.contains_key(&0));
+        assert!(driver.tasks.iter().any(|task| task.row == 0));
     }
 }
 
@@ -518,7 +530,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
             Progress::Runnable
         ));
     }
-    assert!(driver.tasks.contains_key(&1));
+    assert!(driver.tasks.iter().any(|task| task.row == 1));
     assert_eq!(driver.positions, 2);
     let late = driver.transport.id_for(0);
     driver.step(&mut dom, &main, &mut parsed, 1);
@@ -534,7 +546,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
         driver.rows[0].fetch_error.as_deref(),
         Some("request timed out")
     );
-    assert!(!driver.tasks.contains_key(&0));
+    assert!(!driver.tasks.iter().any(|task| task.row == 0));
 }
 
 #[test]
@@ -551,7 +563,7 @@ fn disconnected_submissions_yield_even_between_rejection_and_publication() {
     let base = page();
     let mut parsed = Parsed::new(document, &base, &inputs);
     let main = NetworkHandle::disconnected();
-    let mut driver = Driver::new();
+    let mut driver = Driver::new(main.retirement());
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.positions, 1);
     assert_eq!(driver.failures.len(), 1);
@@ -619,7 +631,7 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     let base = page();
     let mut parsed = Parsed::new(document, &base, &inputs);
     let main = NetworkHandle::mock_with_responses(vec![]);
-    let mut driver = Driver::new();
+    let mut driver = Driver::new(main.retirement());
     let (tx, rx) = crossbeam_channel::unbounded();
     driver.events = Some(rx);
     driver.step(&mut dom, &main, &mut parsed, 1);
@@ -708,4 +720,171 @@ fn owner_stops_taking_permits_between_claim_and_start() {
         driver.receive(true),
         Some(Notice::Cpu(Event::Started(0)))
     ));
+}
+
+#[test]
+fn root_end_wakes_publication_while_the_last_decoder_is_running() {
+    let _serial = cpu::serial();
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (root, main) = process.create_root();
+    let mut driver = Driver::new(main.retirement());
+    let (release, blocked) = crossbeam_channel::bounded(1);
+    driver.positions = 1;
+    driver.enqueue(0, Input::Block(blocked));
+    let start = driver.rx.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(matches!(start, Event::Started(0)));
+    let mut dom = EcsDom::new();
+    driver.apply(&mut dom, Notice::Cpu(start));
+    let (ready, wait) = crossbeam_channel::bounded(1);
+    let (done, returned) = crossbeam_channel::bounded(1);
+    let thread = std::thread::spawn(move || {
+        let mut world = EcsDom::new();
+        let base = page();
+        let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
+        assert!(matches!(
+            driver.step(&mut world, &main, &mut parsed, BUDGET),
+            Progress::Waiting
+        ));
+        ready.send(()).unwrap();
+        let notice = driver.receive(true).unwrap();
+        assert!(matches!(notice, Notice::Cpu(Event::Retired)));
+        driver.apply(&mut world, notice);
+        assert!(matches!(
+            driver.step(&mut world, &main, &mut parsed, BUDGET),
+            Progress::Done
+        ));
+        done.send(()).unwrap();
+    });
+    wait.recv_timeout(Duration::from_secs(60)).unwrap();
+    let (ended, end_notice) = crossbeam_channel::bounded(1);
+    let closer = std::thread::spawn(move || {
+        root.end();
+        ended.send(()).unwrap();
+        process
+    });
+    end_notice.recv_timeout(Duration::from_secs(60)).unwrap();
+    let process = closer.join().unwrap();
+    returned.recv_timeout(Duration::from_secs(60)).unwrap();
+    thread.join().unwrap();
+    release.send(()).unwrap();
+    let take = || {
+        cpu::available()
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap();
+        cpu::Permit
+    };
+    drop([take(), take()]);
+    process.shutdown();
+}
+
+#[test]
+fn root_end_releases_queued_bodies_and_unread_pixels() {
+    let _serial = cpu::serial();
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (root, main) = process.create_root();
+    let mut driver = Driver::new(main.retirement());
+    driver.manual = true;
+    let owner = Arc::new(vec![1u8; 4]);
+    let weak = Arc::downgrade(&owner);
+    driver.enqueue(
+        0,
+        Input::Pixels(elidex_ecs::ImageData {
+            width: 1,
+            height: 1,
+            pixels: elidex_ecs::Blob::new(owner),
+        }),
+    );
+    cpu::available()
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap();
+    driver
+        .tasks
+        .iter()
+        .find(|task| task.row == 0)
+        .unwrap()
+        .run(cpu::Permit);
+    assert!(matches!(driver.rx.try_recv(), Ok(Event::Started(0))));
+    let body = png();
+    driver.enqueue(1, Input::Body(body.clone()));
+    assert!(!body.is_unique());
+    assert!(weak.upgrade().is_some());
+    root.end();
+    assert!(weak.upgrade().is_none());
+    assert!(body.is_unique());
+    let Event::Finished(0) = driver.rx.try_recv().unwrap() else {
+        panic!("missing completion")
+    };
+    assert!(driver.jobs.image(0).is_none());
+    assert!(matches!(driver.rx.try_recv(), Ok(Event::Retired)));
+    driver.enqueue(2, Input::Local(page()));
+    assert!(!driver.tasks.iter().any(|task| task.row == 2));
+    cpu::available()
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap();
+    driver
+        .tasks
+        .iter()
+        .find(|task| task.row == 1)
+        .unwrap()
+        .run(cpu::Permit);
+    assert!(driver.rx.is_empty());
+    process.shutdown();
+}
+
+#[test]
+fn ending_many_documents_releases_all_queued_inputs() {
+    let _serial = cpu::serial();
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (root, main) = process.create_root();
+    let take = || {
+        cpu::available()
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap();
+        cpu::Permit
+    };
+    let permits = [take(), take()];
+    let body = png();
+    let mut documents = Vec::new();
+    for _ in 0..101 {
+        let mut driver = Driver::new(main.retirement());
+        for row in 0..WINDOW {
+            driver.enqueue(row, Input::Body(body.clone()));
+        }
+        documents.push(driver);
+    }
+    assert!(!body.is_unique());
+    let start = Instant::now();
+    root.end();
+    assert!(body.is_unique());
+    drop(documents);
+    eprintln!("101 documents, 606 queued inputs: {:?}", start.elapsed());
+    drop(permits);
+    process.shutdown();
+}
+
+#[test]
+fn retired_document_does_not_return_a_pending_attempt() {
+    let _serial = cpu::serial();
+    let process = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
+    let (root, main) = process.create_root();
+    let mut dom = EcsDom::new();
+    let mut inputs = sources(&["data:,first"]);
+    let document = register(&mut dom, &mut inputs);
+    let base = page();
+    let mut driver = Driver::new(main.retirement());
+    driver.manual = true;
+    let mut parsed = Parsed::new(document, &base, &inputs);
+    driver.step(&mut dom, &main, &mut parsed, 1);
+    assert_eq!(driver.tasks.len(), 1);
+    root.end();
+    assert!(matches!(
+        driver.step(&mut dom, &main, &mut parsed, 1),
+        Progress::Done
+    ));
+    let batch = ParsedImageBatch::new(document, &base);
+    assert!(dom
+        .bind_parsed_image(&batch, inputs[0].entity, &inputs[0].src)
+        .unwrap()
+        .is_some());
+    process.shutdown();
 }

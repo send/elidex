@@ -87,7 +87,9 @@ mod table;
 mod text;
 mod writing_mode;
 
-pub use box_model::{BorderSide, BorderStyle, BoxSizing, ContentItem, ContentValue, Dimension};
+pub use box_model::{
+    BorderSide, BorderStyle, BoxSizing, ContentItem, ContentValue, Dimension, Gap,
+};
 pub use columns::{is_multicol, ColumnFill, ColumnSpan, MulticolInfo};
 pub use display::{Display, Overflow, Position, ViewportOverflow};
 pub use flex::{
@@ -278,11 +280,11 @@ pub struct ComputedStyle {
     /// Opacity (0.0–1.0). Initial: 1.0.
     pub opacity: f32,
 
-    // --- Flex gap properties (non-inherited) ---
-    /// Row gap (computed value — may contain percentages). Initial: 0.
-    pub row_gap: Dimension,
-    /// Column gap (computed value — may contain percentages). Initial: 0.
-    pub column_gap: Dimension,
+    // --- Gap properties (non-inherited) ---
+    /// Row gap. Initial: normal.
+    pub row_gap: Gap,
+    /// Column gap. Initial: normal.
+    pub column_gap: Gap,
 
     // --- Alignment safety (non-inherited) ---
     /// Justify-content alignment safety. `None` preserves an omitted modifier.
@@ -549,9 +551,9 @@ impl Default for ComputedStyle {
             border_radii: [0.0; 4],
             opacity: 1.0,
 
-            // Flex gap
-            row_gap: Dimension::ZERO,
-            column_gap: Dimension::ZERO,
+            // Gaps
+            row_gap: Gap::Normal,
+            column_gap: Gap::Normal,
 
             // Flex container
             flex_direction: FlexDirection::default(),

@@ -211,7 +211,7 @@ fn subgrid_uses_own_gap() {
                 grid_template_rows: GridTrackList::Explicit(TrackSection::from_tracks(vec![
                     TrackSize::Auto,
                 ])),
-                column_gap: Dimension::Length(10.0),
+                column_gap: elidex_plugin::Gap::Value(Dimension::Length(10.0)),
                 ..Default::default()
             },
         )
@@ -228,7 +228,7 @@ fn subgrid_uses_own_gap() {
                 grid_template_columns: GridTrackList::Subgrid { line_names: vec![] },
                 grid_column_start: GridLine::Line(1),
                 grid_column_end: GridLine::Line(4),
-                column_gap: Dimension::Length(20.0),
+                column_gap: elidex_plugin::Gap::Value(Dimension::Length(20.0)),
                 ..Default::default()
             },
         )

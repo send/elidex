@@ -68,6 +68,7 @@ pub use handle::{
     spawn_network_process, try_spawn_network_process, NetworkHandle, NetworkProcessHandle,
 };
 pub use issuer::NetworkRoot;
+pub use registry::{NetworkRetirement, RetirementRegistration, RetirementTable};
 
 // ---------------------------------------------------------------------------
 // ID types

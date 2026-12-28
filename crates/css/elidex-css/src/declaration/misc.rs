@@ -3,7 +3,7 @@
 //! border-spacing, background).
 
 use cssparser::{Parser, Token};
-use elidex_plugin::{css_resolve::line_width, CssValue, LengthUnit, TextDecorationLine};
+use elidex_plugin::{css_resolve::line_width, CssValue, TextDecorationLine};
 
 use elidex_plugin::css_resolve::strict::{
     parse_length_or_percentage, parse_non_negative_length_or_percentage, parse_scalar_box_length,
@@ -214,14 +214,18 @@ pub(super) fn parse_text_align(input: &mut Parser) -> Vec<Declaration> {
 
 // --- Gap properties ---
 
-/// Parse a gap value: `normal` (→ 0px for flex) or a non-negative length/percentage.
-pub(super) fn parse_gap_value(input: &mut Parser) -> Result<CssValue, ()> {
-    // `normal` keyword → 0px for flex containers (CSS Box Alignment §8).
-    if let Ok(val) = try_keyword_value(input, "normal", &CssValue::Length(0.0, LengthUnit::Px)) {
-        return Ok(val);
+/// CSS Gaps 1 §2.1. Keep normal distinct from an explicit zero.
+///
+/// # Errors
+/// Returns an error for an invalid gap component.
+pub fn parse_gap_value(input: &mut Parser) -> Result<CssValue, elidex_plugin::ParseError> {
+    if input
+        .try_parse(|i| i.expect_ident_matching("normal"))
+        .is_ok()
+    {
+        return Ok(CssValue::Keyword("normal".into()));
     }
-    // Reject negative gap values (CSS Box Alignment §8).
-    parse_non_negative_length_or_percentage(input)
+    elidex_plugin::css_resolve::parse_non_negative_length_or_percentage(input)
 }
 
 /// Parse the `gap` shorthand: 1 value → both row-gap and column-gap,
@@ -229,7 +233,7 @@ pub(super) fn parse_gap_value(input: &mut Parser) -> Result<CssValue, ()> {
 pub(super) fn parse_gap_shorthand(input: &mut Parser) -> Vec<Declaration> {
     input
         .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let row = parse_gap_value(i)?;
+            let row = parse_gap_value(i).map_err(|_| ())?;
             let col = i.try_parse(parse_gap_value).unwrap_or(row.clone());
             Ok(vec![
                 Declaration::new("row-gap", row),
