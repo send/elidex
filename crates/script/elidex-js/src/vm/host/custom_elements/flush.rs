@@ -50,6 +50,7 @@ impl VmInner {
             .as_deref()
             .is_some_and(|h| h.ce_element_queues.defer_above(mark))
         {
+            self.schedule_pending_notifications();
             self.microtask_queue
                 .push_back(crate::vm::natives_promise::Microtask::InvokeBackupReactions);
         }

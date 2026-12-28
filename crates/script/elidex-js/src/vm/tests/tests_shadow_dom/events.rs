@@ -1,5 +1,5 @@
 //! `slotchange` microtask delivery + lifecycle (unbind clear of
-//! wrappers / signals / pending microtask) + R-loop regression
+//! wrappers / pending microtask) + R-loop regression
 //! tests for the safety / spec edges Copilot surfaced.  See
 //! [`super`] for shared helpers.
 
@@ -85,8 +85,12 @@ fn named_assignment_with_unchanged_membership_does_not_signal() {
          host.appendChild(c); \
          var sr = host.attachShadow({mode: 'open'}); \
          var slot = document.createElement('slot'); \
-         sr.append(slot); \
-         slot.addEventListener('slotchange', function () { globalThis.fired += 1; }); \
+         sr.append(slot);",
+    )
+    .unwrap();
+    // Finish the initial named assignment before testing the no-op.
+    vm.eval(
+        "slot.addEventListener('slotchange', function () { globalThis.fired += 1; }); \
          slot.assign(c);",
     )
     .unwrap();
@@ -202,7 +206,7 @@ fn slotchange_signal_during_dispatch_runs_in_same_drain() {
 #[test]
 fn slotchange_ordered_in_microtask_queue_at_signal_time() {
     // R5 finding #4: the `NotifyMutationObservers` microtask is
-    // enqueued at signal time (inside `signal_slot_change`), not at
+    // enqueued at signal time, not at
     // drain-tail.  A `Promise.then(cb)` registered AFTER the
     // `slot.assign()` observes the post-slotchange state; one
     // registered BEFORE the assign still fires first.
@@ -556,18 +560,6 @@ fn create_element_wrapper_unbound_cache_hit_returns_the_retained_wrapper() {
 
 #[test]
 fn unbind_clears_pending_notify_mutation_observers_microtask() {
-    // R9 finding #1: a queued `NotifyMutationObservers` microtask
-    // must NOT survive `Vm::unbind`.  If it did, a fresh signal
-    // after rebind would dispatch behind any Promise microtasks
-    // queued in the new tick (wrong ordering).
-    //
-    // The eval-based path can't exercise this because `vm.eval`
-    // drains the microtask queue at its post-script checkpoint —
-    // the queue is empty before `unbind()` runs and the assertion
-    // is trivially true (R11 finding #2 gate-disabled regression).
-    // Instead, queue the signal directly via `signal_slot_change`
-    // (no drain), assert the task IS present, then unbind, then
-    // assert it's gone.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -576,37 +568,222 @@ fn unbind_clears_pending_notify_mutation_observers_microtask() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    // Use the document entity itself as the signal target —
-    // `signal_slot_change` is content-agnostic (just appends an
-    // Entity to the queue and coalesces the microtask).  The
-    // unbind-clear path doesn't care whether the entity is a real
-    // <slot> tag.
-    vm.inner.signal_slot_change(doc);
-    assert!(
-        vm.inner.microtask_queue.iter().any(|t| matches!(
-            t,
-            super::super::super::natives_promise::Microtask::NotifyMutationObservers
-        )),
-        "signal_slot_change must enqueue NotifyMutationObservers before unbind"
-    );
-    assert!(
-        vm.inner.mutation_observer_microtask_queued,
-        "coalescing flag should be set after signal"
-    );
+    vm.eval(&format!(
+        "{MANUAL_SLOT_PRELUDE}
+        globalThis.fired = 0;
+        slot.addEventListener('slotchange', () => globalThis.fired++);
+        globalThis.change = () => slot.assign(child);"
+    ))
+    .unwrap();
+    let JsValue::Object(change) = vm.eval("change").unwrap() else {
+        panic!()
+    };
+    vm.call(change, JsValue::Undefined, &[]).unwrap();
+    let tasks = |vm: &Vm| {
+        vm.inner
+            .microtask_queue
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t,
+                    super::super::super::natives_promise::Microtask::NotifyMutationObservers
+                )
+            })
+            .count()
+    };
+    assert_eq!(tasks(&vm), 1);
+    assert!(vm.inner.mutation_observer_microtask_queued);
     vm.unbind();
-    assert!(
-        !vm.inner.microtask_queue.iter().any(|t| matches!(
-            t,
-            super::super::super::natives_promise::Microtask::NotifyMutationObservers
-        )),
-        "queued NotifyMutationObservers microtask must NOT survive unbind"
-    );
-    assert!(
-        !vm.inner.mutation_observer_microtask_queued,
-        "coalescing flag should be cleared on unbind"
-    );
-    assert!(
-        vm.inner.pending_slot_change_signals.is_empty(),
-        "signal-slots set should be cleared on unbind"
-    );
+    assert_eq!(tasks(&vm), 0);
+    assert!(!vm.inner.mutation_observer_microtask_queued);
+    assert!(dom.has_signal_slots());
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(tasks(&vm), 1);
+    vm.inner.drain_microtasks();
+    assert_eq!(vm.eval("fired").unwrap(), JsValue::Number(1.0));
+    vm.unbind();
+    assert!(!dom.has_signal_slots());
+}
+
+#[test]
+fn slotchange_named_and_fallback_reserve_in_order() {
+    super::super::super::test_helpers::with_page(|vm| {
+        vm.eval(
+            r#"
+            var log = "", host = document.createElement("div");
+            document.body.appendChild(host);
+            var shadow = host.attachShadow({mode:"open"});
+            var named = document.createElement("slot"), fallback = document.createElement("slot");
+            named.name = "one"; shadow.appendChild(named); shadow.appendChild(fallback);
+            named.addEventListener("slotchange", () => log += "N");
+            fallback.addEventListener("slotchange", () => log += "F");
+            var x = document.createElement("span"); x.setAttribute("slot","one");
+            Promise.resolve().then(() => log += "P");
+            host.appendChild(x);
+            Promise.resolve().then(() => log += "Q");
+            fallback.appendChild(document.createTextNode("fallback"));
+            host.removeChild(x); host.appendChild(x);
+        "#,
+        )
+        .unwrap();
+        assert_eq!(vm.eval("log === 'PNFQ'").unwrap(), JsValue::Boolean(true));
+    });
+}
+
+#[test]
+fn slotchange_mixed_sources_share_one_ordered_set() {
+    for (writes, expected) in [
+        ("slot.assign(child); other.appendChild(x);", "MA"),
+        ("other.appendChild(x); slot.assign(child);", "AM"),
+    ] {
+        super::super::super::test_helpers::with_page(|vm| {
+            vm.eval(&format!(
+                r#"{MANUAL_SLOT_PRELUDE}
+                var other = document.createElement("div"), x = document.createElement("span");
+                var auto = document.createElement("slot"), log = "";
+                other.attachShadow({{mode:"open"}}).appendChild(auto);
+                auto.addEventListener("slotchange", () => log += "A");
+                slot.addEventListener("slotchange", () => log += "M");
+                {writes}
+                slot.assign(child);
+                if (slot.assignedNodes()[0] !== child) throw Error("assignment");
+            "#
+            ))
+            .unwrap();
+            assert_eq!(
+                vm.eval(&format!("log === '{expected}'")).unwrap(),
+                JsValue::Boolean(true)
+            );
+        });
+    }
+}
+
+#[test]
+fn slotchange_snapshot_precedes_observer_reentry() {
+    super::super::super::test_helpers::with_page(|vm| {
+        vm.eval(
+            r#"
+            var log = "", host = document.createElement("div");
+            var slot = document.createElement("slot");
+            host.attachShadow({mode:"open"}).appendChild(slot);
+            slot.addEventListener("slotchange", () => log += "S");
+            var mo = new MutationObserver(() => {
+                log += "M"; mo.disconnect(); host.innerHTML = "<b></b>";
+            });
+            mo.observe(host, { childList:true });
+            Promise.resolve().then(() => log += "P");
+            host.appendChild(document.createElement("i"));
+            Promise.resolve().then(() => log += "Q");
+        "#,
+        )
+        .unwrap();
+        assert_eq!(vm.eval("log === 'PMSQS'").unwrap(), JsValue::Boolean(true));
+    });
+}
+
+#[test]
+fn slotchange_checkpoint_and_release_cover_direct_writes() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        r#"
+        var host = document.createElement("section"), count = 0;
+        document.body.appendChild(host);
+        var slot = document.createElement("slot");
+        host.attachShadow({mode:"open"}).appendChild(slot);
+        slot.addEventListener("slotchange", () => count++);
+    "#,
+    )
+    .unwrap();
+    vm.unbind();
+    let host = dom.query_by_tag("section")[0];
+    let write = |dom: &mut EcsDom| {
+        let child = dom.create_element_ownerless_fixture("b", Attributes::default());
+        assert!(dom.append_child(host, child));
+        assert!(dom.has_signal_slots());
+    };
+    write(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.inner.drain_microtasks();
+    assert_eq!(vm.eval("count").unwrap(), JsValue::Number(1.0));
+    write(vm.inner.host_data.as_deref_mut().unwrap().dom());
+    assert!(!vm.inner.mutation_observer_microtask_queued);
+    vm.inner.drain_microtasks();
+    assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
+    write(vm.inner.host_data.as_deref_mut().unwrap().dom());
+    vm.teardown_document();
+    assert!(!dom.has_signal_slots());
+}
+
+#[test]
+fn slotchange_range_and_markup_reserve_before_later_promises() {
+    super::super::super::test_helpers::with_page(|vm| {
+        vm.eval(
+            r#"
+            var host = document.createElement("section"), log = "";
+            document.body.appendChild(host);
+            var slot = document.createElement("slot");
+            host.attachShadow({mode:"open"}).appendChild(slot);
+            slot.addEventListener("slotchange", () => log += "S");
+            var range = document.createRange();
+            range.setStart(host, 0);
+            Promise.resolve().then(() => log += "P");
+            range.insertNode(document.createElement("b"));
+            Promise.resolve().then(() => log += "Q");
+        "#,
+        )
+        .unwrap();
+        assert_eq!(vm.eval("log === 'PSQ'").unwrap(), JsValue::Boolean(true));
+        vm.eval(
+            r#"
+            log = "";
+            Promise.resolve().then(() => log += "P");
+            host.innerHTML = "<i></i>";
+            Promise.resolve().then(() => log += "Q");
+        "#,
+        )
+        .unwrap();
+        assert_eq!(vm.eval("log === 'PSQ'").unwrap(), JsValue::Boolean(true));
+    });
+}
+
+#[test]
+fn slotchange_skips_destroyed_slots_after_index_reuse() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let root = retained_shadow_root(&mut vm, &mut session, &mut dom, doc);
+    let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    assert!(dom.append_child(root, slot));
+    let child = dom.create_element_ownerless_fixture("i", Attributes::default());
+    assert!(dom.append_child(slot, child));
+    assert!(dom.has_signal_slots());
+    assert!(dom.destroy_entity(slot));
+    let reuse = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    assert_eq!(reuse.id(), slot.id());
+    assert_ne!(reuse, slot);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(reuse);
+    vm.set_global("replacement", JsValue::Object(wrapper));
+    vm.eval("var count = 0; replacement.addEventListener('slotchange', () => count++);")
+        .unwrap();
+    assert_eq!(vm.eval("count").unwrap(), JsValue::Number(0.0));
+    vm.unbind();
+    assert!(!dom.has_signal_slots());
 }

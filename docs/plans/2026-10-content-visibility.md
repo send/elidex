@@ -743,7 +743,7 @@ CV-focus-1, so all of them wait on A2c, which has no driver (R1b-8).
   `#11-event-path-window-missing`, a hard order edge (§8): P2 extends the one *get the parent*
   that slot's PR leaves (re-ground).
 - **P2-R4** (R3/R4) `slotchange` order and one channel from every source (*assign slottables* 2; *insert* 7.5; *remove* 9;
-  *move* 15, 23), out-of-bracket writers included; reuse of `pending_slot_change_signals` (B25). **P2-R5** (R4) host
+  *move* 15, 23), out-of-bracket writers included; one ordered signal set in `EcsDom` (B25). **P2-R5** (R4) host
   pseudo-element entities (`composed_children(host)` omits them, `shadow.rs:529-537`): order decided at `516c5bd5` on
   css-pseudo-4 §4.1 (`#generated-content`) + css-shadow-1 §4.1 (`#flattening`); guarded by P2-3/C26.
 - **P2-R6** a UA rule's re-derivation point vs *insert*'s insertion steps (7.7.1) and children changed steps (9), a P1 × P2

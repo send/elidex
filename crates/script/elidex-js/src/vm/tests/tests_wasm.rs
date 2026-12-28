@@ -1051,6 +1051,10 @@ fn start_function_uses_the_document_binding() {
     vm.unbind();
 }
 fn guest_mutation(body: &str, script: &str) -> JsValue {
+    guest_mutation_then(body, script, None)
+}
+
+fn guest_mutation_then(body: &str, script: &str, after: Option<&str>) -> JsValue {
     let bytes = wat::parse_str(format!(
         r#"(module
         (import "elidex" "get_document" (func $doc (result i64)))
@@ -1078,8 +1082,27 @@ fn guest_mutation(body: &str, script: &str) -> JsValue {
         var mo = new MutationObserver(function() {{ }});
         {script}
     "#)).unwrap();
+    let result = after.map_or(result, |check| vm.eval(check).unwrap());
     vm.unbind();
     result
+}
+
+#[test]
+fn guest_slotchange_survives_a_trap_without_an_observer() {
+    let result = guest_mutation_then(
+        r"(call $append (call $find (call $doc) (i32.const 4) (i32.const 1)) (local.get $node))
+        unreachable",
+        r"
+        var log = '', trapped = false, slot = document.createElement('slot');
+        dest.attachShadow({mode:'open'}).appendChild(slot);
+        slot.addEventListener('slotchange', () => log += 'S');
+        Promise.resolve().then(() => log += 'P');
+        try { run(); } catch (e) { trapped = true; }
+        Promise.resolve().then(() => log += 'Q');
+        ",
+        Some("trapped && slot.assignedNodes()[0] === node && log === 'PSQ'"),
+    );
+    assert_eq!(result, JsValue::Boolean(true));
 }
 
 #[test]

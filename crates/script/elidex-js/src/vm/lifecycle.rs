@@ -337,21 +337,7 @@ impl Vm {
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
             }
-            // Drop any signal-slots queued from the previous DOM —
-            // their entities live in the old world, so firing
-            // slotchange post-rebind would either resolve to a
-            // recycled slot or panic in `dom_shared().contains`.
-            // Also strip any stale `NotifyMutationObservers`
-            // microtask from the queue: if it remained, a new
-            // `slot.assign()` in the rebound VM would land its
-            // signal behind a pre-existing notify task, and that
-            // stale task would dispatch the new signal at the
-            // wrong queue position (ahead of any Promise reactions
-            // the new tick has registered).  Clearing the
-            // coalescing flag in addition lets the first signal
-            // after rebind enqueue a FRESH notify-MO microtask in
-            // the correct queue slot.
-            self.inner.pending_slot_change_signals.clear();
+            // Keep signal slots in the World. Rebinding reserves a fresh task.
             self.inner.mutation_observer_microtask_queued = false;
             self.inner.microtask_queue.retain(|task| {
                 !matches!(
@@ -445,6 +431,8 @@ impl Vm {
     /// terminates no worker.
     #[cfg(feature = "engine")]
     pub(crate) fn release_document_state(&mut self) {
+        // Today each VM serves one document. An unbound World owns its own lifetime.
+        drop(super::host::html_slot_proto::snapshot_pending_slot_change_signals(&mut self.inner));
         // The promises stay unsettled: no reaction runs in a document that ends.
         let _ = self.inner.take_and_cancel_pending_fetches();
 
@@ -465,14 +453,12 @@ impl Vm {
         // Held in a temporary so the broker `send` calls don't
         // interleave with the `HostData::*` clears (clean borrow
         // split: snapshot first, send after).
-        let realtime_teardown: Option<(Vec<u64>, Vec<u64>)> =
-            self.inner.host_data.as_deref_mut().and_then(|hd| {
-                if hd.is_bound() {
-                    Some(hd.drain_realtime_for_unbind())
-                } else {
-                    None
-                }
-            });
+        let realtime_teardown = self
+            .inner
+            .host_data
+            .as_deref_mut()
+            .filter(|hd| hd.is_bound())
+            .map(super::host_data::HostData::drain_realtime_for_unbind);
         if let Some((ws_conns, sse_conns)) = realtime_teardown {
             if let Some(handle) = self.inner.realtime_handle() {
                 for conn_id in ws_conns {

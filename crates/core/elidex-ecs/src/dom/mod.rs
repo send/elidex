@@ -117,6 +117,9 @@ pub struct EcsDom {
     /// The entity that carries this World's identity (see `world_binding`).
     world_identity: Entity,
     link_revision: u64,
+    /// DOM §4.2.2.5: one ordered set of signal slots for the agent.
+    signal_slots: indexmap::IndexSet<Entity>,
+    #[cfg(any(test, feature = "fixtures"))]
     slot_change_trace: Option<Vec<Entity>>,
     /// Optional mutation event dispatcher.  Fires synchronously from
     /// `append_child` / `insert_before` / `remove_child` /
@@ -231,6 +234,8 @@ impl EcsDom {
             world,
             world_identity,
             link_revision: 0,
+            signal_slots: indexmap::IndexSet::new(),
+            #[cfg(any(test, feature = "fixtures"))]
             slot_change_trace: None,
             dispatcher: DispatcherSlot::Absent,
             prepare_despawn: None,

@@ -51,7 +51,7 @@ fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     let writes = dom.slot_work_fixture()[2];
     assert_eq!(
         dom.with_slot_changes(|dom| dom.slot_assign(s1, vec![])),
-        (Ok(vec![]), vec![])
+        (Ok(()), vec![])
     );
     assert_eq!(dom.slot_work_fixture()[2], writes);
     assert!(dom.assigned_nodes(s2, false).is_empty());
@@ -145,7 +145,7 @@ fn manual_transfer_compacts_each_source_once_in_survivor_order() {
         let args = transfer.into_iter().chain([x, y]).collect();
         assert_eq!(
             dom.with_slot_changes(|dom| dom.slot_assign(b, args)),
-            (Ok(vec![b]), vec![b])
+            (Ok(()), vec![b])
         );
         assert_eq!(MANUAL_SOURCE_VISITS.with(std::cell::Cell::get), count + 2);
         assert_eq!(
@@ -828,4 +828,31 @@ fn prepared_inverse_yields_to_assignment_fallback_and_shadow_redirection() {
     assert!(dom.destroy_entity(root));
     assert_eq!(dom.prepare_flat_tree_parent(slot), None);
     assert_eq!(dom.prepare_flat_tree_parent(light), Some(host));
+}
+
+#[test]
+fn signal_slots_share_first_signal_order_across_documents_in_one_world() {
+    let mut dom = EcsDom::new();
+    let first = dom.create_document_root();
+    let second = dom.create_document_node();
+    let (a, _, sa) = manual_host(&mut dom);
+    let (b, _, sb) = manual_host(&mut dom);
+    assert!(dom.append_child(first, a));
+    assert!(dom.append_child(second, b));
+    let x = elem(&mut dom, "i");
+    let y = elem(&mut dom, "b");
+    assert!(dom.append_child(a, x));
+    assert!(dom.append_child(b, y));
+    assert!(!dom.has_signal_slots());
+    for _ in 0..128 {
+        dom.slot_assign(sb, vec![y]).unwrap();
+        dom.slot_assign(sa, vec![x]).unwrap();
+        dom.slot_assign(sa, vec![]).unwrap();
+        dom.slot_assign(sb, vec![]).unwrap();
+    }
+    assert_eq!(dom.take_signal_slots(), vec![sb, sa]);
+    assert!(!dom.has_signal_slots());
+    dom.slot_assign(sa, vec![x]).unwrap();
+    dom.slot_assign(sb, vec![y]).unwrap();
+    assert_eq!(dom.take_signal_slots(), vec![sa, sb]);
 }

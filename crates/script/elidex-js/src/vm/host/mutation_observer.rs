@@ -470,7 +470,21 @@ impl VmInner {
         }
     }
 
-    pub(super) fn queue_observer_notification(&mut self) {
+    /// DOM §4.3: a slot alone can require the shared notification microtask.
+    #[inline]
+    pub(crate) fn schedule_pending_notifications(&mut self) {
+        if !self.mutation_observer_microtask_queued
+            && self.host_data.as_deref().is_some_and(|host| {
+                host.is_bound()
+                    && (host.mutation_observers.has_pending_observers()
+                        || host.dom_shared().has_signal_slots())
+            })
+        {
+            self.queue_observer_notification();
+        }
+    }
+
+    fn queue_observer_notification(&mut self) {
         if !self.mutation_observer_microtask_queued {
             self.mutation_observer_microtask_queued = true;
             self.microtask_queue
