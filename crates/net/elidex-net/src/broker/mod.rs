@@ -151,8 +151,10 @@ pub enum RendererToNetwork {
         /// Document origin for the `Origin` header.
         origin: String,
     },
-    /// Close a WebSocket connection.
+    /// The document owning this WebSocket is going away.
     WebSocketClose(u64),
+    /// WebSockets §7 garbage collection starts a handshake without a status.
+    WebSocketCollected(u64),
     /// Open a Server-Sent Events connection.
     EventSourceOpen {
         /// Connection ID (assigned by the renderer).

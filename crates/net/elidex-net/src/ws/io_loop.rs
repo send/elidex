@@ -107,15 +107,17 @@ pub(super) async fn send_close_frame(
         tokio_tungstenite::tungstenite::Message,
         Error = tokio_tungstenite::tungstenite::Error,
     > + Unpin),
-    code: u16,
+    code: Option<u16>,
     reason: String,
     cancel: &CancelHandle,
 ) -> bool {
-    let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
-        code: code.into(),
-        reason: reason.into(),
-    };
-    let close_msg = tokio_tungstenite::tungstenite::Message::Close(Some(frame));
+    let frame = code.map(
+        |code| tokio_tungstenite::tungstenite::protocol::CloseFrame {
+            code: code.into(),
+            reason: reason.into(),
+        },
+    );
+    let close_msg = tokio_tungstenite::tungstenite::Message::Close(frame);
     // Three-arm race: cancel | timeout | write.  Same rationale
     // as [`send_frame`]: a peer that has stopped reading would
     // otherwise block this `await` for the OS-level TCP timeout,
@@ -364,7 +366,7 @@ pub(super) async fn established(
             cmd = cmd_rx.recv(), if cmd_rx_open => {
                 let command = cmd.unwrap_or_else(|| {
                     cmd_rx_open = false;
-                    WsCommand::Close(1001, "going away".into())
+                    WsCommand::Close(Some(1001), "going away".into())
                 });
                 if close_sent {
                     continue;
