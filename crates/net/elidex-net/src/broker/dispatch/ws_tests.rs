@@ -79,13 +79,10 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
 
 #[test]
 fn connection_owns_socket_commands() {
-    let mut requests = Requests::new();
-    let mut owner = NetworkHandle::disconnected();
-    owner.client_id = 1;
-    owner.request_tx = requests.register(1);
-    let mut other = NetworkHandle::disconnected();
-    other.client_id = 2;
-    other.request_tx = requests.register(2);
+    let mut broker = NetworkProcessState::new(1);
+    let (owner, _owner_control) = request_tests::registered_renderer(&mut broker);
+    let (other, _other_control) = request_tests::registered_renderer(&mut broker);
+    assert_ne!(owner.client_id(), other.client_id());
     let (commands, port) = crate::ws::ws_command_channel();
     assert!(owner.send(RendererToNetwork::WebSocketOpen {
         conn_id: 1,
@@ -96,4 +93,45 @@ fn connection_owns_socket_commands() {
     }));
     assert!(owner.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
     assert!(!other.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+}
+
+#[test]
+fn parent_retirement_stops_a_silent_upgrade_before_broker_teardown() {
+    let mut broker = NetworkProcessState::new(1);
+    let (renderer, control) = request_tests::registered_renderer(&mut broker);
+    let cid = renderer.client_id();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+    let (_commands, port) = crate::ws::ws_command_channel();
+    assert!(port.bind(cid));
+    let cancel = broker.clients[&cid]
+        .work
+        .start(Operation::WebSocket(1))
+        .unwrap();
+    let worker = crate::ws::spawn_with_dial(
+        url,
+        vec![],
+        "http://example.com".into(),
+        port,
+        crate::connector::TcpDial::LOOPBACK,
+        cancel.clone(),
+    );
+    broker.add_ws((cid, 1), worker);
+    let limit = Duration::from_secs(3);
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(limit)).unwrap();
+    assert!(stream.peek(&mut [0]).unwrap() > 0);
+    renderer.scope.end();
+    assert!(cancel.is_cancelled());
+    let thread = broker.ws_handles[&(cid, 1)].thread.as_ref().unwrap();
+    let deadline = Instant::now() + limit;
+    while !thread.is_finished() {
+        assert!(
+            Instant::now() < deadline,
+            "upgrade still waiting after retirement"
+        );
+        std::thread::yield_now();
+    }
+    broker.handle_control(control.recv_timeout(limit).unwrap());
+    assert!(broker.ws_handles.is_empty());
 }

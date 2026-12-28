@@ -389,19 +389,30 @@ fn first_broker_action_settles_a_waiting_subscription() {
     }
 }
 
+/// Install a real registration but let the test choose the next broker turn.
+pub(super) fn registered_renderer(
+    state: &mut NetworkProcessState,
+) -> (
+    crate::broker::NetworkHandle,
+    crossbeam_channel::Receiver<NetworkProcessControl>,
+) {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let timeout = Duration::from_secs(3);
+    let registration =
+        std::thread::spawn(move || {
+            crate::broker::issuer::Scope::new(crate::broker::registry::ClientRegistry::default())
+                .issue(&Arc::new(tx), None, "test", timeout)
+        });
+    state.handle_control(rx.recv_timeout(timeout).unwrap());
+    let (renderer, result) = registration.join().unwrap();
+    result.unwrap();
+    (renderer, rx)
+}
+
 #[test]
 fn retirement_prevents_assignment_before_the_next_control_turn() {
-    let (tx, rx) = crossbeam_channel::unbounded();
-    let tx = Arc::new(tx);
-    let control = Arc::clone(&tx);
-    let root = std::thread::spawn(move || {
-        crate::broker::issuer::Scope::new(crate::broker::registry::ClientRegistry::default())
-            .issue(&control, None, "test", Duration::from_millis(500))
-            .0
-    });
     let mut state = NetworkProcessState::new(1);
-    state.handle_control(rx.recv_timeout(Duration::from_secs(3)).unwrap());
-    let root = root.join().unwrap();
+    let (root, _control) = registered_renderer(&mut state);
     let client = Arc::new(NetClient::default());
     state.active_workers = 1;
     let queued = root.fetch_async(Request::default());
@@ -415,7 +426,12 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
     assert!(state.waiting.is_empty());
     let replies = root.drain_fetch_responses_only();
     assert!(matches!(replies.as_slice(), [(a,Err(_)),(b,Err(_))] if *a==queued && *b==late));
+}
 
+#[test]
+fn retirement_rejects_queued_opens_before_the_unregister_turn() {
+    let mut state = NetworkProcessState::new(1);
+    let (root, control) = registered_renderer(&mut state);
     let (_, port) = crate::ws::ws_command_channel();
     for open in [
         RendererToNetwork::WebSocketOpen {
@@ -433,9 +449,13 @@ fn retirement_prevents_assignment_before_the_next_control_turn() {
             with_credentials: false,
         },
     ] {
-        state.handle_request(root.client_id(), BrokerRequest::Message(open), &client);
+        assert!(root.send(open));
     }
+    root.scope.end();
+    state.drain_requests(&Arc::new(NetClient::default()));
     assert!(state.ws_handles.is_empty() && state.sse_handles.is_empty());
+    state.handle_control(control.recv_timeout(Duration::from_secs(3)).unwrap());
+    assert!(!state.clients.contains_key(&root.client_id()));
     assert!(matches!(
         root.drain_events().as_slice(),
         [
