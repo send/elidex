@@ -254,7 +254,7 @@ thread_local! {
 }
 
 /// Marks, while it lives, the layout that follows the fixup walk of `elidex-layout`. Table
-/// layout then only reads the rows and cells, except where [`fixes_inside_layout`] says the
+/// layout then only reads the rows and cells, except where `fixes_inside_layout` says the
 /// walk did not fix them, and a debug build asserts that fixup writes nothing anywhere else.
 #[must_use = "the mark ends when the guard is dropped"]
 pub struct LayoutAfterWalk {
