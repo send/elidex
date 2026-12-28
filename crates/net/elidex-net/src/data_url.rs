@@ -31,8 +31,9 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
         ));
     }
 
-    // Step 2: the serialization without the scheme and the fragment.
-    let raw = &url[url::Position::BeforePath..url::Position::AfterQuery];
+    // Step 2: the serialization without the scheme and the fragment. An
+    // authority (`data://host/`) stays.
+    let raw = &url[..url::Position::AfterQuery]["data:".len()..];
 
     // Split at the first comma
     let comma_pos = raw.find(',').ok_or_else(|| {
@@ -52,6 +53,9 @@ pub fn parse_data_url(url: &url::Url) -> Result<DataUrl, NetError> {
     // Default media type
     let media_type = if media_type_part.is_empty() {
         "text/plain;charset=US-ASCII".to_string()
+    } else if media_type_part.starts_with(';') {
+        // Step 11.
+        format!("text/plain{media_type_part}")
     } else {
         media_type_part.to_string()
     };
@@ -221,6 +225,26 @@ mod tests {
             let error = parse(&format!("data:;base64,{body}")).unwrap_err();
             assert_eq!(error.kind, NetErrorKind::InvalidDataUrl, "{body}");
         }
+    }
+
+    /// Fetch §6 step 11.
+    #[test]
+    fn parameters_alone_are_those_of_text_plain() {
+        for url in ["data:;charset=utf-8,YQ", "data:;charset=utf-8;base64,WVE="] {
+            let result = parse(url).unwrap();
+            assert_eq!(result.media_type, "text/plain;charset=utf-8", "{url}");
+            assert_eq!(result.body.as_ref(), b"YQ", "{url}");
+        }
+    }
+
+    /// Fetch §6 step 2 excludes the scheme and no more.
+    #[test]
+    fn an_authority_is_part_of_the_input() {
+        let url = url::Url::parse("data://a,b/c").unwrap();
+        assert_eq!(url.as_str(), "data://a,b/c");
+        let result = parse_data_url(&url).unwrap();
+        assert_eq!(result.media_type, "//a");
+        assert_eq!(result.body.as_ref(), b"b/c");
     }
 
     #[test]
