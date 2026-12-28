@@ -108,7 +108,10 @@ impl VmInner {
     /// they get their events, with what decides whether each still blocks.  One
     /// without an entry is closed: it was collected (§4.4), or its document or
     /// backend is gone.
-    pub(super) fn connections_to(&mut self, db_name: &str) -> (Vec<ObjectId>, Vec<ConnFact>) {
+    pub(in crate::vm) fn connections_to(
+        &mut self,
+        db_name: &str,
+    ) -> (Vec<ObjectId>, Vec<ConnFact>) {
         let in_use: HashSet<ObjectId> = self
             .unfinished_transactions()
             .filter(|t| t.state != IdbTxnState::Finished)
