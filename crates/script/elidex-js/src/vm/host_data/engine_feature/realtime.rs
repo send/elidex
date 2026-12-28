@@ -1,9 +1,7 @@
 //! WebSocket / EventSource per-instance state (D-12 `#11-net-ws-sse`).
 //!
 //! [`BinaryType`], [`WebSocketState`], [`EventSourceState`] and their
-//! `readyState` state machines, plus the `HostData` connection-ID
-//! allocators and the teardown drain of the realtime side-tables.
-//! Carved out of `host_data/mod.rs` as a cohesion seam (pure move).
+//! `readyState` state machines and document teardown.
 
 use super::super::super::value::StringId;
 use super::HostData;
@@ -28,9 +26,7 @@ pub enum BinaryType {
 /// `HostData` in the `websocket_states` map keyed by the
 /// instance `ObjectId`.
 ///
-/// Lives on HostData (not VmInner) because the broker handle's
-/// per-conn_id state dies on `Vm::unbind`; JS-visible state has
-/// to die with it. See [`elidex_api_ws::WsReadyState::transition_to`] for the allowed state changes.
+/// The network client owns connection IDs across document changes.
 #[derive(Debug)]
 pub struct WebSocketState {
     /// Current readyState bucket (matches the JS-visible
@@ -130,48 +126,24 @@ impl EventSourceState {
 }
 
 impl HostData {
-    // -------------------------------------------------------------
-    // D-12 #11-net-ws-sse: ID allocation + side-table accessors
-    // -------------------------------------------------------------
-
-    /// Allocate a fresh per-VM WebSocket connection ID.  Counter
-    /// resets on `Vm::unbind` so connection IDs are scoped to
-    /// the current bind cycle, matching the broker handle's
-    /// own lifetime.
-    pub(crate) fn alloc_ws_conn_id(&mut self) -> u64 {
-        let id = self.ws_next_conn_id;
-        self.ws_next_conn_id = self.ws_next_conn_id.wrapping_add(1);
-        id
+    pub(crate) fn realtime_client<'a>(
+        &'a self,
+        installed: Option<&'a elidex_net::broker::NetworkHandle>,
+    ) -> &'a elidex_net::broker::NetworkHandle {
+        installed.unwrap_or_else(|| {
+            self.standalone_realtime
+                .get_or_init(|| Box::new(elidex_net::broker::NetworkHandle::disconnected()))
+        })
     }
 
-    /// Allocate a fresh per-VM SSE connection ID.  Same scope
-    /// contract as [`Self::alloc_ws_conn_id`].
-    pub(crate) fn alloc_sse_conn_id(&mut self) -> u64 {
-        let id = self.sse_next_conn_id;
-        self.sse_next_conn_id = self.sse_next_conn_id.wrapping_add(1);
-        id
-    }
-
-    /// Drain the WebSocket / EventSource side-tables and
-    /// produce the broker `conn_id` lists that
-    /// `Vm::teardown_document` must close BEFORE clearing state, per
-    /// CRIT-A.  Returns `(ws_conn_ids, sse_conn_ids)`; the
-    /// caller emits `WebSocketClose` / `EventSourceClose` per
-    /// id and then this method's *post-drain* state is the
-    /// cleared baseline for the next `bind`.
-    ///
-    /// Counter fields (`ws_next_conn_id` / `sse_next_conn_id`)
-    /// also reset so the next bind starts fresh — matches the
-    /// broker handle's lifetime contract.
+    /// Return the current routes for document teardown and clear wrapper state.
     pub(crate) fn drain_realtime_for_unbind(&mut self) -> (Vec<u64>, Vec<u64>) {
         let ws_conns: Vec<u64> = self.ws_conn_to_object.keys().copied().collect();
         let sse_conns: Vec<u64> = self.sse_conn_to_object.keys().copied().collect();
         self.websocket_states.clear();
         self.ws_conn_to_object.clear();
-        self.ws_next_conn_id = 0;
         self.event_source_states.clear();
         self.sse_conn_to_object.clear();
-        self.sse_next_conn_id = 0;
         (ws_conns, sse_conns)
     }
 }

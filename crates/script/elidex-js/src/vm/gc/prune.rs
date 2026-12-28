@@ -486,17 +486,17 @@ impl VmInner {
             // genuine orphan (no in-tier listener, and for ES no
             // queued task) or a CLOSED wrapper reaches here unmarked
             // — exactly the spec's "GC while open ⇒ closing handshake
-            // / abort fetch" case.  No edit was needed in this block:
-            // it keys purely on the mark bit.
+            // / abort fetch" case.
             //
-            // Reverse maps are pruned by VALUE (`ObjectId`)
-            // mark bit, mirroring the conn → instance routing
-            // direction.
+            // Only current routes own a close. A closed wrapper from an earlier
+            // client may still have the same numeric ID as a live connection.
             let dead_ws_conns: Vec<u64> = hd
                 .websocket_states
                 .iter()
                 .filter_map(|(obj_id, state)| {
-                    if bit_get(marks, obj_id.0) {
+                    if bit_get(marks, obj_id.0)
+                        || hd.ws_conn_to_object.get(&state.conn_id) != Some(obj_id)
+                    {
                         None
                     } else {
                         Some(state.conn_id)
@@ -510,7 +510,9 @@ impl VmInner {
                 .event_source_states
                 .iter()
                 .filter_map(|(obj_id, state)| {
-                    if bit_get(marks, obj_id.0) {
+                    if bit_get(marks, obj_id.0)
+                        || hd.sse_conn_to_object.get(&state.conn_id) != Some(obj_id)
+                    {
                         None
                     } else {
                         Some(state.conn_id)

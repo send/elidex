@@ -390,48 +390,16 @@ mod engine_feature {
         // -------------------------------------------------------------
         // D-12 #11-net-ws-sse: WebSocket / EventSource side-tables
         // -------------------------------------------------------------
-        /// Per-`WebSocket` instance out-of-band state — see
-        /// [`WebSocketState`] for the per-instance fields (4-state
-        /// readyState, url, protocol, extensions, bufferedAmount,
-        /// binaryType, broker conn_id, 4 on* handler `ObjectId`s).
-        /// Lives on HostData (not VmInner) per plan v1.1 IMP-7
-        /// because the underlying broker I/O thread dies on
-        /// `Vm::unbind` (along with the `network_handle`), so
-        /// JS-visible WS state must die with it.  `Vm::unbind`
-        /// snapshots the conn_ids here BEFORE clearing the map so
-        /// it can emit `WebSocketClose` per conn_id to the
-        /// outgoing handle (CRIT-A: mirror
-        /// `reject_pending_fetches_with_error`'s teardown order).
+        /// Standalone constructors share a disconnected client without installing
+        /// a network backend for fetch or workers.
+        pub(crate) standalone_realtime: std::cell::OnceCell<Box<elidex_net::broker::NetworkHandle>>,
+        /// Wrapper state remains available to getters after client replacement.
         pub(crate) websocket_states: HashMap<ObjectId, WebSocketState>,
-        /// Reverse lookup from broker `conn_id` to the instance
-        /// `ObjectId` — populated at ctor time and consumed by the
-        /// extended `tick_network` drain so incoming `WsEvent`s can
-        /// route back to the right wrapper.  Cleared alongside
-        /// `websocket_states` on `Vm::unbind`.
+        /// WebSocket routes for the current client.
         pub(crate) ws_conn_to_object: HashMap<u64, ObjectId>,
-        /// Monotonic per-VM WS connection ID counter.  Resets on
-        /// `Vm::unbind` (the broker assigns its own
-        /// `WsId` internally; renderers and broker maintain
-        /// independent counters that meet only via the
-        /// renderer-assigned `conn_id` carried in
-        /// `RendererToNetwork::WebSocketOpen` /
-        /// `WebSocketClose`).
-        pub(crate) ws_next_conn_id: u64,
-        /// Per-`EventSource` instance out-of-band state — see
-        /// [`EventSourceState`] for the per-instance fields (3-state
-        /// readyState, url, withCredentials, sticky lastEventId,
-        /// broker conn_id, 3 on* handler `ObjectId`s, per-instance
-        /// `addEventListener` registry for spec-mandated named-event
-        /// delivery).  Same HostData rationale as
-        /// `websocket_states`.
         pub(crate) event_source_states: HashMap<ObjectId, EventSourceState>,
-        /// Reverse lookup from broker `conn_id` to the instance
-        /// `ObjectId` for SSE event routing.  Same `Vm::unbind`
-        /// contract as `ws_conn_to_object`.
+        /// EventSource routes for the current client.
         pub(crate) sse_conn_to_object: HashMap<u64, ObjectId>,
-        /// Monotonic per-VM SSE connection ID counter; resets on
-        /// `Vm::unbind`.
-        pub(crate) sse_next_conn_id: u64,
         // -------------------------------------------------------------
         // D-17 `#11-custom-elements-vm`: Custom Elements v1 state
         // (WHATWG HTML §4.13)
@@ -573,10 +541,9 @@ mod engine_feature {
                 selectionchange_pending: None,
                 websocket_states: HashMap::new(),
                 ws_conn_to_object: HashMap::new(),
-                ws_next_conn_id: 0,
+                standalone_realtime: std::cell::OnceCell::new(),
                 event_source_states: HashMap::new(),
                 sse_conn_to_object: HashMap::new(),
-                sse_next_conn_id: 0,
                 ce_registry: std::sync::Arc::new(std::sync::Mutex::new(
                     elidex_custom_elements::CustomElementRegistry::new(),
                 )),

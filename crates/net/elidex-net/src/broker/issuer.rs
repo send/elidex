@@ -312,6 +312,8 @@ impl Endpoint {
     pub(super) fn connect(self, sender: super::requests::RequestSender) -> NetworkHandle {
         NetworkHandle {
             client_id: self.client_id,
+            next_ws: std::cell::Cell::default(),
+            next_sse: std::cell::Cell::default(),
             scope: self.scope,
             request_tx: sender,
             control_tx: self.control,

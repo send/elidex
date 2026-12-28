@@ -34,10 +34,9 @@
 //! ## Lifecycle
 //!
 //! - Constructor opens a broker SSE connection eagerly.
-//! - GC sweep emits `EventSourceClose` per swept-instance `conn_id`
-//!   (see `vm/gc/prune.rs` sweep tail).
-//! - `Vm::unbind` snapshots and closes every active conn (shared
-//!   CRIT-A teardown with WebSocket).
+//! - GC emits `EventSourceClose` only for the current route owner.
+//! - Document teardown closes the current routes. The network client
+//!   retains its connection sequence across documents.
 //!
 //! ### `MessageEvent.origin` semantics
 //!
@@ -218,7 +217,7 @@ pub(super) fn require_event_source_this(
 ///    EventSourceInit gets the default `withCredentials: false`. For an
 ///    object, read withCredentials and convert it to boolean, using the
 ///    same default if the value is undefined. Other primitives raise TypeError.
-/// 3. Allocate `conn_id` via `HostData::alloc_sse_conn_id()`.
+/// 3. Allocate `conn_id` via `NetworkHandle::alloc_sse_conn_id()`.
 /// 4. Promote `this` to `ObjectKind::EventSource`; insert
 ///    `EventSourceState { ready_state: Connecting, url, origin_sid,
 ///    with_credentials, last_event_id: "", conn_id }` into
@@ -288,7 +287,9 @@ fn native_event_source_constructor(
                 "Failed to construct 'EventSource': VM is not bound to a HostData session",
             )
         })?;
-        let conn_id = hd.alloc_sse_conn_id();
+        let conn_id = hd
+            .realtime_client(ctx.vm.network_handle.as_deref())
+            .alloc_sse_conn_id();
         hd.event_source_states.insert(
             inst_id,
             EventSourceState {
@@ -413,7 +414,7 @@ fn native_es_close(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_event_source_this(ctx, this, "close")?;
-    let (was_terminal, conn_id) = {
+    let (should_close, conn_id) = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
                 "Failed to execute 'close' on 'EventSource': VM is not bound to a session",
@@ -427,9 +428,11 @@ fn native_es_close(
         if !was_terminal {
             let _ = state.transition_to(elidex_api_ws::SseReadyState::Closed);
         }
-        (was_terminal, state.conn_id)
+        let conn_id = state.conn_id;
+        let routed = hd.sse_conn_to_object.get(&conn_id) == Some(&id);
+        (!was_terminal && routed, conn_id)
     };
-    if was_terminal {
+    if !should_close {
         return Ok(JsValue::Undefined);
     }
     if let Some(handle) = ctx.vm.network_handle.as_ref() {
