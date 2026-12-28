@@ -770,7 +770,7 @@ async fn fresh_retry_waits_behind_an_earlier_dial_after_eof() {
             first.write_all(OK).await.unwrap();
             assert!(head(&mut first).await.starts_with(b"GET "));
             // Queue the competing dial before EOF releases the only slot.
-            let mut dial = Box::pin(transport.pool.acquire(&request.url, false, true));
+            let mut dial = Box::pin(transport.pool.unbounded(&request.url, false, true));
             assert!(dial.as_mut().now_or_never().is_none());
             drop(first);
             let held = dial.await.unwrap();
@@ -890,7 +890,7 @@ async fn pool_deadline_after_reservation_stops_before_send() {
     let pool = &transport.pool;
     let (io, _server) = tokio::io::duplex(4096);
     pool.seed_http1(&request.url, io).await;
-    let (PooledConnection::H1(h), true) = pool.acquire(&request.url, true, false).await.unwrap()
+    let (PooledConnection::H1(h), true) = pool.unbounded(&request.url, true, false).await.unwrap()
     else {
         panic!()
     };
@@ -911,7 +911,7 @@ async fn pool_deadline_after_reservation_stops_before_send() {
     let (io, _second) = tokio::io::duplex(4096);
     pool.seed_http1(&request.url, io).await;
     assert!(
-        pool.acquire(&request.url, true, false)
+        pool.unbounded(&request.url, true, false)
             .now_or_never()
             .unwrap()
             .unwrap()

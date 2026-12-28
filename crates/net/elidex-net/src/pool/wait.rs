@@ -4,6 +4,7 @@
 //! a dial for another key.
 use super::{
     ConnectionPool, Driver, OriginKey, OriginPool, PooledConnection, SpeculativeSlotGuard,
+    WaitBudget,
 };
 use crate::error::{NetError, NetErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,14 +100,20 @@ enum Choice {
 }
 
 impl Ticket<'_> {
-    fn choose(&self, origin: &mut OriginPool, permit: bool) -> Choice {
+    fn choose(
+        &self,
+        origin: &mut OriginPool,
+        permit: bool,
+        budget: &WaitBudget,
+    ) -> Result<Choice, NetError> {
         if origin.wait.index[self.kind].first() != Some(&self.id) {
-            return Choice::Wait;
+            return Ok(Choice::Wait);
         }
         if self.kind != FRESH {
             if let Some(h2) = &origin.h2_sender[self.kind] {
+                budget.check()?;
                 if h2.flow.reserve() {
-                    return Choice::Reuse(PooledConnection::H2(h2.clone()));
+                    return Ok(Choice::Reuse(PooledConnection::H2(h2.clone())));
                 }
             }
         }
@@ -114,7 +121,7 @@ impl Ticket<'_> {
         // Reserve the last slot for the oldest dial, even if it is
         // waiting for a global permit. A spare idle sender is independent.
         if !first && origin.active_h1 + 1 >= self.pool.max_per_origin {
-            return Choice::Wait;
+            return Ok(Choice::Wait);
         }
         if self.kind != FRESH {
             if let Some(i) = origin
@@ -122,27 +129,31 @@ impl Ticket<'_> {
                 .iter()
                 .rposition(|c| usize::from(c.credentials) == self.kind)
             {
+                budget.check()?;
                 origin.active_h1 += 1;
-                return Choice::Reuse(PooledConnection::H1(origin.idle_h1.remove(i).connection));
+                return Ok(Choice::Reuse(PooledConnection::H1(
+                    origin.idle_h1.remove(i).connection,
+                )));
             }
         }
         if !first {
-            return Choice::Wait;
+            return Ok(Choice::Wait);
         }
         if self.pool.global_semaphore.is_closed() {
-            return Choice::Permit;
+            return Ok(Choice::Permit);
         }
         if origin.active_h1 >= self.pool.max_per_origin {
-            return Choice::Wait;
+            return Ok(Choice::Wait);
         }
         if !permit {
-            return Choice::Permit;
+            return Ok(Choice::Permit);
         }
+        budget.check()?;
         if origin.active_h1 + origin.idle_h1.len() >= self.pool.max_per_origin {
             origin.idle_h1.remove(0);
         }
         origin.active_h1 += 1;
-        Choice::Dial
+        Ok(Choice::Dial)
     }
 }
 
@@ -166,6 +177,7 @@ impl ConnectionPool {
         key: &OriginKey,
         credentials: bool,
         fresh: bool,
+        budget: &mut WaitBudget,
     ) -> Result<(PooledConnection, bool), NetError> {
         let kind = if fresh {
             FRESH
@@ -204,7 +216,8 @@ impl ConnectionPool {
                     None
                 };
                 origin.evict_stale();
-                let choice = ticket.choose(origin, permit.is_some());
+                budget.check()?;
+                let choice = ticket.choose(origin, permit.is_some(), budget)?;
                 if matches!(choice, Choice::Reuse(_) | Choice::Dial) {
                     origin.wait.remove(kind, id);
                     ticket.queued = false;
@@ -216,12 +229,14 @@ impl ConnectionPool {
                 Choice::Reuse(conn) => return Ok((conn, true)),
                 Choice::Dial => {
                     let slot = SpeculativeSlotGuard::new(self, key.clone());
+                    budget.leave()?;
                     return self
                         .create_connection(
                             key,
                             credentials,
                             slot,
                             permit.take().expect("dial permit"),
+                            budget,
                         )
                         .await
                         .map(|conn| (conn, false));
@@ -229,7 +244,9 @@ impl ConnectionPool {
                 Choice::Wait => {
                     drop(permit.take());
                     acquiring = None;
+                    budget.start();
                     tokio::select! {
+                        error = budget.timer() => return Err(error),
                         () = notified => {},
                         () = async {
                             if let Some(rx) = &mut changes {
@@ -241,7 +258,9 @@ impl ConnectionPool {
                 Choice::Permit => {
                     let request =
                         acquiring.get_or_insert_with(|| Box::pin(self.global_semaphore.acquire()));
+                    budget.start();
                     tokio::select! {
+                        error = budget.timer() => return Err(error),
                         () = notified => {},
                         result = request => {
                             permit = Some(result.map_err(|_| {

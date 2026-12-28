@@ -186,7 +186,16 @@ impl HttpTransport {
             let mut fresh = false;
             let (hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
-                let (conn, reused) = self.pool.acquire(&url, credentials, fresh).await?;
+                let mut budget = crate::pool::WaitBudget::new(deadline);
+                #[cfg(test)]
+                if self.expired_checkout_sends.is_some() {
+                    let wait = Duration::from_secs(1);
+                    budget.set_wait(wait, Some(tokio::time::Instant::now() + wait));
+                }
+                let (conn, reused) = self
+                    .pool
+                    .acquire(&url, credentials, fresh, &mut budget)
+                    .await?;
                 let mut guard = SendGuard {
                     conn: Some(conn),
                     uploaded: None,
@@ -200,12 +209,9 @@ impl HttpTransport {
                         "request cancelled before send",
                     ));
                 }
-                if deadline.is_some_and(|at| tokio::time::Instant::now() >= at) {
-                    return Err(NetError::new(
-                        NetErrorKind::Timeout,
-                        "request timed out before send",
-                    ));
-                }
+                // Reuse transfers the reservation directly to the guard. A late
+                // timeout must release it even when no send has started.
+                budget.leave()?;
                 #[cfg(test)]
                 if let Some(count) = &self.expired_checkout_sends {
                     count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

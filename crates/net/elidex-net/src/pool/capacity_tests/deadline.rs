@@ -7,9 +7,10 @@ const SECOND: Duration = Duration::from_secs(1);
 async fn timed(
     pool: &ConnectionPool,
     url: &url::Url,
-    _deadline: Time,
+    deadline: Time,
 ) -> Result<(PooledConnection, bool), NetError> {
-    pool.acquire(url, true, false).await
+    pool.acquire(url, true, false, &mut WaitBudget::new(Some(deadline)))
+        .await
 }
 
 fn expired<T>(result: Option<Result<T, NetError>>) {
@@ -111,8 +112,8 @@ async fn pool_deadline_preserves_a_returned_idle_sender() {
     pool.release_h1(&url);
 }
 
-async fn first(flow: &streams::Flow, _deadline: Time) -> Result<(), NetError> {
-    flow.first().await
+async fn first(flow: &streams::Flow, deadline: Time) -> Result<(), NetError> {
+    flow.first(&mut WaitBudget::new(Some(deadline))).await
 }
 
 #[tokio::test(start_paused = true)]
@@ -160,5 +161,29 @@ async fn pool_deadline_rechecks_after_opening_at_zero_capacity() {
         }
         drop(opening);
         assert!(pool.pools.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pool_deadline_excludes_dial_time_from_stream_wait() {
+    for elapsed in [9, 10] {
+        let mut budget = WaitBudget::new(Some(Time::now() + 60 * SECOND));
+        budget.set_wait(30 * SECOND, None);
+        budget.start();
+        advance(20 * SECOND).await;
+        budget.leave().unwrap();
+        advance(15 * SECOND).await;
+        let flow = streams::Flow::new();
+        flow.publish(0, false);
+        let mut next = Box::pin(flow.first(&mut budget));
+        assert!(next.as_mut().now_or_never().is_none());
+        advance(elapsed * SECOND).await;
+        flow.publish(1, false);
+        if elapsed == 10 {
+            expired(next.now_or_never());
+            assert!(flow.reserve());
+        } else {
+            next.now_or_never().unwrap().unwrap();
+        }
     }
 }
