@@ -168,3 +168,107 @@ fn the_tab_retires_existing_and_late_credentialless_frames() {
     let late_closed = !frame(&mut late).network_handle.send(MESSAGE);
     assert_eq!((existing_closed, late_closed), (true, true));
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum StartFailure {
+    Spawn,
+    Activate,
+}
+
+thread_local! {
+    pub(super) static FAIL_NEXT: std::cell::Cell<Option<StartFailure>> = const { std::cell::Cell::new(None) };
+}
+
+/// Drop the actual body (including the receiving endpoint) before returning
+/// the handle. No race between Activate and a child that is about to exit.
+pub(super) fn spawn_frame(
+    body: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    match FAIL_NEXT.take() {
+        Some(StartFailure::Spawn) => Err(std::io::Error::other("no frame thread")),
+        Some(StartFailure::Activate) => {
+            drop(body);
+            elidex_plugin::try_spawn_script_thread(|| {})
+        }
+        None => elidex_plugin::try_spawn_script_thread(body),
+    }
+}
+
+#[test]
+fn a_refused_thread_leaves_one_local_document_and_can_retry() {
+    check_failed_start(StartFailure::Spawn);
+}
+
+#[test]
+fn a_lost_receiver_leaves_one_local_document_and_can_retry() {
+    check_failed_start(StartFailure::Activate);
+}
+
+fn check_failed_start(failure: StartFailure) {
+    let first = url("https://other.example/first");
+    let next = url("https://other.example/retry");
+    let network = crate::net_test_support::pages_handle(
+        &[std::slice::from_ref(&first), std::slice::from_ref(&next)],
+        "<p>child</p>",
+    );
+    let mut state = page_with_frame(&network, "", false);
+    let entity = iframe_entity(&state);
+    let id = state.pipeline.dom.iframe_navigable(entity).unwrap();
+    let _ = state.iframes.take_changes();
+    let references = Arc::strong_count(&state.pipeline.transition_generation);
+    FAIL_NEXT.set(Some(failure));
+    navigate_iframe(&mut state, entity, &first);
+    assert!(FAIL_NEXT.take().is_none());
+    assert_eq!(state.iframes.len(), 1);
+    let document = frame(&mut state);
+    assert!(document.is_error_document());
+    assert!(document.broker_keepalive.is_none());
+    assert!(!document.network_handle.send(MESSAGE));
+    let list = Arc::clone(&document.display_list);
+    assert_eq!(
+        Arc::strong_count(&state.pipeline.transition_generation),
+        references
+    );
+    let changes = state.iframes.take_changes();
+    assert!(changes.iter().all(|(target, _)| target == &id));
+    let (shown, ended) = changes.split_last().unwrap();
+    assert!(matches!(&shown.1, FrameChange::Shows(actual) if Arc::ptr_eq(actual, &list)));
+    assert_eq!(
+        ended.len(),
+        if matches!(failure, StartFailure::Spawn) {
+            1
+        } else {
+            2
+        }
+    );
+    assert!(ended
+        .iter()
+        .all(|(_, change)| matches!(change, FrameChange::Ended)));
+    assert_eq!(sent_requests(&network), [format!("GET {first}")]);
+    navigate_iframe(&mut state, entity, &next);
+    let entry = state.iframes.get(entity).unwrap();
+    assert_eq!(entry.navigable.as_ref(), Some(&id));
+    assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
+    assert_eq!(sent_requests(&network), [format!("GET {next}")]);
+    state.iframes.destroy_all();
+    assert!(state.iframes.is_empty());
+}
+
+pub(in crate::content) fn make_out_of_process_entry(
+    loaded: elidex_navigation::LoadedDocument,
+    state: crate::PreEvalFrameState,
+    device_facts: crate::ipc::DeviceFacts,
+    transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    activation: crate::DocumentActivation,
+    parent_origin: elidex_plugin::SecurityOrigin,
+) -> IframeEntry {
+    super::load::try_make_out_of_process_entry(
+        loaded,
+        state,
+        device_facts,
+        transition_generation,
+        activation,
+        parent_origin,
+    )
+    .unwrap()
+}
