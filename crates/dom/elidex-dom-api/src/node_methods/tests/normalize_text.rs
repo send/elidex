@@ -798,3 +798,28 @@ fn normalize_generated_pair() {
 fn normalize_generated_empty() {
     normalize_generated_case(&["😀", "", "BC"]);
 }
+
+#[test]
+fn normalize_respects_shadow_tree_boundary() {
+    // DOM §4.4 normalize() visits descendants of the receiver.
+    let (mut dom, mut session) = setup();
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let root = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let light = ["A", "B"].map(|s| dom.create_text_ownerless_fixture(s));
+    let shadow = ["C", "D"].map(|s| dom.create_text_ownerless_fixture(s));
+    assert!(dom.insert_children_before(host, &light, None));
+    assert!(dom.insert_children_before(root, &shadow, None));
+
+    Normalize.invoke(host, &[], &mut session, &mut dom).unwrap();
+    assert_eq!(dom.children(host), [light[0]]);
+    assert_eq!(dom.child_text_content(host), "AB");
+    assert_eq!(dom.children(root), shadow);
+    assert_eq!(dom.world().get::<&TextContent>(shadow[0]).unwrap().0, "C");
+    assert_eq!(dom.world().get::<&TextContent>(shadow[1]).unwrap().0, "D");
+
+    Normalize.invoke(root, &[], &mut session, &mut dom).unwrap();
+    assert_eq!(dom.children(root), [shadow[0]]);
+    assert_eq!(dom.child_text_content(root), "CD");
+}
