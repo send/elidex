@@ -28,7 +28,7 @@ mod justify;
 
 pub(super) use boxes::assign_inline_layout_boxes;
 use boxes::{EntityBounds, InlineLineRect};
-pub(super) use items::build_pack_items;
+pub(super) use items::{build_pack_items, joined_widths};
 use items::{FlowMember, PackItem};
 use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_align, FlushReason};
 
@@ -100,6 +100,8 @@ pub(super) struct LinePacker {
     /// Stored as `Point(inline_pos, block_pos)` in logical coordinates.
     pub static_positions: HashMap<Entity, (usize, Point)>,
     lookahead_bytes: usize,
+    /// From [`joined_widths`]; empty if no item has to stay on the line before it.
+    pub joined: Vec<Option<f32>>,
     current_inline: f32,
     current_line_height: f32,
     current_block_offset: f32,
@@ -198,6 +200,7 @@ impl LinePacker {
             entity_bounds: HashMap::new(),
             static_positions: HashMap::new(),
             lookahead_bytes: 0,
+            joined: Vec::new(),
             current_inline: 0.0,
             current_line_height: 0.0,
             current_block_offset: 0.0,
@@ -529,7 +532,9 @@ impl LinePacker {
         self.placed_line = self.line_boxes.len();
         // An item that cannot start a line starts on this one, whatever its size. Its later
         // pieces follow a break inside it, so nothing is on the line before them.
-        let limit = if items[pieces[0].source().0].can_start_line() {
+        let index = pieces[0].source().0;
+        let joined = self.joined.get(index).copied().flatten();
+        let limit = if items[index].can_start_line() {
             containing_inline_size
         } else {
             f32::INFINITY
@@ -554,6 +559,7 @@ impl LinePacker {
                     pieces,
                     *item_index,
                     containing_inline_size - self.current_inline,
+                    joined,
                     &mut self.lookahead_bytes,
                     measure,
                 );
@@ -571,7 +577,7 @@ impl LinePacker {
                         limit
                     }
                 };
-                if self.on_line && self.current_inline + line.trimmed > line_limit(&line) {
+                if self.on_line && self.current_inline + line.needed > line_limit(&line) {
                     self.flush_line(FlushReason::SoftWrap);
                     self.on_line = false;
                     if super::allows_soft_wraps(run.white_space) {
@@ -579,6 +585,7 @@ impl LinePacker {
                             pieces,
                             *item_index,
                             containing_inline_size,
+                            joined,
                             &mut self.lookahead_bytes,
                             measure,
                         );
@@ -616,7 +623,6 @@ impl LinePacker {
                     seg_line_advance,
                     run.entity,
                     run.box_element,
-                    line_limit(&line),
                     contributes_content,
                     FlowMember::Text(shown),
                     run.group_key.filter(|_| !shown.is_empty()),
@@ -677,13 +683,16 @@ impl LinePacker {
                 //   flow member; render Layer 6 paints it, so a member would
                 //   double-paint), and layout repositions its box preserving the
                 //   applied relative offset (slice 3p-b-2).
+                let needed = inline_size + joined.unwrap_or(0.0);
+                if self.on_line && self.current_inline + needed > limit {
+                    self.flush_line(FlushReason::SoftWrap);
+                }
                 self.place_item(
                     *inline_size,
                     *inline_size,
                     *block_size,
                     *entity,
                     *entity,
-                    limit,
                     true,
                     if *positioned {
                         FlowMember::PositionedAtomic
@@ -732,15 +741,10 @@ impl LinePacker {
         block_advance: f32,
         entity: Entity,
         box_element: Entity,
-        containing_inline_size: f32,
         contributes_content: bool,
         member: FlowMember<'_>,
         group_key: Option<Entity>,
     ) {
-        if self.current_inline + trimmed_width > containing_inline_size && self.on_line {
-            self.flush_line(FlushReason::SoftWrap);
-        }
-
         self.placed_line = self.line_boxes.len();
         let seg_inline_start = self.current_inline;
         self.current_inline += full_width;

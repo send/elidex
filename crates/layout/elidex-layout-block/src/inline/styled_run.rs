@@ -68,6 +68,12 @@ impl InlineItem {
         }
     }
 
+    /// Whether the item stays on the line of the one before it.
+    pub(super) fn joins_line(&self) -> bool {
+        matches!(self, Self::Text(StyledRun { before, .. }) | Self::Atomic { before, .. }
+            if !super::allows_soft_wraps(before.1))
+    }
+
     pub(super) fn source(&self) -> (Entity, usize) {
         match self {
             Self::Text(run) => (run.source_item, run.source_len),

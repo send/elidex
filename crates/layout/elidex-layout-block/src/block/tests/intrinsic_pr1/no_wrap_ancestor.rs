@@ -383,7 +383,6 @@ fn a_picture_and_text_in_a_span_that_does_not_wrap_stay_together_in_a_paragraph(
 }
 
 #[test]
-#[ignore = "look-ahead: next commit"]
 fn look_ahead_breaks_before_the_word_that_a_space_in_nowrap_follows() {
     check_at(
         &[T("aaa bbb")],
@@ -396,7 +395,6 @@ fn look_ahead_breaks_before_the_word_that_a_space_in_nowrap_follows() {
 }
 
 #[test]
-#[ignore = "look-ahead: next commit"]
 fn look_ahead_breaks_before_a_nowrap_span_that_ends_with_a_space() {
     check_at(
         &[T("aaa bb")],
@@ -409,7 +407,6 @@ fn look_ahead_breaks_before_a_nowrap_span_that_ends_with_a_space() {
 }
 
 #[test]
-#[ignore = "look-ahead: next commit"]
 fn look_ahead_breaks_before_the_word_that_an_atomic_joins() {
     check_at(
         &[T("bb"), A(20.0)],
@@ -422,7 +419,6 @@ fn look_ahead_breaks_before_the_word_that_an_atomic_joins() {
 }
 
 #[test]
-#[ignore = "look-ahead: next commit"]
 fn look_ahead_breaks_before_the_word_that_text_joins() {
     check_at(
         &[T("bb"), T("cc")],
@@ -432,4 +428,160 @@ fn look_ahead_breaks_before_the_word_that_text_joins() {
             &[&[T("a")], &[T("bb"), T("cc")]],
         ),
     );
+}
+
+#[test]
+fn look_ahead_breaks_before_an_atomic_that_text_joins() {
+    check_at(
+        &[T("aaa "), A(20.0)],
+        (
+            Normal,
+            &[Text("aaa "), Span(NoWrap, &[Atomic(20.0), Text(" bb")])],
+            &[&[T("aaa")], &[A(20.0), T(" bb")]],
+        ),
+    );
+}
+
+/// Only the first word of `bb ccc` joins `aa`.
+#[test]
+fn look_ahead_counts_text_that_joins_up_to_its_first_break() {
+    check_at(
+        &[T("d "), T("aa"), T("bb")],
+        (
+            NoWrap,
+            &[
+                Span(Normal, &[Text("d aa")]),
+                Span(Normal, &[Text("bb ccc")]),
+            ],
+            &[&[T("d aa"), T("bb ")], &[T("ccc")]],
+        ),
+    );
+}
+
+#[test]
+fn a_piece_that_is_too_wide_with_what_joins_it_makes_no_empty_line() {
+    check(
+        "too wide at the start of a line",
+        &[
+            (
+                NoWrap,
+                &[Span(Normal, &[Text("AA")]), Text(" BB")],
+                &[&[T("AA"), T(" BB")]],
+            ),
+            (
+                Normal,
+                &[Text("x "), Span(NoWrap, &[Text("AA"), Atomic(20.0)])],
+                &[&[T("x")], &[T("AA"), A(20.0)]],
+            ),
+            (
+                Normal,
+                &[Text("x "), Span(NoWrap, &[Atomic(20.0), Text("AA")])],
+                &[&[T("x")], &[A(20.0), T("AA")]],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_atomic_without_width_does_not_cut_what_joins() {
+    check_at(
+        &[T("d AA")],
+        (
+            NoWrap,
+            &[Span(Normal, &[Text("d AA")]), Atomic(0.0), Text("BB")],
+            &[&[T("d")], &[T("AA"), A(0.0), T("BB")]],
+        ),
+    );
+}
+
+/// The box is exactly as wide as the text without the spaces at its end.
+#[test]
+fn white_space_alone_that_joins_needs_no_room() {
+    const ROWS: &[(&[Node], Lines)] = &[
+        (
+            &[Text("a aaa "), Span(NoWrap, &[Text(" ")])],
+            &[&[T("a aaa")]],
+        ),
+        (
+            &[Text("a aaa"), Span(NoWrap, &[Text(" ")])],
+            &[&[T("a aaa")]],
+        ),
+        (
+            &[Text("a aaa "), Span(NoWrap, &[Text(" ")]), Text("bbb")],
+            &[&[T("a aaa")], &[T("bbb")]],
+        ),
+    ];
+    let mut case = Case::new("white space alone joins");
+    for &(nodes, expected) in ROWS {
+        let mut fx = Fx::new();
+        fx.font();
+        let d = div(&mut fx, Normal, nodes);
+        let room = fx.w("a aaa");
+        fx.layout(d, room);
+        let got = lines(&fx, d);
+        let same = got == want(expected);
+        case.holds(&format!("{nodes:?}"), got, same);
+    }
+    case.done();
+}
+
+/// The second page resumes inside the first run, whose last word ` ee` joins.
+#[test]
+fn look_ahead_is_right_after_a_page_break_inside_a_run() {
+    let mut fx = Fx::new();
+    fx.font();
+    let nodes = &[Text("aaa bbb ccc ddd"), Span(NoWrap, &[Text(" ee")])];
+    let d = div(&mut fx, Normal, nodes);
+    let width = fx.w("aaa bbb") + 1.0;
+    let children = fx.dom.composed_children(d);
+    let mut progress = None;
+    let mut pages = Vec::new();
+    for _ in 0..3 {
+        let page = crate::inline::InlineFragConstraint {
+            available_block: 1.0,
+            orphans: 1,
+            widows: 1,
+            progress,
+            fragmentation_type: crate::FragmentationType::Page,
+        };
+        progress = crate::inline::layout_inline_context_fragmented(
+            &mut fx.dom,
+            &children,
+            width,
+            Some(width),
+            d,
+            None,
+            None,
+            elidex_plugin::Point::ZERO,
+            &env(&fx.fonts),
+            Some(&page),
+        )
+        .continuation;
+        pages.extend(lines(&fx, d));
+    }
+    assert!(progress.is_none());
+    let expected: Lines = &[&[T("aaa bbb")], &[T("ccc")], &[T("ddd"), T(" ee")]];
+    assert_eq!(pages, want(expected));
+}
+
+#[test]
+fn lines_that_look_ahead_breaks_end_at_the_end_edge() {
+    let mut fx = Fx::new();
+    fx.font();
+    let nodes = &[Text("aaa bbb"), Span(NoWrap, &[Text(" cc")])];
+    let d = fx.d_with(|s| s.text_align = elidex_plugin::TextAlign::End);
+    fill(&mut fx, d, nodes);
+    let room = fx.w("aaa bbb") + 1.0;
+    fx.layout(d, room);
+    let first = fx.dom.composed_children(d)[0];
+    let starts: Vec<f32> = {
+        let flow = fx.dom.world().get::<&InlineFlow>(first).unwrap();
+        let lines = flow.fragments.iter().flat_map(|f| f.lines.iter());
+        lines.map(|line| line.runs[0].inline_start()).collect()
+    };
+    let mut case = Case::new("text-align: end");
+    case.count("lines", starts.len(), 2);
+    case.eq1("first line", starts[0], room - fx.w("aaa"));
+    case.eq1("last line", starts[1], room - fx.w("bbb") - fx.w(" cc"));
+    case.done();
 }

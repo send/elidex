@@ -192,8 +192,8 @@ now closed, and the measure half of the last is PR 1's (§10.1 D33):
 - **`white-space: nowrap` in line breaking.** Layout and the measure read it through the same two
   functions (`allows_soft_wraps`, `InlineItem::can_start_line`). Between two items the collection settles
   once whose `white-space` decides (`settle_line_starts`): that of the box around a space that disappears
-  at the break, else that of the nearest common ancestor (CSS Text 3 §5.5). The packer does not look
-  ahead to what joins the end of an item; that rest is
+  at the break, else that of the nearest common ancestor (CSS Text 3 §5.5). Before the last
+  piece of an item the packer also asks for the room of what joins it (`joined_widths`). Slot
   `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §7.3, §10.1 D6).
 - **A multi-column container is measured as a block container.** Layout sends a box with `column-count` or
   `column-width` to `layout_multicol` (the `is_multicol` arm of `dispatch_inner`); the measure's `match` in

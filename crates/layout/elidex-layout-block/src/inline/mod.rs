@@ -284,6 +284,9 @@ pub fn layout_inline_context_fragmented(
         }
         !skipped
     });
+    if items.iter().any(InlineItem::joins_line) {
+        packer.joined = pack::joined_widths(&pack_items, &items, font_db, flow_align.axis);
+    }
     let mut remaining = pack_items.as_slice();
     packer.reserve_lookahead(remaining);
     while let Some(pi) = remaining.first() {

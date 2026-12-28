@@ -6,9 +6,9 @@
 //! pack-internal.
 
 use elidex_ecs::Entity;
-use elidex_text::BreakOpportunity;
+use elidex_text::{trim_mandatory_break, BreakOpportunity, FontDatabase, ShapeAxis};
 
-use super::InlineItem;
+use super::{measure_segment_widths, InlineItem};
 
 // ---------------------------------------------------------------------------
 // Break segment — a piece of a StyledRun between break opportunities
@@ -56,6 +56,47 @@ impl PackItem {
     }
 }
 
+/// For each item, the width that must fit after it because no line can start there: up to the
+/// next place where one can, without the white space that the end of the line removes (CSS
+/// Text 3 §4.1.2). `None` if a line can end after the item.
+pub(in crate::inline) fn joined_widths(
+    pieces: &[PackItem],
+    items: &[InlineItem],
+    font_db: &FontDatabase,
+    axis: ShapeAxis,
+) -> Vec<Option<f32>> {
+    let mut joined = vec![None; items.len()];
+    let mut next: Option<f32> = None;
+    for chunk in pieces.chunk_by(|a, b| a.source().0 == b.source().0).rev() {
+        let index = chunk[0].source().0;
+        let forced = Some(BreakOpportunity::Mandatory);
+        joined[index] = match &chunk[chunk.len() - 1] {
+            PackItem::EmptyBox { .. } | PackItem::Placeholder { .. } => continue,
+            PackItem::Text { break_after, .. } if *break_after == forced => None,
+            _ => next,
+        };
+        next = None;
+        // Nothing is before the first item, so its width is not asked for.
+        if items[index].can_start_line() || index == pieces[0].source().0 {
+            continue;
+        }
+        let (full, trimmed) = match (&items[index], &chunk[0]) {
+            (InlineItem::Text(run), PackItem::Text { text, .. }) => {
+                let families = run.family_refs();
+                let params = run.measure_params(&families);
+                measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis)
+            }
+            (InlineItem::Atomic { inline_size, .. }, _) => (*inline_size, *inline_size),
+            _ => continue,
+        };
+        // Only the first piece joins. White space alone at the end adds nothing.
+        let rest = joined[index].filter(|_| chunk.len() == 1);
+        let last = (trimmed != 0.0).then_some(trimmed);
+        next = rest.map(|rest| full + rest).or(last);
+    }
+    joined
+}
+
 /// What `place_item` records for a placed item (recorded unconditionally; where a
 /// recorded run goes is the caller's `persist_flow` routing — persisted, carried
 /// per column, or, for a probe only, discarded). A text segment coalesces into a
@@ -88,7 +129,7 @@ pub(super) enum FlowMember<'a> {
 /// A segment break at the end of a run is a forced line break like any other (CSS Text 3
 /// §5.5) when something follows it. The last one of the content opens no line.
 pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem> {
-    use elidex_text::{find_break_opportunities, trim_mandatory_break, UnicodeSegmentation};
+    use elidex_text::{find_break_opportunities, UnicodeSegmentation};
     let mut pack_items: Vec<PackItem> = Vec::new();
     // The last item ends in a segment break, and nothing has followed it yet.
     let mut pending_break = false;
