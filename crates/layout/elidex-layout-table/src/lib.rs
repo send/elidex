@@ -268,9 +268,7 @@ pub fn layout_table(
             let auto = content_inline.min(content.max_content);
             content_inline = axis.constrained(auto, inline_reference, i_pb);
         }
-        if axis.specified(inline_reference, i_pb).is_none() {
-            content_inline = content_inline.max(content.min_content);
-        }
+        content_inline = content_inline.max(content.min_content);
         let solved = inline_geometry(&style, input, i_pb, Some(content_inline)).margin;
         content_origin.x += solved.left - margin.left;
         content_origin.y += solved.top - margin.top;
