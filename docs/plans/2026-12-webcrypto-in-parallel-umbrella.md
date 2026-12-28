@@ -312,7 +312,7 @@ verify・digest・deriveBits・unwrapKey の T の最後の step 番号は空欄
     あわせて job に取り消しを知らせる。並行の仕事を止めるかどうかに仕様は沈黙 — 結果が観測されない仕事に共有 pool を使わせない
     ために止める。**[VM-defined。設計原則: Concurrency by ownership (pool は共有資源)]**
   - **L3 fully active でない文書**: task は runnable でないので queue に残り、fully active に戻れば走る。並行の仕事は止めない
-    (結果はまだ観測され得る)。**[仕様: HTML §8.1.7.1]** elidex は単一文書 model で、述語は常に真 (`window.rs:748-761`)。runnable の
+    (結果はまだ観測され得る)。**[仕様: HTML §8.1.7.1]** elidex は単一文書 model で、述語は常に真 (`window_viewport.rs` の `window_has_fully_active_document`)。runnable の
     gate は task queue 全体の性質なので crypto の task には固有の gate を置かず、queue の gate は agent-scoped World の実装
     (`docs/plans/2026-06-agent-scoped-ecsdom-world.md` §5 req 5、`#11-browsing-context-state-ecs-components` を畳んだ先) が持つ。
     crypto の task は通常の `PendingTask` なので、その gate が入った時に追加の作業なしで従う。

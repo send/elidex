@@ -108,7 +108,7 @@ impl ViewportState {
 // ---------------------------------------------------------------------------
 //
 // Store scroll position on `VmInner::viewport` (added in C8 alongside
-// this module).  Phase 2 is purely in-memory — the shell has not yet
+// `window.rs`).  Phase 2 is purely in-memory — the shell has not yet
 // been wired to an actual render surface, so updating these fields
 // has no visible effect, but `scrollX` / `scrollY` read them back so
 // JS observes self-consistent state.
