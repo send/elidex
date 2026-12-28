@@ -84,7 +84,7 @@ fn an_exception_thrown_again_has_the_script_that_threw_it_again() {
     }
 }
 
-/// ECMA-262 §10.2.2 step 11: the derived constructor returned a number.
+/// ECMA-262 §10.2.2 step 14: the derived constructor returned a number.
 #[test]
 fn a_refused_constructor_result_has_the_script_of_the_constructor() {
     thrown_by_the_first(

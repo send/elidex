@@ -151,6 +151,7 @@ pub(super) fn native_promise_try(
             let mut roots = ctx.vm.push_stack_scope();
             roots.stack.push(error.thrown_value());
             let (result, target) = capability(&mut roots, ctor)?;
+            roots.stack.push(JsValue::Object(result));
             match target {
                 ReactionTarget::Capability(id) => {
                     let _ = reject_with_error(&mut roots, id, &error);
