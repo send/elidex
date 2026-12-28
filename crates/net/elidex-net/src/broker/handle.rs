@@ -66,7 +66,6 @@ impl NetworkProcessHandle {
     /// Create a retirement authority and its first renderer. Keep the root
     /// on the browser side. Dropping it also retires the renderer and its
     /// descendants. Registration waits at most 500 ms for a broker reply.
-    #[must_use]
     pub fn create_root(&self) -> (NetworkRoot, NetworkHandle) {
         self.lifetime.scope().create_root(&self.control_tx)
     }

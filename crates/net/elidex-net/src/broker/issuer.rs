@@ -75,7 +75,6 @@ pub struct NetworkRoot(Scope);
 
 impl NetworkRoot {
     /// An inert root for use without a broker.
-    #[must_use]
     pub fn disconnected() -> Self {
         Self(Scope::disconnected())
     }
