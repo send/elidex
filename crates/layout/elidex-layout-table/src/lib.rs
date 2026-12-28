@@ -39,8 +39,8 @@ use elidex_layout_block::{
     MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
-    BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-    Point, VerticalAlign, Visibility, WritingModeContext,
+    BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, LayoutBox, Point,
+    VerticalAlign, Visibility, WritingModeContext,
 };
 
 use algo::resolve_collapsed_borders;
@@ -200,21 +200,8 @@ pub fn layout_table(
     // The table's box is the containing block of its captions and of its cells.
     let child_flow = input.flow_for_children(dom, entity, &style);
     let is_collapse = style.border_collapse == BorderCollapse::Collapse;
-    // CSS 2.1 §17.6.2: in the collapsing border model, the table has no padding.
-    let padding = if is_collapse {
-        EdgeSizes::default()
-    } else {
-        elidex_layout_block::resolve_padding(&style, input.basis.inline().unwrap_or(0.0))
-    };
-    // CSS 2.1 §17.6.2: in the collapsing border model, the table's own border
-    // is not rendered — borders exist only as collapsed edges between cells and
-    // the table edge.  We still need the *raw* border for collapse resolution.
-    let raw_border = sanitize_border(&style);
-    let border = if is_collapse {
-        EdgeSizes::default()
-    } else {
-        raw_border
-    };
+    let padding = elidex_layout_block::resolve_padding(&style, input.basis.inline().unwrap_or(0.0));
+    let border = sanitize_border(&style);
     let i_pb = inline_pb(&wm, &padding, &border);
     let b_pb = block_pb(&wm, &padding, &border);
 

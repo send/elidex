@@ -131,7 +131,7 @@ import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{Com
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {
 import	crates/layout/elidex-layout-table/src/helpers.rs	BorderCollapse, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect,
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
-import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
+import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, LayoutBox, Point,
 producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {
 producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_edges(cell: &LayoutBox, wm: WritingModeContext) -> (f32, f32, f32) {
 producer	crates/layout/elidex-layout-table/src/lib.rs	lb: LayoutBox,
