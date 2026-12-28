@@ -132,7 +132,7 @@ const BLANK_TAB_CSS: &str = "body { background-color: #ffffff; color: #333333; f
 fn resolve_with_mode(
     dom: &mut EcsDom,
     author_stylesheets: &[&Stylesheet],
-    registry: &elidex_plugin::CssPropertyRegistry,
+    base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     engine_mode: EngineMode,
@@ -146,7 +146,7 @@ fn resolve_with_mode(
             &get_presentational_hints,
             viewport,
             media,
-            Some(registry),
+            base,
         )
     } else {
         // Core (BrowserCore/App): modern UA baseline only — no legacy UA sheet,
@@ -163,7 +163,7 @@ fn resolve_with_mode(
             &no_hints,
             viewport,
             media,
-            None,
+            base,
         )
     }
 }
@@ -321,6 +321,7 @@ pub struct PipelineResult {
 }
 
 struct ScreenRead {
+    document_url: url::Url,
     screen: Screen,
     animations: AnimationEngine,
 }
@@ -350,17 +351,19 @@ fn screen_sheets(
 fn screen_cascade(
     dom: &mut EcsDom,
     sheets: &[Arc<Stylesheet>],
-    registry: &elidex_plugin::CssPropertyRegistry,
+    base: Option<&url::Url>,
     viewport: Size,
     media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
 ) -> ViewportOverflow {
     let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
-    resolve_with_mode(dom, &refs, registry, viewport, media, mode)
+    resolve_with_mode(dom, &refs, base, viewport, media, mode)
 }
 
 impl ScreenRead {
     fn update_layout(&mut self, dom: &mut EcsDom, target: Entity) {
+        self.screen.base =
+            elidex_dom_api::api_base_url(dom, self.screen.document, &self.document_url);
         capture_before_change(dom, self.screen.document);
         let kept = self.screen.current(dom, FrameDuties::Open)
             || self.run_pass(dom, FrameDuties::Open) == LayoutRun::Kept;
@@ -391,6 +394,9 @@ impl ScreenRead {
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
+    fn document_url_changed(&mut self, url: &url::Url) {
+        self.document_url.clone_from(url);
+    }
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
         self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
@@ -409,6 +415,10 @@ impl elidex_script_session::LayoutReader for ScreenRead {
 impl PipelineResult {
     fn bind_layout_reader(&mut self) {
         self.session.set_layout_reader(ScreenRead {
+            document_url: self
+                .runtime
+                .current_url()
+                .unwrap_or_else(elidex_ecs::about_blank_url),
             screen: Screen::from(&*self),
             animations: self.animation_engine.clone(),
         });
