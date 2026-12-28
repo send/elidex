@@ -42,7 +42,7 @@ impl Vm {
         {
             // Retain primary wrapper registrations, including a closed Worker's
             // weak registration, across batches of the same document. The Entity-keyed and
-            // ObjectId-keyed secondaries (classList / dataset / Attr /
+            // ObjectId-keyed secondaries (classList / dataset /
             // inline+CSSOM style / the `[SameObject]` collections /
             // `<input>.files` FileList / DataTransferItem / …) all face
             // the cross-DOM Entity-index aliasing risk (lesson #195):
@@ -51,11 +51,9 @@ impl Vm {
             // previous DOM's cached wrapper.  Clearing them keeps
             // post-rebind lookups allocate-fresh.
             //
-            // `Attr` is dropped here although an algorithm reads its
-            // registration (the freeze of a removed attribute, and
-            // `setAttributeNode` of an attribute the element already has), so
-            // those are not met across batches:
-            // `#11-dom-api-attr-entity-model-unification`.
+            // Attr identity spans turns. A held wrapper must still be
+            // found when its element removes or replaces the attribute.
+            // GC continues to use WeakViaOwnerEntity for this registration.
             //
             // Document teardown releases primary registrations. A bind to
             // another World is refused (`WorldBinding`), so the next bracket
@@ -83,8 +81,15 @@ impl Vm {
             // behaviour regression.
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 use super::wrapper_intern::WrapperKind;
-                hd.wrapper_store.retain(|key, _| {
+                // Keep a held Attr's own state until GC, even if the
+                // element has gone. Drop only its owner registration.
+                let mut registrations = std::mem::take(&mut hd.wrapper_store);
+                let dom = hd.is_bound().then(|| hd.dom_shared());
+                registrations.retain(|key, id| {
                     key.kind.is_primary()
+                    || (key.kind == WrapperKind::Attr && self.inner.attr_states.get(id).is_some_and(|state| {
+                        dom.is_none_or(|dom| dom.world().contains(state.owner))
+                    }))
                     || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                     // IDs allocated after binding start at this VM's watermark.
                     // This assumes sessions have no IDs preallocated by a different VM.
@@ -101,6 +106,7 @@ impl Vm {
                         WrapperKind::Canvas2dContext | WrapperKind::OffscreenCanvas2dContext
                     )
                 });
+                hd.wrapper_store = registrations;
             }
         }
         // The host bracket also unbinds while unwinding a Rust panic.
@@ -331,9 +337,6 @@ impl Vm {
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
             }
-            // (The Attr identity cache — keyed by `(Entity, StringId)`,
-            // same cross-DOM aliasing risk — is cleared by the unified
-            // `wrapper_store.retain` above.)
             // Drop any signal-slots queued from the previous DOM —
             // their entities live in the old world, so firing
             // slotchange post-rebind would either resolve to a
@@ -497,8 +500,11 @@ impl Vm {
         // them, so they end here, also on the unbound path of the engine's
         // `Drop`.
         self.inner.live_collection_states.clear();
+        self.inner.attr_states.clear();
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
-            hd.wrapper_store.retain(|key, _| !key.kind.is_primary());
+            hd.wrapper_store.retain(|key, _| {
+                !key.kind.is_primary() && key.kind != super::wrapper_intern::WrapperKind::Attr
+            });
             hd.tree_walker_states.clear();
             hd.tree_walker_instances.clear();
         }

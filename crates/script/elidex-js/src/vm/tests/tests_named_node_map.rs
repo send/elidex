@@ -147,15 +147,29 @@ fn remove_named_item_ns_matches_local_name_verbatim() {
 // --- setNamedItem / removeNamedItem ------------------------------
 
 #[test]
-fn set_named_item_copies_value_onto_target() {
-    let out = run("var source = document.createElement('div'); \
-         source.setAttribute('title', 'src-val'); \
-         var target = document.createElement('div'); \
-         var attr = source.getAttributeNode('title'); \
-         var prev = target.attributes.setNamedItem(attr); \
-         (target.getAttribute('title') === 'src-val' && prev === null) \
-           ? 'ok' : 'fail:' + target.getAttribute('title') + '/' + prev;");
-    assert_eq!(out, "ok");
+fn attached_attribute_cannot_move_between_elements() {
+    // DOM §4.9 set an attribute step 2 precedes replacement.
+    for call in [
+        "dst.setAttributeNode(a)",
+        "dst.setAttributeNodeNS(a)",
+        "dst.attributes.setNamedItem(a)",
+        "dst.attributes.setNamedItemNS(a)",
+    ] {
+        let out = run(&format!(
+            r"
+            var src = document.createElement('div'), dst = document.createElement('div');
+            src.setAttribute('x', 'src'); dst.setAttribute('x','dst');
+            var a = src.getAttributeNode('x'), old = dst.getAttributeNode('x');
+            var mo = new MutationObserver(function(){{}});
+            mo.observe(src, {{attributes:true}}); mo.observe(dst, {{attributes:true}});
+            var error = 'missing';
+            try {{ {call}; }} catch(e) {{ if (e instanceof DOMException) error = e.name; }}
+            [error, mo.takeRecords().length, a.ownerElement === src, a.value,
+             dst.getAttributeNode('x') === old, old.value].join('|')
+        "
+        ));
+        assert_eq!(out, "InUseAttributeError|0|true|src|true|dst", "{call}");
+    }
 }
 
 #[test]
@@ -164,7 +178,7 @@ fn set_named_item_returns_previous_attr_when_replacing() {
          source.setAttribute('id', 'new'); \
          var target = document.createElement('div'); \
          target.setAttribute('id', 'old'); \
-         var newAttr = source.getAttributeNode('id'); \
+         var newAttr = source.attributes.removeNamedItem('id'); \
          var prev = target.attributes.setNamedItem(newAttr); \
          (target.getAttribute('id') === 'new' && prev !== null && prev.name === 'id') \
            ? 'ok' : 'fail';");
@@ -402,13 +416,6 @@ fn set_named_item_self_preserves_identity() {
 
 #[test]
 fn set_attribute_node_reattach_after_remove_preserves_identity() {
-    // Reattachment sequence:
-    //   1. `getAttributeNode` populates the cache with `a`.
-    //   2. `removeAttribute` empties the cache.
-    //   3. `setAttributeNode(a)` — `a` is still a live wrapper for
-    //      this `(element, name)`, so the cache must be repopulated
-    //      to point at `a` (rather than left empty, which would
-    //      cause the next `getAttributeNode` to allocate fresh).
     let out = run("var d = document.createElement('div'); \
          d.setAttribute('id', 'x'); \
          var a = d.getAttributeNode('id'); \
@@ -430,18 +437,49 @@ fn set_named_item_reattach_after_remove_preserves_identity() {
 }
 
 #[test]
-fn set_attribute_node_from_other_element_invalidates_cache() {
-    // Passing an Attr from a *different* element cannot retarget
-    // its `AttrState.owner`, so the cache must drop and the next
-    // `getAttributeNode` allocate a fresh canonical wrapper.
-    let out = run("var src = document.createElement('div'); \
-         var dst = document.createElement('div'); \
-         src.setAttribute('id', 'x'); \
-         dst.setAttribute('id', 'y'); \
-         var dst_before = dst.getAttributeNode('id'); \
-         dst.setAttributeNode(src.getAttributeNode('id')); \
-         (dst.getAttributeNode('id') !== dst_before) ? 'ok' : 'fail';");
-    assert_eq!(out, "ok");
+fn detached_attribute_moves_and_replaces_by_identity() {
+    for call in [
+        "dst.setAttributeNode(a)",
+        "dst.setAttributeNodeNS(a)",
+        "dst.attributes.setNamedItem(a)",
+        "dst.attributes.setNamedItemNS(a)",
+    ] {
+        let out = run(&format!(
+            r"
+            var src = document.createElement('div'), dst = document.createElement('div');
+            src.setAttribute('x','new'); dst.setAttribute('x','old');
+            var a = src.getAttributeNode('x'), old = dst.getAttributeNode('x');
+            var removed = src.attributes.removeNamedItem('x');
+            var mo = new MutationObserver(function(){{}});
+            mo.observe(dst, {{attributeOldValue:true}});
+            var prev = {call}, same = {call};
+            dst.setAttribute('x','later');
+            var q = mo.takeRecords();
+            var ok = removed === a && prev === old && same === a &&
+                old.ownerElement === null && old.value === 'old' &&
+                dst.getAttributeNode('x') === a && a.ownerElement === dst && a.value === 'later' &&
+                q.length === 2 && q[0].oldValue === 'old' && q[1].oldValue === 'new';
+            ok = ok && src.setAttributeNode(old) === null;
+            String(ok && src.getAttributeNode('x') === old && old.ownerElement === src)
+        "
+        ));
+        assert_eq!(out, "true", "{call}");
+    }
+}
+
+#[test]
+fn remove_attribute_node_rejects_detached_namesake() {
+    let out = run(r"
+        var el = document.createElement('div'); el.setAttribute('x','one');
+        var old = el.removeAttributeNode(el.getAttributeNode('x'));
+        el.setAttribute('x','two');
+        var mo = new MutationObserver(function(){});
+        mo.observe(el, {attributes:true});
+        var name = 'missing';
+        try {el.removeAttributeNode(old);} catch(e) {name = e.name;}
+        [name, el.getAttribute('x'), old.value, mo.takeRecords().length].join('|')
+    ");
+    assert_eq!(out, "NotFoundError|two|one|0");
 }
 
 #[test]
@@ -618,7 +656,7 @@ fn set_named_item_returns_detached_previous_value() {
          d.setAttribute('id', 'old'); \
          var src = document.createElement('span'); \
          src.setAttribute('id', 'new'); \
-         var srcAttr = src.getAttributeNode('id'); \
+         var srcAttr = src.attributes.removeNamedItem('id'); \
          var prev = d.attributes.setNamedItem(srcAttr); \
          var prevValue = prev.value; \
          var currentValue = d.getAttribute('id'); \
@@ -647,7 +685,7 @@ fn element_set_attribute_node_returns_detached_previous_value() {
          d.setAttribute('id', 'old'); \
          var src = document.createElement('span'); \
          src.setAttribute('id', 'new'); \
-         var srcAttr = src.getAttributeNode('id'); \
+         var srcAttr = src.attributes.removeNamedItem('id'); \
          var prev = d.setAttributeNode(srcAttr); \
          (prev.value === 'old' && d.getAttribute('id') === 'new' \
           && prev.ownerElement === null) \
@@ -778,13 +816,8 @@ fn removed_attr_stays_detached_after_same_name_set() {
 }
 
 // ---------------------------------------------------------------------------
-// R2 #3 regression — `Vm::unbind` must clear the Entity-keyed
-// `attr_wrapper_cache` (the `Attr` rows are per-bracket until
-// `#11-dom-api-attr-entity-model-unification`).
-// ---------------------------------------------------------------------------
-
 #[test]
-fn attr_wrapper_cache_cleared_on_unbind() {
+fn attr_wrapper_cache_survives_unbind_until_document_release() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -801,18 +834,20 @@ fn attr_wrapper_cache_cleared_on_unbind() {
     vm.eval(
         "var d = document.createElement('div'); \
          d.setAttribute('id', 'x'); \
-         d.getAttributeNode('id');",
+         d.classList; d.dataset; d.getAttributeNode('id');",
     )
     .unwrap();
     assert!(
         count_wrapper_kind(&vm, WrapperKind::Attr) > 0,
         "Attr wrappers should be interned after getAttributeNode"
     );
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::ClassList), 1);
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::Dataset), 1);
     vm.unbind();
     assert_eq!(
         count_wrapper_kind(&vm, WrapperKind::Attr),
-        0,
-        "Attr wrappers must be cleared after unbind"
+        1,
+        "the document still owns this Attr registration"
     );
     assert_eq!(
         count_wrapper_kind(&vm, WrapperKind::ClassList),
@@ -824,6 +859,9 @@ fn attr_wrapper_cache_cleared_on_unbind() {
         0,
         "Dataset wrappers must be cleared after unbind"
     );
+    vm.release_document_state();
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::Attr), 0);
+    assert!(vm.inner.attr_states.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -929,3 +967,29 @@ fn attribute_key_argument_order_precedes_validation() {
     ");
     assert_eq!(out, "name,value,stop,0");
 }
+
+#[test]
+fn removed_selected_attribute_can_move_to_another_option() {
+    for remove in ["s.value = 'missing'", "s.selectedIndex = -1"] {
+        assert_eq!(
+            run(&format!(
+                r"
+            var s = document.createElement('select');
+            var o = s.appendChild(document.createElement('option'));
+            o.setAttribute('selected','old');
+            var a = o.getAttributeNode('selected');
+            {remove};
+            o.setAttribute('selected','new');
+            var other = document.createElement('option');
+            other.setAttributeNode(a);
+            String(a.value === 'old' && a.ownerElement === other &&
+                other.getAttributeNode('selected') === a && o.getAttributeNode('selected') !== a)
+        "
+            )),
+            "true",
+            "{remove}"
+        );
+    }
+}
+
+mod removal;
