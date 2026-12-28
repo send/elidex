@@ -201,11 +201,15 @@ pub(crate) fn walk(
     // `style` in scope, the no-box arm reads it via `style_ref` — same predicate), so
     // compute them once here. Only `child_perspective` differs (a box anchors it to its
     // border box; a box-less element has none), so it stays per-arm.
-    let children = elidex_layout_block::composed_children_flat(ctx.dom, entity);
     let is_sc = style_ref
         .as_ref()
         .is_some_and(|s| s.creates_stacking_context())
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
+    let children = if is_sc {
+        elidex_layout_block::paint_order::paint_children(ctx.dom, entity)
+    } else {
+        elidex_layout_block::composed_children_flat(ctx.dom, entity)
+    };
 
     let alpha = style_ref
         .as_deref()
@@ -620,7 +624,6 @@ fn dispatch_children(
 }
 
 /// Paint children in CSS 2.1 Appendix E stacking context layer order.
-#[allow(clippy::similar_names)] // layer6 vs layers — intentional CSS layer numbering
 fn paint_stacking_context_layers(
     ctx: &mut PaintContext,
     entity: Entity,
@@ -650,7 +653,7 @@ fn paint_stacking_context_layers(
     // Layer 5: inline content (DOM order, positioned excluded).
     {
         let mut inline_run = Vec::new();
-        for &child in &layers.all_children {
+        for &child in children {
             // Positioned children are painted in Layer 6/7, not here — skip them
             // WITHOUT flushing, so they do not split the inline run. This matches
             // `paint_non_sc` (which `continue`s on positioned) and layout's IFC
@@ -689,15 +692,8 @@ fn paint_stacking_context_layers(
         }
     }
 
-    // Layer 6: positioned auto + z:0 SC — DOM-order interleave.
-    let mut layer6: Vec<Entity> = layers
-        .positioned_auto
-        .iter()
-        .chain(layers.zero_z.iter())
-        .copied()
-        .collect();
-    layer6.sort_by(|&a, &b| ctx.dom.tree_order_cmp(a, b));
-    for &child in &layer6 {
+    // Layer 6: collection already interleaves auto and zero in box order.
+    for &child in &layers.layer6 {
         walk_child_with_fixed_check(ctx, child, depth, child_perspective, in_transform);
     }
 
