@@ -898,7 +898,7 @@ fn stylesheet_publication_waits_for_the_old_frame_thread_to_exit() {
         while let Ok(message) = end.recv_timeout(Duration::from_secs(20)) {
             match message {
                 BrowserToIframe::BeforeUnload(answer) => {
-                    answer.send(FrameAnswer::Continue).unwrap()
+                    answer.send(FrameAnswer::Continue).unwrap();
                 }
                 BrowserToIframe::Unload => {
                     held.send(()).unwrap();
