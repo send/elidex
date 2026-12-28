@@ -4,6 +4,12 @@ Delta to docs/plans/2026-11-range-contents-program.md §§1, 2, 4.3, 5.2b, 6 and
 Base 5a93790f3 (#1502 and #1519 included), DOM lane, PM 4196/4197. One PR. Measurements
 below are source inspections. The implementation PR supplies the red runs, counts and timings.
 
+Rev 2 (PM 4198). Land PR-1 of docs/plans/2026-12-ecs-capped-child-reader-width.md
+before implementation. At the measured base the child cap loses the tail of a deep
+copy (tree_clone.rs:343 and node_methods/clone.rs:305,451) and of the removal snapshot
+(tree/mutation.rs:765). Keep PR-1's light, shadow and template copies and the second
+range moving from (z,0) to (p,0) green. PR-2 follows RC-2b.
+
 ## §0. What changed at the base
 
 - `range/mutation.rs:53–60,162–205` still has the immutable Range clone stub and a flat
@@ -22,14 +28,14 @@ below are source inspections. The implementation PR supplies the red runs, count
 Replace both bodies with one function in `crates/dom/elidex-dom-api/src/range/contents.rs` (NEW).
 Its inputs are a LiveRangeRef, mutable EcsDom and a mode (Clone or Extract). Expose the two
 operations on LiveRangeRef. Remove the Range stub and the fragment arm of delete's splice.
-Keep the existing successful extract result (fragment, ordered records). For both methods
-carry a DomApiError and the earned record prefix on failure (§4), empty for every normal
-refusal. Use one failure type (error, records) for this pair. RC-3 owns surround's late DOM errors.
+Pass a single mutable record buffer through the operation. Return Result<Entity,
+DomApiError>. The caller owns the buffer on either outcome. RC-3 owns surround's
+late DOM errors.
 
 Check callers with `git grep -nE '(clone_contents|extract_contents)\(' -- crates`.
-Update direct Rust tests for the error field. In `vm/host/range_proto_mutation.rs:44–90`
+Pass the buffer at direct Rust calls. In `vm/host/range_proto_mutation.rs:44–90`
 keep receiver and registration checks, pass the mode through the selected engine method,
-commit the returned records once on either path, wrap the fragment on success and map
+commit the buffer once on either path, wrap the fragment on success and map
 the error through `dom_api_error_to_vm_error` on failure. No VM walk or upgrade pass.
 Keep the existing reaction boundary and the umbrella E2 queue limitation. Remove the clone stub comments and its rejection test.
 
@@ -42,7 +48,7 @@ Keep the existing reaction boundary and the umbrella E2 queue limitation. Remove
 | Data × identity | Use UTF-16 code units and retain kind even for a zero-length partial copy. | Comment, CDATASection and lone half |
 | Identity × dispatch | Each clone fires at its creation step. Moving an original never fires a clone event. | D-g′ and scope trace |
 | Dispatch × order | Finish the first side before siblings and the last side. Transfer each completed subfragment as one batch. | MO trace and nested slots |
-| Errors × publication | Check all copy domains and both endpoints before publication. Preserve completed records on structural failure. | second subtree PI and rejected move |
+| Errors × publication | Check both endpoints and doctype before publication. Preserve completed records on structural failure. | PI at either end and D9 |
 | Ownership × identity | All fragments in the start document. Copies take the canonical owner's rules. | T23 and template contents |
 
 ## §3. Spec coverage map
@@ -87,7 +93,7 @@ an empty fragment inside its wrapper. A partial data node at its edge still make
    `create_document_fragment_with_owner` fed by `node_document_for_new_nodes` on the start
    node. Collapsed returns it empty. Same data uses the data operation below and returns.
 2. For other extracts take `boundary_after_removal` and publish both endpoints in one
-   checked registry edit before the first clone or move. Release the lock before dispatch.
+   existing set_start_and_end edit before the first clone or move. Release the lock before dispatch.
    Local subranges are private values. Their collapse has no registered observer.
 3. First data (extract 16, clone 12) uses the suffix. Otherwise shallow-clone the partial
    child, append it to this fragment, advance the caller phase and push the subrange
@@ -125,8 +131,7 @@ even when the level contains many siblings.
 
 ### Failure boundaries
 
-Run the first three checks before creating output or dispatching events. The fourth
-check accompanies publication after creating the empty result.
+Run these checks before creating output or dispatching events.
 
 - Missing registration or failed resolve → InvalidStateError. Keep the invalid interval
   allocation test. For both modes check both PI endpoints before the collapsed return.
@@ -135,21 +140,11 @@ check accompanies publication after creating the empty result.
 - For non-collapsed intervals reject a doctype in a contained interval with
   HierarchyRequestError (step 11). Validate terminal payloads with `get_char_data`,
   kind and slice bounds. Missing kind or inconsistent payload → InvalidStateError.
-- Check each planned clone domain with an iterative worklist of (node, deep).
-  Always check the root. Follow light children and template content children only
-  when deep. Follow children of clonable shadow roots even for shallow hosts. Descendant jobs are deep.
-  Use exposed children, inspect the shadow flag and follow template ownership separately.
-  Reject PI anywhere in that set before the first copy, including inside the second
-  fully contained subtree. Extract moves a fully contained PI unchanged. Skip its
-  subtree scan unless cloning. A nonclonable shadow's contents are outside the check.
-  The public cloneNode handler refuses PI (`node_methods/clone.rs:128`) but the
-  low-level cloner copies kinds. Do not infer support from a successful allocation.
-- Check registration again at the publication point using a fallible registry lookup
-  instead of the silent missing-entry branch at `range/live.rs:628–643`. A missing
-  entry here leaves the tree and records unchanged and the empty fragment detached. No lock spans a DOM callback.
-  JS cannot unregister during synchronous execution. If a native subscriber removes
-  the entry after publication, finish the frozen work without recreating it. Subsequent
-  calls fail lookup. Test with an unregistering subscriber.
+
+Interior PI handling belongs to the canonical cloner, as for cloneNode on the same
+subtree (`#11-processing-instruction-clone`). Range performs no extra subtree scan.
+No callback intervenes between read and collapse. Reuse the registry edit at
+`range/live.rs:628–643`. Unregistering after dispatch begins affects later calls only.
 
 For valid trees a fresh destination cannot be under a source child, the copied or moved
 roots exist, shadow roots are excluded, and no JS runs between steps. The canonical
@@ -165,7 +160,6 @@ A fragment can retain an untransferred suffix or have detached children and a li
 prefix. On false, unexpected None from the cloner or data replacement, stop with
 InvalidStateError and commit earned records. Earlier moves, adjustments, queued events
 and detached output remain. No fragment is returned and no rollback is attempted.
-Inject rejection after a source removal and verify that removal is delivered once.
 An empty fragment transfer is a successful no-op. Do not infer failure from record count.
 
 ## §5. Tests and changes to earlier controls
@@ -181,7 +175,15 @@ p is a span and s is a paragraph. Prime denotes a fresh shallow wrapper.
 There is no middle child. Check both wrapper kinds, child identity, residual source and
 text bX / Ya. Keep delete assertions and A5 collapse unchanged. Strengthen
 `range/tests.rs:402` to expect Text "lo" then span′ containing " Wo".
-Keep H8 and W7a. Update error assertions in tests_contents, live_tests and tests_position.
+Keep H8 and W7a. Retain the invalid registration and interval assertions.
+
+| Earlier test or new control | Required observation |
+|---|---|
+| range/tests_contents.rs:419–433,452–459, same Text ab [0,1) | Observe insertion into the result and replacement on the source by target, ignoring copy initialization. Two records in order, childList adding Text a to the fragment then characterData on ab with oldValue ab. |
+| Empty partial Text, p containing Text ab then i, (ab,2) to (p,2) | Keep the empty Text copy. Require characterData with oldValue ab on the source for count zero **before** removal of i (DOM §4.10 replace data step 4). |
+
+NodeIterator's missing climb for a following reference remains with
+`#11-nodeiterator-candidate-reference` (d).
 
 Use new sibling test modules for the engine and VM cases. Keep existing test modules
 below 1,000 lines. Replace `tests_range_stubs_validation.rs:22` and extend
@@ -198,7 +200,7 @@ hosts, deep template copies, no template CE upgrade, ordered sibling upgrades,
 moved CE identity and dirty form controls in all three §5.2b positions. Assert no
 ClonedFrom marker remains with dispatch installed. Check nested slot insertion order.
 Exercise unpaired UTF-16, same and partial CDATASection, and zero-length cuts.
-Run the PI fixtures in Rust. Test the retained failure prefix and missing registration.
+Exercise both PI endpoints in Rust. Retain the missing registration control.
 
 | Mutant applied alone at green head | Test that must fail | Observation |
 |---|---|---|
@@ -207,30 +209,24 @@ Run the PI fixtures in Rust. Test the retained failure prefix and missing regist
 | Drop empty partial slice | empty_edge_keeps_data_node | empty node present on each side, collapsed control empty |
 | Execute last side first | contents_source_order | bc replacement, i then e removals, f replacement |
 | Copy Comment as Text | comment_slice_keeps_kind | nodeType 8 and exact units |
+| Skip count-zero replacement | empty_edge_keeps_data_node | source characterData before removal of i |
 | Publish collapse after moves | collapse_at_first_event | both endpoints already (p,2) at first wrapper event in §5.2b |
 
 ## §6. Work bounds and landing checks
 
-Let H count endpoint ancestor paths, W count exposed child entries in partition lists,
-C count nodes in the planned copy domains including shadow and template contents.
-Count a data copy as one node. Count each endpoint path including the common suffix.
-Count string work separately by code units. The common ancestor pass and path capture
-each visit each path once (`range/containment.rs:54–73,140–161`). Each list has at most
-two boundary searches and one interval copy. Each level pushes and pops once. Each
-middle root belongs to one interval. Shallow checks exclude the light children handled
-by lower frames. Deep copy domains are disjoint. Each wrapper adds one clone, one
-append, one fragment creation and one transfer. Each data cut adds at most one clone,
-copy edit, append and source edit. Each middle root costs at most one clone and append.
-This bounds Range work and primitive calls by O(H + W + C + 1). Count returned batch
-entries too. Each direct output child crosses at most one temporary fragment boundary
-as a root, even though an ancestor may later move with it.
+Let H count the lengths of the two endpoint paths and W the exposed child entries
+in the partition lists. Count string work separately by code units. Resolve walks
+each path a constant number of times (range/containment.rs:54–73,140–191). Each
+list has at most two boundary searches and one interval copy. Each frame enters
+and exits once. Each middle root belongs to one interval. Each wrapper adds one
+clone, one append, one fragment creation and one transfer. Each data cut adds at
+most one clone, copy edit, append and source edit. Each middle root costs at most
+one clone and append. Each direct output child crosses at most one temporary
+fragment boundary as a root. Range work and primitive calls are O(H + W + 1).
 
-In a test build count actual path hops, list entries enumerated/searched/copied,
-domain visits, frame pushes/pops and calls at the primitive boundaries. Require one
-resolve, at most 4H + 4 hops, 6W + 4 list visits, C domain visits, 2H + 2 push/pop
-operations and 12(H + W + C + 1) primitive calls. Derive bounds from fixture dimensions
-independently. Vary depth and width separately (8, 32, 128), both modes and both sides,
-including a sibling per level. Count calls outside the primitives, without timing assertions.
+Count resolve entries in test builds. Require exactly one per valid call across
+depth and width varied separately (8, 32, 128), both sides and modes, including
+a sibling per level. This catches repeated resolution during descent.
 
 Existing internal costs are excluded (PM 4197). No Range-specific bypass.
 
@@ -251,7 +247,8 @@ ordinary ratio exceeds 3. Keep this measurement separate from the operation-coun
 
 ## §7. Exit
 
-Budget 350–400 added production lines including the checked edit and failure path.
+Estimate 230–290 added production lines. Allow 45–60 for retaining spans, 150–180
+for the shared loop, validation and data operations, and 35–50 for exports and VM wiring.
 Revisit with PM before exceeding 400 or changing cloner, form or CE delivery.
 Run both feature configurations, lint, docs and umbrella §6 hygiene. Record each mutant
 and test result. Close `#11-range-extract-partial-ancestor-clone`, `#11-range-comment-extract-clone`
