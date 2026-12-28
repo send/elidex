@@ -5,6 +5,8 @@ use elidex_ecs::Entity;
 use elidex_plugin::{ComputedStyle, TextTransform, WhiteSpace};
 use elidex_text::{to_fontdb_style, FontStyle, TextMeasureParams};
 
+use super::line_start::Level;
+
 /// An item in an inline formatting context — either text or an atomic inline box.
 pub(crate) enum InlineItem {
     /// A text run with per-element style.
@@ -32,6 +34,8 @@ pub(crate) enum InlineItem {
         ///
         /// [`InlineFlowRun::AtomicBox`]: elidex_ecs::InlineFlowRun
         positioned: bool,
+        /// As in [`StyledRun::before`].
+        before: Level,
     },
     /// Absolutely positioned element placeholder (zero-width, zero-height).
     /// Used to record static position for CSS 2.1 §10.3.7 / §10.6.4.
@@ -50,6 +54,24 @@ impl InlineItem {
             Self::Atomic { .. } => true,
             Self::Placeholder(_) => false,
         }
+    }
+
+    /// Whether layout can start a line before the item where it does not fit.
+    pub(super) fn can_start_line(&self) -> bool {
+        match self {
+            Self::Text(run) => {
+                !super::collapses_away(&run.text, run.white_space)
+                    && super::allows_soft_wraps(run.before.1)
+            }
+            Self::Atomic { before, .. } => super::allows_soft_wraps(before.1),
+            Self::Placeholder(_) => false,
+        }
+    }
+
+    /// Whether the item stays on the line of the one before it.
+    pub(super) fn joins_line(&self) -> bool {
+        matches!(self, Self::Text(StyledRun { before, .. }) | Self::Atomic { before, .. }
+            if !super::allows_soft_wraps(before.1))
     }
 
     pub(super) fn source(&self) -> (Entity, usize) {
@@ -109,6 +131,8 @@ pub struct StyledRun {
     /// makes a line: the block size its line has at least. The run then has no text; the text
     /// in the box, which collapses away, is in other runs.
     pub(super) empty_box: Option<f32>,
+    /// Its `white-space` decides whether a line can start here ([`super::line_start`]).
+    pub(super) before: Level,
 }
 
 impl StyledRun {
@@ -139,6 +163,7 @@ impl StyledRun {
             text_transform: style.text_transform,
             group_key,
             empty_box: None,
+            before: Level::NONE,
         }
     }
 

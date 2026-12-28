@@ -6,6 +6,8 @@ pub(super) struct Fit {
     pub count: usize,
     pub full: f32,
     pub trimmed: f32,
+    /// What must fit: `trimmed`, or `full` and what joins the item if this is its end.
+    pub needed: f32,
     pub forced: bool,
     pub wrap: bool,
 }
@@ -30,6 +32,7 @@ pub(super) fn fit(
     items: &[PackItem],
     index: usize,
     available: f32,
+    joined: Option<f32>,
     budget: &mut usize,
     measure: impl Fn(&str) -> (f32, f32),
 ) -> Fit {
@@ -65,13 +68,17 @@ pub(super) fn fit(
         }
         previous = next;
     }
+    let needed = |count: usize, (full, trimmed): (f32, f32)| match joined {
+        Some(rest) if items.get(count).is_none_or(|item| item.source().0 != index) => full + rest,
+        _ => trimmed,
+    };
     // The rejected next boundary, candidate and at most two shorter cuts.
     let (count, widths) = (2..=ends.len())
         .rev()
         .take(4)
         .find_map(|n| {
             let exact = measure(&text[..ends[n - 1]]);
-            (exact.1 <= available).then_some((n, exact))
+            (needed(n, exact) <= available).then_some((n, exact))
         })
         .unwrap_or((1, (full, trimmed)));
     text.truncate(ends[count - 1]);
@@ -86,6 +93,7 @@ pub(super) fn fit(
         count,
         full: widths.0,
         trimmed: widths.1,
+        needed: needed(count, widths),
         forced,
         wrap,
     }

@@ -18,12 +18,9 @@ fn case18_inline_iframe() {
 }
 
 /// Case 19: under `white-space: nowrap` and `pre` a run has no soft wrap opportunity (CSS 2
-/// §16.6), so min-content is the sum of the run. Written only if layout does not wrap there
-/// (§7.8 row 6, `check_layout_does_not_wrap_under_nowrap_or_pre`). On 2a0f8a8fe layout still
-/// wraps there, so the case is slot `#11-white-space-nowrap-ignored-by-line-breaking`'s (plan
-/// §7.3), not PR 1's.
+/// §16.6), so min-content is the sum of the run, as layout keeps it on one line (§7.8 row 6,
+/// `check_layout_does_not_wrap_under_nowrap_or_pre`).
 #[test]
-#[ignore = "#11-white-space-nowrap-ignored-by-line-breaking: layout wraps under nowrap and pre"]
 fn case19_no_wrap_runs_are_one_piece() {
     let mut case = Case::new("case 19");
     {
