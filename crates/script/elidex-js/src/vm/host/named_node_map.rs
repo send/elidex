@@ -334,9 +334,8 @@ fn remove_named_item_impl(
 ) -> Result<JsValue, VmError> {
     let key_sid = super::super::coerce::to_string(ctx.vm, key_value)?;
     let raw = ctx.vm.strings.dom_string(key_sid);
-    // §4.2 + §8 I-CACHE-KEY: the ONE resolved binding feeds the get-by-name
-    // match (`with_attribute`), the wrapper-snapshot key, AND the
-    // `apply_remove_attribute` removal key below. `Resolve` =
+    // The resolved key identifies both the wrapper and the attribute removed.
+    // `Resolve` =
     // HTML-namespace-gated lowercase (by-name path); `Verbatim` = local name
     // as passed (§4.9.1 NS path — no lowercase).
     let key = match lookup {

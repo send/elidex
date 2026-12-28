@@ -17,11 +17,14 @@
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
-use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
+use super::dom_bridge::{coerce_first_arg_to_string_id, dom_api_error_to_vm_error, invoke_dom_api};
 use super::event_target::entity_from_this;
 
 use elidex_ecs::Entity;
-use elidex_script_session::{apply_remove_attribute, apply_set_attribute};
+use elidex_script_session::{
+    apply_remove_attribute, apply_remove_attribute_node, apply_set_attribute,
+    apply_set_attribute_node, AttributeNodeSet,
+};
 
 // ---------------------------------------------------------------------------
 // Natives: attribute manipulation + id / className / tagName
@@ -287,12 +290,15 @@ pub(super) fn attr_remove(ctx: &mut NativeContext<'_>, entity: Entity, name: &st
 fn detached_result(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    snap: &AttrWrapperSnapshot,
+    qname: StringId,
+    old_value: Option<&elidex_plugin::DomString>,
 ) -> JsValue {
-    let Some(value) = snap.prev_sid else {
+    let Some(old_value) = old_value else {
         return JsValue::Null;
     };
-    freeze_detached_attr_wrapper(ctx, entity, snap);
+    let value = ctx.vm.strings.intern_dom(old_value);
+    let snap = snapshot_attr_wrapper_with_value(ctx, entity, qname, Some(value));
+    freeze_detached_attr_wrapper(ctx, entity, &snap);
     JsValue::Object(snap.cached_attr_id.unwrap_or_else(|| {
         ctx.vm.alloc_attr(super::attr_proto::AttrState {
             owner: entity,
@@ -311,16 +317,18 @@ pub(super) fn remove_attribute_via_node(
     qname_sid: StringId,
     expected: Option<ObjectId>,
 ) -> Result<JsValue, VmError> {
-    let snap = snapshot_attr_wrapper(ctx, entity, name, qname_sid);
-    if snap.prev_sid.is_none() || expected.is_some_and(|id| snap.cached_attr_id != Some(id)) {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_not_found_error,
-            format!("'{}' is not an attribute of this element", name.to_scalar()),
+    let key = WrapperKey::entity_named(entity, WrapperKind::Attr, qname_sid);
+    let is_current = expected.is_none_or(|id| ctx.vm.get_wrapper(key) == Some(id));
+    let Some(host) = ctx.host_if_bound() else {
+        return Err(dom_api_error_to_vm_error(
+            ctx.vm,
+            elidex_script_session::DomApiError::not_found("element not bound"),
         ));
-    }
-    let record = apply_remove_attribute(ctx.host().dom(), entity, name);
-    let result = detached_result(ctx, entity, &snap);
-    ctx.vm.commit_notify_records(record.into_iter().collect());
+    };
+    let record = apply_remove_attribute_node(host.dom(), entity, name, is_current)
+        .map_err(|err| dom_api_error_to_vm_error(ctx.vm, err))?;
+    let result = detached_result(ctx, entity, qname_sid, record.old_value.as_ref());
+    ctx.vm.commit_notify_records(vec![record]);
     Ok(result)
 }
 
@@ -537,30 +545,27 @@ pub(super) fn set_attribute_node(
     let Some(host) = ctx.host_if_bound() else {
         return Ok(JsValue::Null);
     };
-    let value = if let Some(value) = detached {
-        value
-    } else if host.dom().has_attribute(owner, &name) {
-        // Steps 2 and 4 apply only to an attribute still on its owner.
-        if owner != entity {
-            return Err(VmError::dom_exception(
-                ctx.vm.well_known.dom_exc_in_use_attribute_error,
-                "The attribute belongs to another element".to_owned(),
-            ));
-        }
-        return Ok(JsValue::Object(id));
-    } else {
-        // A removal outside the VM (e.g. a dialog submission) supplies
-        // no snapshot. Match the Attr.value getter on a missing attribute.
+    let attached = detached.is_none() && host.dom().has_attribute(owner, &name);
+    // A removal outside the VM supplies no snapshot. Match Attr.value.
+    if detached.is_none() && !attached {
         ctx.vm.invalidate_attr_cache_entry(owner, qname);
-        ctx.vm.well_known.empty
+    }
+    let value = ctx
+        .vm
+        .strings
+        .dom_string(detached.unwrap_or(ctx.vm.well_known.empty));
+    let result = apply_set_attribute_node(
+        ctx.host().dom(),
+        entity,
+        &name,
+        attached.then_some(owner),
+        value,
+    )
+    .map_err(|err| dom_api_error_to_vm_error(ctx.vm, err))?;
+    let AttributeNodeSet::Written(record) = result else {
+        return Ok(JsValue::Object(id));
     };
-    let value = ctx.vm.strings.dom_string(value);
-    let snap = snapshot_attr_wrapper(ctx, entity, &name, qname);
-    // Steps 5–8. A replacement is one write and one notification.
-    let Some(record) = apply_set_attribute(ctx.host().dom(), entity, &name, value) else {
-        return Ok(JsValue::Null);
-    };
-    let result = detached_result(ctx, entity, &snap);
+    let result = detached_result(ctx, entity, qname, record.old_value.as_ref());
     let state = ctx.vm.attr_states.get_mut(&id).expect("validated Attr");
     state.owner = entity;
     state.detached_value = None;

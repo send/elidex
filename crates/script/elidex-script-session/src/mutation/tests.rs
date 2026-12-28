@@ -959,3 +959,34 @@ fn queued_attribute_mutations_preserve_old_and_new_units() {
     );
     assert!(apply_mutation(&remove, &mut dom).is_empty());
 }
+
+#[test]
+fn attribute_node_ownership_controls_writes() {
+    let mut dom = EcsDom::new();
+    let dst = elem(&mut dom, "div");
+    let src = elem(&mut dom, "div");
+    let name = DomString::from("x");
+    dom.set_attribute(dst, &name, "old");
+    dom.set_attribute(src, &name, "other");
+    let before = dom.authored_revision();
+    let set =
+        |dom: &mut EcsDom, owner| apply_set_attribute_node(dom, dst, &name, owner, "new".into());
+    assert_eq!(
+        set(&mut dom, Some(src)).unwrap_err().kind,
+        crate::DomApiErrorKind::InUseAttributeError
+    );
+    assert!(matches!(
+        set(&mut dom, Some(dst)),
+        Ok(AttributeNodeSet::Same)
+    ));
+    assert!(apply_remove_attribute_node(&mut dom, dst, &name, false).is_err());
+    assert_eq!(dom.authored_revision(), before);
+    let AttributeNodeSet::Written(record) = set(&mut dom, None).unwrap() else {
+        panic!()
+    };
+    assert_eq!(record.target, dst);
+    assert_eq!(record.attribute_name.as_ref(), Some(&name));
+    assert_eq!(record.old_value, Some("old".into()));
+    let removed = apply_remove_attribute_node(&mut dom, dst, &name, true).unwrap();
+    assert_eq!(removed.old_value, Some("new".into()));
+}
