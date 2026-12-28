@@ -607,7 +607,7 @@ fn content_thread_main(
     // becomes the document's high-water mark so the resume-time
     // `broadcast_viewport(seq)` re-delivery — and any queued resize at
     // `seq ≤ build_seq` — is dropped instead of double-painting. The device facts
-    // (dppx / color-scheme) seed the bridge before initial scripts (C3), so a tab on
+    // (dppx / color-scheme / geometry) seed the bridge before initial scripts (C3), so a tab on
     // a HiDPI / dark display is born with the right `devicePixelRatio` / `matchMedia`.
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
@@ -703,7 +703,7 @@ fn load_initial_document(
     // see the real size, never the spawn-time snapshot). `build_seq` is the document's
     // high-water mark: queued `SetViewport`s at `seq ≤ build_seq` (the resizes already
     // folded into this read) are dropped instead of flashing the document backward.
-    // Device facts (dppx / color-scheme) ride the same construction read (C3).
+    // Device facts (dppx / color-scheme / geometry) ride the same construction read (C3).
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());

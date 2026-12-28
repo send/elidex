@@ -665,7 +665,7 @@ fn geometry_alone_is_handed_to_the_engine_and_redraws_nothing() {
          <script>\
            var probe = document.getElementById('probe');\
            var note = function(e) { probe.setAttribute('data-events', e.type); };\
-           addEventListener('resize', note);\
+           window.addEventListener('resize', note);\
            matchMedia('(min-width: 1px)').addEventListener('change', note);\
          </script>",
         "",
@@ -727,7 +727,7 @@ fn a_resize_listener_reads_the_geometry_delivered_with_the_size() {
     let (mut state, _browser) = build_test_content_state(
         "<div id='probe'></div>\
          <script>\
-           addEventListener('resize', function() {\
+           window.addEventListener('resize', function() {\
              document.getElementById('probe').setAttribute('data-outer', String(outerWidth));\
            });\
          </script>",

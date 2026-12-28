@@ -205,7 +205,7 @@ pub struct IframeLoadContext<'a> {
     pub depth: usize,
     /// Shared CSS property registry.
     pub registry: &'a std::sync::Arc<elidex_plugin::CssPropertyRegistry>,
-    /// The parent's current device facts (dppx / color-scheme). These are **window /
+    /// The parent's current device facts (dppx / color-scheme / geometry). These are **window /
     /// display** facts (the same for every browsing context sharing the output device),
     /// not iframe-box facts, so a sub-frame inherits the parent's — unlike the iframe's
     /// *viewport size*, which genuinely is unknown until the parent lays out the
