@@ -1582,7 +1582,13 @@ impl VmInner {
 
         // 4. Side-store prune (`prune.rs`).
         #[cfg(feature = "engine")]
-        self.prune_side_stores();
+        {
+            let connections = self.idb_database_states.len();
+            self.prune_side_stores();
+            if self.idb_database_states.len() < connections {
+                self.idb_recheck_queues();
+            }
+        }
 
         // 5. IC invalidation.
         invalidate_ics(&mut self.compiled_functions, &self.gc_object_marks);

@@ -36,6 +36,7 @@ use super::super::value::{
 };
 use super::super::{NativeFn, VmInner};
 use super::array_buffer::create_typed_array_from_bytes;
+use super::dom_exception::released_row_error;
 
 /// Per-`CryptoKey` cache of the ECMAScript objects returned by the
 /// `algorithm` / `usages` accessors — the `[[algorithm_cached]]` /
@@ -165,32 +166,40 @@ impl VmInner {
 // Brand check
 // ---------------------------------------------------------------------------
 
-/// Confirm `this` is a `CryptoKey` **with a live side-store entry**,
-/// returning its `ObjectId`.  Used by the accessors and by
-/// `SubtleCrypto.{exportKey,sign,verify}` so the subsequent
-/// `crypto_key_states[&id]` index can never panic.
+/// `value` if it is a `CryptoKey` that still has its key, so that
+/// `crypto_key_states[&id]` cannot panic; `None` if it is no `CryptoKey`.
 ///
-/// The side-store presence is checked alongside the `ObjectKind` brand
-/// (mirroring the other side-table-backed brands): the two are an
-/// invariant pair (`alloc_crypto_key` always inserts), but a brand
-/// surviving without its entry — e.g. a reference retained across
-/// `Vm::unbind`, which clears the side-store — must surface as an
-/// illegal invocation, not a panic / stale-material read.
+/// # Errors
+///
+/// The key is gone: the document has ended ([`released_row_error`]).
+pub(super) fn crypto_key_of(
+    ctx: &NativeContext<'_>,
+    value: JsValue,
+) -> Result<Option<ObjectId>, VmError> {
+    let JsValue::Object(id) = value else {
+        return Ok(None);
+    };
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::CryptoKey) {
+        return Ok(None);
+    }
+    if ctx.vm.crypto_key_states.contains_key(&id) {
+        Ok(Some(id))
+    } else {
+        Err(released_row_error(ctx.vm, "CryptoKey"))
+    }
+}
+
+/// [`crypto_key_of`] for the receiver of an accessor.
 pub(super) fn require_crypto_key_this(
     ctx: &NativeContext<'_>,
     this: JsValue,
     accessor: &'static str,
 ) -> Result<ObjectId, VmError> {
-    if let JsValue::Object(id) = this {
-        if matches!(ctx.vm.get_object(id).kind, ObjectKind::CryptoKey)
-            && ctx.vm.crypto_key_states.contains_key(&id)
-        {
-            return Ok(id);
-        }
-    }
-    Err(VmError::type_error(format!(
-        "Failed to read the '{accessor}' property from 'CryptoKey': Illegal invocation"
-    )))
+    crypto_key_of(ctx, this)?.ok_or_else(|| {
+        VmError::type_error(format!(
+            "Failed to read the '{accessor}' property from 'CryptoKey': Illegal invocation"
+        ))
+    })
 }
 
 // ---------------------------------------------------------------------------

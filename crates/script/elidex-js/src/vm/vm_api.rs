@@ -790,12 +790,10 @@ impl Vm {
     #[cfg(feature = "engine")]
     pub fn install_idb_backend(&mut self, backend: std::rc::Rc<elidex_indexeddb::IdbBackend>) {
         // Re-installing the *same* backend (pointer-equal to the one already
-        // stored) is a no-op — its live `backend_txn` handles and the
-        // request / transaction / database / store / key-range side stores
-        // are all tied to this very connection, so the take + rollback +
-        // clear below would strand in-flight transactions against a backend
-        // that is in fact unchanged.  Mirrors `install_network_handle`'s
-        // pointer-equality guard.
+        // stored) is a no-op: the rows below live as long as the document, so
+        // for a caller that installs its backend in every bracket this is what
+        // keeps them.  Mirrors `install_network_handle`'s pointer-equality
+        // guard.
         if let Some(ref current) = self.inner.idb_backend {
             if std::rc::Rc::ptr_eq(current, &backend) {
                 return;
@@ -805,12 +803,11 @@ impl Vm {
         // existing `IdbTransactionState.backend_txn` handles are tied to the
         // OLD connection — swapping the backend would strand them (a later
         // commit/abort would target the NEW connection).  Roll them back
-        // against the old backend, then tear down the connection-scoped state
-        // before replacing it (the IDB portion of `unbind`).  Normal bind
-        // installs onto empty state, so this is a defensive no-op there; it
-        // makes a mid-session swap safe rather than connection-stranding.
+        // against the old backend, then drop the connection-scoped state before
+        // replacing it.  A member of a wrapper whose row this drops answers as
+        // after the end of the document (`released_row_error`).
         if let Some(old) = self.inner.idb_backend.take() {
-            // As in `unbind`: a deletion asked of the old backend happens there.
+            // A deletion asked of the old backend happens there.
             self.inner.idb_roll_back_and_delete(&old);
             // Abort still-pending requests IN PLACE (Done + AbortError) rather
             // than dropping their state: a held `IDBRequest` wrapper must not

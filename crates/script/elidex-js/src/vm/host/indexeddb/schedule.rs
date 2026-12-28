@@ -87,6 +87,16 @@ impl VmInner {
         waiting.clone()
     }
 
+    /// Have the next checkpoint look at the connection queues, if a request waits
+    /// in one: a collection has closed a connection (§4.4), and no checkpoint may
+    /// be due.  Allocates nothing on the VM heap.
+    pub(crate) fn idb_recheck_queues(&mut self) {
+        let queued = |t: &PendingTask| matches!(t, PendingTask::IdbRecheckQueues);
+        if !self.idb_unfinished.open_requests.is_empty() && !self.pending_tasks.iter().any(queued) {
+            self.queue_task(PendingTask::IdbRecheckQueues);
+        }
+    }
+
     fn reserve_backend(&mut self, open_requests: &[ObjectId]) {
         let states = &self.idb_transaction_states;
         let unfinished = &mut self.idb_unfinished.transactions;
@@ -137,8 +147,8 @@ impl VmInner {
 
     /// Stop using `backend` while requests may still wait on it: roll back the
     /// open transaction, then run the waiting deletions, which the rollback
-    /// would otherwise undo.  The caller drops the requests next (unbind) or
-    /// fails the pending ones with an `AbortError` (backend swap).
+    /// would otherwise undo.  The caller drops the requests next (end of the
+    /// document) or fails the pending ones with an `AbortError` (backend swap).
     pub(crate) fn idb_roll_back_and_delete(&mut self, backend: &IdbBackend) {
         for state in self.idb_transaction_states.values_mut() {
             if let Some(mut txn) = state.backend_txn.take() {
@@ -150,12 +160,14 @@ impl VmInner {
 
     /// Run the deletions that still wait, for the backend or for connections to
     /// close, because their tasks will not run: a deletion that was asked for
-    /// happens (§5.3 step 11).  VM-defined: neither the end of a bracket nor a
-    /// backend swap is in the specification.
+    /// happens (§5.3 step 11).  VM-defined: the specification does not say what
+    /// the end of the document does to a deletion that waits, and has no backend
+    /// swap.
     ///
     /// Nothing holds the backend by now.  Script does not learn that the
-    /// deletion happened: after an unbind the request is gone, and after a swap
-    /// it fails with an `AbortError`.  A waiting open has written nothing.
+    /// deletion happened: at the end of the document no task runs, and after a
+    /// swap the request fails with an `AbortError`.  A waiting open has written
+    /// nothing.
     fn idb_run_waiting_deletions(&mut self, backend: &IdbBackend) {
         let (ids, entries): (Vec<ObjectId>, Vec<&IdbConnQueueEntry>) = self
             .idb_request_states

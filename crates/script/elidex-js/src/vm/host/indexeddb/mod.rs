@@ -43,8 +43,11 @@
 
 #![cfg(feature = "engine")]
 
+use std::collections::HashMap;
+
 use super::super::value::{JsValue, ObjectId, VmError};
 use super::super::VmInner;
+use super::dom_exception::released_row_error;
 
 pub(crate) mod conn_queue;
 pub(crate) mod cursor;
@@ -367,6 +370,44 @@ pub(crate) struct IdbCursorState {
 // Backend lifecycle + auto-commit sweep (impl VmInner)
 // ---------------------------------------------------------------------------
 
+/// The row of `id`, a wrapper of `interface` by its brand check.
+fn row<'a, T>(
+    vm: &VmInner,
+    rows: &'a HashMap<ObjectId, T>,
+    id: ObjectId,
+    interface: &str,
+) -> Result<&'a T, VmError> {
+    rows.get(&id)
+        .ok_or_else(|| released_row_error(vm, interface))
+}
+
+/// The state behind a wrapper, for the members that need it.
+impl VmInner {
+    fn idb_request(&self, id: ObjectId) -> Result<&IdbRequestState, VmError> {
+        row(self, &self.idb_request_states, id, "IDBRequest")
+    }
+
+    fn idb_transaction(&self, id: ObjectId) -> Result<&IdbTransactionState, VmError> {
+        row(self, &self.idb_transaction_states, id, "IDBTransaction")
+    }
+
+    fn idb_database(&self, id: ObjectId) -> Result<&IdbDatabaseState, VmError> {
+        row(self, &self.idb_database_states, id, "IDBDatabase")
+    }
+
+    fn idb_object_store(&self, id: ObjectId) -> Result<&IdbObjectStoreState, VmError> {
+        row(self, &self.idb_object_store_states, id, "IDBObjectStore")
+    }
+
+    fn idb_index(&self, id: ObjectId) -> Result<&IdbIndexState, VmError> {
+        row(self, &self.idb_index_states, id, "IDBIndex")
+    }
+
+    fn idb_cursor(&self, id: ObjectId) -> Result<&IdbCursorState, VmError> {
+        row(self, &self.idb_cursor_states, id, "IDBCursor")
+    }
+}
+
 impl VmInner {
     /// Return the per-origin IndexedDB backend, lazily creating an
     /// in-memory one on first use when the embedder installed none (boa
@@ -395,8 +436,8 @@ impl VmInner {
     }
 
     /// Abort every `IDBRequest` that is pending or whose outcome has not been
-    /// delivered (the open request of a committed upgrade is done before that)
-    /// IN PLACE with an `AbortError`:
+    /// delivered (the open request of an upgrade is done from `upgradeneeded`,
+    /// before that) IN PLACE with an `AbortError`:
     /// set `readyState = "done"`, `error = AbortError`, and clear any staged
     /// outcome (so its queued `IdbDeliver` task no-ops) and transaction link.
     /// The request states are RETAINED — a held wrapper then resolves to
@@ -404,18 +445,18 @@ impl VmInner {
     /// GC reaps the entries with their wrappers.  Used when the backend is
     /// replaced out from under in-flight requests ([`Vm::install_idb_backend`](crate::vm::Vm::install_idb_backend)).
     ///
-    /// The connection queues end with the backend.  That takes every request out
-    /// of them, not only the pending: one whose upgrade is running is done since
-    /// `upgradeneeded`.
+    /// The connection queues end with the backend.
     pub(crate) fn abort_pending_idb_requests(&mut self, message: &str) {
-        for st in self.idb_request_states.values_mut() {
-            st.conn_queue = None;
-        }
         let pending: Vec<ObjectId> = self
             .idb_request_states
-            .iter()
-            .filter(|(_, s)| s.ready_state == IdbReadyState::Pending || s.deferred.is_some())
-            .map(|(id, _)| *id)
+            .iter_mut()
+            .filter_map(|(id, s)| {
+                // An open request has its outcome once it is out of its queue
+                // and nothing is staged.
+                let queued = s.conn_queue.take().is_some();
+                let pending = s.ready_state == IdbReadyState::Pending;
+                (queued || pending || s.deferred.is_some()).then_some(*id)
+            })
             .collect();
         if pending.is_empty() {
             return;

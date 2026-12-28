@@ -1,17 +1,20 @@
-//! The host tables of a document's objects: which entries the engine still looks
-//! at, and what a table entry keeps alive.
+//! The host tables of a document's objects: how the work of IndexedDB goes on from
+//! one bind bracket to the next, which entries the engine still looks at, and what a
+//! table entry keeps alive.
 
 #![cfg(feature = "engine")]
 
 use elidex_indexeddb::scheduling::ConnQueueStage;
-use elidex_indexeddb::IdbTransactionMode;
+use elidex_indexeddb::{IdbKey, IdbTransactionMode};
 
 use super::super::host::indexeddb::IdbTxnState;
+use super::super::host::pending_tasks::PendingTask;
 use super::super::value::{JsValue, ObjectId};
 use super::super::Vm;
 use super::helpers::signal_id;
 use super::tests_indexeddb_common::{
-    call_only, eval_bool, eval_number, finish, install_backend, logged, open_stores, with_vm,
+    announced, call_only, create_version, eval_bool, eval_number, finish, hold_backend,
+    install_backend, logged, open_stores, run_logged, txn_on, with_vm, Page,
 };
 use super::tests_indexeddb_open_step::stages;
 
@@ -19,6 +22,237 @@ use super::tests_indexeddb_open_step::stages;
 fn unfinished(vm: &Vm) -> (usize, usize) {
     let lists = &vm.inner.idb_unfinished;
     (lists.transactions.len(), lists.open_requests.len())
+}
+
+/// Calls `f` as a bracket that has a microtask checkpoint and runs no task.
+fn microtasks_only(vm: &mut Vm, f: ObjectId) {
+    vm.inner
+        .invoke_callback(f, JsValue::Undefined, &[])
+        .unwrap();
+    vm.inner.drain_microtasks();
+}
+
+/// T1: a transaction that has started outlives the bracket, and the end of the
+/// document rolls it back.
+#[test]
+fn t1_only_the_end_of_the_document_rolls_a_transaction_back() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let backend = page.with_bound(&mut vm, |vm| {
+        let backend = install_backend(vm);
+        open_stores(vm, "d", "'s'");
+        call_only(
+            vm,
+            "d.transaction('s', 'readwrite').objectStore('s').put('v', 1);",
+        );
+        assert!(vm.inner.run_next_task());
+        backend
+    });
+    assert!(txn_on(&vm, "s").backend_txn.is_some());
+    assert!(!backend.conn().is_autocommit());
+
+    page.with_bound(&mut vm, Vm::release_document_state);
+    assert!(backend.conn().is_autocommit());
+    let _next = hold_backend(&backend);
+    let put = elidex_indexeddb::ops::get(&backend, "d", "s", &IdbKey::Number(1.0));
+    assert!(put.unwrap().is_none());
+}
+
+/// Two transactions on one store that brackets without a task have made, the
+/// second of them in a later bracket.
+const PUT_AND_GET: &str = "globalThis.put = () => {
+         watch('t1', d.transaction('s', 'readwrite')).objectStore('s').put('v', 1);
+     };
+     globalThis.get = () => {
+         const t = watch('t2', d.transaction('s', 'readwrite'));
+         t.objectStore('s').get(1).onsuccess = (e) => log('got ' + e.target.result);
+     };";
+
+/// T2: a transaction made in a bracket that runs no task commits in a later one.
+#[test]
+fn t2_a_transaction_commits_in_a_later_bracket() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let put = page.with_bound(&mut vm, |vm| {
+        open_stores(vm, "d", "'s'");
+        vm.eval(PUT_AND_GET).unwrap();
+        signal_id(vm, "put")
+    });
+    page.with_bound(&mut vm, |vm| microtasks_only(vm, put));
+    assert_eq!((logged(&vm).as_str(), unfinished(&vm)), ("", (1, 0)));
+
+    assert_eq!(page.with_bound(&mut vm, finish), "t1:complete");
+    let got = page.with_bound(&mut vm, |vm| run_logged(vm, "get();"));
+    assert_eq!(got, "got v,t2:complete");
+}
+
+/// T3: a transaction made while one of an earlier bracket is unfinished waits for
+/// it and sees what it wrote (IndexedDB §2.7.2).
+#[test]
+fn t3_a_transaction_waits_for_one_of_an_earlier_bracket() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let (put, get) = page.with_bound(&mut vm, |vm| {
+        open_stores(vm, "d", "'s'");
+        vm.eval(PUT_AND_GET).unwrap();
+        (signal_id(vm, "put"), signal_id(vm, "get"))
+    });
+    page.with_bound(&mut vm, |vm| microtasks_only(vm, put));
+    page.with_bound(&mut vm, |vm| microtasks_only(vm, get));
+    assert_eq!((logged(&vm).as_str(), unfinished(&vm)), ("", (2, 0)));
+
+    assert_eq!(
+        page.with_bound(&mut vm, finish),
+        "t1:complete,got v,t2:complete"
+    );
+}
+
+/// Opens `d` at version 2 and logs `blocked` too.
+const OPEN_2: &str =
+    "watch('2', indexedDB.open('d', 2)).addEventListener('blocked', () => log('blocked'));";
+
+/// Logs each `versionchange` of the connection `d`.
+const HEAR: &str = "d.addEventListener('versionchange', (e) => {
+         log('versionchange ' + e.oldVersion + ' ' + e.newVersion);
+     });";
+
+/// T4: an open that an earlier bracket left `blocked` goes on when a later one
+/// closes the connection.
+#[test]
+fn t4_a_blocked_open_goes_on_in_a_later_bracket() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    page.with_bound(&mut vm, |vm| {
+        open_stores(vm, "d", "'s'");
+        assert_eq!(run_logged(vm, OPEN_2), "blocked");
+    });
+    assert_eq!(
+        page.with_bound(&mut vm, |vm| run_logged(vm, "d.close();")),
+        "2:upgradeneeded 1,2:success"
+    );
+}
+
+/// T5 (a): the connection of an earlier bracket is told of the new version, and an
+/// open that finds it closed after that is not `blocked` (IndexedDB §5.1 step 10.4).
+#[test]
+fn t5_a_connection_of_an_earlier_bracket_closes_on_versionchange() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    page.with_bound(&mut vm, |vm| {
+        open_stores(vm, "d", "'s'");
+        vm.eval(&format!(
+            "{HEAR} d.addEventListener('versionchange', (e) => e.target.close());"
+        ))
+        .unwrap();
+    });
+    assert_eq!(
+        page.with_bound(&mut vm, |vm| run_logged(vm, OPEN_2)),
+        "versionchange 1 2,2:upgradeneeded 1,2:success"
+    );
+}
+
+/// T5 (b): it blocks the open if it stays open, until a later bracket closes it.
+#[test]
+fn t5_a_connection_of_an_earlier_bracket_blocks_an_open() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    page.with_bound(&mut vm, |vm| {
+        open_stores(vm, "d", "'s'");
+        vm.eval(HEAR).unwrap();
+    });
+    assert_eq!(
+        page.with_bound(&mut vm, |vm| run_logged(vm, OPEN_2)),
+        "versionchange 1 2,blocked"
+    );
+    assert_eq!(
+        page.with_bound(&mut vm, |vm| run_logged(vm, "d.close();")),
+        "2:upgradeneeded 1,2:success"
+    );
+}
+
+/// T6: a deletion that waits is not done at the end of a bracket, but in the later
+/// one where the connection closes.
+#[test]
+fn t6_a_waiting_deletion_ends_in_a_later_bracket() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let backend = page.with_bound(&mut vm, |vm| {
+        let backend = install_backend(vm);
+        open_stores(vm, "d", "'s'");
+        assert_eq!(
+            run_logged(vm, "watch('delete', indexedDB.deleteDatabase('d'));"),
+            ""
+        );
+        backend
+    });
+    assert_eq!(backend.get_version("d").unwrap(), Some(1));
+    assert_eq!(
+        page.with_bound(&mut vm, |vm| run_logged(vm, "d.close();")),
+        "delete:success"
+    );
+    assert_eq!(backend.get_version("d").unwrap(), None);
+}
+
+/// T6: the end of the document does a deletion that still waits, and then tells the
+/// other contexts of it if that has not happened yet: here the request is behind
+/// another one.
+#[test]
+fn t6_the_end_of_the_document_announces_and_does_a_waiting_deletion() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let backend = page.with_bound(&mut vm, |vm| {
+        let backend = install_backend(vm);
+        open_stores(vm, "d", "'s'");
+        announced(vm);
+        run_logged(vm, "indexedDB.open('d', 2); indexedDB.deleteDatabase('d');");
+        assert_eq!(announced(vm), [("d".to_owned(), 1, Some(2))]);
+        backend
+    });
+    page.with_bound(&mut vm, |vm| {
+        assert_eq!(announced(vm), []);
+        assert_eq!(backend.get_version("d").unwrap(), Some(1), "control");
+        vm.release_document_state();
+        assert_eq!(announced(vm), [("d".to_owned(), 1, None)]);
+    });
+    assert_eq!(backend.get_version("d").unwrap(), None);
+}
+
+/// A page with the connection `d` at version 1, which only that global holds, after
+/// `script`.  The next end of a bracket collects.
+fn collected_connection(script: &str) -> (Page, Vm) {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    page.with_bound(&mut vm, |vm| {
+        let backend = install_backend(vm);
+        create_version(&backend, "d", 1);
+        open_stores(vm, "other", "'s'");
+        vm.eval("indexedDB.open('d', 1).onsuccess = (e) => { globalThis.d = e.target.result; };")
+            .unwrap();
+        run_logged(vm, script);
+        vm.inner.gc_bytes_since_last = vm.inner.gc_threshold;
+    });
+    assert!(vm.inner.gc_bytes_since_last < vm.inner.gc_threshold);
+    assert!(vm.inner.pending_tasks.is_empty(), "d is held");
+    page.with_bound(&mut vm, |vm| {
+        vm.eval("d.version; d = undefined;").unwrap();
+        vm.inner.gc_bytes_since_last = vm.inner.gc_threshold;
+    });
+    (page, vm)
+}
+
+/// T7: a connection that the collector closes (IndexedDB §4.4) lets the open go on
+/// that it blocked, without input or a timer.
+#[test]
+fn t7_a_collected_connection_unblocks_an_open() {
+    let (mut page, mut vm) = collected_connection(OPEN_2);
+    assert_eq!(logged(&vm), "blocked", "control: not while it was held");
+    assert!(matches!(
+        vm.inner.pending_tasks.iter().collect::<Vec<_>>()[..],
+        [PendingTask::IdbRecheckQueues]
+    ));
+    assert_eq!(
+        page.with_bound(&mut vm, finish),
+        "blocked,2:upgradeneeded 1,2:success"
+    );
+}
+
+/// Control of T7: no task without a request that waits.
+#[test]
+fn t7_a_collected_connection_queues_nothing_if_nothing_waits() {
+    let (_page, vm) = collected_connection("");
+    assert_eq!(vm.inner.idb_database_states.len(), 1, "control: `other`");
+    assert!(vm.inner.pending_tasks.is_empty());
 }
 
 /// T4b: an upgrade is finished before its open request has its outcome
@@ -167,7 +401,7 @@ fn a_backend_swap_empties_the_lists() {
 /// `(module (func (export "f") (result i32) i32.const 42)
 ///    (table (export "t") 1 funcref) (elem (i32.const 0) func 0)
 ///    (global (export "g") funcref (ref.func 0)))`
-const FUNCREF_MODULE: &str = "new Uint8Array([
+pub(super) const FUNCREF_MODULE: &str = "new Uint8Array([
     0,0x61,0x73,0x6d,1,0,0,0,
     1,5,1,0x60,0,1,0x7f,
     3,2,1,0,

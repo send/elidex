@@ -511,6 +511,7 @@ pub(super) fn mark_roots(
             | super::super::host::pending_tasks::PendingTask::IdbDeleteStep { request_id } => {
                 mark_object(*request_id, obj_marks, work);
             }
+            super::super::host::pending_tasks::PendingTask::IdbRecheckQueues => {}
             super::super::host::pending_tasks::PendingTask::IdbVersionChange {
                 request_id,
                 db_id,

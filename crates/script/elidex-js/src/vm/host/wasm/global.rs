@@ -26,6 +26,7 @@ use super::super::super::error::VmError;
 use super::super::super::natives_bigint::to_bigint64;
 use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind};
 use super::super::super::wasm_payload::WasmGlobalPayload;
+use super::super::dom_exception::released_row_error;
 use super::errors::wasm_error_to_vm_error;
 
 /// `new WebAssembly.Global({value, mutable}, v?)` — WASM JS API §5.5.
@@ -186,13 +187,15 @@ fn require_global_this(
             "WebAssembly.Global.prototype.{method} called on non-Global"
         )));
     };
-    if matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmGlobal) {
-        Ok(id)
-    } else {
-        Err(VmError::type_error(format!(
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmGlobal) {
+        return Err(VmError::type_error(format!(
             "WebAssembly.Global.prototype.{method} called on non-Global"
-        )))
+        )));
     }
+    if !ctx.vm.wasm_global_storage.contains_key(&id) {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Global"));
+    }
+    Ok(id)
 }
 
 /// Coerce the `GlobalDescriptor` JS dict into engine-indep parts per
@@ -285,12 +288,13 @@ fn js_value_to_wasm_value(
                             "{error_prefix}: funcref value must be a wasm exported function or null"
                         )));
                     };
-                    let payload = ctx.vm.wasm_exported_func_storage.get(&id).ok_or_else(|| {
-                        VmError::type_error(format!(
-                            "{error_prefix}: funcref value must be a wasm exported function"
-                        ))
-                    })?;
-                    Ok(WasmValue::Ref(WasmRef::Func(payload.func.clone())))
+                    let func =
+                        super::exported_func::exported_func_of(ctx, id)?.ok_or_else(|| {
+                            VmError::type_error(format!(
+                                "{error_prefix}: funcref value must be a wasm exported function"
+                            ))
+                        })?;
+                    Ok(WasmValue::Ref(WasmRef::Func(func)))
                 }
                 HeapType::Extern => Err(VmError::type_error(format!(
                     "{error_prefix}: non-null externref values are not yet supported from JS"

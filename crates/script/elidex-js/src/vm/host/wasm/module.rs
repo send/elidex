@@ -25,6 +25,7 @@ use super::super::super::value::{
 use super::super::super::wasm_payload::WasmModulePayload;
 use super::super::super::VmInner;
 use super::super::array_buffer;
+use super::super::dom_exception::released_row_error;
 use super::super::text_encoding::extract_buffer_source_bytes;
 
 /// `new WebAssembly.Module(bytes, options?)` — WASM JS API §5.1.
@@ -215,8 +216,8 @@ pub(super) fn native_wasm_module_custom_sections(
     Ok(JsValue::Object(ctx.vm.create_array_object(elements)))
 }
 
-/// Brand-check helper: pulls the first arg, requires it to be a
-/// `WebAssembly.Module` instance, returns its `ObjectId`.  Used by
+/// Pulls the first arg, requires it to be a `WebAssembly.Module`
+/// that still has its module, returns its `ObjectId`.  Used by
 /// the 3 static methods to guard against non-Module arguments
 /// (IDL `Module` interface type-check per WebIDL §3.2.15
 /// Interface types).
@@ -234,6 +235,9 @@ fn require_module_argument(
         return Err(VmError::type_error(format!(
             "Failed to execute '{method}' on 'Module': parameter 1 is not of type 'Module'"
         )));
+    }
+    if !ctx.vm.wasm_module_storage.contains_key(&id) {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Module"));
     }
     Ok(id)
 }

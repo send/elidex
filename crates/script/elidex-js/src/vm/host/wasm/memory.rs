@@ -35,6 +35,7 @@ use super::super::super::error::VmError;
 use super::super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind};
 use super::super::super::wasm_payload::WasmMemoryPayload;
 use super::super::array_buffer;
+use super::super::dom_exception::released_row_error;
 use super::errors::wasm_error_to_vm_error;
 use super::table::coerce_uint32;
 
@@ -188,13 +189,15 @@ fn require_memory_this(
             "WebAssembly.Memory.prototype.{method} called on non-Memory"
         )));
     };
-    if matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmMemory) {
-        Ok(id)
-    } else {
-        Err(VmError::type_error(format!(
+    if !matches!(ctx.vm.get_object(id).kind, ObjectKind::WasmMemory) {
+        return Err(VmError::type_error(format!(
             "WebAssembly.Memory.prototype.{method} called on non-Memory"
-        )))
+        )));
     }
+    if !ctx.vm.wasm_memory_storage.contains_key(&id) {
+        return Err(released_row_error(ctx.vm, "WebAssembly.Memory"));
+    }
+    Ok(id)
 }
 
 /// Coerce the `MemoryDescriptor` JS dict into engine-indep parts per

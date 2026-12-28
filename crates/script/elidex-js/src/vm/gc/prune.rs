@@ -283,8 +283,8 @@ impl VmInner {
         // block later IDB ops.  Reachable Active/Committing transactions
         // are kept alive by the auto-commit sweep / pending tasks, so this
         // normally finds nothing; it enforces the invariant by
-        // construction rather than relying on collection order (mirrors
-        // the `Vm::unbind` rollback).
+        // construction rather than relying on collection order (as the
+        // release of the document does).
         if let Some(backend) = self.idb_backend.clone() {
             for (id, st) in &mut self.idb_transaction_states {
                 if !bit_get(marks, id.0) {

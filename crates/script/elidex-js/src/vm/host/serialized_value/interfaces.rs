@@ -10,6 +10,7 @@ use super::super::super::value::{ObjectId, StringId, VmError};
 use super::super::super::VmInner;
 use super::super::blob::{blob_bytes, blob_type, create_blob_from_bytes};
 use super::super::canvas::image_data::{image_data_from_state, image_data_state};
+use super::super::dom_exception::released_row_error;
 use super::super::dom_rect::DomRectState;
 use super::super::platform_object::{generic_interface, GenericInterface};
 use super::classify::data_clone_error;
@@ -91,9 +92,9 @@ pub(super) const CRYPTO_KEY_INTERFACE: &str = "CryptoKey";
 pub(super) static CRYPTO_KEY: Steps = Steps {
     serialize: |s, id| {
         let vm = &mut *s.vm;
-        // A wrapper can outlive its key, which `Vm::unbind` clears.
+        // A wrapper can outlive its key, which ends with the document.
         let Some(key) = vm.crypto_key_states.get(&id) else {
-            return Err(data_clone_error(vm, CRYPTO_KEY_INTERFACE));
+            return Err(released_row_error(vm, CRYPTO_KEY_INTERFACE));
         };
         let strings = &mut vm.strings;
         Ok(elidex_api_crypto::serialized::to_fields(key, |text| {

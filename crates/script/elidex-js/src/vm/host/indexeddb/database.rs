@@ -56,12 +56,7 @@ fn upgrade_txn_for(
     db_id: ObjectId,
     method: &str,
 ) -> Result<ObjectId, VmError> {
-    let txn = ctx
-        .vm
-        .idb_database_states
-        .get(&db_id)
-        .and_then(|s| s.upgrade_txn);
-    let Some(txn) = txn else {
+    let Some(txn) = ctx.vm.idb_database(db_id)?.upgrade_txn else {
         return Err(value::dom_exc(
             ctx,
             "InvalidStateError",
@@ -83,12 +78,8 @@ fn upgrade_txn_for(
     }
 }
 
-fn db_name_of(ctx: &NativeContext<'_>, db_id: ObjectId) -> String {
-    ctx.vm
-        .idb_database_states
-        .get(&db_id)
-        .map(|s| s.db_name.clone())
-        .unwrap_or_default()
+fn db_name_of(ctx: &NativeContext<'_>, db_id: ObjectId) -> Result<String, VmError> {
+    Ok(ctx.vm.idb_database(db_id)?.db_name.clone())
 }
 
 /// Parse `createObjectStore` options: `{ keyPath?, autoIncrement? }`.
@@ -144,7 +135,7 @@ pub(crate) fn native_db_create_object_store(
 ) -> Result<JsValue, VmError> {
     let db_id = require_db_this(ctx, this, "createObjectStore")?;
     let txn = upgrade_txn_for(ctx, db_id, "createObjectStore")?;
-    let db_name = db_name_of(ctx, db_id);
+    let db_name = db_name_of(ctx, db_id)?;
     let name_arg = require_arg(args, 0, "IDBDatabase", "createObjectStore", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
@@ -166,7 +157,7 @@ pub(crate) fn native_db_delete_object_store(
 ) -> Result<JsValue, VmError> {
     let db_id = require_db_this(ctx, this, "deleteObjectStore")?;
     let _txn = upgrade_txn_for(ctx, db_id, "deleteObjectStore")?;
-    let db_name = db_name_of(ctx, db_id);
+    let db_name = db_name_of(ctx, db_id)?;
     let name_arg = require_arg(args, 0, "IDBDatabase", "deleteObjectStore", 1)?;
     let name_sid = ctx.to_string_val(name_arg)?;
     let name = ctx.get_utf8(name_sid);
@@ -222,11 +213,7 @@ pub(crate) fn native_db_transaction(
     let names = parse_store_names(ctx, store_names_arg)?;
     let mode = parse_mode(ctx, args.get(1).copied())?;
     let (db_name, closed, upgrading) = {
-        let s = ctx
-            .vm
-            .idb_database_states
-            .get(&db_id)
-            .ok_or_else(|| VmError::type_error("IDBDatabase state missing"))?;
+        let s = ctx.vm.idb_database(db_id)?;
         (s.db_name.clone(), s.closed, s.upgrade_txn.is_some())
     };
     if upgrading {
@@ -288,7 +275,7 @@ pub(crate) fn native_db_get_name(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_db_this(ctx, this, "name")?;
-    let name = db_name_of(ctx, id);
+    let name = db_name_of(ctx, id)?;
     Ok(JsValue::String(ctx.vm.strings.intern(&name)))
 }
 
@@ -299,7 +286,7 @@ pub(crate) fn native_db_get_version(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_db_this(ctx, this, "version")?;
-    let version = ctx.vm.idb_database_states.get(&id).map_or(0, |s| s.version);
+    let version = ctx.vm.idb_database(id)?.version;
     #[allow(clippy::cast_precision_loss)]
     Ok(JsValue::Number(version as f64))
 }
@@ -311,7 +298,7 @@ pub(crate) fn native_db_get_object_store_names(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_db_this(ctx, this, "objectStoreNames")?;
-    let db_name = db_name_of(ctx, id);
+    let db_name = db_name_of(ctx, id)?;
     let backend = ctx.vm.require_idb_backend()?;
     let names = backend.list_store_names(&db_name).unwrap_or_default();
     Ok(value::sorted_name_list(ctx.vm, names))

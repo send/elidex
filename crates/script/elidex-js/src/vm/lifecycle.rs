@@ -32,10 +32,7 @@ impl Vm {
         //   (MutationObserver records, slot changes, custom element
         //   reactions) empty;
         // - child C4: the mutation dispatcher, and the Range, NodeIterator and
-        //   Selection rows;
-        // - PR-0b (`#11-wasm-objects-lose-storage-across-bind-brackets`): the
-        //   IndexedDB state maps, the Cache handle names, the WebAssembly
-        //   stores and the `CryptoKey` rows.
+        //   Selection rows.
         //
         // The wrapper registrations are let go first, and then the collection
         // below: a getter collection is marked while it is registered, so a
@@ -222,36 +219,6 @@ impl Vm {
             self.inner.data_transfer_states.clear();
             self.inner.touch_states.clear();
             self.inner.touch_list_states.clear();
-            // IndexedDB (D-20 `#11-indexed-db-vm`).  The IDB wrapper state
-            // maps hold per-VM identity handles (handler / listener / result
-            // `ObjectId`s — cross-DOM-aliasing per the side-store→component
-            // rule exception (a)), so they must be cleared on unbind (all but
-            // the snapshots, class 4 of the taxonomy below).  But
-            // first roll back any still-open SQLite transaction: the backend
-            // `IdbTransaction` has NO `Drop` rollback (only an explicit
-            // `abort`), so dropping the state map alone would leave the
-            // shared connection mid-transaction and block the next bind's
-            // operations.  `idb_backend` itself is the per-origin resource
-            // and is RETAINED (network_handle parity — the embedder manages
-            // re-install on rebind to a new origin).
-            if let Some(backend) = self.inner.idb_backend.clone() {
-                // Before the clear, which would drop the waiting deletions.
-                self.inner.idb_roll_back_and_delete(&backend);
-            }
-            self.inner.idb_request_states.clear();
-            self.inner.idb_transaction_states.clear();
-            self.inner.idb_unfinished.clear();
-            self.inner.idb_database_states.clear();
-            self.inner.idb_object_store_states.clear();
-            self.inner.idb_index_states.clear();
-            self.inner.idb_cursor_states.clear();
-            // Cache API (D-19 PR-1): drop the per-`Cache`-handle name
-            // tuples.  The shared origin backend handle (`HostData::cache_backend`)
-            // is origin-keyed / cross-thread, so retained `Cache` wrappers
-            // must not observe the prior bind's store after a rebind — the
-            // wrappers resolve to `cache_handle_states` which is now empty,
-            // and a fresh `caches.open(...)` re-registers post-rebind.
-            self.inner.cache_handle_states.clear();
             // Service Worker realm (D-19 PR-2): drop the SW event / client
             // side-stores + the client snapshot + any unflushed outbound IPC.
             // The events are per-dispatch-transient, but a rebind must not let
@@ -426,9 +393,23 @@ impl Vm {
             //     (per-scope ServiceWorkerRegistration / ServiceWorker, live
             //     collections, TreeWalkers, 2D contexts) and the two Storage
             //     holders rooted for the Document (HTML §§12.2.2–12.2.3).
+            //     It also includes the tables that are keyed by the wrapper's own
+            //     `ObjectId` and refer to no `Entity`: `CryptoKey` (2), WebAssembly
+            //     (7), IndexedDB (6) and `cache_handle_states`. The end of a
+            //     bracket is no event for them. The sweep drops a row with its
+            //     wrapper, and `release_object_stores` the rest:
+            //     - A key or a wasm object lives as long as it is reachable, at
+            //       most as long as the agent (Web Cryptography API §13.3, WASM
+            //       JS API 2 §4.1). VM-defined: the document ends them early,
+            //       which is sound because a `Vm` has one document.
+            //     - An IndexedDB connection is closed when its execution context
+            //       is destroyed (Indexed Database API 3.0 §2.1.1).
+            //     A new document has a new `Vm`, which is what keeps key material
+            //     from it. A change that adds a way to replace the document adds
+            //     the test that pins this for that way, in the same PR.
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
-            //     (Node getter wrappers, validity/touch caches, IDB handles, the CE
-            //     element queues).
+            //     (Node getter wrappers, validity/touch caches, the CE element
+            //     queues).
             //  4. SNAPSHOT — values that refer to no entity, backend or document
             //     (`IDBRecord`, `IDBKeyRange`): never cleared; the row ends with its wrapper
             //     (`gc/prune.rs`).
@@ -441,45 +422,6 @@ impl Vm {
             // mint a second wrapper on its next call. The ID comparison in
             // `convert_custom_element_registry_member` would then classify the
             // original wrapper as `Foreign`.
-            // D-16 `#11-wasm-vm` — clear all 6 WebAssembly side-store
-            // maps + the `wasm_backed_buffers` reverse-lookup so a
-            // post-rebind VM cannot inherit per-VM identity-handle
-            // wasm wrappers from the previous DOM session.  All payloads
-            // carry engine-bridge handles whose `WasmStoreHandle` clone
-            // (F1 D-ii) is per-VM; instance / exported-function call
-            // adapters also carry a `ScriptHostBinding { session, dom,
-            // document }` triple sourced from the outgoing bind, so
-            // retaining them across an unbind would surface stale
-            // host-binding closures.  `wasm_backed_buffers` is keyed by
-            // ArrayBuffer ObjectIds whose entity space is rebuilt on
-            // rebind; cross-DOM rebind invalidates per CLAUDE.md
-            // side-store→component rule "per-VM identity handle
-            // (一時的例外)".
-            //
-            // `wasm_runtime: OnceCell<Arc<WasmRuntime>>` is INTENTIONALLY
-            // NOT cleared — the runtime owns its own
-            // `Arc<DomHandlerRegistry>` + `Arc<CssomHandlerRegistry>`
-            // internally (runtime-internal, not per-DOM-session) and is
-            // cross-DOM reusable per "shared cross-cutting state
-            // (恒久的例外)".  See `wasm_runtime` field doc on
-            // [`super::VmInner`].
-            self.inner.wasm_module_storage.clear();
-            self.inner.wasm_instance_storage.clear();
-            self.inner.wasm_memory_storage.clear();
-            self.inner.wasm_table_storage.clear();
-            self.inner.wasm_global_storage.clear();
-            self.inner.wasm_exported_func_storage.clear();
-            self.inner.wasm_backed_buffers.clear();
-            // `CryptoKey` side store (`#11-crypto-subtle-full`).  Holds
-            // secret key material → clear on unbind so it does not leak
-            // into the next bind cycle (same data-class as
-            // `wasm_module_storage`; distinct from the payload-free
-            // Crypto/SubtleCrypto singleton clear below).  The cached
-            // `algorithm` / `usages` wrappers (`crypto_key_js_cache`) hold
-            // ObjectIds into the per-VM object space and must clear with
-            // the key state so a stale id can't alias the next cycle.
-            self.inner.crypto_key_states.clear();
-            self.inner.crypto_key_js_cache.clear();
         }
     }
 
@@ -547,6 +489,7 @@ impl Vm {
         // HTML §10.2.4 "terminate a worker" runs from document teardown) and
         // uncache their `Worker` wrappers while still bound.
         self.inner.teardown_workers();
+        self.inner.release_object_stores();
         #[cfg(feature = "compat-webapi")]
         self.inner.release_document_storage();
 
@@ -679,6 +622,55 @@ impl Vm {
 
 #[cfg(feature = "engine")]
 impl super::VmInner {
+    /// Release the state behind the WebAssembly, `CryptoKey`, IndexedDB and Cache
+    /// objects.  Reads nothing of the document, so it needs no binding.  A wrapper
+    /// that is still held answers with `released_row_error`.
+    ///
+    /// The whole tables, because a `Vm` serves one document.  When several share
+    /// one, this is for the end of the agent, and the end of a document drops only
+    /// the IndexedDB and Cache rows of that document
+    /// (`docs/plans/2026-06-agent-scoped-ecsdom-world.md` §8).
+    fn release_object_stores(&mut self) {
+        // A held ArrayBuffer over a linear memory must not outlive the memory:
+        // detached (ECMA-262 §25.1.3.5).  VM-defined: that this detaches it.
+        let buffers: Vec<_> = self.wasm_backed_buffers.keys().copied().collect();
+        for buffer in buffers {
+            super::host::array_buffer::array_buffer_detach(self, buffer);
+        }
+        // `wasm_runtime` stays: it holds nothing of a document.  A JS function
+        // that wasm imports is a GC root as long as the store, and no value that
+        // depends on a binding goes into a store: `ScriptHostBinding` is made for
+        // each call.
+        self.wasm_module_storage.clear();
+        self.wasm_instance_storage.clear();
+        self.wasm_memory_storage.clear();
+        self.wasm_table_storage.clear();
+        self.wasm_global_storage.clear();
+        self.wasm_exported_func_storage.clear();
+        self.wasm_backed_buffers.clear();
+
+        self.crypto_key_states.clear();
+        self.crypto_key_js_cache.clear();
+
+        // The backend's transaction does not roll back when it is dropped, and
+        // the backend can outlive this.  VM-defined: an unfinished transaction is
+        // aborted, also after `commit()`; its writes are then undone (Indexed
+        // Database API 3.0 §2.7.1).  No request gets an `AbortError` and no
+        // event fires: §5.2 has those only for a forced close.
+        if let Some(backend) = self.idb_backend.clone() {
+            self.idb_roll_back_and_delete(&backend);
+        }
+        self.idb_request_states.clear();
+        self.idb_transaction_states.clear();
+        self.idb_unfinished.clear();
+        self.idb_database_states.clear();
+        self.idb_object_store_states.clear();
+        self.idb_index_states.clear();
+        self.idb_cursor_states.clear();
+
+        self.cache_handle_states.clear();
+    }
+
     pub(super) fn discard_document_tasks(&mut self) {
         // HTML "destroy a document" step 6: remove its tasks without running
         // them.  The promises that wait for a report go with them.

@@ -131,11 +131,7 @@ pub(super) fn index_ctx(
     index_id: ObjectId,
 ) -> Result<(String, String, String, ObjectId), VmError> {
     let (db, store, index, store_id) = {
-        let st = ctx
-            .vm
-            .idb_index_states
-            .get(&index_id)
-            .ok_or_else(|| VmError::type_error("IDBIndex state missing"))?;
+        let st = ctx.vm.idb_index(index_id)?;
         (
             st.db_name.clone(),
             st.store_name.clone(),
@@ -145,9 +141,8 @@ pub(super) fn index_ctx(
     };
     let txn = ctx
         .vm
-        .idb_object_store_states
-        .get(&store_id)
-        .and_then(|s| s.transaction)
+        .idb_object_store(store_id)?
+        .transaction
         .ok_or_else(|| VmError::type_error("IDBIndex object store has no transaction"))?;
     Ok((db, store, index, txn))
 }
@@ -177,12 +172,7 @@ pub(crate) fn native_index_get_name(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_index_this(ctx, this, "name")?;
-    let name = ctx
-        .vm
-        .idb_index_states
-        .get(&id)
-        .map(|s| s.index_name.clone())
-        .unwrap_or_default();
+    let name = ctx.vm.idb_index(id)?.index_name.clone();
     Ok(JsValue::String(ctx.vm.strings.intern(&name)))
 }
 
@@ -190,11 +180,15 @@ pub(crate) fn native_index_get_name(
 fn index_meta(
     ctx: &mut NativeContext<'_>,
     index_id: ObjectId,
-) -> Option<elidex_indexeddb::IndexMeta> {
-    let (db, store, index, _) = index_ctx(ctx, index_id).ok()?;
-    let backend = ctx.vm.ensure_idb_backend()?;
-    object_store::check_source(ctx.vm, &backend, index_id).ok()?;
-    elidex_indexeddb::index::get_index_meta(&backend, &db, &store, &index).ok()
+) -> Result<Option<elidex_indexeddb::IndexMeta>, VmError> {
+    let (db, store, index, _) = index_ctx(ctx, index_id)?;
+    let Some(backend) = ctx.vm.ensure_idb_backend() else {
+        return Ok(None);
+    };
+    if object_store::check_source(ctx.vm, &backend, index_id).is_err() {
+        return Ok(None);
+    }
+    Ok(elidex_indexeddb::index::get_index_meta(&backend, &db, &store, &index).ok())
 }
 
 /// `index.keyPath` (§4.6) — the key path string (array key paths are tracked
@@ -205,7 +199,7 @@ pub(crate) fn native_index_get_key_path(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_index_this(ctx, this, "keyPath")?;
-    Ok(index_meta(ctx, id).map_or(JsValue::Null, |m| {
+    Ok(index_meta(ctx, id)?.map_or(JsValue::Null, |m| {
         JsValue::String(ctx.vm.strings.intern(&m.key_path))
     }))
 }
@@ -218,7 +212,7 @@ pub(crate) fn native_index_get_unique(
 ) -> Result<JsValue, VmError> {
     let id = require_index_this(ctx, this, "unique")?;
     Ok(JsValue::Boolean(
-        index_meta(ctx, id).is_some_and(|m| m.unique),
+        index_meta(ctx, id)?.is_some_and(|m| m.unique),
     ))
 }
 
@@ -230,7 +224,7 @@ pub(crate) fn native_index_get_multi_entry(
 ) -> Result<JsValue, VmError> {
     let id = require_index_this(ctx, this, "multiEntry")?;
     Ok(JsValue::Boolean(
-        index_meta(ctx, id).is_some_and(|m| m.multi_entry),
+        index_meta(ctx, id)?.is_some_and(|m| m.multi_entry),
     ))
 }
 
@@ -241,11 +235,7 @@ pub(crate) fn native_index_get_object_store(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_index_this(ctx, this, "objectStore")?;
-    Ok(ctx
-        .vm
-        .idb_index_states
-        .get(&id)
-        .map_or(JsValue::Null, |s| JsValue::Object(s.object_store)))
+    Ok(JsValue::Object(ctx.vm.idb_index(id)?.object_store))
 }
 
 // ---------------------------------------------------------------------------

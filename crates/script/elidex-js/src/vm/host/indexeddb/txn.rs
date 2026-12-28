@@ -266,8 +266,12 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
 
 /// Deferred phase of §5.5 (`PendingTask::IdbAbortDone`): fire `abort` at the
 /// transaction (step 7.2; bubbling, non-cancelable).  The open request of an
-/// upgrade then gets its outcome ([`settle_open_request`]).
+/// upgrade then gets its outcome ([`settle_open_request`]).  Does nothing if the
+/// transaction is gone (backend swap).
 pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
+    if !vm.idb_transaction_states.contains_key(&txn_id) {
+        return;
+    }
     let abort_sid = vm.well_known.abort;
     // As in `dispatch_commit_done`.
     let mut scope = vm.push_stack_scope();
@@ -383,11 +387,7 @@ pub(crate) fn native_txn_object_store(
 ) -> Result<JsValue, VmError> {
     let txn_id = require_txn_this(ctx, this, "objectStore")?;
     let (db_name, scope, state, mode) = {
-        let s = ctx
-            .vm
-            .idb_transaction_states
-            .get(&txn_id)
-            .ok_or_else(|| VmError::type_error("IDBTransaction state missing"))?;
+        let s = ctx.vm.idb_transaction(txn_id)?;
         (s.db_name.clone(), s.scope.clone(), s.state, s.mode)
     };
     if state == IdbTxnState::Finished {
@@ -419,11 +419,11 @@ pub(crate) fn native_txn_commit(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let txn_id = require_txn_this(ctx, this, "commit")?;
-    let state = ctx.vm.idb_transaction_states.get(&txn_id).map(|s| s.state);
+    let state = ctx.vm.idb_transaction(txn_id)?.state;
     // §4.10 commit(): the transaction must be active.  An inactive txn (control
     // already returned to the event loop — e.g. commit() from a later task) as well as a committing / finished one throws
     // InvalidStateError, rather than silently re-driving the lifecycle.
-    if state != Some(IdbTxnState::Active) {
+    if state != IdbTxnState::Active {
         return Err(value::dom_exc(
             ctx,
             "InvalidStateError",
@@ -445,12 +445,7 @@ pub(crate) fn native_txn_get_mode(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_txn_this(ctx, this, "mode")?;
-    let mode = ctx
-        .vm
-        .idb_transaction_states
-        .get(&id)
-        .map_or(elidex_indexeddb::IdbTransactionMode::ReadOnly, |s| s.mode);
-    let s = match mode {
+    let s = match ctx.vm.idb_transaction(id)?.mode {
         elidex_indexeddb::IdbTransactionMode::ReadOnly => "readonly",
         elidex_indexeddb::IdbTransactionMode::ReadWrite => "readwrite",
         elidex_indexeddb::IdbTransactionMode::VersionChange => "versionchange",
@@ -476,7 +471,7 @@ pub(crate) fn native_txn_get_db(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_txn_this(ctx, this, "db")?;
-    let db = ctx.vm.idb_transaction_states.get(&id).and_then(|s| s.db);
+    let db = ctx.vm.idb_transaction(id)?.db;
     Ok(db.map_or(JsValue::Null, JsValue::Object))
 }
 
@@ -488,7 +483,7 @@ pub(crate) fn native_txn_get_error(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_txn_this(ctx, this, "error")?;
-    let err = ctx.vm.idb_transaction_states.get(&id).and_then(|s| s.error);
+    let err = ctx.vm.idb_transaction(id)?.error;
     Ok(err.map_or(JsValue::Null, JsValue::Object))
 }
 
@@ -502,9 +497,7 @@ pub(crate) fn native_txn_get_object_store_names(
 ) -> Result<JsValue, VmError> {
     let id = require_txn_this(ctx, this, "objectStoreNames")?;
     let (db_name, scope, mode) = {
-        let Some(s) = ctx.vm.idb_transaction_states.get(&id) else {
-            return Ok(value::sorted_name_list(ctx.vm, Vec::new()));
-        };
+        let s = ctx.vm.idb_transaction(id)?;
         (s.db_name.clone(), s.scope.clone(), s.mode)
     };
     let names = if mode == elidex_indexeddb::IdbTransactionMode::VersionChange {
@@ -523,11 +516,11 @@ pub(crate) fn native_txn_abort(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let txn_id = require_txn_this(ctx, this, "abort")?;
-    let state = ctx.vm.idb_transaction_states.get(&txn_id).map(|s| s.state);
+    let state = ctx.vm.idb_transaction(txn_id)?.state;
     // §4.10 abort(): reject once the transaction is committing or finished —
     // otherwise `tx.commit(); tx.abort();` would queue both a `complete`
     // (from the pending commit) and an `abort`, an impossible sequence.
-    if matches!(state, Some(IdbTxnState::Committing | IdbTxnState::Finished)) {
+    if matches!(state, IdbTxnState::Committing | IdbTxnState::Finished) {
         return Err(value::dom_exc(
             ctx,
             "InvalidStateError",

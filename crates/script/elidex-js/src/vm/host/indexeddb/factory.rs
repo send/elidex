@@ -66,8 +66,8 @@ fn arg_name(
 /// broadcasts, and each receiving engine fires via
 /// `deliver_idb_versionchange` (the receive half of the wire).  The callers are
 /// the connection queue (§5.1 step 10.2 with `new_version = Some`, §5.3 step 6
-/// with `None`), and a deletion that did not get that far before an unbind or a
-/// backend swap.
+/// with `None`), and a deletion that did not get that far before the end of the
+/// document or a backend swap.
 ///
 /// `#11-idb-cross-tab-versionchange-vm`
 /// VM defect: the request waits only for the connections of this VM to close.
