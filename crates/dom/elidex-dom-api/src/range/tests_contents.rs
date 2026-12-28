@@ -170,11 +170,19 @@ fn check_partial(extract: bool, mirror: bool) {
     let range = super::registered(&mut dom, range);
     let original = range.read(&dom).unwrap().to_string(&dom);
     if extract {
-        let (frag, _) = range.extract_contents(&mut dom).unwrap();
+        let frag = range.extract_contents(&mut dom, &mut Vec::new()).unwrap();
         let children = dom.child_list_uncapped(frag);
         assert_eq!(children.len(), 2);
-        assert_eq!(children[usize::from(!mirror)], removed);
-        let copy = children[usize::from(mirror)];
+        assert!(dom.has_tag(children[0], "p"));
+        assert!(dom.has_tag(children[1], "span"));
+        assert_ne!(children[0], first);
+        assert_ne!(children[1], second);
+        assert_eq!(dom.children(children[usize::from(!mirror)]), [removed]);
+        let copy = dom.get_first_child(children[usize::from(mirror)]).unwrap();
+        assert_eq!(
+            crate::char_data::get_char_data(ab, &dom).unwrap(),
+            if mirror { "b" } else { "a" }
+        );
         assert_eq!(
             crate::char_data::get_char_data(copy, &dom).unwrap(),
             if mirror { "a" } else { "b" }
@@ -208,7 +216,7 @@ fn check_collapse(extract: bool) {
     let (mut dom, div, ab, cd) = pair();
     let (r, events) = observe(&mut dom, span(ab, 1, cd, 1), ab);
     if extract {
-        r.extract_contents(&mut dom).unwrap();
+        r.extract_contents(&mut dom, &mut Vec::new()).unwrap();
     } else {
         r.delete_contents(&mut dom);
     }
@@ -260,7 +268,9 @@ fn refused(mut dom: EcsDom, r: Range) {
     assert!(live.delete_contents(&mut dom).is_empty());
     assert_eq!(points(&live.read(&dom).unwrap()), before);
     assert_eq!(
-        live.extract_contents(&mut dom).unwrap_err().kind,
+        live.extract_contents(&mut dom, &mut Vec::new())
+            .unwrap_err()
+            .kind,
         elidex_script_session::DomApiErrorKind::InvalidStateError
     );
     assert_eq!(points(&live.read(&dom).unwrap()), before);
@@ -419,11 +429,9 @@ impl MutationDispatcher for Observer {
     fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
         if matches!(
             event,
-            MutationEvent::Insert { .. }
-                | MutationEvent::Remove { .. }
-                | MutationEvent::ReplaceData { .. }
-                | MutationEvent::TextChange { .. }
-        ) {
+            MutationEvent::Insert { .. } | MutationEvent::Remove { .. }
+        ) || matches!(event, MutationEvent::ReplaceData {node,..} | MutationEvent::TextChange {node,..} if *node == self.source)
+        {
             let r = self.range.read(dom).unwrap();
             self.events.lock().unwrap().push((
                 points(&r),
@@ -452,11 +460,16 @@ fn observe(dom: &mut EcsDom, r: Range, source: Entity) -> (LiveRangeRef, Events)
 fn extract_appends_before_splicing_same_text() {
     let (mut dom, _, ab, _) = pair();
     let (live, events) = observe(&mut dom, span(ab, 0, ab, 1), ab);
-    let (frag, records) = live.extract_contents(&mut dom).unwrap();
+    let mut records = Vec::new();
+    let frag = live.extract_contents(&mut dom, &mut records).unwrap();
     let events = events.lock().unwrap();
     assert_eq!(events[0], ((ab, 0, ab, 1), Some("ab".into()), true));
     assert!(!events[1].2);
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].target, frag);
+    assert_eq!(records[0].added_nodes, [dom.get_first_child(frag).unwrap()]);
+    assert_eq!(records[1].target, ab);
+    assert_eq!(records[1].old_value.as_ref().unwrap(), "ab");
     assert_eq!(
         crate::char_data::get_char_data(dom.get_first_child(frag).unwrap(), &dom).unwrap(),
         "a"
@@ -501,7 +514,7 @@ fn text_offsets_are_not_child_positions() {
         let live = super::registered(&mut dom, range);
         assert_eq!(live.read(&dom).unwrap().to_string(&dom), "b");
         if extract {
-            let (frag, _) = live.extract_contents(&mut dom).unwrap();
+            let frag = live.extract_contents(&mut dom, &mut Vec::new()).unwrap();
             assert_eq!(
                 crate::char_data::get_char_data(dom.get_first_child(frag).unwrap(), &dom).unwrap(),
                 "b"

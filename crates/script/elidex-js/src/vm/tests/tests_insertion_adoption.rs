@@ -299,20 +299,21 @@ fn t22_control() {
     );
 }
 
-// ---- T23 (Range extract; the cloneContents leg is RC-2b's, absent from the
-// base: `range/contents.rs` does not exist) ----
+// T23: both Range results and their children use the start document.
 const T23_SETUP: &str =
     "var q = new DOMParser().parseFromString('<p id=p>ab<i>c</i></p>', 'text/html'); \
      var p = q.getElementById('p');";
 
 #[test]
-fn t23_range_extract_creates_in_the_start_nodes_document() {
-    let got = cell(&format!(
-        "{T23_SETUP} var rg = document.createRange(); rg.setStart(p.firstChild, 1); rg.setEnd(p, 2); \
-         var f = rg.extractContents(); \
-         r.push(f.ownerDocument === q, f.firstChild.ownerDocument === q, f.lastChild.ownerDocument === q);"
-    ));
-    assert_eq!(got, "true,true,true");
+fn t23_range_contents_use_the_start_nodes_document() {
+    for method in ["cloneContents", "extractContents"] {
+        let got = cell(&format!(
+            "{T23_SETUP} var rg = document.createRange(); rg.setStart(p.firstChild, 1); rg.setEnd(p, 2); \
+             var f = rg.{method}(); \
+             r.push(f.ownerDocument === q, f.firstChild.ownerDocument === q, f.lastChild.ownerDocument === q);"
+        ));
+        assert_eq!(got, "true,true,true");
+    }
 }
 
 #[test]

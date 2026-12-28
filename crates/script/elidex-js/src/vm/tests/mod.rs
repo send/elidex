@@ -243,6 +243,7 @@ mod tests_promise_rejection_event;
 mod tests_promise_resolution;
 mod tests_proto_chain_limit;
 mod tests_range;
+mod tests_range_fragments;
 mod tests_range_position;
 mod tests_range_stubs_validation;
 mod tests_read_cache;

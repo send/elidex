@@ -699,8 +699,8 @@ fn extract_contents_over_closed_host_reports_no_shadow_root() {
         "globalThis.frag = rg.extractContents();",
         |vm| {
             assert_eq!(
-                vm.eval("frag.childNodes.length").unwrap(),
-                JsValue::Number(0.0)
+                vm.eval("frag.childNodes.length === 1 && frag.firstChild !== h && frag.firstChild.nodeName === h.nodeName && frag.firstChild.childNodes.length === 0").unwrap(),
+                JsValue::Boolean(true)
             );
             assert_eq!(vm.eval("records.length").unwrap(), JsValue::Number(0.0));
             assert_eq!(vm.eval("sp.isConnected").unwrap(), JsValue::Boolean(true));
@@ -718,7 +718,7 @@ fn extract_contents_over_closed_host_reports_no_shadow_root_p2c() {
         |vm| {
             assert_eq!(
                 vm.eval(
-                    "frag.childNodes.length === 1 && frag.childNodes[0] === light \
+                    "frag.childNodes.length === 1 && frag.firstChild !== h && frag.firstChild.nodeName === h.nodeName && frag.firstChild.childNodes.length === 1 && frag.firstChild.firstChild === light \
                      && h.childNodes.length === 0"
                 )
                 .unwrap(),

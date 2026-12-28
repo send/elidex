@@ -50,15 +50,6 @@ impl Range {
         DomString::from_units(units)
     }
 
-    /// Clone the contents of this range into a document fragment.
-    ///
-    /// The VM reports `NotSupportedError` until the DOM §5.6 clone algorithm is
-    /// implemented (`#11-range-full-impl`).
-    #[must_use]
-    pub fn clone_contents(&self, _dom: &EcsDom) -> Option<Entity> {
-        None
-    }
-
     /// Surround the range contents with a new parent node.
     ///
     /// The VM reports `NotSupportedError` until the DOM §5.6 `surroundContents`
@@ -78,7 +69,7 @@ impl Range {
     }
 }
 
-fn invalid_range() -> DomApiError {
+pub(super) fn invalid_range() -> DomApiError {
     DomApiError {
         kind: DomApiErrorKind::InvalidStateError,
         message: "Range boundaries do not describe an ordered tree interval".into(),
@@ -92,25 +83,15 @@ fn invalid_insertion() -> DomApiError {
     }
 }
 
-/// Remove a UTF-16 interval, optionally appending its Text copy to the
-/// fragment first (DOM §5.6 extract steps 4, 16 and 19).
+/// Delete a UTF-16 interval (DOM §5.6 deleteContents).
 fn splice(
     dom: &mut EcsDom,
     node: Entity,
     from: usize,
     to: Option<usize>,
-    fragment: Option<Entity>,
 ) -> Option<MutationRecord> {
     let old = crate::char_data::get_char_data(node, dom).ok()?;
     let end = to.unwrap_or(old.len());
-    if let Some(frag) = fragment {
-        let data = old.slice(from..end)?;
-        if !data.is_empty() {
-            let owner = dom.node_document_for_new_nodes(node);
-            let copy = dom.create_text_with_owner(data, owner);
-            let _ = dom.append_child(frag, copy);
-        }
-    }
     apply_replace_data(dom, node, from, end - from, &DomString::default(), old)
 }
 
@@ -141,7 +122,7 @@ impl LiveRangeRef {
                 )
             )
         {
-            records.extend(splice(dom, start, from, Some(to), None));
+            records.extend(splice(dom, start, from, Some(to)));
             return records;
         }
         // Steps 4–8: publish the collapse before the bridge sees a mutation.
@@ -149,59 +130,14 @@ impl LiveRangeRef {
         let (node, offset) = boundary_after_removal(&resolved);
         self.set_start_and_end(node, offset);
         // Steps 9–11.
-        records.extend(splice(dom, start, from, None, None));
+        records.extend(splice(dom, start, from, None));
         for &child in roots {
             if let Some(parent) = dom.get_parent(child) {
                 records.extend(apply_remove_child(dom, parent, child));
             }
         }
-        records.extend(splice(dom, end, 0, Some(to), None));
+        records.extend(splice(dom, end, 0, Some(to)));
         records
-    }
-
-    /// DOM §5.6 extract. Partially contained elements still contribute
-    /// their contents without wrappers (RC-2b, `#11-range-full-impl`).
-    /// A same-container Comment retains its data and the range collapses
-    /// at its start (`#11-range-comment-extract-clone`).
-    ///
-    /// # Errors
-    /// Returns InvalidStateError before allocation for an invalid interval.
-    pub fn extract_contents(
-        &self,
-        dom: &mut EcsDom,
-    ) -> Result<(Entity, Vec<MutationRecord>), DomApiError> {
-        let range = self.read(dom).ok_or_else(invalid_range)?;
-        let resolved = resolve((&range).into(), dom).ok_or_else(invalid_range)?;
-        let (start, from) = resolved.bounds.start;
-        let (end, to) = resolved.bounds.end;
-        let owner = dom.node_document_for_new_nodes(start);
-        let frag = dom.create_document_fragment_with_owner(owner);
-        let mut records = Vec::new();
-        if range.collapsed() {
-            return Ok((frag, records));
-        }
-        if start == end && dom.node_kind(start) == Some(NodeKind::Text) {
-            records.extend(splice(dom, start, from, Some(to), Some(frag)));
-            return Ok((frag, records));
-        }
-        // Steps 12–15. No snapshot is written back after the moves.
-        let (node, offset) = boundary_after_removal(&resolved);
-        self.set_start_and_end(node, offset);
-        let children = if start == resolved.common_ancestor && end == resolved.common_ancestor {
-            &resolved.partition.contained[..]
-        } else {
-            if dom.node_kind(start) == Some(NodeKind::Text) {
-                records.extend(splice(dom, start, from, None, Some(frag)));
-            }
-            contained_roots(&resolved)
-        };
-        for &child in children {
-            records.extend(apply_append_child(dom, frag, child));
-        }
-        if start != end && dom.node_kind(end) == Some(NodeKind::Text) {
-            records.extend(splice(dom, end, 0, Some(to), Some(frag)));
-        }
-        Ok((frag, records))
     }
 
     /// DOM §5.6 insert a node into a live range.
