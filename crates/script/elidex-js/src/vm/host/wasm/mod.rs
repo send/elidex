@@ -124,11 +124,17 @@ fn with_wasm_binding<R>(
         .host_if_bound()
         .ok_or_else(|| VmError::type_error("WebAssembly execution requires a bound VM session"))?;
     let document = host.document();
-    Ok(host.with_session_and_dom(|session, dom| {
+    let result = host.with_session_dom_and_observers(|session, dom, observers| {
         run(elidex_wasm_runtime::ScriptHostBinding {
             session,
             dom,
             document,
+            effects: Some(observers),
         })
-    }))
+    });
+    // The guest cannot reenter JS. Schedule once at return, including traps.
+    if host.mutation_observers.has_pending_observers() {
+        ctx.vm.queue_observer_notification();
+    }
+    Ok(result)
 }

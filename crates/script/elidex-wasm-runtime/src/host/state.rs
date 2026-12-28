@@ -18,6 +18,7 @@ use wasmtime::{Engine, ResourceLimiter, Store};
 pub struct HostState {
     session_ptr: *mut SessionCore,
     dom_ptr: *mut EcsDom,
+    effects: Option<std::ptr::NonNull<dyn elidex_script_session::DomOperationEffects>>,
     document_entity: Option<Entity>,
     pub(crate) dom_registry: Arc<DomHandlerRegistry>,
     #[allow(dead_code)] // Will be used for CSSOM host functions in a future milestone.
@@ -82,6 +83,7 @@ impl HostState {
         Self {
             session_ptr: std::ptr::null_mut(),
             dom_ptr: std::ptr::null_mut(),
+            effects: None,
             document_entity: None,
             dom_registry,
             cssom_registry,
@@ -118,6 +120,7 @@ impl HostState {
     pub fn unbind(&mut self) {
         self.session_ptr = std::ptr::null_mut();
         self.dom_ptr = std::ptr::null_mut();
+        self.effects = None;
         self.document_entity = None;
     }
 
@@ -149,6 +152,21 @@ impl HostState {
         }
     }
 
+    /// Match while the ancestry of this operation is still current.
+    #[allow(unsafe_code)]
+    pub(crate) fn match_effects(&mut self) {
+        if let Some(mut effects) = self.effects {
+            self.with(|session, dom| {
+                // SAFETY: UnbindGuard borrows the sink exclusively alongside
+                // session and dom, and clears its pointer on every exit.
+                let sink = unsafe { effects.as_mut() };
+                for record in &session.take_notify_records() {
+                    sink.match_record(dom, record);
+                }
+            });
+        }
+    }
+
     /// Returns the document root entity.
     ///
     /// # Panics
@@ -177,6 +195,7 @@ impl<'a> UnbindGuard<'a> {
         store
             .data_mut()
             .bind(bridge.session, bridge.dom, bridge.document);
+        store.data_mut().effects = bridge.effects.map(std::ptr::NonNull::from);
         Self { store }
     }
 
@@ -266,6 +285,7 @@ mod tests {
                 &module,
                 &ImportObject::default(),
                 ScriptHostBinding {
+                    effects: None,
                     session: &mut SessionCore::new(),
                     dom: &mut dom,
                     document,
@@ -278,6 +298,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let document = dom.create_document_root();
         let bridge = ScriptHostBinding {
+            effects: None,
             session: &mut SessionCore::new(),
             dom: &mut dom,
             document,

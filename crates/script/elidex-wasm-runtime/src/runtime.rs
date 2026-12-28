@@ -315,6 +315,7 @@ mod tests {
                     &module,
                     &ImportObject::default(),
                     ScriptHostBinding {
+                        effects: None,
                         session: &mut self.session,
                         dom: &mut self.dom,
                         document: self.doc,
@@ -331,6 +332,7 @@ mod tests {
         ) -> Result<Vec<WasmValue>, WasmError> {
             let func = instance.get_func(name).expect("export not found");
             let bridge = ScriptHostBinding {
+                effects: None,
                 session: &mut self.session,
                 dom: &mut self.dom,
                 document: self.doc,

@@ -29,6 +29,7 @@ fn instantiate(
         module,
         imports,
         elidex_wasm_runtime::ScriptHostBinding {
+            effects: None,
             session: &mut elidex_script_session::SessionCore::new(),
             dom: &mut dom,
             document,
@@ -65,6 +66,7 @@ fn end_to_end_i32_const_returns_42() {
     let mut dom = elidex_ecs::EcsDom::new();
     let document = dom.create_document_root();
     let bridge = elidex_wasm_runtime::ScriptHostBinding {
+        effects: None,
         session: &mut session,
         dom: &mut dom,
         document,
@@ -188,6 +190,7 @@ fn unreachable_trap_maps_to_runtime_error() {
     let mut dom = elidex_ecs::EcsDom::new();
     let document = dom.create_document_root();
     let bridge = elidex_wasm_runtime::ScriptHostBinding {
+        effects: None,
         session: &mut session,
         dom: &mut dom,
         document,

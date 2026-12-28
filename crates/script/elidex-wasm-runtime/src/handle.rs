@@ -47,6 +47,8 @@ pub struct ScriptHostBinding<'a> {
     pub session: &'a mut SessionCore,
     pub dom: &'a mut EcsDom,
     pub document: Entity,
+    /// Present when the caller owns observer delivery. The borrow lasts one call.
+    pub effects: Option<&'a mut (dyn elidex_script_session::DomOperationEffects + 'static)>,
 }
 
 /// Shared handle to a wasmtime `Store<HostState>`. Uses `Rc<RefCell<…>>`
