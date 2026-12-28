@@ -546,6 +546,7 @@ mod tests {
     }
     #[test]
     fn stylesheet_and_normalize_preserve_only_current_slot_evidence() {
+        use elidex_script_session::DomApiHandler;
         let (mut dom, document) = dom_with_root();
         let [(host, slot), (other, other_slot)] = [0, 1].map(|_| {
             let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -579,7 +580,14 @@ mod tests {
         assert_eq!(dom.slot_reader_work_fixture(), before);
         assert_eq!(dom.slot_projection_work_fixture()[0], builds);
 
-        crate::node_methods::Normalize::normalize_entity(host, &mut dom);
+        crate::node_methods::Normalize
+            .invoke(
+                host,
+                &[],
+                &mut elidex_script_session::SessionCore::new(),
+                &mut dom,
+            )
+            .unwrap();
         let after_writer = dom.slot_reader_work_fixture();
         let fresh = dom.slot_projection_work_fixture()[0];
         assert_eq!(

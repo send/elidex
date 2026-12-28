@@ -334,7 +334,7 @@ pub fn insert_row_into_table(
     if rows.is_empty() {
         // Steps 3–4: use the last HTML tbody, or attach a populated one.
         let body = dom
-            .child_list_uncapped(table)
+            .children(table)
             .into_iter()
             .rev()
             .find(|&child| is_html_tag(dom, child, "tbody"));

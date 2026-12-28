@@ -3,6 +3,7 @@ mod clone_shadow;
 mod clone_template_owner;
 mod contains_compare;
 mod equality_owner;
+mod normalize_records;
 mod normalize_text;
 mod text_content;
 

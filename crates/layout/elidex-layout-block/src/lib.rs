@@ -34,9 +34,9 @@ pub use helpers::{
     adjust_min_max_for_border_box, baseline_compatible, block_pb, clamp_min_max,
     composed_children_flat, effective_align, flatten_contents, get_intrinsic_size, get_style,
     horizontal_pb, inline_pb, resolve_box_model, resolve_dimension_value, resolve_explicit_height,
-    resolve_gap, resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles,
-    sanitize, sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
-    save_descendant_styles, total_gap, try_get_style, vertical_pb,
+    resolve_gap, resolve_margins, resolve_min_max, resolve_padding, sanitize, sanitize_border,
+    sanitize_edge_values, sanitize_non_negative, sanitize_padding, total_gap, try_get_style,
+    vertical_pb,
 };
 pub use no_probe::NoProbe;
 

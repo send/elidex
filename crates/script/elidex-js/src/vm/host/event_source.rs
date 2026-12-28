@@ -305,9 +305,8 @@ fn native_event_source_constructor(
         conn_id
     };
 
-    // Step 5: broker dispatch.  Disconnected / absent handle is
-    // best-effort (same contract as the WS ctor).
-    if let Some(handle) = ctx.vm.network_handle.as_ref() {
+    // The request owns asynchronous failure delivery even on rejection.
+    if let Some(handle) = ctx.vm.realtime_handle() {
         let _ = handle.send(RendererToNetwork::EventSourceOpen {
             conn_id,
             url,
@@ -435,7 +434,7 @@ fn native_es_close(
     if !should_close {
         return Ok(JsValue::Undefined);
     }
-    if let Some(handle) = ctx.vm.network_handle.as_ref() {
+    if let Some(handle) = ctx.vm.realtime_handle() {
         let _ = handle.send(RendererToNetwork::EventSourceClose(conn_id));
     }
     Ok(JsValue::Undefined)

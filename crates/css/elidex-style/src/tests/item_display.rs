@@ -22,6 +22,8 @@ fn inherited_display_reads_finalized_parent_on_each_restyle() {
     for (container, expected) in [
         ("flex", Display::Block),
         ("block", Display::Inline),
+        ("grid", Display::Block),
+        ("block", Display::Inline),
         ("flex", Display::Block),
     ] {
         resolve(&mut dom, &format!("body {{display:{container}}} span {{display:inline}} b {{display:inherit}} div {{display:block}}"));
@@ -44,6 +46,7 @@ fn contents_fixups_and_hidden_grid_or_flex_subtrees() {
     let inline_flex = child(&mut dom, flex, "em");
     let grid = child(&mut dom, hidden, "nav");
     let cell = child(&mut dom, grid, "td");
+    let grid_inline_flex = child(&mut dom, grid, "em");
     let table = child(&mut dom, body, "table");
     resolve(&mut dom, "html,label,canvas {display:contents} body,section {display:flex} span {display:inline} aside {display:none} em {display:inline-flex} nav {display:inline-grid} td {display:table-cell} table {display:inline-table}");
     for (node, display) in [
@@ -57,6 +60,7 @@ fn contents_fixups_and_hidden_grid_or_flex_subtrees() {
         (inline_flex, Display::Flex),
         (grid, Display::InlineGrid),
         (cell, Display::Block),
+        (grid_inline_flex, Display::Flex),
         (table, Display::Table),
     ] {
         assert_eq!(get_style(&dom, node).display, display);
@@ -133,6 +137,25 @@ fn contents_slots_pass_effective_display_and_keep_slot_inheritance() {
         assert_eq!((style.color, style.display), (CssColor::RED, expected));
     }
     assert!(dom.world().get::<&ComputedStyle>(suppressed).is_err());
+}
+
+/// The children of a slot are items of the grid around it: assigned nodes and fallback content.
+#[test]
+fn slotted_and_fallback_children_of_a_shadow_grid_are_items() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = child(&mut dom, body, "div");
+    let assigned = child(&mut dom, host, "span");
+    let css = "section {display:grid} slot {display:contents} b {display:inline}";
+    let root = setup_shadow_with_style(&mut dom, host, css);
+    let grid = child(&mut dom, root, "section");
+    child(&mut dom, grid, "slot");
+    let empty = child(&mut dom, grid, "slot");
+    dom.set_attribute(empty, "name", "empty");
+    let fallback = child(&mut dom, empty, "b");
+    resolve(&mut dom, "span {display:inline}");
+    for node in [assigned, fallback] {
+        assert_eq!(get_style(&dom, node).display, Display::Block);
+    }
 }
 
 #[test]

@@ -9,16 +9,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::Sender;
+use crate::broker::realtime::Feedback;
 use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite;
 
 use super::{WsCommand, WsEvent, WS_OP_TIMEOUT};
 use crate::CancelHandle;
 
 /// Send an abnormal-close error event.
 ///
-/// Uses blocking `send` because close events are critical and must not be dropped.
-pub(super) fn send_abnormal_close(evt_tx: &Sender<WsEvent>) {
+/// The registered sink commits the terminal before waking the broker.
+pub(super) fn send_abnormal_close(evt_tx: &impl Feedback<WsEvent>) {
     let _ = evt_tx.send(WsEvent::failure());
 }
 
@@ -72,7 +73,7 @@ pub(super) async fn send_frame(
         Error = tokio_tungstenite::tungstenite::Error,
     > + Unpin),
     msg: tokio_tungstenite::tungstenite::Message,
-    evt_tx: &Sender<WsEvent>,
+    evt_tx: &impl Feedback<WsEvent>,
     cancel: &CancelHandle,
 ) -> SendFrameOutcome {
     let len = msg.len() as u64;
@@ -106,15 +107,17 @@ pub(super) async fn send_close_frame(
         tokio_tungstenite::tungstenite::Message,
         Error = tokio_tungstenite::tungstenite::Error,
     > + Unpin),
-    code: u16,
+    code: Option<u16>,
     reason: String,
     cancel: &CancelHandle,
 ) -> bool {
-    let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
-        code: code.into(),
-        reason: reason.into(),
-    };
-    let close_msg = tokio_tungstenite::tungstenite::Message::Close(Some(frame));
+    let frame = code.map(
+        |code| tokio_tungstenite::tungstenite::protocol::CloseFrame {
+            code: code.into(),
+            reason: reason.into(),
+        },
+    );
+    let close_msg = tokio_tungstenite::tungstenite::Message::Close(frame);
     // Three-arm race: cancel | timeout | write.  Same rationale
     // as [`send_frame`]: a peer that has stopped reading would
     // otherwise block this `await` for the OS-level TCP timeout,
@@ -139,12 +142,11 @@ pub(super) async fn ws_io_loop(
     protocols: Vec<String>,
     origin: String,
     mut cmd_rx: mpsc::UnboundedReceiver<WsCommand>,
-    evt_tx: Sender<WsEvent>,
+    evt_tx: impl Feedback<WsEvent>,
     (opening, cancel): (CancelHandle, CancelHandle),
     dial: crate::connector::TcpDial,
 ) {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite;
+    use futures_util::StreamExt;
 
     // Renderer input crosses a trust boundary. Enforce WebSockets §3.1
     // constructor step 9 here too, before joining offers into a header.
@@ -180,6 +182,9 @@ pub(super) async fn ws_io_loop(
     };
     let connect_fut = async {
         use tungstenite::client::IntoClientRequest;
+        if evt_tx.connection().is_some_and(|end| !end.permits()) {
+            return None;
+        }
         // Validate headers before starting the transport, as the combined
         // handshake helper does.
         let request = request.into_client_request().ok()?;
@@ -198,7 +203,7 @@ pub(super) async fn ws_io_loop(
         .await
         .ok()
     };
-    let established = tokio::select! {
+    let upgrade = tokio::select! {
         biased;
         () = opening.cancelled() => None,
         () = cancel.cancelled() => None,
@@ -208,7 +213,7 @@ pub(super) async fn ws_io_loop(
         () = tokio::time::sleep(WS_OP_TIMEOUT) => None,
         result = connect_fut => result,
     };
-    let Some((ws_stream, response)) = established else {
+    let Some((ws_stream, response)) = upgrade else {
         send_abnormal_close(&evt_tx);
         return;
     };
@@ -246,7 +251,19 @@ pub(super) async fn ws_io_loop(
     }
 
     // Split the stream into read and write halves.
-    let (mut write, mut read) = ws_stream.split();
+    let (write, read) = ws_stream.split();
+    established(write, read, cmd_rx, evt_tx, cancel).await;
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) async fn established(
+    mut write: impl futures_util::Sink<tungstenite::Message, Error = tungstenite::Error> + Unpin,
+    mut read: impl futures_util::Stream<Item = tungstenite::Result<tungstenite::Message>> + Unpin,
+    mut cmd_rx: mpsc::UnboundedReceiver<WsCommand>,
+    evt_tx: impl Feedback<WsEvent>,
+    cancel: CancelHandle,
+) {
+    use futures_util::{SinkExt, StreamExt};
 
     let mut close_sent = false;
     let mut close_sent_at = tokio::time::Instant::now();
@@ -349,7 +366,7 @@ pub(super) async fn ws_io_loop(
             cmd = cmd_rx.recv(), if cmd_rx_open => {
                 let command = cmd.unwrap_or_else(|| {
                     cmd_rx_open = false;
-                    WsCommand::Close(1001, "going away".into())
+                    WsCommand::Close(Some(1001), "going away".into())
                 });
                 if close_sent {
                     continue;

@@ -209,18 +209,9 @@ pub fn is_mixed_content(client_origin: &elidex_plugin::SecurityOrigin, ws_url: &
 /// - readyState is **OPEN** and it has a listener for `message`/`error`/`close`; or
 /// - readyState is **CLOSING** and it has a listener for `error`/`close`.
 ///
-/// This is a **pure readyState-tier check**. §7's fourth (no-listener) clause —
-/// "an established connection that has **data queued to be transmitted** to the
-/// network must not be garbage collected" — is an **OUTBOUND** clause and is
-/// **OMITTED as vacuous in elidex**: once `send()` emits, the outbound bytes are
-/// in the **network worker’s FIFO** (they transmit ahead of any GC-emitted `WebSocketClose`
-/// regardless of whether the wrapper survives — WebSockets §3.1 `send(data)`,
-/// `#dom-websocket-send`), so keeping the wrapper alive on a `buffered_amount`
-/// input would protect nothing. Worse, `buffered_amount` is incremented
-/// **unconditionally** (including CLOSING/CLOSED sends that never transmit and
-/// never clear), so keying keepalive on it would **over-root a listener-less
-/// CLOSING socket into an indefinite leak** (Codex F1). Hence no `has_queued_data`
-/// parameter and no in-flight axis.
+/// WebSockets §7 also keeps an established socket with accepted data awaiting
+/// transmission. The visible bufferedAmount can include bytes added after
+/// close(), so it cannot identify pending transmissions on its own.
 ///
 /// CLOSED is never kept (a closed socket can deliver nothing). GC-while-open ⇒
 /// start the closing handshake — the seam's force-close *else* branch for a
@@ -230,8 +221,13 @@ pub fn is_mixed_content(client_origin: &elidex_plugin::SecurityOrigin, ws_url: &
 /// `addEventListener` registration **or** a live `on<type>` handler) for the
 /// given event type — supplied by the engine seam over its listener store; this
 /// rule owns only *which* types §7 keeps alive per readyState.
-pub fn ws_keepalive(state: WsReadyState, has_listener: impl Fn(&str) -> bool) -> bool {
+pub fn ws_keepalive(
+    state: WsReadyState,
+    pending: bool,
+    has_listener: impl Fn(&str) -> bool,
+) -> bool {
     match state {
+        WsReadyState::Open | WsReadyState::Closing if pending => true,
         WsReadyState::Connecting => ["open", "message", "error", "close"]
             .iter()
             .any(|&t| has_listener(t)),
@@ -361,12 +357,12 @@ mod tests {
         // §7: CONNECTING keeps for open / message / error / close.
         for t in ["open", "message", "error", "close"] {
             assert!(
-                ws_keepalive(WsReadyState::Connecting, |e| e == t),
+                ws_keepalive(WsReadyState::Connecting, false, |e| e == t),
                 "CONNECTING + {t} listener must keep alive"
             );
         }
-        assert!(!ws_keepalive(WsReadyState::Connecting, |e| e == "bogus"));
-        assert!(!ws_keepalive(WsReadyState::Connecting, |_| false));
+        assert!(!ws_keepalive(WsReadyState::Connecting, false, |e| e == "bogus"));
+        assert!(!ws_keepalive(WsReadyState::Connecting, false, |_| false));
     }
 
     #[test]
@@ -374,13 +370,13 @@ mod tests {
         // §7: OPEN keeps for message / error / close only.
         for t in ["message", "error", "close"] {
             assert!(
-                ws_keepalive(WsReadyState::Open, |e| e == t),
+                ws_keepalive(WsReadyState::Open, false, |e| e == t),
                 "OPEN + {t} listener must keep alive"
             );
         }
         // `open` is NOT in the OPEN tier (proves tiered, not any-listener).
-        assert!(!ws_keepalive(WsReadyState::Open, |e| e == "open"));
-        assert!(!ws_keepalive(WsReadyState::Open, |_| false));
+        assert!(!ws_keepalive(WsReadyState::Open, false, |e| e == "open"));
+        assert!(!ws_keepalive(WsReadyState::Open, false, |_| false));
     }
 
     #[test]
@@ -388,23 +384,25 @@ mod tests {
         // §7: CLOSING keeps for error / close only.
         for t in ["error", "close"] {
             assert!(
-                ws_keepalive(WsReadyState::Closing, |e| e == t),
+                ws_keepalive(WsReadyState::Closing, false, |e| e == t),
                 "CLOSING + {t} listener must keep alive"
             );
         }
         // `open` / `message` are NOT in the CLOSING tier.
-        assert!(!ws_keepalive(WsReadyState::Closing, |e| e == "open"));
-        assert!(!ws_keepalive(WsReadyState::Closing, |e| e == "message"));
-        // A listener-less CLOSING socket is collectible — the §7 data-queued
-        // clause is OMITTED (no `buffered_amount` over-root, the F1 guard at the
-        // unit level).
-        assert!(!ws_keepalive(WsReadyState::Closing, |_| false));
+        assert!(!ws_keepalive(WsReadyState::Closing, false, |e| e == "open"));
+        assert!(!ws_keepalive(WsReadyState::Closing, false, |e| e == "message"));
+        // A listener-less CLOSING socket with no accepted data awaiting
+        // transmission can be collected (WebSockets §7).
+        assert!(!ws_keepalive(WsReadyState::Closing, false, |_| false));
     }
 
     #[test]
     fn ws_keepalive_closed_never() {
         // CLOSED is never kept — not by any listener.
-        assert!(!ws_keepalive(WsReadyState::Closed, |_| true));
+        assert!(!ws_keepalive(WsReadyState::Closed, false, |_| true));
+        assert!(!ws_keepalive(WsReadyState::Closed, true, |_| false));
+        assert!(ws_keepalive(WsReadyState::Closing, true, |_| false));
+        assert!(ws_keepalive(WsReadyState::Open, true, |_| false));
     }
 
     fn sv(v: &[&str]) -> Vec<String> {

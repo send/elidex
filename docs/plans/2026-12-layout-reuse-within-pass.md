@@ -489,7 +489,7 @@ for. Each K2 plan repeats this search for its formatter at its base.
 | Multicol exits PR | §5.5: the forced break at a resumed child, the empty column after an overflowing last child, the return at height 0 | landed, #1193 | unchanged, but a nest of balanced multicols without height: 2^d where main had 1 (PM 2842) |
 | The unit of `#11-bfc-root-beside-float-overlaps` (PM 2790) | a box that establishes a formatting context is placed beside the floats of its block formatting context (CSS 2 §9.5); a short plan of its own comes first | the stack unit (landed, #1178); before the first K2 | its plan states how many requests it sends a child: one, or a `ProbeKind` with its count |
 | **K2 (flex)** | R1 for flex, with its baseline call; count tests. As the first K2 to land (expected) it also carries the frames, `ProbeKind` (NEW), the two assertions of §5.4 (R2 and D), the counters of §7 for all entities, and the mark for every formatter: the field, and the mark at every sender. Its plan holds the list of senders of all formatters, made from the code (PM 2908), and every read of a child's baseline becomes conditional on "this layout reads by point 2 of §5.2". Accepted when a test shows that a sender without the mark fails when it reads (PM 2907). Inputs, not binding: PM records, handoff/layout/k2-plan-inputs.md, "Senders", "Sources: flex" and "Sources: block and inline layout". A condition of this unit, as of each K2: its plan shows which of its sources are final at measuring, among them the kinds E8's counts assume (here a baseline-aligned item that is not stretched). If another K2 lands first, that one carries all of this | PR 5, the flex baseline fix | flex d + 1; measures d(d+1)/2 |
-| Writer-removal PR | grid's two style writers go, after a check that they change no value: `blockify_item_styles` and `save_descendant_styles` / `restore_descendant_styles` (§9.4) | nothing | unchanged |
+| Writer-removal PR (done) | grid's two style writers went, after a check that they change no value: `blockify_item_styles` and `save_descendant_styles` / `restore_descendant_styles` (§9.4) | nothing | unchanged |
 | PR 4 (intrinsic plan) | grid items measured: G1 and G2 go | as that plan says; the writer-removal PR | grid 2^d |
 | **Grid baseline fix** | §5.2 for grid | nothing; before K2 (grid) | unchanged |
 | **K2 (grid)** | R1 for grid, with its baseline call and its sources, shown final or not as E8 assumes (G3 of a baseline-aligned item that is not stretched; inputs: handoff/layout/k2-plan-inputs.md, "Sources: grid"). Its plan settles whether an unmarked probe sends G4 (E2); E2 and E3 as named kinds; count tests, one of them for nested grids with baseline-aligned items (linear while the tracks ignore the shims, §9.2, and with the showing E8 names) | PR 4, the grid baseline fix | grid d + 1; a mix of flex and grid d + 1 once both have their K2 |
@@ -509,9 +509,9 @@ BX-4 are not prerequisites of this stage either (§9.4).
 
 Files and branches the units meet (each unit's plan checks them at its base):
 
-- **Files over 1000 lines** (the touch-time split rule): `.claude/tools/render_constructs_ratchet.py` (1,111) and
-  its test file, which the writer-removal PR extends (§9.4); the unit's plan judges whether there is a real seam
-  and, if so, splits in a commit of its own first.
+- **Files over 1000 lines** (the touch-time split rule): `.claude/tools/render_constructs_ratchet.py` and its
+  test file, which the writer-removal PR extends (§9.4), were over it; the reader census is split off into
+  `render_constructs_reader_census.py` first, in a PR of its own.
 - **Open branches in the same code**: `l1-calc-nested-comparisons` and `bx1-document-root` (named by the plan
   review of draft 3; not read here), and `layout-margin-collapse-positions` (the margin plan; §5.4).
 - **PM 2767's tests** (a table one of whose parts is a slot, which layout's own fixup writes) are K2 (tables)'s:

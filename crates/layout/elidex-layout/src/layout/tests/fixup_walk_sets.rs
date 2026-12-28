@@ -1,9 +1,9 @@
-//! The fixup walk runs table fixup on the same parents as the fixup calls inside layout
+//! The fixup walk runs table fixup on the same parents as layout then reads or fixes
 //! (`docs/plans/2026-12-render-constructs-bx2-box-relation.md` §4.2; cells F1 to F4 of
 //! §8). The `trace` of `elidex-layout-table` (feature `fixtures`, on only in test builds)
 //! records each run of fixup and whether it ran inside layout, after the walk
-//! (`LayoutAfterWalk`). The runs that did not are the walk's, so both sets come from one
-//! record and the walk carries nothing for the test.
+//! (`LayoutAfterWalk`), and each parent that table layout only reads there. The runs that
+//! did not are the walk's, so both sets come from one record.
 
 use super::fixup_walk::{el, styled};
 use super::table_fixup::Page;

@@ -5,7 +5,7 @@
 //! only by its listeners (callbacks rooted in `listener_store`, the wrapper
 //! itself NOT a GC root). Before this arm, the GC sweep
 //! (`gc/prune.rs`) pruned its state row AND emitted a broker
-//! `WebSocketClose` / `EventSourceClose` — force-closing a connection a page
+//! `WebSocketCollected` / `EventSourceClose` — force-closing a connection a page
 //! was still listening on. The seam (`gc::keepalive::keepalive_survivors`)
 //! marks a listener-held non-CLOSED WS (pure §7 tier), or a listener-held OR
 //! buffer-window (`has_queued_task`, §9.2.9) non-CLOSED ES, BEFORE the sweep, so
@@ -44,7 +44,7 @@ fn build_min_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 
 /// Run `body` against a VM bound to a fresh session with a mock
 /// `NetworkHandle`, exposing the handle so the test can drain the recorded
-/// `WebSocketClose` / `EventSourceClose` outgoing log. `https` selects the page
+/// `WebSocketCollected` / `EventSourceClose` outgoing log. `https` selects the page
 /// scheme (`false` = `http`, so `ws://` is not mixed-content blocked; `true` =
 /// `https`, for `EventSource`). Mirrors `tests_websocket::with_ws_vm` +
 /// `tests_realtime`'s handle-keeping setup.
@@ -168,7 +168,7 @@ fn ws_listener_held_open_survives_gc_no_force_close_and_keeps_delivering() {
             "a listener-held OPEN WebSocket must survive GC via the keepalive seam",
         );
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             0,
             "a survived connection must NOT be force-closed",
         );
@@ -196,9 +196,9 @@ fn ws_orphan_open_collected_and_force_closed() {
             "an orphan OPEN WebSocket must be collected"
         );
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             1,
-            "a swept orphan must be force-closed (WebSocketClose emitted)",
+            "a swept orphan must be force-closed (WebSocketCollected emitted)",
         );
     });
 }
@@ -223,7 +223,7 @@ fn ws_open_with_only_open_listener_collected() {
             0,
             "an OPEN WebSocket with only an out-of-tier `open` listener must be collected",
         );
-        assert_eq!(outgoing_count(handle, "WebSocketClose("), 1);
+        assert_eq!(outgoing_count(handle, "WebSocketCollected("), 1);
     });
 }
 
@@ -253,7 +253,7 @@ fn ws_closing_no_listener_collected_f1_regression() {
              data-queued clause must not root it (F1)",
         );
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             1,
             "the collected CLOSING socket must be force-closed",
         );
@@ -307,7 +307,7 @@ fn ws_onmessage_handler_only_survives_gc() {
             1,
             "an onmessage-handler-only OPEN WebSocket must survive GC",
         );
-        assert_eq!(outgoing_count(handle, "WebSocketClose("), 0);
+        assert_eq!(outgoing_count(handle, "WebSocketCollected("), 0);
     });
 }
 
@@ -640,7 +640,7 @@ fn ws_open_window_target_rooted_during_dispatch_gc_f1_regression() {
     // that alloc sees an OPEN socket whose only listener (`open`) is NOT in the
     // OPEN keepalive tier — so WITHOUT the dispatch-window root it is swept
     // mid-dispatch and the resume panics. WITH the root: the `open` callback
-    // runs, no `WebSocketClose` is emitted, no panic.
+    // runs, no `WebSocketCollected` is emitted, no panic.
     with_realtime_vm(false, |vm, handle| {
         vm.eval(
             "globalThis.opened = 0; \
@@ -656,7 +656,7 @@ fn ws_open_window_target_rooted_during_dispatch_gc_f1_regression() {
         // The `open` handler ran — the target survived the dispatch-window GC.
         assert_eval_number(vm, "opened", 1.0);
         assert_eq!(
-            outgoing_count(handle, "WebSocketClose("),
+            outgoing_count(handle, "WebSocketCollected("),
             0,
             "the dispatch target must NOT be force-closed by a mid-dispatch GC (F1)",
         );
@@ -708,7 +708,7 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
     // F3 (`keepalive.rs:175` drained-window): an OPEN EventSource whose ONLY
     // listener is a NAMED event (`'foo'`, NOT in the ES tier {message,error}),
     // with TWO buffered `'foo'` events. `tick_network` pulls them ONE at a time
-    // (count-bounded batch via `pop_buffered_front`) — event 2 stays IN the
+    // (via `RealtimeBatch::pop_front`) — event 2 stays IN the
     // broker buffer while event 1 dispatches.
     // A GC armed during event 1's dispatch (event-object alloc) must keep the
     // target alive via BOTH mechanisms working together: the dispatch-window
@@ -756,8 +756,8 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
     });
 
     // Sibling-conn variant: while conn 0's event 1 dispatches (GC armed), a
-    // SECOND conn's event stays buffered. The count-bounded batch
-    // (`pop_buffered_front`) keeps it in the broker buffer, so
+    // SECOND conn's event stays buffered. The realtime batch
+    // (`RealtimeBatch::pop_front`) keeps it in the broker buffer, so
     // `has_pending_event_for_conn(conn 1)` stays true and the sibling
     // wrapper is kept alive; both conns then deliver.
     with_realtime_vm(true, |vm, handle| {
@@ -810,3 +810,181 @@ fn es_drained_window_named_event_target_rooted_during_dispatch_gc_f3_regression(
 }
 
 mod connection_ids;
+
+#[test]
+fn nested_tick_consumes_the_shared_prefix_once() {
+    use crate::vm::value::JsValue;
+
+    with_realtime_vm(false, |vm, handle| {
+        let nested = vm.inner.create_native_function("nestedTick", |ctx, _, _| {
+            ctx.vm.tick_network();
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("nestedTick", JsValue::Object(nested));
+        let append = vm.inner.create_native_function("queueNext", |ctx, _, _| {
+            // The inner tick has consumed the entire prefix. Simulate a GC
+            // probe making the next event visible in the empty buffer.
+            let client = ctx.vm.network_handle.as_ref().unwrap();
+            assert!(!client.has_events());
+            client.rebuffer_events(vec![NetworkToRenderer::WebSocketEvent(
+                0,
+                WsEvent::TextMessage("c".into()),
+            )]);
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("queueNext", JsValue::Object(append));
+        vm.eval(
+            "globalThis.trace = 0;
+                 globalThis.socket = new WebSocket('ws://example.com/socket');
+                 globalThis.source = new EventSource('/events');
+                 socket.onmessage = function (e) {
+                     if (e.data === 'a') {
+                         trace = trace * 10 + 1;
+                         nestedTick();
+                         trace = trace * 10 + 3;
+                     } else { trace = trace * 10 + 4; }
+                 };
+                 source.onmessage = function () {
+                     trace = trace * 10 + 2;
+                     queueNext();
+                 };",
+        )
+        .unwrap();
+        inject_ws(vm, 0, ws_connected());
+        inject_sse(vm, 0, sse_connected());
+        handle.rebuffer_events(vec![
+            NetworkToRenderer::WebSocketEvent(0, WsEvent::TextMessage("a".into())),
+            NetworkToRenderer::EventSourceEvent(
+                0,
+                SseEvent::Event {
+                    event_type: "message".into(),
+                    data: "b".into(),
+                    last_event_id: String::new(),
+                },
+            ),
+        ]);
+        vm.tick_network();
+        assert_eval_number(vm, "trace", 123.0);
+        vm.tick_network();
+        vm.tick_network();
+        assert_eval_number(vm, "trace", 1234.0);
+    });
+}
+
+#[test]
+fn realtime_delivery_rejected_opens_finish_on_the_next_tick() {
+    with_realtime_vm(false, |vm, _| {
+        vm.install_network_handle(Rc::new(NetworkHandle::disconnected()));
+        vm.eval(
+            "globalThis.trace = 0;
+            globalThis.ws = new WebSocket('ws://example.com/socket');
+            globalThis.es = new EventSource('/events');
+            ws.onerror = function () { trace = trace * 10 + ws.readyState; };
+            ws.onclose = function (e) { if (e.code === 1006) trace = trace * 10 + 1; };
+            es.onerror = function () { trace = trace * 10 + es.readyState; };",
+        )
+        .unwrap();
+        assert_eval_number(vm, "trace + ws.readyState + es.readyState", 0.0);
+        vm.tick_network();
+        assert_eval_number(vm, "trace", 312.0);
+        vm.tick_network();
+        assert_eval_number(vm, "trace", 312.0);
+    });
+}
+
+#[test]
+fn realtime_delivery_only_transmitted_bytes_settle_before_close() {
+    for written in [false, true] {
+        with_realtime_vm(false, |vm, _| {
+            vm.eval(
+                "globalThis.s = new WebSocket('ws://example.com/socket');
+                globalThis.amount = -1; globalThis.count = 0;
+                s.onclose = function () { amount = s.bufferedAmount; count++; };
+                s.onmessage = function () { count += 10; };",
+            )
+            .unwrap();
+            inject_ws(vm, 0, ws_connected());
+            vm.eval("s.send('abc'); s.close(); s.send('x');").unwrap();
+            assert_eval_number(vm, "s.bufferedAmount", 4.0);
+            inject_ws(vm, 0, WsEvent::TextMessage("late".into()));
+            if written {
+                inject_ws(vm, 0, WsEvent::BytesSent(3));
+            }
+            inject_ws(
+                vm,
+                0,
+                WsEvent::Closed {
+                    code: 1006,
+                    reason: String::new(),
+                    was_clean: false,
+                    failed: true,
+                },
+            );
+            assert_eval_number(vm, "count", 1.0);
+            assert_eval_number(vm, "amount", if written { 1.0 } else { 4.0 });
+            vm.eval("s = null;").unwrap();
+            vm.inner.collect_garbage();
+            assert_eq!(ws_state_count(vm), 0);
+        });
+    }
+}
+
+#[test]
+fn realtime_delivery_unsettled_write_keeps_a_listenerless_socket_alive() {
+    with_realtime_vm(false, |vm, _| {
+        vm.eval("globalThis.s = new WebSocket('ws://example.com/socket');")
+            .unwrap();
+        inject_ws(vm, 0, ws_connected());
+        vm.eval("s.send('abc'); s.close(); s.send('x'); s = null;")
+            .unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(ws_state_count(vm), 1);
+        inject_ws(vm, 0, WsEvent::BytesSent(3));
+        vm.inner.collect_garbage();
+        assert_eq!(ws_state_count(vm), 0);
+    });
+}
+
+#[test]
+fn realtime_delivery_resume_checks_state_after_intervening_tasks() {
+    use elidex_net::broker::RetryTask;
+    for close in ["error", "message", "never"] {
+        with_realtime_vm(false, |vm, handle| {
+            vm.eval(
+                "globalThis.a = new EventSource('/events');
+                     globalThis.b = new EventSource('/other');
+                     globalThis.errors = 0;
+                     a.onerror = function () { errors++; };",
+            )
+            .unwrap();
+            inject_sse(vm, 0, sse_connected());
+            inject_sse(vm, 1, sse_connected());
+            if close == "error" {
+                vm.eval("a.onerror = function () { errors++; Promise.resolve().then(function () { a.close(); }); };").unwrap();
+            }
+            let error = handle.mock_retry_task(0, RetryTask::Error);
+            vm.tick_network();
+            assert_eval_number(vm, "errors", 1.0);
+            assert_eq!(error(), close != "error");
+            if close == "message" {
+                vm.eval("b.onmessage = function () { a.close(); };")
+                    .unwrap();
+                inject_sse(
+                    vm,
+                    1,
+                    SseEvent::Event {
+                        event_type: "message".into(),
+                        data: "stop".into(),
+                        last_event_id: String::new(),
+                    },
+                );
+            }
+            let resume = handle.mock_retry_task(0, RetryTask::Resume);
+            vm.tick_network();
+            assert_eq!(resume(), close == "never");
+            assert_eval_number(vm, "errors", 1.0);
+        });
+    }
+}
+
+mod writes;

@@ -182,6 +182,7 @@ pub fn validate_service_worker_allowed(
 /// Validate a SW script's MIME type.
 pub fn validate_mime_type(content_type: &str) -> bool {
     elidex_api_fetch::script_mime_essence(content_type)
+        .as_deref()
         .is_some_and(elidex_api_fetch::is_javascript_mime_essence)
 }
 

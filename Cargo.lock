@@ -1560,6 +1560,9 @@ dependencies = [
 [[package]]
 name = "elidex-api-fetch"
 version = "0.1.0"
+dependencies = [
+ "elidex-plugin",
+]
 
 [[package]]
 name = "elidex-api-observers"
@@ -1756,6 +1759,7 @@ dependencies = [
 name = "elidex-dom-api"
 version = "0.1.0"
 dependencies = [
+ "elidex-api-observers",
  "elidex-css",
  "elidex-custom-elements",
  "elidex-ecs",

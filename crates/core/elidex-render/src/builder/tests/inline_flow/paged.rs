@@ -81,7 +81,6 @@ fn paged_consume_paints_only_matching_generation() {
         columns: super::super::super::columns::PaintColumns::default(),
         open: Vec::new(),
         clipped_groups: Vec::new(),
-        inline_parents: crate::builder::inline::InlineParents::default(),
     };
     emit_inline_run(
         &mut ctx,

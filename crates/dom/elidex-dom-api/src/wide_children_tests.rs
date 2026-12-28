@@ -79,8 +79,10 @@ fn k1_clone_node_copies_light_shadow_and_template_tails(tag: &str) {
         "template" => dom.template_contents_fragment(copy).unwrap(),
         _ => copy,
     };
-    let nodes = dom.child_list_uncapped(cloned);
-    assert_eq!(nodes.len(), dom.child_list_uncapped(target).len(), "{tag}");
+    let nodes = dom.children(cloned);
+    let expected = if tag == "b" { WIDE - 1 } else { WIDE };
+    assert_eq!(dom.children(target).len(), expected, "{tag}");
+    assert_eq!(nodes.len(), expected, "{tag}");
     let last = *nodes.last().unwrap();
     assert!(dom.has_tag(last, "input"));
     assert_ne!(last, input);
@@ -121,10 +123,10 @@ fn d1_other_range_leaves_the_removed_subtree(extract: bool) {
     let cut_id = registry.register(cut);
     dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
     if extract {
-        let (frag, _) = registry
+        let frag = registry
             .range_ref(cut_id)
             .unwrap()
-            .extract_contents(&mut dom)
+            .extract_contents(&mut dom, &mut Vec::new())
             .unwrap();
         assert_eq!(dom.get_parent(b), Some(frag));
     } else {
@@ -263,7 +265,7 @@ fn t3_replace_whole_title() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(title).len(), 1);
+    assert_eq!(dom.children(title).len(), 1);
 }
 
 #[test]

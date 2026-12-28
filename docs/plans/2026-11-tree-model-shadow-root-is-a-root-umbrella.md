@@ -247,12 +247,12 @@ R-TREE 4 is applied in `tc` with the device of `ta`: **every child-side accessor
 names**, so every reader fails to compile in `tc` and is listed in its plan with the relation it takes.
 
 - **What is renamed: all of it.** The four raw accessors, `next_exposed_sibling` / `prev_exposed_sibling`, the two
-  iterators (`children_iter`, `children_iter_rev`), `children`, `child_list_uncapped`, `index_in_parent`, and the
+  iterators (`children_iter`, `children_iter_rev`), `children`, `index_in_parent`, and the
   element helpers built on them (census C-4, C-13). Chosen over renaming only the raw four: a reader of
   `children_iter` has also never said which relation it wants, and a partial rename would leave the compiler
   listing only the readers that are wrong today. The scope is 314 non-test lines (§8; `.children(` over-counts).
 - **The one set** reads the tree children: first child, last child, next sibling, previous sibling, the two
-  iterators, the list, the uncapped list, the index. From `tc` to `ts` it holds the interim skip in the accessor
+  iterators, one list (`children` since width PR-2, PM 4252), the index. From `tc` to `ts` it holds the interim skip in the accessor
   layer, in two halves: a shadow-root **result** is skipped, and a shadow-root **receiver** has no siblings and no
   index (the guard the VM natives carry today, census C-5 role R, so `shadowRoot.nextSibling` is null at every
   head). `ts` deletes both halves with the storage.
@@ -302,10 +302,10 @@ names**, so every reader fails to compile in `tc` and is listed in its plan with
   root as a child, so a walk built on the raw accessors enters a shadow tree without asking. For some walks that
   is the defect (§3.1 `tc`); for others it is what makes them correct, and with the one set they would silently
   stop at the host. The population is "a function that reads a raw first or last child and a raw sibling" (census
-  C-13: 25 functions, 23 outside elidex-ecs), and the ones read as needing the descent are three:
+  C-13: 25 functions, 23 outside elidex-ecs), and the ones read as needing the descent were three:
   `collect_focusable_entities` (the shell's Tab order), `collect_iframe_entities` (the shell's iframe discovery)
-  and `save_descendant_styles` (Layout's style save around a layout probe). `tc` moves each to the explicit
-  two-step descent in the same PR. Its plan re-reads all 23 and probes each one it leaves on tree children with a
+  and `save_descendant_styles` (Layout's style save around a layout probe). The last is gone: grid layout writes no style, so
+  the writer-removal PR deleted it. `tc` moves the other two to the explicit two-step descent in the same PR. Its plan re-reads all 23 and probes each one it leaves on tree children with a
   shadow tree below the walk's root (§5.2).
 
 ### §1.4 The transitional accessor (declared, bounded by the program)
@@ -538,7 +538,7 @@ child-list bound); **LIVE** live-range adjustment by a `MutationEvent`'s index.
 | CHILD × RANGE | Range boundary walks and 29 traversal lines read raw children (census C-3, `traversal.rs`): D13, and TreeWalker / NodeIterator entering a shadow tree (predicted); the upward half flips in `tr`. One Range walk moves earlier: `next_in_preorder_global` takes the exposed steps in `tq` (§1.6, the second path; PM 820), and `tc` renames them with the rest. The index step of `compare_points`, `child_index` and `node_length` (D13 (a)) move in `tidx` (erratum, tidx plan PR, PM 1384), and `tc` renames those too | tq (the contained-node walk); tidx (the position and length derivations); tc → tr | tq cells of §1.6; tidx cells (its plan §7); tc cells; RC-1 consumes the set (§7.2) |
 | IDX × LEN × SPAN (erratum, tidx plan PR, PM 1384) | an offset is valid iff it is ≤ the node's length, a child's index + 1 is ≤ that length, and the child at an offset is the list's entry at that offset: the three hold only if Range's index, length and offset → child reads use one list. Base breaks it past 10,000 stored siblings (capped length, a late child's index 0, an uncapped comparison count) and on a shadow host (the comparison counts the stored shadow root). From `tidx` the six reads use `EcsDom::child_list_uncapped`; `tc` renames them. The cost of reading the whole list per call is interim: `#11-range-position-read-full-scan` (PM 1398, §7.1) | tidx | tidx cells W1–W10 (a parent wider than the cap) and H1–H8 (a host), mutants M1–M8 (its plan §7) |
 | CAP × LIVE (erratum, tidx plan PR, PM 1384; re-grounded 2026-12-06, tidx R3.2; corrected tidx R3.3) | *an offset a boundary may hold* against *the children whose mutation reports an index*. When the erratum was written (`4b2c3e7c`) the second half was bounded by `EcsDom::index_in_parent` (10,000 stored preceding siblings). At `51e5e682` the index is not (#863 `c54ae210`: it is missing only for a cyclic predecessor chain), so `Insert` / `Remove` fire and `SplitText` / `NormalizeMerge` carry their index at every width. One cut is left in the second half: `Remove`'s `descendants` snapshot takes at most 10,000 stored children per node (`children_iter`, through `collect_inclusive_descendants`), so a boundary inside a wide removed subtree misses DOM §5.6 *live range pre-remove steps* 4–5 and stays in the detached tree, at base as after `tidx` (tidx plan §0.2 row 2). Base still caps Range's own reads, so a parent-side offset past 10,000 (reached by live adjustment or `insertNode`'s newOffset) is a correct offset the capped reads cannot serve: that is IDX × LEN × SPAN's defect, not a stale range. From `tidx` the first half and the index are unbounded on a well-formed tree; the snapshot cut remains, and `tidx` neither causes nor closes it. `tidx` keeps every Range read total on a pair that is not a correct range | open (tidx plan §12): `#11-index-in-parent-sibling-cap` is closed (PM 1556); `#11-live-range-bridge-wide-sibling-index` stays open with the snapshot cut as its remaining face (§7.1); who receives the cut is open for the PM | tidx cells W8, W8b (totality only); the wide `Insert` / `Remove` × live-range cell is in L3's regression-test PR (PM 1557) |
-| CHILD × RENDER, A11Y | layout and render read `composed_children` for content; their raw reads (census C-3, C-13) are re-read line by line: tree children, the explicit descent, or `composed_children`. One raw walk needs the descent to keep its answer: `save_descendant_styles` (`crates/layout/elidex-layout-block/src/helpers.rs:282`) saves the styles of a shadow tree's content today. `tc` renames 28 child-accessor lines in layout, render and style files (§7.2) | tc | no expectation changes predicted; tc's probe (§5.2), including a layout probe over a host with a shadow tree |
+| CHILD × RENDER, A11Y | layout and render read `composed_children` for content; their raw reads (census C-3, C-13) are re-read line by line: tree children, the explicit descent, or `composed_children`. The one raw walk that needed the descent, `save_descendant_styles`, is deleted (§1.3). `tc` renames 28 child-accessor lines in layout, render and style files (§7.2) | tc | no expectation changes predicted; tc's probe (§5.2), including a layout probe over a host with a shadow tree |
 | CHILD × PARSE | the strict parser's append position (`crates/dom/elidex-html-parser-strict/src/tree_builder/insert.rs:212`, Layout's item 6) and `innerHTML` on a shadow root read the tree children of the node they were given: no change predicted | tc | the parser's existing shadow-context cells |
 | UP-T × NAV | `parentNode` / `parentElement` of a shadow root are null through the native and the handler ([D7]); `contains` is the tree test in both (PM 748 (b)). These three handlers are unreachable from production (census C-10), so taking the native's relation changes no production path. The **reachable** handlers that `ta` re-types (`isConnected`, `getRootNode`, `compareDocumentPosition`, `closest`) keep the relation they compute at base | ta | existing VM cells; no new cell |
 | UP-T × MO | *queue a mutation record* collects from the **inclusive ancestors** of the target ([D6]): an observer on the host or the document with `subtree: true` gets no record for a mutation inside the shadow tree; transient observers follow the same ancestors | tm | tm cells (host observer, document observer; an observer on the shadow root still gets them) |
@@ -979,7 +979,7 @@ Every pending name of §1.5 now has an owner slot (the selector relation by PM 7
   files under `crates/layout`, 3 lines in 2 files of `elidex-render`, 15 lines in 5 files of `elidex-style`
   (verified 2026-11-18, §8; Layout confirmed these counts, and that `composed_children` (152 uses) is unchanged,
   at `1146380f`).
-  `composed_children` keeps its name and its result. `save_descendant_styles` changes its body (§1.3). Layout's
+  `composed_children` keeps its name and its result. `save_descendant_styles` is deleted (§1.3). Layout's
   own defect (a positioned node in a shadow tree under a host that is not a stacking context never reaches layer
   6, through `children_iter`) is Layout's; `tc` must not change what `children_iter`'s successor returns there.
   **Draft 3.3 (R3 F2), narrowed in draft 3.4 (D1)**: `tc` changes the layer-6 order in one case, and only on the

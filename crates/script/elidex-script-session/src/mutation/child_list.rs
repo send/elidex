@@ -82,7 +82,7 @@ pub fn convert_arg_source_records(dom: &EcsDom, node: Entity) -> Vec<MutationRec
     if dom.is_document_fragment(node) {
         // step 4.2 fragment record: removedNodes = the fragment's children (which are
         // about to move out). Empty fragment → no record (count-0 insert, step 3).
-        let children = dom.child_list_uncapped(node);
+        let children = dom.children(node);
         if children.is_empty() {
             return Vec::new();
         }
@@ -517,7 +517,7 @@ pub fn apply_replace_all_checked(
         Some(n) if dom.is_document_fragment(n) => {
             // Fragment: its children move into parent (the fragment is never linked).
             // `expand_fragment` is the canonical snapshot+relink+moved-filter home
-            // (#387 `child_list_uncapped`/never-truncate discipline); its step-4.2
+            // (#387 `children`/never-truncate discipline); its step-4.2
             // fragment record (`frag` emptied) is NOT suppressed, so emit it.
             let (finished, source, moved) = expand_fragment(dom, n, parent, None);
             complete = finished;

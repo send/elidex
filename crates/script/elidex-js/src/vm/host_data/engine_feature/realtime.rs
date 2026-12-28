@@ -48,6 +48,8 @@ pub struct WebSocketState {
     /// `WsEvent::BytesSent(n)` decrements via `saturating_sub`.
     /// `u64` to match the spec's `unsigned long long`.
     pub buffered_amount: u64,
+    /// Accepted payload bytes awaiting a write result (WebSockets §7).
+    pub pending_bytes: u64,
     /// Current binaryType — see [`BinaryType`].
     pub binary_type: BinaryType,
     /// Broker connection ID — paired with HostData's
@@ -137,7 +139,7 @@ impl HostData {
     ) -> &'a elidex_net::broker::NetworkHandle {
         installed.unwrap_or_else(|| {
             self.standalone_realtime
-                .get_or_init(|| Box::new(elidex_net::broker::NetworkHandle::disconnected()))
+                .get_or_init(|| std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected()))
         })
     }
 

@@ -5,6 +5,7 @@
 
 mod boundary;
 mod containment;
+mod contents;
 pub mod live;
 mod mutation;
 mod static_range;
@@ -282,69 +283,21 @@ pub(crate) fn adjust_ranges_for_split_text(
     }
 }
 
-/// Adjust all live ranges when `Node.normalize()` merges `merged_child`
-/// into `prev` (DOM §4.4 normalize() steps 6–9).
-///
-/// **Ordering invariant** (mirrors
-/// [`MutationEvent::NormalizeMerge`](elidex_ecs::MutationEvent::NormalizeMerge)
-/// doc): MUST run BEFORE the caller's subsequent
-/// `remove_child(parent, merged_child)` fires `MutationEvent::Remove` —
-/// otherwise the boundary on `merged_child` is collapsed to
-/// `(parent, child_idx)` by remove-step semantics and the migration to
-/// `(prev, prev_old_len + off)` is lost.
-///
-/// `prev_old_len` is the UTF-16 length of `prev` BEFORE absorbing
-/// `merged_child`'s data; `merged_child_index` is the pre-removal index
-/// of `merged_child` in its parent (used to migrate boundaries on the
-/// parent that point at `merged_child`'s slot).
-///
-/// For each boundary:
-/// - On `merged_child` at `off` → migrate to
-///   `(prev, prev_old_len + off)`.
-/// - On parent of `merged_child` at `idx == merged_child_index` →
-///   migrate to `(prev, prev_old_len)` (the merge splice point).
-/// - On parent at `idx > merged_child_index` → `idx -= 1` (parent loses
-///   one child).
-#[allow(dead_code)] // wired up by range::live::LiveRangeRegistry below in the same PR
-pub(crate) fn adjust_ranges_for_normalize_merge(
-    ranges: &mut [Range],
+/// DOM §4.4 normalize() steps 6–7. Move endpoints off the absorbed Text
+/// before removal would collapse them to the parent.
+fn adjust_ranges_for_normalize_merge(
+    range: &mut Range,
     merged_child: Entity,
     prev: Entity,
     prev_old_len: usize,
-    parent: Option<Entity>,
-    merged_child_index: Option<usize>,
 ) {
-    for range in ranges.iter_mut() {
-        if range.start_container == merged_child {
-            range.start_container = prev;
-            range.start_offset += prev_old_len;
-        }
-        if range.end_container == merged_child {
-            range.end_container = prev;
-            range.end_offset += prev_old_len;
-        }
-        if let (Some(parent), Some(idx)) = (parent, merged_child_index) {
-            if range.start_container == parent {
-                match range.start_offset.cmp(&idx) {
-                    std::cmp::Ordering::Equal => {
-                        range.start_container = prev;
-                        range.start_offset = prev_old_len;
-                    }
-                    std::cmp::Ordering::Greater => range.start_offset -= 1,
-                    std::cmp::Ordering::Less => {}
-                }
-            }
-            if range.end_container == parent {
-                match range.end_offset.cmp(&idx) {
-                    std::cmp::Ordering::Equal => {
-                        range.end_container = prev;
-                        range.end_offset = prev_old_len;
-                    }
-                    std::cmp::Ordering::Greater => range.end_offset -= 1,
-                    std::cmp::Ordering::Less => {}
-                }
-            }
-        }
+    if range.start_container == merged_child {
+        range.start_container = prev;
+        range.start_offset += prev_old_len;
+    }
+    if range.end_container == merged_child {
+        range.end_container = prev;
+        range.end_offset += prev_old_len;
     }
 }
 
@@ -353,7 +306,7 @@ pub(crate) fn adjust_ranges_for_normalize_merge(
 // ---------------------------------------------------------------------------
 
 /// WHATWG DOM §1.1, index: count preceding tree siblings in the order
-/// exposed by `child_list_uncapped`, without allocating the whole list.
+/// exposed by `children`, without allocating the whole list.
 /// A shadow root is absent from that list even when stored after light
 /// children. Keep the zero fallback for it and for a missing parent or
 /// cyclic predecessor chain.
@@ -370,7 +323,7 @@ fn child_index(child: Entity, dom: &EcsDom) -> usize {
 /// For a CharacterData node (Text / CDATASection / Comment) the length is its
 /// data measured in UTF-16 code units; for any other node it is its child
 /// count from `exposed_child_count`, maintained for the same children as
-/// `child_list_uncapped`. A Range boundary may land inside a
+/// `children`. A Range boundary may land inside a
 /// Comment (Comment IS CharacterData) — without it `Range.setStart`/`setEnd`
 /// would reject any non-zero offset into a Comment (the node would report a
 /// child count of 0).
@@ -425,7 +378,7 @@ pub(crate) fn compare_points(
 
 /// WHATWG DOM §5.2, position step 4: climb to the inclusive ancestor of
 /// `descendant` directly under `ancestor`, then use its index in
-/// `child_list_uncapped` just as for a boundary before or after that child.
+/// `children` just as for a boundary before or after that child.
 fn child_index_in_ancestor(descendant: Entity, ancestor: Entity, dom: &EcsDom) -> usize {
     let mut current = descendant;
     loop {
@@ -456,3 +409,5 @@ mod tests_position;
 
 #[cfg(test)]
 mod tests_contents;
+#[cfg(test)]
+mod tests_fragments;

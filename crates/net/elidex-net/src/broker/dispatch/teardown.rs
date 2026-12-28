@@ -217,11 +217,13 @@ impl NetworkProcessState {
         for key in ws_keys {
             if let Some(mut handle) = self.ws_handles.remove(&key) {
                 if let Some(client) = self.clients.get(&client_id) {
-                    client.work.finish(super::Operation::WebSocket(key.1));
+                    client
+                        .response_tx
+                        .advance(super::Operation::WebSocket(key.1), true);
                 }
                 let _ = handle
                     .command_tx
-                    .send(WsCommand::Close(1001, "navigated away".into()));
+                    .send(WsCommand::Close(Some(1001), "navigated away".into()));
                 drop(handle.command_tx);
                 if let Some(thread) = handle.thread.take() {
                     pending.push((thread, handle.cancel));
@@ -239,7 +241,9 @@ impl NetworkProcessState {
         for key in sse_keys {
             if let Some(mut handle) = self.sse_handles.remove(&key) {
                 if let Some(client) = self.clients.get(&client_id) {
-                    client.work.finish(super::Operation::EventSource(key.1));
+                    client
+                        .response_tx
+                        .advance(super::Operation::EventSource(key.1), true);
                 }
                 let _ = handle.command_tx.send(SseCommand::Close);
                 drop(handle.command_tx);

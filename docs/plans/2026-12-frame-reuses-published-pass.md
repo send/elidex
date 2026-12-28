@@ -355,7 +355,7 @@ Step 1 is asked in `finish` and not in `begin`, because only there have all writ
 |---|---|
 | the style pass: `resolve_and_attach_style`, `generate_pseudo_entity`, `propagate_root_overflow` | through `put_style_output` and `edit_style_output` |
 | samples: `apply_samples` | through `edit_style_output` |
-| layout: `fixup` and `create_wrapper` (`crates/layout/elidex-layout-table/src/fixup.rs`), `blockify_item_styles` (`crates/layout/elidex-layout-grid/src/helpers.rs`), `restore_descendant_styles` (`crates/layout/elidex-layout-block/src/helpers.rs`) | they run only inside a layout, so before the publication. What they write is part of the published value |
+| layout: `fixup` and `create_wrapper` (`crates/layout/elidex-layout-table/src/fixup.rs`) | they run only inside a layout, so before the publication. What they write is part of the published value |
 | print: `prepare_print_style`, through the same walk | `unpublish` runs first, so there is no `last` |
 
 How the list was made: `insert_one`, `insert` and `spawn` with a style in the argument, over several lines, and `get::<&mut ComputedStyle>`, in every file that names `ComputedStyle`, tests left out. A writer that the search missed would leave no trace in `SinceLayout`. The check (§16) is the guard for that.

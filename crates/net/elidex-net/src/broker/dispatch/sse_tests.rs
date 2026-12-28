@@ -1,5 +1,5 @@
 use super::*;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use url::Url;
 
 fn set(client: &NetClient, url: &Url, value: &str) {
@@ -28,26 +28,16 @@ async fn run(
     }
     let client = Arc::new(client);
     let mut state = NetworkProcessState::new(1);
-    let (tx, _rx) = crossbeam_channel::unbounded();
-    state.clients.insert(
-        1,
-        Client {
-            started: 0,
-            work: Arc::default(),
-            response_tx: tx.into(),
-        },
-    );
-    state.handle_request(
-        1,
-        BrokerRequest::Message(RendererToNetwork::EventSourceOpen {
-            conn_id: 7,
-            url: chain[0].clone(),
-            last_event_id: Some("42".to_owned()),
-            origin: origin.map(str::to_owned),
-            with_credentials: include,
-        }),
-        &client,
-    );
+    let (renderer, _control) = super::request_tests::registered_renderer(&mut state);
+    let cid = renderer.client_id();
+    assert!(renderer.send(RendererToNetwork::EventSourceOpen {
+        conn_id: 7,
+        url: chain[0].clone(),
+        last_event_id: Some("42".to_owned()),
+        origin: origin.map(str::to_owned),
+        with_credentials: include,
+    }));
+    state.drain_requests(&client);
     let mut results = Vec::new();
     for (peer, url) in peers.into_iter().zip(chain) {
         let mut lines = BufReader::new(peer).lines();
@@ -75,7 +65,7 @@ async fn run(
                 .collect(),
         );
     }
-    let mut handle = state.sse_handles.remove(&(1, 7)).unwrap();
+    let mut handle = state.sse_handles.remove(&(cid, 7)).unwrap();
     handle.cancel.cancel();
     handle.thread.take().unwrap().join().unwrap();
     results
@@ -121,5 +111,99 @@ async fn event_stream_respects_broker_cookie_policy() {
         )
         .await;
         assert_eq!(got, [Vec::<String>::new()]);
+    }
+}
+
+#[tokio::test]
+async fn retry_get_waits_for_the_renderer_and_preserves_the_last_id() {
+    use crate::broker::RetryTask;
+    use NetworkToRenderer::{EventSourceEvent, EventSourceRetry};
+    for stop in ["close", "retire", "resume"] {
+        let url = Url::parse(&format!("https://retry-{stop}.sse-wire.test/events")).unwrap();
+        let mut first = crate::sse::test_io::register(&url);
+        let mut next = crate::sse::test_io::register(&url);
+        first.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nretry: 1\nid: 41\ndata: ok\n\nid: 42\n\nid: 43\n").await.unwrap();
+        first.shutdown().await.unwrap();
+        next.write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+            .await
+            .unwrap();
+        let mut state = NetworkProcessState::new(1);
+        let (renderer, _control) = request_tests::registered_renderer(&mut state);
+        assert!(renderer.send(RendererToNetwork::EventSourceOpen {
+            conn_id: 1,
+            url: url.clone(),
+            last_event_id: None,
+            origin: None,
+            with_credentials: false
+        }));
+        state.drain_requests(&Arc::new(NetClient::default()));
+        let key = (renderer.client_id(), 1);
+        let mut worker = state.sse_handles.remove(&key).unwrap();
+        let ready = worker.event_rx.clone();
+        let receive = || {
+            ready.recv_timeout(Duration::from_secs(4)).unwrap();
+            state.clients[&key.0]
+                .response_tx
+                .advance(Operation::EventSource(1), false);
+            renderer.drain_events().pop().unwrap()
+        };
+        assert!(matches!(
+            receive(),
+            EventSourceEvent(1, SseEvent::Connected { .. })
+        ));
+        assert!(matches!(
+            receive(),
+            EventSourceEvent(1, SseEvent::Event { last_event_id, .. }) if last_event_id == "41"
+        ));
+        let EventSourceRetry(1, RetryTask::Error, error) = receive() else {
+            panic!("expected error")
+        };
+        let mut request = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), first.read_to_end(&mut request))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(request.starts_with(b"GET /events "));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(ready.is_empty());
+        error.send(()).unwrap();
+        let EventSourceRetry(1, RetryTask::Resume, resume) = receive() else {
+            panic!("expected resume")
+        };
+        match stop {
+            "close" => assert!(renderer.send(RendererToNetwork::EventSourceClose(1))),
+            "retire" => renderer.scope.end(),
+            _ => {
+                resume.send(()).unwrap();
+                assert!(matches!(
+                    receive(),
+                    EventSourceEvent(1, SseEvent::FatalError(_))
+                ));
+            }
+        }
+        let thread = worker.thread.take().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !thread.is_finished() {
+            assert!(Instant::now() < deadline, "retry did not stop");
+            std::thread::yield_now();
+        }
+        thread.join().unwrap();
+        if stop == "resume" {
+            let mut lines = BufReader::new(next).lines();
+            assert_eq!(
+                lines.next_line().await.unwrap().unwrap(),
+                "GET /events HTTP/1.1"
+            );
+            let mut found = false;
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.is_empty() {
+                    break;
+                }
+                found |= line == "Last-Event-ID: 42";
+            }
+            assert!(found);
+        } else {
+            assert!(crate::sse::test_io::remove(&url).is_some());
+        }
     }
 }

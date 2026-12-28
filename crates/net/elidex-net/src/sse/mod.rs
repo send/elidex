@@ -3,9 +3,6 @@
 //! Spawns a dedicated thread with a current-thread tokio runtime for each
 //! `EventSource` connection. Handles auto-reconnection with `retry` delay.
 //!
-//! **Architecture note**: In M4-7 (Sandbox Hardening), `spawn_sse_thread` will
-//! migrate from direct thread spawning to Network Process IPC. The JS API layer
-//! and drain logic are unchanged (channel abstraction is the same).
 
 mod connect;
 mod framing;
@@ -19,6 +16,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::broker::realtime::Feedback;
 use crossbeam_channel::{Receiver, Sender};
 use tokio::io::AsyncBufReadExt;
 
@@ -77,8 +75,8 @@ pub struct SseHandle {
     pub id: SseId,
     /// Send commands to the I/O thread.
     pub command_tx: Sender<SseCommand>,
-    /// Receive events from the I/O thread.
-    pub event_rx: Receiver<SseEvent>,
+    /// Wake the broker once per reserved position.
+    pub(crate) event_rx: crossbeam_channel::Receiver<()>,
     /// Thread join handle.
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal triggered by the broker
@@ -101,53 +99,23 @@ pub struct SseHandle {
     pub(crate) cancel: CancelHandle,
 }
 
-/// Spawn an SSE I/O thread.
-///
-/// Creates a background thread that makes an HTTP GET request with
-/// `Accept: text/event-stream` and parses the SSE stream. Auto-reconnects
-/// on network errors with the configured retry delay.
-///
-/// If `origin` is `Some`, an `Origin` header is sent and CORS validation is
-/// performed on the response.
-///
-/// # Security
-///
-/// The caller is responsible for SSRF validation before calling this.
-#[must_use]
-pub fn spawn_sse_thread(
-    url: url::Url,
-    last_event_id: Option<String>,
-    cookie_jar: Option<Arc<CookieJar>>,
-    origin: Option<String>,
-    with_credentials: bool,
-) -> SseHandle {
-    spawn_cancellable(
-        url,
-        last_event_id,
-        cookie_jar,
-        origin,
-        with_credentials,
-        CancelHandle::new(),
-    )
-}
-
 pub(crate) fn spawn_cancellable(
     url: url::Url,
     last_event_id: Option<String>,
     cookie_jar: Option<Arc<CookieJar>>,
     origin: Option<String>,
     with_credentials: bool,
-    cancel: CancelHandle,
+    cancel: Box<crate::broker::realtime::Completion>,
 ) -> SseHandle {
     let id = SseId::next();
 
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<SseCommand>();
-    // Unbounded: SSE events must not be dropped (WHATWG HTML §9.2).
-    // Memory is bounded by TCP backpressure + MAX_SSE_LINE_SIZE (1 MiB).
-    let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<SseEvent>();
+    let mut evt_tx = cancel;
+    let cancel = evt_tx.cancel.clone();
+    let evt_rx = evt_tx.attach();
 
     let worker_cancel = cancel.clone();
-    let thread = std::thread::spawn(move || {
+    let thread = crate::broker::realtime::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -168,7 +136,7 @@ pub(crate) fn spawn_cancellable(
         id,
         command_tx: cmd_tx,
         event_rx: evt_rx,
-        thread: Some(thread),
+        thread: thread.ok(),
         cancel,
     }
 }
@@ -179,7 +147,9 @@ struct SseParserState {
     event_type: String,
     /// Accumulated data buffer (multi-line data: fields joined with `\n`).
     data_buf: String,
-    /// Last event ID (sticky — persists across events and reconnections).
+    /// HTML §9.2.6 last event ID buffer. None shares the committed string.
+    pending_id: Option<String>,
+    /// Committed last event ID string for messages and reconnect requests.
     last_event_id: String,
     /// Reconnection time in milliseconds (default 3000ms).
     retry_ms: u64,
@@ -190,6 +160,7 @@ impl SseParserState {
         Self {
             event_type: "message".to_string(),
             data_buf: String::new(),
+            pending_id: None,
             last_event_id: last_event_id.unwrap_or_default(),
             retry_ms: 3000,
         }
@@ -200,6 +171,10 @@ impl SseParserState {
         if !line.is_empty() {
             self.process_field(line);
             return None;
+        }
+        // HTML §9.2.6 dispatch step 1 precedes the empty-data check.
+        if let Some(id) = self.pending_id.take() {
+            self.last_event_id = id;
         }
         if self.has_pending_event() {
             return Some(self.take_event());
@@ -247,7 +222,7 @@ impl SseParserState {
                 // set the last event ID buffer to the value. Also reject
                 // CR/LF to prevent header injection when the ID is sent
                 // back as `Last-Event-ID`.
-                self.last_event_id = value.to_string();
+                self.pending_id = Some(value.to_string());
             }
             "retry" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
                 // §9.2.6: Only accept if value consists of only ASCII digits.
@@ -263,6 +238,7 @@ impl SseParserState {
 
     /// HTML §9.2.6 discards an unfinished block when the stream ends.
     fn discard_pending_block(&mut self) {
+        self.pending_id = None;
         self.data_buf.clear();
         "message".clone_into(&mut self.event_type);
     }
@@ -359,7 +335,7 @@ async fn read_response<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     parser: &mut SseParserState,
     cmd_rx: &Receiver<SseCommand>,
-    evt_tx: &Sender<SseEvent>,
+    evt_tx: &impl Feedback<SseEvent>,
     cancel: &CancelHandle,
 ) -> bool {
     let mut lines = framing::EventStreamLines::default();
@@ -407,17 +383,11 @@ async fn sse_io_loop(
     origin: Option<String>,
     with_credentials: bool,
     cmd_rx: Receiver<SseCommand>,
-    evt_tx: Sender<SseEvent>,
+    evt_tx: impl Feedback<SseEvent>,
     cancel: CancelHandle,
 ) {
     let mut parser = SseParserState::new(last_event_id);
-    let mut closed = false;
-
     loop {
-        if closed {
-            return;
-        }
-
         // Check for close command before connecting.
         if should_close(&cmd_rx, &cancel) {
             return;
@@ -433,6 +403,7 @@ async fn sse_io_loop(
             cookie_jar.as_deref(),
             origin.as_deref(),
             with_credentials,
+            evt_tx.connection(),
         );
         let Some(connect_outcome) = await_with_cancel(connect_fut, &cancel).await else {
             return;
@@ -440,15 +411,11 @@ async fn sse_io_loop(
         let (mut reader, final_url) = match connect_outcome {
             Ok(r) => r,
             Err(SseConnectError::Fatal(msg)) => {
-                // Fatal errors are critical lifecycle events — use blocking send.
                 let _ = evt_tx.send(SseEvent::FatalError(msg));
                 return;
             }
             Err(SseConnectError::Recoverable(msg)) => {
-                // Error events are critical lifecycle events — use blocking send.
-                let _ = evt_tx.send(SseEvent::Error(msg));
-                // Only exit if receiver is disconnected, not if channel is full.
-                if wait_or_close(&cmd_rx, parser.retry_ms, &mut closed, &cancel).await {
+                if !retry(&evt_tx, msg, &cmd_rx, parser.retry_ms, &cancel).await {
                     return;
                 }
                 continue;
@@ -456,7 +423,6 @@ async fn sse_io_loop(
         };
 
         // Connected successfully.
-        // Only exit on Disconnected — Full (backpressure) is non-fatal.
         if evt_tx.send(SseEvent::Connected { final_url }).is_err() {
             return;
         }
@@ -464,15 +430,47 @@ async fn sse_io_loop(
         if !read_response(&mut reader, &mut parser, &cmd_rx, &evt_tx, &cancel).await {
             return;
         }
-        if evt_tx
-            .send(SseEvent::Error("SSE stream ended".to_string()))
-            .is_err()
+        drop(reader);
+        if !retry(
+            &evt_tx,
+            "SSE stream ended".into(),
+            &cmd_rx,
+            parser.retry_ms,
+            &cancel,
+        )
+        .await
         {
             return;
         }
-        if wait_or_close(&cmd_rx, parser.retry_ms, &mut closed, &cancel).await {
-            return;
-        }
+    }
+}
+
+// HTML §9.2.3: queue the reconnect task only after the error task and delay.
+pub(crate) async fn retry(
+    events: &impl Feedback<SseEvent>,
+    message: String,
+    commands: &Receiver<SseCommand>,
+    delay: u64,
+    cancel: &CancelHandle,
+) -> bool {
+    use crate::broker::RetryTask;
+    let Some(end) = events.connection() else {
+        return events.send(SseEvent::Error(message)).is_ok()
+            && !wait_or_close(commands, delay, &mut false, cancel).await;
+    };
+    let Some(error) = end.retry_task(RetryTask::Error) else {
+        return false;
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => false,
+        allowed = async {
+            let sleep = tokio::time::sleep(Duration::from_millis(delay));
+            error.await.ok()?;
+            sleep.await;
+            if !end.permits() {return None;}
+            end.retry_task(RetryTask::Resume)?.await.ok()
+        } => allowed.is_some()
     }
 }
 
@@ -577,19 +575,46 @@ mod tests {
     fn sse_parser_id_field() {
         let mut parser = SseParserState::new(None);
         parser.process_field("id: 42");
+        assert_eq!(parser.last_event_id, "");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
 
         // ID with NUL character is ignored.
         parser.process_field("id: bad\0id");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
 
         // ID with CR or LF is rejected (header injection prevention).
         parser.process_field("id: evil\r\nX-Injected: yes");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
         parser.process_field("id: evil\nX-Injected: yes");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
         parser.process_field("id: evil\rX-Injected: yes");
+        assert!(parser.process_line("").is_none());
         assert_eq!(parser.last_event_id, "42");
+    }
+
+    #[test]
+    fn sse_parser_commits_id_only_at_a_blank_line() {
+        let mut parser = SseParserState::new(None);
+        for line in ["id: first", "id: 42", "", "id: 43", "data: unfinished"] {
+            assert!(parser.process_line(line).is_none());
+        }
+        parser.discard_pending_block();
+        assert_eq!(parser.last_event_id, "42");
+        for expected in ["42", ""] {
+            if expected.is_empty() {
+                assert!(parser.process_line("id").is_none());
+                assert!(parser.process_line("").is_none());
+            }
+            assert!(parser.process_line("data: next").is_none());
+            assert!(matches!(
+                parser.process_line(""),
+                Some(SseEvent::Event { last_event_id, .. }) if last_event_id == expected
+            ));
+        }
     }
 
     #[test]

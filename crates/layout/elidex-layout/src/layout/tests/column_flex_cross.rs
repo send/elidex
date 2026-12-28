@@ -18,7 +18,7 @@ const W200: &str = "width:200px;height:20px";
 pub(super) struct Page {
     pub(super) dom: EcsDom,
     pub(super) body: Entity,
-    rules: String,
+    pub(super) rules: String,
     count: usize,
 }
 

@@ -85,44 +85,59 @@ impl DomApiHandler for CompareDocumentPosition {
 /// `node.normalize()` — merge adjacent text nodes, remove empty text nodes.
 pub struct Normalize;
 
-impl Normalize {
-    pub(crate) fn normalize_entity(entity: Entity, dom: &mut EcsDom) {
-        let mut current = dom.get_first_child(entity);
-        while let Some(child) = current {
-            current = dom.get_next_sibling(child);
-            match dom.node_kind(child) {
-                Some(NodeKind::Text) => {
-                    current = Self::normalize_run(dom, entity, child, current);
-                }
-                Some(NodeKind::Element | NodeKind::DocumentFragment) => {
-                    Self::normalize_entity(child, dom);
-                }
-                _ => {}
-            }
+struct NormalizeFrame {
+    parent: Entity,
+    children: std::vec::IntoIter<Entity>,
+    previous: Option<Entity>,
+}
+
+impl NormalizeFrame {
+    fn new(dom: &EcsDom, parent: Entity) -> Self {
+        let mut children = Vec::new();
+        dom.visit_authored_children(parent, |child| children.push(child));
+        Self {
+            parent,
+            children: children.into_iter(),
+            previous: None,
         }
     }
 
-    // DOM §4.4 normalize() steps 1–5. Prepare every append under
-    // shared borrows before even an empty sibling can trigger dispatch.
-    fn normalize_run(
-        dom: &mut EcsDom,
-        parent: Entity,
-        first: Entity,
-        mut current: Option<Entity>,
-    ) -> Option<Entity> {
+    fn remove_text(&self, dom: &mut EcsDom, session: &mut SessionCore, child: Entity) -> bool {
+        let Some(mut record) = elidex_script_session::apply_remove_child(dom, self.parent, child)
+        else {
+            return false;
+        };
+        // DOM §4.2.3 remove steps 5–6 and 16. Use authored neighbors
+        // after earlier removals, excluding generated Text until BX-3.
+        record.previous_sibling = self.previous;
+        record.next_sibling = self.children.as_slice().first().copied();
+        session.push_notify_record(record);
+        dom.rev_version_preserving_assignment(self.parent);
+        true
+    }
+
+    // DOM §4.4 normalize() steps 1–5. Prepare the run before dispatch.
+    fn normalize_run(&mut self, dom: &mut EcsDom, session: &mut SessionCore, first: Entity) {
         let survivor = dom.world().get::<&TextContent>(first).ok();
         let Some(survivor) = survivor.filter(|t| !t.0.is_empty()) else {
-            Self::remove_text(dom, parent, first);
-            return current;
+            let removed = self.remove_text(dom, session, first);
+            debug_assert!(removed, "empty Text from authored snapshot");
+            if !removed {
+                self.previous = Some(first);
+            }
+            return;
         };
+        self.previous = Some(first);
+        let current = self.children.as_slice();
         let mut appends = Vec::new();
         let mut units = Vec::new();
         let mut cuts = Vec::new();
-        while let Some(child) = current {
-            if dom.node_kind(child) != Some(NodeKind::Text) {
-                break;
-            }
-            current = dom.get_next_sibling(child);
+        let count = current
+            .iter()
+            .take_while(|&&child| dom.node_kind(child) == Some(NodeKind::Text))
+            .count();
+        let followers = &current[..count];
+        for &child in followers {
             let text = dom.world().get::<&TextContent>(child).ok();
             if let Some(text) = text.filter(|t| !t.0.is_empty()) {
                 if units.is_empty() {
@@ -146,34 +161,64 @@ impl Normalize {
                 .filter(|values| values.len() == appends.len())
             else {
                 // Leave the run intact if preparation failed.
-                return current;
+                self.skip_retained(count);
+                return;
             };
             values
         };
         let mut pending = appends.into_iter().zip(prefixes).peekable();
-        // The remaining siblings stay linked until their own removal.
-        // Walk to the saved boundary, including empty nodes between appends.
-        let mut next = dom.get_next_sibling(first);
-        while let Some(child) = next.filter(|&id| Some(id) != current) {
-            next = dom.get_next_sibling(child);
+        for remaining in (0..count).rev() {
+            let child = self.children.next().expect("counted follower");
             if let Some(((_, length), prefix)) = pending.next_if(|((id, _), _)| *id == child) {
                 let index = dom.index_in_parent(child);
-                // Step 5. The survivor still holds the previous value here
-                // for future observer capture (#11-normalize-mutation-records).
-                let _ = dom.set_text_data(first, prefix);
-                // Steps 6–9 migrate both endpoints before step 10 detaches
-                // the child. Removal adjusts later parent offsets once.
-                dom.fire_normalize_merge(child, first, length, Some(parent), index);
+                // Step 5, DOM §4.10 replace data step 4. Move the old
+                // payload into the session before migrating live ranges.
+                let Some((old, _)) = dom.swap_text_data(first, prefix) else {
+                    debug_assert!(false, "survivor lost its Text payload");
+                    self.previous = Some(child);
+                    self.skip_retained(remaining);
+                    return;
+                };
+                session
+                    .push_notify_record(elidex_script_session::character_data_record(first, old));
+                dom.fire_normalize_merge(child, first, length, Some(self.parent), index);
             }
-            Self::remove_text(dom, parent, child);
+            // Step 1 for an empty follower, step 10 after an append.
+            if !self.remove_text(dom, session, child) {
+                debug_assert!(false, "Text follower from authored snapshot");
+                self.previous = Some(child);
+                self.skip_retained(remaining);
+                return;
+            }
         }
-        current
     }
 
-    fn remove_text(dom: &mut EcsDom, parent: Entity, child: Entity) {
-        let ok = dom.remove_child(parent, child);
-        debug_assert!(ok, "remove_child: child from get_first_child walk");
-        dom.rev_version_preserving_assignment(parent);
+    fn skip_retained(&mut self, count: usize) {
+        if count > 0 {
+            self.previous = self.children.nth(count - 1);
+        }
+    }
+}
+
+impl Normalize {
+    fn normalize_entity(entity: Entity, session: &mut SessionCore, dom: &mut EcsDom) {
+        // DOM §4.4 visits descendants in tree order. Keep pending siblings
+        // on the heap so depth is independent of the native stack.
+        let mut stack = vec![NormalizeFrame::new(dom, entity)];
+        while let Some(frame) = stack.last_mut() {
+            let Some(child) = frame.children.next() else {
+                stack.pop();
+                continue;
+            };
+            match dom.node_kind(child) {
+                Some(NodeKind::Text) => frame.normalize_run(dom, session, child),
+                Some(NodeKind::Element | NodeKind::DocumentFragment) => {
+                    frame.previous = Some(child);
+                    stack.push(NormalizeFrame::new(dom, child));
+                }
+                _ => frame.previous = Some(child),
+            }
+        }
     }
 }
 
@@ -186,10 +231,10 @@ impl DomApiHandler for Normalize {
         &self,
         this: Entity,
         _args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        Self::normalize_entity(this, dom);
+        Self::normalize_entity(this, session, dom);
         Ok(JsValue::Undefined)
     }
 }
@@ -351,5 +396,25 @@ impl DomApiHandler for IsEqualNode {
         Ok(JsValue::Bool(
             other.is_some_and(|b| dom.nodes_equal(this, b)),
         ))
+    }
+}
+
+#[cfg(test)]
+mod normalize_failure {
+    use super::*;
+    use elidex_ecs::Attributes;
+
+    #[test]
+    fn normalize_failed_removal_keeps_parent_version_and_session() {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let outside = dom.create_text_ownerless_fixture("");
+        let mut session = SessionCore::new();
+        let frame = NormalizeFrame::new(&dom, parent);
+        let version = dom.inclusive_descendants_version(parent);
+        assert!(!frame.remove_text(&mut dom, &mut session, outside));
+        assert_eq!(dom.inclusive_descendants_version(parent), version);
+        assert!(dom.get_parent(outside).is_none());
+        assert!(session.take_notify_records().is_empty());
     }
 }

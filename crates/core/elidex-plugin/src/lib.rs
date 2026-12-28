@@ -29,6 +29,7 @@ pub mod ipc_channel;
 mod js_value;
 mod layout_types;
 mod logical;
+mod mime;
 mod navigable;
 mod numeric_interpolation;
 pub mod origin;
@@ -81,6 +82,7 @@ pub use layout_types::{
     Rect, RenderedTextItem, Size, Vector,
 };
 pub use logical::{LogicalEdges, LogicalRect, LogicalSize, WritingModeContext};
+pub use mime::{is_http_token, split_header_value, MimeType};
 pub use navigable::NavigableId;
 pub use numeric_interpolation::weighted_sum;
 pub use origin::{

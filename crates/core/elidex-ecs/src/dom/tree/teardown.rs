@@ -331,7 +331,7 @@ impl EcsDom {
     /// descendant set is snapshotted from the intact tree first, then each node
     /// is destroyed deepest-first; the snapshot makes the destroy order
     /// independent of the link mutations [`Self::destroy_entity`] performs as it
-    /// goes. [`Self::child_list_uncapped`] covers every sibling. A visited set
+    /// goes. [`Self::children`] covers every sibling. A visited set
     /// prevents cycles across levels without restricting tree depth.
     ///
     /// **Raw structural teardown — fires no mutation events.** The walk runs
@@ -451,7 +451,7 @@ impl EcsDom {
     /// is in the spec, whose step 2 creates the fragment in target's node
     /// document. A documentless context's nodes are ownerless from creation.
     ///
-    /// [`Self::child_list_uncapped`] snapshots the children **before**
+    /// [`Self::children`] snapshots the children **before**
     /// `destroy_entity(root)` orphans them (uncapped, so a fragment with very
     /// many top-level nodes does not lose its tail). This is the single
     /// canonical teardown shared by both fragment backends (strict

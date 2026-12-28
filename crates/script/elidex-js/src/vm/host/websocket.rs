@@ -30,7 +30,7 @@
 //!
 //! - Constructor opens a broker connection eagerly and stores the
 //!   allocated `conn_id` in the side-table.
-//! - GC emits `WebSocketClose` only for the current route owner.
+//! - GC emits `WebSocketCollected` only for the current route owner.
 //! - Document teardown closes the current routes. The network client
 //!   retains its connection sequence across documents.
 //!
@@ -73,8 +73,7 @@
 //!
 //! When starting the closing handshake, WebSockets §3.1 close step 3
 //! requires an empty Close message body if both arguments are absent.
-//! The worker command carries a mandatory status code, so the VM supplies
-//! 1000 for bare `close()` (#11-websocket-close-absent-status).
+//! The command carries an optional status.
 
 #![cfg(feature = "engine")]
 
@@ -396,6 +395,7 @@ fn native_websocket_constructor(
                 protocol: String::new(),
                 extensions: String::new(),
                 buffered_amount: 0,
+                pending_bytes: 0,
                 binary_type: super::super::host_data::BinaryType::default(),
                 conn_id,
                 commands,
@@ -405,11 +405,8 @@ fn native_websocket_constructor(
         conn_id
     };
 
-    // Broker dispatch.  A disconnected / absent handle is best-effort:
-    // `send` returns false; the side-table entry stays in CONNECTING
-    // and Vm-side close() / GC sweep will still emit a teardown
-    // `WebSocketClose` later (a no-op on a dead handle).
-    if let Some(handle) = ctx.vm.network_handle.as_ref() {
+    // The request owns asynchronous failure delivery even on rejection.
+    if let Some(handle) = ctx.vm.realtime_handle() {
         let _ = handle.send(RendererToNetwork::WebSocketOpen {
             conn_id,
             url,
@@ -696,7 +693,16 @@ fn native_ws_send(
                 Frame::Text(s) => WsCommand::SendText(s),
                 Frame::Binary(bytes) => WsCommand::SendBinary(bytes),
             };
-            let _ = handle.send_ws_command(&commands, cmd);
+            if handle.send_ws_command(&commands, cmd) {
+                if let Some(state) = ctx
+                    .vm
+                    .host_data
+                    .as_deref_mut()
+                    .and_then(|hd| hd.websocket_states.get_mut(&id))
+                {
+                    state.pending_bytes = state.pending_bytes.saturating_add(byte_len);
+                }
+            }
         }
     }
 
@@ -743,9 +749,6 @@ impl Frame {
 ///   `WsCommand::Close(code, reason)` on the socket FIFO to the worker. During an upgrade the worker
 ///   fails the connection. After establishment it writes the Close frame. The
 ///   broker forwards terminal feedback to `dispatch_realtime_event`.
-///
-/// For the bare-call status code defect, see the module's closing-handshake
-/// note (#11-websocket-close-absent-status).
 fn native_ws_close(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -822,7 +825,9 @@ fn native_ws_close(
     }
 
     if let Some(handle) = ctx.vm.network_handle.as_ref() {
-        let _ = handle.send_ws_command(&commands, WsCommand::Close(code, reason));
+        // Only the open request owns the terminal, including on rejection.
+        let status = (code_provided || !reason.is_empty()).then_some(code);
+        let _ = handle.send_ws_command(&commands, WsCommand::Close(status, reason));
     }
 
     Ok(JsValue::Undefined)

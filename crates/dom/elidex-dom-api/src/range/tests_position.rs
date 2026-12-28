@@ -47,10 +47,10 @@ fn tidx_f1_w7b_delete() {
 #[test]
 fn tidx_f1_w7b_extract() {
     let (mut dom, range, z) = shifted_tail();
-    let (fragment, _) = crate::range::registered(&mut dom, range)
-        .extract_contents(&mut dom)
+    let fragment = crate::range::registered(&mut dom, range)
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(fragment), vec![z]);
+    assert_eq!(dom.children(fragment), vec![z]);
 }
 
 fn span(start: Entity, from: usize, end: Entity, to: usize) -> Range {
@@ -193,7 +193,7 @@ shapes!(
 );
 shapes!(h7a, Host{mut dom,h,body,a,b,sr,..}, {
     let records = crate::range::registered(&mut dom,span(h,1,body,2)).delete_contents(&mut dom);
-    assert_eq!(dom.child_list_uncapped(h),[a]);
+    assert_eq!(dom.children(h),[a]);
     assert_eq!(dom.get_shadow_root(h),Some(sr));
     assert_eq!(records.len(),1);
     assert_eq!(records[0].target,h);
@@ -201,11 +201,11 @@ shapes!(h7a, Host{mut dom,h,body,a,b,sr,..}, {
 });
 shapes!(h7b, Host{mut dom,h,body,a,b,..}, {
     let records = crate::range::registered(&mut dom,span(h,2,body,2)).delete_contents(&mut dom);
-    assert_eq!(dom.child_list_uncapped(h),[a,b]);
+    assert_eq!(dom.children(h),[a,b]);
     assert!(records.is_empty());
 });
 shapes!(h8, Host{mut dom,h,body,a,b,..}, {
-    let (fragment,_) = crate::range::registered(&mut dom,span(h,1,body,2)).extract_contents(&mut dom).unwrap();
+    let fragment = crate::range::registered(&mut dom,span(h,1,body,2)).extract_contents(&mut dom, &mut Vec::new()).unwrap();
     // Allow the partially contained host's clone to wrap b.
     assert_eq!(dom.find_tree_root(b),fragment);
     assert_ne!(dom.get_parent(b),Some(h));
@@ -219,7 +219,7 @@ shapes!(d13, Host{mut dom,h,a,b,..}, {
     let records = crate::range::registered(&mut dom,r).delete_contents(&mut dom);
     assert_eq!(records.len(),1);
     assert_eq!(records[0].removed_nodes,[b]);
-    assert_eq!(dom.child_list_uncapped(h),[a]);
+    assert_eq!(dom.children(h),[a]);
 });
 
 #[test]
@@ -242,12 +242,17 @@ fn ps_shadow_deletion_stays_in_tree() {
     assert!(dom.insert_children_before(sr, &[t1, t2], None));
     let _ = crate::range::registered(&mut dom, span(t1, 0, sr, 2)).delete_contents(&mut dom);
     assert_eq!(dom.get_parent(t2), None);
-    assert_eq!(dom.child_list_uncapped(h), [a, b]);
+    assert_eq!(dom.children(h), [a, b]);
 }
 
 const N: usize = MAX_ANCESTOR_DEPTH + 2;
 
 fn wide_tree(count: usize, shadow: bool) -> (EcsDom, Entity, Entity) {
+    let (dom, parent, nodes) = wide_nodes(count, shadow);
+    (dom, parent, *nodes.last().unwrap())
+}
+
+fn wide_nodes(count: usize, shadow: bool) -> (EcsDom, Entity, Vec<Entity>) {
     let mut dom = EcsDom::new();
     let p = dom.create_element_ownerless_fixture("div", Attributes::default());
     if shadow {
@@ -256,31 +261,33 @@ fn wide_tree(count: usize, shadow: bool) -> (EcsDom, Entity, Entity) {
     let z = dom.create_text_ownerless_fixture("Z");
     assert!(dom.append_child(p, z));
     // Prepend in one batch, keeping the stored shadow root ahead of it.
-    let prefix: Vec<_> = (1..count)
+    let mut prefix: Vec<_> = (1..count)
         .map(|_| dom.create_text_ownerless_fixture("x"))
         .collect();
     assert!(dom.insert_children_before(p, &prefix, Some(z)));
-    (dom, p, z)
+    prefix.push(z);
+    (dom, p, prefix)
 }
 
 #[test]
 fn index_matches_every_exposed_position() {
-    fn check(dom: &EcsDom, parent: Entity, expected_len: usize) {
-        let children = dom.child_list_uncapped(parent);
-        assert_eq!(children.len(), expected_len);
+    fn check(dom: &EcsDom, parent: Entity, children: &[Entity]) {
+        assert_eq!(dom.children(parent), children);
         assert_eq!(node_length(parent, dom), children.len());
-        for (position, child) in children.into_iter().enumerate() {
+        for (position, &child) in children.iter().enumerate() {
             assert_eq!(super::child_index(child, dom), position);
         }
     }
 
     for slot in 0..=2 {
-        let Host { dom, h, sr, .. } = host(slot);
-        check(&dom, h, 2);
+        let Host {
+            dom, h, sr, a, b, ..
+        } = host(slot);
+        check(&dom, h, &[a, b]);
         assert_eq!(super::child_index(sr, &dom), 0);
     }
-    let (dom, p, _) = wide_tree(N, false);
-    check(&dom, p, N);
+    let (dom, p, nodes) = wide_nodes(N, false);
+    check(&dom, p, &nodes);
 }
 
 #[test]
@@ -356,23 +363,22 @@ fn w7a_delete() {
 #[test]
 fn w7a_extract() {
     let (mut dom, p, z) = wide_tree(N, false);
-    let (f, _) = crate::range::registered(&mut dom, span(p, N - 1, p, N))
-        .extract_contents(&mut dom)
+    let f = crate::range::registered(&mut dom, span(p, N - 1, p, N))
+        .extract_contents(&mut dom, &mut Vec::new())
         .unwrap();
-    assert_eq!(dom.child_list_uncapped(f), [z]);
+    assert_eq!(dom.children(f), [z]);
 }
 
 // elidex-defined behavior for invalid raw offsets.
 fn empty_span(start: usize, end: usize) {
-    let (mut dom, p, _) = wide_tree(3, false);
-    let children = dom.child_list_uncapped(p);
+    let (mut dom, p, children) = wide_nodes(3, false);
     let range = || span(p, start, p, end);
     assert_eq!(range().to_string(&dom), "");
     assert!(crate::range::registered(&mut dom, range())
         .delete_contents(&mut dom)
         .is_empty());
     let count = dom.world().len();
-    let result = super::registered(&mut dom, range()).extract_contents(&mut dom);
+    let result = super::registered(&mut dom, range()).extract_contents(&mut dom, &mut Vec::new());
     if start > end {
         assert_eq!(
             result.unwrap_err().kind,
@@ -380,9 +386,9 @@ fn empty_span(start: usize, end: usize) {
         );
         assert_eq!(dom.world().len(), count);
     } else {
-        assert!(dom.child_list_uncapped(result.unwrap().0).is_empty());
+        assert!(dom.children(result.unwrap()).is_empty());
     }
-    assert_eq!(dom.child_list_uncapped(p), children);
+    assert_eq!(dom.children(p), children);
 }
 
 #[test]
@@ -395,8 +401,9 @@ fn w8b_reversed() {
 }
 
 fn check_insert(offset: usize) {
-    let (mut dom, p, z) = wide_tree(N, false);
-    let before = dom.child_list_uncapped(p)[offset];
+    let (mut dom, p, nodes) = wide_nodes(N, false);
+    let before = nodes[offset];
+    let z = nodes[N - 1];
     let x = dom.create_text_ownerless_fixture("x");
     let mut r = Range::new(p);
     if offset == MAX_ANCESTOR_DEPTH {
@@ -407,7 +414,7 @@ fn check_insert(offset: usize) {
     super::registered(&mut dom, r)
         .insert_node(&mut dom, x)
         .unwrap();
-    let children = dom.child_list_uncapped(p);
+    let children = dom.children(p);
     assert_eq!(
         (children[offset], children[offset + 1], children[N]),
         (x, before, z)

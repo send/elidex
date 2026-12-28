@@ -99,10 +99,10 @@ tree does not overflow the program stack. Today's limits stay: the one on nested
 
 Three facts make "once, before layout" equal to "at each dispatch":
 
-- **Layout does not change a `display` that fixup reads.** One production site in the layout crates writes it,
-  `collect_grid_items`, and it only blockifies. The style pass already blockified that child: `adjust_display` does it
-  for every child whose effective parent is a flex or grid container. The write is then a no-op. BX-2 deletes it, and
-  a debug assertion in its place shows the claim during the suites.
+- **Layout does not change a `display` that fixup reads.** One production site in the layout crates wrote it,
+  the blockify write of grid layout. The style pass had already blockified that child: `adjust_display` does it for
+  every child whose effective parent is a flex or grid container. The write was a no-op, and the writer-removal PR
+  deleted it (K8). R5 and the ratchet's kind `style` keep layout from writing styles.
 - **`display` is not animatable** (`is_animatable("display")` is asserted false in `elidex-css-anim`), so the sample
   between style and layout does not change it either. `apply_animated_value` ignores the property, which its own test
   `apply_unknown_property_ignored` asserts, so a `display` in an `@keyframes` rule does not reach the style.
@@ -210,7 +210,7 @@ census file that changed is `elidex-style/src/counter.rs`, in class C. BX-2 re-r
 
 | Class | Lines | Disposition | Why |
 |---|---|---|---|
-| A | 48 | 44 move onto the relation; the 4 of `save_descendant_styles` are deleted in the writer-removal PR, an early part of BX-2b (K8; PM 2755) | every other reader in layout, paint and hit test |
+| A | 48 | 44 move onto the relation; the 4 of `save_descendant_styles` were deleted by the writer-removal PR, an early part of BX-2b (K8; PM 2755) | every other reader in layout, paint and hit test |
 | B | 8 | Stays on the projection until BX-4: fixup's own readers | they run before the relation is built and produce what it is built from |
 | C | 19 | Stays: the style phase | it runs before box construction (umbrella §5.3) |
 | D | 5 | Stays: accessibility | document semantics, by the rule of umbrella §2; L3 reviews |
@@ -272,7 +272,7 @@ with no `display: contents` members.
 | K8 | `save_descendant_styles` | every physical descendant, the shadow tree included because it reads raw links, hidden subtrees too | deleted | No: see below |
 | K9 | the key and the clear list of an `InlineFlow`: `first_eligible_child`, `positioned_subflow_key`, `collect_inline_items_inner`; its reader `emit_inline_run` | raw children: a leading `none` element or comment is `run[0]`, and so the key | Box: the key is the first member of the run | No, **if all four move in one commit**. A child that is now `none` keeps its old flow. Nothing reads it, and the clear list has the child again when it returns. The test `relpos_subflow.rs` that expects a `none` key is rewritten with them. Cell N6 |
 
-**K8: nothing is left to save.** Its one caller is the min-content probe of a grid item. The production writes of a
+**K8: nothing was left to save (done by the writer-removal PR).** Its one caller was the min-content probe of a grid item. The production writes of a
 `ComputedStyle` in the layout crates (`git grep -nE 'insert(_one)?\(.*[sS]tyle' -- crates/layout`, tests left out, at
 `d1692a60f`) are the blockify of `collect_grid_items`, which the writer-removal PR (an early part of BX-2b, PM 2755) deletes as a
 no-op (§4.1), and those of fixup on its own wrappers, which have run before any probe except below a left-out table
@@ -314,8 +314,8 @@ pair entities among the physical children of a shadow host or an assigned slot**
 `::after` behind them. Each PR has a cell for an absolutely positioned `host::before` that is green before and after.
 BX-3 removes that branch together with the marker.
 
-**The sort (K6)** needs the flat-tree parent of each ancestor. `flat_tree_parent` answers `None` for exactly those
-marked pairs, so the comparison takes their DOM parent, the origin, and places them before or after its children.
+**Layer 6 (K6)** follows the same flat-tree edges as collection. Generated siblings appear around projected
+children in their originating element's list. Neither painting nor hit testing needs to reconstruct their ancestors.
 
 **K4 reaches `bubble_up` and `collect_inner` too.** `bubble_up` takes a `position` on a `contents` element at face value
 and pushes the element into layer 6. `collect_inner` stops at an absolutely positioned or fixed one. Moving it to the
@@ -323,17 +323,15 @@ direct composed children (K1a) would keep that stop, and BX-2c would then place 
 both belong to K4's PR: they look through a `contents` element whatever its `position`. Cell K4p checks the set that
 BF-2's walk visits and the placement; the two ask the same collector, so K4's PR and BF-2 have no order between them.
 
-**`order` (PM 1934): `#11-flex-grid-order-lost-in-layer6-sort`, in the K1b + K6 PR with its own red test.** For a flex
-or grid container, `collect_sc_participants` sorts by `order`, and then paint and hit test sort layer 6 again by tree
-order, which undoes it (CSS Flexbox 1 §4.3 asks for order-modified document order). Dropping the second sort is not
-the fix, for two reasons:
+**`order` (PM 1934): `#11-flex-grid-order-lost-in-layer6-sort`, in the K1b + K6 PR with its own red test.**
 
-- `positioned_auto` and `zero_z` are two lists, and layer 6 interleaves them. Something has to merge them.
-- The first sort reads each collected box's **own** `order`. A box that bubbled up from inside an item is not an item,
-  so its `order` has no effect; its place is that of the item it is in.
+Collect one layer-6 list for paint and hit testing (CSS 2 Appendix E). Before descending into a flex or grid
+container, open its slots and `display: contents` wrappers and stably order the direct box children (CSS Flexbox 1
+§4.3 and Grid 1 §6.5). Skip sorting when all keys are zero. Depth-first collection keeps each descendant at
+its item's position even when its own `order` differs. A second DOM sort would lose that position. Collect
+in-flow blocks and floats in this order too. For negative and positive levels, stably sort by z-index alone.
 
-The comparison is one: flat-tree order, except that two boxes under different children of the same flex or grid container
-compare first by the key of those children. **The key is the child's `order` if it is an item, and 0 if it is absolutely
+**The key is the child's `order` if it is an item, and 0 if it is absolutely
 positioned or fixed**: CSS Display 3 §3 treats such a child as having `order: 0` for its painting order. Every child of the
 container therefore has a key. With a key for items only, A (item, `order: 1`), B (absolute) and C (item, `order: -1`)
 would give A before B, B before C and C before A, and `sort_by` needs a total order. Cells: two positioned items with reversed `order`; one `z-index: 0` and one `auto`
@@ -566,7 +564,7 @@ change in this memo's PR.
 | R2 | `none`, `contents`, `contents` in `contents`, a slot with and without assigned nodes, a comment between two Texts | the member lists of §7.4 | BX-2c |
 | R3 | `<tbody><div style="display: contents"><tr>`, with one and with two rows | geometry equal to the base (K3) | BX-2c |
 | R4 | an absolutely positioned `host::before`, and an in-flow one | first: laid out and painted as before; second: absent as before | BX-2c |
-| R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after | the writer-removal PR (PM 2755) |
+| R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after the whole layout. A write in between, undone before the end, is stopped by the ratchet's kind `style` | the writer-removal PR (PM 2755) |
 | R6 | a coloured block below 999 and below 1000 nested `contents` elements in a block; the same with an orphan cell in place of the block | 999: wrapped, laid out, painted and hit; 1000: none of the four, as today | BX-2b (fixup), BX-2c |
 | N6 | an inline run whose first child is a `none` element; the same with a comment; then that child shown, and hidden again. In a plain run and in a relatively positioned inline | the run's flow is on its first member and paint consumes it (the fallback path is not taken); no text painted while it is hidden; the right text after (K9) | BX-2c |
 | S1 | build; then insert, remove, move to another root, change a slot assignment, destroy one member, destroy a subtree; **and change only a detached tree** | no view after each, the last included (it costs a rebuild) | BX-2c |
@@ -606,7 +604,7 @@ Three PRs, each with its own gate:
 | | PR | Why it can land alone | Waits for |
 |---|---|---|---|
 | BX-2a | the publishing entry (§7.5): `re_render` and the initial build call one function. No hit change | it has two callers at once | nothing. If X01 has created the entry, BX-2a adds these callers only |
-| BX-2b | the rest of the hoist, for the parents the walk visits: table layout's own fixup calls stop running for a table the walk did not leave out (confirmed by PM 2775; the form is BX-2b's plan's), with the re-prepares inside table layout if W3 passes. **Not in it (PM 2767, PM 2755):** the call in `dispatch_inner` stays and goes with BX-4, together with the left-out exception, and it is not narrowed; the blockify write and the style save and restore (K8) go earlier, in the writer-removal PR (docs/plans/2026-12-layout-reuse-within-pass.md §9.4) | the seam the umbrella admits. For the parents the walk visits, the calls write nothing after BF-2 (the debug assertion in `fixup`). Below a table one of whose parts is a slot they are the first and only fixup and do write (`in_left_out_table`), so "it removes calls that write nothing" was false as a whole | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
+| BX-2b | the rest of the hoist, for the parents the walk visits: table layout's own fixup calls stop running for a table the walk did not leave out (confirmed by PM 2775; the form is BX-2b's plan's), with the re-prepares inside table layout if W3 passes. **Done:** table layout and the measure only read after the walk, except without a walk and for a left-out table and what is below it, which the walk returns as a set. **Not in it (PM 2767, PM 2755):** the call in `dispatch_inner` stays and goes with BX-4, together with the left-out exception, and it is not narrowed; the blockify write and the style save and restore (K8) go earlier, in the writer-removal PR (docs/plans/2026-12-layout-reuse-within-pass.md §9.4) | the seam the umbrella admits. For the parents the walk visits, the calls write nothing after BF-2 (the debug assertion in `fixup`). Below a table one of whose parts is a slot they are the first and only fixup and do write (`in_left_out_table`), so "it removes calls that write nothing" was false as a whole | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
 | BX-2c | crate, predicate, relation, stamp, all readers of class A, the hit boundary, the paged entry | readers must not be split over two relations | BX-2a **landed, with the frame and the initial build calling the entry**; BX-2b; BF-3, BF-4, BF-5; PG-1 of the predicate memo, because construction asks about a pair; §10 |
 
 **It is not enough for BX-2c that the entry exists.** If X01 makes it first, the frame and the initial build still lay

@@ -269,6 +269,7 @@ pub fn layout_table(
         (content_origin.y, offset_y + margin.top, content_origin.x)
     };
 
+    let fixes = fixup::fixes_inside_layout(dom, entity);
     // Fixup, rows and the grid come first: nothing is measured on loose table parts.
     let structure::TableStructure {
         children,
@@ -278,7 +279,7 @@ pub fn layout_table(
         cells,
         num_cols,
         num_rows,
-    } = structure::table_structure(dom, entity);
+    } = structure::table_structure(dom, entity, fixes);
 
     // Partition captions by position relative to the table grid.
     // CSS Tables L3 §4.1: `top`/`bottom` are physical; `block-start`/`block-end`
