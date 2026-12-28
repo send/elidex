@@ -755,3 +755,22 @@ fn a_close_after_navigation_can_end_the_service_worker_wait() {
     assert!(sent_requests(&source).is_empty());
     assert_eq!(answers.prompts(), [Navigation, Close]);
 }
+
+#[test]
+fn a_key_after_a_204_can_make_the_page_ask_to_stay() {
+    let (mut state, browser) = untouched(
+        "window.addEventListener('keydown', () => window.addEventListener('beforeunload', e => e.preventDefault()));",
+    );
+    state.pipeline.network_handle =
+        crate::net_test_support::status_handle(204, &url(MISSING), &[], "");
+    browser
+        .send(BrowserToContent::Navigate(url(MISSING)))
+        .unwrap();
+    browser.send(key_down("x")).unwrap();
+    browser.send(BrowserToContent::Close).unwrap();
+    let answers = answering(browser, [], [Stay]);
+    turn(&mut state);
+    turn(&mut state);
+    turn(&mut state);
+    assert_eq!(answers.prompts(), [Close]);
+}

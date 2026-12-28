@@ -253,3 +253,39 @@ fn initial_html_runs_once_when_the_owner_installs_the_document() {
     state.pipeline.run_initial_scripts();
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
 }
+
+#[test]
+fn a_failure_follows_the_navigation_once() {
+    use crate::document_activation::REJECT_NEXT;
+    use crate::ipc::ContentToBrowser;
+    use elidex_net::broker::RegistrationError;
+    const NEXT: &str = "https://example.com/next";
+    for failure in [
+        None,
+        Some(RegistrationError::Timeout),
+        Some(RegistrationError::Disconnected),
+    ] {
+        let source = if failure.is_some() {
+            mock(&[(NEXT, "<body>")])
+        } else {
+            mock(&[])
+        };
+        let (mut state, browser) = build_test_content_state_with_network("<body>", base(), &source);
+        state.nav_controller.push(base());
+        super::test_support::drain_browser(&browser);
+        REJECT_NEXT.set(failure);
+        send(&mut state, BrowserToContent::Navigate(url(NEXT)));
+        let mut notices = Vec::new();
+        while let Ok(message) = browser.try_recv() {
+            match message {
+                ContentToBrowser::NavigationState { .. } => notices.push("navigation"),
+                ContentToBrowser::NavigationFailed { url: failed, .. } => {
+                    assert_eq!(failed, url(NEXT));
+                    notices.push("failure");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(notices, ["navigation", "failure"]);
+    }
+}
