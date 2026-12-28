@@ -3,6 +3,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{BoxModel, Display};
 use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
+use elidex_plugin::{InlineClientRects, Rect};
 
 use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
 
@@ -67,18 +68,29 @@ macro_rules! impl_layout_handler {
 // offset* properties
 // ---------------------------------------------------------------------------
 
+// CSSOM View §7, offsetWidth/Height step 2. Layout supplies line fragments
+// in document coordinates, without transforms. Split block descendants
+// are not separately recorded in InlineClientRects.
+fn offset_bounds(dom: &EcsDom, entity: Entity) -> Rect {
+    let Some(screen) = dom.screen_geometry() else {
+        return Rect::default();
+    };
+    dom.output::<InlineClientRects>(entity)
+        .and_then(|lines| lines.0.iter().copied().reduce(|a, b| a.union(&b)))
+        .or_else(|| screen.union_border_boxes(entity))
+        .unwrap_or_default()
+}
+
 /// `element.offsetWidth` — border box width.
 pub struct GetOffsetWidth;
 impl_layout_handler!(GetOffsetWidth, "offsetWidth.get", |dom, entity| {
-    let bb = get_border_box(dom, entity);
-    JsValue::Number(f64::from(bb.2))
+    JsValue::Number(f64::from(offset_bounds(dom, entity).size.width.round()))
 });
 
 /// `element.offsetHeight` — border box height.
 pub struct GetOffsetHeight;
 impl_layout_handler!(GetOffsetHeight, "offsetHeight.get", |dom, entity| {
-    let bb = get_border_box(dom, entity);
-    JsValue::Number(f64::from(bb.3))
+    JsValue::Number(f64::from(offset_bounds(dom, entity).size.height.round()))
 });
 
 /// `element.offsetTop` — distance from top of offsetParent's content.

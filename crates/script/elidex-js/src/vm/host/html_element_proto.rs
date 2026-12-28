@@ -102,6 +102,17 @@ impl VmInner {
         });
         self.html_element_prototype = Some(proto_id);
         self.install_html_element_idl_attrs(proto_id);
+        self.install_ro_accessors(
+            proto_id,
+            &[
+                ("offsetWidth", |ctx, this, _| {
+                    offset_metric(ctx, this, "offsetWidth.get")
+                }),
+                ("offsetHeight", |ctx, this, _| {
+                    offset_metric(ctx, this, "offsetHeight.get")
+                }),
+            ],
+        );
         self.install_element_mixins(proto_id);
     }
 
@@ -961,3 +972,16 @@ fn native_tab_index_set(
 // shared by the VM `tabIndex` getter, the dom-api `is_focusable` predicate, and
 // the shell's focus reconciler (one focusable-area algorithm, one home — the
 // Layering mandate; one tabindex parse, one home — one-issue-one-way).
+
+// CSSOM View §7 exposes offset metrics only on HTML elements.
+fn offset_metric(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    name: &'static str,
+) -> Result<JsValue, VmError> {
+    let entity = require_html_element_receiver(ctx, this, name)?;
+    if !ctx.host().dom().is_html_namespace(entity) {
+        return Err(VmError::type_error("Illegal invocation"));
+    }
+    super::dom_bridge::invoke_dom_api(ctx, name, entity, &[])
+}

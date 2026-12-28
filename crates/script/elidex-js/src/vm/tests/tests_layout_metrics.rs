@@ -5,7 +5,7 @@ use super::super::test_helpers::{bind_vm, eval_str, with_bound_vm};
 use super::super::Vm;
 use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_plugin::{EdgeSizes, LayoutBox, Rect};
+use elidex_plugin::{EdgeSizes, InlineClientRects, LayoutBox, Rect};
 
 fn with_layout(setup: impl FnOnce(&mut Vm, &mut EcsDom, Entity), body: impl FnOnce(&mut Vm)) {
     with_bound_vm(
@@ -83,6 +83,41 @@ fn client_getters_require_an_element() {
                 ),
                 "TypeError,true,true,undefined"
             );
+        },
+    );
+}
+
+#[test]
+fn offset_size_unions_line_fragments_and_counts_the_border() {
+    with_layout(
+        |_, dom, doc| {
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+            assert!(dom.append_child(doc, html));
+            assert!(dom.append_child(html, span));
+            dom.screen_layout_pass(|dom| {
+                assert!(dom.put_output(
+                    html,
+                    LayoutBox {
+                        content: Rect::new(0., 0., 45.75, 70.25),
+                        border: EdgeSizes::new(1., 2., 3., 4.),
+                        ..Default::default()
+                    },
+                    elidex_ecs::Placement::Definitive
+                ));
+                assert!(dom.put_output(
+                    span,
+                    InlineClientRects(vec![
+                        Rect::new(40., 10., 40., 8.),
+                        Rect::new(5., 20., 15., 9.),
+                    ]),
+                    elidex_ecs::Placement::Definitive
+                ));
+            });
+        },
+        |vm| {
+            assert_eq!(eval_str(vm, "var r=document.documentElement,s=r.firstChild,e=document.createElement('i');
+                 [r.offsetWidth,r.offsetHeight,s.offsetWidth,s.offsetHeight,e.offsetWidth,e.offsetHeight].join(',')"), "52,74,75,19,0,0");
         },
     );
 }
