@@ -57,6 +57,36 @@ fn t1_only_the_end_of_the_document_rolls_a_transaction_back() {
     assert!(put.unwrap().is_none());
 }
 
+/// Control of T1: the end of the document does not undo what the backend has
+/// committed, although `complete` has not fired (IndexedDB §5.4).
+#[test]
+fn t1_a_committed_transaction_keeps_its_writes_before_complete() {
+    let (mut page, mut vm) = (Page::new(), Vm::new());
+    let backend = page.with_bound(&mut vm, |vm| {
+        let backend = install_backend(vm);
+        open_stores(vm, "d", "'s'");
+        call_only(
+            vm,
+            "const t = watch('t', d.transaction('s', 'readwrite'));
+             t.objectStore('s').put('v', 1);
+             t.commit();",
+        );
+        let committed = |t: &PendingTask| matches!(t, PendingTask::IdbCommitDone { .. });
+        while !vm.inner.pending_tasks.iter().any(committed) {
+            assert!(vm.inner.run_next_task());
+        }
+        backend
+    });
+    let transaction = txn_on(&vm, "s");
+    assert_eq!(transaction.state, IdbTxnState::Committing);
+    assert!(transaction.backend_txn.is_none());
+    assert_eq!(logged(&vm), "");
+
+    page.with_bound(&mut vm, Vm::release_document_state);
+    let put = elidex_indexeddb::ops::get(&backend, "d", "s", &IdbKey::Number(1.0));
+    assert!(put.unwrap().is_some());
+}
+
 /// Two transactions on one store that brackets without a task have made, the
 /// second of them in a later bracket.
 const PUT_AND_GET: &str = "globalThis.put = () => {

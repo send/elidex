@@ -204,7 +204,7 @@ PR-0a が `Vm::release_document_state` を切り出し、`HostDriver::teardown_d
 ### D9. connection を閉じる手順 — 行うこと・行わないこと
 
 文書の終わり (execution context の破棄) に **行う**:
-- 終わっていない取引を中止し、開いた `backend_txn` を巻き戻す。仕様は connection が閉じるとだけ書き、forced とは言わず、未完了の取引をどうするかも書かない。明示の `commit()` を呼んだ取引は、結果の受け取りを待たずに commit してよい (§2.7.1 lifetime 5、§5.4 step 2.1)。PR-0b はどちらも区別せず中止する。backend が VM ごとの今は、失われた書き込みを見る相手が居ない。origin の backend を入れる PR が、`commit()` 済みの取引を文書の終わりに書き終えるようにする (§8)。中止した書き込みを戻すことは §2.7.1 の「must undo (roll back) any changes」。 **[中止すること: VM-defined。巻き戻すこと: 仕様]**
+- 終わっていない取引を中止し、開いた `backend_txn` を巻き戻す。仕様は connection が閉じるとだけ書き、forced とは言わず、未完了の取引をどうするかも書かない。明示の `commit()` を呼んだ取引は、結果の受け取りを待たずに commit してよい (§2.7.1 lifetime 5、§5.4 step 2.1)。PR-0b は、backend の transaction がまだ開いている取引を、どちらも区別せず中止する。backend の commit が済み、`complete` の前に文書が終わった取引の書き込みは残る (§5.4)。backend が VM ごとの今は、失われた書き込みを見る相手が居ない。origin の backend を入れる PR が、`commit()` 済みの取引を文書の終わりに書き終えるようにする (§8)。中止した書き込みを戻すことは §2.7.1 の「must undo (roll back) any changes」。 **[中止すること: VM-defined。巻き戻すこと: 仕様]**
 - 待っている削除を実行する。§5.3 の先行する request の待ち (step 3)、通知の完了 (step 7)、connection が閉じる待ち (step 9) は行わず、削除の後に通知を積む。HTML §7.5.9 / §7.5.10 は task を捨てるだけで、削除を強制する根拠ではない。今の main が bracket の終わりに行う処理をそのまま文書の終わりに移したもの。 **[VM-defined]**
 - 6 つの表を落とす = connection が閉じる (`idb_close_pending` は行の無い connection に true を返す)。 **[仕様: §2.1.1]**
 
@@ -361,7 +361,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — K・T�
 
 ### T. IDB の取引と connection (VM。bracket の途中で task を止める形は connection queue の試験の `run_next_task` の seam)
 
-- **T1**: 開いた `backend_txn` を持つ取引は bracket の終わりで巻き戻されず (行と handle が残る)、`release_document_state` で巻き戻される (同じ backend で新しい取引が始められる)。
+- **T1**: 開いた `backend_txn` を持つ取引は bracket の終わりで巻き戻されず (行と handle が残る)、`release_document_state` で巻き戻される (同じ backend で新しい取引が始められる)。対照: backend の commit が済んで `complete` の task を待つ取引の書き込みは、解放の後も残る。
 - **T2**: microtask だけの bracket (animation の checkpoint の形) で始まった取引が、後の bracket で task が流れて commit し、その次の bracket の `get` が書いた値を返す。
 - **T3**: T2 の取引が終わる前に後の bracket で作った 2 つ目の取引は例外にならず、1 つ目の `complete` の後に始まって、その書き込みを見る。
 - **T4**: 1 つ目の bracket で `blocked` になった open が、後の bracket の `close()` の後に `upgradeneeded` → `success` へ進む。
@@ -411,7 +411,7 @@ harness: VM の試験は **実物の bracket を 2 回以上通す** — K・T�
 - umbrella F2 (`CryptoKey` の状態が bracket をまたいで失われる) → **済**: 「<PR> (<sha>)」。IDB と Cache の同じ欠陥 (PM 1714) は上の行に含む。
 - `#11-idb-origin-backend-not-installed` → **条件を足す**: D10 の「」の文と、「文書の終わりの巻き戻しと待っている削除は `release_document_state` が必ず行う (<PR>)。共有の backend を入れる PR は、文書の終わりを R3・S-next-open の形で確かめ、`commit()` を呼んだ取引を文書の終わりに書き終える (IndexedDB §2.7.1 lifetime 5、§5.4 step 2.1)。」
 - `#11-listener-capturing-its-target-is-kept` → **Owner を CI/tools に、期限を 2027-01-31 に** (PM 4189): 「PR-0b の直後の独立の PR。IDB の閉じた connection と終わった取引の行も、自分を捕まえた listener が残す。」
-- `#11-wasm-user-import-host-fn-builder` → **1 行足す**: 「import した JS の関数は store の寿命 (文書) の間 GC の root。binding に依る値を store に入れない — binding は呼び出しごとに張る (PR-0b の D5)。」
+- `#11-wasm-user-import-host-fn-builder` → **1 行足す**: 「import した JS の関数は store の寿命 (文書) の間 GC の root。binding に依る値を store に入れない — binding は呼び出しごとに張る (PR-0b の D5)。1 つの memory・table・global・関数に 2 つの export 名がある時、JS の object は 1 つ (WASM JS API 2 の cache は agent の store の address ごと)。」
 - `#11-idb-connection-queue` → **注を 1 行**: 「bracket をまたぐ IDB の状態の生存は PR-0b が受けた (<PR>)。」
 - `#11-storage-broadcast-per-document-recipient` (Owner L3) → **1 行足す** (PM 4188): 「frame の文書が他者宛てに積んだ IDB の `versionchange` の要求と service worker の client の要求も、読む相手が無い。同じ受け手が決める。」
 - brand check の計画 (L3) → **伝える**: 「16 の表の kind は PR-0b から解放の後 InvalidStateError で、helper は `released_row_error`。interim の一覧にこれらの行は要らない。」

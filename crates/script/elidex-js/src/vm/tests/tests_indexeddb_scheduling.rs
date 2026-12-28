@@ -937,8 +937,12 @@ fn requests_are_not_searched_during_an_upgrade() {
             assert!(vm.inner.run_next_task());
         }
         assert!(vm.inner.idb_request_states.len() >= 11, "control");
-        assert_eq!(vm.inner.idb_unfinished.open_requests.len(), 2);
         assert_eq!(vm.inner.conn_queue_requests().len(), 2);
+        // Without its entry in the list, a request that waits is not found.
+        let next = vm.inner.idb_unfinished.open_requests.pop().unwrap();
+        assert!(vm.inner.idb_request_states[&next].conn_queue.is_some());
+        assert_eq!(vm.inner.conn_queue_requests().len(), 1);
+        vm.inner.idb_unfinished.open_requests.push(next);
         assert_eq!(finish(vm), "0:upgradeneeded 0,0:success,1:success");
         assert!(vm.inner.idb_unfinished.open_requests.is_empty());
     });

@@ -653,10 +653,12 @@ impl super::VmInner {
         self.crypto_key_js_cache.clear();
 
         // The backend's transaction does not roll back when it is dropped, and
-        // the backend can outlive this.  VM-defined: an unfinished transaction is
-        // aborted, also after `commit()`; its writes are then undone (Indexed
-        // Database API 3.0 §2.7.1).  No request gets an `AbortError` and no
-        // event fires: §5.2 has those only for a forced close.
+        // the backend can outlive this.  VM-defined: a transaction that is still
+        // open in the backend is aborted, also after `commit()`; its writes are
+        // then undone (Indexed Database API 3.0 §2.7.1).  One that the backend has
+        // committed keeps them, also before its `complete` event (§5.4).  No
+        // request gets an `AbortError` and no event fires: §5.2 has those only for
+        // a forced close.
         if let Some(backend) = self.idb_backend.clone() {
             self.idb_roll_back_and_delete(&backend);
         }

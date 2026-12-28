@@ -183,7 +183,9 @@ fn l2_an_exported_function_charges_the_growth() {
     );
 }
 
-/// Two wrappers of one memory.
+/// Two wrappers of one memory. The specification has one `Memory` object for each
+/// memory of the agent's store (WASM JS API 2, "create a Memory object"), whatever
+/// the names of its exports: `#11-wasm-user-import-host-fn-builder`.
 #[test]
 fn l2_a_memory_with_two_names_is_charged_once() {
     charges(
