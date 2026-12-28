@@ -185,9 +185,10 @@ pub fn popups_allowed(flags: SandboxingFlagSet) -> bool {
 /// Whether simple dialogs / modals are allowed (WHATWG HTML §7.1.5): the
 /// *sandboxed modals flag* (`html#sandboxed-modals-flag`) is not set. Its
 /// prose prevents `window.alert()` / `confirm()` / `print()` / `prompt()` and
-/// the prompting in response to the `beforeunload` event. The gate site is
+/// the prompting in response to the `beforeunload` event. The gate sites are
 /// §8.9.1 *cannot show simple dialogs* (`html#cannot-show-simple-dialogs`)
-/// step 1.
+/// step 1 and §7.4.2.4 *steps to fire beforeunload*
+/// (`html#steps-to-fire-beforeunload`) step 6.
 #[must_use]
 pub fn modals_allowed(flags: SandboxingFlagSet) -> bool {
     !flags.0.contains(Flags::SANDBOXED_MODALS)

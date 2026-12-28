@@ -233,7 +233,8 @@ fn a_close_unloads_the_frame_before_the_document() {
     );
 }
 
-/// A canceled `beforeunload` stops neither a navigation nor a close.
+/// A canceled `beforeunload` stops neither a navigation nor a close of a page that the user
+/// has not touched.
 #[test]
 fn a_canceled_beforeunload_does_not_stop_the_document_from_ending() {
     for message in [
@@ -344,7 +345,7 @@ fn a_destroyed_document_gets_no_event() {
     let mut unloaded = crate::build_pipeline_interactive(html, "");
     let _ = unloaded.unload();
     let _ = unloaded.unload();
-    unloaded.fire_beforeunload();
+    assert!(!unloaded.fire_beforeunload());
     assert_eq!(log(&unloaded).as_deref(), Some("unload,"));
 
     let mut destroyed = crate::build_pipeline_interactive(html, "");
@@ -497,7 +498,9 @@ type Fire = (&'static str, fn(&mut crate::PipelineResult));
 
 /// Each way to run one of the two events on a document.
 const FIRE: [Fire; 2] = [
-    ("beforeunload", crate::PipelineResult::fire_beforeunload),
+    ("beforeunload", |p| {
+        let _ = p.fire_beforeunload();
+    }),
     ("unload", |p| {
         let _ = p.unload();
     }),
@@ -559,7 +562,7 @@ fn a_listener_of_either_event_opens_no_window() {
 #[test]
 fn a_document_navigates_after_beforeunload() {
     let (mut state, _browser, network) = listening("");
-    state.pipeline.fire_beforeunload();
+    let _ = state.pipeline.fire_beforeunload();
 
     run(&mut state, "location.href = '/z'");
 

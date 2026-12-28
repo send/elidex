@@ -19,7 +19,7 @@ use elidex_ecs::{Entity, NodeKind};
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
 use super::super::{NativeFn, VmInner};
-use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
+use super::dom_bridge::{coerce_first_arg_to_string_id, forward_tokens, invoke_dom_api};
 
 impl VmInner {
     /// Allocate `HTMLAreaElement.prototype` chained to
@@ -94,7 +94,9 @@ impl VmInner {
             proto_id,
             sid,
             area_get_rel_list,
-            None,
+            Some(|ctx, this, args| {
+                forward_tokens(ctx, this, args, "relList", require_area_receiver)
+            }),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }

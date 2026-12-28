@@ -9,10 +9,10 @@ use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 
 use elidex_render::Picture;
 
-use super::render::{handle_redraw, handle_redraw_with_tabs};
+use super::render::{handle_redraw, handle_redraw_with_tabs, TabsOutput};
 use super::{winit_button_to_dom, App, ContentAreaPlacement};
 use crate::chrome::ChromeAction;
-use crate::ipc::{BrowserToContent, ContentToBrowser};
+use crate::ipc::{BrowserToContent, ContentToBrowser, UnloadPurpose};
 use crate::shortcuts::{browser_shortcut, BrowserShortcut};
 
 impl App {
@@ -27,14 +27,29 @@ impl App {
             self.cursor_pos = Some(elidex_plugin::Point::new(position.x, position.y));
         }
 
-        // Pass to egui first.
-        let egui_consumed = self.forward_to_egui(&event);
+        // Before egui, which takes every key while a control of the chrome has the focus. A
+        // key that is a shortcut does nothing else.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            let (name, _) = crate::key_map::winit_key_to_dom(&key.logical_key, key.physical_key);
+            if key.state == ElementState::Pressed && self.press_shortcut(&name) {
+                if let Some(state) = &self.render_state {
+                    state.window.request_redraw();
+                }
+                return;
+            }
+        }
 
-        let address_focused = self
-            .tab_manager
-            .as_ref()
-            .and_then(|mgr| mgr.active_tab())
-            .is_some_and(|tab| tab.chrome.address_focused);
+        let egui_consumed = self.forward_to_egui(&event);
+        self.handle_window_event_after_egui(event, egui_consumed);
+    }
+
+    /// Handle an event that egui has seen. `egui_consumed` is whether it was for the chrome.
+    pub(super) fn handle_window_event_after_egui(
+        &mut self,
+        event: WindowEvent,
+        egui_consumed: bool,
+    ) {
+        let address_focused = self.address_focused();
 
         // Content-area origin + scale for input mapping come from the cached
         // placement SoT — no second `chrome_content_offset` call (the builder
@@ -49,6 +64,18 @@ impl App {
             WindowEvent::RedrawRequested => {
                 needs_redraw = self.handle_redraw_threaded();
             }
+            // The pointer may be over a prompt that the press opened, and the press was in the
+            // page. A page without a press ignores the release.
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button,
+                ..
+            } => {
+                needs_redraw = !egui_consumed;
+                self.send_input(BrowserToContent::MouseRelease {
+                    button: winit_button_to_dom(button),
+                });
+            }
             _ if egui_consumed => {
                 needs_redraw = false;
             }
@@ -62,7 +89,7 @@ impl App {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor_in_content = false;
-                self.send_to_content(BrowserToContent::CursorLeft);
+                self.send_input(BrowserToContent::CursorLeft);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -72,15 +99,6 @@ impl App {
                 if let Some(placement) = placement {
                     self.handle_mouse_press_threaded(button, placement);
                 }
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button,
-                ..
-            } => {
-                self.send_to_content(BrowserToContent::MouseRelease {
-                    button: winit_button_to_dom(button),
-                });
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(placement) = placement {
@@ -147,7 +165,7 @@ impl App {
         let tab_infos = self.tab_bar_infos();
         let position = self.tab_bar_position();
 
-        let chrome_actions = {
+        let output = {
             let Self {
                 render_state,
                 tab_manager,
@@ -161,20 +179,11 @@ impl App {
                 .as_mut()
                 .expect("threaded mode requires tab_manager");
             if let Some(tab) = mgr.active_tab_mut() {
-                handle_redraw_with_tabs(
-                    state,
-                    &tab.picture,
-                    content,
-                    &mut tab.chrome,
-                    tab.can_go_back,
-                    tab.can_go_forward,
-                    &tab_infos,
-                    position,
-                )
+                handle_redraw_with_tabs(state, tab, content, &tab_infos, position)
             } else {
                 let empty = Picture::default();
                 handle_redraw(state, &empty, None, false, false);
-                Vec::new()
+                TabsOutput::default()
             }
         };
 
@@ -197,12 +206,46 @@ impl App {
         // Deferred to `#11-a11y-tree-not-delivered-in-threaded-mode`, which also turns
         // the Linux adapter on again (`accesskit_winit` in the workspace `Cargo.toml`).
 
-        let mut needs_redraw = false;
-        for action in chrome_actions {
+        self.apply_tabs_output(output, Instant::now())
+    }
+
+    /// Do what the user asked for at `now` in the chrome of the active tab. Return whether a
+    /// redraw is needed.
+    pub(super) fn apply_tabs_output(&mut self, output: TabsOutput, now: Instant) -> bool {
+        let needs_redraw = output.answer.is_some() || !output.actions.is_empty();
+        let mut about = None;
+        if let Some(answer) = output.answer {
+            let tab = self.tab_manager.as_mut().and_then(|m| m.active_tab_mut());
+            about = tab.and_then(|tab| tab.answer_unload_prompt(answer, now));
+        }
+        for action in output.actions {
             self.handle_chrome_action_threaded(action);
-            needs_redraw = true;
+        }
+        // Last: this makes another tab active, and the actions are for the one that was drawn.
+        if about == Some(UnloadPurpose::Close) {
+            self.show_next_close_prompt();
         }
         needs_redraw
+    }
+
+    /// Send input to the active page. Return whether it was sent.
+    ///
+    /// While the page waits for the answer to its prompt, input that starts something is
+    /// dropped: it would hit whatever is there after the answer. Input that ends something
+    /// waits in the queue, else `:active` or `:hover` would stay after a refusal.
+    fn send_input(&self, input: BrowserToContent) -> bool {
+        let tab = self.tab_manager.as_ref().and_then(|mgr| mgr.active_tab());
+        let ends = matches!(
+            input,
+            BrowserToContent::MouseRelease { .. }
+                | BrowserToContent::KeyUp { .. }
+                | BrowserToContent::CursorLeft
+        );
+        if !ends && tab.is_some_and(|tab| tab.unload_prompt.is_some()) {
+            return false;
+        }
+        self.send_to_content(input);
+        true
     }
 
     /// Handle `CursorMoved` in threaded mode.
@@ -273,7 +316,7 @@ impl App {
     pub(super) fn reclip_cursor_after_placement_change(&mut self, placement: ContentAreaPlacement) {
         if self.cursor_in_content && Self::cursor_left_content(self.cursor_pos, placement) {
             self.cursor_in_content = false;
-            self.send_to_content(BrowserToContent::CursorLeft);
+            self.send_input(BrowserToContent::CursorLeft);
         }
     }
 
@@ -304,16 +347,17 @@ impl App {
     ) {
         let content = Self::cursor_to_content(client_pos, placement);
         if Self::point_in_content(content, placement) {
-            self.cursor_in_content = true;
             let placement_seq = self.current_placement_seq();
-            self.send_to_content(BrowserToContent::MouseMove {
+            let sent = self.send_input(BrowserToContent::MouseMove {
                 point: content.to_f32(),
                 client_point: content,
                 placement_seq,
             });
+            // Else the page still has the pointer where it was at the last message.
+            self.cursor_in_content |= sent;
         } else if self.cursor_in_content {
             self.cursor_in_content = false;
-            self.send_to_content(BrowserToContent::CursorLeft);
+            self.send_input(BrowserToContent::CursorLeft);
         }
     }
 
@@ -328,7 +372,7 @@ impl App {
             if Self::point_in_content(content, placement) {
                 let mods = Self::to_modifier_state(self.modifiers.state());
                 let placement_seq = self.current_placement_seq();
-                self.send_to_content(BrowserToContent::MouseClick(crate::ipc::MouseClickEvent {
+                self.send_input(BrowserToContent::MouseClick(crate::ipc::MouseClickEvent {
                     point: content.to_f32(),
                     client_point: content,
                     button: winit_button_to_dom(button),
@@ -374,7 +418,7 @@ impl App {
         let scroll_delta = Self::scroll_delta_to_css(delta, placement.scale_f32());
         if let Some(point) = Self::wheel_target_point(self.cursor_pos, placement) {
             let placement_seq = self.current_placement_seq();
-            self.send_to_content(BrowserToContent::MouseWheel {
+            self.send_input(BrowserToContent::MouseWheel {
                 delta: scroll_delta,
                 point,
                 placement_seq,
@@ -390,44 +434,61 @@ impl App {
     ) {
         let (key, code) =
             crate::key_map::winit_key_to_dom(&key_event.logical_key, key_event.physical_key);
+        let pressed = key_event.state == ElementState::Pressed;
+        self.handle_key(key, code, pressed, key_event.repeat, address_focused);
+    }
+
+    fn address_focused(&self) -> bool {
+        self.tab_manager
+            .as_ref()
+            .and_then(|mgr| mgr.active_tab())
+            .is_some_and(|tab| tab.chrome.address_focused)
+    }
+
+    /// Do what the press of `key` asks for if it is a shortcut of the browser that has an
+    /// effect now. Returns whether it was. In the address bar, Alt with an arrow moves the
+    /// text cursor and is no shortcut.
+    pub(super) fn press_shortcut(&mut self, key: &str) -> bool {
+        let mods = Self::to_modifier_state(self.modifiers.state());
+        let action = browser_shortcut(key, mods)
+            .filter(|shortcut| !(shortcut.is_history() && self.address_focused()))
+            .and_then(|shortcut| self.shortcut_action(shortcut));
+        let Some(action) = action else {
+            return false;
+        };
+        self.handle_chrome_action_threaded(action);
+        true
+    }
+
+    /// Handle a key that is no shortcut: input for the page.
+    pub(super) fn handle_key(
+        &mut self,
+        key: String,
+        code: String,
+        pressed: bool,
+        repeat: bool,
+        address_focused: bool,
+    ) {
         let mods = Self::to_modifier_state(self.modifiers.state());
 
-        let mut handled = false;
-        if key_event.state == ElementState::Pressed {
-            let action = browser_shortcut(&key, mods).and_then(|s| self.shortcut_action(s));
-            if let Some(action) = action {
-                self.handle_chrome_action_threaded(action);
-                handled = true;
+        if address_focused {
+            return;
+        }
+        self.send_input(if pressed {
+            BrowserToContent::KeyDown {
+                key,
+                code,
+                repeat,
+                mods,
             }
-        }
-
-        if !handled
-            && !address_focused
-            && (key_event.state == ElementState::Pressed
-                || key_event.state == ElementState::Released)
-        {
-            let event_type = if key_event.state == ElementState::Pressed {
-                "keydown"
-            } else {
-                "keyup"
-            };
-            let msg = if event_type == "keydown" {
-                BrowserToContent::KeyDown {
-                    key,
-                    code,
-                    repeat: key_event.repeat,
-                    mods,
-                }
-            } else {
-                BrowserToContent::KeyUp {
-                    key,
-                    code,
-                    repeat: key_event.repeat,
-                    mods,
-                }
-            };
-            self.send_to_content(msg);
-        }
+        } else {
+            BrowserToContent::KeyUp {
+                key,
+                code,
+                repeat,
+                mods,
+            }
+        });
     }
 
     /// The action of `shortcut`, or `None` when it has no effect now.

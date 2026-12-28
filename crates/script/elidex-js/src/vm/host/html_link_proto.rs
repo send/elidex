@@ -25,7 +25,7 @@ use elidex_ecs::{Entity, NodeKind};
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage};
 use super::super::{NativeFn, VmInner};
-use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
+use super::dom_bridge::{coerce_first_arg_to_string_id, forward_tokens, invoke_dom_api};
 
 impl VmInner {
     pub(in crate::vm) fn register_html_link_prototype(&mut self) {
@@ -120,7 +120,9 @@ impl VmInner {
             proto_id,
             sid,
             link_get_rel_list,
-            None,
+            Some(|ctx, this, args| {
+                forward_tokens(ctx, this, args, "relList", require_link_receiver)
+            }),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         // `sizes` — `[SameObject, PutForwards=value]` DOMTokenList.
@@ -129,7 +131,7 @@ impl VmInner {
             proto_id,
             sid,
             link_get_sizes,
-            Some(link_set_sizes),
+            Some(|ctx, this, args| forward_tokens(ctx, this, args, "sizes", require_link_receiver)),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
     }
@@ -422,30 +424,6 @@ fn link_get_sizes(
     };
     let id = ctx.vm.alloc_or_cached_link_sizes(entity);
     Ok(JsValue::Object(id))
-}
-
-/// `<link>.sizes` setter — `[PutForwards=value]` semantics: assigning
-/// to `link.sizes` is equivalent to `link.sizes.value = ToString(v)`,
-/// which writes the `sizes` content attribute directly.
-fn link_set_sizes(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_link_receiver(ctx, this, "sizes")? else {
-        return Ok(JsValue::Undefined);
-    };
-    let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
-    if ctx.host_if_bound().is_none() {
-        return Ok(JsValue::Undefined);
-    }
-    let attr_sid = ctx.vm.strings.intern("sizes");
-    invoke_dom_api(
-        ctx,
-        "setAttribute",
-        entity,
-        &[JsValue::String(attr_sid), JsValue::String(value_sid)],
-    )
 }
 
 // ---------------------------------------------------------------------------

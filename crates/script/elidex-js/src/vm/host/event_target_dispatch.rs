@@ -15,7 +15,7 @@
 #![cfg(feature = "engine")]
 
 use crate::vm::event_state::EventInterface;
-use elidex_plugin::EventPhase;
+use elidex_plugin::{EventPayload, EventPhase};
 use elidex_script_session::event_dispatch::phases::{run_phases, ListenerDriver, PhaseDriver};
 use elidex_script_session::event_dispatch::{
     build_propagation_path, final_targets, DispatchEvent, DispatchFlags, EventPathItem,
@@ -283,6 +283,10 @@ fn set_event_passive(vm: &mut super::super::VmInner, event_id: ObjectId, value: 
 /// to listener mutations.  The event object is the source of truth; this
 /// keeps the legacy `DispatchEvent`-typed gates (only used for the Node
 /// DOM-tree / shadow path) in sync after the shared inner invoke runs.
+///
+/// The `returnValue` of a `beforeunload` event by the user agent goes to the payload, where
+/// *steps to fire beforeunload* (HTML §7.4.2.4) reads it when the event object is gone. A
+/// lone surrogate is replaced, so a string that is not empty stays not empty.
 fn sync_flags_from_event(
     vm: &super::super::VmInner,
     event_id: ObjectId,
@@ -292,12 +296,18 @@ fn sync_flags_from_event(
         default_prevented,
         propagation_stopped,
         immediate_propagation_stopped,
+        ref state,
         ..
     } = vm.get_object(event_id).kind
     {
         local.flags.default_prevented = default_prevented;
         local.flags.propagation_stopped = propagation_stopped;
         local.flags.immediate_propagation_stopped = immediate_propagation_stopped;
+        if let EventPayload::BeforeUnload { return_value } = &mut local.payload {
+            if let EventInterface::BeforeUnload(value) = state.interface {
+                *return_value = vm.strings.get_utf8(value);
+            }
+        }
     }
 }
 

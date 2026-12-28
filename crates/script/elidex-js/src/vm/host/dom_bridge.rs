@@ -88,6 +88,19 @@ pub(super) fn wrap_entities_as_array(vm: &mut VmInner, entities: &[Entity]) -> J
     JsValue::Object(vm.create_array_object(elements))
 }
 
+/// Validate the receiver before reading the page's DOMTokenList property.
+pub(super) fn forward_tokens(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    attribute: &str,
+    require: impl FnOnce(&mut NativeContext<'_>, JsValue, &str) -> Result<Option<Entity>, VmError>,
+) -> Result<JsValue, VmError> {
+    require(ctx, this, attribute)?
+        .ok_or_else(|| VmError::type_error(format!("Illegal invocation of {attribute}")))?;
+    put_forwards(ctx, this, args, attribute, "value")
+}
+
 /// Web IDL §3.7.6 `[PutForwards]`, after the caller checks the receiver.
 pub(super) fn put_forwards(
     ctx: &mut NativeContext<'_>,

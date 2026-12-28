@@ -3,6 +3,7 @@
 //! Every send queues a wake, so the per-tab cap cannot strand a backlog.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use elidex_plugin::SecurityOrigin;
 use elidex_script_session::DocumentTarget;
@@ -55,6 +56,8 @@ impl App {
         // (source_tab, request_id, origin, db_name, old_version, new_version)
         let mut idb_version_change_requests: Vec<(TabId, u64, String, String, u64, Option<u64>)> =
             Vec::new();
+        // The first tab whose prompt of a close arrived.
+        let mut close_prompt: Option<TabId> = None;
         for tab in mgr.tabs_mut() {
             let mut drained = 0;
             while tab.connected && drained < Self::MAX_DRAIN_PER_TAB {
@@ -122,6 +125,13 @@ impl App {
                     }
                     ContentToBrowser::FocusWindow => {
                         self.pending_focus = true;
+                    }
+                    ContentToBrowser::UnloadPrompt { purpose, answer } => {
+                        redraw = true;
+                        tab.open_unload_prompt(purpose, answer, Instant::now());
+                        if tab.asks_about_close() {
+                            close_prompt.get_or_insert(tab.id);
+                        }
                     }
                     ContentToBrowser::StorageChanged {
                         origin,
@@ -378,6 +388,9 @@ impl App {
             }
         }
 
+        if let Some(id) = close_prompt {
+            self.show_close_prompt(id);
+        }
         redraw |= self.remove_ended();
         redraw
     }

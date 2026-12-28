@@ -65,9 +65,7 @@ impl App {
             }
         }
 
-        if let Some(interactive) = self.interactive.as_mut() {
-            interactive.pipeline.ask_to_unload(|_| {});
-        }
+        self.ask_inline_document();
         let Some(entry_url) = self.load_url_into_pipeline(url) else {
             return;
         };
@@ -477,9 +475,7 @@ impl App {
             .as_ref()
             .and_then(|i| i.nav_controller.entry(target_index))
             .and_then(|e| e.scroll_position);
-        if let Some(interactive) = self.interactive.as_mut() {
-            interactive.pipeline.ask_to_unload(|_| {});
-        }
+        self.ask_inline_document();
         let Some(entry_url) = self.navigate_to_history_url(target) else {
             return false;
         };
@@ -504,14 +500,26 @@ impl App {
         true
     }
 
+    /// Ask the inline document whether it can be unloaded (HTML §7.4.2.4 *checking if
+    /// unloading is canceled*). It has no frames, because app mode loads none.
+    ///
+    /// The answer is dropped, so what follows goes on as if no prompt were possible: no user
+    /// can open app mode. It gets the prompt with the navigation driver that it is to share
+    /// with a tab (`#11-app-mode-second-navigation-driver`).
+    fn ask_inline_document(&mut self) {
+        if let Some(interactive) = self.interactive.as_mut() {
+            let _ = interactive.pipeline.ask_to_unload(|_| {});
+        }
+    }
+
     /// Close the inline document (HTML §7.3.1.6 *definitely close a top-level
     /// traversable*): ask, unload, and write `localStorage` to disk. A threaded tab
-    /// does this in its thread, on `Shutdown`.
+    /// does this in its thread, on `Close` or `Shutdown`.
     pub(super) fn close_documents(&mut self) {
+        self.ask_inline_document();
         let Some(interactive) = self.interactive.as_mut() else {
             return;
         };
-        interactive.pipeline.ask_to_unload(|_| {});
         // App mode hands on nothing that a document queues.
         let _ = interactive.pipeline.unload_with_frames(|_| {});
         self.origin_storage.web_storage().flush_dirty();

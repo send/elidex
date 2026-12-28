@@ -150,16 +150,62 @@ fn error_special_case_needs_both_the_interface_and_global_target() {
     });
 }
 
+fn before_unload(window: Entity) -> DispatchEvent {
+    let mut event = DispatchEvent::new("beforeunload", window);
+    event.bubbles = false;
+    event.payload = EventPayload::BeforeUnload {
+        return_value: String::new(),
+    };
+    event
+}
+
 fn fire_before_unload(
     engine: &mut ElidexJsEngine,
     ctx: &mut ScriptContext<'_>,
     window: Entity,
 ) -> bool {
-    let mut event = DispatchEvent::new("beforeunload", window);
-    event.bubbles = false;
-    event.payload = EventPayload::BeforeUnload;
     let active = engine.active_document();
-    script_dispatch_event(engine, &mut event, ctx, active)
+    script_dispatch_event(engine, &mut before_unload(window), ctx, active)
+}
+
+/// C7d of `docs/plans/2026-12-beforeunload-prompt.md`: the payload has what the listeners
+/// left in `returnValue`.
+#[test]
+fn ua_beforeunload_leaves_the_return_value_in_the_payload() {
+    for (listeners, expected) in [
+        ("", ""),
+        (
+            "window.addEventListener('beforeunload', e => { e.returnValue = 'x'; });",
+            "x",
+        ),
+        ("window.onbeforeunload = () => 'x';", "x"),
+        (
+            r"window.addEventListener('beforeunload', e => { e.returnValue = '\uD800'; });",
+            "\u{FFFD}",
+        ),
+        (
+            "window.addEventListener('beforeunload', e => { e.returnValue = 'x'; });
+             window.addEventListener('beforeunload', e => { e.returnValue = ''; });",
+            "",
+        ),
+        (
+            "window.addEventListener('beforeunload', e => {
+                 Promise.resolve().then(() => { e.returnValue = 'x'; });
+             });",
+            "x",
+        ),
+    ] {
+        page(|engine, ctx, window, _| {
+            engine.vm().eval(listeners).unwrap();
+            let mut event = before_unload(window);
+            let active = engine.active_document();
+            script_dispatch_event(engine, &mut event, ctx, active);
+            let EventPayload::BeforeUnload { return_value } = &event.payload else {
+                panic!("the payload keeps its kind")
+            };
+            assert_eq!(return_value, expected, "{listeners}");
+        });
+    }
 }
 
 #[test]
@@ -323,10 +369,8 @@ fn noncancelable_beforeunload_still_records_the_handler_result() {
             .vm()
             .eval("window.onbeforeunload = e => { globalThis.saved = e; return 'x'; };")
             .unwrap();
-        let mut event = DispatchEvent::new("beforeunload", window);
+        let mut event = before_unload(window);
         event.cancelable = false;
-        event.bubbles = false;
-        event.payload = EventPayload::BeforeUnload;
         let active = engine.active_document();
         assert!(script_dispatch_event(engine, &mut event, ctx, active));
         check(

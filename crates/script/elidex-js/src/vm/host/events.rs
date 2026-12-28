@@ -163,7 +163,7 @@ impl VmInner {
         g.stack
             .extend([JsValue::Object(target), JsValue::Object(current)]);
         let interface = match &event.payload {
-            EventPayload::BeforeUnload => EventInterface::BeforeUnload(g.well_known.empty),
+            EventPayload::BeforeUnload { .. } => EventInterface::BeforeUnload(g.well_known.empty),
             EventPayload::Storage { .. } => EventInterface::Storage,
             EventPayload::Transition(_) => EventInterface::Transition,
             EventPayload::Animation(_) => EventInterface::Animation,

@@ -5,9 +5,10 @@ use elidex_script_session::HostDriver;
 
 use super::load::{load_iframe, IframeSource};
 use super::types::{
-    BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext, OutOfProcessIframe,
+    BrowserToIframe, FrameAnswer, IframeEntry, IframeHandle, IframeLoadContext, OutOfProcessIframe,
 };
 use super::IframeRegistry;
+use crate::ipc::UnloadPurpose;
 
 /// Reconcile the iframe registry against the live document tree (§4.3.8).
 ///
@@ -122,20 +123,36 @@ fn release_frame_focus(state: &mut crate::content::ContentState, entity: Entity)
     }
 }
 
+/// What the documents of the frames answered to `beforeunload`. The frame threads whose
+/// document wants a prompt stand still until this is dropped. While it lives, this thread
+/// must run no script and must not wait for a frame thread.
+#[must_use]
+#[derive(Default)]
+pub(in crate::content) struct FramesAsked {
+    /// Whether the document of a frame wants a prompt.
+    pub(in crate::content) wants_prompt: bool,
+    /// The ends that hold the threads.
+    _held: Vec<crossbeam_channel::Sender<std::convert::Infallible>>,
+}
+
 /// Ask the documents of the frames in the document of `parent` whether they can be
 /// unloaded (HTML §7.4.2.4 *checking if unloading is canceled*, steps 7 and 8), in tree
 /// order. Every one of them is asked. Returns when every one has answered.
 pub(in crate::content) fn ask_documents_to_unload(
     iframes: &mut IframeRegistry,
     parent: &crate::PipelineResult,
-) {
-    ask_frames_to_unload(iframes, &parent.dom, &connected_iframes(parent));
+) -> FramesAsked {
+    ask_frames_to_unload(iframes, &parent.dom, &connected_iframes(parent))
 }
 
 /// `beforeunload` at the documents of those of `frames` that are registered and still
 /// connected. A frame thread answers on a channel of its own, so the parent handles no
-/// other message while it waits. A thread that has ended counts as done.
-fn ask_frames_to_unload(iframes: &mut IframeRegistry, dom: &elidex_ecs::EcsDom, frames: &[Entity]) {
+/// other message while it waits. A thread that ends without an answer wants no prompt.
+fn ask_frames_to_unload(
+    iframes: &mut IframeRegistry,
+    dom: &elidex_ecs::EcsDom,
+    frames: &[Entity],
+) -> FramesAsked {
     let mut answers = Vec::new();
     for &entity in frames {
         let Some(entry) = iframes.current_mut(dom, entity) else {
@@ -152,17 +169,28 @@ fn ask_frames_to_unload(iframes: &mut IframeRegistry, dom: &elidex_ecs::EcsDom, 
             }
         }
     }
+    let mut wants_prompt = false;
     for &entity in frames {
         if let Some(IframeEntry {
             handle: IframeHandle::InProcess(ip),
             ..
         }) = iframes.current_mut(dom, entity)
         {
-            ip.pipeline.fire_beforeunload();
+            wants_prompt |= ip.pipeline.fire_beforeunload();
+            // The document may stay, as its listener left it.
+            ip.needs_render = true;
         }
     }
+    let mut held = Vec::new();
     for answered in answers {
-        let _ = answered.recv();
+        if let Ok(FrameAnswer::WantsPrompt(end)) = answered.recv() {
+            wants_prompt = true;
+            held.push(end);
+        }
+    }
+    FramesAsked {
+        wants_prompt,
+        _held: held,
     }
 }
 
@@ -311,14 +339,20 @@ fn try_load_iframe_entity(
     state.iframes.remove_lazy_pending(entity);
     // HTML §7.4.2.2 *navigate* step 25.1 asks the frame's document and the documents in it.
     // Frames in frames are not loaded (`#11-nested-iframe-loading`), so that is the frame alone.
-    ask_frames_to_unload(&mut state.iframes, &state.pipeline.dom, &[entity]);
+    // The scheme of the URL does not matter as it does at the top level: a frame gets an error
+    // document for each scheme that is not fetched, so its document would be unloaded.
+    let asked = ask_frames_to_unload(&mut state.iframes, &state.pipeline.dom, &[entity]);
+    let refused = asked.wants_prompt && !state.ask_user(UnloadPurpose::Navigation);
+    // A held thread goes on before the load, which can run scripts, and before the unload,
+    // which waits for the thread.
+    drop(asked);
+    if refused {
+        keep_document(state, entity, &data);
+        return;
+    }
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
     let Some(entry) = load_iframe(source, &data, &ctx) else {
-        // The frame keeps its document, and these attributes have been processed.
-        if let Some(kept) = state.iframes.get_mut(entity) {
-            kept.loaded_src.clone_from(&data.src);
-            kept.loaded_srcdoc.clone_from(&data.srcdoc);
-        }
+        keep_document(state, entity, &data);
         return;
     };
     // Keep the navigable while this connection changes documents.
@@ -327,6 +361,19 @@ fn try_load_iframe_entity(
         release_frame_focus(state, entity);
     }
     register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
+}
+
+/// The frame at `entity` keeps its document, because the answer to the request makes none or
+/// the user chose to stay. The attributes in `data` have been processed.
+fn keep_document(
+    state: &mut crate::content::ContentState,
+    entity: Entity,
+    data: &elidex_ecs::IframeData,
+) {
+    if let Some(kept) = state.iframes.get_mut(entity) {
+        kept.loaded_src.clone_from(&data.src);
+        kept.loaded_srcdoc.clone_from(&data.srcdoc);
+    }
 }
 
 /// Walk the DOM tree and load any `<iframe>` elements found during initial parse.
@@ -417,7 +464,8 @@ pub(in crate::content) fn find_iframe_by_name(
 /// Navigate an iframe to a new URL.
 ///
 /// Asks the frame's document (`beforeunload`), loads the URL, unloads the old document and
-/// registers the new one. If the answer makes no document, the old document stays.
+/// registers the new one. If the answer makes no document or the user refuses, the old
+/// document stays.
 pub(in crate::content) fn navigate_iframe(
     state: &mut crate::content::ContentState,
     iframe_entity: Entity,
