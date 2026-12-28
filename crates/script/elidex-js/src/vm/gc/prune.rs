@@ -510,9 +510,7 @@ impl VmInner {
                 .event_source_states
                 .iter()
                 .filter_map(|(obj_id, state)| {
-                    if bit_get(marks, obj_id.0)
-                        || hd.sse_conn_to_object.get(&state.conn_id) != Some(obj_id)
-                    {
+                    if bit_get(marks, obj_id.0) || !hd.owns_event_source(state.conn_id, *obj_id) {
                         None
                     } else {
                         Some(state.conn_id)

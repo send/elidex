@@ -193,7 +193,7 @@ impl KeepaliveClass {
                     .and_then(|hd| {
                         hd.event_source_states
                             .get(&target)
-                            .filter(|s| hd.sse_conn_to_object.get(&s.conn_id) == Some(&target))
+                            .filter(|s| hd.owns_event_source(s.conn_id, target))
                     })
                     .map(|s| (s.ready_state, s.conn_id))
                 else {

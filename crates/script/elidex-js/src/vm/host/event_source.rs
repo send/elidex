@@ -429,7 +429,7 @@ fn native_es_close(
             let _ = state.transition_to(elidex_api_ws::SseReadyState::Closed);
         }
         let conn_id = state.conn_id;
-        let routed = hd.sse_conn_to_object.get(&conn_id) == Some(&id);
+        let routed = hd.owns_event_source(conn_id, id);
         (!was_terminal && routed, conn_id)
     };
     if !should_close {

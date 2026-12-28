@@ -3,7 +3,7 @@
 //! [`BinaryType`], [`WebSocketState`], [`EventSourceState`] and their
 //! `readyState` state machines and document teardown.
 
-use super::super::super::value::StringId;
+use super::super::super::value::{ObjectId, StringId};
 use super::HostData;
 
 /// `WebSocket.binaryType` enum (WHATWG WebSockets §9.3).
@@ -126,6 +126,11 @@ impl EventSourceState {
 }
 
 impl HostData {
+    /// A weak route only confirms ownership. It never roots a wrapper.
+    pub(crate) fn owns_event_source(&self, conn_id: u64, target: ObjectId) -> bool {
+        self.sse_conn_to_object.get(&conn_id) == Some(&target)
+    }
+
     pub(crate) fn realtime_client<'a>(
         &'a self,
         installed: Option<&'a elidex_net::broker::NetworkHandle>,
