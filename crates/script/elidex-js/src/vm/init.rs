@@ -206,7 +206,8 @@ impl Vm {
                 objects: Vec::new(),
                 free_objects: Vec::new(),
                 compiled_functions: Vec::new(),
-                script_sources: Vec::new(),
+                scripts: Vec::new(),
+                job_script: None,
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,
@@ -249,7 +250,7 @@ impl Vm {
                 saved_completion_stack: Vec::new(),
                 #[cfg(test)]
                 console_lines: Vec::new(),
-                current_exception: JsValue::Undefined,
+                current_exception: (JsValue::Undefined, super::value::ThrowScript::UNSET),
                 rng_state: {
                     // Seed from OS-RNG via RandomState so each Vm gets a
                     // unique sequence without requiring `rand`.

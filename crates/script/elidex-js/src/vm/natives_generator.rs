@@ -10,7 +10,8 @@ use super::natives_promise::Settle;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     FrameCompletion, GeneratorStatus, JsValue, NativeContext, Object, ObjectId, ObjectKind,
-    PropertyKey, PropertyStorage, PropertyValue, ReactionOwner, SuspendedFrame, VmError,
+    PropertyKey, PropertyStorage, PropertyValue, ReactionOwner, SuspendedFrame, ThrowScript,
+    VmError,
 };
 use super::VmInner;
 
@@ -25,6 +26,8 @@ use super::VmInner;
 /// [`VmInner::resume_generator`].
 ///
 /// Semantics captured here:
+/// - For a coroutine with a wrapper, subscribe the continuation steps to the
+///   awaited Promise, while the frame still runs (Await step 7).
 /// - Pop the current frame out of `vm.frames` and drain its stack slice.
 /// - Close every open upvalue pointing at this frame's locals (save the
 ///   `(uv_id, slot)` pairs so `resume_generator` can reopen).
@@ -49,7 +52,27 @@ pub(crate) fn op_yield_suspend(
     // in the live frame, including raw yields routed through the current
     // async driver. Synchronous generators pass their values through.
     let value = if async_wrapper(vm, gen_id).is_some() {
-        JsValue::Object(super::natives_promise_resolve::promise_resolve(vm, value)?)
+        let awaited = super::natives_promise_resolve::promise_resolve(vm, value)?;
+        // PerformPromiseThen (step 7) runs while this frame is the running
+        // execution context, so the reactions get its script.
+        //
+        // The Promise is held only by a Rust local here, and each step only
+        // by one until `subscribe_then` has attached both to it.  A
+        // collection in this window would reclaim them, so GC is off for the
+        // allocations and the subscription.
+        let saved_gc_enabled = vm.gc_enabled;
+        vm.gc_enabled = false;
+        let fulfill_step = alloc_async_step(vm, gen_id, false);
+        let reject_step = alloc_async_step(vm, gen_id, true);
+        super::natives_promise_reaction::subscribe_then(
+            vm,
+            awaited,
+            fulfill_step,
+            reject_step,
+            ReactionOwner::AsyncFunction { gen: gen_id },
+        );
+        vm.gc_enabled = saved_gc_enabled;
+        JsValue::Object(awaited)
     } else {
         value
     };
@@ -266,7 +289,7 @@ impl VmInner {
                 (GeneratorStatus::Completed, FrameCompletion::Return(v)) => {
                     return Ok((v, true));
                 }
-                (GeneratorStatus::Completed, FrameCompletion::Throw(e)) => {
+                (GeneratorStatus::Completed, FrameCompletion::Throw(e, _)) => {
                     // ECMA-262 §27.8.3.4 GeneratorResumeAbrupt step 3: the
                     // completion itself.
                     return Err(VmError::throw(e));
@@ -284,7 +307,7 @@ impl VmInner {
                     state.suspended = None;
                     return Ok((v, true));
                 }
-                (GeneratorStatus::SuspendedStart, FrameCompletion::Throw(e)) => {
+                (GeneratorStatus::SuspendedStart, FrameCompletion::Throw(e, _)) => {
                     state.status = GeneratorStatus::Completed;
                     state.suspended = None;
                     return Err(VmError::throw(e));
@@ -369,10 +392,11 @@ impl VmInner {
                     return Ok((v, true));
                 }
             }
-            FrameCompletion::Throw(reason) => {
+            FrameCompletion::Throw(reason, _) => {
                 self.frames.push(frame);
+                let script = self.active_script();
                 let entry_frames_post = self.frames.len() - 1;
-                if !self.handle_exception(reason, entry_frames_post) {
+                if !self.handle_exception(reason, script, entry_frames_post) {
                     // No handler — frame was left in place
                     // (handle_exception stops at entry_frame_depth).
                     // Clean up the frame properly: close any upvalues
@@ -393,7 +417,7 @@ impl VmInner {
                     self.stack.truncate(new_base);
                     self.frames.pop();
                     mark_completed(self);
-                    return Err(VmError::throw(reason));
+                    return Err(VmError::throw(reason).or_script(script));
                 }
             }
         }
@@ -563,7 +587,8 @@ pub(super) fn native_generator_throw(
         ));
     }
     let reason = args.first().copied().unwrap_or(JsValue::Undefined);
-    ctx.vm.resume_sync(gen_id, FrameCompletion::Throw(reason))
+    ctx.vm
+        .resume_sync(gen_id, FrameCompletion::Throw(reason, ThrowScript::UNSET))
 }
 
 // ---------------------------------------------------------------------------
@@ -574,10 +599,10 @@ pub(super) fn native_generator_throw(
 /// function call site, and subsequently by Promise `.then` continuations
 /// attached to each awaited Promise.
 ///
-/// On yield: treat the yielded value as a Promise, subscribe continuation
-/// steps (`AsyncDriverStep { is_throw: false/true }`) for fulfil/reject.
+/// On suspension: nothing left to do ([`op_yield_suspend`] has subscribed the
+/// continuation steps, `AsyncDriverStep { is_throw: false/true }`).
 ///
-/// On return: resolve the wrapper Promise with the final return value.
+/// On return: nothing left to do ([`resolve_async_wrapper`] has run).
 ///
 /// On throw: reject the wrapper Promise with the thrown reason.
 pub(crate) fn drive_async_coroutine(
@@ -588,7 +613,7 @@ pub(crate) fn drive_async_coroutine(
 ) -> Result<(), VmError> {
     // Resume: either with a value (from fulfill) or a throw (from reject).
     let completion = if is_throw {
-        FrameCompletion::Throw(value)
+        FrameCompletion::Throw(value, ThrowScript::UNSET)
     } else {
         FrameCompletion::Normal(value)
     };
@@ -602,47 +627,24 @@ pub(crate) fn drive_async_coroutine(
         return result.map(|_| ());
     };
 
-    match result {
-        Ok((yielded_value, false)) => {
-            // The live frame already performed PromiseResolve.
-            // `AsyncDriverStep` dispatch in `interpreter_call.rs` does not
-            // save/restore `gc_enabled` (user JS inside the resumed body
-            // needs GC to keep running), so the intervening allocations
-            // below could observe a collection cycle between the first
-            // `alloc_async_step` and the call to `subscribe_then`.  The
-            // first step would then exist only as an `ObjectId` in a Rust
-            // local — not a GC root — and be reclaimed.  Disable GC for
-            // the allocation + linkage window and restore on exit; once
-            // `subscribe_then` has attached the step to the awaited
-            // promise's reaction list, normal reachability takes over.
-            let JsValue::Object(awaited) = yielded_value else {
-                return Err(VmError::internal("missing awaited promise"));
-            };
-            // Attach fulfil + reject continuation steps.
-            let saved_gc_enabled = vm.gc_enabled;
-            vm.gc_enabled = false;
-            let fulfill_step = alloc_async_step(vm, gen_id, false);
-            let reject_step = alloc_async_step(vm, gen_id, true);
-            super::natives_promise_reaction::subscribe_then(
-                vm,
-                awaited,
-                fulfill_step,
-                reject_step,
-                ReactionOwner::AsyncFunction { gen: gen_id },
-            );
-            vm.gc_enabled = saved_gc_enabled;
-        }
-        Ok((return_value, true)) => {
-            let _ = super::natives_promise::settle_promise(vm, wrapper, false, return_value);
-        }
-        Err(e) => {
-            let reason = vm.vm_error_to_thrown(&e);
-            // AsyncBlockStart step 1.h's channel, through the resolver's gate
-            // (the same rejection as `reject_async_wrapper`).
-            let _ = super::natives_promise::settle_promise_gated(vm, wrapper, true, reason);
-        }
+    if let Err(e) = result {
+        // AsyncBlockStart step 1.h's channel, through the resolver's gate
+        // (the same rejection as `reject_async_wrapper`).
+        let _ = super::natives_promise::reject_with_error(vm, wrapper, &e);
     }
     Ok(())
+}
+
+/// Resolve the wrapper of coroutine `gen_id`, if it has one, with the value that
+/// its body returns.  The frame of the body is still there: the first run of the
+/// body has the context of the async function below its own (ECMA-262
+/// AsyncFunctionStart, §27.10.5.1, steps 2-4), so after AsyncBlockStart 1.e the
+/// script of the function is still the active one.  Nothing thrown here enters
+/// the body: a failing `then` getter rejects the wrapper.
+pub(super) fn resolve_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, value: JsValue) {
+    if let Some(wrapper) = async_wrapper(vm, gen_id) {
+        let _ = super::natives_promise::settle_promise(vm, wrapper, false, value);
+    }
 }
 
 /// The wrapper promise of async coroutine `gen_id`; `None` for a
@@ -656,15 +658,15 @@ fn async_wrapper(vm: &VmInner, gen_id: ObjectId) -> Option<ObjectId> {
 
 /// The async-function owner's sink of a failed reaction step (plan P0a-1
 /// §5.5, `ReactionOwner::AsyncFunction`): reject `gen_id`'s wrapper with
-/// `reason`; the generator stays suspended and is not resumed.  A `gen_id`
+/// `error`; the generator stays suspended and is not resumed.  A `gen_id`
 /// without a wrapper (not an async coroutine) answers
 /// [`Settle::AlreadyFinal`]: nothing was settled, so the caller reports the
 /// error (the fail-safe direction for a case no subscriber reaches).
-pub(crate) fn reject_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, reason: JsValue) -> Settle {
+pub(crate) fn reject_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, error: &VmError) -> Settle {
     match async_wrapper(vm, gen_id) {
         // AsyncBlockStart step 1.h's channel, through the resolver's gate
         // (the same rejection as `drive_async_coroutine`'s `Err` arm).
-        Some(wrapper) => super::natives_promise::settle_promise_gated(vm, wrapper, true, reason),
+        Some(wrapper) => super::natives_promise::reject_with_error(vm, wrapper, error),
         None => Settle::AlreadyFinal,
     }
 }
@@ -686,12 +688,12 @@ fn alloc_async_step(vm: &mut VmInner, gen: ObjectId, is_throw: bool) -> ObjectId
 /// function's return value).
 ///
 /// The coroutine is rooted on the VM stack for the whole initial drive —
-/// once the body suspends its frame has left `frames`, and
-/// `drive_async_coroutine` allocates (the Promise wrapping a non-Promise
-/// `await` operand; the Error object for a non-`ThrowValue` abrupt
+/// after an abrupt completion its frame has left `frames`, and
+/// `drive_async_coroutine` allocates (the Error object for a non-`ThrowValue`
 /// completion) while the coroutine and its wrapper are otherwise held only
-/// by Rust locals.  After a suspension the coroutine is reachable through
-/// the continuation steps subscribed to the awaited Promise.
+/// by Rust locals.  At a suspension [`op_yield_suspend`] subscribes the
+/// continuation steps to the awaited Promise before the frame leaves
+/// `frames`; the coroutine is then reachable through them.
 pub(crate) fn make_async_coroutine_and_drive(
     vm: &mut VmInner,
     gen_id: ObjectId,

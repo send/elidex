@@ -60,7 +60,7 @@ impl VmInner {
             frames: &self.frames,
             completion_value: self.completion_value,
             saved_completion_stack: &self.saved_completion_stack,
-            current_exception: self.current_exception,
+            current_exception: self.current_exception.0,
             regexp_protocols: &self.regexp_protocols,
             regexp_flag_getters: &self.regexp_flag_getters,
             error_proto_roots: &self.error_prototypes,

@@ -33,8 +33,8 @@ fn finish(
     let outcome = match result {
         Ok(o) => o,
         Err(e) => {
-            let reason = ctx.vm.vm_error_to_thrown(&e);
-            CacheDelivery::Reject(reason)
+            let script = ctx.vm.script_of(&e).into();
+            CacheDelivery::Reject(ctx.vm.vm_error_to_thrown(&e), script)
         }
     };
     Ok(super::settle_async(ctx.vm, outcome))
