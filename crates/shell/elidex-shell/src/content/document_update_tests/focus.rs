@@ -153,11 +153,51 @@ fn a_focus_that_the_page_takes_back_leaves_the_frame_without_it() {
         CssColor::RED
     ));
     let id = id_of(&state, entity(&state, "f"));
-    for update in sent(&browser) {
-        for list in changes_of(&update, &id).into_iter().flatten() {
-            assert!(!has_rect(list, CssColor::RED));
-        }
-    }
+    let updates = sent(&browser);
+    let lists: Vec<_> = updates
+        .iter()
+        .flat_map(|update| changes_of(update, &id))
+        .flatten()
+        .collect();
+    assert!(!lists.is_empty(), "{updates:?}");
+    assert!(lists.iter().all(|list| !has_rect(list, CssColor::RED)));
+}
+
+/// U15: a control in the frame has the focus. In one turn the observer of the page focuses
+/// a button of the page, and the frame has an update of its own.
+#[test]
+fn a_focus_that_an_observer_of_the_page_takes_is_gone_from_the_frame_in_the_same_turn() {
+    let (mut state, browser) = page(&format!(
+        "<style>body {{ margin: 0 }} iframe {{ display: block }}</style>
+         <iframe id=f srcdoc='{FOCUS_RED}'></iframe><button id=b>b</button>"
+    ));
+    click(&mut state, 5.0, 5.0);
+    super::settle(&mut state, &browser);
+    assert!(focused(child(&mut state, "f")).is_some(), "precondition");
+    let active = log("' + document.activeElement.tagName + '");
+    eval(
+        child(&mut state, "f"),
+        &format!(
+            "localStorage.setItem('log', '');
+             new ResizeObserver(() => {{ {active} }}).observe(document.getElementById('i'));"
+        ),
+    );
+    eval(
+        &mut state.pipeline,
+        "const b = document.getElementById('b');
+         new IntersectionObserver(() => b.focus()).observe(b);",
+    );
+    turn(&mut state);
+
+    assert_eq!(focused(&state.pipeline), Some(entity(&state, "b")));
+    assert_eq!(focused(child(&mut state, "f")), None);
+    assert_log(&mut state.pipeline, "BODY;");
+    let updates = sent(&browser);
+    let id = id_of(&state, entity(&state, "f"));
+    let [Some(list)] = changes_of(&updates[0], &id)[..] else {
+        panic!("{updates:?}");
+    };
+    assert!(!has_rect(list, CssColor::RED));
 }
 
 /// U11: the `blur` of a disabled button focuses a second one and disables it.

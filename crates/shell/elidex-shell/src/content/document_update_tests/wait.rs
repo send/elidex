@@ -173,6 +173,53 @@ fn an_animation_in_a_frame_updates_the_frame_at_each_frame_interval() {
     }
 }
 
+/// U16: a frame below a shadow root that is attached to its host but not among the host's
+/// children. The page is connected to it and the wait counts it, so it has to be updated.
+#[test]
+fn a_frame_below_a_physically_detached_shadow_root_is_updated_and_then_idle() {
+    let (mut state, _browser) = page("<section id=host></section>");
+    eval(
+        &mut state.pipeline,
+        "globalThis.r = document.getElementById('host').attachShadow({ mode: 'open' })",
+    );
+    let dom = &mut state.pipeline.dom;
+    let host = dom.find_by_id(state.pipeline.document, "host").unwrap();
+    let root = dom.get_shadow_root(host).unwrap();
+    assert!(dom.remove_child(host, root));
+    eval(
+        &mut state.pipeline,
+        "const f = document.createElement('iframe'); f.srcdoc = '<p>x</p>'; r.appendChild(f)",
+    );
+    state.page_changed();
+    for _ in 0..4 {
+        turn(&mut state);
+    }
+    assert!(state.iframes.iter().next().is_some(), "precondition");
+    assert!(take_updates(&mut state).1 > 0);
+    turn(&mut state);
+
+    assert_eq!(take_updates(&mut state), (0, 0));
+    assert_eq!(wait(&mut state), DEFAULT_POLL_INTERVAL);
+}
+
+/// U17: script of a settled frame scrolls its window and changes nothing else.
+#[test]
+fn a_scroll_by_script_of_a_frame_updates_the_frame_once() {
+    let (mut state, _browser) =
+        page("<iframe id=f srcdoc='<div style=\"height:3000px\">x</div>'></iframe>");
+    eval(child(&mut state, "f"), "window.scrollTo(0, 100)");
+    turn(&mut state);
+
+    assert_eq!(take_updates(&mut state), (0, 1));
+    assert!(child(&mut state, "f").display_list.iter().any(|item| {
+        matches!(item, elidex_render::DisplayItem::PushScrollOffset { scroll_offset }
+            if scroll_offset.y == 100.0)
+    }));
+    turn(&mut state);
+    assert_eq!(take_updates(&mut state), (0, 0));
+    assert_eq!(wait(&mut state), DEFAULT_POLL_INTERVAL);
+}
+
 /// U1: the version, a scroll by script and a canvas draw answer alike to both questions.
 #[test]
 fn render_changed_and_needs_update_give_the_same_answer() {

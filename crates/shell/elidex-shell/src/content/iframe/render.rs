@@ -5,13 +5,32 @@ use std::sync::Arc;
 use elidex_ecs::Entity;
 use elidex_script_session::HostDriver;
 
-use super::types::IframeHandle;
+use super::types::{IframeEntry, IframeHandle};
 use super::IframeRegistry;
 use crate::content::ContentState;
 use crate::PipelineResult;
 
-/// The current frames of this thread that `wanted` selects, in the shadow-including tree
-/// order of their elements (HTML §8.1.7.3 "update the rendering" step 2).
+/// The position in the shadow-including tree order of the page of a current frame of this
+/// thread that `wanted` selects. The wait and the updates both ask here, so no frame is
+/// waited for that is not updated.
+fn position(
+    page: &PipelineResult,
+    entity: Entity,
+    entry: &IframeEntry,
+    wanted: impl Fn(&PipelineResult) -> bool,
+) -> Option<Vec<usize>> {
+    match &entry.handle {
+        IframeHandle::InProcess(ip)
+            if wanted(&ip.pipeline) && entry.is_current(&page.dom, entity) =>
+        {
+            crate::animation::document_order_key(&page.dom, page.document, entity)
+        }
+        _ => None,
+    }
+}
+
+/// The frames that have a [`position`], in that order (HTML §8.1.7.3 "update the rendering"
+/// step 2).
 fn frames_in_tree_order<'a>(
     page: &PipelineResult,
     iframes: &'a mut IframeRegistry,
@@ -20,16 +39,10 @@ fn frames_in_tree_order<'a>(
     let mut frames: Vec<_> = iframes
         .iter_mut()
         .filter_map(|(&entity, entry)| {
-            if !entry.is_current(&page.dom, entity) {
-                return None;
-            }
+            let key = position(page, entity, entry, &wanted)?;
             let IframeHandle::InProcess(ip) = &mut entry.handle else {
                 return None;
             };
-            if !wanted(&ip.pipeline) {
-                return None;
-            }
-            let key = crate::animation::document_order_key(&page.dom, page.document, entity)?;
             Some((key, entity, &mut ip.pipeline))
         })
         .collect();
@@ -64,8 +77,7 @@ pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
 /// Whether a current frame of this thread needs an update.
 pub(in crate::content) fn any_iframe_needs_update(state: &ContentState) -> bool {
     state.iframes.iter().any(|(&entity, entry)| {
-        matches!(&entry.handle, IframeHandle::InProcess(ip) if ip.pipeline.needs_update())
-            && entry.is_current(&state.pipeline.dom, entity)
+        position(&state.pipeline, entity, entry, PipelineResult::needs_update).is_some()
     })
 }
 

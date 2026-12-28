@@ -25,7 +25,7 @@ V1 to V7 and their pairs are in §2 of the umbrella. This PR is about V4 (order)
 | | Fact | Where it is kept | Meets |
 |---|---|---|---|
 | P1 | An update clears its flag before it settles, and writes the version after its paint | `crate::settle_before_paint` clears `update_due` as its first statement; the two updates, `crate::re_render` and `ContentState::re_render`, write `listed_version` directly after their paint, where the page writes `last_render_dom_version` today | V7: a reason raised after the start of the settling stays; V6: the version is the one of the list |
-| P2 | Script that runs outside a turn runs in `PipelineResult::with_baseline` (NEW) | one function: baseline, the script, the comparison into `update_due` | V7: the form values and the focus have no version |
+| P2 | Script outside a turn leaves its reason in one of three ways: the caller ends with `page_changed`; it runs in `PipelineResult::with_baseline` (NEW), which compares; or, for input that was routed to a frame, the flag of the frame is raised | §5.1 to §5.3 name the way of each caller | V7: the form values and the focus have no version |
 | P3 | The time of the last frame is written where it is today, and nowhere else | step 5 of `pump_turn_within`: once if `update_documents` updated something, once if a frame thread was admitted | the later clock of `docs/plans/2026-12-vm-animation-frame-callbacks.md` replaces both |
 
 - **P1 and the style pass.** `paint` runs no script, but it changes the tree: the style pass takes `::before` and `::after` out and puts them in again, and `EcsDom::advance_descendants_version` moves the version of the ancestors for that edit too. So the version is read after the paint. A version from before it would make every document with generated content ask for an update for ever, and with a paused CSS animation it would also cascade again each time.
@@ -86,12 +86,10 @@ fn update_documents(&mut self) -> bool {
     let page = self.pipeline.needs_update();
     if page {
         self.re_render();
-    } else {
-        reconcile_focused_iframe(self);
-        if self.wheel_scrolled {
-            self.after_list(false);
-        }
+    } else if self.wheel_scrolled {
+        self.after_list(false);
     }
+    reconcile_focused_iframe(self);
     iframe::render_frames(self) | page
 }
 
@@ -105,7 +103,7 @@ fn page_changed(&mut self) {
 - `update_documents` does not send. Its callers send afterwards, as today: a click sends after its navigations were drained.
 - It writes no time. **The first statement of its body is where the frame clock of the animation frame plan (not on main yet) goes in**; nothing else has to move for it.
 - **`#11-input-renders-once-per-message`** later changes "an input handler sets the flag and calls `update_documents`" to "only sets the flag". That is the body of `page_changed`, once.
-- `re_render` keeps its order. It loses three things: the call of `re_render_all_iframes`; the second list at its end, because a change by the observers or by a `load` listener in the rescan is now a reason that stays; and the first of the two calls of `reconcile_focused_iframe`. The call after the settling sees what a script moved and what the focus fixup moved, and both come before any frame updates. Without an update of the page the same call stands in `update_documents`: a click in a frame can end with the page's focus where it was, because a `blur` listener of the page took it back. The page then has no reason to update, and the frame has to lose the focus that the click gave it.
+- `re_render` keeps its order. It loses three things: the call of `re_render_all_iframes`; the second list at its end, because a change by the observers or by a `load` listener in the rescan is now a reason that stays; and both calls of `reconcile_focused_iframe`. The one call stands in `update_documents`, after what the page does and directly before the frames, so it sees what a script, the focus fixup and a layout observer moved. It also runs without an update of the page: a click in a frame can end with the page's focus where it was, because a `blur` listener of the page took it back. The page then has no reason to update, and the frame has to lose the focus that the click gave it.
 - `after_list(tree_changed)` (NEW) is the tail of today's `re_render`: clear `wheel_scrolled`, deliver the page's layout observations, rescan if the tree changed, load near lazy frames. `re_render` passes whether `listed_version` is another one than before this update. After a wheel it is `false`: a page whose tree changed needs an update, which is the other branch.
 - `render_frames` (NEW, `content/iframe/render.rs`): the current frames of this thread that need an update, in the order of `document_order_key`; `update_frame`; record `Shows`. It shares the selection and the order with `advance_document_animation_frames` through one helper with a filter. It returns whether one updated.
 - `PipelineResult::update_frame` (NEW, `task_turn.rs`): `render_after_tasks`, then `deliver_layout_observations`. Frame threads call it in `render_and_send` in place of `render_after_tasks`. Whether the list is sent is asked after it (`ParentWaits`), so a held list does not hold back the update.
@@ -147,7 +145,7 @@ Taken on the base with `git grep -nP '\bre_render\s*\('`, `needs_render`, and `g
 |---|---|---|
 | `content/event_loop.rs`, step 5 | 1 | `update_documents` |
 | `content/event_handlers.rs`: a click of the page, release, move, leave, Tab, key | 6 | `page_changed` |
-| `content/event_handlers.rs`: a routed click, a routed key | 2 | `update_documents`; the routing runs in the page's `with_baseline` |
+| `content/event_handlers.rs`: a routed click, a routed key | 2 | `update_documents`. Of the page only the `set_focus` of a click runs script, in the page's `with_baseline`; a key runs none. The frame has its flag (§5.2) |
 | `content/ime.rs` | 2 | `page_changed` |
 | `content/message_dispatch.rs`: viewport, device facts, visibility | 3 | `page_changed` |
 | `content/navigation.rs`: a restored scroll of a new page; `same_document_step` | 2 | `page_changed` |
@@ -172,7 +170,8 @@ Taken on the base with `git grep -nP '\bre_render\s*\('`, `needs_render`, and `g
 
 | Script | What carries its changes |
 |---|---|
-| input, IME, form controls, `resize`, media queries, `visibilitychange` | `page_changed` after it |
+| input of the page, IME, form controls, `resize`, media queries, `visibilitychange` | `page_changed` after it |
+| a click or a key in a frame | in the page `with_baseline` around the `set_focus` of the click; in the frame its flag |
 | `popstate` in `same_document_step` | `page_changed` after it |
 | `hashchange` in `same_document_step` | `with_baseline`: it runs after the update |
 | `StorageEvent`, `IdbVersionChange`, the four `Sw` arms of `handle_message` | `with_baseline` |
@@ -226,6 +225,9 @@ Cells T1 to T24 and W1 to W3 of §9 of the umbrella, each with its mutant. T9's 
 | U12 | a page with background images; a resize observer makes no change and reads the layout | the list is built again in the same turn; page +0 in the next one | a read of the layout raises the flag |
 | U13 | the same page; the observer makes an element outside the document and reads the layout | one more update, then none | `settle_backgrounds` does not raise the flag |
 | U14 | a relative background URL; a `hashchange` listener calls `history.pushState` | page +1 in the next turn, with the images of the new base, then +0 | the comparison of a turn does not look at the base |
+| U15 | a control in the frame has the focus; in one turn an observer of the page focuses a button there, and the frame has an update of its own | in the same turn the observer of the frame reads `<body>` as the active element, and the list of the frame is without the focus | the focus is compared before the observers of the page |
+| U16 | a frame below a shadow root that is attached to its host but not among its children | the frame is updated; then +0, and the wait is the poll interval | the wait counts a frame that the updates leave out |
+| U17 | script of a settled frame scrolls its window | frame +1 with the new offset in its list, then +0 | `update_frame` does not take the scroll |
 
 **Tests that change**
 - `in_process_iframe_late_needs_render_skips_idle_wait` states the zero wait. It becomes `a_frame_that_needs_an_update_waits_for_the_next_frame`: above zero, at most the frame interval; after one turn the frame needs nothing.
@@ -241,7 +243,7 @@ Cells T1 to T24 and W1 to W3 of §9 of the umbrella, each with its mutant. T9's 
 - §6.2 "The wait", last sentence. New: "A reason that is left (`needs_update`) is also one of the conditions for taking the next frame." And one sentence more: a reason that is left does not wake the loop earlier, but a turn that something else wakes serves it.
 - §9, T6: the expected column says "with no other reason to wake, the next update comes after the interval".
 - §6.2 "The version": written in both updates after the paint, `crate::re_render` and `ContentState::re_render`, because the unload prompt split settling and painting. A paint alone is no update and writes nothing.
-- §6.1 "Focus": one pass of `reconcile_focused_iframe`, not two, and one also when the page does not update.
+- §6.1 "Focus": one pass of `reconcile_focused_iframe`, not two, after the layout observers of the page and directly before the frames, also when the page does not update.
 - §6.2: the focus fixup asks again after it ran (`focus_needs_fixup`).
 - §6.3: `has_unreported_target` reads the DOM only.
 

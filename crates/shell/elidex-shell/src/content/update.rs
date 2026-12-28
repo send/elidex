@@ -16,15 +16,15 @@ impl ContentState {
         let page = self.pipeline.needs_update();
         if page {
             self.re_render();
-        } else {
-            // A click in a frame can end with the focus of the page where it was, because a
-            // `blur` listener took it back. The page has nothing to update then, but the
-            // frame has to lose the focus that the click gave it.
-            event_handlers::reconcile_focused_iframe(self);
-            if self.wheel_scrolled {
-                self.after_list(false);
-            }
+        } else if self.wheel_scrolled {
+            self.after_list(false);
         }
+        // The focus of the page can have left the `<iframe>` element: by a script, by the
+        // focus fixup of the settling (HTML §8.1.7.3 "update the rendering" step 17) or by a
+        // layout observer. Also without an update: a `blur` listener of the page can take
+        // back the focus that a click in a frame moved. The frame loses its focus here,
+        // before its update, so its list in the same message is without it.
+        event_handlers::reconcile_focused_iframe(self);
         iframe::render_frames(self) | page
     }
 
@@ -84,12 +84,6 @@ impl ContentState {
             self.focusable_cache = None;
         }
 
-        // Script can have moved the focus of the page off the `<iframe>` element, and the
-        // focus fixup of the settling (HTML §8.1.7.3 "update the rendering" step 17) moves
-        // it if the element is no longer focusable. The frame then loses its focus here,
-        // before it is updated, so its list in the same message is without it.
-        event_handlers::reconcile_focused_iframe(self);
-
         self.after_list(tree_changed);
     }
 
@@ -112,9 +106,10 @@ impl ContentState {
     /// Choose the background images of the list. What script changed after the list was
     /// built waits for the next update. For a resize observer that is a defect against HTML
     /// §8.1.7.3 "update the rendering" step 16.2, which lays out again after the callbacks
-    /// of the same update (`#11-resize-observer-no-loop-back`). Script that only read the layout can have published
-    /// boxes that the list does not have; the list is then built again, without an update,
-    /// because a layout observer that reads in each call would have no last one.
+    /// of the same update (`#11-resize-observer-no-loop-back`). Script that only read the
+    /// layout can have published boxes that the list does not have; the list is then built
+    /// again, without an update, because a layout observer that reads in each call would
+    /// have no last one.
     fn settle_backgrounds(&mut self) {
         if self.pipeline.backgrounds.is_none() {
             return;
