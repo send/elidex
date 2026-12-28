@@ -665,7 +665,7 @@ impl NetworkHandle {
             }
             RendererToNetwork::WebSocketClose(id) => self.abandon(Some(Operation::WebSocket(*id))),
             RendererToNetwork::EventSourceClose(id) => {
-                self.abandon(Some(Operation::EventSource(*id)))
+                self.abandon(Some(Operation::EventSource(*id)));
             }
             RendererToNetwork::Shutdown => self.abandon(None),
             RendererToNetwork::CancelFetch(_) => {}

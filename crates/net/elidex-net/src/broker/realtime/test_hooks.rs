@@ -3,7 +3,6 @@ use crate::ws::WsCommandPort;
 impl NetworkHandle {
     /// Queue a synthetic retry task and probe whether its receiver authorized it.
     #[cfg(feature = "test-hooks")]
-    #[must_use]
     pub fn mock_retry_task(
         &self,
         id: u64,
