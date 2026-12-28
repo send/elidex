@@ -56,8 +56,12 @@ fn shift_descendants_inner(
     is_probe: bool,
 ) {
     let placement = elidex_ecs::Placement::from_probe(is_probe);
-    let mut stack = children.to_vec();
-    while let Some(child) = stack.pop() {
+    let mut stack: Vec<_> = children.iter().map(|&child| (child, delta)).collect();
+    while let Some((child, inherited)) = stack.pop() {
+        let delta = crate::positioned::descendant_shift(dom, child, inherited);
+        if delta == Vector::ZERO {
+            continue;
+        }
         let skip_shift = block_only
             && !crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display));
         if !skip_shift {
@@ -113,7 +117,8 @@ fn shift_descendants_inner(
             dom.fragment_tree_mut().shift_entity(child, delta);
         }
         // Always walk descendants regardless of block_only filter.
-        stack.extend(dom.composed_children(child));
+        let descendants = dom.composed_children(child);
+        stack.extend(descendants.into_iter().map(|node| (node, delta)));
     }
 }
 

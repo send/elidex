@@ -27,6 +27,7 @@ pub(crate) use elidex_plugin::Rect;
 use crate::{sanitize, try_get_style, MAX_LAYOUT_DEPTH};
 
 pub use column::{column_of, prepare_parents_in_columns, ColumnPart, ColumnPlace};
+pub(crate) use layout::descendant_shift;
 pub use layout::{
     containing_box_of, layout_absolutely_positioned, layout_positioned_children,
     lays_out_fixed_descendants, nodes_inside_containing_box,

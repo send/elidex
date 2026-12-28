@@ -116,6 +116,34 @@ fn contains_position(owner: &elidex_plugin::ComputedStyle, position: Position) -
     position != Position::Fixed || owner.has_transform
 }
 
+/// Viewport-fixed boxes follow the static position only on axes with two
+/// auto insets (CSS Position 3 §§2.1, 3.5.3). Match the owner used by layout
+/// until #11-fixed-box-in-positioned-box-ignores-outer-transform is resolved.
+pub(crate) fn descendant_shift(dom: &EcsDom, child: Entity, mut delta: Vector) -> Vector {
+    let Ok(style) = dom.world().get::<&elidex_plugin::ComputedStyle>(child) else {
+        return delta;
+    };
+    if style.position != Position::Fixed {
+        return delta;
+    }
+    // The first absolute containing block owns the fixed placement too.
+    let owner = containing_box_around(dom, child, Position::Absolute);
+    if owner.is_some_and(|node| {
+        dom.world()
+            .get::<&elidex_plugin::ComputedStyle>(node)
+            .is_ok_and(|owner| contains_position(&owner, style.position))
+    }) {
+        return delta;
+    }
+    if !style.left.is_auto() || !style.right.is_auto() {
+        delta.x = 0.;
+    }
+    if !style.top.is_auto() || !style.bottom.is_auto() {
+        delta.y = 0.;
+    }
+    delta
+}
+
 /// The box against which layout places a box with this `position` that `owner` lays out:
 /// `owner`, or `None` for the viewport or the initial containing block.
 fn containing_box(

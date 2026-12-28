@@ -62,6 +62,7 @@ fn shadow_absolute_and_fixed_are_collected() {
     let fixed = add(&mut dom, root, "div", style(Position::Fixed));
     layout(&mut dom);
     assert_eq!(origin(&dom, abs), origin(&dom, host));
+    assert_eq!(origin(&dom, fixed), Some(Point::ZERO));
     assert_eq!(
         collect_positioned_descendants(&dom, host),
         (vec![abs], vec![fixed])
@@ -228,4 +229,83 @@ fn positioned_edges_round_trip_through_the_containing_box_walk() {
             assert_eq!(ancestors.next(), Some(parent));
         }
     }
+}
+
+// CSS Position 3 §§2.1, 3.5.3. Two relative offsets must reach a viewport
+// fixed box only along an axis that uses its static position.
+fn fixed_origins(
+    shadow: bool,
+    transformed: bool,
+    offsets: [Dimension; 4],
+    moved: bool,
+) -> [Point; 3] {
+    let (mut dom, outer) = host();
+    if !moved {
+        let mut host_style = dom.world().get::<&mut ComputedStyle>(outer).unwrap();
+        host_style.left = Dimension::Length(0.);
+        host_style.top = Dimension::Length(0.);
+    }
+    let parent = if shadow {
+        dom.attach_shadow(outer, ShadowRootMode::Open).unwrap()
+    } else {
+        outer
+    };
+    let mut relative = style(Position::Relative);
+    relative.has_transform = transformed;
+    if moved {
+        relative.left = Dimension::Length(3.);
+        relative.top = Dimension::Length(5.);
+    }
+    let inner = add(&mut dom, parent, "div", relative);
+    let mut fixed_style = style(Position::Fixed);
+    [
+        fixed_style.left,
+        fixed_style.right,
+        fixed_style.top,
+        fixed_style.bottom,
+    ] = offsets;
+    let fixed = add(&mut dom, inner, "div", fixed_style);
+    let block = add(&mut dom, fixed, "div", style(Position::Static));
+    let text = dom.create_text_ownerless_fixture("word");
+    assert!(dom.append_child(block, text));
+    layout(&mut dom);
+    let flow = dom.world().get::<&elidex_ecs::InlineFlow>(text).unwrap();
+    let line = &flow.fragments[0].lines[0];
+    [
+        origin(&dom, fixed).unwrap(),
+        origin(&dom, block).unwrap(),
+        Point::new(line.runs[0].inline_start(), line.block_start),
+    ]
+}
+
+fn check_fixed_offsets(shadow: bool) {
+    use elidex_plugin::Dimension::Auto;
+    const ZERO: Dimension = Dimension::Length(0.);
+    for (transform, offsets, dx, dy) in [
+        (false, [ZERO, Auto, ZERO, Auto], 0., 0.),
+        (false, [Auto, Auto, Auto, Auto], 20., 16.),
+        (false, [ZERO, Auto, Auto, Auto], 0., 16.),
+        (false, [Auto, Auto, ZERO, Auto], 20., 0.),
+        (false, [Auto, ZERO, Auto, ZERO], 0., 0.),
+        (true, [ZERO, Auto, ZERO, Auto], 20., 16.),
+    ] {
+        let start = fixed_origins(shadow, transform, offsets.clone(), false);
+        let end = fixed_origins(shadow, transform, offsets, true);
+        for (from, to) in start.into_iter().zip(end) {
+            assert!(
+                approx_eq(to.x - from.x, dx) && approx_eq(to.y - from.y, dy),
+                "{from:?} → {to:?}, expected delta ({dx}, {dy})"
+            );
+        }
+    }
+}
+
+#[test]
+fn viewport_fixed_axes_and_contents_in_light_dom() {
+    check_fixed_offsets(false);
+}
+
+#[test]
+fn viewport_fixed_axes_and_contents_in_shadow_dom() {
+    check_fixed_offsets(true);
 }
