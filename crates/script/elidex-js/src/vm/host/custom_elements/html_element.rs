@@ -246,7 +246,7 @@ pub(crate) fn native_html_element_ctor(
 /// the sync-construct internal-create's prototype derivation. Pure
 /// mechanical mutation: the caller resolves and validates `proto_id`
 /// via [`resolve_validated_prototype`].
-pub(crate) fn set_wrapper_prototype(vm: &mut VmInner, wrapper_id: ObjectId, proto_id: ObjectId) {
+fn set_wrapper_prototype(vm: &mut VmInner, wrapper_id: ObjectId, proto_id: ObjectId) {
     vm.get_object_mut(wrapper_id).prototype = Some(proto_id);
 }
 

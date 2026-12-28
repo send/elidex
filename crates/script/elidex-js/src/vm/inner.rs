@@ -250,9 +250,7 @@ impl VmInner {
 
     /// Give a constructor's receiver its `[[ErrorData]]` slot, leaving its
     /// prototype alone (a subclass keeps newTarget's).  Only an `Ordinary`
-    /// receiver takes it: a derived constructor can hand over an object that
-    /// `do_new` did not allocate, such as an element under upgrade, whose kind
-    /// is its identity.
+    /// receiver takes it: any other kind is the identity of its object.
     pub(crate) fn promote_to_error(&mut self, obj_id: ObjectId) {
         let obj = self.get_object_mut(obj_id);
         if matches!(obj.kind, ObjectKind::Ordinary) {

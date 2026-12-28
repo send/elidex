@@ -72,20 +72,24 @@ fn the_constructor_gets_the_element() {
 /// object of its own, so step 11.4 throws, and the element is as it was.
 #[test]
 fn a_constructor_that_does_not_reach_html_element_fails_the_upgrade() {
-    for parent in [
-        "AbortController",
-        "Array",
-        "Blob",
-        "FileReader",
-        "Map",
-        "TypeError",
-        "URLSearchParams",
-        "class { constructor() { log.push(this === el); } }",
+    for (parent, arguments) in [
+        ("AbortController", ""),
+        ("Array", ""),
+        ("Blob", ""),
+        ("CountQueuingStrategy", "{ highWaterMark: 1 }"),
+        ("DOMException", ""),
+        ("DOMRect", ""),
+        ("FileReader", ""),
+        ("ImageData", "1, 1"),
+        ("Map", ""),
+        ("TypeError", ""),
+        ("URLSearchParams", ""),
+        ("class { constructor() { log.push(this === el); } }", ""),
     ] {
         let out = upgrade(
             &format!(
                 "class X extends HTMLElement {{ \
-                     constructor() {{ super(); log.push(this === el); }} }} \
+                     constructor() {{ super({arguments}); log.push(this === el); }} }} \
                  customElements.define('x-e', X); \
                  Object.setPrototypeOf(X, {parent})"
             ),
@@ -172,8 +176,9 @@ fn the_prototype_changes_in_super() {
     }
 }
 
-/// HTML §3.2.3 steps 12, 13 and 15: until the upgrade ends, the construction
-/// stack has the marker, so no second element of the class can be made.
+/// HTML §3.2.3 steps 12, 13 and 15: once a construction has taken the element,
+/// the construction stack has the marker until the upgrade ends, so the next
+/// construction of the class throws.
 #[test]
 fn another_element_of_the_class_cannot_be_constructed_during_the_upgrade() {
     for (constructor, expected) in [

@@ -340,8 +340,8 @@ impl VmInner {
         }
     }
 
-    /// Construct returns a new branded Event. A preallocated receiver can also
-    /// be a live upgrade wrapper or an earlier super() result. Never promote it.
+    /// Construct returns a new branded Event. A preallocated receiver gives only
+    /// its prototype.
     pub(super) fn typed_event(
         &mut self,
         construction: Option<(JsValue, super::super::value::CallMode)>,
