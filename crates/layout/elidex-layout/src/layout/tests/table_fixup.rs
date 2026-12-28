@@ -61,7 +61,7 @@ impl Page {
         node
     }
 
-    fn text(&mut self, parent: Entity, text: &str) -> Entity {
+    pub(super) fn text(&mut self, parent: Entity, text: &str) -> Entity {
         let node = self.dom.create_text_ownerless_fixture(text);
         assert!(self.dom.append_child(parent, node));
         node
@@ -110,7 +110,7 @@ impl Page {
     }
 
     /// A `contents` slot with this name in `parent`.
-    fn slot(&mut self, parent: Entity, name: &str) -> Entity {
+    pub(super) fn slot(&mut self, parent: Entity, name: &str) -> Entity {
         let slot = self
             .dom
             .create_element_ownerless_fixture("slot", Attributes::default());

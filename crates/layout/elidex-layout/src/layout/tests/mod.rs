@@ -43,6 +43,7 @@ mod row_flex_height;
 mod table_cell_sizes;
 mod table_columns;
 mod table_fixup;
+mod table_fixup_once;
 mod table_measure;
 mod table_row_heights;
 
