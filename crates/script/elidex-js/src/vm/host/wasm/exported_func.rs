@@ -28,9 +28,7 @@
 //!   `element_kind` from F2 `WasmTable::element_kind()`.
 //! - `Global` → fresh `ObjectKind::WasmGlobal`.
 
-use elidex_wasm_runtime::{
-    HeapType, ScriptHostBinding, WasmExportItem, WasmFunc, WasmRef, WasmValue, WasmValueType,
-};
+use elidex_wasm_runtime::{HeapType, WasmExportItem, WasmFunc, WasmRef, WasmValue, WasmValueType};
 
 use super::super::super::coerce::f64_to_int32;
 use super::super::super::error::VmError;
@@ -297,31 +295,7 @@ pub(in crate::vm) fn call_wasm_exported_function(
     // bind and any store / instance mutation.
     crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmCall)?;
 
-    // Resolve the document entity BEFORE borrowing `host_data` for
-    // the with_session_and_dom call (document() takes &self;
-    // with_session_and_dom takes &mut self).
-    let document = match ctx.host_if_bound() {
-        Some(hd) => hd.document(),
-        None => {
-            return Err(VmError::type_error(
-                "WebAssembly exported function called outside a bound VM session",
-            ));
-        }
-    };
-
-    let host_data = ctx
-        .host_if_bound()
-        .expect("bound check above guarantees Some here");
-    let result = host_data.with_session_and_dom(|session, dom| {
-        func.call(
-            &wasm_args,
-            ScriptHostBinding {
-                session,
-                dom,
-                document,
-            },
-        )
-    });
+    let result = super::with_wasm_binding(ctx, |bridge| func.call(&wasm_args, bridge))?;
 
     // A trap does not undo the growth before it.
     ctx.vm.charge_wasm_bytes(func.take_grown_bytes());

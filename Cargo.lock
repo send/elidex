@@ -1903,6 +1903,7 @@ dependencies = [
  "unicode-ident",
  "url",
  "uuid",
+ "wat",
  "windows-sys 0.61.2",
 ]
 

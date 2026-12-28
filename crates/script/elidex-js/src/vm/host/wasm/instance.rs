@@ -183,7 +183,11 @@ pub(super) fn instantiate_module(
         Ok(rt) => rt.clone(),
         Err(e) => return Err(VmError::throw(wasm_error_to_js_value(ctx, &e))),
     };
-    let instance = match runtime.instantiate(&module, &import_object) {
+    let result = super::with_wasm_binding(ctx, |bridge| {
+        runtime.instantiate(&module, &import_object, bridge)
+    })
+    .map_err(|e| ctx.vm.vm_error_to_thrown(&e))?;
+    let instance = match result {
         Ok(i) => i,
         Err(e) => return Err(VmError::throw(wasm_error_to_js_value(ctx, &e))),
     };

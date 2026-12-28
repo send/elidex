@@ -109,7 +109,29 @@ pub struct MutationObserverRegistry {
     pending: Vec<MutationObserverId>,
 }
 
+impl elidex_script_session::DomOperationEffects for MutationObserverRegistry {
+    fn match_record(
+        &mut self,
+        dom: &mut EcsDom,
+        record: &elidex_script_session::MutationRecord,
+    ) -> bool {
+        // DOM §4.2.3 remove step 15: subtree observers follow a removed
+        // subtree until notification, also for a move's source removal.
+        let installed = record.kind == elidex_script_session::MutationKind::ChildList
+            && !record.removed_nodes.is_empty()
+            && self.add_transient_observers(dom, record.target, &record.removed_nodes);
+        // Match the removal itself even when a transient was installed.
+        self.notify(dom, record) || installed
+    }
+}
+
 impl MutationObserverRegistry {
+    /// DOM §4.3 pending mutation observers, including transient cleanup only.
+    #[must_use]
+    pub fn has_pending_observers(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Create a new empty registry.
     #[must_use]
     pub fn new() -> Self {
