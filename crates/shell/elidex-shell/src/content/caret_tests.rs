@@ -321,6 +321,35 @@ fn a_press_in_a_frame_has_client_coordinates_in_the_viewport_of_the_frame() {
     );
 }
 
+/// `clientX` and `clientY` are doubles, and 100.1 is not an f32.
+#[test]
+fn a_press_in_a_frame_keeps_the_precision_of_its_client_coordinates() {
+    let (mut state, _browser) = setup(
+        "<iframe id=frame style='position: absolute; left: 100px; top: 100px; width: 400px; \
+         height: 200px; border: 0' srcdoc=\"<!doctype html><body style='margin: 0'>\
+         <div id=f style='height: 100px'></div>\"></iframe>",
+    );
+    let frame = by_id(&state.pipeline, "frame");
+    let origin = content_box(&state.pipeline, frame).origin;
+    assert_eq!(origin, Point::new(100., 100.));
+    eval(
+        frame_pipeline(&mut state, frame),
+        "document.getElementById('f').addEventListener('mousedown', function (e) { \
+         this.title = e.clientX + ' ' + e.clientY });",
+    );
+    let client_point = Point::new(100.1_f64, 130.7);
+    let click = MouseClickEvent {
+        client_point,
+        ..event(client_point.to_f32(), 0, false)
+    };
+    event_handlers::handle_click(&mut state, &click);
+    eval(
+        frame_pipeline(&mut state, frame),
+        "const seen = document.getElementById('f').title, expected = (100.1 - 100) + ' ' + (130.7 - 100); \
+         if (seen !== expected) throw Error(seen);",
+    );
+}
+
 #[test]
 fn a_press_in_a_frame_of_another_thread_moves_the_cursor() {
     // The pipeline stands for the one that the thread of the frame owns.

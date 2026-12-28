@@ -770,7 +770,8 @@ pub(super) fn try_route_click_to_iframe(
     let point = elidex_plugin::Point::new(hit.point.x - origin.x, hit.point.y - origin.y);
     let local_click = crate::ipc::MouseClickEvent {
         point,
-        client_point: point.to_f64(),
+        // The same mapping, but what `click.point` lost by its rounding to f32 stays.
+        client_point: point.to_f64() + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
         // Pass through the parent's placement seq. The child iframe is a separate
