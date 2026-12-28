@@ -559,7 +559,33 @@ fn create_element_wrapper_unbound_cache_hit_returns_the_retained_wrapper() {
 }
 
 #[test]
-fn unbind_clears_pending_notify_mutation_observers_microtask() {
+fn slotchange_options_index_write_during_checkpoint() {
+    super::super::super::test_helpers::with_page(|vm| {
+        vm.eval(r"
+            var host = document.createElement('div'), slot = document.createElement('slot');
+            var option = document.createElement('option'), opts = document.createElement('select').options;
+            host.attachShadow({mode:'open'}).appendChild(slot);
+            host.appendChild(option);
+            if (slot.assignedNodes()[0] !== option) throw Error('initial');
+        ").unwrap();
+        vm.eval(
+            r"
+            var count = 0;
+            slot.addEventListener('slotchange', () => count++);
+            queueMicrotask(() => { opts[0] = option; });
+        ",
+        )
+        .unwrap();
+        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(1.0));
+        assert_eq!(
+            vm.eval("opts[0] === option").unwrap(),
+            JsValue::Boolean(true)
+        );
+    });
+}
+
+#[test]
+fn slotchange_preserves_position_across_rebind() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -570,40 +596,28 @@ fn unbind_clears_pending_notify_mutation_observers_microtask() {
     }
     vm.eval(&format!(
         "{MANUAL_SLOT_PRELUDE}
-        globalThis.fired = 0;
-        slot.addEventListener('slotchange', () => globalThis.fired++);
-        globalThis.change = () => slot.assign(child);"
+        globalThis.log = '';
+        slot.addEventListener('slotchange', () => log += 'S');
+        globalThis.change = () => {{
+            slot.assign(child);
+            Promise.resolve().then(() => log += 'P');
+        }};"
     ))
     .unwrap();
     let JsValue::Object(change) = vm.eval("change").unwrap() else {
         panic!()
     };
     vm.call(change, JsValue::Undefined, &[]).unwrap();
-    let tasks = |vm: &Vm| {
-        vm.inner
-            .microtask_queue
-            .iter()
-            .filter(|t| {
-                matches!(
-                    t,
-                    super::super::super::natives_promise::Microtask::NotifyMutationObservers
-                )
-            })
-            .count()
-    };
-    assert_eq!(tasks(&vm), 1);
-    assert!(vm.inner.mutation_observer_microtask_queued);
     vm.unbind();
-    assert_eq!(tasks(&vm), 0);
-    assert!(!vm.inner.mutation_observer_microtask_queued);
-    assert!(dom.has_signal_slots());
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    assert_eq!(tasks(&vm), 1);
     vm.inner.drain_microtasks();
-    assert_eq!(vm.eval("fired").unwrap(), JsValue::Number(1.0));
+    let JsValue::String(log) = vm.eval("log").unwrap() else {
+        panic!()
+    };
+    assert_eq!(vm.inner.strings.get_utf8(log), "SP");
     vm.unbind();
     assert!(!dom.has_signal_slots());
 }
@@ -723,7 +737,27 @@ fn slotchange_checkpoint_and_release_cover_direct_writes() {
     vm.inner.drain_microtasks();
     assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
     write(vm.inner.host_data.as_deref_mut().unwrap().dom());
+    vm.inner.schedule_pending_notifications();
+    vm.unbind();
+    assert!(vm.inner.mutation_observer_microtask_queued);
+    vm.inner.drain_microtasks();
+    assert!(!vm.inner.mutation_observer_microtask_queued);
+    assert!(dom.has_signal_slots());
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert!(vm.inner.mutation_observer_microtask_queued);
+    vm.inner.drain_microtasks();
+    assert_eq!(vm.eval("count").unwrap(), JsValue::Number(3.0));
+    write(vm.inner.host_data.as_deref_mut().unwrap().dom());
+    vm.inner.schedule_pending_notifications();
     vm.teardown_document();
+    assert!(!vm.inner.mutation_observer_microtask_queued);
+    assert!(!vm.inner.microtask_queue.iter().any(|task| matches!(
+        task,
+        super::super::super::natives_promise::Microtask::NotifyMutationObservers
+    )));
     assert!(!dom.has_signal_slots());
 }
 
@@ -779,6 +813,13 @@ fn slotchange_skips_destroyed_slots_after_index_reuse() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
+    assert_eq!(
+        super::super::super::host::html_slot_proto::fire_slot_change_signals(
+            &mut vm.inner,
+            vec![slot],
+        ),
+        0
+    );
     let wrapper = vm.inner.create_element_wrapper(reuse);
     vm.set_global("replacement", JsValue::Object(wrapper));
     vm.eval("var count = 0; replacement.addEventListener('slotchange', () => count++);")
@@ -786,4 +827,37 @@ fn slotchange_skips_destroyed_slots_after_index_reuse() {
     assert_eq!(vm.eval("count").unwrap(), JsValue::Number(0.0));
     vm.unbind();
     assert!(!dom.has_signal_slots());
+}
+
+#[test]
+fn slotchange_throws_preserve_later_slots_and_reentrant_delivery() {
+    super::super::super::test_helpers::with_page(|vm| {
+        vm.eval(
+            r"
+            var log = '', host = document.createElement('div');
+            var root = host.attachShadow({mode:'open'});
+            var a = document.createElement('slot'), b = document.createElement('slot');
+            b.name = 'b';
+            root.appendChild(a); root.appendChild(b);
+            a.addEventListener('slotchange', () => { log += 'A'; throw Error('slot'); });
+            b.addEventListener('slotchange', () => log += 'B');
+            var mo = new MutationObserver(() => {
+                log += 'M'; mo.disconnect();
+                host.appendChild(document.createElement('span'));
+                throw Error('observer');
+            });
+            mo.observe(host, {childList:true});
+            host.appendChild(document.createElement('i'));
+            var child = document.createElement('b');
+            child.setAttribute('slot', 'b');
+            host.appendChild(child);
+            Promise.resolve().then(() => log += 'P');
+        ",
+        )
+        .unwrap();
+        let JsValue::String(log) = vm.eval("log").unwrap() else {
+            panic!()
+        };
+        assert_eq!(vm.inner.strings.get_utf8(log), "MABPA");
+    });
 }

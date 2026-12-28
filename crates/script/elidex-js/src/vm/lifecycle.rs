@@ -29,8 +29,7 @@ impl Vm {
         //   them);
         // - child C3: the events-modern-input tables and the
         //   IntersectionObserver root; it also pins the transient queues
-        //   (MutationObserver records, slot changes, custom element
-        //   reactions) empty;
+        //   (MutationObserver records and custom element reactions) empty;
         // - child C4: the mutation dispatcher, and the Range, NodeIterator and
         //   Selection rows.
         //
@@ -337,13 +336,12 @@ impl Vm {
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
             }
-            // Keep signal slots in the World. Rebinding reserves a fresh task.
-            self.inner.mutation_observer_microtask_queued = false;
+            // A later bind resumes the same World. Preserve the notification's
+            // position relative to Promise reactions already in the queue.
             self.inner.microtask_queue.retain(|task| {
                 !matches!(
                     task,
-                    super::natives_promise::Microtask::NotifyMutationObservers
-                        | super::natives_promise::Microtask::InvokeBackupReactions
+                    super::natives_promise::Microtask::InvokeBackupReactions
                 )
             });
             // Cached `crypto` / `crypto.subtle` singletons.  Wrappers
@@ -431,8 +429,7 @@ impl Vm {
     /// terminates no worker.
     #[cfg(feature = "engine")]
     pub(crate) fn release_document_state(&mut self) {
-        // Today each VM serves one document. An unbound World owns its own lifetime.
-        drop(super::host::html_slot_proto::snapshot_pending_slot_change_signals(&mut self.inner));
+        self.inner.discard_document_notifications();
         // The promises stay unsettled: no reaction runs in a document that ends.
         let _ = self.inner.take_and_cancel_pending_fetches();
 
@@ -614,6 +611,18 @@ impl Vm {
 
 #[cfg(feature = "engine")]
 impl super::VmInner {
+    fn discard_document_notifications(&mut self) {
+        // Today each VM serves one document. An unbound World owns its own lifetime.
+        drop(super::host::html_slot_proto::snapshot_pending_slot_change_signals(self));
+        self.mutation_observer_microtask_queued = false;
+        self.microtask_queue.retain(|task| {
+            !matches!(
+                task,
+                super::natives_promise::Microtask::NotifyMutationObservers
+            )
+        });
+    }
+
     /// Release the state behind the WebAssembly, `CryptoKey`, IndexedDB and Cache
     /// objects.  Reads nothing of the document, so it needs no binding.  A wrapper
     /// that is still held answers with `released_row_error`.

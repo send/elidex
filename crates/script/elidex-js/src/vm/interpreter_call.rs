@@ -149,8 +149,6 @@ impl VmInner {
                     ctx.vm.gc_enabled = saved_gc;
                     ctx.vm.active_bound_key = saved_bound_key;
                     #[cfg(feature = "engine")]
-                    ctx.vm.schedule_pending_notifications();
-                    #[cfg(feature = "engine")]
                     ctx.vm.leave_element_queue(
                         mark,
                         &[result.as_ref().map_or_else(VmError::thrown_value, |v| *v)],

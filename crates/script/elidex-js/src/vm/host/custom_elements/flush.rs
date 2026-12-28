@@ -89,7 +89,9 @@ impl VmInner {
     /// call it too. A native that queues a reaction but has no `[CEReactions]`
     /// in its IDL (such as `attachShadow()`) transfers its entries to the backup
     /// queue before reaching this point.
+    /// Also schedule pending observer and slot notifications here, even without reactions.
     pub(crate) fn leave_element_queue(&mut self, mark: usize, kept: &[JsValue]) {
+        self.schedule_pending_notifications();
         if self.element_queue_length() <= mark {
             return;
         }
