@@ -4,7 +4,7 @@
 use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::Display;
 
-use crate::fixup::{fixup, sources_of, Container};
+use crate::fixup::{fixup, has_loose_children, sources_of, Container};
 use crate::{build_cell_grid, collect_all_rows, CellInfo, RowInfo};
 
 /// A table's parts once fixup has run on the table, its row groups and its rows.
@@ -48,6 +48,13 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity, fixes: bool) -> T
         rows
     } else {
         let rows = crate::grid::fixed_rows(dom, &row_groups, &direct_rows);
+        let loose = |parent, container| has_loose_children(dom, parent, container);
+        debug_assert!(
+            !loose(table, Container::Table)
+                && !row_groups.iter().any(|&g| loose(g, Container::RowGroup))
+                && !rows.iter().any(|row| loose(row.entity, Container::Row)),
+            "table layout only reads {table:?}, which the fixup walk did not visit"
+        );
         #[cfg(feature = "fixtures")]
         crate::fixup::trace::record_read(table, &row_groups, &rows);
         rows

@@ -163,6 +163,13 @@ impl Run {
     }
 }
 
+/// Whether [`fixup`] of `parent` would move a child into a wrapper.
+pub(crate) fn has_loose_children(dom: &EcsDom, parent: Entity, container: Container) -> bool {
+    let mut sources = Vec::new();
+    collect(dom, container, parent, 0, &mut sources);
+    !runs(container, &sources, &boxes(dom, container, &sources)).is_empty()
+}
+
 /// Give the children of `parent` the anonymous wrappers they need, and return all its
 /// wrappers.
 pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {

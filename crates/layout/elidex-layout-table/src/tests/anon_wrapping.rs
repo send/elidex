@@ -812,49 +812,53 @@ fn wrapping_an_assigned_non_cell_refreshes_the_grid_before_the_next_row() {
     );
 }
 
+/// Lays out a table with a cell and no row, and returns whether the cell got a row.
+/// `left_out` is the set of the mark: none, or the table (`false`) or its parent (`true`).
+fn wraps_loose_cell(left_out: Option<Option<bool>>) -> bool {
+    let mut dom = EcsDom::new();
+    let above = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let table = dom.create_element_ownerless_fixture("table", Attributes::default());
+    let td = dom.create_element_ownerless_fixture("td", Attributes::default());
+    assert!(dom.append_child(above, table));
+    assert!(dom.append_child(table, td));
+    dom.world_mut()
+        .insert_one(table, default_table_style())
+        .unwrap();
+    let cell = ComputedStyle {
+        display: Display::TableCell,
+        ..Default::default()
+    };
+    dom.world_mut().insert_one(td, cell).unwrap();
+    let _mark = left_out.map(|left| {
+        let node = left.map(|is_above| if is_above { above } else { table });
+        crate::LayoutAfterWalk::begin(node.into_iter().collect())
+    });
+    let font_db = FontDatabase::new();
+    do_layout_table(
+        &mut dom,
+        table,
+        400.0,
+        None,
+        Point::ZERO,
+        &font_db,
+        0,
+        BLOCK_ONLY,
+    );
+    dom.get_parent(td) != Some(table)
+}
+
 #[test]
-fn table_layout_after_the_walk_wraps_only_below_a_left_out_table() {
-    use std::collections::BTreeSet;
-    // Without a mark, with a mark that left out nothing, the table, and one above it.
-    for (left_out, wraps) in [
-        (None, true),
-        (Some(None), false),
-        (Some(Some(false)), true),
-        (Some(Some(true)), true),
-    ] {
-        let mut dom = EcsDom::new();
-        let above = dom.create_element_ownerless_fixture("div", Attributes::default());
-        let table = dom.create_element_ownerless_fixture("table", Attributes::default());
-        let td = dom.create_element_ownerless_fixture("td", Attributes::default());
-        assert!(dom.append_child(above, table));
-        assert!(dom.append_child(table, td));
-        dom.world_mut()
-            .insert_one(table, default_table_style())
-            .unwrap();
-        dom.world_mut()
-            .insert_one(
-                td,
-                ComputedStyle {
-                    display: Display::TableCell,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        let _mark = left_out.map(|left: Option<bool>| {
-            let set = left.map(|is_above| if is_above { above } else { table });
-            crate::LayoutAfterWalk::begin(set.into_iter().collect::<BTreeSet<_>>())
-        });
-        let font_db = FontDatabase::new();
-        do_layout_table(
-            &mut dom,
-            table,
-            400.0,
-            None,
-            Point::ZERO,
-            &font_db,
-            0,
-            BLOCK_ONLY,
-        );
-        assert_eq!(dom.get_parent(td) != Some(table), wraps, "{left_out:?}");
+fn table_layout_wraps_without_a_walk_and_below_a_left_out_table() {
+    for left_out in [None, Some(Some(false)), Some(Some(true))] {
+        assert!(wraps_loose_cell(left_out), "{left_out:?}");
     }
+}
+
+/// The walk visits every table that layout reaches; one it missed must not lose its cells
+/// without a sound.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "which the fixup walk did not visit")]
+fn table_that_the_walk_missed_is_reported() {
+    wraps_loose_cell(Some(None));
 }
