@@ -252,7 +252,7 @@ impl<C: InlineControl> BoxTree<C> {
                     .or_else(|| Self::column_of(dom, part, container).map(|place| place.column));
                 return tree
                     .fragment_or_last(node, container, column)
-                    .map(|f| f.border_box());
+                    .map(crate::FragmentNode::border_box);
             }
             screen.unfragmented_box(node).map(|b| b.border_box())
         };
