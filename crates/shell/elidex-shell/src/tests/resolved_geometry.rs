@@ -306,3 +306,27 @@ fn svg_class_base_value_updates_style_matching() {
     crate::re_render(&mut p);
     eval(&mut p, "check(cs.display,'none')");
 }
+
+#[test]
+fn missing_style_read_preserves_geometry_refresh_for_detached_targets() {
+    let mut p = build_pipeline_interactive("<div id='parentBox'></div>", "div{display:block}");
+    eval(
+        &mut p,
+        "check(getComputedStyle(box).display,'block');
+         box.style.display='none';
+         check(getComputedStyle(document.createElement('i')).width,'');
+         check(getComputedStyle(box).display,'none');",
+    );
+}
+
+#[test]
+fn missing_style_read_resolves_a_color_by_property_name() {
+    let mut p = build_pipeline_interactive("<body></body>", "");
+    eval(
+        &mut p,
+        "var fresh=document.createElement('span');
+         fresh.setAttribute('style','color:red');
+         document.body.appendChild(fresh);
+         check(getComputedStyle(fresh).getPropertyValue('color'),'rgb(255, 0, 0)');",
+    );
+}

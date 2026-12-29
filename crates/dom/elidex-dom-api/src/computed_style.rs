@@ -37,20 +37,22 @@ impl DomApiHandler for GetComputedStyle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
-        // CSSOM §7.2 steps 4–6: only connected flat-tree elements get declarations.
-        if !dom.in_document_flat_tree(this) {
-            return Ok(JsValue::String(String::new().into()));
-        }
+        let in_flat_tree = dom.in_document_flat_tree(this);
         // The background base URL can change within a task. A newly inserted
         // element may also need its first style before the next rendering update.
         let applies = if matches!(property.as_str(), "background" | "background-image")
             || elidex_style::needs_screen_geometry(&property)
-            || !dom.world().satisfies::<&ComputedStyle>(this)
+            || (in_flat_tree && !dom.world().satisfies::<&ComputedStyle>(this))
         {
             session.refresh_layout(dom, this, &property)
         } else {
             None
         };
+        // CSSOM §7.2 steps 4–6: a detached read still refreshes geometry
+        // when requested above, but has no declarations of its own.
+        if !in_flat_tree {
+            return Ok(JsValue::String(String::new().into()));
+        }
         let Ok(style) = dom.world().get::<&ComputedStyle>(this) else {
             // A session without a renderer may have no style to serialize.
             return Ok(JsValue::String(String::new().into()));
@@ -339,9 +341,61 @@ mod tests {
     }
 
     #[test]
+    fn missing_style_read_beyond_the_style_walk_limit_is_empty() {
+        // Exercise the handler after a depth-limited refresh without recursively
+        // running the renderer on the test stack (#11-render-pipeline-recursion-depth-abort).
+        #[derive(Debug)]
+        struct LimitedReader(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl elidex_script_session::LayoutReader for LimitedReader {
+            fn document_url_changed(&mut self, _: &url::Url) {}
+
+            fn refresh(&mut self, dom: &mut EcsDom, target: Entity, _: &str) -> bool {
+                let mut ancestor = target;
+                for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+                    ancestor = dom.get_parent(ancestor).unwrap();
+                }
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                false
+            }
+
+            fn rendered_text(
+                &mut self,
+                _: &mut EcsDom,
+                _: Entity,
+            ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
+                unreachable!()
+            }
+        }
+
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let owner = dom.node_document_for_new_nodes(doc);
+        let leaf = dom.create_element_with_owner("div", Attributes::default(), owner);
+        let mut root = leaf;
+        for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let parent = dom.create_element_with_owner("div", Attributes::default(), owner);
+            assert!(dom.append_child(parent, root));
+            root = parent;
+        }
+        assert!(dom.append_child(doc, root));
+        let mut session = SessionCore::new();
+        let refreshed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        session.set_layout_reader(LimitedReader(refreshed.clone()));
+        let result = GetComputedStyle.invoke(
+            leaf,
+            &[JsValue::String("display".into())],
+            &mut session,
+            &mut dom,
+        );
+        assert!(refreshed.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(result.unwrap(), JsValue::String(String::new().into()));
+    }
+
+    #[test]
     fn missing_style_without_a_renderer_returns_an_empty_value() {
         let mut dom = EcsDom::new();
         let elem = connected_element(&mut dom, "div");
+        assert!(dom.in_document_flat_tree(elem));
         let mut session = SessionCore::new();
         let result = GetComputedStyle.invoke(
             elem,
