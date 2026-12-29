@@ -627,6 +627,13 @@ fn fetch_method_selection_for_request_mode() {
         fetch(url,{mode:'no-cors',method:'patch'}).catch(e=>{globalThis.rejected=e instanceof TypeError;});
     ").unwrap();
     drain_fetch_replies(&mut vm);
+    assert!(vm
+        .inner
+        .network_handle
+        .as_ref()
+        .unwrap()
+        .drain_recorded_requests()
+        .is_empty());
     for key in ["valid", "inherited", "rejected"] {
         assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
     }
