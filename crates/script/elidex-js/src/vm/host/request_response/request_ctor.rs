@@ -64,7 +64,7 @@ fn convert_init(
     };
     let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.body))?;
     ctx.vm.stack.push(value);
-    let body = BodyInit::convert(ctx, value)?;
+    let body = BodyInit::convert_fetch(ctx, value)?;
     let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.cache))?;
     let cache = parse_request_cache(ctx, value, prefix)?;
     let value = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.credentials))?;
