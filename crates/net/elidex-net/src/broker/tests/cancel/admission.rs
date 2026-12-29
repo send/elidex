@@ -666,8 +666,8 @@ fn residual_dns_counts_across_real_brokers() {
 #[test]
 fn queued_image_checks_lifetime_at_assignment() {
     use crate::broker::StartVeto;
-    let (broker, _owner, root, _sub, _gate, release) = blocked();
-    let images = root.subscribe_fetches(WAIT).unwrap().into_images();
+    let (broker, _owner, _root, sub, gate, release) = blocked();
+    let images = sub.into_images();
     let next = || {
         let mut select = crossbeam_channel::Select::new();
         images.register(&mut select);
@@ -690,8 +690,14 @@ fn queued_image_checks_lifetime_at_assignment() {
     assert!(matches!(next(), FetchEvent::NotStarted(id) if id == barrier));
     drop(old);
     release.send(()).unwrap();
-    assert!(matches!(next(), FetchEvent::NotStarted(id) if id == stale));
-    assert!(matches!(next(), FetchEvent::Started(id, _) if id == live));
-    assert!(matches!(next(), FetchEvent::Response(id, _) if id == live));
+    // The worker limit in blocked() is per client. All three jobs
+    // share one subscription, including the gate's terminal notice.
+    let mut events = (0..4)
+        .map(|_| next())
+        .filter(|event| !matches!(event, FetchEvent::Response(id, _) if *id == gate));
+    assert!(matches!(events.next(), Some(FetchEvent::NotStarted(id)) if id == stale));
+    assert!(matches!(events.next(), Some(FetchEvent::Started(id, _)) if id == live));
+    assert!(matches!(events.next(), Some(FetchEvent::Response(id, _)) if id == live));
+    assert!(events.next().is_none());
     broker.shutdown();
 }

@@ -99,6 +99,15 @@ pub(super) fn idle_wait_timeout(
     }
 }
 
+fn wait_sources(state: &ContentState) -> (Select<'_>, usize) {
+    let mut select = Select::new();
+    let browser = state.channel.register(&mut select);
+    for requests in image_work(state) {
+        requests.register(&mut select);
+    }
+    (select, browser)
+}
+
 // A wake consumes nothing. Hold exactly one message, even when the deadline
 // is already due. A spurious wake never restarts the timeout.
 fn wait_for_browser(
@@ -114,11 +123,7 @@ fn wait_for_browser(
             }
             Err(TryRecvError::Empty) => {}
         }
-        let mut select = Select::new();
-        let browser = state.channel.register(&mut select);
-        for requests in image_work(state) {
-            requests.register(&mut select);
-        }
+        let (mut select, browser) = wait_sources(state);
         if select
             .ready_deadline(deadline)
             .is_ok_and(|index| index != browser)
@@ -368,22 +373,19 @@ fn pump_turn_within(
         let now = Instant::now();
         let mut render = crate::task_turn::TurnRender::default();
         // An image that arrived does not move the clock of the animations before its frame.
-        if !image_wake
+        let sample = !image_wake
             || (now >= *last_frame + FRAME_INTERVAL
                 && (state.pipeline.needs_animation_frame()
-                    || iframe::any_iframe_needs_animation_frame(state)))
-        {
+                    || iframe::any_iframe_needs_animation_frame(state)));
+        if sample {
             iframe::advance_document_animation_frames(state, now);
         }
 
         state.pipeline.run_turn(&mut render);
 
-        if state
+        let received_frame = state
             .iframes
-            .drain_frames(&state.pipeline.dom, state.system_visible)
-        {
-            *last_frame = now;
-        }
+            .drain_frames(&state.pipeline.dom, state.system_visible);
         state
             .iframes
             .inbox
@@ -442,7 +444,10 @@ fn pump_turn_within(
             // Only pixels of the page changed: its boxes and the animation clock stay.
             state.pipeline.rebuild_screen_list();
         }
-        if state.update_documents() {
+        // A timer can require paint on every turn while a frame waits for an
+        // image. Without a sample it must not postpone the next animation tick.
+        let updated = state.update_documents();
+        if sample && (received_frame || updated) {
             *last_frame = now;
         }
         // Also without an update: a frame that ended is a change of the picture.

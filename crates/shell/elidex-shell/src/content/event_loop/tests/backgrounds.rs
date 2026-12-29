@@ -472,3 +472,84 @@ fn live_child_background_later_batches_keep_the_registration_lifetime() {
     assert!(child.network_handle.drain_recorded_requests().is_empty());
     assert!(!requests.busy());
 }
+
+#[test]
+fn live_child_background_does_not_move_the_animation_deadline_on_a_timer_paint() {
+    use crate::content::test_support::{entity, eval};
+    let _off = check_off();
+    let (mut state, _browser) = live_frames(
+        r#"<style>@keyframes a {from {opacity:0} to {opacity:1}} #x {animation:a 4s linear infinite}</style><div id=x>x</div><iframe srcdoc="<div style='height:20px;background:url(data:,bad)'></div>"></iframe>"#,
+    );
+    assert!(state.pipeline.needs_animation_frame());
+    assert_eq!(super::super::image_work(&state).count(), 1);
+    eval(
+        &mut state.pipeline,
+        "setTimeout(() => document.getElementById('x').setAttribute('tick','yes'), 0)",
+    );
+    // Keep this turn before the deadline even on a slow test host.
+    let before = Instant::now() + Duration::from_secs(10);
+    let mut last = before;
+    assert!(pump_turn_within(&mut state, &mut last, Duration::ZERO).is_continue());
+    assert_eq!(
+        state
+            .pipeline
+            .dom
+            .get_attribute(entity(&state, "x"), "tick"),
+        Some("yes".into())
+    );
+    assert_eq!(last, before);
+}
+
+#[test]
+fn live_child_background_reply_is_in_the_browser_wait_set() {
+    use crate::content::{
+        iframe::IframeHandle,
+        test_support::{entity, eval},
+    };
+    use std::io::{BufRead, BufReader, Write};
+    let _off = check_off();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let process = elidex_net::broker::spawn_network_process(crate::net_test_support::client(true));
+    let (_owner, network) = process.create_root();
+    let (mut state, _browser) =
+        live_frames(r#"<iframe id="frame" srcdoc="<div id='x'>x</div>"></iframe>"#);
+    let frame = entity(&state, "frame");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected same-thread frame");
+    };
+    ip.pipeline.network_handle = std::rc::Rc::new(network);
+    eval(&mut ip.pipeline, &format!("document.getElementById('x').setAttribute('style','height:20px;background:url(http://{address}/image)')"));
+    state.update_documents();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stream = loop {
+        assert!(Instant::now() < deadline);
+        crate::content::iframe::run_frame_turns(&mut state);
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::yield_now(),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    // Accepted sockets can inherit the listener’s nonblocking mode.
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = BufReader::new(&stream);
+    let mut header = String::new();
+    while !header.ends_with("\r\n\r\n") {
+        assert_ne!(request.read_line(&mut header).unwrap(), 0);
+    }
+    crate::content::iframe::run_frame_turns(&mut state);
+    {
+        let (mut wait, browser) = super::super::wait_sources(&state);
+        assert!(wait.try_ready().is_err());
+        stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        assert_ne!(wait.ready_deadline(deadline).unwrap(), browser);
+    }
+    process.shutdown();
+}
