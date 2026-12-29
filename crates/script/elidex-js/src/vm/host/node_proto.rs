@@ -736,15 +736,13 @@ fn reject_attr_parent(
             require_node_arg(ctx, arg, method)?;
         }
     }
-    let name = if method == "removeChild" {
-        ctx.vm.well_known.dom_exc_not_found_error
+    let result = if method == "removeChild" {
+        elidex_dom_api::child_node::validate_pre_remove(false)
     } else {
-        ctx.vm.well_known.dom_exc_hierarchy_request_error
+        elidex_dom_api::child_node::validate_parent_kind(Some(NodeKind::Attribute)).map(|_| ())
     };
-    Err(VmError::dom_exception(
-        name,
-        format!("{method}: an Attr cannot have children"),
-    ))
+    result.map_err(|err| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, err))?;
+    Ok(JsValue::Undefined)
 }
 
 fn native_node_append_child(

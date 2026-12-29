@@ -1,5 +1,5 @@
 //! DOM §4.5 Document.importNode and Web IDL §3.2.25.
-use super::{eval_str, with_page};
+use super::{eval_str, with_page, JsValue};
 
 #[test]
 fn import_node_operation_and_argument_order() {
@@ -356,15 +356,21 @@ fn import_node_attr_child_nodes_identity() {
         ",
         );
         assert_eq!(got, "true|true|0|true|true");
+        vm.eval("var copy=a.cloneNode(); copy.childNodes;").unwrap();
+        let Some(JsValue::Object(attr)) = vm.get_global("a") else {
+            panic!("missing Attr")
+        };
+        let Some(JsValue::Object(copy)) = vm.get_global("copy") else {
+            panic!("missing clone")
+        };
+        let list = vm.inner.attr_states[&attr].child_nodes.unwrap();
+        let discarded = vm.inner.attr_states[&copy].child_nodes.unwrap();
+        vm.eval("copy=null;").unwrap();
         vm.inner.collect_garbage();
-        let list = vm
-            .inner
-            .attr_states
-            .values()
-            .find_map(|a| a.child_nodes)
-            .unwrap();
+        assert!(!vm.inner.attr_states.contains_key(&copy));
+        assert!(!vm.inner.live_collection_states.contains_key(&discarded));
         assert!(vm.inner.live_collection_states.contains_key(&list));
-        assert_eq!(eval_str(vm, "String(a.childNodes.length)"), "0");
+        assert_eq!(vm.eval("a.childNodes").unwrap(), JsValue::Object(list));
     });
 }
 
