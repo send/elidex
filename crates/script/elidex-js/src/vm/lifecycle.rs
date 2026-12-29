@@ -87,7 +87,7 @@ impl Vm {
                 registrations.retain(|key, id| {
                     key.kind.is_primary()
                     || (key.kind == WrapperKind::Attr && self.inner.attr_states.get(id).is_some_and(|state| {
-                        dom.is_none_or(|dom| dom.world().contains(state.owner))
+                        state.owner().is_some_and(|owner| dom.is_none_or(|dom| dom.world().contains(owner)))
                     }))
                     || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                     // IDs allocated after binding start at this VM's watermark.

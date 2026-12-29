@@ -15,10 +15,10 @@ mod core;
 mod text_content;
 
 pub(crate) use clone::clone_node_with_shadow_honor;
-pub use clone::{CloneNode, ClonedFrom};
+pub use clone::{check_import_registry, CloneNode, ClonedFrom, ImportNode};
 pub use core::{
     CompareDocumentPosition, Contains, GetRootNode, IsConnected, IsEqualNode, IsSameNode,
-    Normalize, OwnerDocument,
+    NodeInput, Normalize, OwnerDocument,
 };
 #[cfg(test)]
 pub(crate) use elidex_ecs::{

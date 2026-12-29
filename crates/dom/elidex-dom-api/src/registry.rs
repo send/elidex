@@ -77,6 +77,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("getElementById", Box::new(super::GetElementById));
     reg("createElement", Box::new(super::CreateElement));
     reg("createTextNode", Box::new(super::CreateTextNode));
+    reg("importNode", Box::new(super::node_methods::ImportNode));
     reg("adoptNode", Box::new(super::AdoptNode));
     reg(
         "createDocumentFragment",
@@ -546,6 +547,7 @@ mod tests {
             "getElementById",
             "createElement",
             "createTextNode",
+            "importNode",
             "adoptNode",
             "createDocumentFragment",
             "createComment",

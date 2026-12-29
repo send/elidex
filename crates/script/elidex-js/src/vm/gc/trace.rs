@@ -50,6 +50,10 @@ pub(super) fn trace_work_list(
         ObjectId,
         super::super::host::request_response::RequestState,
     >,
+    #[cfg(feature = "engine")] attr_states: &std::collections::HashMap<
+        ObjectId,
+        super::super::host::attr_proto::AttrState,
+    >,
     #[cfg(feature = "engine")] response_states: &std::collections::HashMap<
         ObjectId,
         super::super::host::request_response::ResponseState,
@@ -631,13 +635,14 @@ pub(super) fn trace_work_list(
             // entries whose key `ObjectId` was collected.
             #[cfg(feature = "engine")]
             ObjectKind::HtmlCollection | ObjectKind::NodeList => {}
-            // `NamedNodeMap` / `Attr` payloads (stored in
-            // `named_node_map_states` / `attr_states`) carry only
-            // `Entity` and `StringId` — no `ObjectId` references —
-            // so the trace step has nothing to fan out.  Sweep tail
-            // prunes entries whose key `ObjectId` was collected.
             #[cfg(feature = "engine")]
-            ObjectKind::NamedNodeMap | ObjectKind::Attr => {}
+            ObjectKind::NamedNodeMap => {}
+            #[cfg(feature = "engine")]
+            ObjectKind::Attr => {
+                if let Some(list) = attr_states.get(&ObjectId(obj_idx)).and_then(|attr| attr.child_nodes) {
+                    mark_object(list, obj_marks, work);
+                }
+            }
             // `DOMTokenList` / `DOMStringMap` carry only an inline
             // `entity_bits: u64` (not an `ObjectId`) and have no
             // side table — every accessor reads through to the
