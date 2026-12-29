@@ -151,7 +151,8 @@ fn inherited_list_indices_respect_writability_without_reading_values() {
             for (let i of [0,2]) Object.defineProperty(Object.getPrototypeOf(list),i,
                 {set(){calls++},get(){throw Error('getter')}});
             var select=document.createElement('select'), option=document.createElement('option');
-            select.appendChild(option);",
+            select.appendChild(option);
+            Object.setPrototypeOf(select.options,list);",
         )
         .unwrap();
         for receiver in ["{}", "[]"] {
@@ -174,5 +175,22 @@ fn inherited_list_indices_respect_writability_without_reading_values() {
                 "{receiver}"
             );
         }
+    });
+}
+
+#[test]
+fn inherited_first_child_index_does_not_materialize_the_collection() {
+    with_page(|vm| {
+        vm.eval(SETUP).unwrap();
+        let JsValue::Object(id) = vm.eval("items").unwrap() else {
+            panic!()
+        };
+        let before = vm.inner.live_collection_states[&id].snapshot_bytes();
+        assert_eq!(before, 0);
+        assert_eq!(vm.eval("(function(){'use strict';try{Object.create(items)[0]=1}catch(e){return e.name==='TypeError'}})()").unwrap(), JsValue::Boolean(true));
+        assert_eq!(
+            vm.inner.live_collection_states[&id].snapshot_bytes(),
+            before
+        );
     });
 }

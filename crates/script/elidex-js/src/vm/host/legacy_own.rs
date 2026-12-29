@@ -336,7 +336,27 @@ pub(in crate::vm) fn index_for_set(
     index: usize,
 ) -> Result<Option<Property>, VmError> {
     let kind = &vm.get_object(id).kind;
-    if !supports(kind) || named_only(kind) || index >= prefix(vm, id)?.0 {
+    // A single index needs neither supported names nor the rest of a live list.
+    let present = match kind {
+        ObjectKind::HtmlCollection | ObjectKind::NodeList => {
+            super::dom_collection::with_collection(vm, id, false, |dom, _, coll| {
+                coll.item(index, dom).is_some()
+            })?
+        }
+        ObjectKind::NamedNodeMap => {
+            let Some(&owner) = vm.named_node_map_states.get(&id) else {
+                return Ok(None);
+            };
+            index
+                < super::named_node_map::attribute_count_if_bound(
+                    &mut NativeContext::new_call(vm),
+                    owner,
+                )
+        }
+        _ if supports(kind) && !named_only(kind) => index < prefix(vm, id)?.0,
+        _ => false,
+    };
+    if !present {
         return Ok(None);
     }
     let mut prop = Property::data(JsValue::Undefined);
