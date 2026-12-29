@@ -337,10 +337,10 @@ fn live_child_background_wakes_and_ships_only_child_pixels() {
     let pictures = sent(&browser);
     assert_eq!(pictures.len(), 1);
     assert!(pictures[0].page.is_none());
-    let [(_, elidex_render::FrameChange::Shows(list))] = &pictures[0].frames[..] else {
+    let [(_, elidex_render::FrameChange::Shows(display))] = &pictures[0].frames[..] else {
         panic!("expected one frame")
     };
-    assert!(list.iter().any(|item|matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])));
+    assert!(display.iter().any(|item|matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])));
 }
 
 #[test]
@@ -405,8 +405,8 @@ fn live_child_background_and_page_can_ship_together() {
 #[test]
 fn live_child_background_offscreen_in_a_hidden_tab_wakes_among_idle_siblings() {
     use crate::content::test_support::{entity, send, sent};
-    let _off = check_off();
     static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let _off = check_off();
     let page = PAGE.get_or_init(|| {
         let mut page = r#"<iframe srcdoc="idle"></iframe>"#.repeat(99);
         page.push_str("<div style='height:10000px'></div>");

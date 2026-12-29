@@ -571,7 +571,7 @@ fn retirement_aborts_an_unread_blocking_request() {
                     Request::default(),
                     None,
                     Some(tx),
-                    false,
+                    None,
                 ))
                 .unwrap();
         })
