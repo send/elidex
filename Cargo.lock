@@ -2093,6 +2093,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-plugin",
  "elidex-script-session",
+ "encoding_rs",
 ]
 
 [[package]]
