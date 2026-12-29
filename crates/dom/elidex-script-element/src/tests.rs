@@ -175,7 +175,10 @@ fn attributes_choose_when_an_external_script_runs() {
         let mut all = vec![("src", "a.js")];
         all.extend_from_slice(attributes);
         let prepared = prepare_parsed(&all, "ignored").0.unwrap();
-        assert_eq!(prepared.source, ScriptSource::External("a.js".into()));
+        assert_eq!(
+            prepared.source,
+            ScriptSource::External("a.js".into(), crate::ScriptEncoding::default())
+        );
         prepared.schedule
     };
     assert_eq!(parsed(&[]), ScriptSchedule::BlocksParser);
@@ -187,7 +190,7 @@ fn attributes_choose_when_an_external_script_runs() {
     );
     assert_eq!(
         prepare_parsed(&[("src", "")], "x").0.unwrap().source,
-        ScriptSource::External("".into())
+        ScriptSource::External("".into(), crate::ScriptEncoding::default())
     );
     // `defer` has no effect on an inline script.
     assert_eq!(
@@ -205,7 +208,12 @@ fn svg_script_takes_its_source_from_href() {
             .unwrap();
         prepare(&mut dom, script, Some(document), UNSANDBOXED).map(|script| script.source)
     };
-    let external = |url: &str| Some(ScriptSource::External(url.into()));
+    let external = |url: &str| {
+        Some(ScriptSource::External(
+            url.into(),
+            crate::ScriptEncoding::default(),
+        ))
+    };
     assert_eq!(prepare_svg(&[("href", "a.js")]), external("a.js"));
     assert_eq!(prepare_svg(&[("xlink:href", "b.js")]), external("b.js"));
     assert_eq!(
