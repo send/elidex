@@ -245,7 +245,7 @@ fn bounding_rect_is_a_fresh_mutable_snapshot() {
                         ..Default::default()
                     },
                     elidex_ecs::Placement::Definitive
-                ))
+                ));
             });
         },
         |vm| {
