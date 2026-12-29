@@ -57,10 +57,10 @@ pub fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
         0 => init_low(),
         low => low,
     };
-    if !fits(stack_pointer(), low, extra) {
-        Err(StackExhausted)
-    } else {
+    if fits(stack_pointer(), low, extra) {
         Ok(())
+    } else {
+        Err(StackExhausted)
     }
 }
 
