@@ -78,6 +78,15 @@ those two facts on the object. Mutable per-instance state that a kind keeps outs
 through the native arm of `[[Construct]]` (§10.3.2), i.e. the set whose `this` R-NAT changes to
 *uninitialized*. Membership does not depend on how a body treats `this` today.
 
+**Window and worker recount (2026-12-29, all features).** On `1a8d5c59d` plus DocumentFragment,
+P = 107 (106 before the addition). For each of the three realms in the platform census, walk the
+initialized VM's object slots, retain native functions with the two admitted shapes and take the
+union by function address in one debug test binary. Cross-check by name: 35 ECMA-262 (the baseline
+plus Function, RegExp, Map, Set, WeakMap and WeakSet), 64 Web IDL and 8 WebAssembly. The last two
+groups are 69 constructable functions in the three interface records combined plus the three Wasm
+errors. DocumentFragment adds one Web IDL body. Count by shape again at migration time, as the
+original script's name pattern misses installation forms such as `steps` and `construct`.
+
 **Measured: P = 98** (`python3 -I H/scripts/ctor_census.py <repo> 4b723d4b`, log
 `H/logs/ctor_census-4b723d4b.log`):
 
@@ -564,6 +573,14 @@ Written by L3 after this umbrella is ratified (the PM tells L3). What it must co
    Marshalling only. No arguments to convert, no validation or outside writes, no inline state.
    The listener list uses the existing object-ID table on first registration. Move the kind assignment
    to phase 2 allocation with the other host constructors, using the prototype from phase 1.
+   **Additional member, DocumentFragment** (DOM §4.7, Web IDL §3.7.1 steps 1.7–1.9).
+   Window with `engine`, `host/document_fragment_proto.rs::construct_fragment`, ConstructorOnly.
+   No argument conversion. Take the selected prototype, then validate the bound document before
+   invoking the same handler as `document.createDocumentFragment()`. The handler creates the owned
+   entity and registers its session reference. The bridge resolves that reference to the primary
+   node wrapper and the constructor sets its internal prototype. No script runs between these writes.
+   The kind check accepts DocumentFragment and the reference is looked up in the same identity map
+   with no intervening deletion. Native dispatch keeps GC disabled until the link is complete.
 2. **Each member's order against E-7**: where its argument conversion, phase 1, the validation of its
    constructor steps, each outside write, phase 2 and the link sit. Conversion before phase 1 also means
    no temporary rooting is needed while user `valueOf` runs.
@@ -657,6 +674,8 @@ in the record are the same commits (only new shas add rows). The
   PM's "merge at head <sha>" is given against a record whose last row is that head.
 
 ### §4.6 Wire #5 (`.claude/tools/native-ctor-guard-trip-wire.sh`)
+Count `construct_fragment` among the ConstructorOnly bodies checked by wires #1 and #3.
+Wire #5 must also check removal of its provisional receiver read during R-NAT.
 Include the `ObjectKind::EventTarget` assignment in the R-NAT removal check. Until then the
 constructor uses the common dispatch gate checked by wires #1 and #3.
 
@@ -678,6 +697,13 @@ spelling is not the test: the gate's own message is "Please use the 'new' operat
 (`vm/interpreter_call.rs:80`). A control mutant for each direction lands in the same commit.
 
 ### §4.7 What must not ship
+
+Node-backed constructors keep one primary wrapper. Like `HTMLElement`, `DocumentFragment` returns
+that wrapper. The temporary receiver supplies only the already selected prototype. Never publish it,
+register it or promote it to a host object. R-NAT moves the prototype selection to shared phase 1
+in the same migration as the other native constructors. The existing node factory and primary
+wrapper path still own allocation. Apply this rule to future `Document` and `Text` constructors.
+
 - Natives migrated one at a time while the native arm still pre-allocates ("host first, ECMA-262 later").
 - Any receiver-admission gate (`AdmittedReceiver`-style), landed or planned to be deleted. One exception (PM
   3273): `promote_to_error` tests that its receiver is an `Ordinary`. It is one kind test in one function; R-JS
@@ -701,6 +727,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 ### §5.2 Edges changed
 | Slot | Ledger | Change |
 |---|---|---|
+| `#11-dom-interface-objects-exposure` (DocumentFragment, PM 4445) | DOM §4.7 | Follows Node. R-NAT takes the prototype read in the joint migration (§4.7) before arbitrary newTarget becomes available. |
 | `#11-ce-upgrade-returned-object-typeerror` | PM `:1049` | narrowed to two facets (PM 805, PM 808). R-JS takes its error-type fix, step 11.4's TypeError in `invoke_upgrade` (`upgrade.rs:321-328`) with the slot's test (§4.2): R-JS's deletion of S-2's pre-read opens the window (`F.prototype = 1` after `define`: a TypeError at the pre-read today, a NotSupportedError at step 11.4 without the fix), in the function R-JS rewrites, and every re-prototyped upgrade reaches step 11.4. The slot keeps two facets in `elidex-custom-elements` (L3; PM 808), which R does not touch (§8.4): P-11's 11 cites (8 by PM 749, 3 by PM 784 (5)) and the state after a failed upgrade (`finalize_failure`); R-JS fires its old trigger ("the next PR touching `upgrade.rs`"), so the narrowed text names the next occasion by an explicit file set that R-JS does not fire (§5.4). Its text's "step 10.4" is 11.4 today |
 | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N) | repo `:287`, `:286` | S already waits on the derived-this derivation's `[[ThisBindingStatus]]` mint; R-JS mints it, decided with S and N (§4.2) |
 | `#11-step9-class-extras` (Slice 2ab; umbrella 3 adopts the same slot) | repo `:321` | public fields use `Op::InitializeFields` (E-10); 2ab's private half extends it. Umbrella 3 is untouched, with two edges (§4.2, family homes) |

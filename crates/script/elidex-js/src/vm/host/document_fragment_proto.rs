@@ -23,7 +23,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::shape;
-use super::super::value::{Object, ObjectKind, PropertyStorage};
+use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::VmInner;
 
 impl VmInner {
@@ -52,5 +52,46 @@ impl VmInner {
         );
         self.install_parent_node_mixin(proto_id);
         self.install_parent_node_readers(proto_id);
+        if matches!(self.global_scope_kind, crate::vm::GlobalScopeKind::Window) {
+            // Web IDL §3.7.1. Read the intrinsic before script can rebind Node.
+            let Some(JsValue::Object(node)) =
+                self.own_data(node_proto, self.well_known.constructor)
+            else {
+                panic!("Node must be installed before DocumentFragment");
+            };
+            let ctor = self.create_constructor_only_function_with_arity(
+                "DocumentFragment",
+                construct_fragment,
+                0,
+            );
+            self.get_object_mut(ctor).prototype = Some(node);
+            self.wire_constructor_global("DocumentFragment", ctor, proto_id);
+        }
     }
+}
+
+/// DOM §4.7. The receiver carries the prototype selected by `new_receiver`.
+/// Only the factory's primary wrapper escapes. Native dispatch disables GC
+/// through the factory call and the final internal prototype assignment.
+fn construct_fragment(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let JsValue::Object(receiver) = this else {
+        return Err(VmError::internal("Missing DocumentFragment receiver"));
+    };
+    let prototype = ctx.vm.get_object(receiver).prototype;
+    let document = ctx
+        .vm
+        .host_data
+        .as_deref()
+        .and_then(super::super::host_data::HostData::document_entity_opt)
+        .ok_or_else(|| VmError::type_error("DocumentFragment requires a bound document"))?;
+    let fragment = super::dom_bridge::invoke_dom_api(ctx, "createDocumentFragment", document, &[])?;
+    let JsValue::Object(wrapper) = fragment else {
+        unreachable!("createDocumentFragment always returns a node wrapper");
+    };
+    ctx.vm.get_object_mut(wrapper).prototype = prototype;
+    Ok(fragment)
 }
