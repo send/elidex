@@ -104,7 +104,12 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     };
 
     let mut click_prevented = false;
+    let mut control = hit_entity;
     for event_type in event_types {
+        if *event_type == "click" {
+            // DOM §2.9 *dispatch* finds the activation target before a listener runs.
+            control = pressed_control(&state.pipeline.dom, hit_entity);
+        }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
         if *event_type == "auxclick" {
@@ -127,7 +132,6 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
 
     // HTML §4.10.6: click listeners can change submit status without changing kind.
     if click.button == 0 && !click_prevented {
-        let control = pressed_control(&state.pipeline.dom, hit_entity);
         let control_kind = state
             .pipeline
             .dom

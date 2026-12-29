@@ -217,3 +217,36 @@ fn a_press_inside_a_button_activates_the_button() {
         );
     }
 }
+
+/// DOM §2.9 *dispatch* finds the activation target before a listener runs: a `click`
+/// listener that takes the pressed element out of the button does not change it.
+#[test]
+fn a_click_listener_may_replace_the_content_of_the_button() {
+    for (kind, event) in [("submit", "submit"), ("reset", "reset")] {
+        for change in [
+            "b.textContent = 'Sending';",
+            "document.getElementById('other').appendChild(document.getElementById('t'));",
+        ] {
+            let html = format!(
+                "<!doctype html><form id=f><button id=b type={kind}>\
+                 <span id=t style='display:inline-block;width:20px;height:20px'></span></button></form>\
+                 <form id=g><button id=other type={kind}></button></form><div id=log></div>\
+                 <script>const b = document.getElementById('b');
+                     b.addEventListener('click', () => {{ {change} }});
+                     document.addEventListener('{event}', e => {{
+                         e.preventDefault();
+                         const log = document.getElementById('log');
+                         log.setAttribute('data-log', (log.getAttribute('data-log') || '') + e.target.id);
+                     }});</script>"
+            );
+            let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+            let target = entity(&state, "t");
+            press(&mut state, target);
+            assert_eq!(
+                probe_attr(&state.pipeline, "log", "data-log").unwrap_or_default(),
+                "f",
+                "{kind} {change}"
+            );
+        }
+    }
+}
