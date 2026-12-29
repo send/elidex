@@ -4,7 +4,7 @@ AbortSignal.prototype: aborted reason onabort throwIfAborted constructor
 AbortSignal: name prototype abort timeout any
 AnimationEvent.prototype: animationName elapsedTime pseudoElement constructor
 AnimationEvent: name prototype
-Attr.prototype: name ownerElement namespaceURI prefix localName specified value
+Attr.prototype: name ownerElement ownerDocument namespaceURI prefix localName specified value
 BeforeUnloadEvent.prototype: returnValue constructor
 BeforeUnloadEvent: name prototype
 Blob.prototype: size type slice text stream arrayBuffer constructor

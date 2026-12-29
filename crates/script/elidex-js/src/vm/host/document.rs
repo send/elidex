@@ -347,6 +347,19 @@ impl super::super::VmInner {
             self.install_methods(proto_id, DOCUMENT_LIVE_COLLECTION_METHODS);
         }
         self.install_methods(proto_id, DOCUMENT_METHODS_POST_LIVE_COLLECTION);
+        // Web IDL §3.7.7, one required argument.
+        let import = self.create_native_with_arity(
+            "importNode",
+            super::document_factories::native_document_import_node,
+            1,
+        );
+        let key = self.strings.intern("importNode");
+        self.define_shaped_property(
+            proto_id,
+            PropertyKey::String(key),
+            PropertyValue::Data(JsValue::Object(import)),
+            shape::PropertyAttrs::DATA,
+        );
         // WHATWG DOM §4.5 Interface Document factories (createRange /
         // createNodeIterator / createTreeWalker).  Slot
         // `#11-traversal-and-range-pr-a2-bindings`.  Installed

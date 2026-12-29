@@ -14,7 +14,7 @@
 //! steps, `<template>` content-fragment replication, and
 //! clonable-shadow-root replication.
 
-use elidex_custom_elements::CustomElementState;
+use elidex_custom_elements::{CustomElementState, RegistryAssociation};
 use elidex_ecs::{
     CloneScope, CreationCause, EcsDom, Entity, NewNodeOwner, NodeKind, ShadowInit, ShadowRoot,
 };
@@ -233,12 +233,40 @@ impl DomApiHandler for CloneNode {
 /// so the caller can map that to `NotFoundError` once at the boundary.
 #[must_use = "returns None when src does not exist or is not a node (no NodeKind)"]
 pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -> Option<Entity> {
-    let mut pairs: Vec<(Entity, Entity)> = Vec::new();
-    // DOM §4.4 *clone a node*'s document (default: node's node document,
-    // `#concept-node-clone`). A Document source ignores it (its copy is its
-    // own node document).
-    let document = dom.node_document_for_new_nodes(src);
+    clone_into(dom, src, deep, dom.node_document_for_new_nodes(src), None)
+}
+
+/// DOM §4.5 importNode steps 6–7. The caller validates the source and
+/// resolves the receiver's registry before any nodes are allocated.
+#[must_use]
+pub fn import_node(
+    dom: &mut EcsDom,
+    src: Entity,
+    deep: bool,
+    destination: Entity,
+    registry: RegistryAssociation,
+) -> Option<Entity> {
+    clone_into(
+        dom,
+        src,
+        deep,
+        dom.node_document_for_new_nodes(destination),
+        Some(registry),
+    )
+}
+
+fn clone_into(
+    dom: &mut EcsDom,
+    src: Entity,
+    deep: bool,
+    document: NewNodeOwner,
+    destination_registry: Option<RegistryAssociation>,
+) -> Option<Entity> {
+    let mut pairs = Vec::new();
     let cloned = clone_recording(dom, src, deep, document, &mut pairs)?;
+    // DOM §4.4 steps 5 and 6.7. Only the initial light tree inherits
+    // fallbackRegistry. Shadow and template children join the list later.
+    let light_end = pairs.len();
     // Index-based worklist: passes 3 and 4 append pairs while we iterate
     // (`replicate_template_contents` pushes the content fragment's deep-clone
     // pairs; the shadow-replication block pushes the shadow children's).
@@ -256,7 +284,19 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         // in that document, so nothing is created in one document and adopted
         // into another at its link.
         let pair_owner = dom.node_document_for_new_nodes(d);
-        propagate_ce_identity(s, d, dom);
+        let effective = destination_registry.map(|registry| {
+            if pair_owner.document() == document.document() {
+                registry
+            } else {
+                RegistryAssociation::Null
+            }
+        });
+        let fallback = if idx <= light_end {
+            effective.unwrap_or(RegistryAssociation::Null)
+        } else {
+            RegistryAssociation::Null
+        };
+        propagate_ce_identity(s, d, dom, effective, fallback, false);
         // Form-control cloning steps (HTML §4.10.5 / §4.10.11): record the
         // src→dst link on `<input>` / `<textarea>` clones so the engine-indep
         // `elidex-form` `SubtreeCreated` consumer can copy the live form
@@ -352,7 +392,14 @@ fn clone_recording(
 /// no `CustomElementState` — non-elements, ordinary built-ins, and
 /// elements whose `is` attribute appeared only after creation (null is
 /// value per spec).
-fn propagate_ce_identity(src: Entity, dst: Entity, dom: &mut EcsDom) {
+fn propagate_ce_identity(
+    src: Entity,
+    dst: Entity,
+    dom: &mut EcsDom,
+    effective: Option<RegistryAssociation>,
+    fallback: RegistryAssociation,
+    keep_null: bool,
+) {
     let (name, is_value, registry) = match dom.world().get::<&CustomElementState>(src) {
         Ok(state) => (
             state.definition_name.clone(),
@@ -367,11 +414,13 @@ fn propagate_ce_identity(src: Entity, dst: Entity, dom: &mut EcsDom) {
             state: elidex_custom_elements::CEState::Undefined,
             definition_name: name,
             is_value,
-            // DOM §4.4 "clone a single node" passes the source's
-            // custom element registry through *create an element* —
-            // a null-registry source yields a null-registry clone
-            // (still never upgraded).
-            registry,
+            // DOM §4.4 clone a single node, steps 2.2–3. The scoped
+            // registry keep-null flag is not yet stored by the parser.
+            registry: match registry {
+                RegistryAssociation::Null if !keep_null => fallback,
+                RegistryAssociation::Document => effective.unwrap_or(registry),
+                RegistryAssociation::Null => RegistryAssociation::Null,
+            },
             reactions: std::collections::VecDeque::new(),
         },
     );

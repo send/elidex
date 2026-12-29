@@ -17,6 +17,7 @@
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
+use super::attr_proto::AttrBinding;
 use super::dom_bridge::{coerce_first_arg_to_string_id, dom_api_error_to_vm_error, invoke_dom_api};
 use super::event_target::entity_from_this;
 
@@ -249,8 +250,14 @@ pub(super) fn freeze_detached_attr_wrapper(
     snap: &AttrWrapperSnapshot,
 ) {
     if let (Some(attr_id), Some(prev_sid)) = (snap.cached_attr_id, snap.prev_sid) {
+        let document = ctx
+            .host_if_bound()
+            .and_then(|host| host.dom().node_document(entity));
         if let Some(state_mut) = ctx.vm.attr_states.get_mut(&attr_id) {
-            state_mut.detached_value = Some(prev_sid);
+            state_mut.binding = AttrBinding::Detached {
+                document,
+                value: prev_sid,
+            };
         }
     }
     ctx.vm.invalidate_attr_cache_entry(entity, snap.qname_sid);
@@ -300,10 +307,10 @@ fn detached_result(
     let snap = snapshot_attr_wrapper_with_value(ctx, entity, qname, Some(value));
     freeze_detached_attr_wrapper(ctx, entity, &snap);
     JsValue::Object(snap.cached_attr_id.unwrap_or_else(|| {
+        let document = ctx.host().dom().node_document(entity);
         ctx.vm.alloc_attr(super::attr_proto::AttrState {
-            owner: entity,
             qualified_name: snap.qname_sid,
-            detached_value: Some(value),
+            binding: AttrBinding::Detached { document, value },
         })
     }))
 }
@@ -539,36 +546,31 @@ pub(super) fn set_attribute_node(
         return Err(VmError::type_error("argument is not an Attr".to_owned()));
     };
     let qname = state.qualified_name;
-    let owner = state.owner;
-    let detached = state.detached_value;
+    let binding = state.binding;
     let name = ctx.vm.strings.dom_string(qname);
     let Some(host) = ctx.host_if_bound() else {
         return Ok(JsValue::Null);
     };
-    let attached = detached.is_none() && host.dom().has_attribute(owner, &name);
-    // A removal outside the VM supplies no snapshot. Match Attr.value.
-    if detached.is_none() && !attached {
-        ctx.vm.invalidate_attr_cache_entry(owner, qname);
-    }
-    let value = ctx
-        .vm
-        .strings
-        .dom_string(detached.unwrap_or(ctx.vm.well_known.empty));
-    let result = apply_set_attribute_node(
-        ctx.host().dom(),
-        entity,
-        &name,
-        attached.then_some(owner),
-        value,
-    )
-    .map_err(|err| dom_api_error_to_vm_error(ctx.vm, err))?;
+    let (attached, value) = match binding {
+        AttrBinding::Detached { value, .. } => (None, value),
+        AttrBinding::Live(owner) => {
+            let present = host.dom().has_attribute(owner, &name);
+            if !present {
+                // A removal outside the VM supplies no snapshot. Match Attr.value.
+                ctx.vm.invalidate_attr_cache_entry(owner, qname);
+            }
+            (present.then_some(owner), ctx.vm.well_known.empty)
+        }
+    };
+    let value = ctx.vm.strings.dom_string(value);
+    let result = apply_set_attribute_node(ctx.host().dom(), entity, &name, attached, value)
+        .map_err(|err| dom_api_error_to_vm_error(ctx.vm, err))?;
     let AttributeNodeSet::Written(record) = result else {
         return Ok(JsValue::Object(id));
     };
     let result = detached_result(ctx, entity, qname, record.old_value.as_ref());
     let state = ctx.vm.attr_states.get_mut(&id).expect("validated Attr");
-    state.owner = entity;
-    state.detached_value = None;
+    state.binding = AttrBinding::Live(entity);
     ctx.vm.set_wrapper(
         WrapperKey::entity_named(entity, WrapperKind::Attr, qname),
         id,

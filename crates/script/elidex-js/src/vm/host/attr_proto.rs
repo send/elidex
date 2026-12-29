@@ -49,47 +49,29 @@ use super::super::value::{
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, StringId, VmInner};
 
-/// `(owner Element, qualified-name StringId, detached snapshot)`
-/// tuple identifying a single attribute.  Qualified-name storage
-/// is the caller's responsibility — `NamedNodeMap` normalises on
-/// HTML documents to lowercase via `EcsDom::get_attribute` before
-/// insertion here.
-///
-/// ## Live vs detached
-///
-/// An `AttrState` with `detached_value == None` is *live*: accessors
-/// read the current value from the owner Element's `Attributes`
-/// component on each call, and `ownerElement` returns the owner as
-/// long as the attribute is still present.
-///
-/// An `AttrState` with `detached_value == Some(sid)` is *detached*:
-/// `value` returns the snapshot `sid` and `ownerElement` returns
-/// `null`.  Detached wrappers are produced by operations that
-/// return the "previous / removed" Attr —
-/// `Element.removeAttributeNode(attr)`,
-/// `Element.setAttributeNode(new)` when replacing,
-/// `NamedNodeMap.setNamedItem(new)` when replacing,
-/// `NamedNodeMap.removeNamedItem(name)`.  Detaching captures the
-/// value at detach-time so a subsequent same-name `setAttribute` on
-/// the former owner cannot make the detached wrapper appear to
-/// "re-attach" (WHATWG §4.9.2 semantics).
+/// DOM §4.9.2. A detached attribute owns its snapshot and retains
+/// its node document independently of any former owner element.
+#[derive(Clone, Copy)]
+pub(crate) enum AttrBinding {
+    Live(Entity),
+    Detached {
+        document: Option<Entity>,
+        value: StringId,
+    },
+}
+
 pub(crate) struct AttrState {
-    /// The current owner, or the last owner while detached.  For live wrappers, `ownerElement` returns this
-    /// entity when the attribute is still present on the owner;
-    /// otherwise `null` (the attribute was removed via an API that
-    /// did not flow through this wrapper's detachment path).  For
-    /// detached wrappers, `ownerElement` unconditionally returns
-    /// `null` regardless of the owner's current attribute set.
-    pub(crate) owner: Entity,
-    /// The qualified attribute name (e.g. `"id"`, `"data-foo"`).
-    /// Pre-interned so `name` / `localName` / `NamedNodeMap`
-    /// round-trips hit the same pool entry.
+    pub(crate) binding: AttrBinding,
     pub(crate) qualified_name: StringId,
-    /// Snapshot value captured at detach time.  `None` → live
-    /// wrapper (accessors read the owner's current attribute
-    /// value).  `Some(sid)` → detached wrapper (accessors return
-    /// the snapshot; `ownerElement` returns `null`).
-    pub(crate) detached_value: Option<StringId>,
+}
+
+impl AttrState {
+    pub(crate) fn owner(&self) -> Option<Entity> {
+        match self.binding {
+            AttrBinding::Live(owner) => Some(owner),
+            AttrBinding::Detached { .. } => None,
+        }
+    }
 }
 
 impl VmInner {
@@ -111,6 +93,10 @@ impl VmInner {
         for (name_sid, getter) in [
             (self.well_known.name, native_attr_get_name as NativeFn),
             (self.well_known.owner_element, native_attr_get_owner_element),
+            (
+                self.well_known.owner_document,
+                native_attr_get_owner_document,
+            ),
             (self.well_known.namespace_uri, native_attr_get_namespace_uri),
             (self.well_known.prefix, native_attr_get_prefix),
             (self.well_known.local_name, native_attr_get_local_name),
@@ -157,7 +143,7 @@ impl VmInner {
     /// caches it.  Callers must only invoke this for attributes
     /// known to be present on the owner — detached wrappers are
     /// never cached and must go through [`Self::alloc_attr`]
-    /// directly with `detached_value: Some(_)`.
+    /// directly with `AttrBinding::Detached`.
     pub(crate) fn cached_or_alloc_attr_live(
         &mut self,
         owner: Entity,
@@ -167,9 +153,8 @@ impl VmInner {
             WrapperKey::entity_named(owner, WrapperKind::Attr, qualified_name),
             |vm| {
                 vm.alloc_attr(AttrState {
-                    owner,
+                    binding: AttrBinding::Live(owner),
                     qualified_name,
-                    detached_value: None,
                 })
             },
         )
@@ -277,6 +262,42 @@ fn native_attr_get_specified(
     Ok(JsValue::Boolean(true))
 }
 
+fn native_attr_get_owner_document(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let binding = require_attr_receiver(ctx, this, "ownerDocument")?.1.binding;
+    let document = ctx.host_if_bound().and_then(|host| match binding {
+        AttrBinding::Live(owner) => host.dom().node_document(owner),
+        AttrBinding::Detached { document, .. } => {
+            document.and_then(|doc| host.dom().node_document(doc))
+        }
+    });
+    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, document))
+}
+
+/// DOM §4.4, clone a single node, attribute branch. Read after conversion.
+pub(super) fn import_attr(
+    ctx: &mut NativeContext<'_>,
+    source: JsValue,
+    document: Entity,
+) -> Result<JsValue, VmError> {
+    let qualified_name = require_attr_receiver(ctx, source, "importNode")?
+        .1
+        .qualified_name;
+    let JsValue::String(value) = native_attr_get_value(ctx, source, &[])? else {
+        unreachable!()
+    };
+    Ok(JsValue::Object(ctx.vm.alloc_attr(AttrState {
+        qualified_name,
+        binding: AttrBinding::Detached {
+            document: Some(document),
+            value,
+        },
+    })))
+}
+
 fn native_attr_get_owner_element(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -286,10 +307,9 @@ fn native_attr_get_owner_element(
     // Detached wrappers always report `null` — the snapshot is
     // frozen and ignores any subsequent same-name mutations on
     // the former owner.
-    if state.detached_value.is_some() {
+    let Some(owner) = state.owner() else {
         return Ok(JsValue::Null);
-    }
-    let owner = state.owner;
+    };
     let qname = state.qualified_name;
     // Resolve the attribute name outside the ECS borrow.
     let name_str = ctx.vm.strings.dom_string(qname);
@@ -314,10 +334,10 @@ fn native_attr_get_value(
     // Detached wrappers return the snapshot captured at detach
     // time, regardless of any post-detachment state on the former
     // owner.
-    if let Some(snapshot_sid) = state.detached_value {
-        return Ok(JsValue::String(snapshot_sid));
-    }
-    let owner = state.owner;
+    let owner = match state.binding {
+        AttrBinding::Live(owner) => owner,
+        AttrBinding::Detached { value, .. } => return Ok(JsValue::String(value)),
+    };
     let qname = state.qualified_name;
     let empty = ctx.vm.well_known.empty;
     // Post-unbind live Attr: report empty string rather than
@@ -360,11 +380,13 @@ fn native_attr_set_value(
     // write through to the owner's `Attributes` component (step 5).
     // Live wrappers whose attribute was already removed are ignored —
     // this avoids silently re-attaching a removed attr.
-    if state.detached_value.is_some() {
-        state.detached_value = Some(value_sid);
-        return Ok(JsValue::Undefined);
-    }
-    let owner = state.owner;
+    let owner = match &mut state.binding {
+        AttrBinding::Live(owner) => *owner,
+        AttrBinding::Detached { value, .. } => {
+            *value = value_sid;
+            return Ok(JsValue::Undefined);
+        }
+    };
     let name_str = ctx.vm.strings.dom_string(state.qualified_name);
     // Post-unbind live Attr: setter is a no-op — matches the
     // detached-Attr doc ("setter does not reach the former

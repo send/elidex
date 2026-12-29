@@ -95,3 +95,33 @@ fn u14_template_clone_runs_no_adopt() {
     assert_eq!(*adopts.lock().unwrap(), 1, "control: one Adopt");
     assert_eq!(dom.adopt_walk_count(), walks + 1, "control: one walk");
 }
+
+#[test]
+fn import_node_constructs_in_the_destination_without_adoption() {
+    let mut dom = EcsDom::new();
+    let source = dom.create_document_root();
+    let destination = dom.create_document_node();
+    let (template, contents) = template_in(&mut dom, source);
+    let child = el_in(&mut dom, "span", source);
+    assert!(dom.append_child(contents, child));
+    let old = dom.node_document(child);
+    let walks = dom.adopt_walk_count();
+    let copy = crate::node_methods::import_node(
+        &mut dom,
+        template,
+        true,
+        destination,
+        elidex_custom_elements::RegistryAssociation::Null,
+    )
+    .unwrap();
+    let fragment = dom.template_contents_fragment(copy).unwrap();
+    assert_eq!(dom.node_document(copy), Some(destination));
+    assert_ne!(dom.node_document(fragment), old);
+    assert_eq!(
+        dom.node_document(dom.children(fragment)[0]),
+        dom.node_document(fragment)
+    );
+    assert_eq!(dom.node_document(child), old);
+    assert_eq!(dom.get_parent(child), Some(contents));
+    assert_eq!(dom.adopt_walk_count(), walks);
+}
