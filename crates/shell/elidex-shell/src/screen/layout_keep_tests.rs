@@ -793,3 +793,53 @@ fn changing_only_a_float_width_reflows_the_next_blocks_line() {
         assert_eq!(initial, geometry(&p));
     });
 }
+
+#[test]
+fn changing_only_a_float_width_rewraps_text_like_a_fresh_document() {
+    const HTML: &str =
+        "<body><div id=x></div><div id=next>aa aa aa aa aa aa aa aa aa aa aa aa</div>";
+    const CSS: &str =
+        "body{margin:0;width:100px;font:16px/20px Arial,Liberation Sans,DejaVu Sans,Noto Sans}
+        #x{float:left;width:20px;height:80px} #x:hover{width:60px}";
+    fn geometry(p: &PipelineResult) -> (Vec<elidex_plugin::Point>, f32) {
+        let starts = p
+            .display_list
+            .ungrouped_items()
+            .filter_map(|item| match item {
+                elidex_render::DisplayItem::Text { glyphs, .. } => Some(glyphs[0].position),
+                _ => None,
+            })
+            .collect();
+        (
+            starts,
+            p.dom
+                .screen_geometry()
+                .unwrap()
+                .union_border_boxes(by_id(p, "next"))
+                .unwrap()
+                .size
+                .height,
+        )
+    }
+    check_off_and_on(|| {
+        let mut p = build_pipeline_interactive(HTML, CSS);
+        ready(&mut p, "initial");
+        let first = geometry(&p);
+        hover(&mut p);
+        lays_out(&mut p, "wider");
+        let wide = geometry(&p);
+        assert!(wide.0.len() > first.0.len() && wide.1 > first.1);
+        assert_eq!(
+            wide,
+            geometry(&build_pipeline_interactive(
+                HTML,
+                &format!("{CSS} #x{{width:60px}}")
+            ))
+        );
+        runs(&mut p, [0, 0], "read again", re_render);
+        assert_eq!(wide, geometry(&p));
+        set_state(&mut p, "x", 0);
+        lays_out(&mut p, "restored");
+        assert_eq!(first, geometry(&p));
+    });
+}

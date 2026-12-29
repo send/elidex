@@ -26,6 +26,8 @@ mod fit;
 mod fragment;
 mod items;
 mod justify;
+mod step;
+use step::{Cursor, Step};
 
 pub(super) use boxes::assign_inline_layout_boxes;
 use boxes::{EntityBounds, InlineLineRect};
@@ -103,23 +105,9 @@ pub(super) struct LinePacker {
     lookahead_bytes: usize,
     /// From [`joined_widths`]; empty if no item has to stay on the line before it.
     pub joined: Vec<Option<f32>>,
-    current_inline: f32,
-    current_line_height: f32,
+    cursor: Cursor,
     current_block_offset: f32,
     line_left: f32,
-    on_line: bool,
-    /// Whether the current line has emitted any rendered content — a non-collapsible
-    /// character (a rendered glyph, including a zero-advance one such as U+200B or a
-    /// no-break space), an atomic inline box, or a forced break. The test is
-    /// content presence, not advance width. A line whose content is only collapsible
-    /// white space (which collapses away) generates no box and contributes zero
-    /// block size (CSS 2 §9.2.2.1 anonymous inline boxes; §9.4.2 zero-height line
-    /// boxes).
-    ///
-    /// §9.4.2 also keeps a line whose only content is an empty inline box with a non-zero
-    /// margin, padding or border: `empty_box` is that part. The rectangle of such a box, and
-    /// the width of its edges, are slot `#11-line-box-decorated-inline-content`.
-    any_rendered_content: bool,
     /// The empty inline box on the current line that needs the largest line: the block size
     /// it needs, and its baseline in it. Read only where the line has no other content.
     empty_box: Option<(f32, Option<f32>)>,
@@ -203,12 +191,9 @@ impl LinePacker {
             static_positions: HashMap::new(),
             lookahead_bytes: 0,
             joined: Vec::new(),
-            current_inline: 0.0,
-            current_line_height: 0.0,
+            cursor: Cursor::default(),
             current_block_offset: 0.0,
             line_left: 0.,
-            on_line: false,
-            any_rendered_content: false,
             empty_box: None,
             current_line_entity_rects: Vec::new(),
             parent_entity,
@@ -234,17 +219,17 @@ impl LinePacker {
     #[allow(clippy::too_many_lines)]
     fn flush_line(&mut self, reason: FlushReason) {
         let empty_box = self.empty_box.take();
-        if let Some((block_size, baseline)) = empty_box.filter(|_| !self.any_rendered_content) {
-            self.any_rendered_content = true;
-            self.current_line_height = self.current_line_height.max(block_size);
+        if let Some((block_size, baseline)) = empty_box.filter(|_| !self.cursor.rendered) {
+            self.cursor.height = self.cursor.actual_height(block_size);
+            self.cursor.rendered = true;
             self.first_baseline = self
                 .first_baseline
                 .or(baseline.map(|baseline| self.current_block_offset + baseline));
         }
-        if self.any_rendered_content {
+        if self.cursor.rendered {
             let ordinal = self.line_boxes.len();
             self.line_boxes.push(LineBox {
-                end: self.current_block_offset + self.current_line_height,
+                end: self.current_block_offset + self.cursor.height,
             });
             // Commit this line's inline-element rectangles into entity_bounds (→ each
             // inline element's LayoutBox / getClientRects geometry). The commit is done
@@ -254,7 +239,7 @@ impl LinePacker {
             // line's *final* height (it may have grown after the fragment was placed);
             // per-entity bounds union all committed fragments (a multi-line inline's
             // box must enclose every line).
-            let line_height = self.current_line_height;
+            let line_height = self.cursor.height;
             // Commit the line's positioned members into flow_lines, per group,
             // baking the per-line text-align offset into each run's inline_start.
             // The offset is line-level (computed once from the whole line's trimmed
@@ -265,7 +250,7 @@ impl LinePacker {
             let fa = self.flow_align;
             // Trimmed line width / free space — trailing collapsible spaces hang and
             // count toward neither alignment NOR justification (CSS Text 3 §4.1.2).
-            let line_width = self.current_inline - self.current_line_last_hang;
+            let line_width = self.cursor.inline - self.current_line_last_hang;
             let free = (fa.containing_inline_size - line_width).max(0.0);
             let block_start = self.current_block_offset;
             // `text-align: justify` (CSS Text 3 §6.4) is suppressed on the block's
@@ -418,7 +403,7 @@ impl LinePacker {
                     block_start,
                 ));
             }
-            self.current_block_offset += self.current_line_height;
+            self.current_block_offset += self.cursor.height;
         } else {
             // Suppressed line (collapsible whitespace only): discard its rects so no
             // phantom getClientRects geometry is produced (CSS 2 §9.2.2.1). Likewise
@@ -428,10 +413,10 @@ impl LinePacker {
             self.current_line_runs.clear();
             self.current_line_relpos_atomics.clear();
         }
-        self.current_inline = 0.0;
-        self.current_line_height = 0.0;
+        self.cursor.inline = 0.0;
+        self.cursor.height = 0.0;
         self.current_line_last_hang = 0.0;
-        self.any_rendered_content = false;
+        self.cursor.rendered = false;
     }
 
     /// Commit this line's inline-element rectangles into `entity_bounds` in PAINTED
@@ -520,74 +505,46 @@ impl LinePacker {
         font_db: &FontDatabase,
         containing_inline_size: f32,
         is_vertical: bool,
-        selected: Option<fit::Fit>,
+        selected: Option<Step>,
     ) -> usize {
         self.placed_line = self.line_boxes.len();
-        // An item that cannot start a line starts on this one, whatever its size. Its later
-        // pieces follow a break inside it, so nothing is on the line before them.
-        let index = pieces[0].source().0;
-        let joined = self.joined.get(index).copied().flatten();
-        let limit = if items[index].can_start_line() {
-            containing_inline_size
+        let mut step = if let Some(step) = selected {
+            step
         } else {
-            f32::INFINITY
+            let cursor = std::mem::take(&mut self.cursor);
+            let step = self.step(
+                pieces,
+                items,
+                font_db,
+                is_vertical,
+                containing_inline_size,
+                &cursor,
+                None,
+            );
+            self.cursor = cursor;
+            step
         };
+        if step.wrap_before {
+            self.flush_line(FlushReason::SoftWrap);
+            self.cursor.on_line = false;
+            if matches!(&items[pieces[0].source().0], InlineItem::Text(run) if super::allows_soft_wraps(run.white_space))
+            {
+                step = self.step(
+                    pieces,
+                    items,
+                    font_db,
+                    is_vertical,
+                    containing_inline_size,
+                    &Cursor::default(),
+                    None,
+                );
+            }
+        }
         match &pieces[0] {
             PackItem::Text { item_index, .. } => {
-                let InlineItem::Text(run) = &items[*item_index] else {
+                let (InlineItem::Text(run), Some(line)) = (&items[*item_index], step.text) else {
                     return 1;
                 };
-                let fam = run.family_refs();
-                let params = run.measure_params(&fam);
-                let seg_line_advance = if is_vertical {
-                    run.font_size
-                } else {
-                    run.line_height
-                };
-                let axis = self.flow_align.axis;
-                let measure = |s: &str| {
-                    measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
-                };
-                let mut line = selected.unwrap_or_else(|| {
-                    fit::fit(
-                        pieces,
-                        *item_index,
-                        containing_inline_size - self.current_inline,
-                        joined,
-                        &mut self.lookahead_bytes,
-                        measure,
-                        None,
-                    )
-                });
-                // Do not wrap before a forced break or the spaces in front of it,
-                // even on an overflowing line (UAX #14 LB6, LB7). Nor before collapsible
-                // white space alone: at the end of a line it is removed (CSS Text 3 §4.1.2),
-                // so it needs no room there.
-                let line_limit = |line: &fit::Fit| {
-                    if super::collapses_away(&line.text, run.white_space)
-                        || line.trimmed <= 0.0
-                            && trim_mandatory_break(&line.text).len() < line.text.len()
-                    {
-                        f32::INFINITY
-                    } else {
-                        limit
-                    }
-                };
-                if self.on_line && self.current_inline + line.needed > line_limit(&line) {
-                    self.flush_line(FlushReason::SoftWrap);
-                    self.on_line = false;
-                    if super::allows_soft_wraps(run.white_space) {
-                        line = fit::fit(
-                            pieces,
-                            *item_index,
-                            containing_inline_size,
-                            joined,
-                            &mut self.lookahead_bytes,
-                            measure,
-                            None,
-                        );
-                    }
-                }
                 let text = line.text.as_str();
                 // Keep the break for line generation, but exclude it from measurement and paint.
                 let shown = trim_mandatory_break(text);
@@ -602,7 +559,7 @@ impl LinePacker {
                 // (CSS 2 §9.2.2.1); rendered content is "has a non-collapsible character
                 // after trimming ASCII space/tab", independent of measured advance — a
                 // zero-advance glyph (U+200B) or a no-break space (U+00A0) is content.
-                let contributes_content = !super::collapses_away(text, run.white_space);
+                let contributes_content = step.content;
 
                 // Capture first baseline from the first text segment that actually
                 // generates a line box (CSS 2.1 §10.8.1: baseline = line_y +
@@ -610,6 +567,8 @@ impl LinePacker {
                 // suppressed collapsible-whitespace segments, so the baseline reflects
                 // the first rendered line rather than whitespace that generates no box.
                 if contributes_content && self.first_baseline.is_none() && !is_vertical {
+                    let families = run.family_refs();
+                    let params = run.measure_params(&families);
                     self.first_baseline = baseline_in_line(font_db, &params, run.line_height)
                         .map(|baseline| self.current_block_offset + baseline);
                 }
@@ -617,7 +576,7 @@ impl LinePacker {
                 self.place_item(
                     line.full,
                     line.trimmed,
-                    seg_line_advance,
+                    step.height,
                     run.entity,
                     run.box_element,
                     contributes_content,
@@ -629,7 +588,7 @@ impl LinePacker {
                     self.force_break();
                 } else if line.wrap {
                     self.flush_line(FlushReason::SoftWrap);
-                    self.on_line = false;
+                    self.cursor.on_line = false;
                 }
                 return line.count;
             }
@@ -680,10 +639,6 @@ impl LinePacker {
                 //   flow member; render Layer 6 paints it, so a member would
                 //   double-paint), and layout repositions its box preserving the
                 //   applied relative offset (slice 3p-b-2).
-                let needed = inline_size + joined.unwrap_or(0.0);
-                if self.on_line && self.current_inline + needed > limit {
-                    self.flush_line(FlushReason::SoftWrap);
-                }
                 self.place_item(
                     *inline_size,
                     *inline_size,
@@ -723,7 +678,7 @@ impl LinePacker {
                     (
                         self.line_boxes.len(),
                         Point::new(
-                            self.line_left + self.current_inline,
+                            self.line_left + self.cursor.inline,
                             self.current_block_offset,
                         ),
                     ),
@@ -746,11 +701,9 @@ impl LinePacker {
         group_key: Option<Entity>,
     ) {
         self.placed_line = self.line_boxes.len();
-        let seg_inline_start = self.current_inline;
-        self.current_inline += full_width;
-        self.current_line_height = self.current_line_height.max(block_advance);
-        self.on_line = true;
-        self.any_rendered_content |= contributes_content;
+        let seg_inline_start = self.cursor.inline;
+        self.cursor
+            .advance(full_width, block_advance, contributes_content);
         // Trailing collapsible-whitespace hang of this (now last-placed) segment,
         // used by flush_line for the trimmed line width (text-align). White space alone
         // adds to the hang that is already at the end of the line.
@@ -766,10 +719,10 @@ impl LinePacker {
                 box_element,
                 InlineLineRect {
                     ordinal: self.line_boxes.len(),
-                    inline_start: seg_inline_start.min(self.current_inline),
-                    inline_end: seg_inline_start.max(self.current_inline),
+                    inline_start: seg_inline_start.min(self.cursor.inline),
+                    inline_end: seg_inline_start.max(self.cursor.inline),
                     block_start: self.current_block_offset,
-                    block_size: self.current_line_height,
+                    block_size: self.cursor.height,
                 },
             ));
         }
@@ -823,13 +776,13 @@ impl LinePacker {
         // `<pre>` has height. With normal/nowrap collapsing, segment breaks are
         // transformed to spaces upstream, so this path is reached only for genuine
         // forced breaks; mark the line as rendered content so it keeps its height.
-        self.any_rendered_content = true;
+        self.cursor.rendered = true;
         self.flush_line(FlushReason::Forced);
-        self.on_line = false;
+        self.cursor.on_line = false;
     }
 
     pub fn finish(&mut self) {
-        if self.on_line || self.empty_box.is_some() {
+        if self.cursor.on_line || self.empty_box.is_some() {
             self.flush_line(FlushReason::LastLine);
         }
     }

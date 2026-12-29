@@ -354,7 +354,7 @@ pub(crate) fn layout_styled_context(
     }
     let mut remaining = pack_items.as_slice();
     packer.reserve_lookahead(remaining);
-    if let Some(frame) = floats.filter(crate::block::float::FloatFrame::active) {
+    if let Some(frame) = floats.filter(|frame| frame.active(containing_inline_size)) {
         packer.pack_beside_floats(
             remaining,
             &items,

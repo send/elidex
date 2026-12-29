@@ -634,3 +634,28 @@ fn float_beside_lines_uses_line_left_coordinates_for_start_and_end() {
         assert_near(rect(&p, "atom").origin.x, expected);
     }
 }
+
+#[test]
+fn float_beside_lines_keeps_all_short_boxes_before_the_tall_suffix() {
+    let p=page("<div><header></header><i></i><section><span id='a'></span><span id='b'></span><span id='c'></span></section></div>",
+        "div {width:100px} header {height:20px} section {margin-top:-20px} i {float:left;width:70px;height:32px} span {width:30px;height:16px} #c {height:32px}");
+    assert_eq!(rect(&p, "b").origin, Point::new(30., 0.));
+    assert_eq!(rect(&p, "c").origin, Point::new(70., 16.));
+}
+
+#[test]
+fn float_beside_lines_long_distinct_words_keep_the_final_line() {
+    use std::fmt::Write;
+    let mut words = String::new();
+    for n in 0..400 {
+        write!(words, "{n:09} ").unwrap();
+    }
+    let measure = |float: &str, width: usize| {
+        let p=page(&format!("<div><i></i><section id='words'>{words}</section></div>"),
+        &format!("div {{width:{width}px;font-family:monospace;font-size:16px;line-height:20px}} i {{float:left;width:40px;{float}}}"));
+        rect(&p, "words").size.height
+    };
+    let plain = measure("display:none", 960);
+    assert_near(measure("height:2000px", 1000), plain);
+    assert_near(measure("height:20px;margin-top:-20px", 960), plain);
+}

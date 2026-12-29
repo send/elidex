@@ -902,3 +902,75 @@ fn line_band_keeps_the_descent_only_in_the_fragment_that_used_it() {
         assert!((first.first_baseline.unwrap() - last.first_baseline.unwrap() - 32.).abs() < 0.01);
     }
 }
+
+#[test]
+fn line_band_empty_fragment_replays_then_consumes_each_run_once() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use std::cell::RefCell;
+    let (mut dom, parent, key, mut style, fonts) = cursor_fixture("A\nB");
+    style.white_space = elidex_plugin::WhiteSpace::PreWrap;
+    dom.world_mut().insert_one(parent, style).unwrap();
+    let atom = dom.create_element_ownerless_fixture("span", Attributes::default());
+    dom.world_mut()
+        .insert_one(
+            atom,
+            ComputedStyle {
+                display: elidex_plugin::Display::InlineBlock,
+                width: elidex_plugin::Dimension::Length(12.),
+                height: elidex_plugin::Dimension::Length(16.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(dom.append_child(parent, atom));
+    let ctx = RefCell::new(FloatContext::default());
+    ctx.borrow_mut()
+        .place_float(elidex_plugin::Float::Left, 100., 32., 0., [0., 100.]);
+    let mut progress = None;
+    let mut text = String::new();
+    for (i, available_block) in [40., 60., 100.].into_iter().enumerate() {
+        let frag = InlineFragConstraint {
+            available_block,
+            orphans: 0,
+            widows: 1,
+            progress,
+            fragmentation_type: crate::FragmentationType::Page,
+        };
+        let run = crate::inline::layout_with_floats(
+            &mut dom,
+            &[key, atom],
+            100.,
+            Some(100.),
+            parent,
+            None,
+            None,
+            Point::ZERO,
+            &env(&fonts),
+            Some(&frag),
+            (i != 2).then(|| FloatFrame::new(&ctx)),
+        );
+        progress = run.continuation;
+        if i == 0 {
+            assert_eq!(
+                (run.line_count, run.height, run.first_baseline),
+                (0, 0., None)
+            );
+            assert_eq!(
+                progress,
+                Some(crate::source_progress::SourceProgress::default())
+            );
+        } else {
+            assert_eq!(run.line_count, 1);
+            let flow = dom.world().get::<&InlineFlow>(key).unwrap();
+            text.extend(
+                flow.fragments[0]
+                    .lines
+                    .iter()
+                    .flat_map(|l| &l.runs)
+                    .filter_map(|r| r.text()),
+            );
+        }
+    }
+    assert!(progress.is_none());
+    assert_eq!(text, "AB");
+}

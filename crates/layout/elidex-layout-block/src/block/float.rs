@@ -218,8 +218,21 @@ impl<'a> FloatFrame<'a> {
         }
     }
 
-    pub(crate) fn active(&self) -> bool {
-        self.ctx.borrow().has_floats()
+    pub(crate) fn active(&self, width: f32) -> bool {
+        let ctx = self.ctx.borrow();
+        ctx.has_floats()
+            && ctx.left_floats.iter().chain(&ctx.right_floats).any(|f| {
+                f.size.height > 0.
+                    && f.bottom() > self.start
+                    && f.right() > self.inline_start
+                    && f.origin.x < self.inline_start + width
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(self) -> usize {
+        let (l, r) = self.counts();
+        l + r
     }
 
     /// Keep line-left coordinates even for RTL. Only the line aligner
@@ -233,8 +246,14 @@ impl<'a> FloatFrame<'a> {
             end: reach[1],
             next: None,
         };
+        #[cfg(test)]
+        let mut scanned = 0;
         for (floats, from_left) in [(&ctx.left_floats, true), (&ctx.right_floats, false)] {
             for f in floats {
+                #[cfg(test)]
+                {
+                    scanned += 1;
+                }
                 if f.size.height <= 0.
                     || !f.overlaps_span(top, height)
                     || f.right() <= left
@@ -253,6 +272,8 @@ impl<'a> FloatFrame<'a> {
                 }
             }
         }
+        #[cfg(test)]
+        assert!(scanned <= self.count());
         band
     }
 
