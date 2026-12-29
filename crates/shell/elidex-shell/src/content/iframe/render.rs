@@ -68,6 +68,7 @@ pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
         } else {
             // Repainting a completed image is not a rendering opportunity.
             frame.rebuild_screen_list();
+            frame.select_backgrounds();
         }
         ip.pixels = false;
         lists.push((entity, Arc::clone(&frame.display_list)));

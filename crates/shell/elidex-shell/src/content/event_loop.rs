@@ -443,6 +443,7 @@ fn pump_turn_within(
         if pixels && !state.pipeline.needs_update() {
             // Only pixels of the page changed: its boxes and the animation clock stay.
             state.pipeline.rebuild_screen_list();
+            state.pipeline.select_backgrounds();
         }
         // A timer can require paint on every turn while a frame waits for an
         // image. Without a sample it must not postpone the next animation tick.

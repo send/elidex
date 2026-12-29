@@ -594,7 +594,8 @@ fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
         }
         saw_first_sibling |= painted;
         p.select_backgrounds();
-        assert!(!p.background_frame.as_ref().unwrap().selected);
+        assert!(p.background_frame.as_ref().unwrap().selected);
+        assert!(!p.background_current());
         assert!(p.dom.background_source(x).image(0).is_some());
         p.rebuild_screen_list();
         assert_eq!(p.dom.published_screen_generation(), Some(generation));
@@ -607,4 +608,77 @@ fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
             .any(|item| matches!(item, DisplayItem::Image { .. })));
     }
     panic!("no complete list");
+}
+
+fn select_first_image(p: &mut crate::PipelineResult) {
+    use elidex_stack::test_seam::with_rendering_space;
+    let _ = p.dom.reconcile_backgrounds(p.document, []);
+    p.backgrounds = Some(Box::default());
+    for skip in 0..64 {
+        with_rendering_space(skip, 0, || p.rebuild_screen_list());
+        assert!(!p.background_current());
+        p.select_backgrounds();
+        if p.backgrounds.as_ref().unwrap().busy() {
+            return;
+        }
+    }
+    panic!("first image was not selected");
+}
+
+fn assert_both_images(p: &crate::PipelineResult) {
+    assert!(p.background_current());
+    assert!(p.background_frame.as_ref().unwrap().selected);
+    for id in ["x", "y"] {
+        let node = p.dom.find_by_id(p.document, id).unwrap();
+        assert!(p.dom.background_source(node).image(0).is_some(), "{id}");
+    }
+}
+
+fn two_images() -> String {
+    let other = RED.replace("image/png", "image/png;charset=utf-8");
+    format!("<div id=x style='height:20px;background:url({RED})'></div><div id=y style='height:20px;background:url({other})'></div>")
+}
+
+#[test]
+fn page_pixel_turn_selects_the_second_image() {
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(&two_images(), "");
+    select_first_image(&mut state.pipeline);
+    let before = SCREEN_PASSES.get();
+    finish(&mut state);
+    assert_eq!(before, SCREEN_PASSES.get());
+    assert_both_images(&state.pipeline);
+}
+
+#[test]
+fn child_pixel_turn_selects_the_second_image() {
+    use crate::content::{
+        iframe::IframeHandle,
+        test_support::{entity, in_process_entry},
+    };
+    let _off = check_off();
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let page =
+        PAGE.get_or_init(|| format!(r#"<iframe id="frame" srcdoc="{}"></iframe>"#, two_images()));
+    let (mut state, _browser) = live_frames(page);
+    let frame = entity(&state, "frame");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected same-thread frame");
+    };
+    select_first_image(&mut ip.pipeline);
+    let before = SCREEN_PASSES.get();
+    let start = Instant::now();
+    let mut last = start;
+    while in_process_entry(&state)
+        .pipeline
+        .backgrounds
+        .as_ref()
+        .unwrap()
+        .busy()
+    {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+    }
+    assert_eq!(before, SCREEN_PASSES.get());
+    assert_both_images(&in_process_entry(&state).pipeline);
 }

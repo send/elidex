@@ -122,12 +122,33 @@ impl EcsDom {
         document: Entity,
         sites: impl IntoIterator<Item = (Entity, usize)>,
     ) -> BackgroundChanges {
+        self.select_background_layers(document, sites, true)
+    }
+
+    /// Update only the slots actually visited by an incomplete screen pass.
+    /// Absence from that list does not mean the last consumer left.
+    #[must_use]
+    pub fn reconcile_visited_backgrounds(
+        &mut self,
+        document: Entity,
+        sites: impl IntoIterator<Item = (Entity, usize)>,
+    ) -> BackgroundChanges {
+        self.select_background_layers(document, sites, false)
+    }
+
+    fn select_background_layers(
+        &mut self,
+        document: Entity,
+        sites: impl IntoIterator<Item = (Entity, usize)>,
+        complete: bool,
+    ) -> BackgroundChanges {
         let sites = sites.into_iter();
         if sites.size_hint().1 == Some(0) && self.world().get::<&DocumentImages>(document).is_err()
         {
             return BackgroundChanges::default();
         }
         let visit = Arc::new(());
+        let mut visited = (!complete).then(super::HashSet::new);
         let mut rebound = false;
         let mut demand = Vec::new();
         {
@@ -144,6 +165,9 @@ impl EcsDom {
                     || changed.contains(&(origin, slot))
                 {
                     continue;
+                }
+                if let Some(keys) = &mut visited {
+                    keys.insert((origin, slot));
                 }
                 let Some(style) = view.get(source) else {
                     continue;
@@ -215,7 +239,8 @@ impl EcsDom {
                 });
             }
         }
-        let mut changes = self.replace_backgrounds(document, demand, None, &visit);
+        let mut changes =
+            self.replace_backgrounds(document, demand, None, &visit, visited.as_ref());
         changes.repaint |= rebound;
         changes
     }
@@ -283,6 +308,7 @@ impl EcsDom {
         demand: Vec<Demand>,
         only: Option<(Entity, Kind)>,
         visit: &Arc<()>,
+        visited: Option<&super::HashSet<Key>>,
     ) -> BackgroundChanges {
         let mut changes = BackgroundChanges::default();
         // Exact matches are already marked. Pair the others one-to-one
@@ -293,6 +319,7 @@ impl EcsDom {
             for (&slot, binding) in &layers.0 {
                 if binding.attempt.document != document
                     || Arc::ptr_eq(&binding.visit, visit)
+                    || visited.is_some_and(|keys| !keys.contains(&(origin, slot)))
                     || only.is_some_and(|key| key != (origin, slot.0))
                 {
                     continue;
@@ -416,6 +443,6 @@ impl EcsDom {
                 })
             })
             .collect();
-        self.replace_backgrounds(document, demand, Some((origin, kind)), &visit);
+        self.replace_backgrounds(document, demand, Some((origin, kind)), &visit, None);
     }
 }

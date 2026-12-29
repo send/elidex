@@ -590,3 +590,51 @@ fn forwarded_slot_pseudos_paint_once_around_leaf_content() {
         }
     }
 }
+
+#[test]
+fn following_box_is_painted() {
+    use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox};
+    const CHILD: &str = "ELIDEX_BOX_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["following_box_is_painted", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("box checks complete"));
+        return;
+    }
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut dom = elidex_ecs::EcsDom::new();
+            let document = dom.create_document_root();
+            let mut add = |parent, background_color| {
+                let node = dom.create_element_ownerless_fixture("div", Attributes::default());
+                assert!(dom.append_child(parent, node));
+                let style = ComputedStyle { display: Display::Block, background_color, ..Default::default() };
+                let layout = LayoutBox { content: Rect::new(0., 0., 20., 20.), ..Default::default() };
+                dom.world_mut().insert(node, (style, layout)).unwrap();
+                node
+            };
+            let root = add(document, CssColor::WHITE);
+            let mut parent = root;
+            for _ in 0..2000 {
+                parent = add(parent, CssColor::WHITE);
+            }
+            add(parent, CssColor::BLUE);
+            add(root, CssColor::RED);
+            let fonts = elidex_text::FontDatabase::new();
+            let stops = elidex_layout_block::limit::Stops::now();
+            let list = build_display_list(&dom, &fonts);
+            assert!(stops.short_of_space());
+            let painted = |wanted| list.iter().any(|item| matches!(item, crate::display_list::DisplayItem::SolidRect { color, .. } if *color == wanted));
+            assert!(!painted(CssColor::BLUE));
+            assert!(painted(CssColor::RED));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    println!("box checks complete");
+}

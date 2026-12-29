@@ -33,13 +33,21 @@ pub struct BackgroundUse {
 #[derive(Default)]
 pub struct BackgroundUses {
     pub(super) generation: Option<u64>,
+    pub(super) incomplete: bool,
     pub(super) sites: Vec<BackgroundUse>,
 }
 
 impl BackgroundUses {
-    /// Borrow the sites only for the publication that produced them.
+    /// Borrow a complete selection only for the publication that produced it.
     #[must_use]
     pub fn sites(&self, generation: u64) -> Option<&[BackgroundUse]> {
+        self.visited_sites(generation).filter(|_| !self.incomplete)
+    }
+
+    /// Sites paired with this list, including those in an incomplete walk.
+    /// Only a complete [`Self::sites`] permits dropping absent bindings.
+    #[must_use]
+    pub fn visited_sites(&self, generation: u64) -> Option<&[BackgroundUse]> {
         (self.generation == Some(generation)).then_some(&self.sites)
     }
 }

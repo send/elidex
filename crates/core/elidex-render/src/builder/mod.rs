@@ -180,9 +180,8 @@ pub fn build_screen_list(
         scroll_offset,
     );
     // Missing sites cannot be interpreted as removed backgrounds.
-    if !stops.interrupted() {
-        uses.generation = generation;
-    }
+    uses.generation = generation;
+    uses.incomplete = stops.interrupted();
     (list, uses)
 }
 

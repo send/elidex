@@ -72,21 +72,23 @@ impl PipelineResult {
         let Some(frame) = &mut self.background_frame else {
             return;
         };
-        if frame.selected && !self.dom.has_background_releases(self.document) {
-            return;
-        }
-        let Some(sites) = self
-            .dom
-            .published_screen_generation()
-            .and_then(|g| frame.sites.sites(g))
-        else {
+        let Some(generation) = self.dom.published_screen_generation() else {
             return;
         };
+        let Some(sites) = frame.sites.visited_sites(generation) else {
+            return;
+        };
+        let complete = frame.sites.sites(generation).is_some();
+        if frame.selected && (!complete || !self.dom.has_background_releases(self.document)) {
+            return;
+        }
         frame.selected = true;
-        let changes = self.dom.reconcile_backgrounds(
-            self.document,
-            sites.iter().map(|site| (site.source, site.index)),
-        );
+        let slots = sites.iter().map(|site| (site.source, site.index));
+        let changes = if complete {
+            self.dom.reconcile_backgrounds(self.document, slots)
+        } else {
+            self.dom.reconcile_visited_backgrounds(self.document, slots)
+        };
         let repaint = changes.repaint;
         requests.update(changes);
         if repaint {
