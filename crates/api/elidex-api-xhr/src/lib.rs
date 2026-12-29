@@ -7,7 +7,7 @@ mod request;
 mod transfer;
 pub use request::{Global, Headers, Open, Request};
 use transfer::Flight;
-pub use transfer::{Clock, Timer};
+pub use transfer::Timer;
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,14 +83,14 @@ pub enum Action {
     },
     /// Cancel any timer together with its controller.
     Stop(u64),
-    /// Queue the continuation as a separate task (Fetch §2.2.4).
-    QueueBody,
+    /// Begin delivering separate chunk and close/error tasks (Fetch §2.2.4).
+    ReadBody(u64),
     /// Allocation failed. Report capacity and resume to process the error.
     Capacity,
     /// Replace all reservations, including disarming them.
     Reschedule,
-    /// Terminate the controller, refresh timers and enqueue its error task.
-    Expire(u64),
+    /// Terminate without synthesizing a failure. Fetch owns subsequent tasks.
+    Terminate(u64),
 }
 
 #[derive(Debug)]
@@ -101,13 +101,10 @@ enum Next {
     End,
     Opened(u64, bool),
     Start(u64, Request),
-    Body(u64, Option<Vec<u8>>, bool),
-    Chunk(u64, Vec<u8>, u64, bool),
-    Incoming(u64, Response, Option<Vec<u8>>, bool),
-    Failed(u64, bool),
+    Body(u64, bool),
+    CapacityFailure,
     StartFailed,
-    ChunkProgress(u64, u64),
-    Finish(u64),
+    ChunkProgress(u64),
     Done(Progress),
     Result(Event, Progress, bool),
     LoadEnd(Progress, bool),

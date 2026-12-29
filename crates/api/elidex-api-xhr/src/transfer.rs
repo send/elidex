@@ -1,16 +1,9 @@
 //! XHR §3.5.3 and §3.5.6. All times are monotonic milliseconds.
 use crate::{Action, Continuation, Event, Failure, Machine, Next, Progress, Response, State, Step};
 
-/// done is the Fetch finale task's flag-setting time, not transport completion.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Clock {
-    pub now: u64,
-    pub done: Option<u64>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timer {
-    id: u64,
+    pub id: u64,
     revision: u64,
     pub deadline: u64,
 }
@@ -20,35 +13,24 @@ pub(super) struct Flight {
     pub(super) id: u64,
     start: u64,
     revision: u64,
-    phase: Phase,
+    reader: Option<Reader>,
     done: bool,
     consumed: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Phase {
-    Pending,
-    Reading,
-    Finished,
-    AwaitingDone,
-    Expired,
+// Values captured by processBodyChunk (XHR §3.5.6 step 11.9).
+#[derive(Debug)]
+struct Reader {
+    total: u64,
+    last: u64,
 }
 
 impl Flight {
     fn timer(&self, timeout: u32) -> Option<Timer> {
-        (timeout != 0 && !self.consumed && !self.done && self.phase != Phase::Expired).then(|| {
-            Timer {
-                id: self.id,
-                revision: self.revision,
-                deadline: self.start.saturating_add(u64::from(timeout)),
-            }
-        })
-    }
-
-    fn overdue(&self, timeout: u32, clock: Clock) -> bool {
-        self.timer(timeout).is_some_and(|timer| match clock.done {
-            Some(done) => done > timer.deadline,
-            None => clock.now >= timer.deadline,
+        (timeout != 0 && !self.consumed && !self.done).then(|| Timer {
+            id: self.id,
+            revision: self.revision,
+            deadline: self.start.saturating_add(u64::from(timeout)),
         })
     }
 }
@@ -65,65 +47,29 @@ impl Machine {
     pub(super) fn stop(&mut self) -> Option<u64> {
         let id = self.controller.take()?;
         let index = self.index(id)?;
-        let flight = self.flights.swap_remove(index);
-        (!flight.done && flight.phase != Phase::Expired).then_some(id)
+        self.flights.swap_remove(index);
+        Some(id)
     }
 
-    /// Replace all reservations after a timeout change.
+    /// Host bookkeeping after the last Fetch task, including done and
+    /// any reader tasks. No XHR event or controller change is implied.
+    pub fn release(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.flights.swap_remove(i);
+        }
+    }
+
     pub fn timers(&self) -> impl Iterator<Item = Timer> + '_ {
         self.flights.iter().filter_map(|f| f.timer(self.timeout))
     }
 
-    // XHR §3.5.6 step 11.12.2 targets the object's current controller,
-    // even if the elapsed deadline belongs to a different send.
-    fn expire(&mut self) -> Option<u64> {
-        self.timed_out = true;
-        let i = self.index(self.controller?)?;
-        let f = &mut self.flights[i];
-        if f.phase == Phase::Expired || f.done {
-            return None;
-        }
-        f.phase = Phase::Expired;
-        Some(f.id)
-    }
-
-    // A deadline belongs to its source even when it terminates another
-    // controller. Only a single expiry is possible per invocation of send.
-    fn consume_due(&mut self, now: u64) -> bool {
-        let mut elapsed = false;
-        for f in &mut self.flights {
-            if f.timer(self.timeout).is_some_and(|t| now >= t.deadline) {
-                f.consumed = true;
-                elapsed = true;
-            }
-        }
-        elapsed
-    }
-
-    fn observe(&mut self, i: usize, clock: Clock) -> Option<u64> {
-        let expired = self.flights[i].overdue(self.timeout, clock);
-        let stop = if expired {
-            self.flights[i].consumed = true;
-            self.expire()
-        } else {
-            None
-        };
-        self.flights[i].done |= clock.done.is_some();
-        stop
-    }
-
-    /// XHR §3.5.3. Report Fetch done through fetch_done before calling this.
-    pub fn set_timeout(&mut self, value: u32, now: u64) -> Step {
+    /// XHR §3.5.3. The host replaces timers relative to each original
+    /// start. Even an already elapsed deadline runs in a later task.
+    pub fn set_timeout(&mut self, value: u32) -> Step {
         let had_timer = self.timers().next().is_some();
-        let elapsed = self.consume_due(now);
         self.timeout = value;
         for f in &mut self.flights {
             f.revision = f.revision.wrapping_add(1);
-        }
-        if self.consume_due(now) || elapsed {
-            if let Some(target) = self.expire() {
-                return Step::new(Action::Expire(target), Next::End);
-            }
         }
         if had_timer || self.timers().next().is_some() {
             Step::new(Action::Reschedule, Next::End)
@@ -132,60 +78,56 @@ impl Machine {
         }
     }
 
-    pub fn fire_timer(&mut self, timer: Timer, now: u64) -> Step {
-        if now >= timer.deadline && self.timers().any(|t| t == timer) && self.consume_due(now) {
-            if let Some(target) = self.expire() {
-                return Step::new(Action::Expire(target), Next::End);
-            }
-        }
-        Step::idle()
-    }
-
-    fn end_processing(&mut self, i: usize) {
-        if self.flights[i].done {
-            self.flights.swap_remove(i);
-        } else {
-            self.flights[i].phase = Phase::Finished;
-        }
-    }
-
-    /// XHR §3.5.6 handle errors. Consume each network error only once.
-    pub fn fail(&mut self, id: u64, clock: Clock, aborted: bool) -> Step {
-        let Some(i) = self.index(id) else {
+    /// XHR §3.5.6 step 11.12. Elidex serializes the parallel wait as a
+    /// timer task. Consume only its source, targeting the current controller.
+    pub fn fire_timer(&mut self, timer: Timer) -> Step {
+        let Some(source) = self
+            .flights
+            .iter_mut()
+            .find(|f| f.timer(self.timeout) == Some(timer))
+        else {
             return Step::idle();
         };
-        if let Some(target) = self.observe(i, clock) {
-            return Step::new(Action::Expire(target), Next::Failed(id, aborted));
-        }
-        self.network_error(id, aborted)
+        source.consumed = true;
+        self.timed_out = true;
+        self.controller
+            .map_or_else(Step::idle, |id| Step::new(Action::Terminate(id), Next::End))
     }
 
-    fn network_error(&mut self, id: u64, aborted: bool) -> Step {
-        let Some(i) = self.index(id) else {
-            return Step::idle();
-        };
-        if self.flights[i].phase == Phase::Finished {
-            return Step::idle();
+    /// Fetch response handover 4.3.1. Reader tasks are independent.
+    pub fn fetch_done(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.flights[i].done = true;
         }
-        if self.flights[i].phase == Phase::Expired {
-            self.flights.swap_remove(i);
-        } else {
-            self.end_processing(i);
+    }
+
+    /// XHR §3.5.6 step 11.9.1–3, network error response.
+    pub fn fail(&mut self, id: u64, aborted: bool) -> Step {
+        if self.index(id).is_none() {
+            return Step::idle();
         }
         self.clear_response();
+        self.handle_errors(aborted).unwrap_or_else(Step::idle)
+    }
+
+    /// XHR §3.5.6 handle errors 1–4 and request error steps.
+    fn handle_errors(&mut self, aborted: bool) -> Option<Step> {
         if !self.sending {
-            return Step::idle();
+            return None;
         }
         let why = if self.timed_out {
             Failure::Timeout
         } else if aborted {
             Failure::Abort
-        } else {
+        } else if self.response.is_none() {
             Failure::Network
+        } else {
+            return None;
         };
         self.sending = false;
         self.state = State::Done;
-        Self::error_events(why, false)
+        self.clear_response();
+        Some(Self::error_events(why, false))
     }
 
     pub(super) fn error_events(why: Failure, reset: bool) -> Step {
@@ -195,106 +137,65 @@ impl Machine {
         )
     }
 
-    /// XHR §3.5.6 step 11.9. A null body ends immediately after
-    /// HEADERS_RECEIVED. Even an empty non-null body has a separate finale.
-    pub fn receive(
-        &mut self,
-        id: u64,
-        clock: Clock,
-        response: Response,
-        bytes: Option<Vec<u8>>,
-        report_chunk: bool,
-    ) -> Step {
-        let Some(i) = self.index(id) else {
-            return Step::idle();
-        };
-        if let Some(target) = self.observe(i, clock) {
-            return Step::new(
-                Action::Expire(target),
-                Next::Incoming(id, response, bytes, report_chunk),
-            );
-        }
-        self.incoming(id, response, bytes, report_chunk)
-    }
-
-    fn incoming(
-        &mut self,
-        id: u64,
-        response: Response,
-        bytes: Option<Vec<u8>>,
-        report_chunk: bool,
-    ) -> Step {
-        let Some(i) = self.index(id) else {
-            return Step::idle();
-        };
-        if self.flights[i].phase != Phase::Pending {
+    /// XHR §3.5.6 steps 11.9.1–5. A null body ends in this same task.
+    pub fn receive(&mut self, id: u64, response: Response, null_body: bool) -> Step {
+        if self.index(id).is_none() {
             return Step::idle();
         }
         self.response = Some(response);
-        if self.timed_out && self.sending {
-            return self.network_error(id, false);
+        if let Some(step) = self.handle_errors(false) {
+            return step;
         }
-        self.flights[i].phase = Phase::Reading;
         self.state = State::HeadersReceived;
-        Step::event(Event::ReadyStateChange, Next::Body(id, bytes, report_chunk))
-    }
-
-    /// Fetch finale 4.3.1 and 4.4. This input is distinct from response arrival.
-    pub fn fetch_done(&mut self, id: u64, done: u64) -> Step {
-        let Some(i) = self.index(id) else {
-            return Step::idle();
-        };
-        if self.flights[i].done {
-            return Step::idle();
-        }
-        let stop = self.observe(
-            i,
-            Clock {
-                now: done,
-                done: Some(done),
-            },
-        );
-        let finish = self.flights[i].phase == Phase::AwaitingDone;
-        if self.flights[i].phase == Phase::Finished {
-            self.flights.swap_remove(i);
-        }
-        if let Some(target) = stop {
-            return Step::new(
-                Action::Expire(target),
-                if finish { Next::Finish(id) } else { Next::End },
-            );
-        }
-        if finish {
-            self.finish(id)
-        } else {
-            Step::idle()
-        }
+        Step::event(Event::ReadyStateChange, Next::Body(id, null_body))
     }
 
     fn total(&self) -> u64 {
         self.response.as_ref().and_then(|r| r.length).unwrap_or(0)
     }
 
-    fn finish(&mut self, id: u64) -> Step {
-        self.finish_response(id, false)
-    }
-
-    fn finish_response(&mut self, id: u64, null_body: bool) -> Step {
-        let Some(i) = self.index(id) else {
+    /// XHR §3.5.6 step 11.9.10. Only deliver after ReadBody.
+    pub fn chunk(&mut self, id: u64, bytes: Vec<u8>, now: u64) -> Step {
+        let Some(reader) = self
+            .flights
+            .iter_mut()
+            .find(|f| f.id == id)
+            .and_then(|f| f.reader.as_mut())
+        else {
             return Step::idle();
         };
-        let f = &mut self.flights[i];
-        if f.phase == Phase::Expired {
+        if self.received.is_empty() {
+            self.received = bytes;
+        } else {
+            if self.received.try_reserve(bytes.len()).is_err() {
+                return Step::new(Action::Capacity, Next::CapacityFailure);
+            }
+            self.received.extend(bytes);
+        }
+        // Elidex uses 50 ms, measured from fetch start for the first report.
+        if now.saturating_sub(reader.last) < 50 {
             return Step::idle();
         }
-        if !f.done && !null_body {
-            f.phase = Phase::AwaitingDone;
+        reader.last = now;
+        if self.state == State::HeadersReceived {
+            self.state = State::Loading;
+        }
+        Step::event(Event::ReadyStateChange, Next::ChunkProgress(reader.total))
+    }
+
+    /// XHR §3.5.6 step 11.9.12.
+    pub fn body_error(&mut self, id: u64) -> Step {
+        self.fail(id, false)
+    }
+
+    /// XHR §3.5.6 step 11.9.11 and handle response end-of-body 1–6.
+    pub fn end_body(&mut self, id: u64) -> Step {
+        if self.index(id).is_none() {
             return Step::idle();
         }
-        if self.timed_out && self.sending {
-            return self.network_error(id, false);
+        if let Some(step) = self.handle_errors(false) {
+            return step;
         }
-        self.end_processing(i);
         if self.response.is_none() {
             return Step::idle();
         }
@@ -306,32 +207,6 @@ impl Machine {
             Action::Dispatch(Event::Progress, progress),
             Next::Done(progress),
         )
-    }
-
-    fn chunk(&mut self, id: u64, bytes: Vec<u8>, total: u64, report: bool) -> Step {
-        let Some(i) = self.index(id) else {
-            return Step::idle();
-        };
-        if self.flights[i].phase != Phase::Reading {
-            return Step::idle();
-        }
-        let nonempty = !bytes.is_empty();
-        if self.received.is_empty() {
-            self.received = bytes;
-        } else {
-            if self.received.try_reserve(bytes.len()).is_err() {
-                return Step::new(Action::Capacity, Next::Failed(id, false));
-            }
-            self.received.extend(bytes);
-        }
-        if report && nonempty {
-            if self.state == State::HeadersReceived {
-                self.state = State::Loading;
-            }
-            Step::event(Event::ReadyStateChange, Next::ChunkProgress(id, total))
-        } else {
-            self.finish(id)
-        }
     }
 
     /// Consume exactly one continuation after dispatch. End-of-body steps
@@ -350,7 +225,7 @@ impl Machine {
                     revision: 0,
                     done: false,
                     consumed: false,
-                    phase: Phase::Pending,
+                    reader: None,
                 };
                 let timer = f.timer(self.timeout);
                 if self.flights.try_reserve(1).is_err() {
@@ -363,43 +238,35 @@ impl Machine {
                 self.flights.push(f);
                 Step::new(Action::Start { id, request, timer }, Next::End)
             }
-            Next::Incoming(id, response, bytes, report) => {
-                self.incoming(id, response, bytes, report)
+            Next::CapacityFailure => {
+                self.clear_response();
+                self.handle_errors(false).unwrap_or_else(Step::idle)
             }
-            Next::Failed(id, aborted) => self.network_error(id, aborted),
             Next::StartFailed => Self::error_events(Failure::Network, false),
-            Next::Body(id, bytes, report) => {
+            // XHR §3.5.6 steps 11.9.6–9 and 13.
+            Next::Body(id, null_body) => {
+                if self.state != State::HeadersReceived {
+                    return Step::idle();
+                }
+                if null_body {
+                    return self.end_body(id);
+                }
                 let Some(i) = self.index(id) else {
                     return Step::idle();
                 };
-                if self.flights[i].phase != Phase::Reading {
-                    return Step::idle();
-                }
-                if self.state != State::HeadersReceived {
-                    self.end_processing(i);
-                    return Step::idle();
-                }
-                if let Some(bytes) = bytes {
-                    Step::new(
-                        Action::QueueBody,
-                        Next::Chunk(id, bytes, self.total(), report),
-                    )
-                } else {
-                    self.finish_response(id, true)
-                }
+                self.flights[i].reader = Some(Reader {
+                    total: self.total(),
+                    last: self.flights[i].start,
+                });
+                Step::new(Action::ReadBody(id), Next::End)
             }
-            Next::Chunk(id, bytes, total, report) => self.chunk(id, bytes, total, report),
-            Next::ChunkProgress(id, total) => {
+            Next::ChunkProgress(total) => {
                 let progress = Progress {
                     loaded: self.received.len() as u64,
                     total,
                 };
-                Step::new(
-                    Action::Dispatch(Event::Progress, progress),
-                    Next::Finish(id),
-                )
+                Step::new(Action::Dispatch(Event::Progress, progress), Next::End)
             }
-            Next::Finish(id) => self.finish(id),
             Next::Done(progress) => {
                 self.state = State::Done;
                 self.sending = false;
