@@ -662,7 +662,25 @@ fn text_indent_grammar_and_computed_cssom() {
     assert!(TextHandler.is_inherited(name) && TextHandler.affects_layout(name));
     assert_eq!(TextHandler.initial_value(name).to_css_string(), "0px");
     let ctx = ResolveContext::default();
-    for handlers in [None, Some(&registry)] {
+    // Built-in declarations take precedence even with a registry.
+    let builtin = |value: &str| {
+        let parsed = elidex_css::parse_value_for_property(name, value, None)?;
+        Some(parsed.first()?.value.clone())
+    };
+    let handler = registry.resolve(name).unwrap();
+    let registered = |value: &str| {
+        let mut input = cssparser::ParserInput::new(value);
+        let mut parser = cssparser::Parser::new(&mut input);
+        let parsed = parser
+            .parse_entirely(|i| {
+                handler
+                    .parse(name, i)
+                    .map_err(|_| i.new_custom_error::<(), ()>(()))
+            })
+            .ok()?;
+        Some(parsed.first()?.value.clone())
+    };
+    for parse in [&builtin as &dyn Fn(&str) -> Option<CssValue>, &registered] {
         for (value, canonical) in [
             ("0", "0px"),
             ("-5px", "-5px"),
@@ -670,9 +688,9 @@ fn text_indent_grammar_and_computed_cssom() {
             ("hanging 2px", "2px hanging"),
             ("2px each-line", "2px each-line"),
         ] {
-            let parsed = elidex_css::parse_value_for_property(name, value, handlers).unwrap();
+            let parsed = parse(value).unwrap();
             let mut style = ComputedStyle::default();
-            TextHandler.resolve(name, &parsed[0].value, &ctx, &mut style);
+            TextHandler.resolve(name, &parsed, &ctx, &mut style);
             assert_eq!(
                 TextHandler.get_computed(name, &style).to_css_string(),
                 canonical
@@ -693,10 +711,7 @@ fn text_indent_grammar_and_computed_cssom() {
             "calc(2 * 3)",
             "1px !important",
         ] {
-            assert!(
-                elidex_css::parse_value_for_property(name, invalid, handlers).is_none(),
-                "{invalid}"
-            );
+            assert!(parse(invalid).is_none(), "{invalid}");
         }
     }
 }
