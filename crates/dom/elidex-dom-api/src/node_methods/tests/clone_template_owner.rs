@@ -98,6 +98,7 @@ fn u14_template_clone_runs_no_adopt() {
 
 #[test]
 fn import_node_constructs_in_the_destination_without_adoption() {
+    use crate::node_methods::{ImportNode, ImportRegistry};
     let mut dom = EcsDom::new();
     let source = dom.create_document_root();
     let destination = dom.create_document_node();
@@ -106,7 +107,6 @@ fn import_node_constructs_in_the_destination_without_adoption() {
     assert!(dom.append_child(contents, child));
     let old = dom.node_document(child);
     let walks = dom.adopt_walk_count();
-    use crate::node_methods::{ImportNode, ImportRegistry};
     let ImportNode::Tree(copy) = crate::node_methods::import_node(
         &mut dom,
         ImportNode::Tree(template),
