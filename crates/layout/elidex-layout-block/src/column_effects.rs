@@ -6,6 +6,7 @@
 //! testing keep the effects of the boxes around them in a [`ColumnEffects`], and ask it for
 //! those of the column in which a child lies.
 
+use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, FragmentNode, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
@@ -130,10 +131,14 @@ impl BoxEffects {
         perspective: &Perspective,
     ) -> Self {
         let around = |column| {
-            outer
-                .boxes
-                .last()
-                .map(|outer| outer.at(Some(column)).perspective)
+            outer.boxes.last().map(|outer| {
+                perspective_for_child(
+                    dom,
+                    outer.entity,
+                    entity,
+                    outer.at(Some(column)).perspective,
+                )
+            })
         };
         let is_sliced = style.box_decoration_break == BoxDecorationBreak::Slice;
         let sliced = is_sliced.then(|| fragment_flow(dom, style, fragments));
@@ -358,7 +363,10 @@ impl ColumnEffects {
         if !is_part {
             return Some((None, broken));
         }
-        let part = self.of_part(dom, ColumnPart::Node(child))?;
+        let mut part = self.of_part(dom, ColumnPart::Node(child))?;
+        if let Some(outer) = self.boxes.last() {
+            part.perspective = perspective_for_child(dom, outer.entity, child, part.perspective);
+        }
         let open = part.is_open.then_some(InColumns::Open);
         Some((Some(part), broken.or(open)))
     }

@@ -395,3 +395,44 @@ fn rules_of_a_container_with_padding() {
         );
     }
 }
+
+/// CSS Transforms 2 §4.1.4 step 4.3. The stacking context paints X directly,
+/// but only a box-tree parent can supply its perspective.
+#[test]
+fn perspective_of_a_positioned_grandchild() {
+    let target = || {
+        div(
+            "X",
+            "position:absolute;left:0;top:0;width:20px;height:20px;transform:translateZ(50px)",
+            Tree::new(),
+        )
+    };
+    let check = |tree, width| {
+        let page = Page::laid_out(
+            "position:relative;perspective:100px;perspective-origin:0 0;width:100px;height:100px",
+            tree,
+        );
+        let painted = page.paint();
+        let x = painted.iter().find(|item| item.what == "X").unwrap();
+        assert_eq!(rect(x.rect), format!("0,0 {width}x{width}"));
+        assert_eq!(page.hit(10., 10.), "X");
+        assert_eq!(page.hit(30., 10.) == "X", width == 40);
+    };
+    check(div("P", "", target()), 20);
+    check(div("P", "display:contents", target()), 40);
+    for (css, width) in [("", 40), ("display:block", 20)] {
+        for fallback in [false, true] {
+            let slot = node(
+                "slot",
+                "S",
+                css,
+                if fallback { target() } else { Tree::new() },
+            );
+            let mut tree = node("#shadow", "", "", slot);
+            if !fallback {
+                tree.extend(target());
+            }
+            check(tree, width);
+        }
+    }
+}

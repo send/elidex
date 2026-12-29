@@ -1,8 +1,45 @@
 //! Which box contains an absolutely positioned one (CSS Position 3 §2.1).
 
+use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{ComputedStyle, Display, Position};
 
 use crate::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
+
+/// The parent of a node reached through composed children, after flattening
+/// boxless ancestors (CSS Shadow 1 §4.1, CSS Display 3 §2.5). Like
+/// [`EcsDom::parent_of_reached_child`], this assumes the walk verified membership.
+#[must_use]
+pub fn box_parent_of_reached_child(dom: &EcsDom, mut node: Entity) -> Option<Entity> {
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        node = dom.parent_of_reached_child(node)?;
+        if !dom
+            .world()
+            .get::<&ComputedStyle>(node)
+            .is_ok_and(|s| s.display == Display::Contents)
+        {
+            return Some(node);
+        }
+    }
+    None
+}
+
+/// CSS Transforms 2 §4.1.4 step 4.3 uses the parent element's perspective.
+/// A box can be painted in an ancestor's stacking context. A perspective
+/// itself creates a stacking context (§8), so it cannot be skipped on
+/// the way to that ancestor. Keep the origin resolved for this fragment.
+#[must_use]
+pub fn perspective_for_child(
+    dom: &EcsDom,
+    source: Entity,
+    child: Entity,
+    perspective: Perspective,
+) -> Perspective {
+    if perspective.distance.is_some() && box_parent_of_reached_child(dom, child) != Some(source) {
+        Perspective::default()
+    } else {
+        perspective
+    }
+}
 
 /// Whether this box owns the positioned descendants collected below it.
 /// Replaced boxes have no participating descendants. CSS Transforms 1
