@@ -32,56 +32,16 @@ async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
     bytes
 }
 
-async fn disconnect(method: &str, after_read: bool, partial: bool) {
-    let (transport, peer, mut request) = setup().await;
-    let retry = !partial && method == "GET";
-    let client = async {
-        transport.send(&request, None).await.unwrap();
-        request.method = method.into();
-        transport.send(&request, None).await
-    };
-    let server = async {
-        let (mut first, _) = peer.accept().await.unwrap();
-        head(&mut first).await;
-        first.write_all(OK).await.unwrap();
-        if after_read {
-            assert!(head(&mut first).await.starts_with(method.as_bytes()));
-            if partial {
-                first.write_all(b"HTTP/1.1 ").await.unwrap();
-            }
-        }
-        drop(first);
-        if retry {
-            let (mut next, _) = peer.accept().await.unwrap();
-            assert!(head(&mut next).await.starts_with(b"GET "));
-            next.write_all(OK).await.unwrap();
-            return Some(next);
-        }
-        None
-    };
-    let (result, _peer) = tokio::time::timeout(Duration::from_secs(8), async {
-        tokio::join!(client, server)
-    })
-    .await
-    .unwrap();
-    if retry {
-        assert_eq!(result.unwrap().status, 200);
-    } else {
-        assert_eq!(result.unwrap_err().kind, NetErrorKind::Other);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), peer.accept())
-                .await
-                .is_err()
-        );
-    }
-}
+mod disconnect;
 
 #[tokio::test]
 async fn stale_keep_alive_retries_only_before_a_response() {
-    disconnect("GET", false, false).await;
-    disconnect("GET", true, false).await;
-    disconnect("GET", true, true).await;
-    disconnect("POST", true, false).await;
+    use disconnect::{run, Close};
+    run("GET", Close::AfterResponse).await;
+    run("GET", Close::AfterCheckin).await;
+    run("GET", Close::AfterRequest).await;
+    run("GET", Close::DuringResponse).await;
+    run("POST", Close::AfterRequest).await;
 }
 
 #[tokio::test]

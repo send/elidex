@@ -580,7 +580,19 @@ mod tests {
             root.end();
             vm.eval("sendOne()").unwrap();
             assert_eq!(vm.inner.pending_fetches.len(), 1);
-            vm.inner.tick_network();
+            // An in-progress flush can deliver the local rejection on
+            // another thread. An unrelated notice need not settle this fetch.
+            let deadline = Instant::now() + limit;
+            while !vm.inner.pending_fetches.is_empty() {
+                assert!(
+                    Instant::now() < deadline,
+                    "late fetch did not settle: retire_first={retire_first}, has_events={}",
+                    handle.has_events()
+                );
+                vm.inner.tick_network();
+                std::thread::yield_now();
+            }
+            // Check the aggregate callback counts after another checkpoint.
             vm.inner.tick_network();
             assert!(vm.inner.pending_fetches.is_empty());
             assert_eq!(
