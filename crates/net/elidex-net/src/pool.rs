@@ -399,6 +399,21 @@ impl ConnectionPool {
         self.checkin(url, h1, true);
     }
 
+    #[cfg(test)]
+    pub(crate) async fn seed_http2(&self, url: &url::Url, io: tokio::io::DuplexStream) {
+        let stream = crate::connector::ConnectedStream::Duplex(io);
+        let PooledConnection::H2(mut h2) = Self::handshake(stream, true).await.unwrap() else {
+            unreachable!()
+        };
+        h2.sender.ready().await.unwrap();
+        let mut origin = OriginPool::new();
+        origin.h2_sender[1] = Some(h2);
+        self.pools
+            .lock()
+            .unwrap()
+            .insert(OriginKey::from_url(url).unwrap(), origin);
+    }
+
     async fn handshake(
         stream: crate::connector::ConnectedStream,
         is_h2: bool,

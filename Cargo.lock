@@ -2016,6 +2016,7 @@ dependencies = [
  "crossbeam-channel",
  "elidex-api-ws",
  "elidex-plugin",
+ "flate2",
  "futures-util",
  "h2",
  "http",

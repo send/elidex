@@ -740,6 +740,7 @@ mod tests {
             url: u.clone(),
             version: crate::HttpVersion::H1,
             url_list: vec![u],
+            encoded_size: None,
             is_redirect_tainted: false,
         }
     }

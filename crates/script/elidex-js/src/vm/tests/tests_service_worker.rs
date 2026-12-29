@@ -258,6 +258,7 @@ fn net_ok(url: &str, body: &'static str) -> (url::Url, Result<NetResponse, Strin
             url: parsed.clone(),
             version: HttpVersion::H1,
             url_list: vec![parsed],
+            encoded_size: None,
             is_redirect_tainted: false,
         }),
     )

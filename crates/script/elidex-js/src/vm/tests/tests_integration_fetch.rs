@@ -43,6 +43,7 @@ fn json_response(url: &str, body: &'static str) -> NetResponse {
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
         is_redirect_tainted: false,
     }
 }
@@ -422,6 +423,7 @@ fn fetch_response_headers_go_through_normalisation() {
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
         is_redirect_tainted: false,
     };
     let mut vm = mock_vm(vec![(url, Ok(response))]);

@@ -13,6 +13,7 @@ fn response(url: &Url, content_type: &str, body: &'static str) -> (Url, Result<R
             url: url.clone(),
             version: HttpVersion::H1,
             url_list: vec![url.clone()],
+            encoded_size: None,
             is_redirect_tainted: false,
         }),
     )
