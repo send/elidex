@@ -8,7 +8,7 @@ mod cors;
 mod headers;
 mod response;
 
-pub use cors::filter_headers_for_cors_response;
+pub use cors::{filter_headers_for_cors_response, is_forbidden_response_header};
 pub use headers::{
     is_forbidden_method, is_forbidden_request_header, is_javascript_mime_essence,
     is_valid_header_name, is_valid_header_value, script_mime_essence, split_header_value,

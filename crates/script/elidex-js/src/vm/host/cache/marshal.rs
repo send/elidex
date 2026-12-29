@@ -87,8 +87,13 @@ pub(super) fn build_cache_object(vm: &mut VmInner, cache_name: &str) -> ObjectId
 /// Intern `(name, value)` header pairs and install them as the `list` of
 /// the freshly-created Headers `headers_id`.  Names are lowercased (the
 /// `headers_states` `list` invariant); values are stored verbatim.
-fn install_header_list(vm: &mut VmInner, headers_id: ObjectId, pairs: &[(String, String)]) {
-    let mut list = Vec::with_capacity(pairs.len());
+fn install_header_list<'a>(
+    vm: &mut VmInner,
+    headers_id: ObjectId,
+    pairs: impl IntoIterator<Item = &'a (String, String)>,
+) {
+    let pairs = pairs.into_iter();
+    let mut list = Vec::with_capacity(pairs.size_hint().1.unwrap_or_default());
     for (name, value) in pairs {
         let name_sid = vm.strings.intern(&name.to_ascii_lowercase());
         let value_sid = vm.strings.intern(value);
@@ -116,7 +121,12 @@ pub(super) fn build_response_from_entry(vm: &mut VmInner, entry: &CachedEntry) -
     let mut g = vm.push_temp_root(JsValue::Object(id));
 
     let headers_id = g.create_headers(HeadersGuard::Immutable);
-    install_header_list(&mut g, headers_id, &entry.response_headers);
+    // Fetch §2.2.6 basic filtered response.
+    let headers = entry.response_headers.iter().filter(|(name, _)| {
+        entry.response_type != CacheResponseType::Basic
+            || !elidex_api_fetch::is_forbidden_response_header(name)
+    });
+    install_header_list(&mut g, headers_id, headers);
 
     if !entry.response_body.is_empty() {
         g.body_data.insert(id, entry.response_body.clone());
