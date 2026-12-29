@@ -17,8 +17,8 @@ mod text_content;
 pub(crate) use clone::clone_node_with_shadow_honor;
 pub use clone::{import_node, CloneNode, ClonedFrom, ImportError, ImportNode, ImportRegistry};
 pub use core::{
-    compare_with_attributes, CompareDocumentPosition, Contains, GetRootNode, IsConnected,
-    IsEqualNode, IsSameNode, Normalize, OwnerDocument,
+    CompareDocumentPosition, Contains, GetRootNode, IsConnected, IsEqualNode, IsSameNode,
+    NodeInput, Normalize, OwnerDocument,
 };
 #[cfg(test)]
 pub(crate) use elidex_ecs::{

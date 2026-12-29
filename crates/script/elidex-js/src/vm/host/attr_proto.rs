@@ -40,6 +40,7 @@
 
 #![cfg(feature = "engine")]
 
+use elidex_dom_api::node_methods::NodeInput;
 use elidex_ecs::Entity;
 
 use super::super::shape;
@@ -266,7 +267,7 @@ fn native_attr_get_specified(
 }
 
 pub(super) fn is_attr(ctx: &NativeContext<'_>, this: JsValue) -> bool {
-    matches!(this, JsValue::Object(id) if ctx.vm.attr_states.contains_key(&id))
+    matches!(this, JsValue::Object(id) if matches!(ctx.vm.get_object(id).kind, ObjectKind::Attr))
 }
 
 pub(super) fn native_attr_get_owner_document(
@@ -428,73 +429,49 @@ pub(super) enum Relation {
     Position,
 }
 
-struct NodeInput {
-    id: ObjectId,
-    entity: Option<Entity>,
-    name: Option<StringId>,
+fn node_input(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+    method: &'static str,
+) -> Result<NodeInput, VmError> {
+    let JsValue::Object(id) = value else {
+        return Err(VmError::type_error("Expected Node"));
+    };
+    if is_attr(ctx, value) {
+        let state = require_attr_receiver(ctx, value, method)?.1;
+        let owner = state.owner();
+        let name = ctx.vm.strings.dom_string(state.qualified_name);
+        let JsValue::String(text) = native_attr_get_value(ctx, value, &[])? else {
+            unreachable!()
+        };
+        return Ok(NodeInput::Attribute {
+            key: id.0,
+            owner,
+            name,
+            value: ctx.vm.strings.dom_string(text),
+        });
+    }
+    Ok(NodeInput::Tree {
+        key: id.0,
+        entity: super::node_proto::require_node_arg(ctx, value, method)?,
+    })
 }
 
-impl NodeInput {
-    fn read(ctx: &mut NativeContext<'_>, value: JsValue, method: &str) -> Result<Self, VmError> {
-        let JsValue::Object(id) = value else {
-            return Err(VmError::type_error("Expected Node"));
-        };
-        if let Some(attr) = ctx.vm.attr_states.get(&id) {
-            return Ok(Self {
-                id,
-                entity: attr.owner(),
-                name: Some(attr.qualified_name),
-            });
-        }
-        let node = super::node_proto::require_node_arg(ctx, value, method)?;
-        Ok(Self {
-            id,
-            entity: Some(node),
-            name: None,
-        })
-    }
-
-    fn position(&self, ctx: &mut NativeContext<'_>, other: &Self) -> u32 {
-        use elidex_ecs::{
-            DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_FOLLOWING,
-            DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, DOCUMENT_POSITION_PRECEDING,
-        };
-        if self.id == other.id {
-            return 0;
-        }
-        if let (Some(a), Some(b)) = (self.entity, other.entity) {
-            let left = self.name.map(|name| ctx.vm.strings.dom_string(name));
-            let right = other.name.map(|name| ctx.vm.strings.dom_string(name));
-            if let Some(order) = ctx.host_if_bound().and_then(|host| {
-                elidex_dom_api::node_methods::compare_with_attributes(
-                    host.dom(),
-                    a,
-                    left.as_ref(),
-                    b,
-                    right.as_ref(),
-                )
-            }) {
-                return order;
-            }
-        }
-        DOCUMENT_POSITION_DISCONNECTED
-            | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
-            | if self.id.0 < other.id.0 {
-                DOCUMENT_POSITION_FOLLOWING
-            } else {
-                DOCUMENT_POSITION_PRECEDING
-            }
-    }
-}
-
-/// Tree-only calls keep their existing handler and unbound behavior.
+/// Web IDL overload resolution steps 4–5 require even a nullable argument.
+/// Tree-only calls continue through their existing handler.
 pub(super) fn attribute_relation(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
     relation: Relation,
 ) -> Result<Option<JsValue>, VmError> {
-    let other = args.first().copied().unwrap_or(JsValue::Undefined);
+    use elidex_dom_api::node_methods::{
+        CompareDocumentPosition, Contains, IsEqualNode, IsSameNode,
+    };
+    let other = args
+        .first()
+        .copied()
+        .ok_or_else(|| VmError::type_error("Missing Node argument"))?;
     if !is_attr(ctx, this) && !is_attr(ctx, other) {
         return Ok(None);
     }
@@ -504,21 +481,24 @@ pub(super) fn attribute_relation(
         Relation::Contains => "contains",
         Relation::Position => "compareDocumentPosition",
     };
-    let a = NodeInput::read(ctx, this, method)?;
-    if !matches!(relation, Relation::Position)
-        && matches!(other, JsValue::Null | JsValue::Undefined)
-    {
-        return Ok(Some(JsValue::Boolean(false)));
+    let a = node_input(ctx, this, method)?;
+    if matches!(relation, Relation::Position) {
+        let b = node_input(ctx, other, method)?;
+        let position = CompareDocumentPosition::with_attributes(
+            ctx.host_if_bound().map(|host| &*host.dom()),
+            &a,
+            &b,
+        );
+        return Ok(Some(JsValue::Number(f64::from(position))));
     }
-    let b = NodeInput::read(ctx, other, method)?;
-    let result = match relation {
-        Relation::Position => JsValue::Number(f64::from(a.position(ctx, &b))),
-        Relation::Equal if a.name.is_some() && a.name == b.name => {
-            let left = native_attr_get_value(ctx, this, &[])?;
-            let right = native_attr_get_value(ctx, other, &[])?;
-            JsValue::Boolean(left == right)
-        }
-        Relation::Equal | Relation::Same | Relation::Contains => JsValue::Boolean(a.id == b.id),
+    let b = match other {
+        JsValue::Null | JsValue::Undefined => None,
+        _ => Some(node_input(ctx, other, method)?),
     };
-    Ok(Some(result))
+    Ok(Some(JsValue::Boolean(match relation {
+        Relation::Same => IsSameNode::with_attributes(&a, b.as_ref()),
+        Relation::Equal => IsEqualNode::with_attributes(&a, b.as_ref()),
+        Relation::Contains => Contains::with_attributes(&a, b.as_ref()),
+        Relation::Position => unreachable!(),
+    })))
 }

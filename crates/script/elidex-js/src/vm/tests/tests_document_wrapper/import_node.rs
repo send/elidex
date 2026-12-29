@@ -293,3 +293,44 @@ fn import_node_attribute_relations_and_cloning() {
         );
     });
 }
+
+#[test]
+fn import_node_attribute_order_without_cloning() {
+    with_page(|vm| {
+        let result = eval_str(
+            vm,
+            r"
+            const e=document.createElement('p'), t=document.createTextNode('t');
+            e.appendChild(t);
+            e.setAttribute('x','old');
+            const a=e.getAttributeNode('x');
+            const before=[t.compareDocumentPosition(a),a.compareDocumentPosition(t)];
+            e.removeAttribute('x');
+            e.setAttribute('x','new');
+            const b=e.getAttributeNode('x');
+            before.concat([a.value,b.value,a.ownerElement===null,!a.isSameNode(b),!a.isEqualNode(b),
+                (a.compareDocumentPosition(e)&33)===33,
+                (a.compareDocumentPosition(b)^b.compareDocumentPosition(a))===6]).join('|')
+        ",
+        );
+        assert_eq!(result, "2|4|old|new|true|true|true|true|true");
+    });
+}
+
+#[test]
+fn import_node_required_nullable_and_dictionary_arguments() {
+    with_page(|vm| {
+        let result = eval_str(
+            vm,
+            r"
+            const e=document.createElement('p'); e.id='x';
+            const a=e.getAttributeNode('id');
+            [a,e].every(n=>['contains','isSameNode','isEqualNode'].every(k=>
+                T(()=>n[k]())==='throws:TypeError' && !n[k](undefined) && !n[k](null))
+                && T(()=>n.getRootNode(1))==='throws:TypeError'
+                && n.getRootNode(null)===n && n.getRootNode(undefined)===n).toString()
+        ",
+        );
+        assert_eq!(result, "true");
+    });
+}

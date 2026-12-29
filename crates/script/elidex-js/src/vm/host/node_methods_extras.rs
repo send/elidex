@@ -95,10 +95,7 @@ pub(super) fn native_node_get_root_node(
     if entity.is_none() && !super::attr_proto::is_attr(ctx, this) {
         return Ok(JsValue::Null);
     }
-    // WebIDL treats a non-object argument as a zero-filled
-    // dictionary — primitive / null / undefined all yield defaults.
-    // Extract `options.composed` at the boundary so the handler sees a
-    // primitive `JsValue::Bool`.
+    // Web IDL §3.2.17 step 1. Only null and undefined default to an empty dictionary.
     let composed = match args.first().copied() {
         Some(JsValue::Object(opts_id)) => {
             let v = ctx
@@ -106,7 +103,12 @@ pub(super) fn native_node_get_root_node(
                 .get_property_value(opts_id, PropertyKey::String(ctx.vm.well_known.composed))?;
             super::super::coerce::to_boolean(ctx.vm, v)
         }
-        _ => false,
+        None | Some(JsValue::Null | JsValue::Undefined) => false,
+        _ => {
+            return Err(VmError::type_error(
+                "Expected GetRootNodeOptions dictionary",
+            ))
+        }
     };
     let Some(entity) = entity else {
         return Ok(this);

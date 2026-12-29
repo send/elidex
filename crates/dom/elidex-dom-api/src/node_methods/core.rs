@@ -1,7 +1,7 @@
 //! Core Node interface methods: contains, compareDocumentPosition, normalize,
 //! isConnected, getRootNode, ownerDocument, isSameNode, isEqualNode.
 //!
-//! `compareDocumentPosition` and `isEqualNode` are marshalling-only
+//! For tree nodes, position and equality are marshalling-only
 //! delegates over [`elidex_ecs::EcsDom::compare_document_position`] /
 //! [`elidex_ecs::EcsDom::nodes_equal`].  Algorithmic concerns
 //! (bitmask construction, light-tree
@@ -9,7 +9,7 @@
 //! Layering mandate.
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
-use elidex_plugin::JsValue;
+use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, JsObjectRef, SessionCore};
 
 use super::{find_root, find_root_non_composed, resolve_optional_entity};
@@ -399,16 +399,97 @@ impl DomApiHandler for IsEqualNode {
     }
 }
 
-/// DOM §4.4 compareDocumentPosition steps 4–10 for distinct nodes.
-/// An attribute uses its owner for tree order. The caller orders detached
-/// nodes by stable wrapper identity when there is no owner.
-#[must_use]
-pub fn compare_with_attributes(
+/// DOM §4.4 inputs when either node is an attribute. Keys are stable
+/// within a caller and distinguish detached attributes without entities.
+pub enum NodeInput {
+    /// A node in the ECS.
+    Tree { key: u32, entity: Entity },
+    /// Attribute data in the current namespace-free model.
+    Attribute {
+        key: u32,
+        owner: Option<Entity>,
+        name: DomString,
+        value: DomString,
+    },
+}
+
+impl NodeInput {
+    fn key(&self) -> u32 {
+        match self {
+            Self::Tree { key, .. } | Self::Attribute { key, .. } => *key,
+        }
+    }
+
+    fn location(&self) -> Option<(Entity, Option<&DomString>)> {
+        match self {
+            Self::Tree { entity, .. } => Some((*entity, None)),
+            Self::Attribute { owner, name, .. } => owner.map(|e| (e, Some(name))),
+        }
+    }
+}
+
+impl IsSameNode {
+    /// DOM §4.4. Attribute identity is independent of its value.
+    #[must_use]
+    pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
+        other.is_some_and(|node| this.key() == node.key())
+    }
+}
+
+impl Contains {
+    /// DOM §4.4. An attribute has no ancestors or descendants except itself inclusively.
+    #[must_use]
+    pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
+        IsSameNode::with_attributes(this, other)
+    }
+}
+
+impl IsEqualNode {
+    /// DOM §4.4. Compare local name and value in the absence of namespaces.
+    #[must_use]
+    pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
+        matches!((this, other), (
+            NodeInput::Attribute {name: a, value: x, ..},
+            Some(NodeInput::Attribute {name: b, value: y, ..})
+        ) if a == b && x == y)
+    }
+}
+
+impl CompareDocumentPosition {
+    /// DOM §4.4 steps 1–10. Substitute owners before comparing tree order.
+    #[must_use]
+    pub fn with_attributes(dom: Option<&EcsDom>, this: &NodeInput, other: &NodeInput) -> u32 {
+        use elidex_ecs::{
+            DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_FOLLOWING,
+            DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, DOCUMENT_POSITION_PRECEDING,
+        };
+        if IsSameNode::with_attributes(this, Some(other)) {
+            return 0;
+        }
+        if let (Some(dom), Some((a, left)), Some((b, right))) =
+            (dom, this.location(), other.location())
+        {
+            if let Some(order) = compare_with_attributes(dom, a, left, b, right) {
+                return order;
+            }
+        }
+        DOCUMENT_POSITION_DISCONNECTED
+            | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+            | if this.key() < other.key() {
+                DOCUMENT_POSITION_FOLLOWING
+            } else {
+                DOCUMENT_POSITION_PRECEDING
+            }
+    }
+}
+
+/// DOM §4.4 steps 4–10 for distinct nodes with known locations.
+fn compare_with_attributes(
     dom: &EcsDom,
     this: Entity,
-    this_attr: Option<&elidex_plugin::DomString>,
+    this_attr: Option<&DomString>,
     other: Entity,
-    other_attr: Option<&elidex_plugin::DomString>,
+    other_attr: Option<&DomString>,
 ) -> Option<u32> {
     use elidex_ecs::{
         Attributes, DOCUMENT_POSITION_CONTAINED_BY as BY, DOCUMENT_POSITION_CONTAINS as HAS,
