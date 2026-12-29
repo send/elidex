@@ -68,7 +68,7 @@ fn service_worker_script_and_inner_fetch_decode_before_delivery() {
     h.send(fetch_event(base.join("data").unwrap().as_str(), "c1"));
     match h.recv() {
         SwToContent::FetchResponse { response, .. } => {
-            assert_eq!(body_string(&response), r#"{"n":7}"#)
+            assert_eq!(body_string(&response), r#"{"n":7}"#);
         }
         other => panic!("unexpected reply: {other:?}"),
     }
