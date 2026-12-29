@@ -728,6 +728,7 @@ fn status_message_rejects_cache_match_with_full_string_pool() {
         .unwrap();
         vm.inner.strings.simulate_full_pool();
         vm.eval("read()").unwrap();
+        vm.tick_network();
         assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(true)));
     });
 }

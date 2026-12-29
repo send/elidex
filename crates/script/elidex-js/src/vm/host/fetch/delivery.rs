@@ -154,6 +154,23 @@ mod tests {
     }
 
     #[test]
+    fn manual_redirect_preserves_non_redirect_status_messages() {
+        for status in 300..400 {
+            let (mut meta, mut raw) = pair("https://a.test/x");
+            meta.redirect_mode = RedirectMode::Manual;
+            raw.status = status;
+            let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                assert!(reply.status_message.is_empty(), "{status}");
+                assert_eq!(reply.status, 0);
+            } else {
+                assert_eq!(reply.status_message, "Custom", "{status}");
+                assert_eq!(reply.status, status);
+            }
+        }
+    }
+
+    #[test]
     fn opaque_and_manual_redirect_drop_payload() {
         for manual in [false, true] {
             let (mut meta, mut raw) = pair("https://b.test/");

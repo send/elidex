@@ -232,7 +232,7 @@ impl HttpTransport {
         let budget = image.unwrap_or(&mut ordinary);
         let send_future = async {
             let mut fresh = false;
-            let (hyper_resp, version, mut guard) = loop {
+            let (mut hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
                 let (mut guard, reused) = self
                     .acquire_guard(&url, credentials, fresh, budget, cancel)
@@ -257,8 +257,8 @@ impl HttpTransport {
             // parse_reason discards the whole phrase on obs-text.
             let status_message = match version {
                 HttpVersion::H1 => hyper_resp
-                    .extensions()
-                    .get::<hyper::ext::ReasonPhrase>()
+                    .extensions_mut()
+                    .remove::<hyper::ext::ReasonPhrase>()
                     .map_or_else(
                         || {
                             bytes::Bytes::from_static(
@@ -269,7 +269,7 @@ impl HttpTransport {
                                     .as_bytes(),
                             )
                         },
-                        |phrase| bytes::Bytes::copy_from_slice(phrase.as_bytes()),
+                        bytes::Bytes::from,
                     ),
                 HttpVersion::H2 => bytes::Bytes::new(),
             };
