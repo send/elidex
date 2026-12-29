@@ -1,6 +1,6 @@
 //! Character encoding detection and transcoding.
 //!
-//! Detects encoding from BOM, `<meta>` prescan, or HTTP charset hint,
+//! Detects encoding from BOM, HTTP charset hint, or byte prescan,
 //! then decodes bytes to UTF-8 via `encoding_rs`.
 
 use encoding_rs::Encoding;
@@ -32,7 +32,7 @@ pub enum EncodingConfidence {
 ///
 /// HTML §13.2.3.2, determining the character encoding. A BOM takes
 /// precedence over the transport encoding. Without either, prescan the
-/// first 1024 bytes for a meta declaration, then fall back to UTF-8.
+/// first 1024 bytes for meta or XML declarations, then fall back to UTF-8.
 #[must_use]
 pub fn detect_and_decode(bytes: &[u8], charset_hint: Option<&str>) -> DecodeResult {
     if let Some((encoding, length)) = Encoding::for_bom(bytes) {
@@ -43,13 +43,8 @@ pub fn detect_and_decode(bytes: &[u8], charset_hint: Option<&str>) -> DecodeResu
     }
 
     let scan = &bytes[..bytes.len().min(PRESCAN_LIMIT)];
-    if let Some(label) = prescan_meta_charset(scan) {
-        if let Some(enc) = Encoding::for_label(label.as_bytes()) {
-            return decode_with(bytes, enc, EncodingConfidence::Tentative);
-        }
-    }
-
-    decode_with(bytes, encoding_rs::UTF_8, EncodingConfidence::Tentative)
+    let encoding = prescan(scan).unwrap_or(encoding_rs::UTF_8);
+    decode_with(bytes, encoding, EncodingConfidence::Tentative)
 }
 
 /// Decode `bytes` using `encoding` without BOM sniffing.
@@ -75,181 +70,172 @@ fn decode_with(
     }
 }
 
-/// Prescan bytes for `<meta charset="X">` or
-/// `<meta http-equiv="Content-Type" content="…;charset=X">`.
-///
-/// Operates on raw bytes (charset names are always ASCII).
-fn prescan_meta_charset(bytes: &[u8]) -> Option<String> {
-    let lower: Vec<u8> = bytes.iter().map(|&b| b.to_ascii_lowercase()).collect();
+/// HTML §13.2.3.2, prescan steps 1–2. Exhaustion anywhere in the loop,
+/// including inside an attribute, falls back to the same case-sensitive bytes.
+fn prescan(bytes: &[u8]) -> Option<&'static Encoding> {
+    if bytes.starts_with(b"<\0?\0x\0") {
+        return Some(encoding_rs::UTF_16LE);
+    }
+    if bytes.starts_with(b"\0<\0?\0x") {
+        return Some(encoding_rs::UTF_16BE);
+    }
+    scan_tags(&bytes.to_ascii_lowercase()).or_else(|| xml_encoding(bytes))
+}
 
-    let mut pos = 0;
-    while pos < lower.len() {
-        pos += lower[pos..].iter().position(|&b| b == b'<')?;
-        let rest = &lower[pos..];
-        // HTML §13.2.3.2, prescan step 3. The opener's two hyphens
-        // can also end the comment. An unterminated comment consumes
-        // the rest of the prescan window.
-        if rest.starts_with(b"<!--") {
-            pos += find_subsequence(rest, b"-->")? + 3;
-            continue;
-        }
+/// Prescan steps 3–4. ASCII folding also implements the case conversion
+/// in “get an attribute”. No byte needs to be valid UTF-8.
+fn scan_tags(mut rest: &[u8]) -> Option<&'static Encoding> {
+    loop {
+        rest = &rest[rest.iter().position(|&b| b == b'<')?..];
         let name = rest.strip_prefix(b"</").unwrap_or(&rest[1..]);
-        if !name.first().is_some_and(u8::is_ascii_alphabetic) {
-            pos += 1;
-            if matches!(rest.get(1), Some(b'!' | b'/' | b'?')) {
-                pos += rest.iter().position(|&b| b == b'>')?;
-            }
-            continue;
-        }
-        // Skip other tags with the same attribute scanner. A quoted
-        // value can itself contain '<!--' or '>'.
-        let meta = rest.starts_with(b"<meta")
+        if rest.starts_with(b"<!--") {
+            // The two opening hyphens can also end the comment.
+            rest = after(rest, b"-->")?;
+        } else if rest.starts_with(b"<meta")
             && rest
                 .get(5)
-                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/');
-        let start = if meta {
-            5
-        } else {
-            rest.iter()
-                .position(|b| b.is_ascii_whitespace() || *b == b'>')?
-        };
-        let (attrs, end) = parse_tag_attrs(rest, &bytes[pos..], start);
-        pos += end;
-        if !meta {
-            continue;
-        }
-
-        // Try <meta charset="…">
-        if let Some(val) = find_attr(&attrs, "charset") {
-            return Some(val.to_string());
-        }
-
-        // Try <meta http-equiv="content-type" content="…;charset=…">
-        let is_content_type =
-            find_attr(&attrs, "http-equiv").is_some_and(|v| v.eq_ignore_ascii_case("content-type"));
-        if is_content_type {
-            if let Some(content) = find_attr(&attrs, "content") {
-                if let Some(cs) = extract_charset_from_content_type(content) {
-                    return Some(cs);
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/')
+        {
+            // Meta steps 1–10. Only these three names affect processing.
+            // Preserve the first value, even if it is empty.
+            rest = &rest[5..];
+            let (mut pragma, mut content, mut charset) = (None, None, None);
+            while let Some((name, value)) = attribute(&mut rest) {
+                match name {
+                    b"http-equiv" => {
+                        pragma.get_or_insert(value);
+                    }
+                    b"content" => {
+                        content.get_or_insert(value);
+                    }
+                    b"charset" => {
+                        charset.get_or_insert(value);
+                    }
+                    _ => {}
                 }
             }
-        }
-    }
-
-    None
-}
-
-/// A parsed attribute: name (lowercased) and original-case value.
-struct Attr<'a> {
-    name: &'a str,
-    value: &'a str,
-}
-
-/// Read a tag's attributes and return the next scan position.
-///
-/// `tag_lower` is the lowercased bytes, `tag_orig` is original-case bytes.
-/// Both slices start at the same opening angle bracket.
-fn parse_tag_attrs<'a>(
-    tag_lower: &'a [u8],
-    tag_orig: &'a [u8],
-    mut i: usize,
-) -> (Vec<Attr<'a>>, usize) {
-    let mut attrs = Vec::new();
-    while i < tag_lower.len() {
-        while i < tag_lower.len() && (tag_lower[i].is_ascii_whitespace() || tag_lower[i] == b'/') {
-            i += 1;
-        }
-        if i >= tag_lower.len() || tag_lower[i] == b'>' {
-            break;
-        }
-
-        // Read attribute name (lowercase).
-        let name_start = i;
-        while i < tag_lower.len()
-            && (i == name_start || tag_lower[i] != b'=')
-            && tag_lower[i] != b'/'
-            && !tag_lower[i].is_ascii_whitespace()
-            && tag_lower[i] != b'>'
-        {
-            i += 1;
-        }
-        let name = std::str::from_utf8(&tag_lower[name_start..i]).unwrap_or("");
-
-        // Skip whitespace before '='.
-        while i < tag_lower.len() && tag_lower[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= tag_lower.len() || tag_lower[i] != b'=' {
-            // Attribute without value — skip it.
-            continue;
-        }
-        i += 1; // skip '='
-
-        // Skip whitespace after '='.
-        while i < tag_lower.len() && tag_lower[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= tag_lower.len() {
-            break;
-        }
-
-        // Read value (from original bytes for case preservation).
-        let (value, new_i) = if tag_orig[i] == b'"' || tag_orig[i] == b'\'' {
-            let quote = tag_orig[i];
-            let val_start = i + 1;
-            let val_end = tag_orig[val_start..]
+            rest = rest.strip_prefix(b">")?;
+            // Steps 11–13. A present charset overrides content even on failure.
+            let encoding = match charset {
+                Some(label) => Encoding::for_label(label),
+                None if pragma == Some(b"content-type".as_slice()) => {
+                    content.and_then(content_encoding)
+                }
+                None => None,
+            };
+            // Steps 14–16.
+            if let Some(enc) = encoding {
+                return Some(if enc == encoding_rs::X_USER_DEFINED {
+                    encoding_rs::WINDOWS_1252
+                } else {
+                    map_utf16(enc)
+                });
+            }
+        } else if name.first().is_some_and(u8::is_ascii_alphabetic) {
+            rest = &rest[rest
                 .iter()
-                .position(|&b| b == quote)
-                .map_or(tag_orig.len(), |p| val_start + p);
-            let v = std::str::from_utf8(&tag_orig[val_start..val_end]).unwrap_or("");
-            (v, val_end + 1)
+                .position(|&b| b.is_ascii_whitespace() || b == b'>')?..];
+            while attribute(&mut rest).is_some() {}
+            rest = rest.strip_prefix(b">")?;
+        } else if matches!(rest.get(1), Some(b'!' | b'/' | b'?')) {
+            rest = after(rest, b">")?;
         } else {
-            let val_start = i;
-            let val_end = tag_orig[val_start..]
-                .iter()
-                .position(|&b| b.is_ascii_whitespace() || b == b'>')
-                .map_or(tag_orig.len(), |p| val_start + p);
-            let v = std::str::from_utf8(&tag_orig[val_start..val_end]).unwrap_or("");
-            (v, val_end)
-        };
-
-        attrs.push(Attr { name, value });
-        i = new_i;
+            rest = &rest[1..];
+        }
     }
-
-    (attrs, (i + 1).min(tag_lower.len()))
 }
 
-/// Find an attribute by lowercased name, return its original-case value.
-fn find_attr<'a>(attrs: &[Attr<'a>], name: &str) -> Option<&'a str> {
-    attrs.iter().find(|a| a.name == name).map(|a| a.value)
-}
-
-/// Find subsequence `needle` in `haystack`.
-fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-/// Extract charset from a `Content-Type` value, e.g. `"text/html; charset=EUC-JP"`.
-///
-/// Note: A similar function exists in `elidex_navigation::loader::extract_charset`
-/// for HTTP `Content-Type` headers. That version iterates `;`-separated parameters.
-/// Keeping both avoids a cross-crate dependency for a small function with slightly
-/// different input contexts (HTML attribute prescan vs. HTTP header).
-fn extract_charset_from_content_type(content: &str) -> Option<String> {
-    let lower = content.to_ascii_lowercase();
-    let idx = lower.find("charset=")?;
-    let rest = &content[(idx + "charset=".len())..];
-    let rest = rest.trim();
-    if rest.starts_with('"') || rest.starts_with('\'') {
-        let quote = rest.as_bytes()[0];
-        let end = rest[1..].find(char::from(quote))?;
-        Some(rest[1..=end].trim().to_string())
+/// HTML §13.2.3.2, get an attribute. Leave the closing '>' for the
+/// caller so it can distinguish a complete tag from an exhausted window.
+fn attribute<'a>(rest: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+    // Steps 1–5. A leading '=' belongs to the name.
+    *rest = rest.trim_ascii_start();
+    while let Some(tail) = rest.strip_prefix(b"/") {
+        *rest = tail.trim_ascii_start();
+    }
+    if *rest.first()? == b'>' {
+        return None;
+    }
+    let end = rest[1..]
+        .iter()
+        .position(|&b| b.is_ascii_whitespace() || matches!(b, b'=' | b'/' | b'>'))
+        .map_or(rest.len(), |i| i + 1);
+    let (name, tail) = rest.split_at(end);
+    // Steps 6–9.
+    *rest = tail.trim_ascii_start();
+    let Some(tail) = rest.strip_prefix(b"=") else {
+        return Some((name, b""));
+    };
+    *rest = tail.trim_ascii_start();
+    // Steps 10–12. A slash is data in an unquoted value.
+    if let Some((&quote @ (b'"' | b'\''), tail)) = rest.split_first() {
+        let end = tail.iter().position(|&b| b == quote).unwrap_or(tail.len());
+        *rest = tail.get(end + 1..).unwrap_or_default();
+        Some((name, &tail[..end]))
     } else {
         let end = rest
-            .find(|c: char| c.is_ascii_whitespace() || c == ';')
+            .iter()
+            .position(|&b| b.is_ascii_whitespace() || b == b'>')
             .unwrap_or(rest.len());
-        Some(rest[..end].trim().to_string())
+        let (value, tail) = rest.split_at(end);
+        *rest = tail;
+        Some((name, value))
+    }
+}
+
+fn after<'a>(bytes: &'a [u8], needle: &[u8]) -> Option<&'a [u8]> {
+    let index = bytes.windows(needle.len()).position(|w| w == needle)?;
+    Some(&bytes[index + needle.len()..])
+}
+
+/// HTML #algorithm-for-extracting-a-character-encoding-from-a-meta-element.
+fn content_encoding(mut input: &[u8]) -> Option<&'static Encoding> {
+    // Steps 1–5. Resume searching only if '=' was absent.
+    loop {
+        input = after(input, b"charset")?.trim_ascii_start();
+        if let Some(tail) = input.strip_prefix(b"=") {
+            input = tail.trim_ascii_start();
+            break;
+        }
+    }
+    // Step 6.
+    let label = if let Some((&quote @ (b'"' | b'\''), tail)) = input.split_first() {
+        &tail[..tail.iter().position(|&b| b == quote)?]
+    } else {
+        input
+            .split(|&b| b.is_ascii_whitespace() || b == b';')
+            .next()?
+    };
+    Encoding::for_label(label)
+}
+
+/// HTML §13.2.3.2, get an XML encoding.
+fn xml_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
+    // Steps 1–5.
+    let rest = bytes.strip_prefix(b"<?xml")?;
+    let declaration = &rest[..rest.iter().position(|&b| b == b'>')?];
+    let rest = after(declaration, b"encoding")?;
+    // Steps 6–9 allow all ASCII controls.
+    let rest = rest
+        .get(rest.iter().position(|&b| b > b' ')?..)?
+        .strip_prefix(b"=")?;
+    let rest = &rest[rest.iter().position(|&b| b > b' ')?..];
+    // Steps 10–18.
+    let (&quote @ (b'"' | b'\''), tail) = rest.split_first()? else {
+        return None;
+    };
+    let label = &tail[..tail.iter().position(|&b| b == quote)?];
+    if label.iter().any(|&b| b <= b' ') {
+        return None;
+    }
+    Encoding::for_label(label).map(map_utf16)
+}
+
+fn map_utf16(enc: &'static Encoding) -> &'static Encoding {
+    if enc == encoding_rs::UTF_16LE || enc == encoding_rs::UTF_16BE {
+        encoding_rs::UTF_8
+    } else {
+        enc
     }
 }
 
@@ -390,5 +376,93 @@ mod tests {
         let result = detect_and_decode(&html, None);
         assert_eq!(result.encoding, "UTF-8");
         assert_eq!(result.confidence, EncodingConfidence::Tentative);
+    }
+    #[test]
+    fn meta_encoding_remapping() {
+        for (label, expected) in [
+            ("utf-16", "UTF-8"),
+            ("utf-16be", "UTF-8"),
+            ("x-user-defined", "windows-1252"),
+        ] {
+            for tag in [
+                format!("<meta/charset={label}>"),
+                format!("<meta content='charset={label}' http-equiv=content-type>"),
+            ] {
+                assert_eq!(detect_and_decode(tag.as_bytes(), None).encoding, expected);
+            }
+        }
+        assert_eq!(detect_and_decode(b"H\0", Some("utf-16")).text, "H");
+    }
+
+    #[test]
+    fn invalid_label_allows_next_meta() {
+        let html = b"<meta/charset=bad><meta charset=windows-1252>\xe9";
+        assert!(detect_and_decode(html, None).text.ends_with('é'));
+    }
+
+    #[test]
+    fn first_attribute_wins_even_without_value() {
+        for html in [
+            "<meta charset /charset=windows-1252>",
+            "<meta charset/CHARSET=windows-1252>",
+            "<meta charset=bad content='charset=windows-1252' http-equiv=content-type>",
+        ] {
+            assert_eq!(detect_and_decode(html.as_bytes(), None).encoding, "UTF-8");
+        }
+    }
+
+    #[test]
+    fn prescan_requires_complete_tag() {
+        for prefix in [
+            "<meta/charset=windows-1252",
+            "<meta charset='windows-1252",
+            "<meta charset=windows-1252 title='>",
+        ] {
+            let html = format!("{}{prefix}x'>", " ".repeat(PRESCAN_LIMIT - prefix.len()));
+            assert_eq!(detect_and_decode(html.as_bytes(), None).encoding, "UTF-8");
+        }
+        let tag = "<meta charset=windows-1252>";
+        let html = format!("{}{tag}", " ".repeat(PRESCAN_LIMIT - tag.len()));
+        assert_eq!(
+            detect_and_decode(html.as_bytes(), None).encoding,
+            "windows-1252"
+        );
+    }
+
+    #[test]
+    fn content_charset_uses_ascii_bytes() {
+        let html =
+            br#"<meta/http-equiv=content-type content="charset = utf-8; charset=windows-1252">"#;
+        assert_eq!(detect_and_decode(html, None).encoding, "UTF-8");
+        let html =
+            b"<meta http-equiv=content-type content='\xff charsetX charset = \"windows-1252\"'>";
+        assert_eq!(detect_and_decode(html, None).encoding, "windows-1252");
+        let html = b"<meta http-equiv=content-type content='charset=\xc2\xa0windows-1252'>";
+        assert_eq!(detect_and_decode(html, None).encoding, "UTF-8");
+    }
+
+    #[test]
+    fn xml_declaration_prescan() {
+        let xml = b"<?xml version=\"1.0\" encoding=\"windows-1252\"?><!--<meta charset=windows-1252>-->\xe9";
+        assert!(detect_and_decode(xml, None).text.ends_with('é'));
+        for (bytes, expected) in [(b"<\0?\0x\0", "UTF-16LE"), (b"\0<\0?\0x", "UTF-16BE")] {
+            assert_eq!(detect_and_decode(bytes, None).encoding, expected);
+        }
+        for xml in [
+            "<?XML encoding='windows-1252'>",
+            "<?xml encoding=' windows-1252'>",
+            "<?xml encoding='utf-16'>",
+            "<?xml encoding='windows-1252'><meta charset=utf-8>",
+        ] {
+            assert_eq!(detect_and_decode(xml.as_bytes(), None).encoding, "UTF-8");
+        }
+        assert_eq!(
+            detect_and_decode(
+                b"<?xml encoding\x01=\0'windows-1252'><meta charset=utf-8",
+                None
+            )
+            .encoding,
+            "windows-1252"
+        );
     }
 }
