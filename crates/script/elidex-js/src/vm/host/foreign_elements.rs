@@ -9,12 +9,12 @@ use super::super::VmInner;
 use super::{element_attrs, events, html_element_proto};
 
 impl VmInner {
-    pub(in crate::vm) fn register_foreign_element_prototypes(&mut self) {
+    pub(in crate::vm) fn register_foreign_element_prototypes(&mut self, element_ctor: ObjectId) {
         let element = self.element_prototype.expect("Element registered");
-        let (svg, svg_ctor) = self.foreign_interface("SVGElement", element, None);
+        let (svg, svg_ctor) = self.foreign_interface("SVGElement", element, Some(element_ctor));
         self.svg_element_prototype = Some(svg);
         self.install_element_mixins(svg);
-        let (math, _) = self.foreign_interface("MathMLElement", element, None);
+        let (math, _) = self.foreign_interface("MathMLElement", element, Some(element_ctor));
         self.mathml_element_prototype = Some(math);
         self.install_element_mixins(math);
 

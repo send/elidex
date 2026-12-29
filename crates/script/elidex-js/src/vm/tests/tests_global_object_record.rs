@@ -176,7 +176,7 @@ const EVERY_SCOPE: &str =
 /// and the `ServiceWorker` ones, which workers should have too.
 const WINDOW_ONLY: &str =
     "CSSConditionRule CSSGroupingRule CSSMediaRule CSSRule CSSRuleList CSSStyleRule CSSSupportsRule MediaList \
-    CustomElementRegistry DOMParser Node HTMLElement MediaQueryList MediaQueryListEvent Screen \
+    CustomElementRegistry DOMParser Node Element HTMLElement MediaQueryList MediaQueryListEvent Screen \
     SVGAnimatedString SVGElement SVGGraphicsElement SVGSVGElement SVGAElement SVGStyleElement SVGScriptElement MathMLElement \
     VisualViewport XMLSerializer Worker ServiceWorker ServiceWorkerContainer \
     ServiceWorkerRegistration";

@@ -689,6 +689,13 @@ DragEvent.prototype .dataTransfer aEC get "get dataTransfer" absent
 DragEvent.prototype 0 parent MouseEvent.prototype
 DragEvent.prototype 1 length absent
 DragEvent.prototype 2 class string absent
+Element .length --C number 0
+Element .name --C string "Element"
+Element .prototype --- Element.prototype
+Element 0 parent Node
+Element 1 length 0
+Element 2 class string absent
+Element 3 shape IllegalConstructor
 Element.prototype .after W-C function "after" absent
 Element.prototype .append W-C function "append" absent
 Element.prototype .assignedSlot aEC get "get assignedSlot" absent
@@ -704,6 +711,7 @@ Element.prototype .clientLeft aEC get "get clientLeft" absent
 Element.prototype .clientTop aEC get "get clientTop" absent
 Element.prototype .clientWidth aEC get "get clientWidth" absent
 Element.prototype .closest W-C function "closest" absent
+Element.prototype .constructor W-C Element
 Element.prototype .firstElementChild aEC get "get firstElementChild" absent
 Element.prototype .getAttribute W-C function "getAttribute" absent
 Element.prototype .getAttributeNames W-C function "getAttributeNames" absent
@@ -1057,7 +1065,7 @@ HTMLDivElement.prototype 1 length absent
 HTMLDivElement.prototype 2 class string absent
 HTMLElement .name --C string "HTMLElement"
 HTMLElement .prototype --- HTMLElement.prototype
-HTMLElement 0 parent Function.prototype
+HTMLElement 0 parent Element
 HTMLElement 1 length absent
 HTMLElement 2 class string absent
 HTMLElement 3 shape ConstructorOnly
@@ -1901,7 +1909,7 @@ KeyboardEvent.prototype 1 length absent
 KeyboardEvent.prototype 2 class string absent
 MathMLElement .name --C string "MathMLElement"
 MathMLElement .prototype --- MathMLElement.prototype
-MathMLElement 0 parent Function.prototype
+MathMLElement 0 parent Element
 MathMLElement 1 length absent
 MathMLElement 2 class string absent
 MathMLElement 3 shape IllegalConstructor
@@ -2536,7 +2544,7 @@ SVGAnimatedString.prototype 1 length absent
 SVGAnimatedString.prototype 2 class string absent
 SVGElement .name --C string "SVGElement"
 SVGElement .prototype --- SVGElement.prototype
-SVGElement 0 parent Function.prototype
+SVGElement 0 parent Element
 SVGElement 1 length absent
 SVGElement 2 class string absent
 SVGElement 3 shape IllegalConstructor
@@ -3366,6 +3374,7 @@ globalThis .DataTransferItemList W-C DataTransferItemList
 globalThis .DataView W-C DataView
 globalThis .Date W-C Date
 globalThis .DragEvent W-C DragEvent
+globalThis .Element W-C Element
 globalThis .Error W-C Error
 globalThis .ErrorEvent W-C ErrorEvent
 globalThis .EvalError W-C EvalError

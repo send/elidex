@@ -1,4 +1,4 @@
-//! DOM §4.4 and Web IDL §§3.7.1–3.7.5.
+//! DOM §§4.4, 4.9 and Web IDL §§3.7.1–3.7.5.
 use super::{in_realm, JsValue, Realm, REALMS};
 use crate::vm::tests::tests_worker::eval_bool_on;
 
@@ -63,7 +63,7 @@ fn node_interface_constants_in_idl_order() {
                 return [Node,p].every(o => {
                     const d = Object.getOwnPropertyDescriptor(o,key);
                     return d.value === value && d.enumerable && !d.writable && !d.configurable;
-                }) && [Derived,Derived.prototype,document].every(o =>
+                }) && [Derived,Derived.prototype,document,Element,Element.prototype].every(o =>
                     o[key] === value && !Object.getOwnPropertyDescriptor(o,key));
             });
         })()"
@@ -77,16 +77,18 @@ fn node_interface_rejects_calls_but_permits_class_definition() {
         assert!(eval_bool_on(
             vm,
             r"(() => {
-            class A extends Node {}
-            class B extends Node { constructor() { super(); } }
-            const token = {};
-            class C extends Node { constructor() { return token; } }
-            const Bound = Node.bind(null);
-            return Object.getPrototypeOf(A) === Node && Object.getPrototypeOf(A.prototype) === Node.prototype &&
-                new C() === token && [() => Node(), () => Node.call(document), () => Node.apply(null, []),
-                    () => new Node(), () => new Bound(), () => new A(), () => new B()].every(f => {
-                    try { f(); return false; } catch (e) { return e instanceof TypeError; }
-                });
+            return [Node, Element].every(Base => {
+                class A extends Base {}
+                class B extends Base { constructor() { super(); } }
+                const token = {};
+                class C extends Base { constructor() { return token; } }
+                const Bound = Base.bind(null);
+                return Object.getPrototypeOf(A) === Base && Object.getPrototypeOf(A.prototype) === Base.prototype &&
+                    new C() === token && [() => Base(), () => Base.call(document), () => Base.apply(null, []),
+                        () => new Base(), () => new Bound(), () => new A(), () => new B()].every(f => {
+                        try { f(); return false; } catch (e) { return e instanceof TypeError; }
+                    });
+            });
         })()"
         ));
     });
@@ -122,7 +124,7 @@ fn node_interface_survives_rebinding_and_global_deletion() {
     assert!(eval_bool_on(
         &mut vm,
         r"(() => {
-        globalThis.saved = [Node,Node.prototype,document,EventTarget];
+        globalThis.saved = [Node,Node.prototype,document,EventTarget,Element,Element.prototype];
         const div = document.createElement('div');
         const shadow = div.attachShadow({mode:'open'});
         div.setAttribute('id','x');
@@ -130,14 +132,14 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         const nodes = [attr,document,document.createTextNode(''),document.createComment(''),
             document.createDocumentFragment(),shadow,cdata,pi,doctype];
         return attr.ATTRIBUTE_NODE === 2 && !Object.getOwnPropertyDescriptor(attr,'ATTRIBUTE_NODE') &&
-            div instanceof Node && nodes.every(n => {
+            div instanceof Element && div instanceof Node && nodes.every(n => {
             let owner = n;
             while (!Object.getOwnPropertyDescriptor(owner,'constructor')) owner = Object.getPrototypeOf(owner);
-            return owner === Node.prototype && n instanceof Node && n.constructor === Node;
+            return owner === Node.prototype && n instanceof Node && !(n instanceof Element) && n.constructor === Node;
         });
     })()"
     ));
-    vm.eval("EventTarget = null; delete globalThis.Node;")
+    vm.eval("EventTarget = null; delete globalThis.Node; delete globalThis.Element;")
         .unwrap();
     vm.unbind();
     vm.inner.collect_garbage();
@@ -150,7 +152,9 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         &mut vm,
         r"typeof Node === 'undefined' && document === saved[2] &&
         document.constructor === saved[0] && saved[0].prototype === saved[1] &&
-        Object.getPrototypeOf(saved[0]) === saved[3] && document instanceof saved[0]"
+        Object.getPrototypeOf(saved[0]) === saved[3] && document instanceof saved[0] &&
+        typeof Element === 'undefined' && Object.getPrototypeOf(saved[4]) === saved[0] &&
+        saved[4].prototype === saved[5] && document.createElement('div') instanceof saved[4]"
     ));
     vm.unbind();
 }
@@ -175,4 +179,56 @@ fn node_interface_is_local_to_its_window() {
             "Node.marker === 1 && document.marker === 2"
         ));
     });
+}
+
+#[test]
+fn element_interface_and_its_children() {
+    for realm in REALMS {
+        in_realm(realm, |vm| {
+            if realm != Realm::Window {
+                vm.set_global(
+                    "internalElement",
+                    JsValue::Object(vm.inner.element_prototype.unwrap()),
+                );
+                assert!(eval_bool_on(
+                    vm,
+                    r"typeof Element === 'undefined' && !('Element' in globalThis) &&
+                    !Object.getOwnPropertyDescriptor(globalThis,'Element') &&
+                    !Object.getOwnPropertyDescriptor(internalElement,'constructor') &&
+                    internalElement.constructor === EventTarget"
+                ));
+                return;
+            }
+            assert!(eval_bool_on(
+                vm,
+                r"(() => {
+                const p = Element.prototype;
+                const global = Object.getOwnPropertyDescriptor(globalThis,'Element');
+                const ctor = Object.getOwnPropertyDescriptor(p,'constructor');
+                const proto = Object.getOwnPropertyDescriptor(Element,'prototype');
+                const length = Object.getOwnPropertyDescriptor(Element,'length');
+                return global.value === Element && global.writable && !global.enumerable && global.configurable &&
+                    ctor.value === Element && ctor.writable && !ctor.enumerable && ctor.configurable &&
+                    proto.value === p && !proto.writable && !proto.enumerable && !proto.configurable &&
+                    length.value === 0 && !length.writable && !length.enumerable && length.configurable &&
+                    Element.name === 'Element' && Object.getPrototypeOf(Element) === Node &&
+                    Object.getPrototypeOf(p) === Node.prototype && !(globalThis instanceof Element) &&
+                    [HTMLElement, SVGElement, MathMLElement].every(C =>
+                        Object.getPrototypeOf(C) === Element && Object.getPrototypeOf(C.prototype) === p);
+            })()"
+            ));
+            assert!(eval_bool_on(
+                vm,
+                r"(() => {
+                document.body.innerHTML = '<div id=d></div><svg id=s></svg><math id=m></math>';
+                const items = ['d','s','m'].map(id => document.getElementById(id));
+                const marker = {};
+                Element.prototype.marker = marker;
+                return items.every((item, i) => item instanceof [HTMLElement, SVGElement, MathMLElement][i] &&
+                    item instanceof Element && item instanceof Node && item.marker === marker) &&
+                    document.createElement('div').marker === marker;
+            })()"
+            ));
+        });
+    }
 }

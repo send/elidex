@@ -508,6 +508,13 @@ impl VmInner {
             // whole install so worker VMs skip the registry allocation
             // and prototype methods too.
             if matches!(self.global_scope_kind, super::GlobalScopeKind::Window) {
+                // DOM §4.9 and Web IDL §3.7.1. Only Window exposes Element.
+                let node = self.node_prototype.expect("Node registered");
+                let element = self
+                    .element_prototype
+                    .expect("Element prototype registered");
+                let ctor = self.create_illegal_interface("Element", node);
+                self.wire_constructor_global("Element", ctor, element);
                 self.register_custom_element_registry_global();
                 // D-17b `#11-html-element-constructor-base-vm`
                 // (HTML §3.2.3). MUST run after the CE registry is
@@ -515,8 +522,8 @@ impl VmInner {
                 // before any user-defined subclass invokes
                 // `new HTMLElement()` via super()). Window scope
                 // only — Worker scope has no HTMLElement.
-                self.register_html_element_constructor();
-                self.register_foreign_element_prototypes();
+                self.register_html_element_constructor(ctor);
+                self.register_foreign_element_prototypes(ctor);
             }
             // D-12 `#11-net-ws-sse` — realtime constructors
             // (WebSocket / EventSource).  Both chain directly to
