@@ -4,7 +4,7 @@ use crate::CssValue;
 use std::fmt;
 
 keyword_enum! {
-    /// The CSS `text-align` property (CSS Text Level 3 §7.1).
+    /// The CSS `text-align` property (CSS Text Level 3 §6.1).
     ///
     /// Per spec, initial value is `start` (direction-dependent).
     TextAlign {
@@ -14,6 +14,29 @@ keyword_enum! {
         Center => "center",
         Right => "right",
         Justify => "justify",
+    }
+}
+
+impl TextAlign {
+    /// CSS Text 3 §6.1. Only the document element has no parent style here.
+    pub fn from_specified(keyword: &str, parent: Option<&crate::ComputedStyle>) -> Option<Self> {
+        if keyword.eq_ignore_ascii_case("match-parent") {
+            Some(parent.map_or(Self::Start, |p| p.text_align.resolve_direction(p.direction)))
+        } else {
+            Self::from_keyword(keyword)
+        }
+    }
+
+    /// Resolve start/end in the inline base direction. In vertical writing
+    /// left/right denote the corresponding line-relative edges.
+    #[must_use]
+    pub fn resolve_direction(self, direction: crate::Direction) -> Self {
+        use crate::Direction::{Ltr, Rtl};
+        match (self, direction) {
+            (Self::Start, Ltr) | (Self::End, Rtl) => Self::Left,
+            (Self::Start, Rtl) | (Self::End, Ltr) => Self::Right,
+            _ => self,
+        }
     }
 }
 

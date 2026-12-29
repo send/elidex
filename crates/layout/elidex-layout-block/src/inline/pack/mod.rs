@@ -30,7 +30,7 @@ pub(super) use boxes::assign_inline_layout_boxes;
 use boxes::{EntityBounds, InlineLineRect};
 pub(super) use items::{build_pack_items, joined_widths};
 use items::{FlowMember, PackItem};
-use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_align, FlushReason};
+use justify::{align_offset, bake_justify, justify_opportunity_counts, FlushReason};
 
 /// Inline-alignment context for recording an [`InlineFlow`](elidex_ecs::InlineFlow)'s
 /// lines (whether a recorded run persists is the caller's post-pack decision).
@@ -320,9 +320,9 @@ impl LinePacker {
             // start-aligned per §6.3/§6.4.3 (`text-align-last: auto` → `start`), NOT
             // left-pinned, so an RTL such line lands on the right (start) edge.
             let offset_align = if fa.text_align == TextAlign::Justify && !distribute {
-                resolve_align(TextAlign::Start, fa.direction)
+                TextAlign::Start.resolve_direction(fa.direction)
             } else {
-                resolve_align(fa.text_align, fa.direction)
+                fa.text_align.resolve_direction(fa.direction)
             };
             let offset = align_offset(offset_align, free);
             // Cross-flow justify coordination. When distributing, capture the
