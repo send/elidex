@@ -589,7 +589,7 @@ Producer/consumer crates have extensive `#[cfg(test)]` `get::<&LayoutBox>` asser
 … }` fixtures (excluded per method): e.g. `elidex-layout-block/src/**/tests/*.rs` (float_layout,
 writing_mode, absolute_fixed, margin_collapse, height_replaced), `elidex-layout-multicol/src/tests/
 {geometry,fill,spanner,…}.rs`, `elidex-layout-table/src/tests/*.rs`, `elidex-render/src/builder/
-tests/*.rs`, `elidex-dom-api/src/element/layout_query.rs` (`mod tests` fixtures), `elidex-ecs/src/dom/
+tests/*.rs`, `elidex-dom-api/src/element/layout_query/tests.rs`, `elidex-ecs/src/dom/
 geometry.rs` (`mod tests`), `elidex-js/src/vm/{test_helpers.rs,tests/tests_resize_observer.rs}`. These
 do not gate C-4 (the trip-wire excludes test paths).
 
