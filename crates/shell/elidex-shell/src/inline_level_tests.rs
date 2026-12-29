@@ -208,3 +208,15 @@ fn closed_select_stops_exposing_previous_list_box_items() {
         assert!(elidex_layout::hit_test(&p.dom, point).is_none_or(|hit| hit.entity != option));
     }
 }
+
+#[test]
+fn list_item_body_matches_the_parent_edge_but_justify_ends_at_its_own_start() {
+    let p = page(
+        "<!doctype html><ul><li>AA</li><li id=i>BBB</li></ul><ul id=j><li>CCCC</li></ul>",
+        "ul { padding:0; margin:0 } li { direction:rtl; width:400px; list-style-type:none }
+         #i { text-align:inherit } #j { text-align:justify }",
+    );
+    assert!(text_start(&p, 2).x < 50.);
+    assert!(text_start(&p, 3).x > 300.);
+    assert!(text_start(&p, 4).x > 300.);
+}

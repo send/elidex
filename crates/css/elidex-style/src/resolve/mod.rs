@@ -158,7 +158,7 @@ pub(crate) fn build_style_for_subject(
     let elem_ctx = subject.after_font_size(ctx, element_font_size);
 
     // Phase 4: Font, text, and color properties.
-    resolve_font_and_text_properties(&mut style, winners, parent_style, &elem_ctx);
+    resolve_font_and_text_properties(&mut style, winners, parent_style, &elem_ctx, subject);
     style.color = resolve_color(winners, parent_style);
     resolve_background_color(&mut style, winners, parent_style);
 

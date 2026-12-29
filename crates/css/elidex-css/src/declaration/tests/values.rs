@@ -58,6 +58,7 @@ fn parse_keyword_properties() {
         ("text-align", "start", "text-align", "start"),
         ("text-align", "end", "text-align", "end"),
         ("text-align", "justify", "text-align", "justify"),
+        ("text-align", "MaTcH-PaReNt", "text-align", "match-parent"),
         // white-space
         ("white-space", "normal", "white-space", "normal"),
         ("white-space", "pre", "white-space", "pre"),
@@ -162,6 +163,7 @@ fn parse_rejected_values() {
         ("white-space", "break-spaces"),
         ("overflow", "overlay"),
         ("text-align", "middle"),
+        ("text-align", "match-parent center"),
         ("min-width", "-10px"),
         ("max-width", "-5px"),
         ("min-height", "-20%"),
