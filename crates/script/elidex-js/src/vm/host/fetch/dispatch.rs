@@ -70,20 +70,17 @@ fn prepare_delivery(
 }
 
 /// Register both entries together. Submission errors from a disconnected
-/// broker arrive on a later tick, unlike an absent handle.
+/// broker or a standalone client arrive on a later tick.
 pub(super) fn submit(
     vm: &mut super::VmInner,
     request: elidex_net::Request,
     meta: super::super::cors::FetchCorsMeta,
     destination: super::FetchDestination,
-) -> Result<elidex_net::broker::FetchId, VmError> {
-    let handle = vm.network_handle.as_ref().ok_or_else(|| {
-        VmError::type_error("Failed to fetch: no NetworkHandle installed on this VM")
-    })?;
-    let id = handle.fetch_async(request);
+) -> elidex_net::broker::FetchId {
+    let id = vm.submission_client().fetch_async(request);
     vm.pending_fetches.insert(id, destination);
     vm.pending_fetch_cors.insert(id, meta);
-    Ok(id)
+    id
 }
 
 /// Reject a cross-origin fetch when `mode = "same-origin"`

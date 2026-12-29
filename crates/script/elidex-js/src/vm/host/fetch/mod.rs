@@ -1,6 +1,6 @@
 //! `fetch(input, init?)` host global (WHATWG Fetch §5.1).
 //!
-//! Routes a JS-level fetch request through the embedding-supplied
+//! Routes a JS-level fetch request through the installed or disconnected
 //! [`elidex_net::broker::NetworkHandle`] (see
 //! `Vm::install_network_handle`) and returns a Promise that
 //! settles when the broker reply lands on a subsequent
@@ -150,7 +150,7 @@ fn native_fetch(
 
     let destination = FetchDestination::Promise(promise);
     let submission = build_net_request(ctx, prepared)
-        .and_then(|(request, meta)| submit(ctx.vm, request, meta, destination));
+        .map(|(request, meta)| submit(ctx.vm, request, meta, destination));
     let fetch_id = match submission {
         Ok(id) => id,
         Err(err) => {

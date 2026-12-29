@@ -406,10 +406,6 @@ mod engine_feature {
         // -------------------------------------------------------------
         // D-12 #11-net-ws-sse: WebSocket / EventSource side-tables
         // -------------------------------------------------------------
-        /// Standalone constructors share a disconnected client without installing
-        /// a network backend for fetch or workers.
-        pub(crate) standalone_realtime:
-            std::cell::OnceCell<std::rc::Rc<elidex_net::broker::NetworkHandle>>,
         /// Wrapper state remains available to getters after client replacement.
         pub(crate) websocket_states: HashMap<ObjectId, WebSocketState>,
         /// WebSocket routes for the current client.
@@ -558,7 +554,6 @@ mod engine_feature {
                 selectionchange_pending: None,
                 websocket_states: HashMap::new(),
                 ws_conn_to_object: HashMap::new(),
-                standalone_realtime: std::cell::OnceCell::new(),
                 event_source_states: HashMap::new(),
                 sse_conn_to_object: HashMap::new(),
                 ce_registry: std::sync::Arc::new(std::sync::Mutex::new(

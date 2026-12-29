@@ -678,7 +678,7 @@ fn run_abort_steps(ctx: &mut NativeContext<'_>, signal_id: ObjectId) -> Result<(
     // `pending_fetches.remove` returned `Some` here, so the `tick_network`
     // settle-step's lookup will return `None`.
     if let Some(fetch_ids) = ctx.vm.fetch_abort_observers.remove(&signal_id) {
-        let handle = ctx.vm.network_handle.as_ref().map(std::rc::Rc::clone);
+        let handle = ctx.vm.realtime_handle().cloned();
         for fetch_id in fetch_ids {
             // Drop the reverse index up front — the fetch is no
             // longer signal-bound from this map's perspective.

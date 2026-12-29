@@ -714,9 +714,8 @@ impl Vm {
     }
 
     /// Install the `NetworkHandle` used by the `fetch()` host
-    /// global.  Without a handle, every `fetch()` call rejects
-    /// with a `TypeError` (matches `NetworkHandle::disconnected()`
-    /// semantics — the embedder simply has no live broker).
+    /// global. Without a backend, the disconnected client delivers
+    /// a network failure on the next [`Self::tick_network`].
     ///
     /// Callers typically construct the handle from the Network
     /// Process broker (`NetworkProcessHandle::create_renderer_handle()`)
@@ -886,6 +885,7 @@ impl super::VmInner {
             host.ws_conn_to_object.clear();
             host.sse_conn_to_object.clear();
         }
+        self.standalone_client = None;
         self.network_handle = Some(handle);
     }
 }

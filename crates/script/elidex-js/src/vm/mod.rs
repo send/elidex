@@ -2220,6 +2220,10 @@ pub(crate) struct VmInner {
     /// which answers for an unbound VM and for a released document.
     #[cfg(feature = "engine")]
     pub(crate) live_collection_states: HashMap<ObjectId, elidex_dom_api::LiveCollection>,
+    /// Fetch, WebSocket and EventSource share a lazy disconnected client,
+    /// including in a VM with no HostData. Workers require an installed backend.
+    #[cfg(feature = "engine")]
+    pub(crate) standalone_client: Option<std::rc::Rc<elidex_net::broker::NetworkHandle>>,
     /// Content-thread `NetworkHandle` used by the `fetch()` host
     /// global.  `None` in test / standalone mode (`fetch()` then
     /// rejects with `TypeError`); the embedding harness —
