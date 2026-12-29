@@ -18,7 +18,7 @@ pub fn text_sequence_has_content(dom: &EcsDom, text: &[Entity]) -> bool {
             .get::<&elidex_ecs::TextContent>(node)
             .is_ok_and(|t| {
                 !t.0.to_scalar()
-                    .trim_matches([' ', '\t', '\r', '\n', '\x0c'])
+                    .trim_matches([' ', '\t', '\r', '\n'])
                     .is_empty()
             })
     })

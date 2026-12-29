@@ -39,20 +39,18 @@ pub(crate) fn limit_base_size(size: f32) -> f32 {
 #[allow(clippy::too_many_lines)]
 pub(crate) fn collect_flex_items(
     dom: &mut EcsDom,
+    parent: Entity,
+    container_style: &ComputedStyle,
     children: &[Entity],
     ctx: &FlexContext,
     env: &super::algo::LayoutEnv<'_>,
 ) -> Vec<FlexItem> {
     let mut items = Vec::new();
-    for (source_order, &child) in children.iter().enumerate() {
-        let child_style = elidex_layout_block::try_get_style(dom, child);
-        // Absolutely positioned flex children are removed from flex layout.
-        let Some(child_style) = child_style
-            .filter(|style| elidex_layout_block::helpers::is_container_item(Some(style)))
-        else {
-            continue;
-        };
-
+    let mut remaining = children;
+    while let Some((child, child_style, text)) =
+        elidex_layout_block::items::next_in_flow(dom, parent, container_style, &mut remaining, env)
+    {
+        let source_order = items.len();
         let item_inline = ctx.item_basis().inline().unwrap_or(0.);
         let (pb_main, pb_cross) = compute_pb(&child_style, ctx.horizontal, item_inline);
 
@@ -127,7 +125,27 @@ pub(crate) fn collect_flex_items(
         // minimum and the contribution, made when the first of them needs it.
         let mut measured = None;
         // Flex base size is pre-clamp (CSS Flexbox §9.2 step 3).
-        let flex_base_size = if let Some(px) = basis {
+        let flex_base_size = if let Some(run) = &text {
+            if child_style.writing_mode.is_horizontal() == ctx.horizontal {
+                run.sizes.max_content
+            } else {
+                let probe = LayoutInput::probe(env, ctx.item_basis(), ctx.content_width);
+                let height = elidex_layout_block::items::layout_item(
+                    dom,
+                    child,
+                    Some(run),
+                    &probe,
+                    env.dispatch,
+                )
+                .natural_block_size
+                .unwrap_or_default();
+                measured = Some(main_size::Measured {
+                    base: height,
+                    content: Some(height),
+                });
+                height
+            }
+        } else if let Some(px) = basis {
             sanitize(px)
         } else if !ctx.horizontal {
             main_size::measured(&mut measured, dom, child, &child_style, ctx, env).base
@@ -171,7 +189,13 @@ pub(crate) fn collect_flex_items(
             // `limits` gives 0 for `auto`. `clip` does not make a scroll container.
         } else {
             // The size of the content, or the preferred or the maximum size if that is smaller.
-            let content = if main_is_own_inline {
+            let content = if let Some(run) = &text {
+                if main_is_own_inline {
+                    run.sizes.min_content
+                } else {
+                    flex_base_size
+                }
+            } else if main_is_own_inline {
                 let reference = ctx.item_basis().size;
                 intrinsic::content_sizes(dom, child, reference, &env.deeper()).min_content
             } else if ctx.horizontal {
@@ -205,6 +229,7 @@ pub(crate) fn collect_flex_items(
         let mut item = FlexItem {
             min_cross,
             max_cross,
+            text,
             entity: child,
             source_order,
             order: child_style.order,
@@ -247,7 +272,9 @@ pub(crate) fn collect_flex_items(
             asked_main: None,
             margin_cross_start,
         };
-        if ctx.needs_content_height {
+        if item.text.is_some() {
+            item.main_contribution = item.hypo_main;
+        } else if ctx.needs_content_height {
             item.main_contribution =
                 main_size::main_contribution(dom, &item, &child_style, &mut measured, ctx, env);
         }

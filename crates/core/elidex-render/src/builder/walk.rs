@@ -207,7 +207,11 @@ pub(crate) fn walk(
         .as_ref()
         .is_some_and(|s| s.creates_stacking_context())
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
-    let children = if is_sc {
+    let children = if is_sc
+        || style_ref
+            .as_ref()
+            .is_some_and(|s| elidex_layout_block::items::is_item_container(s.display))
+    {
         elidex_layout_block::paint_order::paint_children(ctx.dom, entity)
     } else {
         elidex_layout_block::composed_children_flat(ctx.dom, entity)
@@ -636,7 +640,17 @@ fn paint_stacking_context_layers(
     }
 
     // Layer 5: inline content (DOM order, positioned excluded).
-    {
+    if parent_display.is_some_and(elidex_layout_block::items::is_item_container) {
+        paint_items(
+            ctx,
+            entity,
+            children,
+            depth,
+            child_perspective,
+            in_transform,
+            true,
+        );
+    } else {
         let mut inline_run = Vec::new();
         for &child in children {
             // Positioned children are painted in Layer 6/7, not here — skip them
@@ -702,6 +716,23 @@ fn paint_non_sc(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
+    if ctx
+        .dom
+        .world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|s| elidex_layout_block::items::is_item_container(s.display))
+    {
+        paint_items(
+            ctx,
+            entity,
+            children,
+            depth,
+            child_perspective,
+            in_transform,
+            false,
+        );
+        return;
+    }
     let mut inline_run = Vec::new();
 
     for &child in children {
@@ -871,4 +902,53 @@ fn is_cell_empty(dom: &EcsDom, children: &[Entity]) -> bool {
             .map_or_else(Default::default, |style| style.white_space);
         elidex_layout_block::inline::collapses_away(&text.0.to_scalar(), white_space)
     })
+}
+
+// Split before skipping positioned elements. A missing item flow (including
+// on another page) must never trigger legacy measurement at the parent origin.
+fn paint_items(
+    ctx: &mut PaintContext,
+    entity: Entity,
+    mut children: &[Entity],
+    depth: usize,
+    child_perspective: &Perspective,
+    in_transform: bool,
+    is_sc: bool,
+) {
+    use elidex_layout_block::items::{next_item, Item};
+    while let Some(item) = next_item(ctx.dom, &mut children) {
+        match item {
+            Item::Text(nodes) => {
+                super::inline::emit_persisted_run(
+                    ctx,
+                    entity,
+                    &nodes,
+                    depth,
+                    child_perspective,
+                    in_transform,
+                );
+            }
+            Item::Element(child) => {
+                if is_positioned(ctx.dom, child) {
+                    continue;
+                }
+                if is_block_child(ctx.dom, child) {
+                    if !is_sc {
+                        ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+                            walk(ctx, child, depth + 1, perspective, in_transform, columns);
+                        });
+                    }
+                } else if !is_sc || !is_float_entity(ctx.dom, child) {
+                    emit_inline_run(
+                        ctx,
+                        entity,
+                        &[child],
+                        depth,
+                        child_perspective,
+                        in_transform,
+                    );
+                }
+            }
+        }
+    }
 }

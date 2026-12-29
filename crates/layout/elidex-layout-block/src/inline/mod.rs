@@ -191,8 +191,10 @@ pub fn layout_inline_context_fragmented(
     // entity that could have been a run-start key in a prior pass (§ reconcile).
     let no_persisted: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     if items.is_empty() {
-        clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
-        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+        if !env.is_probe {
+            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+        }
         return InlineLayoutResult {
             height: 0.0,
             static_positions: HashMap::new(),
@@ -233,8 +235,10 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
         if !any_font && !items.iter().any(|i| matches!(i, InlineItem::Atomic { .. })) {
-            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
-            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+            if !env.is_probe {
+                clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+                dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+            }
             return InlineLayoutResult {
                 height: 0.0,
                 static_positions: HashMap::new(),

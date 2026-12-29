@@ -93,6 +93,22 @@ pub(crate) fn emit_inline_run(
     child_perspective: &Perspective,
     in_transform: bool,
 ) {
+    if emit_persisted_run(ctx, parent, run, depth, child_perspective, in_transform) {
+        return;
+    }
+    emit_legacy_run(ctx, parent, run);
+}
+
+/// Anonymous items only have a persisted representation. Other inline
+/// contexts can also reconstruct the run when layout did not store one.
+pub(super) fn emit_persisted_run(
+    ctx: &mut PaintContext,
+    parent: Entity,
+    run: &[Entity],
+    depth: usize,
+    child_perspective: &Perspective,
+    in_transform: bool,
+) -> bool {
     // Converged path: if layout persisted an `InlineFlow` on this run's start
     // entity (`run[0]`, the same key both passes derive), consume its collapsed +
     // positioned members instead of re-collecting/re-collapsing/re-measuring the
@@ -142,10 +158,14 @@ pub(crate) fn emit_inline_run(
                 child_perspective,
                 in_transform,
             );
-            return;
+            return true;
         }
     }
 
+    false
+}
+
+fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
     let fonts = ctx.output.font_db;
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {

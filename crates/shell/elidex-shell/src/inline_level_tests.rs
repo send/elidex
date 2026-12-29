@@ -233,3 +233,198 @@ fn list_item_body_matches_the_parent_edge_but_justify_ends_at_its_own_start() {
     }
     assert!(count >= 4);
 }
+
+// CSS Flexbox 1 §4 and CSS Grid 2 §6. Compare two container sizes so the
+// expected displacement does not depend on the selected font's metrics.
+#[test]
+fn direct_text_alignment() {
+    for display in ["flex", "flex; flex-direction:column", "grid"] {
+        for (alignment, factor) in [("start", 0.), ("center", 0.5), ("end", 1.)] {
+            let start = |width: u32, height: u32| {
+                let p = page(
+                    "<div>Text</div>",
+                    &format!(
+                        "div {{ display: {display}; width: {width}px; height: {height}px;
+                         align-items: {alignment}; justify-content: {alignment}; justify-items: {alignment} }}"
+                    ),
+                );
+                text_start(&p, 4)
+            };
+            let small = start(200, 60);
+            let large = start(300, 100);
+            assert_near(large.x - small.x, 100.0 * factor);
+            assert_near(large.y - small.y, 40.0 * factor);
+        }
+    }
+}
+
+#[test]
+fn direct_text_gaps_count_boundaries_before_filtering() {
+    for display in ["flex", "grid"] {
+        for stacking in ["", "opacity: 0.8"] {
+            for (separator, gaps) in [
+                ("<!-- ignored -->", 0.),
+                ("<i style='display:none'></i>", 1.),
+                ("<i style='position:absolute'></i>", 1.),
+                ("<i style='position:relative;width:20px'></i>", 2.),
+            ] {
+                let measure = |gap| {
+                    let p = page(&format!("<div id='box'>A{separator}BB</div>"),
+                        &format!("div {{ display: {display}; grid-auto-flow: column; justify-content: start; column-gap: {gap}px; {stacking} }}"));
+                    let box_id = p.dom.find_by_id(p.document, "box").unwrap();
+                    let key = p.dom.children(box_id)[0];
+                    assert!(p
+                        .dom
+                        .screen_geometry()
+                        .unwrap()
+                        .union_border_boxes(key)
+                        .is_none());
+                    let x = text_start(&p, 2).x;
+                    assert!(x > text_start(&p, 1).x);
+                    x
+                };
+                assert_near(measure(10) - measure(0), gaps * 10.);
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_text_and_neighbor_share_grid_page_and_row_offset() {
+    use super::pipeline::build_paged_pipeline;
+    use elidex_plugin::{EdgeSizes, PageGeometry, Size};
+    let mut p = page(
+        "<div>A<b>BB</b>CCC<b>DDDD</b></div>",
+        "div { display:grid; grid-template-columns:100px 100px; grid-auto-rows:50px; row-gap:10px }
+         div,b { font-size:16px; line-height:24px; font-weight:normal }
+         b:first-of-type { break-after: page; height:50px }",
+    );
+    let device = PageGeometry {
+        sheet: Size::new(300., 90.),
+        margins: EdgeSizes::uniform(0.),
+    };
+    let sheets = p.print_sheets();
+    let (printed, _) = build_paged_pipeline(&mut p.dom, &sheets, &p.font_db, device, p.engine_mode);
+    assert!(printed.pages.len() >= 2);
+    let mut runs = [const { Vec::new() }; 4];
+    for (index, list) in printed.pages.iter().enumerate() {
+        for item in list.ungrouped_items() {
+            if let DisplayItem::Text { glyphs, .. } = item {
+                runs[glyphs.len() - 1].push((index, glyphs[0].position));
+            }
+        }
+    }
+    for pair in runs.chunks_exact(2) {
+        assert!(!pair[0].is_empty(), "{runs:?}");
+        assert_eq!(pair[0].len(), pair[1].len());
+        for ((a, text), (b, neighbor)) in pair[0].iter().zip(&pair[1]) {
+            assert_eq!(a, b);
+            assert_near(neighbor.y, text.y);
+            assert_near(neighbor.x - text.x, 100.);
+        }
+    }
+}
+
+#[test]
+fn direct_text_starts_at_the_same_baseline_as_an_element() {
+    // Paint currently places glyphs at line top + ascent without half-leading
+    // (InlineFlowLine::block_size). Compare against the equivalent element
+    // item with the same font rather than inferring layout from two fonts.
+    for display in ["flex", "grid"] {
+        let measure = |small: &str| {
+            let p = page(&format!("<div>{small}<b>BB</b></div>"),&format!(
+                "div {{ display:{display}; grid-auto-flow:column; align-items:baseline; font-size:16px }}
+                 b {{ font-size:32px; font-weight:normal }}"));
+            text_start(&p, 1).y - text_start(&p, 2).y
+        };
+        let expected = measure("<strong style='font-weight:normal'>A</strong>");
+        assert_near(measure("A"), expected);
+    }
+}
+
+#[test]
+fn direct_text_order_and_writing_direction() {
+    for (css, reversed, vertical) in [
+        ("", false, false),
+        ("flex-direction:row-reverse", true, false),
+        ("direction:rtl", true, false),
+        ("writing-mode:vertical-rl", false, true),
+    ] {
+        let p = page(
+            "<div>A<span id='before'></span>BB<span id='after'></span></div>",
+            &format!(
+                "div {{display:flex;gap:10px;width:300px;height:300px;{css}}}
+            span {{width:20px;height:20px}} #before {{order:-1}} #after {{order:1}}"
+            ),
+        );
+        let along = |pt: Point| if vertical { pt.y } else { pt.x };
+        let positions = [
+            along(rect(&p, "before").center()),
+            along(text_start(&p, 1)),
+            along(text_start(&p, 2)),
+            along(rect(&p, "after").center()),
+        ];
+        assert!(
+            positions
+                .windows(2)
+                .all(|w| if reversed { w[0] > w[1] } else { w[0] < w[1] }),
+            "{css}: {positions:?}"
+        );
+    }
+}
+
+#[test]
+fn direct_text_wrapping_uses_the_whole_sequence_in_one_cell() {
+    for display in ["flex", "grid"] {
+        let measure = |content: &str| {
+            let p=page(&format!("<div id='box'>{content}<span id='next'></span></div>"),
+                &format!("div {{display:{display};width:70px;grid-template-columns:50px 20px;line-height:24px}}
+                span {{width:20px;flex:none}}"));
+            (rect(&p, "box").size.height, rect(&p, "next").origin.x)
+        };
+        let single = measure("word word word");
+        assert!(single.0 >= 48.);
+        assert_near(single.1, 50.);
+        assert_eq!(measure(" <!-- -->word <!-- -->word word"), single);
+    }
+}
+
+#[test]
+fn direct_text_form_feed_takes_a_slot_but_preformatted_spaces_do_not() {
+    for display in ["flex", "grid"] {
+        for (text, gaps) in [("\x0c", 2.), (" \t\r\n", 1.)] {
+            let measure = |gap| {
+                let p = page(
+                    &format!("<div><span></span>{text}<span id='end'></span></div>"),
+                    &format!("div {{ display:{display}; grid-auto-flow:column; justify-content:start; white-space:pre; column-gap:{gap}px }} span {{width:20px}}"),
+                );
+                rect(&p, "end").origin.x
+            };
+            assert_near(measure(10) - measure(0), 10. * gaps);
+        }
+    }
+}
+
+#[test]
+fn direct_text_shrink_to_fit_includes_padding_once() {
+    for display in [
+        "inline-flex",
+        "inline-grid",
+        "flex;float:left",
+        "grid;float:left",
+    ] {
+        let measure = |padding: f32| {
+            let p = page(
+                "<p>A<a href='#' id='link'>Text</a>BB</p>",
+                &format!("a {{display:{display}; padding:{padding}px; line-height:24px}}"),
+            );
+            let link = rect(&p, "link");
+            assert_near(link.size.height, 24. + 2. * padding);
+            assert_near(text_start(&p, 4).x, link.origin.x + padding);
+            let hit = elidex_layout::hit_test(&p.dom, link.center()).unwrap();
+            assert_eq!(hit.entity, p.dom.find_by_id(p.document, "link").unwrap());
+            link.size.width
+        };
+        assert_near(measure(4.) - measure(0.), 8.);
+    }
+}

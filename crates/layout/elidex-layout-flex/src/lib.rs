@@ -151,6 +151,7 @@ struct FlexLineInfo<'a> {
 /// A flex item with resolved metrics.
 #[allow(clippy::struct_excessive_bools)] // auto margin + collapsed flags are spec-mandated
 pub(crate) struct FlexItem {
+    text: Option<Box<elidex_layout_block::items::TextItem>>,
     pub(crate) entity: Entity,
     pub(crate) source_order: usize,
     pub(crate) order: i32,
@@ -372,7 +373,7 @@ pub fn layout_flex(
         !horizontal && (used_height.is_none() || (input.is_probe && height.used.is_none()));
 
     // --- Early return for empty containers ---
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
+    let children = elidex_layout_block::items::layout_children(dom, entity, input.placement());
     if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         let layout_box = elidex_layout_block::empty_container_box(
             dom,
@@ -458,7 +459,7 @@ pub fn layout_flex(
     );
 
     // --- Collect, sort, flex-resolve, layout, position ---
-    let mut items = helpers::collect_flex_items(dom, &children, &ctx, &env);
+    let mut items = helpers::collect_flex_items(dom, entity, &style, &children, &ctx, &env);
     #[cfg(test)]
     if let Some(item) = items.first() {
         tests::references::observe(item);

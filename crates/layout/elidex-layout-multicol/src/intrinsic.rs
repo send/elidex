@@ -30,7 +30,7 @@ pub fn compute_multicol_intrinsic(
 ) -> IntrinsicSizes {
     let mut content = IntrinsicSizes::default();
     let mut spanners = IntrinsicSizes::default();
-    let segments = split_segments(dom, question.children());
+    let segments = split_segments(dom, &question.children(dom));
     // The spanner that ends a segment is a block-level child of the box.
     let beside_blocks = segments.len() > 1;
     for segment in segments {

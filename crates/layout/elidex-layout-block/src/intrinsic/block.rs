@@ -107,7 +107,7 @@ pub(super) fn block_sizes(
     env: &LayoutEnv<'_>,
     floats: &mut Floats,
 ) -> IntrinsicSizes {
-    let (style, children) = (question.style(), question.children());
+    let (style, children) = (question.style(), question.children(dom));
     let child_reference = child_reference(style, question.reference());
     let kinds: Vec<FlowChild> = children
         .iter()
@@ -367,6 +367,18 @@ pub fn compute_flex_intrinsic(
     }
 }
 
+pub(crate) fn text_sizes(
+    dom: &mut EcsDom,
+    text: &[Entity],
+    style: &ComputedStyle,
+    parent: Entity,
+    env: &LayoutEnv<'_>,
+) -> IntrinsicSizes {
+    run_content_sizes(dom, text, style, parent, env, &mut |_, _| {
+        IntrinsicSizes::default()
+    })
+}
+
 /// Collect per-child outer contributions (`intrinsic_contribution`), and the sizes of each
 /// group of adjacent text nodes.
 fn collect_child_intrinsic_sizes(
@@ -379,10 +391,17 @@ fn collect_child_intrinsic_sizes(
         .scroll_limits
         .flow_for_children(dom, question.entity(), parent_style);
     let mut result = Vec::new();
-    let mut remaining = question.children();
+    let mut remaining = question.item_children();
     while let Some(item) = next_item(dom, &mut remaining) {
         result.push(match item {
             // No percentage reference until PR 5 hands the flex container's (plan §7.1(b)).
+            Item::Element(child)
+                if !crate::helpers::is_container_item(
+                    crate::try_get_style(dom, child).as_ref(),
+                ) =>
+            {
+                continue
+            }
             Item::Element(child) => intrinsic_contribution(
                 dom,
                 child,
@@ -393,14 +412,7 @@ fn collect_child_intrinsic_sizes(
                 },
                 &env.deeper(),
             ),
-            Item::Text(text) => run_content_sizes(
-                dom,
-                &text,
-                parent_style,
-                question.entity(),
-                env,
-                &mut |_, _| IntrinsicSizes::default(),
-            ),
+            Item::Text(text) => text_sizes(dom, &text, parent_style, question.entity(), env),
         });
     }
     result
