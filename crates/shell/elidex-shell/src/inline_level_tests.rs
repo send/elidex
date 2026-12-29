@@ -761,3 +761,62 @@ fn float_band_regression_leading_space_only_counts_with_its_word() {
         assert_near(rect(&p, "a").origin.x, x);
     }
 }
+
+#[test]
+fn text_indent_anonymous_flex_and_grid_items_and_forced_lines() {
+    for display in ["flex", "grid"] {
+        let p = page(
+            "<div>Text</div>",
+            &format!("div {{display:{display};text-indent:20px;width:200px}}"),
+        );
+        assert_near(text_start(&p, 4).x, 20.);
+    }
+    for (flags, first, second) in [
+        ("", 20., 0.),
+        ("each-line", 20., 20.),
+        ("hanging", 0., 20.),
+        ("hanging each-line", 0., 0.),
+    ] {
+        let p = page("<p>A<br>BB</p>", &format!("p {{text-indent: {flags} 5%}}"));
+        assert_near(text_start(&p, 1).x, first);
+        assert_near(text_start(&p, 2).x, second);
+    }
+}
+
+#[test]
+fn text_indent_button_clips_its_label_and_keeps_background_and_hit() {
+    for amount in [0., -200.] {
+        let p=page("<button id='b'>Text</button>",&format!("button {{width:100px; height:40px; padding:0; border:none; background:red; overflow:hidden; text-align:start; text-indent:{amount}px}}"));
+        let button = rect(&p, "b");
+        assert_eq!(
+            elidex_layout::hit_test(&p.dom, button.center())
+                .unwrap()
+                .entity,
+            p.dom.find_by_id(p.document, "b").unwrap()
+        );
+        let mut clips = Vec::new();
+        let (mut background, mut label) = (false, false);
+        for (item, _) in p.display_list.grouped_items() {
+            match item {
+                DisplayItem::PushClip { rect, .. } => clips.push(*rect),
+                DisplayItem::PopClip => {
+                    clips.pop();
+                }
+                DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED => {
+                    background = true
+                }
+                DisplayItem::Text { glyphs, .. } if glyphs.len() == 4 => {
+                    label = true;
+                    let x = glyphs[0].position.x;
+                    assert_near(x, button.origin.x + amount);
+                    assert!(clips
+                        .iter()
+                        .any(|clip| clip.origin.x >= button.origin.x
+                            && clip.right() <= button.right()));
+                }
+                _ => {}
+            }
+        }
+        assert!(background && label);
+    }
+}
