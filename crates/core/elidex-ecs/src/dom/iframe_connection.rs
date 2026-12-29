@@ -59,16 +59,9 @@ impl EcsDom {
             .unwrap_or_default()
     }
 
-    fn document_is_root_of_connection(&self, mut node: Entity) -> bool {
-        loop {
-            if let Some(parent) = self.get_parent(node) {
-                node = parent;
-            } else if let Ok(shadow) = self.world.get::<&crate::ShadowRoot>(node) {
-                node = shadow.host;
-            } else {
-                return self.world.get::<&NavigableDocument>(node).is_ok();
-            }
-        }
+    fn document_is_root_of_connection(&self, node: Entity) -> bool {
+        let root = self.find_tree_root_composed(node);
+        self.world.get::<&NavigableDocument>(root).is_ok()
     }
 
     pub(super) fn update_iframe_connections(&mut self, root: Entity, connected: bool) {

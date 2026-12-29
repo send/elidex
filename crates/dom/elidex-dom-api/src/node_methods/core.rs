@@ -12,7 +12,7 @@ use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
 use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, JsObjectRef, SessionCore};
 
-use super::{find_root, find_root_non_composed, resolve_optional_entity};
+use super::resolve_optional_entity;
 use crate::util::{not_found_error, require_object_ref_arg};
 
 // ---------------------------------------------------------------------------
@@ -258,9 +258,7 @@ impl DomApiHandler for IsConnected {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let root = find_root(this, dom);
-        let is_doc = dom.node_kind(root) == Some(NodeKind::Document);
-        Ok(JsValue::Bool(is_doc))
+        Ok(JsValue::Bool(dom.is_connected(this)))
     }
 }
 
@@ -286,9 +284,9 @@ impl DomApiHandler for GetRootNode {
         let composed = matches!(args.first(), Some(JsValue::Bool(true)));
 
         let root = if composed {
-            find_root(this, dom)
+            dom.find_tree_root_composed(this)
         } else {
-            find_root_non_composed(this, dom)
+            dom.find_tree_root(this)
         };
 
         // Unreachable: `this` passed the node brand check and `link_node` asserts
