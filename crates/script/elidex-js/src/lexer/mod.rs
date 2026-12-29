@@ -20,6 +20,8 @@ use crate::atom::StringInterner;
 use crate::error::{JsParseError, JsParseErrorKind};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
+#[cfg(feature = "engine")]
+pub(crate) use annex_b::body_begins_with_close_comment;
 pub(crate) use annex_b::HtmlLikeComments;
 
 /// The lexer state.

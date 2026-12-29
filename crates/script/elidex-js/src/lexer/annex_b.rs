@@ -30,6 +30,21 @@ impl HtmlLikeComments {
     }
 }
 
+/// Whether `body`, the text of a FunctionBody, begins with `-->`, after white
+/// space and comments without a line terminator. That is an error in every
+/// realm: HTMLCloseComment on its own is an input element only at the start of a
+/// Script or Module (InputElementHashbangOrRegExp, §12 and §B.1.1).
+///
+/// The parser cannot tell when it reads the body inside a function's text that
+/// has a line terminator before the body.
+#[cfg(feature = "engine")]
+pub(crate) fn body_begins_with_close_comment(body: &str) -> bool {
+    let options = CompileOptions::not_installed();
+    let mut lexer = Lexer::new(body, HtmlLikeComments::of(ProgramKind::Script, options));
+    let saw_newline = lexer.skip_whitespace_and_comments();
+    !saw_newline && lexer.source[lexer.pos..].starts_with(b"-->")
+}
+
 impl Lexer<'_> {
     /// Skip an HTML-like comment that starts here, up to the end of its line.
     /// Returns whether there was one.

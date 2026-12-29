@@ -65,7 +65,8 @@ use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::{NativeFn, VmInner};
 use super::dispatch_target::{target_from_this, DispatchTarget};
 use super::event_target::require_receiver;
-use crate::compiler::compile_function_expression;
+use crate::compiler::{compile_function_expression, CompileError, CompileErrorKind};
+use crate::lexer::body_begins_with_close_comment;
 
 // ---------------------------------------------------------------------------
 // Install
@@ -788,16 +789,26 @@ impl VmInner {
         parameters: HandlerParameters,
     ) -> Result<Option<ObjectId>, VmError> {
         let options = self.compile_options().for_event_handler(HandlerGate(()));
-        let script =
-            match compile_function_expression(&handler_script(name, body, parameters), options) {
-                Ok(script) => script,
-                Err(e) if e.is_resource_limit() => return Err(e.into()),
-                Err(e) => {
-                    let error = VmError::syntax_error(e.message);
-                    self.report_exception("JS Event Handler Error", &error);
-                    return Ok(None);
-                }
-            };
+        // The body has to be a FunctionBody by itself (HTML §8.1.8.1 *get the
+        // current value of the event handler* step 3.7), without the line
+        // terminator that the function's text has before it.
+        let compiled = if body_begins_with_close_comment(body) {
+            Err(CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: "the body begins with '-->'".to_string(),
+            })
+        } else {
+            compile_function_expression(&handler_script(name, body, parameters), options)
+        };
+        let script = match compiled {
+            Ok(script) => script,
+            Err(e) if e.is_resource_limit() => return Err(e.into()),
+            Err(e) => {
+                let error = VmError::syntax_error(e.message);
+                self.report_exception("JS Event Handler Error", &error);
+                return Ok(None);
+            }
+        };
         let top_level = self.register_script(script, ScriptKind::NoScript);
         match self.run_top_level(top_level)? {
             JsValue::Object(id) if self.get_object(id).kind.is_callable() => Ok(Some(id)),
