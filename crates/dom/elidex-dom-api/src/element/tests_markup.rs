@@ -265,6 +265,76 @@ fn markup_ingress_preserves_isolated_unit() {
 }
 
 #[test]
+fn adjacent_positions_after_style_resolution() {
+    use elidex_css::{parse_stylesheet, Origin};
+    use elidex_plugin::Size;
+
+    let css = parse_stylesheet(
+        "div::before {content:'L'} div::after {content:'R'}",
+        Origin::Author,
+    );
+    for (position, outer, text) in [
+        ("afterbegin", false, false),
+        ("beforeend", false, false),
+        ("beforebegin", true, false),
+        ("afterend", true, false),
+        ("afterbegin", false, true),
+    ] {
+        let (mut dom, host, old, mut session) = setup();
+        let doc = dom.create_document_root();
+        assert!(dom.append_child(doc, host));
+        if outer || text {
+            assert!(dom.append_child(host, old));
+        }
+        elidex_style::resolve_styles(&mut dom, &[&css], Size::new(800.0, 600.0));
+        let physical = dom.children(host);
+        assert_eq!(physical.len(), 2 + usize::from(outer || text));
+        let handler: &dyn DomApiHandler = if text {
+            &InsertAdjacentText
+        } else {
+            &InsertAdjacentHtml
+        };
+        handler
+            .invoke(
+                if outer { old } else { host },
+                &[
+                    JsValue::String(position.into()),
+                    JsValue::String("x".into()),
+                ],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        let records = session.take_notify_records();
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        assert_eq!(record.target, host);
+        assert_eq!(record.added_nodes.len(), 1);
+        let added = record.added_nodes[0];
+        let mut children = Vec::new();
+        dom.visit_authored_children(host, |child| children.push(child));
+        if text {
+            assert_eq!(children, [added, old]);
+            assert_eq!(dom.get_prev_sibling(added), Some(physical[0]));
+            assert_eq!(record.next_sibling, Some(old));
+        } else {
+            let previous = (position == "afterend").then_some(old);
+            let next = (position == "beforebegin").then_some(old);
+            assert_eq!(record.previous_sibling, previous);
+            assert_eq!(record.next_sibling, next);
+            assert_eq!(
+                children,
+                previous
+                    .into_iter()
+                    .chain([added])
+                    .chain(next)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
 fn adjacent_markup_inserts_synchronously_at_requested_position() {
     for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
         let (mut dom, parent, old, mut session) = setup();
