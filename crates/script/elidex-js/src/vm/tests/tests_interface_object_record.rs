@@ -276,7 +276,7 @@ fn shape_of(
     let shape: CallShape = match args {
         [JsValue::Object(id)] => match &ctx.vm.get_object(*id).kind {
             ObjectKind::NativeFunction(function) => function.shape,
-            other => panic!("not a native function: {other:?}"),
+            _ => panic!("not a native function"),
         },
         other => panic!("not one object: {other:?}"),
     };
