@@ -6,6 +6,7 @@ use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{
     fragments_to_paint, overflow_clip, BoxEffects, InColumns,
 };
+use elidex_layout_block::helpers::transformable_box;
 use elidex_layout_block::paint_order::{collect_sc_participants, is_float_entity, is_positioned};
 use elidex_layout_block::positioned::fragment_flow;
 use elidex_layout_block::slice::{
@@ -253,10 +254,11 @@ pub(crate) fn walk(
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
     // without style emitted no chrome/transform/clip pre-C-1 — preserved).
     if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
+        let transformable = transformable_box(ctx.dom, entity, style);
         let border_box = lb.border_box();
         let clip = overflow_clip(style, lb.padding_box());
         let effects = if fragments.is_empty() {
-            let own = Some((border_box, style));
+            let own = transformable.then_some((border_box, style));
             is_open.then(|| BoxEffects::open(entity, own, parent_perspective).clipped(clip))
         } else {
             Some(BoxEffects::broken(
@@ -268,7 +270,7 @@ pub(crate) fn walk(
                 parent_perspective,
             ))
         };
-        if fragments.is_empty() {
+        if fragments.is_empty() && transformable {
             match element_transform(style, lb, parent_perspective) {
                 TransformResult::BackfaceHidden => {
                     // CSS Transforms L2 §5: back-facing → skip entire subtree.
@@ -294,12 +296,16 @@ pub(crate) fn walk(
         // Per-iteration "content" inputs (loop-invariant). `child_perspective` is
         // box-anchored, so it is computed here (not hoisted); `children` / `is_sc` were
         // computed once above the box/no-box split.
-        let child_perspective = resolve_child_perspective(style, &border_box);
+        let child_perspective = if transformable {
+            resolve_child_perspective(style, &border_box)
+        } else {
+            Perspective::default()
+        };
         let child_in_transform = in_transform
             || has_transform_push
             // Also with a matrix that does nothing (CSS Transforms 1 §2).
             || (style.has_transform && owns_positioned_descendants(style))
-            || (!single_box
+            || (!single_box && transformable
                 && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
         let bg_images = ctx.dom.background_source(entity);
 

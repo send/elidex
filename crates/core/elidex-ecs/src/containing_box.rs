@@ -41,26 +41,35 @@ pub fn perspective_for_child(
     }
 }
 
+/// CSS Transforms 1 #transformable-element for boxes in the CSS box model.
+/// An inline image, canvas, frame or widget can be an atomic box even
+/// when its computed display is inline. Only ask about those for inline.
+#[must_use]
+pub fn is_transformable(display: Display, atomic_inline: impl FnOnce() -> bool) -> bool {
+    match display {
+        Display::None | Display::Contents | Display::TableColumn | Display::TableColumnGroup => {
+            false
+        }
+        Display::Inline => atomic_inline(),
+        _ => true,
+    }
+}
+
 /// Whether this box owns the positioned descendants collected below it.
-/// Replaced boxes have no participating descendants. CSS Transforms 1
-/// #transformable-element excludes ordinary inline boxes and table columns.
+/// Replaced boxes have no participating descendants. Layout currently
+/// skips positioned ordinary inline boxes (#11-relative-inline-absolute-containing-block).
 #[must_use]
 pub fn owns_positioned_descendants(style: &ComputedStyle) -> bool {
-    !matches!(
-        style.display,
-        Display::None
-            | Display::Contents
-            | Display::Inline
-            | Display::TableColumn
-            | Display::TableColumnGroup
-    ) && (style.position != Position::Static || style.has_transform)
+    (style.position != Position::Static || style.has_transform)
+        && is_transformable(style.display, || false)
 }
 
 /// Whether an owner of positioned descendants with this style contains a box with this
 /// `position`: a fixed one only if the owner is transformed (CSS Transforms 1 §2).
 #[must_use]
 pub fn contains_position(owner: &ComputedStyle, position: Position) -> bool {
-    position != Position::Fixed || owner.has_transform
+    position != Position::Fixed
+        || (owner.has_transform && is_transformable(owner.display, || false))
 }
 
 /// The box that contains this absolutely positioned box; `None` for the viewport and the
@@ -137,4 +146,24 @@ fn contains_box(dom: &EcsDom, node: Entity, position: Position) -> bool {
         contains_position(&style, position)
             && (owns_positioned_descendants(&style) || dom.get_parent(node).is_none())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_columns_never_apply_transforms_or_contain_fixed_boxes() {
+        for display in [Display::TableColumn, Display::TableColumnGroup] {
+            let style = ComputedStyle {
+                display,
+                has_transform: true,
+                ..Default::default()
+            };
+            assert!(!is_transformable(display, || true));
+            assert!(!owns_positioned_descendants(&style));
+            assert!(!contains_position(&style, Position::Fixed));
+        }
+        assert!(is_transformable(Display::TableCell, || false));
+    }
 }

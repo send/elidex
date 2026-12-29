@@ -494,3 +494,35 @@ fn shared_inline_opacity_preserves_text_positions() {
         assert_eq!(positions("opacity:.5"), opaque);
     }
 }
+
+/// CSS Transforms 1 #transformable-element. A positioned span paints its
+/// own background but only the transform of the containing block applies.
+#[test]
+fn transforms_on_inline_boxes() {
+    let css = "position:relative;transform-origin:0 0;transform:scale(2)";
+    let check = |page: Page, width| {
+        let painted = page.paint();
+        let item = painted.iter().find(|item| item.what == "X").unwrap();
+        assert_eq!(rect(item.rect), format!("0,0 {width}x{width}"));
+        assert_eq!(page.hit(10., 10.), "X");
+        assert_eq!(page.hit(30., 10.) == "X", width == 40);
+    };
+    let plain = || span("X", css, text("11"));
+    check(Page::laid_out("", plain()), 20);
+    check(Page::laid_out(css, plain()), 40);
+    check(Page::laid_out("", atomic("X", css, Tree::new())), 40);
+    check(
+        Page::laid_out(
+            "",
+            node(
+                "img",
+                "X",
+                "display:inline;position:relative;transform-origin:0 0;transform:scale(2)",
+                Tree::new(),
+            ),
+        ),
+        40,
+    );
+    let content = [plain(), text("\n"), lines(9)].concat();
+    check(Page::laid_out(&filled(2), p(CLIPS, content)), 20);
+}

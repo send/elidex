@@ -579,6 +579,15 @@ pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
     elidex_form::ColumnSelection::is_atomic_inline_element(dom, entity)
 }
 
+/// CSS Transforms 1 #transformable-element, using the same atomic
+/// inline classification as line layout and column selection.
+#[must_use]
+pub fn transformable_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    elidex_ecs::containing_box::is_transformable(style.display, || {
+        is_atomic_inline_element(dom, entity)
+    })
+}
+
 /// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the
 /// element: its min-content contribution under a cyclic percentage preferred or maximum size
 /// is zero. That is an image or a drawn canvas (`ImageData`), an iframe (`IframeData`), and

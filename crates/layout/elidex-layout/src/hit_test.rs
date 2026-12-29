@@ -183,7 +183,10 @@ fn hit_test_box(
     }
 
     // CSS Transforms L1 §2: a transform ancestor makes fixed behave like absolute.
-    let has_transform = style_opt.as_ref().is_some_and(|s| s.has_transform);
+    let transformable = style_opt
+        .as_ref()
+        .is_some_and(|style| elidex_layout_block::helpers::transformable_box(dom, entity, style));
+    let has_transform = transformable && style_opt.as_ref().is_some_and(|s| s.has_transform);
     let child_in_transform = ctx.in_transform || has_transform;
 
     // Determine if this element is viewport-fixed (position:fixed with no transform ancestor).
@@ -195,6 +198,7 @@ fn hit_test_box(
     let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
     let border_box = layout_box_opt.as_ref().map(|lb| lb.border_box());
     let box_and_style = border_box.zip(style_opt.as_deref());
+    let transform_box = box_and_style.filter(|_| transformable);
     let clip = layout_box_opt.as_ref().zip(style_opt.as_deref());
     let clip = clip.and_then(|(lb, style)| overflow_clip(style, lb.padding_box()));
 
@@ -211,7 +215,7 @@ fn hit_test_box(
         let broken = effects.insert(broken);
         broken.hit_point(&fragments, outer, outside, point)
     } else {
-        if let Some((area, style)) = box_and_style
+        if let Some((area, style)) = transform_box
             .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
         {
             let affine = compute_element_transform(style, &area, &ctx.perspective);
@@ -230,7 +234,7 @@ fn hit_test_box(
     };
     if let Some((matrix, _)) = outside {
         // Without fragments its content can be in other columns than the box.
-        let open = || BoxEffects::open(entity, box_and_style, &ctx.perspective).clipped(clip);
+        let open = || BoxEffects::open(entity, transform_box, &ctx.perspective).clipped(clip);
         effects.get_or_insert_with(open);
         child_cumulative = matrix;
     }
@@ -250,7 +254,7 @@ fn hit_test_box(
 
     let child_ctx = TransformContext {
         cumulative: child_cumulative,
-        perspective: box_and_style.map_or(Perspective::default(), |(area, style)| {
+        perspective: transform_box.map_or(Perspective::default(), |(area, style)| {
             resolve_child_perspective(style, &area)
         }),
         in_fixed: effective_fixed,
