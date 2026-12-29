@@ -71,17 +71,32 @@ fn root_client_size_reads_the_viewport() {
 #[test]
 fn client_getters_require_an_element() {
     with_layout(
-        |_, _, _| {},
+        |_, dom, doc| {
+            let owner = dom.node_document_for_new_nodes(doc);
+            let svg = dom.create_element_ns(
+                "svg",
+                elidex_ecs::Namespace::Svg,
+                Attributes::default(),
+                owner,
+            );
+            assert!(dom.append_child(doc, svg));
+        },
         |vm| {
             assert_eq!(
                 eval_str(
                     vm,
                     "var p=Object.getPrototypeOf(HTMLElement.prototype);
             var d=Object.getOwnPropertyDescriptor(p,'clientWidth');
-            var error='';try { d.get.call(document) } catch(e) { error=e.name }
+            var error='';
+            var svg=document.documentElement;
+            var offset=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'offsetLeft').get;
+            for (var test of [()=>d.get.call(document),()=>d.get.call(p),()=>offset.call(svg),()=>offset.call(HTMLElement.prototype)]) {
+                try { test() } catch(e) { error+=e.name }
+            }
+            error+=d.get.call(svg);
             [error,d.enumerable,d.configurable,typeof d.set].join(',')"
                 ),
-                "TypeError,true,true,undefined"
+                "TypeErrorTypeErrorTypeErrorTypeError0,true,true,undefined"
             );
         },
     );
@@ -99,7 +114,7 @@ fn offset_size_unions_line_fragments_and_counts_the_border() {
                 assert!(dom.put_output(
                     html,
                     LayoutBox {
-                        content: Rect::new(0., 0., 45.75, 70.25),
+                        content: Rect::new(0., 0., 45.75, 3_000_000_000.),
                         border: EdgeSizes::new(1., 2., 3., 4.),
                         ..Default::default()
                     },
@@ -117,7 +132,7 @@ fn offset_size_unions_line_fragments_and_counts_the_border() {
         },
         |vm| {
             assert_eq!(eval_str(vm, "var r=document.documentElement,s=r.firstChild,e=document.createElement('i');
-                 [r.offsetWidth,r.offsetHeight,s.offsetWidth,s.offsetHeight,e.offsetWidth,e.offsetHeight].join(',')"), "52,74,75,19,0,0");
+                 [r.offsetWidth,r.offsetHeight,s.offsetWidth,s.offsetHeight,e.offsetWidth,e.offsetHeight].join(',')"), "52,2147483647,75,19,0,0");
         },
     );
 }
@@ -146,7 +161,7 @@ fn offsets_use_the_first_fragment_and_parent_padding_edge() {
                 assert!(dom.put_output(
                     span,
                     InlineClientRects(vec![
-                        Rect::new(40., 32., 40., 8.),
+                        Rect::new(15.75, 32., 40., 8.),
                         Rect::new(5., 42., 15., 9.),
                     ]),
                     elidex_ecs::Placement::Definitive
@@ -155,8 +170,8 @@ fn offsets_use_the_first_fragment_and_parent_padding_edge() {
         },
         |vm| {
             assert_eq!(eval_str(vm, "var b=document.body,s=b.firstChild;
-                [s.offsetParent===b,s.offsetLeft,s.offsetTop,b.offsetParent===null,b.offsetTop,b.offsetLeft].join(',')"),
-                "true,24,5,true,0,0");
+                [s.offsetParent===b,1/s.offsetLeft,s.offsetTop,b.offsetParent===null,b.offsetTop,b.offsetLeft].join(',')"),
+                "true,Infinity,5,true,0,0");
             assert_eq!(
                 eval_str(
                     vm,
@@ -164,6 +179,53 @@ fn offsets_use_the_first_fragment_and_parent_padding_edge() {
                 [n.offsetParent===null,n.offsetLeft,n.offsetTop].join(',')"
                 ),
                 "true,0,0"
+            );
+        },
+    );
+}
+
+#[test]
+fn retained_wrapper_reads_the_next_layout_after_rebinding() {
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+            assert!(dom.append_child(doc, html));
+            for (turn, width) in [10., 30.].into_iter().enumerate() {
+                dom.screen_layout_pass(|dom| {
+                    assert!(dom.put_output(
+                        html,
+                        LayoutBox {
+                            content: Rect::new(0., 0., width, 10.),
+                            ..Default::default()
+                        },
+                        elidex_ecs::Placement::Definitive
+                    ));
+                });
+                #[allow(unsafe_code)]
+                // SAFETY: the first turn unbinds below, the second in with_bound_vm.
+                unsafe {
+                    bind_vm(vm, session, dom, doc);
+                }
+                if turn == 1 {
+                    break;
+                }
+                assert_eq!(
+                    eval_str(
+                        vm,
+                        "var saved=document.documentElement; String(saved.offsetWidth)"
+                    ),
+                    "10"
+                );
+                vm.unbind();
+            }
+        },
+        |vm| {
+            assert_eq!(
+                eval_str(
+                    vm,
+                    "[saved===document.documentElement,saved.offsetWidth].join(',')"
+                ),
+                "true,30"
             );
         },
     );

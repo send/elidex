@@ -296,10 +296,10 @@ The eight axes (memo §4): 1 frame · 2 phase · 3 boxless · 4 source-vs-routin
 5. **reduction** — gBCR = **union** (spec 4-step get-the-bounding-box, built ON `union_border_boxes`,
    NOT reusing it); getClientRects = **per-fragment**; offsetW/H = **union + cross-entity** (cssom-view
    §7 also unions block-level *descendant* fragments — see axis 6); client*/clientTop/Left = **first**
-   (border widths of the principal box); scrollIntoView = **first** (target box).
+   (computed border widths when a principal box exists); scrollIntoView = **first** (target box).
 6. **home+shape** — `elidex-dom-api` (C-3b directly depends on it). Mostly **per-entity**; **`offsetWidth/Height`
    is CROSS-ENTITY** (aggregates descendant block-level boxes) — `union_border_boxes(entity)` alone
-   cannot express it; C-3b's offset algorithm aggregates over the low per-entity fold. scrollIntoView
+   cannot express it; the current offset algorithm lacks split block descendants. scrollIntoView
    shares its target-resolution with shell URL-fragment nav (seed 9).
 7. **identity/lifetime** — no retained store handle; each handler returns a scalar/string immediately.
 8. **transform-basis** — SPLIT: gBCR/getClientRects contract is **painted (post-transform)** (cssom-view
@@ -631,7 +631,7 @@ read-back here — it reports the write rather than inferring it, and it adds no
 account for. They are deliberately NOT counted in the consumer tally below, which counts
 consumer *reads*.
 
-**Pending-migration consumer readers: 43 non-test sites** → C-3b (4), C-3c (6), C-3d (7), C-3e (26).
+**Pending-migration consumer readers: 41 non-test sites** → C-3b (2), C-3c (6), C-3d (7), C-3e (26).
 (C-3e's 26 sites live in 18 table rows: `form.rs` is one row for 8 sites and `builder/mod.rs:482`+`:998`
 one row for 2 — the allowlist collapses each group to a single `(path, content)` key, so ROWS and SITES
 differ by construction. See "Counting basis".)
