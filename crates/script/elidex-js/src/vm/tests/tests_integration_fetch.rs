@@ -615,6 +615,24 @@ fn fetch_rejects_null_headers() {
 }
 
 #[test]
+fn fetch_method_selection_for_request_mode() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(r#"
+        const url = 'http://example.com/';
+        const init = {mode:'no-cors'};
+        const base = new Request(url,{method:'PUT'});
+        const methods = ['get','head','post'].map(method=>new Request(url,{mode:'no-cors',method}).method);
+        globalThis.valid = methods.join(',') === 'GET,HEAD,POST';
+        try { new Request(base,init); } catch (e) { globalThis.inherited = e instanceof TypeError; }
+        fetch(url,{mode:'no-cors',method:'patch'}).catch(e=>{globalThis.rejected=e instanceof TypeError;});
+    "#).unwrap();
+    drain_fetch_replies(&mut vm);
+    for key in ["valid", "inherited", "rejected"] {
+        assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
+    }
+}
+
+#[test]
 fn request_method_canonical_uppercase_is_normalised() {
     // Fetch §2.2.1 normalizes six methods, including POST.
     let mut vm = Vm::new();

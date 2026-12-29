@@ -365,7 +365,7 @@ fn cache_put_outcome(
     if !url.starts_with("https:") && !url.starts_with("http:") {
         return Err(VmError::type_error("Cache.put: expected an HTTP(S) URL"));
     }
-    if !method.eq_ignore_ascii_case("GET") {
+    if method != "GET" {
         return Err(VmError::type_error(
             "Cache.put: request method must be 'GET'",
         ));
