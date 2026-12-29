@@ -665,6 +665,10 @@ Element.prototype .childElementCount aEC get
 Element.prototype .children aEC get
 Element.prototype .classList aEC get set
 Element.prototype .className aEC get set
+Element.prototype .clientHeight aEC get
+Element.prototype .clientLeft aEC get
+Element.prototype .clientTop aEC get
+Element.prototype .clientWidth aEC get
 Element.prototype .closest W-C function
 Element.prototype .firstElementChild aEC get
 Element.prototype .getAttribute W-C function
@@ -1021,6 +1025,11 @@ HTMLElement.prototype .inputMode aEC get set
 HTMLElement.prototype .isContentEditable aEC get
 HTMLElement.prototype .lang aEC get set
 HTMLElement.prototype .nonce aEC get set
+HTMLElement.prototype .offsetHeight aEC get
+HTMLElement.prototype .offsetLeft aEC get
+HTMLElement.prototype .offsetParent aEC get
+HTMLElement.prototype .offsetTop aEC get
+HTMLElement.prototype .offsetWidth aEC get
 HTMLElement.prototype .onabort aEC get set
 HTMLElement.prototype .onauxclick aEC get set
 HTMLElement.prototype .onbeforeinput aEC get set
