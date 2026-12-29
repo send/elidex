@@ -59,7 +59,7 @@ pub use computed_style::{
     GridAutoFlow, GridLine, GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems,
     JustifySelf, LineHeight, ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo,
     NamedPageSize, Overflow, PageGeometry, PageSelector, PointerEvents, Position, PreparedPage,
-    PreparedPages, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle,
+    PreparedPages, TableLayout, TextAlign, TextDecorationLine, TextDecorationStyle, TextIndent,
     TextOrientation, TextTransform, TrackBreadth, TrackRepeat, TrackSection, TrackSize,
     UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace, WritingMode,
 };

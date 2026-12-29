@@ -65,6 +65,7 @@ pub(super) fn resolve_font_and_text_properties(
         parent_style.text_transform,
         TextTransform::from_keyword,
     );
+    style.text_indent = parent_style.text_indent.clone();
     style.text_align = resolve_inherited_keyword_enum(
         "text-align",
         winners,

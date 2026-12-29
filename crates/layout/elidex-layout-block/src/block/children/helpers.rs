@@ -56,6 +56,7 @@ pub(super) fn flush_inline_run(
     static_positions: &mut HashMap<Entity, Point>,
     progress: Option<crate::source_progress::SourceProgress>,
     column_runs: &mut elidex_ecs::ColumnFlowSlice,
+    line: &mut crate::inline::IndentLine,
 ) -> InlineRunResult {
     let parent_style = crate::get_style(dom, parent_entity);
     let is_horizontal = wm.is_horizontal();
@@ -76,7 +77,7 @@ pub(super) fn flush_inline_run(
         }
     });
 
-    let result = crate::inline::layout_with_floats(
+    let result = crate::inline::layout_styled_context(
         dom,
         inline_children,
         inline_size,
@@ -91,7 +92,9 @@ pub(super) fn flush_inline_run(
         content_origin,
         env,
         frag_constraint.as_ref(),
+        &parent_style,
         Some(floats.moved_by(0., cursor_block)),
+        line,
     );
     // Collect each anonymous run's independently keyed groups before the next
     // flush uses the same block owner for its transient carrier.

@@ -52,6 +52,7 @@ impl TextItem<'_> {
             None,
             self.parent_style,
             None,
+            &mut crate::inline::IndentLine::First,
         );
         let block = input
             .assigned
@@ -136,5 +137,34 @@ pub fn layout_item(
         text.layout(dom, input, dispatch)
     } else {
         dispatch.layout(dom, entity, input)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn anonymous_item_inherits_indent_used_by_its_lines() {
+        use elidex_plugin::{Dimension, TextIndent};
+        let mut dom = EcsDom::new();
+        for display in [Display::Grid, Display::Flex] {
+            let style = ComputedStyle {
+                display,
+                text_indent: TextIndent {
+                    amount: Dimension::Percentage(20.),
+                    each_line: true,
+                    hanging: true,
+                },
+                ..Default::default()
+            };
+            let item = TextItem {
+                parent_style: &style,
+                parent: dom
+                    .create_element_ownerless_fixture("div", elidex_ecs::Attributes::default()),
+                nodes: Box::new([dom.create_text_ownerless_fixture("text")]),
+                sizes: IntrinsicSizes::default(),
+            };
+            assert_eq!(item.style().text_indent, item.parent_style.text_indent);
+        }
     }
 }

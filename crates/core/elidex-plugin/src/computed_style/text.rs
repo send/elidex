@@ -3,6 +3,25 @@
 use crate::CssValue;
 use std::fmt;
 
+/// CSS Text 3 §8.1. Inherit the computed length-percentage, not the
+/// displacement of the parent line. Percentages use the child's own measure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextIndent {
+    pub amount: super::Dimension,
+    pub each_line: bool,
+    pub hanging: bool,
+}
+
+impl Default for TextIndent {
+    fn default() -> Self {
+        Self {
+            amount: super::Dimension::ZERO,
+            each_line: false,
+            hanging: false,
+        }
+    }
+}
+
 keyword_enum! {
     /// The CSS `text-align` property (CSS Text Level 3 §6.1).
     ///

@@ -96,6 +96,7 @@ pub(super) struct LineBox {
 pub(super) struct LinePacker {
     pub line_boxes: Vec<LineBox>,
     pub placed_line: usize,
+    pub indent_line: super::IndentLine,
     pub entity_bounds: HashMap<Entity, EntityBounds>,
     /// Static positions for absolutely positioned placeholders
     /// (CSS 2.1 §10.3.7 left/right / §10.6.4 top, mapped to logical axes).
@@ -209,6 +210,7 @@ impl LinePacker {
     pub fn new(parent_entity: Entity, flow_align: FlowAlign) -> Self {
         Self {
             placed_line: 0,
+            indent_line: super::IndentLine::First,
             line_boxes: Vec::new(),
             entity_bounds: HashMap::new(),
             static_positions: HashMap::new(),
@@ -446,6 +448,10 @@ impl LinePacker {
                 ));
             }
             self.current_block_offset += self.current_line_height;
+            self.indent_line = match reason {
+                FlushReason::Forced => super::IndentLine::AfterForcedBreak,
+                FlushReason::SoftWrap | FlushReason::LastLine => super::IndentLine::Continuation,
+            };
         } else {
             // Suppressed line (collapsible whitespace only): discard its rects so no
             // phantom getClientRects geometry is produced (CSS 2 §9.2.2.1). Likewise
@@ -702,7 +708,9 @@ impl LinePacker {
                     run.group_key.filter(|_| !shown.is_empty()),
                 );
 
-                if line.forced {
+                // A final preserved break has no following piece to set the
+                // mandatory flag. It still precedes a later run across a float.
+                if line.forced || shown.len() < text.len() {
                     self.force_break();
                 } else if line.wrap {
                     self.flush_line(FlushReason::SoftWrap);

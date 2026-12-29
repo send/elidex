@@ -533,7 +533,7 @@ fn paged_fragment_drops_tail_after_break() {
 
 // --- slice 2: vertical writing modes now persist (the `!is_vertical` gate dropped) ---
 
-fn cursor_fixture(text: &str) -> (EcsDom, Entity, Entity, ComputedStyle, FontDatabase) {
+pub(super) fn cursor_fixture(text: &str) -> (EcsDom, Entity, Entity, ComputedStyle, FontDatabase) {
     let font_db = FontDatabase::from_fixture(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../core/elidex-render/tests/fixtures/digits.ttf"
