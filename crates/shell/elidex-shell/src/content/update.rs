@@ -107,7 +107,7 @@ impl ContentState {
     /// images, for a caller outside an update that needs the new boxes at once. Returns
     /// whether the list was not current.
     pub(super) fn refresh_backgrounds(&mut self) -> bool {
-        if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
+        if self.pipeline.backgrounds.is_none() || self.pipeline.background_settled() {
             return false;
         }
         self.pipeline.update_due |= self.pipeline.background_inputs_changed();
@@ -158,7 +158,7 @@ impl crate::PipelineResult {
         }
         if self.background_inputs_changed() {
             self.update_due = true;
-        } else if !self.background_current() {
+        } else if !self.background_settled() {
             self.rebuild_screen_list();
         }
         self.select_backgrounds();

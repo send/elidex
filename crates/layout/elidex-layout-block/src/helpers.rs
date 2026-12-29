@@ -392,8 +392,8 @@ pub(crate) fn flatten_with(
 }
 
 /// Visit children in tree order, expanding the ones for which `visit` returns
-/// true (CSS Display 3 §2.5). Return false if any branch was left out. Readers
-/// can keep the other siblings, but fixup must not move an incomplete run.
+/// true (CSS Display 3 §2.5). Return the nodes whose nonempty child lists
+/// were skipped, in visit order. Fixup must not join runs across them.
 #[must_use]
 pub fn visit_contents(
     dom: &EcsDom,
@@ -401,11 +401,11 @@ pub fn visit_contents(
     depth: u32,
     children_of: impl Fn(&EcsDom, Entity) -> Vec<Entity>,
     mut visit: impl FnMut(Entity) -> bool,
-) -> bool {
-    if crate::limit::depth_reached(depth) {
-        return false;
+) -> Vec<Entity> {
+    let mut skipped = Vec::new();
+    if children.is_empty() || crate::limit::depth_reached(depth) {
+        return skipped;
     }
-    let mut complete = true;
     // The common case of direct children needs no extra allocation.
     let mut pending = Vec::new();
     let mut roots = children.iter().map(|&node| (node, depth));
@@ -413,18 +413,17 @@ pub fn visit_contents(
         if !visit(node) {
             continue;
         }
-        if crate::limit::depth_reached(level + 1) {
-            complete = false;
+        let nested = children_of(dom, node);
+        if nested.is_empty() {
             continue;
         }
-        pending.extend(
-            children_of(dom, node)
-                .into_iter()
-                .rev()
-                .map(|child| (child, level + 1)),
-        );
+        if crate::limit::depth_reached(level + 1) {
+            skipped.push(node);
+            continue;
+        }
+        pending.extend(nested.into_iter().rev().map(|child| (child, level + 1)));
     }
-    complete
+    skipped
 }
 
 /// Whether this is a text node. It has no style and no box; its text is in the lines of the box

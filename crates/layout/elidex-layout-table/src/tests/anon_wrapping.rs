@@ -915,24 +915,80 @@ fn nested_contents_keep_cell_order_through_fixup_and_layout() {
 }
 
 #[test]
-fn incomplete_contents_keep_siblings_without_moving_them() {
+fn contents_at_the_limit_with_no_children_do_not_split_a_row() {
+    use elidex_layout_block::{limit::Stops, MAX_LAYOUT_DEPTH};
+    let (mut dom, table, [first, middle, last]) = contents_table(MAX_LAYOUT_DEPTH);
+    let parent = dom.get_parent(middle).unwrap();
+    assert!(dom.remove_child(parent, middle));
+    let stops = Stops::now();
+    assert_eq!(
+        crate::fixup_table(&mut dom, table).unwrap().parts,
+        [first, last]
+    );
+    assert_eq!(dom.get_parent(first), dom.get_parent(last));
+    assert!(!stops.interrupted());
+}
+
+#[test]
+fn rows_on_either_side_of_omitted_contents_stay_in_order() {
     use elidex_layout_block::{composed_children_flat, limit::Stops, MAX_LAYOUT_DEPTH};
-    let (mut dom, table, cells) = contents_table(MAX_LAYOUT_DEPTH);
-    let before = dom.composed_children(table);
+    let (mut dom, table, [first, middle, last]) = contents_table(MAX_LAYOUT_DEPTH);
+    let parent = dom.get_parent(middle).unwrap();
+    let fonts = FontDatabase::new();
+    let stops = Stops::now();
+    assert_eq!(composed_children_flat(&dom, table), [first, last]);
+    assert!(stops.interrupted());
+    let mut previous = None;
     for _ in 0..2 {
-        let stops = Stops::now();
-        assert_eq!(composed_children_flat(&dom, table), [cells[0], cells[2]]);
-        assert!(stops.interrupted());
         let fixup = Stops::now();
-        assert!(crate::fixup_table(&mut dom, table)
-            .unwrap()
-            .parts
-            .is_empty());
+        assert_eq!(
+            crate::fixup_table(&mut dom, table).unwrap().parts,
+            [first, last]
+        );
         assert!(fixup.interrupted());
-        assert!(!stops.short_of_space());
-        let structure = crate::structure::table_structure(&mut dom, table, false);
-        assert_eq!(structure.children, [cells[0], cells[2]]);
-        assert!(structure.rows.is_empty());
-        assert_eq!(dom.composed_children(table), before);
+        assert!(!fixup.short_of_space());
+        let rows = [first, last].map(|cell| dom.get_parent(cell).unwrap());
+        assert_ne!(rows[0], rows[1]);
+        assert_eq!(composed_children_flat(&dom, table), rows);
+        assert_eq!(dom.get_parent(middle), Some(parent));
+        if let Some(old) = previous.replace(rows) {
+            assert_eq!(rows, old);
+        }
+        let _mark = crate::LayoutAfterWalk::begin(std::collections::BTreeSet::new());
+        do_layout_table(
+            &mut dom,
+            table,
+            400.,
+            None,
+            Point::ZERO,
+            &fonts,
+            0,
+            BLOCK_ONLY,
+        );
+        for cell in [first, last] {
+            assert!(dom.world().satisfies::<&LayoutBox>(cell));
+        }
     }
+    // Shorten the chain itself, leaving the cell between the same two rows.
+    let outer = dom.composed_children(table)[1];
+    let nested = dom.get_first_child(outer).unwrap();
+    assert!(dom.remove_child(outer, nested));
+    assert!(dom.append_child(outer, middle));
+    let recovered = Stops::now();
+    assert_eq!(
+        crate::fixup_table(&mut dom, table).unwrap().parts,
+        [first, middle, last]
+    );
+    do_layout_table(
+        &mut dom,
+        table,
+        400.,
+        None,
+        Point::ZERO,
+        &fonts,
+        0,
+        BLOCK_ONLY,
+    );
+    assert!(dom.world().satisfies::<&LayoutBox>(middle));
+    assert!(!recovered.interrupted());
 }

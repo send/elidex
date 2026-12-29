@@ -39,14 +39,23 @@ impl PipelineResult {
     }
 
     pub(super) fn background_current(&self) -> bool {
+        self.background_matches(false)
+    }
+
+    pub(super) fn background_settled(&self) -> bool {
+        self.background_matches(true)
+    }
+
+    fn background_matches(&self, allow_selected_depth_limit: bool) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
             !(frame.selected && elidex_layout::can_extend_layout(&self.dom, self.document))
                 && frame.generated == self.dom.generated_revision()
-                && self
-                    .dom
-                    .published_screen_generation()
-                    .and_then(|g| frame.sites.sites(g))
-                    .is_some()
+                && self.dom.published_screen_generation().is_some_and(|g| {
+                    frame.sites.sites(g).is_some()
+                        || (allow_selected_depth_limit
+                            && frame.selected
+                            && frame.sites.depth_limited(g))
+                })
                 && !self.background_inputs_changed()
         })
     }
