@@ -4,6 +4,7 @@
 //! and continuations after cancelling the active transfer.
 
 mod request;
+mod response;
 mod transfer;
 pub use request::{Global, Headers, Open, Request};
 use transfer::Flight;
@@ -145,6 +146,8 @@ pub struct Machine {
     timed_out: bool,
     flights: Vec<Flight>,
     response: Option<Response>,
+    null_body: bool,
+    override_mime: Option<elidex_plugin::MimeType>,
     received: Vec<u8>,
     // Tests inject usize::MAX to exercise actual try_reserve failures.
     #[cfg(test)]

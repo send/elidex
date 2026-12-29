@@ -1615,6 +1615,7 @@ version = "0.1.0"
 dependencies = [
  "elidex-api-fetch",
  "elidex-plugin",
+ "encoding_rs",
  "url",
 ]
 

@@ -628,3 +628,77 @@ fn reopening_during_final_events_keeps_the_original_totals() {
         );
     }
 }
+
+#[test]
+fn response_fields_use_legacy_uppercase_order_and_preserve_bytes() {
+    let mut r = response(None);
+    r.headers = vec![
+        ("_".into(), vec![255]),
+        ("Z".into(), vec![]),
+        ("z".into(), b"second".to_vec()),
+    ];
+    assert_eq!(r.header(b"Z").as_deref(), Some(b", second".as_slice()));
+    assert_eq!(r.header(b"_"), Some(vec![255]));
+    assert_eq!(r.header(b"missing"), None);
+    assert_eq!(r.all_headers(), b"z: , second\r\n_: \xff\r\n");
+}
+
+#[test]
+fn xml_declaration_only_applies_to_empty_response_type() {
+    let mut x = Machine::default();
+    open(&mut x, "GET");
+    let (id, _, _) = start(&mut x);
+    let _ = x.receive(id, response(None), false);
+    let xml = b"<?xml version='1.0' encoding='windows-1252'?><r>\xe9";
+    let _ = x.chunk(id, xml.to_vec(), 100);
+    assert_eq!(x.state(), State::Loading);
+    assert!(x.text_response(true).ends_with('é'));
+    assert!(x.text_response(false).ends_with('\u{fffd}'));
+    assert_eq!(x.override_mime_type("text/plain"), Err(Error::InvalidState));
+    let _ = x.chunk(id, b"</r>".to_vec(), 200);
+    let end = x.end_body(id);
+    events(&mut x, end);
+    assert_eq!(x.state(), State::Done);
+    assert!(x.text_response(true).ends_with("é</r>"));
+    assert_eq!(x.override_mime_type("text/plain"), Err(Error::InvalidState));
+}
+
+#[test]
+fn override_label_precedes_lookup_and_bom_precedes_fallback() {
+    for (mime, expected) in [
+        ("invalid", "é"),
+        ("text/plain", "é"),
+        ("text/plain;charset=unknown", "\u{fffd}"),
+    ] {
+        let mut x = Machine::default();
+        x.override_mime_type(mime).unwrap();
+        open(&mut x, "GET");
+        let (id, _, _) = start(&mut x);
+        let mut r = response(None);
+        r.headers.push((
+            "Content-Type".into(),
+            b"text/xml;charset=windows-1252".to_vec(),
+        ));
+        let _ = x.receive(id, r, false);
+        if mime == "invalid" {
+            assert_eq!(x.final_mime().essence(), "application/octet-stream");
+        }
+        let _ = x.chunk(id, vec![0xe9], 100);
+        assert_eq!(x.text_response(false), expected);
+        x.received = b"\xef\xbb\xbf\xc3\xa9".to_vec();
+        assert_eq!(x.text_response(false), "é");
+    }
+}
+
+#[test]
+fn null_body_hides_bytes_from_another_transfer() {
+    let mut x = Machine::default();
+    open(&mut x, "HEAD");
+    let (id, _, _) = start(&mut x);
+    let _ = x.receive(id, response(Some(42)), true);
+    x.received.push(b'x');
+    x.state = State::Done;
+    assert_eq!(x.response_bytes(), None);
+    assert_eq!(x.text_response(true), "");
+    assert_eq!(x.response().unwrap().length, Some(42));
+}

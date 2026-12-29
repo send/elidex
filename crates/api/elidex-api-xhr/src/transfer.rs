@@ -141,6 +141,7 @@ impl Machine {
             return Step::idle();
         }
         self.response = Some(response);
+        self.null_body = null_body;
         if let Some(step) = self.handle_errors(false) {
             return step;
         }

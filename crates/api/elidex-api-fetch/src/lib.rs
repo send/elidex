@@ -6,6 +6,7 @@
 
 mod cors;
 mod headers;
+mod length;
 mod response;
 
 pub use cors::{filter_headers_for_cors_response, is_forbidden_response_header};
@@ -14,4 +15,5 @@ pub use headers::{
     is_valid_header_name, is_valid_header_value, normalize_method, normalized_header_range,
     script_mime_essence, split_header_value, HeaderGuard, FORBIDDEN_REQUEST_HEADERS, JS_MIME_TYPES,
 };
+pub use length::{extract_length, LengthError};
 pub use response::{is_valid_status_text, status_text_for, ResponseParts, REDIRECT_STATUSES};
