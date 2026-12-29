@@ -30,56 +30,26 @@ pub enum EncodingConfidence {
 
 /// Detect encoding and decode `bytes` to UTF-8.
 ///
-/// Priority:
-/// 1. `charset_hint` (HTTP `Content-Type` header charset)
-/// 2. BOM (UTF-8 / UTF-16 LE / UTF-16 BE)
-/// 3. `<meta charset="…">` prescan (first 1024 bytes)
-/// 4. `<meta http-equiv="Content-Type" content="…; charset=…">` prescan
-/// 5. UTF-8 default
+/// HTML §13.2.3.2, determining the character encoding. A BOM takes
+/// precedence over the transport encoding. Without either, prescan the
+/// first 1024 bytes for a meta declaration, then fall back to UTF-8.
 #[must_use]
 pub fn detect_and_decode(bytes: &[u8], charset_hint: Option<&str>) -> DecodeResult {
-    // Strip BOM unconditionally — BOM is not content regardless of encoding source.
-    let (content, bom_encoding) = strip_bom(bytes);
-
-    // 1. HTTP charset hint (highest priority).
-    if let Some(hint) = charset_hint {
-        if let Some(enc) = Encoding::for_label(hint.as_bytes()) {
-            return decode_with(content, enc, EncodingConfidence::Definite);
-        }
+    if let Some((encoding, length)) = Encoding::for_bom(bytes) {
+        return decode_with(&bytes[length..], encoding, EncodingConfidence::Definite);
+    }
+    if let Some(encoding) = charset_hint.and_then(|hint| Encoding::for_label(hint.as_bytes())) {
+        return decode_with(bytes, encoding, EncodingConfidence::Definite);
     }
 
-    // 2. BOM-detected encoding.
-    if let Some(enc) = bom_encoding {
-        return decode_with(content, enc, EncodingConfidence::Definite);
-    }
-
-    // 3–4. Meta prescan.
-    let scan = &content[..content.len().min(PRESCAN_LIMIT)];
+    let scan = &bytes[..bytes.len().min(PRESCAN_LIMIT)];
     if let Some(label) = prescan_meta_charset(scan) {
         if let Some(enc) = Encoding::for_label(label.as_bytes()) {
-            return decode_with(content, enc, EncodingConfidence::Tentative);
+            return decode_with(bytes, enc, EncodingConfidence::Tentative);
         }
     }
 
-    // 5. Default to UTF-8.
-    decode_with(content, encoding_rs::UTF_8, EncodingConfidence::Tentative)
-}
-
-/// Strip BOM from the start of `bytes`.
-///
-/// Returns the content after BOM (or the original slice if no BOM) and the
-/// detected encoding (if any). BOM is always stripped regardless of which
-/// encoding source ultimately wins — BOM bytes are not content.
-fn strip_bom(bytes: &[u8]) -> (&[u8], Option<&'static Encoding>) {
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        (&bytes[3..], Some(encoding_rs::UTF_8))
-    } else if bytes.starts_with(&[0xFF, 0xFE]) {
-        (&bytes[2..], Some(encoding_rs::UTF_16LE))
-    } else if bytes.starts_with(&[0xFE, 0xFF]) {
-        (&bytes[2..], Some(encoding_rs::UTF_16BE))
-    } else {
-        (bytes, None)
-    }
+    decode_with(bytes, encoding_rs::UTF_8, EncodingConfidence::Tentative)
 }
 
 /// Decode `bytes` using `encoding` without BOM sniffing.
@@ -114,21 +84,40 @@ fn prescan_meta_charset(bytes: &[u8]) -> Option<String> {
 
     let mut pos = 0;
     while pos < lower.len() {
-        let Some(offset) = find_subsequence(&lower[pos..], b"<meta") else {
-            break;
+        pos += lower[pos..].iter().position(|&b| b == b'<')?;
+        let rest = &lower[pos..];
+        // HTML §13.2.3.2, prescan step 3. The opener's two hyphens
+        // can also end the comment. An unterminated comment consumes
+        // the rest of the prescan window.
+        if rest.starts_with(b"<!--") {
+            pos += find_subsequence(rest, b"-->")? + 3;
+            continue;
+        }
+        let name = rest.strip_prefix(b"</").unwrap_or(&rest[1..]);
+        if !name.first().is_some_and(u8::is_ascii_alphabetic) {
+            pos += 1;
+            if matches!(rest.get(1), Some(b'!' | b'/' | b'?')) {
+                pos += rest.iter().position(|&b| b == b'>')?;
+            }
+            continue;
+        }
+        // Skip other tags with the same attribute scanner. A quoted
+        // value can itself contain '<!--' or '>'.
+        let meta = rest.starts_with(b"<meta")
+            && rest
+                .get(5)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'/');
+        let start = if meta {
+            5
+        } else {
+            rest.iter()
+                .position(|b| b.is_ascii_whitespace() || *b == b'>')?
         };
-        let meta_start = pos + offset;
-
-        // Find the closing > for this tag.
-        let tag_end = lower[meta_start..]
-            .iter()
-            .position(|&b| b == b'>')
-            .map_or(lower.len(), |i| meta_start + i);
-
-        let tag_lower = &lower[meta_start..tag_end];
-        let tag_orig = &bytes[meta_start..tag_end];
-
-        let attrs = parse_tag_attrs(tag_lower, tag_orig);
+        let (attrs, end) = parse_tag_attrs(rest, &bytes[pos..], start);
+        pos += end;
+        if !meta {
+            continue;
+        }
 
         // Try <meta charset="…">
         if let Some(val) = find_attr(&attrs, "charset") {
@@ -145,8 +134,6 @@ fn prescan_meta_charset(bytes: &[u8]) -> Option<String> {
                 }
             }
         }
-
-        pos = tag_end + 1;
     }
 
     None
@@ -158,43 +145,35 @@ struct Attr<'a> {
     value: &'a str,
 }
 
-/// Parse attributes from a `<meta …>` tag.
+/// Read a tag's attributes and return the next scan position.
 ///
 /// `tag_lower` is the lowercased bytes, `tag_orig` is original-case bytes.
-/// Both slices must have the same length and start at `<meta`.
-fn parse_tag_attrs<'a>(tag_lower: &'a [u8], tag_orig: &'a [u8]) -> Vec<Attr<'a>> {
+/// Both slices start at the same opening angle bracket.
+fn parse_tag_attrs<'a>(
+    tag_lower: &'a [u8],
+    tag_orig: &'a [u8],
+    mut i: usize,
+) -> (Vec<Attr<'a>>, usize) {
     let mut attrs = Vec::new();
-
-    // Skip past the tag name: "<meta" + optional whitespace.
-    let Some(start) = find_subsequence(tag_lower, b"<meta") else {
-        return attrs;
-    };
-    let mut i = start + 5; // past "<meta"
-
     while i < tag_lower.len() {
-        // Skip whitespace.
-        while i < tag_lower.len() && tag_lower[i].is_ascii_whitespace() {
+        while i < tag_lower.len() && (tag_lower[i].is_ascii_whitespace() || tag_lower[i] == b'/') {
             i += 1;
         }
-        if i >= tag_lower.len() {
+        if i >= tag_lower.len() || tag_lower[i] == b'>' {
             break;
         }
 
         // Read attribute name (lowercase).
         let name_start = i;
         while i < tag_lower.len()
-            && tag_lower[i] != b'='
+            && (i == name_start || tag_lower[i] != b'=')
+            && tag_lower[i] != b'/'
             && !tag_lower[i].is_ascii_whitespace()
             && tag_lower[i] != b'>'
         {
             i += 1;
         }
-        if i == name_start {
-            break;
-        }
-        let Ok(name) = std::str::from_utf8(&tag_lower[name_start..i]) else {
-            break;
-        };
+        let name = std::str::from_utf8(&tag_lower[name_start..i]).unwrap_or("");
 
         // Skip whitespace before '='.
         while i < tag_lower.len() && tag_lower[i].is_ascii_whitespace() {
@@ -238,7 +217,7 @@ fn parse_tag_attrs<'a>(tag_lower: &'a [u8], tag_orig: &'a [u8]) -> Vec<Attr<'a>>
         i = new_i;
     }
 
-    attrs
+    (attrs, (i + 1).min(tag_lower.len()))
 }
 
 /// Find an attribute by lowercased name, return its original-case value.
@@ -347,17 +326,34 @@ mod tests {
     }
 
     #[test]
-    fn hint_overrides_bom() {
-        let mut bytes = vec![0xEF, 0xBB, 0xBF];
-        bytes.extend_from_slice(b"<html></html>");
-        let result = detect_and_decode(&bytes, Some("Shift_JIS"));
-        assert_eq!(result.encoding, "Shift_JIS");
+    fn bom_overrides_hint() {
+        let result = detect_and_decode(b"\xef\xbb\xbf\xc3\xa9", Some("windows-1252"));
+        assert_eq!(result.encoding, "UTF-8");
         assert_eq!(result.confidence, EncodingConfidence::Definite);
-        // BOM must be stripped even when hint overrides encoding detection.
-        assert!(
-            result.text.starts_with("<html>"),
-            "BOM not stripped: {:?}",
-            &result.text[..10]
+        assert_eq!(result.text, "é");
+        for bytes in [b"\xff\xfe\xe9\x00", b"\xfe\xff\x00\xe9"] {
+            assert_eq!(detect_and_decode(bytes, Some("UTF-8")).text, "é");
+        }
+    }
+
+    #[test]
+    fn prescan_skips_comments_before_meta() {
+        let result = detect_and_decode(
+            b"<!--<meta charset=windows-1252>--><meta charset=utf-8>\xc3\xa9",
+            None,
+        );
+        assert_eq!(result.encoding, "UTF-8");
+        assert!(result.text.ends_with('é'));
+        for prefix in ["<!-->", "<!----><!-- -->", "<div title='<!--'>"] {
+            let html = format!("{prefix}<meta charset=windows-1252>");
+            assert_eq!(
+                detect_and_decode(html.as_bytes(), None).encoding,
+                "windows-1252"
+            );
+        }
+        assert_eq!(
+            detect_and_decode(b"<!--<meta charset=windows-1252>", None).encoding,
+            "UTF-8"
         );
     }
 
