@@ -208,14 +208,20 @@ impl ScreenGeometry<'_> {
             // fragmentainer — the store knows of none, and inventing `0` would be
             // indistinguishable from a real column 0 (see `FragmentView`). A boxless
             // entity has no `LayoutBox` here → stays empty (box-absent).
-            if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
-                out.push(FragmentView {
-                    fragmentainer: None,
-                    box_model: BoxFragment::from(&*lb),
-                });
-            }
+            out.extend(self.unfragmented_box(entity).map(|box_model| FragmentView {
+                fragmentainer: None,
+                box_model,
+            }));
         }
         out
+    }
+
+    fn unfragmented_box(&self, entity: Entity) -> Option<BoxFragment> {
+        if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
+            Some(BoxFragment::from(&*lb))
+        } else {
+            None
+        }
     }
 }
 
@@ -248,7 +254,7 @@ impl<C: InlineControl> BoxTree<C> {
                     .fragment_or_last(node, container, column)
                     .map(|f| f.border_box());
             }
-            screen.principal_fragment(node).map(|b| b.border_box())
+            screen.unfragmented_box(node).map(|b| b.border_box())
         };
         // CSS Transforms 2 §4.1.4 step 4.3. Perspective comes from
         // the box parent, even when absolute positioning skips it.
@@ -259,25 +265,36 @@ impl<C: InlineControl> BoxTree<C> {
             Self::transformable_box(dom, parent, &style).then_some(())?;
             Some(resolve_child_perspective(&style, &reference(parent)?))
         };
+        let local = |node| {
+            let style = dom.world().get::<&ComputedStyle>(node).ok()?;
+            if !style.has_transform || !Self::transformable_box(dom, node, &style) {
+                return None;
+            }
+            let bb = reference(node)?;
+            Some(geometry_transform(
+                &style,
+                &bb,
+                &perspective(node).unwrap_or_default(),
+            ))
+        };
+        // Match painting and hit testing even when ancestor translations
+        // cancel: (parent * local) * child can differ from parent * (local * child).
+        let ancestors: Vec<_> = Self::containing_nodes(dom, entity).collect();
         let mut matrix = IDENTITY;
-        for node in std::iter::once(entity).chain(Self::containing_nodes(dom, entity)) {
+        for node in ancestors.into_iter().rev().chain(std::iter::once(entity)) {
+            if let Some(own) = local(node) {
+                matrix = mul_affine(matrix, own);
+            }
             // The document carries the viewport scroll even without a box.
             // A scroll moves the content, never the scroller's own box.
             if node != entity {
                 if let Ok(scroll) = dom.world().get::<&ScrollState>(node) {
-                    matrix[4] -= f64::from(scroll.scroll_offset.x);
-                    matrix[5] -= f64::from(scroll.scroll_offset.y);
+                    let offset = scroll.scroll_offset;
+                    matrix = mul_affine(
+                        matrix,
+                        [1., 0., 0., 1., -f64::from(offset.x), -f64::from(offset.y)],
+                    );
                 }
-            }
-            let Ok(style) = dom.world().get::<&ComputedStyle>(node) else {
-                continue;
-            };
-            if !style.has_transform || !Self::transformable_box(dom, node, &style) {
-                continue;
-            }
-            if let Some(bb) = reference(node) {
-                let parent = perspective(node).unwrap_or_default();
-                matrix = mul_affine(geometry_transform(&style, &bb, &parent), matrix);
             }
         }
         matrix

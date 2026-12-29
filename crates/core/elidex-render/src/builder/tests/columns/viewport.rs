@@ -21,9 +21,9 @@ impl Page {
             .collect()
     }
 
-    fn scroll_x(&mut self, node: Entity, x: f32) {
+    fn scroll(&mut self, node: Entity, x: f32, y: f32) {
         let scroll = elidex_ecs::ScrollState {
-            scroll_offset: Vector::new(x, 0.),
+            scroll_offset: Vector::new(x, y),
             ..Default::default()
         };
         self.dom.world_mut().insert_one(node, scroll).unwrap();
@@ -35,11 +35,11 @@ fn scroll_applies_inside_its_own_transform() {
     let x = div("X", "width:20px;height:20px", Tree::new());
     let inner = div("P", "transform:scale(2);transform-origin:0 0", x);
     let mut page = Page::laid_out("", inner);
-    page.scroll_x(page.named("X"), 31.);
-    page.scroll_x(page.named("P"), 10.);
-    assert_eq!(page.matrices("X"), [[2., 0., 0., 2., -20., 0.]]);
-    page.scroll_x(page.named("M"), 10.);
-    assert_eq!(page.matrices("X"), [[2., 0., 0., 2., -30., 0.]]);
+    page.scroll(page.named("X"), 31., 32.);
+    page.scroll(page.named("P"), 10., 10.);
+    assert_eq!(page.matrices("X"), [[2., 0., 0., 2., -20., -20.]]);
+    page.scroll(page.named("M"), 10., 0.);
+    assert_eq!(page.matrices("X"), [[2., 0., 0., 2., -30., -20.]]);
     assert_eq!(page.matrices("P"), [[2., 0., 0., 2., -10., 0.]]);
 }
 
@@ -55,7 +55,7 @@ fn fixed_to_viewport_skips_document_scroll() {
     );
     let body = page.dom.get_parent(page.named("M")).unwrap();
     let document = page.dom.get_parent(body).unwrap();
-    page.scroll_x(document, 7.);
+    page.scroll(document, 7., 0.);
     assert_eq!(page.matrices("X"), [[1., 0., 0., 1., -7., 0.]]);
     assert_eq!(page.matrices("F"), [IDENTITY]);
 }
@@ -129,4 +129,25 @@ fn ordinary_inline_uses_only_the_ancestor_transform() {
     let x = span("X", "transform:scale(3)", text("11"));
     let page = Page::laid_out("transform:scale(2);transform-origin:0 0", x);
     assert_eq!(page.matrices("X"), [[2., 0., 0., 2., 0., 0.]]);
+}
+
+#[test]
+fn cancelling_ancestor_translations_preserve_a_pixel_in_all_three_walks() {
+    let x = div(
+        "X",
+        "width:10px;height:10px;transform:translateX(1px);transform-origin:0 0",
+        Tree::new(),
+    );
+    let p = div(
+        "P",
+        "transform:matrix(1,0,0,1,-1e20,0);transform-origin:0 0",
+        x,
+    );
+    let page = Page::laid_out("transform:matrix(1,0,0,1,1e20,0);transform-origin:0 0", p);
+    let painted = page.paint();
+    let x = painted.iter().find(|item| item.what == "X").unwrap();
+    assert_eq!(rect(x.rect), "1,0 10x10");
+    assert_eq!(page.hit(10.5, 5.), "X");
+    assert_ne!(page.hit(0.5, 5.), "X");
+    assert_eq!(page.matrices("X"), [[1., 0., 0., 1., 1., 0.]]);
 }
