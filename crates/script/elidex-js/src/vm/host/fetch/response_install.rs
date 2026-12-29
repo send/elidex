@@ -16,7 +16,7 @@ use super::super::request_response::{RequestCredentials, ResponseState, Response
 ///
 /// The [`super::super::cors::CorsClassification`] argument selects
 /// the Response shape:
-/// - `Basic`: full headers, full body, status / url verbatim.
+/// - `Basic`: basic filtered response (Fetch §2.2.6).
 /// - `Cors`: headers filtered to CORS-safelisted +
 ///   `Access-Control-Expose-Headers` names; body / status / url
 ///   passed through.
@@ -69,12 +69,15 @@ pub(in crate::vm::host) fn create_response_from_net(
     // all headers, body, status, and URL so cross-origin data
     // never leaks into JS.  A Cors-typed response filters
     // headers down to CORS-safelisted +
-    // `Access-Control-Expose-Headers` names.  Basic / Default
-    // pass through verbatim.
+    // `Access-Control-Expose-Headers` names.
     let opaque_shape = classification.opaque_shape;
     let response_type = classification.response_type;
     let header_pairs: Vec<(String, String)> = if opaque_shape {
         Vec::new()
+    } else if response_type == ResponseType::Basic {
+        let mut headers = response.headers;
+        headers.retain(|(name, _)| !elidex_api_fetch::is_forbidden_response_header(name));
+        headers
     } else if matches!(response_type, ResponseType::Cors) {
         elidex_api_fetch::filter_headers_for_cors_response(
             credentials == RequestCredentials::Include,
