@@ -463,6 +463,30 @@ fn adjacent_html_conversion_order_and_parent_errors() {
 }
 
 #[test]
+fn adjacent_html_throwing_conversion_keeps_only_the_inner_insertion() {
+    check_html(
+        r"
+        const e = document.createElement('div');
+        const observer = new MutationObserver(() => {});
+        observer.observe(e, {childList: true});
+        try {
+            e.insertAdjacentHTML('beforeend', {toString() {
+                e.insertAdjacentHTML('beforeend', '\uD800');
+                throw 1;
+            }});
+            return false;
+        } catch (err) {
+            if (err !== 1) return false;
+        }
+        const records = observer.takeRecords();
+        return records.length === 1 && records[0].addedNodes.length === 1 &&
+            records[0].addedNodes[0] === e.firstChild && e.childNodes.length === 1 &&
+            e.firstChild.data.charCodeAt(0) === 0xD800;
+    ",
+    );
+}
+
+#[test]
 fn adjacent_html_records_hold_preinsertion_siblings() {
     check_html(
         r"

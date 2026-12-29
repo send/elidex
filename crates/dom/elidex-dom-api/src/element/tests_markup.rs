@@ -265,7 +265,7 @@ fn markup_ingress_preserves_isolated_unit() {
 }
 
 #[test]
-fn adjacent_markup_replays_once_at_requested_position() {
+fn adjacent_markup_inserts_synchronously_at_requested_position() {
     for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
         let (mut dom, parent, old, mut session) = setup();
         assert!(dom.append_child(parent, old));
@@ -286,7 +286,6 @@ fn adjacent_markup_replays_once_at_requested_position() {
             .unwrap();
         let records = session.take_notify_records();
         assert!(session.take_notify_records().is_empty());
-        assert!(session.flush(&mut dom).is_empty());
         assert_eq!(records.len(), 1);
         let children = dom.children(parent);
         assert_eq!(children.len(), 4);
