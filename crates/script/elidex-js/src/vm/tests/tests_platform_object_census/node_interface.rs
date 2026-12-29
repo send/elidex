@@ -151,3 +151,25 @@ fn node_interface_survives_rebinding_and_global_deletion() {
     ));
     vm.unbind();
 }
+
+#[test]
+fn node_interface_is_local_to_its_window() {
+    in_realm(Realm::Window, |first| {
+        first
+            .eval("Node.marker = 1; Node.prototype.marker = 2;")
+            .unwrap();
+        in_realm(Realm::Window, |second| {
+            assert!(eval_bool_on(
+                second,
+                r"!(
+                'marker' in Node || 'marker' in Node.prototype
+            ) && Object.getPrototypeOf(Node) === EventTarget &&
+                Node.ELEMENT_NODE === 1 && document.ELEMENT_NODE === 1"
+            ));
+        });
+        assert!(eval_bool_on(
+            first,
+            "Node.marker === 1 && document.marker === 2"
+        ));
+    });
+}
