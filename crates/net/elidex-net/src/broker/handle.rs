@@ -569,6 +569,7 @@ impl NetworkHandle {
                 request,
                 Some(deadline),
                 Some(tx.clone()),
+                false,
             ))
         };
         let accepted = if self.client_id == 0 {

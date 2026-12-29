@@ -311,9 +311,10 @@ impl NetworkProcessState {
             BrokerRequest::Subscribe(tx) => {
                 self.subscribers.insert(cid, Arc::new(tx));
             }
-            BrokerRequest::Scheduled(id, request, deadline, blocking) => {
+            BrokerRequest::Scheduled(id, request, deadline, blocking, image) => {
                 self.enqueue(
                     Pending {
+                        image,
                         blocking,
                         charge: None,
                         client: cid,
@@ -470,6 +471,7 @@ impl NetworkProcessState {
     ) {
         self.enqueue(
             Pending {
+                image: false,
                 blocking: None,
                 charge: None,
                 client: cid,
@@ -603,13 +605,14 @@ impl NetworkProcessState {
                         blocking: item.blocking.take(),
                     },
                 );
-            self.spawn_fetch_worker(item, cancel, Arc::clone(client));
+            self.spawn_fetch_worker(item, at, cancel, Arc::clone(client));
         }
     }
 
     fn spawn_fetch_worker(
         &self,
         item: Pending,
+        at: Instant,
         cancel: crate::CancelHandle,
         client: Arc<NetClient>,
     ) {
@@ -617,6 +620,7 @@ impl NetworkProcessState {
             client: cid,
             id: fetch_id,
             request,
+            image,
             charge,
             ..
         } = item;
@@ -646,7 +650,7 @@ impl NetworkProcessState {
             worker.result = Some(
                 crate::runtime::scoped(
                     worker.slot.clone(),
-                    client.send_cancellable(request, Some(&worker.token)),
+                    client.send_assigned(request, Some(&worker.token), image.then_some(at)),
                 )
                 .await
                 .map_err(|error| format!("{error:#}")),

@@ -166,6 +166,20 @@ impl FetchSubscription {
         request: Request,
         start_by: Option<Instant>,
     ) -> Result<FetchId, SendFailed> {
+        self.enqueue(request, start_by, false)
+    }
+
+    /// Give an image fetch separate 30 s limits for pool waits and transfer.
+    pub fn submit_image(&self, request: Request, start_by: Instant) -> Result<FetchId, SendFailed> {
+        self.enqueue(request, Some(start_by), true)
+    }
+
+    fn enqueue(
+        &self,
+        request: Request,
+        start_by: Option<Instant>,
+        image: bool,
+    ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
         let registry = self.handle.scope.registry();
         #[cfg(feature = "test-hooks")]
@@ -196,7 +210,7 @@ impl FetchSubscription {
                 self.events.reserve(id);
                 self.handle
                     .request_tx
-                    .send(BrokerRequest::Scheduled(id, request, start_by, None))
+                    .send(BrokerRequest::Scheduled(id, request, start_by, None, image))
                     .inspect_err(|_| self.events.withdraw(id))
             })
             .ok_or(SendFailed(id))?

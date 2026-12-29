@@ -119,6 +119,7 @@ enum BrokerRequest {
         Request,
         Option<std::time::Instant>,
         Option<cancel::Blocking>,
+        bool, // Separate image transfer and pool wait deadlines.
     ),
     Open(RendererToNetwork, Box<realtime::Completion>),
     Message(RendererToNetwork),

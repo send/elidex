@@ -612,3 +612,5 @@ async fn cors_redirect_uses_original_include_for_connection_selection() {
     assert_eq!(result.unwrap().status, 200);
     assert!(selected);
 }
+
+mod image_deadlines;

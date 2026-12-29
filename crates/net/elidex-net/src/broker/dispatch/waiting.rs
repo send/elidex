@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
+    pub image: bool,
     pub blocking: Option<super::super::cancel::Blocking>,
     pub charge: Option<(
         crate::runtime::budget::Count<'static>,
