@@ -766,8 +766,17 @@ impl Vm {
                 "close WebSockets and EventSources before replacing the network handle"
             );
         }
-        self.inner
-            .reject_pending_fetches_with_error("NetworkHandle replaced while request in flight");
+        if self
+            .inner
+            .realtime_handle()
+            .is_some_and(|old| old.retirement().retired())
+        {
+            self.inner.take_and_cancel_pending_fetches();
+        } else {
+            self.inner.reject_pending_fetches_with_error(
+                "NetworkHandle replaced while request in flight",
+            );
+        }
         // Retain closed wrapper state for getters. Only the installed client
         // owns routes, including when it takes over from standalone mode.
         if let Some(host) = self.inner.host_data.as_deref_mut() {

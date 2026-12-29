@@ -185,11 +185,31 @@ pub enum RetryTask {
     Resume,
 }
 
+/// Terminal failure of an asynchronous fetch.
+#[derive(Debug, Eq, PartialEq)]
+pub enum FetchFailure {
+    /// The broker cancelled the request before completion.
+    Cancelled,
+    /// The recipient no longer owns a live network client.
+    Retired,
+    /// The request failed while the client was live.
+    Network(String),
+}
+
+impl std::fmt::Display for FetchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled | Self::Retired => "aborted",
+            Self::Network(message) => message,
+        })
+    }
+}
+
 /// Messages from the Network Process to a Renderer (content thread).
 #[derive(Debug)]
 pub enum NetworkToRenderer {
     /// HTTP fetch response.
-    FetchResponse(FetchId, Result<Response, String>),
+    FetchResponse(FetchId, Result<Response, FetchFailure>),
     /// WebSocket event.
     WebSocketEvent(u64, WsEvent),
     /// SSE event.

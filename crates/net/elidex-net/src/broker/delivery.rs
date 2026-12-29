@@ -106,7 +106,7 @@ impl Publisher {
                 }
                 if let Some(FetchEvent::Response(_, Ok(body))) = row
                     .terminal
-                    .replace(FetchEvent::Response(id, Err("aborted".into())))
+                    .replace(FetchEvent::Response(id, Err(super::FetchFailure::Retired)))
                 {
                     discard.push(body);
                 }
@@ -203,7 +203,10 @@ impl Deliveries {
                 }
                 drop(guard);
                 drop(row);
-                Some(FetchEvent::Response(FetchId(id), Err("aborted".into())))
+                Some(FetchEvent::Response(
+                    FetchId(id),
+                    Err(super::FetchFailure::Network("aborted".into())),
+                ))
             }
         })
     }
@@ -246,7 +249,10 @@ mod tests {
         rx.reserve(a);
         rx.reserve(b);
         let batch = tx
-            .stage(FetchEvent::Response(a, Err("done".into())))
+            .stage(FetchEvent::Response(
+                a,
+                Err(crate::broker::FetchFailure::Network("done".into())),
+            ))
             .unwrap();
         assert_eq!(rx.claim(&[a]).len(), 1);
         drop(batch);
@@ -293,7 +299,10 @@ mod tests {
         events.reserve(late);
         publisher.send(FetchEvent::NotStarted(a)).unwrap();
         publisher
-            .send(FetchEvent::Response(b, Err("refused".into())))
+            .send(FetchEvent::Response(
+                b,
+                Err(crate::broker::FetchFailure::Network("refused".into())),
+            ))
             .unwrap();
         events.reserve(id);
         let body = bytes::Bytes::from(vec![1, 2, 3]);
@@ -315,14 +324,14 @@ mod tests {
             .unwrap_err();
         assert!(matches!(events.try_recv(),Ok(FetchEvent::NotStarted(actual)) if actual==a));
         assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e=="refused")
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==b && e == crate::broker::FetchFailure::Network("refused".into()))
         );
         assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e=="aborted")
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==id && e == crate::broker::FetchFailure::Retired)
         );
         assert!(matches!(events.try_recv(),Ok(FetchEvent::Started(actual,_)) if actual==late));
         assert!(
-            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e=="aborted")
+            matches!(events.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==late && e == crate::broker::FetchFailure::Retired)
         );
         assert!(matches!(
             events.try_recv(),
@@ -374,7 +383,7 @@ mod tests {
         outbox::flush(batch).unwrap();
         assert!(matches!(rx.try_recv(), Ok(FetchEvent::Started(key,t)) if key == id && t == at));
         assert!(
-            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == "aborted")
+            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == crate::broker::FetchFailure::Retired)
         );
         assert!(rx.notices.is_empty());
     }
@@ -396,7 +405,7 @@ mod tests {
         assert!(rx.notices.is_empty());
         outbox::flush(batch).unwrap();
         assert!(
-            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == "aborted")
+            matches!(rx.try_recv(), Ok(FetchEvent::Response(key,Err(e))) if key == id && e == crate::broker::FetchFailure::Retired)
         );
         assert!(rx.notices.is_empty());
     }
@@ -440,7 +449,7 @@ mod tests {
             matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==second && e=="finished")
         );
         assert!(
-            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e=="aborted")
+            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e == crate::broker::FetchFailure::Retired)
         );
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
         assert!(rx.rows.lock().unwrap().rows.is_empty());
@@ -460,7 +469,10 @@ mod tests {
         drop(rx);
         assert!(tx.rows.upgrade().is_none());
         assert!(tx
-            .send(FetchEvent::Response(next, Err("late".into())))
+            .send(FetchEvent::Response(
+                next,
+                Err(crate::broker::FetchFailure::Network("late".into()))
+            ))
             .is_err());
     }
 }

@@ -598,9 +598,26 @@ mod retirement_tests {
         assert_eq!(result, Err(RegistrationError::Disconnected));
         let owner = failed.retirement();
         assert!(!owner.retired());
+        use crate::broker::FetchFailure;
+        let send = |handle: &NetworkHandle| handle.fetch_async(crate::Request::default());
+        let read = |handle: &NetworkHandle| {
+            handle
+                .drain_fetch_responses_only()
+                .pop()
+                .unwrap()
+                .1
+                .unwrap_err()
+        };
+        send(&failed);
+        assert!(matches!(read(&failed), FetchFailure::Network(_)));
+        send(&failed);
         scope.end();
         assert!(owner.retired());
-        assert!(!NetworkHandle::disconnected().retirement().retired());
+        assert_eq!(read(&failed), FetchFailure::Retired);
+        let offline = NetworkHandle::disconnected();
+        assert!(!offline.retirement().retired());
+        send(&offline);
+        assert!(matches!(read(&offline), FetchFailure::Network(_)));
     }
 
     #[test]
@@ -635,7 +652,7 @@ mod retirement_tests {
             fn depart(&self) {}
             fn retire(&self) {
                 assert!(
-                    matches!(self.0.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == self.1 && e == "aborted")
+                    matches!(self.0.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == self.1 && e == crate::broker::FetchFailure::Retired)
                 );
                 self.2.store(true, Ordering::Relaxed);
             }

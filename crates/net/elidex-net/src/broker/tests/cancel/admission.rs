@@ -53,11 +53,11 @@ fn full_worker_expires_cancels_and_retires_without_another_wakeup() {
     assert!(sub.cancel(waiting));
     assert!(sub.cancel(waiting));
     assert!(
-        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason=="aborted")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==waiting && reason==crate::broker::FetchFailure::Cancelled)
     );
     assert!(sub.cancel(gate));
     assert!(
-        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason=="aborted")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(id,Err(reason))) if id==gate && reason==crate::broker::FetchFailure::Cancelled)
     );
     sub.submit(Request::default(), Some(Instant::now() + WAIT))
         .unwrap();
@@ -232,7 +232,7 @@ fn blocking_timeout_withdraws_a_queued_post() {
     gate_ready.recv(&root.response_rx);
     gate_ready.ready_timeout(WAIT).unwrap();
     assert!(
-        matches!(root.drain_fetch_responses_only().as_slice(),[(actual, Err(e))] if *actual==gate && e=="aborted")
+        matches!(root.drain_fetch_responses_only().as_slice(),[(actual, Err(e))] if *actual==gate && *e==crate::broker::FetchFailure::Cancelled)
     );
     let barrier = root.fetch_async(Request::default());
     release.send(()).unwrap();
@@ -414,7 +414,9 @@ fn shutdown_waits_for_parent_after_disconnect() {
     let thread = std::thread::spawn(move || broker.shutdown());
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joining)));
     assert!(matches!(sub.try_recv(), Ok(FetchEvent::Started(..))));
-    assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e=="aborted"));
+    assert!(
+        matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e == crate::broker::FetchFailure::Retired)
+    );
     assert!(matches!(sub.try_recv(), Err(TryRecvError::Disconnected)));
     release.send(()).unwrap();
     assert!(matches!(events.recv_timeout(WAIT), Ok(Probe::Joined)));
@@ -463,7 +465,9 @@ fn lookup_keeps_the_slot_and_wakes_the_waiting_broker() {
                 let _ = done.send(());
             });
             observed.recv_timeout(WAIT).unwrap();
-            assert!(matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e=="aborted"));
+            assert!(
+                matches!(sub.try_recv(),Ok(FetchEvent::Response(_,Err(e))) if e == crate::broker::FetchFailure::Retired)
+            );
             assert!(matches!(sub.try_recv(), Err(TryRecvError::Disconnected)));
             release.send(()).unwrap();
         } else {
@@ -648,7 +652,7 @@ fn residual_dns_counts_across_real_brokers() {
         .collect();
     let rejected = next.submit(Request::default(), None).unwrap();
     assert!(
-        matches!(next.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e=="too many concurrent fetches")
+        matches!(next.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==rejected && e == crate::broker::FetchFailure::Network("too many concurrent fetches".into()))
     );
     release.send(()).unwrap();
     let end = Instant::now() + WAIT;

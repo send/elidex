@@ -13,10 +13,9 @@ pub(in crate::vm::host) struct FilteredResponse {
 }
 
 pub(in crate::vm::host) fn filter_reply(
-    result: Result<elidex_net::Response, String>,
+    response: elidex_net::Response,
     meta: Option<&FetchCorsMeta>,
 ) -> Result<FilteredResponse, String> {
-    let response = result?;
     // Missing metadata must never turn a CORS response into a basic one.
     let meta = meta.ok_or("missing CORS metadata for pending fetch (internal invariant)")?;
     let include = meta.credentials == RequestCredentials::Include;
@@ -111,7 +110,7 @@ mod tests {
         for status in [200, 204, 205, 304] {
             let (meta, mut raw) = pair("https://a.test/f?q#frag");
             raw.status = status;
-            let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            let reply = filter_reply(raw, Some(&meta)).unwrap();
             assert_eq!(reply.status_message.as_ref(), b"Custom");
             assert_eq!(
                 reply.headers,
@@ -140,7 +139,7 @@ mod tests {
                 ("Access-Control-Allow-Credentials".into(), "true".into()),
                 ("Access-Control-Expose-Headers".into(), expose.into()),
             ]);
-            let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            let reply = filter_reply(raw, Some(&meta)).unwrap();
             assert_eq!(reply.status_message.as_ref(), b"Custom");
             assert_eq!(
                 reply.headers.iter().filter(|(n, _)| n == "X").count(),
@@ -159,7 +158,7 @@ mod tests {
             let (mut meta, mut raw) = pair("https://a.test/x");
             meta.redirect_mode = RedirectMode::Manual;
             raw.status = status;
-            let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            let reply = filter_reply(raw, Some(&meta)).unwrap();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 assert!(reply.status_message.is_empty(), "{status}");
                 assert_eq!(reply.status, 0);
@@ -181,7 +180,7 @@ mod tests {
             } else {
                 meta.request_mode = RequestMode::NoCors;
             }
-            let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            let reply = filter_reply(raw, Some(&meta)).unwrap();
             assert!(reply.headers.is_empty() && reply.body.is_none() && reply.url.is_none());
             assert_eq!(reply.status, 0);
             assert!(reply.status_message.is_empty());
@@ -192,8 +191,7 @@ mod tests {
     #[test]
     fn failures_do_not_expose_a_response() {
         let (meta, raw) = pair("https://b.test/");
-        assert!(filter_reply(Ok(raw), Some(&meta)).is_err());
-        assert!(filter_reply(Ok(pair("https://a.test/").1), None).is_err());
-        assert!(matches!(filter_reply(Err("offline".into()),None), Err(msg) if msg=="offline"));
+        assert!(filter_reply(raw, Some(&meta)).is_err());
+        assert!(filter_reply(pair("https://a.test/").1, None).is_err());
     }
 }

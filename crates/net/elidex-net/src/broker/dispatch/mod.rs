@@ -442,23 +442,33 @@ impl NetworkProcessState {
             running.token.cancel();
             running.blocking
         };
-        self.fail_fetch(cid, fetch_id, "aborted", blocking.as_ref());
+        self.fail_fetch(
+            cid,
+            fetch_id,
+            super::FetchFailure::Cancelled,
+            blocking.as_ref(),
+        );
     }
 
-    fn fail_fetch(&self, cid: u64, fetch_id: FetchId, reason: &str, blocking: Option<&Blocking>) {
+    fn fail_fetch(
+        &self,
+        cid: u64,
+        fetch_id: FetchId,
+        reason: super::FetchFailure,
+        blocking: Option<&Blocking>,
+    ) {
         if let Some(tx) = blocking {
-            let _ = tx.try_send(Err(reason.into()));
+            let _ = tx.try_send(Err(reason.to_string()));
             return;
         }
         if let Some(events) = self.subscribers.get(&cid) {
-            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason.into())));
+            let _ = events.send(FetchEvent::Response(fetch_id, Err(reason)));
             return;
         }
         if let Some(client) = self.clients.get(&cid) {
-            let _ = client.response_tx.send(NetworkToRenderer::FetchResponse(
-                fetch_id,
-                Err(reason.into()),
-            ));
+            let _ = client
+                .response_tx
+                .send(NetworkToRenderer::FetchResponse(fetch_id, Err(reason)));
         }
     }
 
@@ -507,7 +517,7 @@ impl NetworkProcessState {
             self.fail_fetch(
                 item.client,
                 item.id,
-                "too many concurrent fetches",
+                super::FetchFailure::Network("too many concurrent fetches".into()),
                 item.blocking.as_ref(),
             );
             return;
@@ -518,7 +528,7 @@ impl NetworkProcessState {
             self.fail_fetch(
                 id,
                 item.id,
-                "too many concurrent fetches",
+                super::FetchFailure::Network("too many concurrent fetches".into()),
                 item.blocking.as_ref(),
             );
             return;
@@ -587,7 +597,7 @@ impl NetworkProcessState {
                 self.fail_fetch(
                     item.client,
                     item.id,
-                    "renderer unregistered",
+                    super::FetchFailure::Retired,
                     item.blocking.as_ref(),
                 );
                 continue;

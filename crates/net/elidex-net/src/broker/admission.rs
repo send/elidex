@@ -24,7 +24,7 @@ pub enum FetchEvent {
     /// The start deadline or the observed lifetime expired in the queue. Terminal.
     NotStarted(FetchId),
     /// Response including the complete body, failure, or cancellation.
-    Response(FetchId, Result<Response, String>),
+    Response(FetchId, Result<Response, super::FetchFailure>),
 }
 
 /// A fetch-only child. Use [`Self::register`] for non-consuming
@@ -286,7 +286,12 @@ impl FetchSubscription {
                 if tx.send(FetchEvent::Started(id, at)).is_err() {
                     return Ok(id);
                 }
-                FetchEvent::Response(id, self.handle.fetch_blocking(request))
+                FetchEvent::Response(
+                    id,
+                    self.handle
+                        .fetch_blocking(request)
+                        .map_err(super::FetchFailure::Network),
+                )
             };
             // A concurrent retirement may have committed the abort already.
             let _ = tx.send(event);
@@ -426,7 +431,7 @@ mod consumption_tests {
         parent.scope.end();
         for (sub, id) in [(&first, a), (&second, b)] {
             assert!(
-                matches!(sub.try_recv(),Ok(FetchEvent::Response(key,Err(e))) if key==id && e=="aborted")
+                matches!(sub.try_recv(),Ok(FetchEvent::Response(key,Err(e))) if key==id && e == crate::broker::FetchFailure::Retired)
             );
         }
         drop(paused);

@@ -262,10 +262,12 @@ fn cancel_fetch_reaches_broker_on_abort() {
     let mut got_aborted_reply = false;
     while std::time::Instant::now() < deadline && !got_aborted_reply {
         for ev in renderer_handle.drain_events() {
-            if let NetworkToRenderer::FetchResponse(_, Err(msg)) = ev {
-                if msg.contains("aborted") {
-                    got_aborted_reply = true;
-                }
+            if let NetworkToRenderer::FetchResponse(
+                _,
+                Err(elidex_net::broker::FetchFailure::Cancelled),
+            ) = ev
+            {
+                got_aborted_reply = true;
             }
         }
         if !got_aborted_reply {

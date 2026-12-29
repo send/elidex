@@ -367,7 +367,11 @@ impl VmInner {
     /// reverse signal-back-refs entry and the abort fan-out list
     /// so a subsequent `controller.abort()` does not send a
     /// redundant CancelFetch for an already-completed fetch.
-    fn settle_fetch(&mut self, fetch_id: FetchId, result: Result<elidex_net::Response, String>) {
+    fn settle_fetch(
+        &mut self,
+        fetch_id: FetchId,
+        result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>,
+    ) {
         let Some(destination) = self.pending_fetches.remove(&fetch_id) else {
             // Late reply for a fetch already settled by abort —
             // the meta entry was already drained alongside the
@@ -388,7 +392,13 @@ impl VmInner {
         }
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
         // No VM allocation or reentry until the destination has a temporary root.
-        let reply = filter_reply(result, cors_meta.as_ref());
+        if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+            return;
+        }
+        let reply = result.and_then(|response| {
+            filter_reply(response, cors_meta.as_ref())
+                .map_err(elidex_net::broker::FetchFailure::Network)
+        });
         match destination {
             FetchDestination::Promise(promise) => {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
@@ -454,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn retired_root_rejects_a_buffered_success_and_a_late_fetch_once() {
+    fn retired_root_discards_buffered_and_late_replies_without_reactions() {
         use elidex_net::broker::spawn_network_process;
         use elidex_net::{NetClient, NetClientConfig, TransportConfig};
         use std::io::{BufRead, BufReader, Write};
@@ -477,7 +487,7 @@ mod tests {
             vm.install_network_handle(handle.clone());
             vm.eval(&format!(
                 "globalThis.ok=0; globalThis.failed=0;
-                 function sendOne() {{ fetch('{url}').then(()=>ok++,()=>failed++); }}
+                 function sendOne() {{ globalThis.last = fetch('{url}'); last.then(()=>ok++,()=>failed++); }}
                  sendOne();"
             ))
             .unwrap();
@@ -521,7 +531,7 @@ mod tests {
             root.end();
             vm.eval("sendOne()").unwrap();
             assert_eq!(vm.inner.pending_fetches.len(), 1);
-            // An in-progress flush can deliver the local rejection on
+            // An in-progress flush can deliver the local reply on
             // another thread. An unrelated notice need not settle this fetch.
             let deadline = Instant::now() + limit;
             while !vm.inner.pending_fetches.is_empty() {
@@ -533,6 +543,12 @@ mod tests {
                 vm.inner.tick_network();
                 std::thread::yield_now();
             }
+            let Some(JsValue::Object(last)) = vm.get_global("last") else {
+                panic!("expected promise")
+            };
+            assert!(
+                matches!(&vm.inner.get_object(last).kind, crate::vm::value::ObjectKind::Promise(state) if matches!(state.status, crate::vm::coroutine_types::PromiseStatus::Pending))
+            );
             // Check the aggregate callback counts after another checkpoint.
             vm.inner.tick_network();
             assert!(vm.inner.pending_fetches.is_empty());
@@ -540,10 +556,7 @@ mod tests {
                 vm.eval("ok").unwrap(),
                 JsValue::Number(if retire_first { 0.0 } else { 1.0 })
             );
-            assert_eq!(
-                vm.eval("failed").unwrap(),
-                JsValue::Number(if retire_first { 2.0 } else { 1.0 })
-            );
+            assert_eq!(vm.eval("failed").unwrap(), JsValue::Number(0.0));
         }
         broker.shutdown();
     }

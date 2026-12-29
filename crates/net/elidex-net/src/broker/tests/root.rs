@@ -166,7 +166,13 @@ fn ending_root_inside_visit_replaces_only_unread_successes() {
         owner.end();
         true
     });
-    assert_eq!(seen, [(first, Ok(200)), (second, Err("aborted".into()))]);
+    assert_eq!(
+        seen,
+        [
+            (first, Ok(200)),
+            (second, Err(crate::broker::FetchFailure::Retired))
+        ]
+    );
     renderer.visit_fetches(|_, _| panic!("duplicate terminal"));
 }
 
@@ -190,7 +196,7 @@ fn blocking_success_is_committed_at_consumption() {
         }
         let value = renderer.wait_for_fetch(id, std::time::Instant::now() + LIMIT, rx);
         if retire {
-            assert_eq!(value.unwrap_err(), "aborted");
+            assert_eq!(value.unwrap_err(), crate::broker::FetchFailure::Retired);
         } else {
             assert_eq!(value.unwrap().status, 200);
         }
@@ -217,7 +223,7 @@ fn subscriber_consumption_after_renderer_drop_sees_only_one_abort() {
             drop(renderer);
             assert!(sub.submit(Request::default(), None).is_err());
             assert!(
-                matches!(sub.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == id && e == "aborted")
+                matches!(sub.try_recv(), Ok(FetchEvent::Response(key, Err(e))) if key == id && e == crate::broker::FetchFailure::Retired)
             );
         } else {
             assert!(

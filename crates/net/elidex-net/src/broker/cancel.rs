@@ -74,6 +74,7 @@ impl Drop for CancelMapEntryGuard {
             if let Some(tx) = running.blocking {
                 blocking = Some((tx, result));
             } else {
+                let result = result.map_err(super::FetchFailure::Network);
                 match &self.reply {
                     Reply::Subscriber(weak) => {
                         if let Some(events) = weak.upgrade() {
