@@ -244,6 +244,21 @@ impl LinePacker {
         }
     }
 
+    // CSS 2 §10.3.7: map each inline placeholder's natural cursor to the line.
+    fn commit_static_positions(
+        &mut self,
+        offset: f32,
+        block_start: f32,
+        cum_at: impl Fn(f32) -> f32,
+    ) {
+        for entity in self.pending_positions.drain(..) {
+            if let Some((_, point)) = self.static_positions.get_mut(&entity) {
+                point.x += offset + cum_at(point.x);
+                point.y = block_start;
+            }
+        }
+    }
+
     /// Emit the current line as a line box, then reset line state. A line with no
     /// rendered content — only collapsible white space that collapses away —
     /// generates no box at all (CSS 2 §9.2.2.1 / §9.4.2): it is not pushed and
@@ -261,7 +276,6 @@ impl LinePacker {
         let left = self.room.map_or(0., |r| r.band.start);
         let indent = self.indent();
         let block_start = self.current_block_offset;
-        let mut static_shift = left;
         if let Some((block_size, baseline)) = empty_box.filter(|_| !self.any_rendered_content) {
             self.any_rendered_content = true;
             self.current_line_height = self.current_line_height.max(block_size);
@@ -294,10 +308,10 @@ impl LinePacker {
             // Trimmed line width / free space — trailing collapsible spaces hang and
             // count toward neither alignment NOR justification (CSS Text 3 §4.1.2).
             let line_width = self.current_inline - self.current_line_last_hang;
-            let width = self
+            let remaining = self
                 .room
-                .map_or(fa.containing_inline_size, |r| r.band.width());
-            let remaining = self.room.map_or(width - indent, |r| r.available) - line_width;
+                .map_or(fa.containing_inline_size - indent, |r| r.available)
+                - line_width;
             let free = remaining.max(0.0);
             // `text-align: justify` (CSS Text 3 §6.4) is suppressed on the block's
             // last line / a forced-break line (§6.3/§6.1 → start-aligned) and in
@@ -353,7 +367,10 @@ impl LinePacker {
             // (last/forced/vertical) OR unexpandable (zero opportunities) — is
             // start-aligned per §6.3/§6.4.3 (`text-align-last: auto` → `start`), NOT
             // left-pinned, so an RTL such line lands on the right (start) edge.
-            let offset_align = if fa.text_align == TextAlign::Justify && !distribute {
+            // CSS Text 3 §§6.1, 8.1: overflow on an indented line falls back to start.
+            let offset_align = if (indent != 0. && remaining < 0.)
+                || (fa.text_align == TextAlign::Justify && !distribute)
+            {
                 TextAlign::Start.resolve_direction(fa.direction)
             } else {
                 fa.text_align.resolve_direction(fa.direction)
@@ -368,11 +385,7 @@ impl LinePacker {
                 } else {
                     0.
                 };
-                let shift = start + align_offset(offset_align, remaining);
-                // Static positions already have their natural cursor. Apply
-                // just the displacement due to indentation (CSS 2 §10.3.7).
-                static_shift += shift - align_offset(offset_align, (width - line_width).max(0.));
-                left + shift
+                left + start + align_offset(offset_align, remaining)
             };
             // Cross-flow justify coordination. When distributing, capture the
             // top-level group's (natural `inline_start`, opportunity count) pairs and
@@ -410,6 +423,12 @@ impl LinePacker {
                     extra * seps
                 })
             };
+            // Preserve the old float-only adjustment on zero-indent lines.
+            if indent == 0. {
+                self.commit_static_positions(left, block_start, |_| 0.);
+            } else {
+                self.commit_static_positions(offset, block_start, cum_at);
+            }
             let extra = justify_dist.as_ref().map(|(e, _)| *e);
             // Commit this line's inline-element rects (getClientRects / LayoutBox) in
             // painted coords — the 4th consumer of the same per-line natural→painted
@@ -477,12 +496,7 @@ impl LinePacker {
             self.current_line_entity_rects.clear();
             self.current_line_runs.clear();
             self.current_line_relpos_atomics.clear();
-        }
-        for entity in self.pending_positions.drain(..) {
-            if let Some((_, point)) = self.static_positions.get_mut(&entity) {
-                point.x += static_shift;
-                point.y = block_start;
-            }
+            self.commit_static_positions(left, block_start, |_| 0.);
         }
         #[cfg(test)]
         self.check_line(prior);

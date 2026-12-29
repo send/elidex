@@ -8,6 +8,7 @@ fn indent_page_and_column_resume_follow_the_last_committed_break() {
     for fragmentation_type in [Page, Column] {
         let (mut dom, parent, key, mut style, db) = cursor_fixture("1\n2 3");
         style.white_space = elidex_plugin::WhiteSpace::PreWrap;
+        style.text_indent.each_line = true;
         style.text_indent.amount = Dimension::Length(5.);
         dom.world_mut().insert_one(parent, style).unwrap();
         let mut progress = None;
@@ -36,6 +37,21 @@ fn indent_page_and_column_resume_follow_the_last_committed_break() {
                 Some(&frag),
             );
             assert_eq!(LAST_RUN.take(), Some((key, expected)));
+            let start = match fragmentation_type {
+                Page => dom.output::<InlineFlow>(key).unwrap().fragments[0].lines[0].runs[0]
+                    .inline_start(),
+                Column => dom.output::<ColumnFlowSlice>(parent).unwrap().flow_groups[0].1[0].runs
+                    [0]
+                .inline_start(),
+            };
+            assert_eq!(
+                start,
+                if expected == IndentLine::Continuation {
+                    0.
+                } else {
+                    5.
+                }
+            );
             progress = layout.continuation;
         }
         assert!(progress.is_none());

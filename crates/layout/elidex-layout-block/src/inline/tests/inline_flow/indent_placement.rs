@@ -60,11 +60,19 @@ fn indent_float_uses_parent_percentage_and_descends_with_the_first_box() {
 #[test]
 fn indent_rtl_overflow_keeps_the_start_edge_and_zero_keeps_old_alignment() {
     let db = FontDatabase::new();
+    let cancelled = Dimension::Length(-20.)
+        .interpolate(
+            &Dimension::Percentage(20.),
+            0.5,
+            elidex_plugin::css_resolve::LengthRange::All,
+        )
+        .unwrap();
     for (amount, width, hanging, x) in [
-        (110., 17., false, -27.),
-        (0., 117., false, 0.),
-        (12., 117., true, 0.),
-        (-10., 17., false, 93.),
+        (cancelled, 117., false, 0.),
+        (Dimension::Length(110.), 17., false, -27.),
+        (Dimension::ZERO, 117., false, 0.),
+        (Dimension::Length(12.), 117., true, 0.),
+        (Dimension::Length(-10.), 17., false, 93.),
     ] {
         let mut dom = EcsDom::new();
         let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
@@ -74,7 +82,7 @@ fn indent_rtl_overflow_keeps_the_start_edge_and_zero_keeps_old_alignment() {
                 ComputedStyle {
                     direction: Direction::Rtl,
                     text_indent: TextIndent {
-                        amount: Dimension::Length(amount),
+                        amount,
                         hanging,
                         each_line: false,
                     },
@@ -120,37 +128,104 @@ fn indent_wrap_reselects_the_amount_for_each_new_line() {
 }
 
 #[test]
-fn indent_without_floats_moves_text_and_static_position_together() {
-    for (align, delta) in [(TextAlign::Start, 20.), (TextAlign::Center, 10.)] {
-        let (mut dom, parent, key, mut style, db) = cursor_fixture("1");
-        let abs = dom.create_element_ownerless_fixture("b", Attributes::default());
+fn indent_overflow_uses_start_in_both_directions() {
+    let db = FontDatabase::new();
+    for (direction, expected) in [(Direction::Ltr, 20.), (Direction::Rtl, -10.)] {
+        for text_align in [TextAlign::Center, TextAlign::End] {
+            let mut dom = EcsDom::new();
+            let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+            let mut style = ComputedStyle {
+                direction,
+                text_align,
+                ..Default::default()
+            };
+            style.text_indent.amount = Dimension::Length(20.);
+            dom.world_mut().insert_one(parent, style).unwrap();
+            let node = atom(&mut dom, parent, 90.);
+            layout_inline_context(&mut dom, &[node], 100., parent, Point::ZERO, &env(&db));
+            assert_eq!(
+                dom.world()
+                    .get::<&LayoutBox>(node)
+                    .unwrap()
+                    .content
+                    .origin
+                    .x,
+                expected
+            );
+        }
+    }
+}
+
+fn absolute(dom: &mut EcsDom) -> Entity {
+    let abs = dom.create_element_ownerless_fixture("span", Attributes::default());
+    dom.world_mut()
+        .insert_one(
+            abs,
+            ComputedStyle {
+                display: Display::Block,
+                position: Position::Absolute,
+                width: Dimension::ZERO,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    abs
+}
+
+#[test]
+fn indent_blockified_direct_child_current_limitation() {
+    // #11-positioned-static-position-propagation: the block stack still skips
+    // this placeholder. Change the child's expected x to 20 when it joins the line.
+    let (mut dom, parent, key, mut style, db) = cursor_fixture("1");
+    style.position = Position::Relative;
+    style.display = Display::Block;
+    style.text_indent.amount = Dimension::Length(20.);
+    dom.world_mut().insert_one(parent, style).unwrap();
+    let abs = absolute(&mut dom);
+    assert!(dom.insert_before(parent, abs, key));
+    crate::block::layout_block(&mut dom, parent, 100., Point::ZERO, &db);
+    assert_eq!(
+        dom.output::<InlineFlow>(key).unwrap().fragments[0].lines[0].runs[0].inline_start(),
+        20.
+    );
+    assert_eq!(
+        dom.world().get::<&LayoutBox>(abs).unwrap().content.origin.x,
+        0.
+    );
+}
+
+#[test]
+fn indent_nested_static_position_follows_aligned_atomic() {
+    let db = FontDatabase::new();
+    for (text_align, expected) in [(TextAlign::Start, 40.), (TextAlign::Center, 70.)] {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let mut style = ComputedStyle {
+            text_align,
+            ..Default::default()
+        };
+        style.text_indent.amount = Dimension::Length(20.);
+        dom.world_mut().insert_one(parent, style).unwrap();
+        let span = dom.create_element_ownerless_fixture("span", Attributes::default());
         dom.world_mut()
             .insert_one(
-                abs,
+                span,
                 ComputedStyle {
-                    position: Position::Absolute,
+                    display: Display::Inline,
                     ..Default::default()
                 },
             )
             .unwrap();
-        assert!(dom.append_child(parent, abs));
-        let mut measure = |amount| {
-            style.text_indent.amount = Dimension::Length(amount);
-            style.text_align = align;
-            dom.world_mut().insert_one(parent, style.clone()).unwrap();
-            let result =
-                layout_inline_context(&mut dom, &[key, abs], 100., parent, Point::ZERO, &env(&db));
-            assert_eq!(result.static_positions[&abs].y, 0.);
-            let flow = dom.world().get::<&InlineFlow>(key).unwrap();
-            (
-                flow.fragments[0].lines[0].runs[0].inline_start(),
-                result.static_positions[&abs].x,
-            )
-        };
-        let before = measure(0.);
-        let after = measure(20.);
-        assert!((after.0 - before.0 - delta).abs() < 0.01);
-        assert!((after.1 - before.1 - delta).abs() < 0.01);
+        assert!(dom.append_child(parent, span));
+        let node = atom(&mut dom, span, 20.);
+        let abs = absolute(&mut dom);
+        assert!(dom.append_child(span, abs));
+        let result = layout_inline_context(&mut dom, &[span], 100., parent, Point::ZERO, &env(&db));
+        assert_eq!(
+            dom.world().get::<&LayoutBox>(node).unwrap().content.right(),
+            expected
+        );
+        assert_eq!(result.static_positions[&abs], Point::new(expected, 0.));
     }
 }
 
@@ -180,14 +255,25 @@ fn indent_vertical_negative_percentage_uses_the_inline_extent() {
 #[test]
 fn indent_justify_distributes_only_the_remaining_space() {
     let (mut dom, parent, key, mut style, db) = cursor_fixture("1 2");
+    let abs = absolute(&mut dom);
+    assert!(dom.append_child(parent, abs));
     let node = atom(&mut dom, parent, 150.);
     style.text_align = TextAlign::Justify;
     let mut measure = |amount| {
         style.text_indent.amount = Dimension::Length(amount);
         dom.world_mut().insert_one(parent, style.clone()).unwrap();
-        let result =
-            layout_inline_context(&mut dom, &[key, node], 100., parent, Point::ZERO, &env(&db));
+        let result = layout_inline_context(
+            &mut dom,
+            &[key, abs, node],
+            100.,
+            parent,
+            Point::ZERO,
+            &env(&db),
+        );
         assert_eq!(result.line_count, 2);
+        if amount != 0. {
+            assert!((result.static_positions[&abs].x - 100.).abs() < 0.01);
+        }
         let flow = dom.world().get::<&InlineFlow>(key).unwrap();
         let first = &flow.fragments[0].lines[0];
         (first.runs[0].inline_start(), first.justify_word_spacing)
