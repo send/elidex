@@ -477,7 +477,7 @@ fn head_completes_inline_while_the_other_response_is_pending() {
 #[test]
 fn allocation_failure_keeps_open_atomic() {
     let mut trace = Trace::single();
-    trace.x.exhaust = true;
+    trace.x.reservation_override = Some(usize::MAX);
     assert_eq!(
         trace
             .x
@@ -503,7 +503,7 @@ fn allocation_failures_report_capacity_before_network_error() {
             let mut trace = Trace::single();
             trace.headers(A);
             trace.chunk(A);
-            trace.x.exhaust = true;
+            trace.x.reservation_override = Some(usize::MAX);
             trace.chunk(A);
             assert_eq!(trace.x.received(), [1]);
             let mut expected = single();
@@ -512,7 +512,7 @@ fn allocation_failures_report_capacity_before_network_error() {
         } else {
             let mut trace = Trace::default();
             let step = trace.begin("/a", "GET");
-            trace.x.exhaust = true;
+            trace.x.reservation_override = Some(usize::MAX);
             trace.run(step);
             (trace, vec![OPEN, BEGIN])
         };

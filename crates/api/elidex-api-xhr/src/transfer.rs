@@ -154,7 +154,9 @@ impl Machine {
 
     /// XHR §3.5.6 step 11.9.10. Only deliver after ReadBody.
     pub fn chunk(&mut self, id: u64, bytes: Vec<u8>, now: u64) -> Step {
-        let amount = self.reservation(bytes.len());
+        let amount = bytes.len();
+        #[cfg(test)]
+        let amount = self.reservation_override.unwrap_or(amount);
         let Some(reader) = self
             .flights
             .iter_mut()
@@ -225,7 +227,10 @@ impl Machine {
                     reader: None,
                 };
                 let timer = f.timer(self.timeout);
-                if self.flights.try_reserve(self.reservation(1)).is_err() {
+                let amount = 1;
+                #[cfg(test)]
+                let amount = self.reservation_override.unwrap_or(amount);
+                if self.flights.try_reserve(amount).is_err() {
                     self.request_error();
                     return Step::new(Action::Capacity, Next::StartFailed);
                 }

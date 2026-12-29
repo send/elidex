@@ -82,10 +82,11 @@ impl Machine {
             }
         }
         let generation = self.generation.checked_add(1).ok_or(Error::Capacity)?;
+        let amount = method.len();
+        #[cfg(test)]
+        let amount = self.reservation_override.unwrap_or(amount);
         let mut owned = String::new();
-        owned
-            .try_reserve(self.reservation(method.len()))
-            .map_err(|_| Error::Capacity)?;
+        owned.try_reserve(amount).map_err(|_| Error::Capacity)?;
         owned.push_str(method);
         let stop = self.stop();
         self.generation = generation;

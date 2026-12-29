@@ -146,20 +146,12 @@ pub struct Machine {
     flights: Vec<Flight>,
     response: Option<Response>,
     received: Vec<u8>,
+    // Tests inject usize::MAX to exercise actual try_reserve failures.
     #[cfg(test)]
-    exhaust: bool,
+    reservation_override: Option<usize>,
 }
 
 impl Machine {
-    // Exercise the real try_reserve failure path with a capacity overflow.
-    fn reservation(&self, amount: usize) -> usize {
-        #[cfg(test)]
-        if self.exhaust {
-            return usize::MAX;
-        }
-        amount
-    }
-
     /// XHR §3.5.6 request error steps 1–3.
     fn request_error(&mut self) {
         self.state = State::Done;
