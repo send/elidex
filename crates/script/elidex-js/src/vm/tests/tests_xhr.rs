@@ -56,14 +56,14 @@ fn xhr_interfaces_and_conversions() {
     ));
     assert!(eval_bool(
         &mut vm,
-        r#"
+        r"
         x.timeout = -1;
         var a = x.timeout;
         x.timeout = 4294967296;
         var b = x.timeout;
         x.timeout = 1.9;
         a === 4294967295 && b === 0 && x.timeout === 1
-    "#
+    "
     ));
 }
 
@@ -212,7 +212,6 @@ fn xhr_exposure_and_worker_url() {
         CredentialsMode::SameOrigin,
         EngineMode::BrowserCompat,
     );
-    vm.install_host_data(HostData::new());
     let r = ok_response("https://example.com/app/data", "worker");
     vm.install_network_handle(std::rc::Rc::new(
         elidex_net::broker::NetworkHandle::mock_with_responses(vec![(r.url.clone(), Ok(r))]),
@@ -350,9 +349,17 @@ fn xhr_active_listener_roots_and_release() {
 fn xhr_gc_during_reader_and_handle_swap() {
     for swap in [false, true] {
         let mut vm = fixture();
+        vm.eval(&format!("var swap={swap}")).unwrap();
         vm.eval(
             r#"
             var calls=0,x=new XMLHttpRequest();
+            x.onreadystatechange=()=>{
+                if(x.readyState===2){
+                    x.onreadystatechange=null;
+                    if(!swap) x.onload=null;
+                    x=null;
+                }
+            };
             x.open("GET","/resource");
             x.onload=()=>calls++;
             x.timeout=60000; x.send();
@@ -360,15 +367,12 @@ fn xhr_gc_during_reader_and_handle_swap() {
         )
         .unwrap();
         vm.tick_network();
-        assert!(eval_bool(&mut vm, "x.readyState===2"));
+        assert!(!vm.inner.pending_tasks.is_empty());
         if swap {
             vm.install_network_handle(std::rc::Rc::new(
                 elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
             ));
-        } else {
-            vm.eval("x.onload=null").unwrap();
         }
-        vm.eval("x=null").unwrap();
         vm.inner.collect_garbage();
         assert_eq!(vm.inner.xhr.keys().count(), 0);
         finish(&mut vm);

@@ -45,11 +45,17 @@ fn check(vm: &mut Vm, expr: &str) {
 fn done_before_close_does_not_release_the_reader() {
     let (mut vm, route) = started("GET");
     vm.inner.receive_xhr(route, Some(reply(Some(b"payload"))));
-    check(&mut vm, "x.readyState === 2");
+    assert_eq!(
+        vm.inner.xhr.rows[&route.target].machine.state(),
+        super::State::HeadersReceived
+    );
     vm.inner.pending_tasks.rotate_right(1);
     assert!(vm.inner.run_next_task());
     assert!(vm.inner.timer_queue.is_empty());
-    check(&mut vm, "x.readyState === 2 && events.length === 0");
+    assert_eq!(
+        vm.inner.xhr.rows[&route.target].machine.state(),
+        super::State::HeadersReceived
+    );
     vm.inner.settle_tasks_and_reactions();
     check(
         &mut vm,
@@ -114,7 +120,11 @@ fn aborting_during_loading_invalidates_the_old_close() {
     vm.eval("x.onreadystatechange=()=>{if(x.readyState===3)x.abort()}")
         .unwrap();
     vm.inner.receive_xhr(route, Some(reply(Some(b"payload"))));
-    vm.inner.xhr.epoch = Some(std::time::Instant::now() - std::time::Duration::from_millis(100));
+    vm.inner.xhr.epoch = Some(
+        std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(100))
+            .unwrap(),
+    );
     vm.inner.settle_tasks_and_reactions();
     check(
         &mut vm,

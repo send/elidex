@@ -450,7 +450,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 event_source_prototype: None,
                 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-                xhr: Default::default(),
+                xhr: super::host::xhr::Registry::default(),
                 #[cfg(feature = "engine")]
                 screen_prototype: None,
                 #[cfg(feature = "engine")]

@@ -4,7 +4,10 @@ use super::super::{
     fetch::{self, FetchDestination, FilteredResponse},
     pending_tasks::PendingTask,
 };
-use super::*;
+use super::{
+    Action, Event, Failure, JsValue, NativeContext, ObjectId, Progress, Step, Timer, Transfer,
+    VmError, VmInner,
+};
 use crate::vm::natives_timer::{TimerEntry, TimerOperation};
 use std::time::Duration;
 

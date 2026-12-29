@@ -2488,6 +2488,62 @@ WheelEvent.prototype 0 parent MouseEvent.prototype
 WheelEvent.prototype 1 length absent
 WheelEvent.prototype 2 class string absent
 Window.prototype not made
+XMLHttpRequest .DONE -E- number 4
+XMLHttpRequest .HEADERS_RECEIVED -E- number 2
+XMLHttpRequest .LOADING -E- number 3
+XMLHttpRequest .OPENED -E- number 1
+XMLHttpRequest .UNSENT -E- number 0
+XMLHttpRequest .length --C number 0
+XMLHttpRequest .name --C string "XMLHttpRequest"
+XMLHttpRequest .prototype --- XMLHttpRequest.prototype
+XMLHttpRequest 0 parent XMLHttpRequestEventTarget
+XMLHttpRequest 1 length 0
+XMLHttpRequest 2 class string absent
+XMLHttpRequest 3 shape ConstructorOnly
+XMLHttpRequest.prototype .DONE -E- number 4
+XMLHttpRequest.prototype .HEADERS_RECEIVED -E- number 2
+XMLHttpRequest.prototype .LOADING -E- number 3
+XMLHttpRequest.prototype .OPENED -E- number 1
+XMLHttpRequest.prototype .UNSENT -E- number 0
+XMLHttpRequest.prototype .abort WEC function "abort" 0
+XMLHttpRequest.prototype .constructor W-C XMLHttpRequest
+XMLHttpRequest.prototype .getAllResponseHeaders WEC function "getAllResponseHeaders" 0
+XMLHttpRequest.prototype .getResponseHeader WEC function "getResponseHeader" 1
+XMLHttpRequest.prototype .onreadystatechange aEC get "get onreadystatechange" absent, set "set onreadystatechange" absent
+XMLHttpRequest.prototype .open WEC function "open" 2
+XMLHttpRequest.prototype .overrideMimeType WEC function "overrideMimeType" 1
+XMLHttpRequest.prototype .readyState aEC get "get readyState" absent
+XMLHttpRequest.prototype .response aEC get "get response" absent
+XMLHttpRequest.prototype .responseText aEC get "get responseText" absent
+XMLHttpRequest.prototype .responseType aEC get "get responseType" absent, set "set responseType" absent
+XMLHttpRequest.prototype .responseURL aEC get "get responseURL" absent
+XMLHttpRequest.prototype .send WEC function "send" 0
+XMLHttpRequest.prototype .setRequestHeader WEC function "setRequestHeader" 2
+XMLHttpRequest.prototype .status aEC get "get status" absent
+XMLHttpRequest.prototype .statusText aEC get "get statusText" absent
+XMLHttpRequest.prototype .timeout aEC get "get timeout" absent, set "set timeout" absent
+XMLHttpRequest.prototype .withCredentials aEC get "get withCredentials" absent, set "set withCredentials" absent
+XMLHttpRequest.prototype 0 parent XMLHttpRequestEventTarget.prototype
+XMLHttpRequest.prototype 1 length absent
+XMLHttpRequest.prototype 2 class string absent
+XMLHttpRequestEventTarget .length --C number 0
+XMLHttpRequestEventTarget .name --C string "XMLHttpRequestEventTarget"
+XMLHttpRequestEventTarget .prototype --- XMLHttpRequestEventTarget.prototype
+XMLHttpRequestEventTarget 0 parent EventTarget
+XMLHttpRequestEventTarget 1 length 0
+XMLHttpRequestEventTarget 2 class string absent
+XMLHttpRequestEventTarget 3 shape IllegalConstructor
+XMLHttpRequestEventTarget.prototype .constructor W-C XMLHttpRequestEventTarget
+XMLHttpRequestEventTarget.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
+XMLHttpRequestEventTarget.prototype .onerror aEC get "get onerror" absent, set "set onerror" absent
+XMLHttpRequestEventTarget.prototype .onload aEC get "get onload" absent, set "set onload" absent
+XMLHttpRequestEventTarget.prototype .onloadend aEC get "get onloadend" absent, set "set onloadend" absent
+XMLHttpRequestEventTarget.prototype .onloadstart aEC get "get onloadstart" absent, set "set onloadstart" absent
+XMLHttpRequestEventTarget.prototype .onprogress aEC get "get onprogress" absent, set "set onprogress" absent
+XMLHttpRequestEventTarget.prototype .ontimeout aEC get "get ontimeout" absent, set "set ontimeout" absent
+XMLHttpRequestEventTarget.prototype 0 parent EventTarget.prototype
+XMLHttpRequestEventTarget.prototype 1 length absent
+XMLHttpRequestEventTarget.prototype 2 class string absent
 globalThis .AbortController W-C AbortController
 globalThis .AbortSignal W-C AbortSignal
 globalThis .AggregateError W-C AggregateError
@@ -2618,6 +2674,8 @@ globalThis .WeakSet W-C WeakSet
 globalThis .WebAssembly W-C WebAssembly
 globalThis .WebSocket W-C WebSocket
 globalThis .WheelEvent W-C WheelEvent
+globalThis .XMLHttpRequest W-C XMLHttpRequest
+globalThis .XMLHttpRequestEventTarget W-C XMLHttpRequestEventTarget
 globalThis .__a1LegacyAccessorProbe aEC get "get __a1LegacyAccessorProbe" absent
 globalThis .__a1LegacyProbe WEC boolean true
 globalThis .console W-C object

@@ -1,5 +1,7 @@
 //! XHR §3.6. Only the JS representation and response object cache live here.
-use super::*;
+use super::{
+    exception, target, Error, JsValue, NativeContext, ObjectId, ObjectKind, State, VmError,
+};
 
 fn bytes(ctx: &mut NativeContext<'_>, value: &[u8]) -> JsValue {
     JsValue::String(ctx.intern(&value.iter().copied().map(char::from).collect::<String>()))
@@ -57,7 +59,7 @@ pub(super) fn get(
             Ok(bytes(ctx, &reason))
         }
         "responseURL" => {
-            let url = r.map(|res| res.url.as_str()).unwrap_or("");
+            let url = r.map_or("", |res| res.url.as_str());
             Ok(JsValue::String(ctx.vm.strings.intern(url)))
         }
         "responseType" => Ok(JsValue::String(ctx.vm.strings.intern(&row.response_type))),

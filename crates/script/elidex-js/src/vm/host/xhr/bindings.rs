@@ -2,7 +2,10 @@
 use super::super::{
     event_handler_attrs, headers::to_byte_string, request_response::body_init::BodyInit,
 };
-use super::*;
+use super::{
+    coerce, exception, target, Error, Global, GlobalScopeKind, JsValue, NativeContext, ObjectKind,
+    Open, State, VmError,
+};
 
 fn arg(args: &[JsValue], i: usize) -> Result<JsValue, VmError> {
     args.get(i)
