@@ -140,6 +140,7 @@ fn indent_without_floats_moves_text_and_static_position_together() {
             dom.world_mut().insert_one(parent, style.clone()).unwrap();
             let result =
                 layout_inline_context(&mut dom, &[key, abs], 100., parent, Point::ZERO, &env(&db));
+            assert_eq!(result.static_positions[&abs].y, 0.);
             let flow = dom.world().get::<&InlineFlow>(key).unwrap();
             (
                 flow.fragments[0].lines[0].runs[0].inline_start(),
@@ -219,5 +220,38 @@ fn indent_alone_can_force_the_second_atomic_to_wrap() {
             dom.world().get::<&LayoutBox>(b).unwrap().content.origin,
             expected
         );
+    }
+}
+
+#[test]
+fn indent_word_wrap_and_client_rects_follow_the_same_runs() {
+    let (mut dom, parent, text, mut style, db) = cursor_fixture("1 2");
+    let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(parent, span));
+    assert!(dom.append_child(span, text));
+    dom.world_mut()
+        .insert_one(
+            span,
+            ComputedStyle {
+                display: Display::Inline,
+                ..style.clone()
+            },
+        )
+        .unwrap();
+    for (amount, count) in [(0., 1), (99., 2)] {
+        style.text_indent.amount = Dimension::Length(amount);
+        dom.world_mut().insert_one(parent, style.clone()).unwrap();
+        let result = layout_inline_context(&mut dom, &[span], 100., parent, Point::ZERO, &env(&db));
+        assert_eq!(result.line_count, count);
+    }
+    let flow = dom.world().get::<&InlineFlow>(span).unwrap();
+    let rects = dom
+        .world()
+        .get::<&elidex_plugin::InlineClientRects>(span)
+        .unwrap();
+    assert_eq!(rects.0.len(), 2);
+    for ((rect, line), expected) in rects.0.iter().zip(&flow.fragments[0].lines).zip([99., 0.]) {
+        assert_eq!(rect.origin.x, expected);
+        assert_eq!(line.runs[0].inline_start(), expected);
     }
 }

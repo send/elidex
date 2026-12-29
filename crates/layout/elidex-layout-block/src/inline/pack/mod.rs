@@ -50,6 +50,7 @@ use justify::{align_offset, bake_justify, justify_opportunity_counts, FlushReaso
 pub(super) struct FlowAlign {
     pub axis: elidex_text::ShapeAxis,
     pub text_align: TextAlign,
+    pub indents: super::indent::Indents,
     pub direction: Direction,
     pub containing_inline_size: f32,
     /// The top-level run-group key (`first_eligible_child` of the IFC parent — render's
@@ -207,6 +208,10 @@ fn break_only(text: &str, mode: elidex_plugin::WhiteSpace) -> bool {
 }
 
 impl LinePacker {
+    fn indent(&self) -> f32 {
+        self.flow_align.indents.for_line(self.indent_line)
+    }
+
     pub fn new(parent_entity: Entity, flow_align: FlowAlign) -> Self {
         Self {
             placed_line: 0,
@@ -254,12 +259,9 @@ impl LinePacker {
         let prior = self.line_boxes.len();
         let empty_box = self.empty_box.take();
         let left = self.room.map_or(0., |r| r.band.start);
-        for entity in self.pending_positions.drain(..) {
-            if let Some((_, point)) = self.static_positions.get_mut(&entity) {
-                point.x += left;
-                point.y = self.current_block_offset;
-            }
-        }
+        let indent = self.indent();
+        let block_start = self.current_block_offset;
+        let mut static_shift = left;
         if let Some((block_size, baseline)) = empty_box.filter(|_| !self.any_rendered_content) {
             self.any_rendered_content = true;
             self.current_line_height = self.current_line_height.max(block_size);
@@ -295,8 +297,8 @@ impl LinePacker {
             let width = self
                 .room
                 .map_or(fa.containing_inline_size, |r| r.band.width());
-            let free = (width - line_width).max(0.0);
-            let block_start = self.current_block_offset;
+            let remaining = self.room.map_or(width - indent, |r| r.available) - line_width;
+            let free = remaining.max(0.0);
             // `text-align: justify` (CSS Text 3 §6.4) is suppressed on the block's
             // last line / a forced-break line (§6.3/§6.1 → start-aligned) and in
             // vertical writing modes (pre-existing render-capability limit — the
@@ -356,7 +358,22 @@ impl LinePacker {
             } else {
                 fa.text_align.resolve_direction(fa.direction)
             };
-            let offset = left + align_offset(offset_align, free);
+            // Indenting narrows the start side. Keep signed overflow on
+            // indented lines, but never distribute negative justification.
+            let offset = if indent == 0. {
+                left + align_offset(offset_align, free)
+            } else {
+                let start = if fa.direction == Direction::Ltr {
+                    indent
+                } else {
+                    0.
+                };
+                let shift = start + align_offset(offset_align, remaining);
+                // Static positions already have their natural cursor. Apply
+                // just the displacement due to indentation (CSS 2 §10.3.7).
+                static_shift += shift - align_offset(offset_align, (width - line_width).max(0.));
+                left + shift
+            };
             // Cross-flow justify coordination. When distributing, capture the
             // top-level group's (natural `inline_start`, opportunity count) pairs and
             // `extra = free / Σ opportunities`. `cum_at(pos)` is the cumulative
@@ -460,6 +477,12 @@ impl LinePacker {
             self.current_line_entity_rects.clear();
             self.current_line_runs.clear();
             self.current_line_relpos_atomics.clear();
+        }
+        for entity in self.pending_positions.drain(..) {
+            if let Some((_, point)) = self.static_positions.get_mut(&entity) {
+                point.x += static_shift;
+                point.y = block_start;
+            }
         }
         #[cfg(test)]
         self.check_line(prior);
@@ -610,7 +633,7 @@ impl LinePacker {
                     };
                     let mut room = self.room_for(space, candidate);
                     self.descend(space, &mut room, first_needed);
-                    let available = room.band.width() - self.current_inline;
+                    let available = room.available - self.current_inline;
                     // A multi-piece run only joins its successor at the last cut.
                     // Check that cut against the taller band, without refitting.
                     let mut end_room = room;
@@ -626,7 +649,7 @@ impl LinePacker {
                             if tail_height > room.height {
                                 end_room = self.room_for(space, tail_height);
                             }
-                            end_room.band.width() - self.current_inline
+                            end_room.available - self.current_inline
                         },
                         measure,
                     );
@@ -644,7 +667,7 @@ impl LinePacker {
                     if self.on_line
                         && can_wrap
                         && !hangs
-                        && self.current_inline + line.needed > room.band.width()
+                        && self.current_inline + line.needed > room.available
                     {
                         self.flush_line(FlushReason::SoftWrap);
                         self.on_line = false;
@@ -732,7 +755,7 @@ impl LinePacker {
                 let needed = inline_size + tail.unwrap_or_default();
                 let height = block_size.max(tail_height);
                 let mut room = self.room_for(space, height.max(self.pending_space_height));
-                if self.on_line && can_wrap && self.current_inline + needed > room.band.width() {
+                if self.on_line && can_wrap && self.current_inline + needed > room.available {
                     self.flush_line(FlushReason::SoftWrap);
                     self.on_line = false;
                     #[cfg(test)]
@@ -810,7 +833,7 @@ impl LinePacker {
             PackItem::Placeholder { entity, .. } => {
                 // CSS 2.1 §10.3.7 / §10.6.4: record static position at current inline/block position.
                 // Zero-width, zero-height — does not advance cursor_x.
-                if space.frame.is_some() {
+                if space.frame.is_some() || self.indent() != 0. {
                     self.pending_positions.push(*entity);
                 }
                 self.static_positions.insert(
