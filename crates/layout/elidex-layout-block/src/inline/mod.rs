@@ -10,7 +10,14 @@
 mod tests;
 
 mod atomic;
+mod indent;
 mod line_start;
+pub use indent::IndentLine;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LAST_RUN: std::cell::Cell<Option<(Entity, IndentLine)>> = const { std::cell::Cell::new(None) };
+}
 pub(crate) mod measure;
 mod pack;
 
@@ -204,6 +211,7 @@ pub(crate) fn layout_with_floats(
         frag_constraint,
         &parent_style,
         floats,
+        &mut IndentLine::First,
     )
 }
 
@@ -221,6 +229,7 @@ pub(crate) fn layout_styled_context(
     frag_constraint: Option<&InlineFragConstraint>,
     parent_style: &elidex_plugin::ComputedStyle,
     floats: Option<crate::block::float::FloatFrame<'_>>,
+    line: &mut IndentLine,
 ) -> InlineLayoutResult {
     let font_db = env.font_db;
     let (mut items, candidate_keys, top_level_key) = collect_inline_items(
@@ -240,9 +249,16 @@ pub(crate) fn layout_styled_context(
         }
     }
     let progress = frag_constraint.and_then(|c| c.progress.as_ref());
+    let track_indent = parent_style.text_indent.amount != elidex_plugin::Dimension::ZERO;
     let source_index = progress.map(crate::source_progress::SourceProgress::index);
     if let Some(cursor) = &source_index {
-        items.retain(|item| !cursor.is_finished(parent_entity, item.source().0));
+        items.retain(|item| {
+            let finished = cursor.is_finished(parent_entity, item.source().0);
+            if finished && track_indent {
+                *line = line.after_item(item);
+            }
+            !finished
+        });
     }
     // Staleness clear set: when nothing persists (here and the no-font return
     // below), clear `InlineFlow` on every candidate key (no persisted keys to
@@ -334,6 +350,7 @@ pub(crate) fn layout_styled_context(
 
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
+    packer.indent_line = *line;
     let mut placements = Vec::new();
     // Record elements that already contributed text in a previous fragment.
     let mut begun = std::collections::HashSet::new();
@@ -343,12 +360,17 @@ pub(crate) fn layout_styled_context(
             .as_ref()
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start));
         if skipped {
+            if track_indent {
+                packer.indent_line = pi.after_consumed(packer.indent_line, &items[index]);
+            }
             if let InlineItem::Text(run) = &items[index] {
                 begun.insert(run.box_element);
             }
         }
         !skipped
     });
+    #[cfg(test)]
+    LAST_RUN.set(children.first().map(|&key| (key, packer.indent_line)));
     let frame = floats.filter(|frame| frame.active(containing_inline_size));
     if frame.is_some() || items.iter().any(InlineItem::joins_line) {
         packer.joined =
@@ -403,6 +425,11 @@ pub(crate) fn layout_styled_context(
 
     // Compute total block using only lines up to break point (if fragmented).
     let effective_line_count = break_after_line.unwrap_or(line_count);
+    // Only a completed run can precede another sibling in this fragment.
+    // A truncated run resumes from source coverage, never the speculative tail.
+    if break_after_line.is_none() && line_count != 0 {
+        *line = packer.indent_line;
+    }
     let continuation = break_after_line.map(|line| {
         // Each rendered line is flushed by a placed item. Verify forced and soft wraps:
         // cargo test -p elidex-layout-block fragment_cursor

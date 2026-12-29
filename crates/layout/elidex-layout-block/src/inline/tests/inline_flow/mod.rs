@@ -11,6 +11,7 @@ use super::*;
 mod align;
 mod atomic;
 mod fragment;
+mod indent;
 mod justify;
 mod persist;
 mod transform;

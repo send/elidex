@@ -41,6 +41,20 @@ pub(in crate::inline) enum PackItem {
 }
 
 impl PackItem {
+    pub(in crate::inline) fn after_consumed(
+        &self,
+        line: crate::inline::IndentLine,
+        item: &InlineItem,
+    ) -> crate::inline::IndentLine {
+        if let (Self::Text { text, .. }, InlineItem::Text(run)) = (self, item) {
+            if super::super::collapses_away(text, run.white_space) {
+                return line;
+            }
+            return crate::inline::IndentLine::after_text(text);
+        }
+        line.after_item(item)
+    }
+
     pub(in crate::inline) fn source(&self) -> (usize, crate::source_progress::SourcePosition) {
         match self {
             Self::Text {

@@ -24,6 +24,7 @@ pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> 
         line_height: parent_style.line_height,
         text_transform: parent_style.text_transform,
         text_align: parent_style.text_align,
+        text_indent: parent_style.text_indent.clone(),
         white_space: parent_style.white_space,
         list_style_type: parent_style.list_style_type,
         list_style_position: parent_style.list_style_position,
