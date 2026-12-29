@@ -3,7 +3,10 @@
 //! fragments: #11-split-inline-block-range-not-in-union,
 //! #11-nested-inline-has-no-fragment, #11-inline-fragments-stop-at-first-column,
 //! #11-table-caption-inside-grid-box and #11-svg-layout-model still limit them.
-use super::*;
+use super::{
+    BoxModel, DomApiError, DomApiHandler, EcsDom, Entity, InlineClientRects, JsValue, Rect,
+    SessionCore,
+};
 use elidex_form_core::BoxTree;
 use elidex_plugin::{transform_math::apply_affine, Point};
 
@@ -23,13 +26,13 @@ fn project(matrix: &[f64; 6], rect: Rect) -> Fragment {
     // translated endpoints loses small sizes at large viewport offsets.
     let [a, b, c, d, tx, ty] = *matrix;
     let Point { x, y } = apply_affine(&[a, b, c, d, 0., 0.], rect.origin.to_f64());
-    let (w, h) = (f64::from(rect.size.width), f64::from(rect.size.height));
+    let (source_width, source_height) = (f64::from(rect.size.width), f64::from(rect.size.height));
     let span = |origin: f64, first: f64, second: f64| {
         let low = first.min(0.) + second.min(0.);
         (origin + low, first.abs() + second.abs())
     };
-    let (left, width) = span(x, a * w, c * h);
-    let (top, height) = span(y, b * w, d * h);
+    let (left, width) = span(x, a * source_width, c * source_height);
+    let (top, height) = span(y, b * source_width, d * source_height);
     ([left, top, width, height], [tx, ty])
 }
 

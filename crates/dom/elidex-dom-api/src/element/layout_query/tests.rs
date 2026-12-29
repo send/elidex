@@ -101,7 +101,7 @@ fn only_containing_boxes_scroll_a_box() {
         ("absolute in the page", in_page, 10),
     ] {
         dom.screen_layout_pass(|d| {
-            assert!(d.put_output(node, lb.clone(), elidex_ecs::Placement::Definitive))
+            assert!(d.put_output(node, lb.clone(), elidex_ecs::Placement::Definitive));
         });
         let rect = GetBoundingClientRect.invoke(node, &[], &mut SessionCore::new(), &mut dom);
         let want = JsValue::String(format!("0,{top},10,10").into());
@@ -586,7 +586,7 @@ fn lines_are_included_only_when_there_is_a_non_degenerate_rect() {
                 node,
                 InlineClientRects(lines),
                 elidex_ecs::Placement::Definitive
-            ))
+            ));
         });
         bounding_client_rect(&dom, node)
     };
