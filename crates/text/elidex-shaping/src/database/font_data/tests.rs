@@ -328,12 +328,12 @@ fn repeated_questions_in_a_populated_page_do_not_reopen_the_file() {
     assert_eq!(candidate.reads.load(Relaxed), 0);
 }
 
-fn table_offset(font: &[u8], tag: &[u8; 4]) -> usize {
+fn table_offset(font: &[u8], tag: [u8; 4]) -> usize {
     let record = font[12..]
         .as_chunks::<16>()
         .0
         .iter()
-        .find(|t| &t[..4] == tag)
+        .find(|t| t[..4] == tag)
         .unwrap();
     u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize
 }
@@ -341,7 +341,7 @@ fn table_offset(font: &[u8], tag: &[u8; 4]) -> usize {
 #[test]
 fn malformed_first_face_is_never_read_in_full() {
     let mut broken = LATIN.to_vec();
-    let at = table_offset(&broken, b"head") + 18;
+    let at = table_offset(&broken, *b"head") + 18;
     broken[at..at + 2].fill(0);
     let latin = TempFont::new("broken-head", &broken);
     let kana = TempFont::new("sound", KANA);
@@ -360,7 +360,7 @@ fn malformed_first_face_is_never_read_in_full() {
 #[test]
 fn changed_collection_is_excluded_for_all_indices_even_after_restoration() {
     let mut wider = LATIN.to_vec();
-    let at = table_offset(&wider, b"hmtx") + 4;
+    let at = table_offset(&wider, *b"hmtx") + 4;
     wider[at..at + 2].copy_from_slice(&900_u16.to_be_bytes());
     let original = collection(LATIN);
     for rename in [true, false] {
