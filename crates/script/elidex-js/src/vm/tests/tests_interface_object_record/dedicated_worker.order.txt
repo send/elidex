@@ -1,0 +1,259 @@
+AbortController.prototype: abort constructor
+AbortController: name prototype
+AbortSignal.prototype: aborted reason onabort throwIfAborted constructor
+AbortSignal: name prototype abort timeout any
+AnimationEvent.prototype: animationName elapsedTime pseudoElement constructor
+AnimationEvent: name prototype
+Attr.prototype: name ownerElement namespaceURI prefix localName specified value
+BeforeUnloadEvent.prototype: returnValue constructor
+BeforeUnloadEvent: name prototype
+Blob.prototype: size type slice text stream arrayBuffer constructor
+Blob: name prototype
+ByteLengthQueuingStrategy.prototype: size constructor
+ByteLengthQueuingStrategy: name prototype
+CDATASection.prototype: @@toStringTag
+Cache.prototype: match matchAll put delete keys constructor
+Cache: name prototype
+CacheStorage.prototype: open has delete keys match constructor
+CacheStorage: name prototype
+CanvasRenderingContext2D.prototype: save restore beginPath closePath moveTo lineTo rect arc fill stroke fillRect strokeRect clearRect translate rotate scale measureText getImageData putImageData createImageData fillStyle strokeStyle lineWidth globalAlpha canvas constructor
+CanvasRenderingContext2D: name prototype
+CharacterData.prototype: data length appendData insertData deleteData replaceData substringData nextElementSibling previousElementSibling before after replaceWith remove
+ClipboardEvent.prototype: clipboardData constructor
+ClipboardEvent: name prototype
+CloseEvent.prototype: wasClean code reason constructor
+CloseEvent: name prototype
+CompositionEvent.prototype: data constructor
+CompositionEvent: name prototype
+CountQueuingStrategy.prototype: size constructor
+CountQueuingStrategy: name prototype
+Crypto.prototype: getRandomValues randomUUID subtle constructor
+Crypto: name prototype
+CryptoKey.prototype: type extractable algorithm usages constructor
+CryptoKey: name prototype
+CustomEvent.prototype: detail constructor
+CustomEvent: name prototype
+DOMException.prototype: name message code constructor @@toStringTag
+DOMException: name prototype
+DOMRect.prototype: x y width height constructor
+DOMRect: name prototype fromRect
+DOMRectReadOnly.prototype: x y width height top right bottom left toJSON constructor
+DOMRectReadOnly: name prototype fromRect
+DOMStringList.prototype: length item contains constructor @@iterator
+DOMStringList: name prototype
+DOMStringMap.prototype: 
+DOMTokenList.prototype: length value item contains add remove toggle replace supports toString @@iterator
+DataTransfer.prototype: constructor dropEffect effectAllowed items files types getData setData clearData setDragImage
+DataTransfer: name prototype
+DataTransferItem.prototype: constructor kind type getAsString getAsFile
+DataTransferItem: name prototype
+DataTransferItemList.prototype: constructor length add remove clear @@iterator
+DataTransferItemList: name prototype
+DedicatedWorkerGlobalScope.prototype: queueMicrotask setTimeout setInterval clearTimeout clearInterval crypto postMessage close importScripts onerror onlanguagechange onoffline ononline onrejectionhandled onunhandledrejection navigator performance location self isSecureContext origin crossOriginIsolated indexedDB caches fetch structuredClone btoa atob
+DocumentFragment.prototype: getElementById prepend append replaceChildren firstElementChild lastElementChild children childElementCount querySelector querySelectorAll
+DocumentType.prototype: name publicId systemId before after replaceWith remove
+DragEvent.prototype: dataTransfer constructor
+DragEvent: name prototype
+Element.prototype: assignedSlot nextElementSibling previousElementSibling tagName id className attributes classList getAttribute setAttribute removeAttribute hasAttribute getAttributeNames toggleAttribute getAttributeNode setAttributeNode setAttributeNodeNS removeAttributeNode before after replaceWith remove prepend append replaceChildren firstElementChild lastElementChild children childElementCount querySelector querySelectorAll matches closest insertAdjacentElement insertAdjacentText getElementsByTagName getElementsByClassName attachShadow shadowRoot innerHTML outerHTML setHTMLUnsafe getHTML
+ErrorEvent.prototype: message filename lineno colno error constructor
+ErrorEvent: name prototype
+Event.prototype: type target srcElement currentTarget eventPhase bubbles cancelable defaultPrevented composed timeStamp composedPath stopPropagation stopImmediatePropagation preventDefault constructor
+Event: name prototype
+EventSource.prototype: readyState url withCredentials onopen onmessage onerror close constructor CONNECTING OPEN CLOSED
+EventSource: name prototype CONNECTING OPEN CLOSED
+EventTarget.prototype: addEventListener removeEventListener dispatchEvent
+File.prototype: name lastModified constructor
+File: name prototype
+FileList.prototype: length item constructor @@iterator
+FileList: name prototype
+FileReader.prototype: readyState result error onloadstart onprogress onload onloadend onerror onabort readAsText readAsArrayBuffer readAsDataURL readAsBinaryString abort constructor EMPTY LOADING DONE
+FileReader: name prototype EMPTY LOADING DONE
+FocusEvent.prototype: relatedTarget constructor
+FocusEvent: name prototype
+FormData.prototype: append delete get getAll has set forEach keys values entries constructor @@iterator
+FormData: name prototype
+FormDataEvent.prototype: formData constructor
+FormDataEvent: name prototype
+HTMLAnchorElement.prototype: origin protocol username password host hostname port pathname search hash rel download ping hreflang type referrerPolicy relList href toString target text
+HTMLAreaElement.prototype: rel origin protocol username password host hostname port pathname search hash href toString alt coords target download ping shape referrerPolicy relList
+HTMLBRElement.prototype: 
+HTMLBaseElement.prototype: href target
+HTMLBodyElement.prototype: onafterprint onbeforeprint onbeforeunload onhashchange onlanguagechange onmessage onmessageerror onoffline ononline onpagehide onpagereveal onpageshow onpageswap onpopstate onrejectionhandled onstorage onunhandledrejection onunload __a1LegacyHandlerProbe
+HTMLButtonElement.prototype: name value type formAction formEnctype formMethod formTarget disabled formNoValidate autofocus form labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity
+HTMLCanvasElement.prototype: getContext transferControlToOffscreen width height
+HTMLCollection.prototype: length item namedItem @@iterator
+HTMLDListElement.prototype: 
+HTMLDataElement.prototype: value
+HTMLDataListElement.prototype: options
+HTMLDetailsElement.prototype: open name
+HTMLDialogElement.prototype: open returnValue show showModal close
+HTMLDivElement.prototype: 
+HTMLElement.prototype: accessKey lang innerText outerText title dir autocapitalize inputMode enterKeyHint contentEditable hidden draggable translate spellcheck isContentEditable focus blur nonce autofocus tabIndex dataset style onabort onauxclick onbeforeinput onbeforematch onbeforetoggle onblur oncancel oncanplay oncanplaythrough onchange onclick onclose oncontextlost oncontextmenu oncontextrestored oncuechange ondblclick ondrag ondragend ondragenter ondragleave ondragover ondragstart ondrop ondurationchange onemptied onended onerror onfocus onformdata ongotpointercapture oninput oninvalid onkeydown onkeypress onkeyup onload onloadeddata onloadedmetadata onloadstart onlostpointercapture onmousedown onmouseenter onmouseleave onmousemove onmouseout onmouseover onmouseup onpause onplay onplaying onpointercancel onpointerdown onpointerenter onpointerleave onpointermove onpointerout onpointerover onpointerup onprogress onratechange onreset onresize onscroll onscrollend onsecuritypolicyviolation onseeked onseeking onselect onslotchange onstalled onsubmit onsuspend ontimeupdate ontoggle ontransitioncancel ontransitionend ontransitionrun ontransitionstart onvolumechange onwaiting onwheel oncopy oncut onpaste __a1LegacyHandlerProbe
+HTMLFieldSetElement.prototype: disabled name type form elements validity validationMessage willValidate checkValidity reportValidity setCustomValidity
+HTMLFormElement.prototype: action method enctype target name acceptCharset autocomplete rel encoding noValidate length elements submit requestSubmit reset checkValidity reportValidity
+HTMLHRElement.prototype: 
+HTMLHeadElement.prototype: 
+HTMLHeadingElement.prototype: 
+HTMLHtmlElement.prototype: 
+HTMLIFrameElement.prototype: src srcdoc name referrerPolicy allow width height loading sandbox allowFullscreen contentDocument contentWindow
+HTMLImageElement.prototype: alt src srcset sizes useMap crossOrigin referrerPolicy decoding loading fetchpriority isMap width height naturalWidth naturalHeight complete decode
+HTMLInputElement.prototype: name accept alt autocomplete dirName formAction formEnctype formMethod formTarget max min pattern placeholder step src disabled multiple readOnly required autofocus formNoValidate maxLength minLength size width height type value defaultValue checked defaultChecked indeterminate valueAsNumber valueAsDate form labels files list selectionStart selectionEnd selectionDirection select setSelectionRange setRangeText stepUp stepDown showPicker validity validationMessage willValidate checkValidity reportValidity setCustomValidity
+HTMLLIElement.prototype: value
+HTMLLabelElement.prototype: htmlFor control form
+HTMLLegendElement.prototype: form
+HTMLLinkElement.prototype: rel href media hreflang type integrity imageSrcset imageSizes as crossOrigin referrerPolicy fetchpriority disabled relList sizes sheet
+HTMLMapElement.prototype: name areas
+HTMLMenuElement.prototype: 
+HTMLMetaElement.prototype: name httpEquiv content charset media scheme
+HTMLMeterElement.prototype: value min max low high optimum labels
+HTMLOListElement.prototype: reversed start type
+HTMLOptGroupElement.prototype: disabled label
+HTMLOptionElement.prototype: disabled label value text defaultSelected selected index form
+HTMLOptionsCollection.prototype: add remove length selectedIndex
+HTMLOutputElement.prototype: htmlFor form name type defaultValue value labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity
+HTMLParagraphElement.prototype: 
+HTMLPictureElement.prototype: 
+HTMLPreElement.prototype: 
+HTMLProgressElement.prototype: value max position labels
+HTMLQuoteElement.prototype: cite
+HTMLScriptElement.prototype: src integrity crossOrigin referrerPolicy type fetchpriority async defer noModule text
+HTMLSelectElement.prototype: name autocomplete disabled multiple required autofocus size type form labels options length selectedOptions selectedIndex value item namedItem add remove validity validationMessage willValidate checkValidity reportValidity setCustomValidity
+HTMLSlotElement.prototype: name assign assignedNodes assignedElements
+HTMLSpanElement.prototype: 
+HTMLStyleElement.prototype: media type sheet
+HTMLTableCaptionElement.prototype: 
+HTMLTableCellElement.prototype: cellIndex colSpan rowSpan headers abbr scope
+HTMLTableColElement.prototype: span
+HTMLTableElement.prototype: caption tHead tFoot tBodies rows createTHead createTFoot createCaption createTBody deleteTHead deleteTFoot deleteCaption insertRow deleteRow
+HTMLTableRowElement.prototype: rowIndex sectionRowIndex cells insertCell deleteCell
+HTMLTableSectionElement.prototype: rows insertRow deleteRow
+HTMLTemplateElement.prototype: content
+HTMLTextAreaElement.prototype: name placeholder wrap dirName autocomplete disabled readOnly required autofocus cols rows maxLength minLength type form labels textLength defaultValue value selectionStart selectionEnd selectionDirection select setSelectionRange setRangeText validity validationMessage willValidate checkValidity reportValidity setCustomValidity
+HTMLTimeElement.prototype: dateTime
+HTMLTitleElement.prototype: text
+HTMLUListElement.prototype: 
+HashChangeEvent.prototype: oldURL newURL constructor
+HashChangeEvent: name prototype
+Headers.prototype: append set delete get has getSetCookie forEach keys values entries constructor @@iterator
+Headers: name prototype
+IDBCursor.prototype: direction key primaryKey source request advance continue continuePrimaryKey update delete constructor
+IDBCursor: name prototype
+IDBCursorWithValue.prototype: value constructor
+IDBCursorWithValue: name prototype
+IDBDatabase.prototype: name version objectStoreNames createObjectStore deleteObjectStore transaction close onabort onclose onerror onversionchange constructor
+IDBDatabase: name prototype
+IDBFactory.prototype: open deleteDatabase databases cmp constructor
+IDBFactory: name prototype
+IDBIndex.prototype: name keyPath unique multiEntry objectStore get getKey getAll getAllKeys getAllRecords count openCursor openKeyCursor constructor
+IDBIndex: name prototype
+IDBKeyRange.prototype: lower upper lowerOpen upperOpen includes constructor
+IDBKeyRange: name prototype only lowerBound upperBound bound
+IDBObjectStore.prototype: name keyPath autoIncrement indexNames transaction add put get getKey getAll getAllKeys getAllRecords delete clear count openCursor openKeyCursor index createIndex deleteIndex constructor
+IDBObjectStore: name prototype
+IDBOpenDBRequest.prototype: onupgradeneeded onblocked constructor
+IDBOpenDBRequest: name prototype
+IDBRecord.prototype: key primaryKey value constructor @@toStringTag
+IDBRecord: name prototype
+IDBRequest.prototype: readyState result error source transaction onsuccess onerror constructor
+IDBRequest: name prototype
+IDBTransaction.prototype: mode durability db error objectStoreNames objectStore commit abort oncomplete onerror onabort constructor
+IDBTransaction: name prototype
+IDBVersionChangeEvent.prototype: oldVersion newVersion constructor
+IDBVersionChangeEvent: name prototype
+ImageData.prototype: constructor
+ImageData: name prototype
+InputEvent.prototype: data isComposing inputType dataTransfer getTargetRanges constructor
+InputEvent: name prototype
+IntersectionObserver.prototype: observe unobserve disconnect takeRecords constructor
+IntersectionObserver: name prototype
+KeyboardEvent.prototype: key code location ctrlKey shiftKey altKey metaKey repeat isComposing constructor
+KeyboardEvent: name prototype
+MessageEvent.prototype: data origin lastEventId source ports constructor
+MessageEvent: name prototype
+MouseEvent.prototype: screenX screenY clientX clientY ctrlKey shiftKey altKey metaKey button buttons relatedTarget movementX movementY constructor
+MouseEvent: name prototype
+MutationObserver.prototype: observe disconnect takeRecords constructor
+MutationObserver: name prototype
+NamedNodeMap.prototype: length item getNamedItem setNamedItem removeNamedItem getNamedItemNS setNamedItemNS removeNamedItemNS @@iterator
+Node.prototype: parentNode parentElement firstChild lastChild nextSibling previousSibling childNodes nodeType nodeName isConnected baseURI ownerDocument nodeValue textContent hasChildNodes contains appendChild removeChild insertBefore replaceChild cloneNode isSameNode getRootNode isEqualNode compareDocumentPosition normalize
+NodeFilter: FILTER_ACCEPT FILTER_REJECT FILTER_SKIP SHOW_ALL SHOW_ELEMENT SHOW_ATTRIBUTE SHOW_TEXT SHOW_CDATA_SECTION SHOW_ENTITY_REFERENCE SHOW_ENTITY SHOW_PROCESSING_INSTRUCTION SHOW_COMMENT SHOW_DOCUMENT SHOW_DOCUMENT_TYPE SHOW_DOCUMENT_FRAGMENT SHOW_NOTATION
+NodeIterator.prototype: nextNode previousNode detach root whatToShow filter referenceNode pointerBeforeReferenceNode constructor
+NodeIterator: name prototype
+NodeList.prototype: length item forEach @@iterator
+OffscreenCanvas.prototype: getContext convertToBlob width height constructor
+OffscreenCanvas: name prototype
+OffscreenCanvasRenderingContext2D.prototype: save restore beginPath closePath moveTo lineTo rect arc fill stroke fillRect strokeRect clearRect translate rotate scale measureText fillStyle strokeStyle lineWidth globalAlpha canvas constructor
+OffscreenCanvasRenderingContext2D: name prototype
+PageTransitionEvent.prototype: persisted constructor
+PageTransitionEvent: name prototype
+PointerEvent.prototype: pointerId width height pressure tangentialPressure tiltX tiltY twist altitudeAngle azimuthAngle pointerType isPrimary getCoalescedEvents getPredictedEvents constructor
+PointerEvent: name prototype
+PopStateEvent.prototype: state constructor
+PopStateEvent: name prototype
+ProgressEvent.prototype: lengthComputable loaded total constructor
+ProgressEvent: name prototype
+PromiseRejectionEvent.prototype: promise reason constructor
+PromiseRejectionEvent: name prototype
+Range.prototype: setStart setEnd setStartBefore setStartAfter setEndBefore setEndAfter collapse selectNode selectNodeContents compareBoundaryPoints cloneRange cloneContents extractContents deleteContents insertNode surroundContents detach isPointInRange comparePoint intersectsNode toString createContextualFragment startContainer startOffset endContainer endOffset collapsed commonAncestorContainer START_TO_START START_TO_END END_TO_END END_TO_START constructor
+Range: name prototype START_TO_START START_TO_END END_TO_END END_TO_START
+ReadableStream.prototype: locked cancel constructor getReader
+ReadableStream: name prototype
+ReadableStreamDefaultController.prototype: desiredSize enqueue close error constructor
+ReadableStreamDefaultController: name prototype
+ReadableStreamDefaultReader.prototype: closed read releaseLock cancel constructor
+ReadableStreamDefaultReader: name prototype
+Request.prototype: method url headers body bodyUsed redirect mode credentials cache clone constructor text json arrayBuffer blob
+Request: name prototype
+ResizeObserver.prototype: observe unobserve disconnect constructor
+ResizeObserver: name prototype
+Response.prototype: status ok statusText url type headers body bodyUsed redirected clone constructor text json arrayBuffer blob
+Response: name prototype error redirect json
+Selection.prototype: getRangeAt addRange removeRange removeAllRanges empty collapse setPosition collapseToStart collapseToEnd extend setBaseAndExtent selectAllChildren deleteFromDocument containsNode toString anchorNode anchorOffset focusNode focusOffset isCollapsed rangeCount type direction constructor
+Selection: name prototype
+ShadowRoot.prototype: host mode delegatesFocus slotAssignment clonable serializable innerHTML setHTMLUnsafe getHTML
+StaticRange.prototype: startContainer startOffset endContainer endOffset collapsed isValid constructor
+StaticRange: name prototype
+SubmitEvent.prototype: submitter constructor
+SubmitEvent: name prototype
+SubtleCrypto.prototype: digest generateKey importKey exportKey sign verify encrypt decrypt deriveBits deriveKey wrapKey unwrapKey constructor
+SubtleCrypto: name prototype
+Text.prototype: wholeText assignedSlot splitText @@toStringTag
+TextDecoder.prototype: encoding fatal ignoreBOM decode constructor
+TextDecoder: name prototype
+TextEncoder.prototype: encoding encode encodeInto constructor
+TextEncoder: name prototype
+ToggleEvent.prototype: oldState newState constructor
+ToggleEvent: name prototype
+Touch.prototype: constructor identifier target clientX clientY screenX screenY pageX pageY radiusX radiusY rotationAngle force
+Touch: name prototype
+TouchEvent.prototype: touches targetTouches changedTouches altKey metaKey ctrlKey shiftKey constructor
+TouchEvent: name prototype
+TouchList.prototype: constructor length item @@iterator
+TouchList: name prototype
+TransitionEvent.prototype: propertyName elapsedTime pseudoElement constructor
+TransitionEvent: name prototype
+TreeWalker.prototype: parentNode firstChild lastChild nextSibling previousSibling nextNode previousNode root whatToShow filter currentNode constructor
+TreeWalker: name prototype
+UIEvent.prototype: view detail constructor
+UIEvent: name prototype
+URL.prototype: href origin protocol username password host hostname port pathname search hash searchParams toString toJSON constructor
+URL: name prototype canParse parse
+URLSearchParams.prototype: size append delete get getAll has set sort toString forEach keys values entries constructor @@iterator
+URLSearchParams: name prototype
+ValidityState.prototype: valueMissing typeMismatch patternMismatch tooShort tooLong rangeUnderflow rangeOverflow stepMismatch badInput customError valid
+WebAssembly.Global.prototype: value valueOf constructor
+WebAssembly.Global: name prototype
+WebAssembly.Instance.prototype: exports constructor
+WebAssembly.Instance: name prototype
+WebAssembly.Memory.prototype: buffer grow constructor
+WebAssembly.Memory: name prototype
+WebAssembly.Module.prototype: constructor
+WebAssembly.Module: name prototype exports imports customSections
+WebAssembly.Table.prototype: length get set grow constructor
+WebAssembly.Table: name prototype
+WebAssembly: validate compile instantiate Module Instance Memory Table Global CompileError LinkError RuntimeError
+WebSocket.prototype: readyState url protocol extensions bufferedAmount binaryType onopen onmessage onerror onclose send close constructor CONNECTING OPEN CLOSING CLOSED
+WebSocket: name prototype CONNECTING OPEN CLOSING CLOSED
+WheelEvent.prototype: deltaX deltaY deltaZ deltaMode DOM_DELTA_PIXEL DOM_DELTA_LINE DOM_DELTA_PAGE constructor
+WheelEvent: name prototype DOM_DELTA_PIXEL DOM_DELTA_LINE DOM_DELTA_PAGE
+globalThis: undefined NaN Infinity parseInt parseFloat isNaN isFinite encodeURI decodeURI encodeURIComponent decodeURIComponent globalThis Error EvalError RangeError ReferenceError SyntaxError TypeError URIError AggregateError Object Function Array WeakMap WeakSet Map Set Math JSON String Number Date Boolean RegExp Symbol console BigInt Promise CanvasRenderingContext2D ImageData OffscreenCanvas OffscreenCanvasRenderingContext2D CSS MutationObserver ResizeObserver IntersectionObserver Range StaticRange TreeWalker NodeIterator NodeFilter Selection SubtleCrypto CryptoKey Crypto WebSocket EventSource onmessage onmessageerror name Event CustomEvent UIEvent MouseEvent KeyboardEvent FocusEvent InputEvent PromiseRejectionEvent ErrorEvent HashChangeEvent PopStateEvent AnimationEvent TransitionEvent CloseEvent SubmitEvent FormDataEvent ToggleEvent CompositionEvent ClipboardEvent ProgressEvent BeforeUnloadEvent MessageEvent WheelEvent PageTransitionEvent PointerEvent DragEvent Touch TouchList TouchEvent DataTransfer DataTransferItem DataTransferItemList DOMException DOMRectReadOnly DOMRect AbortSignal AbortController IDBRequest IDBOpenDBRequest IDBDatabase IDBTransaction IDBObjectStore IDBIndex IDBCursor IDBCursorWithValue IDBKeyRange IDBRecord IDBFactory IDBVersionChangeEvent Headers Request Response ArrayBuffer Blob File FileList DOMStringList FileReader Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array BigInt64Array BigUint64Array DataView TextEncoder TextDecoder Cache CacheStorage URLSearchParams FormData URL ReadableStream ReadableStreamDefaultController ReadableStreamDefaultReader CountQueuingStrategy ByteLengthQueuingStrategy WebAssembly __a1LegacyProbe __a1LegacyAccessorProbe
