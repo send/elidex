@@ -12,6 +12,14 @@ pub(crate) struct HtmlLikeComments {
     read: bool,
 }
 
+#[cfg(feature = "engine")]
+impl HtmlLikeComments {
+    const NONE: Self = Self {
+        #[cfg(feature = "compat-webapi")]
+        read: false,
+    };
+}
+
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 impl HtmlLikeComments {
     /// §B.1.1 does not allow them "when parsing source text using the goal
@@ -39,8 +47,7 @@ impl HtmlLikeComments {
 /// has a line terminator before the body.
 #[cfg(feature = "engine")]
 pub(crate) fn body_begins_with_close_comment(body: &str) -> bool {
-    let options = CompileOptions::not_installed();
-    let mut lexer = Lexer::new(body, HtmlLikeComments::of(ProgramKind::Script, options));
+    let mut lexer = Lexer::new(body, HtmlLikeComments::NONE);
     let saw_newline = lexer.skip_whitespace_and_comments();
     !saw_newline && lexer.source[lexer.pos..].starts_with(b"-->")
 }
