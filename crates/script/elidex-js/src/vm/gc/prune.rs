@@ -607,7 +607,7 @@ impl VmInner {
                 if let Some(handle) = self
                     .network_handle
                     .as_ref()
-                    .or_else(|| hd.standalone_realtime.get())
+                    .or(self.standalone_client.as_ref())
                 {
                     for conn_id in dead_ws_conns {
                         let _ = handle.send(

@@ -801,6 +801,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 network_handle: None,
                 #[cfg(feature = "engine")]
+                standalone_client: None,
+                #[cfg(feature = "engine")]
                 idb_backend: None,
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),

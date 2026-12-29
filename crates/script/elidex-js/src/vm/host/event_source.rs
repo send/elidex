@@ -282,14 +282,12 @@ fn native_event_source_constructor(
     // the reverse map when `dispatch_realtime_event` routes the
     // event).
     let conn_id = {
+        let conn_id = ctx.vm.submission_client().alloc_sse_conn_id();
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
                 "Failed to construct 'EventSource': VM is not bound to a HostData session",
             )
         })?;
-        let conn_id = hd
-            .realtime_client(ctx.vm.network_handle.as_deref())
-            .alloc_sse_conn_id();
         hd.event_source_states.insert(
             inst_id,
             EventSourceState {

@@ -40,12 +40,22 @@ use super::blob::resolve_promise_sync;
 use super::fetch::{create_response_from_net, filter_reply, FetchDestination};
 
 impl VmInner {
+    /// Allocate the local reply channel only when a request needs it.
+    pub(in crate::vm) fn submission_client(&mut self) -> &elidex_net::broker::NetworkHandle {
+        if let Some(handle) = &self.network_handle {
+            return handle;
+        }
+        self.standalone_client.get_or_insert_with(|| {
+            std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected())
+        })
+    }
+
     pub(in crate::vm) fn realtime_handle(
         &self,
     ) -> Option<&std::rc::Rc<elidex_net::broker::NetworkHandle>> {
         self.network_handle
             .as_ref()
-            .or_else(|| self.host_data.as_deref()?.standalone_realtime.get())
+            .or(self.standalone_client.as_ref())
     }
 
     /// Drain pending fetch replies from the installed
@@ -331,9 +341,10 @@ impl VmInner {
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
         let mut promises = Vec::with_capacity(self.pending_fetches.len());
+        let client = self.realtime_handle().cloned();
         for (fetch_id, FetchDestination::Promise(promise)) in self.pending_fetches.drain() {
             // Best effort: `false` from a handle without a broker.
-            if let Some(handle) = &self.network_handle {
+            if let Some(handle) = &client {
                 let _ = handle.cancel_fetch(fetch_id);
             }
             promises.push(promise);
