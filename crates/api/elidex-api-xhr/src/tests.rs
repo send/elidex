@@ -713,3 +713,16 @@ fn submission_starts_the_timeout_and_first_progress_interval() {
     assert!(x.chunk(id, vec![1], 149).take().is_none());
     assert!(x.chunk(id, vec![2], 150).take().is_some());
 }
+
+#[test]
+fn no_deadline_before_submission() {
+    let mut x = Machine::default();
+    let _ = open(&mut x, "GET");
+    let _ = x.set_timeout(20);
+    let (_, c) = x.send::<Error>(|| Ok(None)).unwrap().take().unwrap();
+    let (Action::Start { id, .. }, _) = x.resume(c, 1).take().unwrap() else {
+        panic!()
+    };
+    assert!(x.timers().next().is_none());
+    assert_eq!(x.submitted(id, 100).unwrap().deadline, 120);
+}

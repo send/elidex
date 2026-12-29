@@ -261,3 +261,17 @@ fn response_pool_exhaustion_distinguishes_empty() {
         vm.inner.well_known.empty
     );
 }
+
+#[test]
+fn xhr_json_getter_rejects_exhausted_keys_and_values() {
+    for body in [r#""unseen-content-91234""#, r#"{"unseen-key-91234":42}"#] {
+        let (mut vm, route) = started("GET");
+        vm.eval("x.responseType='json'").unwrap();
+        vm.inner
+            .receive_xhr(route, Some(reply(Some(body.as_bytes()))));
+        vm.inner.settle_tasks_and_reactions();
+        vm.inner.strings.intern(body);
+        vm.inner.strings.simulate_full_pool();
+        check(&mut vm, "x.response===null && x.response===null");
+    }
+}

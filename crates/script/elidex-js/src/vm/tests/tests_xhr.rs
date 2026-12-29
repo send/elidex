@@ -705,3 +705,19 @@ fn xhr_form_data_and_empty_bodies() {
         }
     }
 }
+
+#[test]
+fn xhr_interface_member_order() {
+    for worker in [false, true] {
+        let mut vm = realm(worker);
+        assert!(eval_bool(
+            &mut vm,
+            r#"
+            var ctor=Reflect.ownKeys(XMLHttpRequest),proto=Reflect.ownKeys(XMLHttpRequest.prototype);
+            ctor.indexOf("prototype")<ctor.indexOf("UNSENT") &&
+            proto.slice(proto.indexOf("open"),proto.indexOf("abort")+1).join()==="open,setRequestHeader,send,abort" &&
+            proto.indexOf("DONE")<proto.indexOf("constructor")
+        "#
+        ));
+    }
+}
