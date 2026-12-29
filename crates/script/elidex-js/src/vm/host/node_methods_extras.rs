@@ -138,13 +138,13 @@ pub(super) fn native_node_compare_document_position(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     use super::attr_proto::{attribute_relation, Relation};
-    if let Some(value) = attribute_relation(ctx, this, args, Relation::Position)? {
-        return Ok(value);
-    }
     use elidex_ecs::{
         DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
         DOCUMENT_POSITION_PRECEDING,
     };
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Position)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Number(f64::from(
             DOCUMENT_POSITION_DISCONNECTED

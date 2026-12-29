@@ -399,26 +399,6 @@ impl DomApiHandler for IsEqualNode {
     }
 }
 
-#[cfg(test)]
-mod normalize_failure {
-    use super::*;
-    use elidex_ecs::Attributes;
-
-    #[test]
-    fn normalize_failed_removal_keeps_parent_version_and_session() {
-        let mut dom = EcsDom::new();
-        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
-        let outside = dom.create_text_ownerless_fixture("");
-        let mut session = SessionCore::new();
-        let frame = NormalizeFrame::new(&dom, parent);
-        let version = dom.inclusive_descendants_version(parent);
-        assert!(!frame.remove_text(&mut dom, &mut session, outside));
-        assert_eq!(dom.inclusive_descendants_version(parent), version);
-        assert!(dom.get_parent(outside).is_none());
-        assert!(session.take_notify_records().is_empty());
-    }
-}
-
 /// DOM §4.4 compareDocumentPosition steps 4–10 for distinct nodes.
 /// An attribute uses its owner for tree order. The caller orders detached
 /// nodes by stable wrapper identity when there is no owner.
@@ -465,4 +445,24 @@ pub fn compare_with_attributes(
         position &= !HAS;
     }
     Some(position)
+}
+
+#[cfg(test)]
+mod normalize_failure {
+    use super::*;
+    use elidex_ecs::Attributes;
+
+    #[test]
+    fn normalize_failed_removal_keeps_parent_version_and_session() {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let outside = dom.create_text_ownerless_fixture("");
+        let mut session = SessionCore::new();
+        let frame = NormalizeFrame::new(&dom, parent);
+        let version = dom.inclusive_descendants_version(parent);
+        assert!(!frame.remove_text(&mut dom, &mut session, outside));
+        assert_eq!(dom.inclusive_descendants_version(parent), version);
+        assert!(dom.get_parent(outside).is_none());
+        assert!(session.take_notify_records().is_empty());
+    }
 }
