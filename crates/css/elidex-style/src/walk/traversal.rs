@@ -32,6 +32,12 @@ struct Frame {
 }
 
 impl Frame {
+    // Only a host installs its own index, after storing its sheet. Inherited
+    // and outer scopes point farther up the stack. Children leave first.
+    // Only a successfully expanded slot extends the consecutive forwarding
+    // suffix, so every frame read by slot_rules also has a slot scope.
+    // Check the writers with
+    // git grep -nE 'child_scope|outer:|forwarding|frame.shadow|stack\.(push|pop)' -- crates/css/elidex-style/src/walk/traversal.rs
     fn shadow(&self) -> &Shadow {
         self.shadow
             .as_deref()
@@ -126,7 +132,8 @@ fn enter(
         .map_or(0, |f| f.forwarding);
     // CSS Shadow 1 §4.1: intermediate slots get their own style. Only the
     // terminal subject and its pseudos need the collected slot rules.
-    let slots = if slot_scope.is_some() {
+    let element = dom.is_element(entity);
+    let slots = if slot_scope.is_some() || !element {
         Vec::new()
     } else {
         slot_rules(stack, origins)
@@ -155,7 +162,7 @@ fn enter(
         complete: true,
         valid_tail: true,
     };
-    if dom.is_element(entity) {
+    if element {
         state.effective_parent = child_display(frame.style.display, state.effective_parent);
     }
     state.ctx = ctx;

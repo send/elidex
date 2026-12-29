@@ -18,9 +18,11 @@ fn shadow_css_joins_units_before_projection() {
 #[test]
 fn shadow_css_preserves_source_order_across_nested_containers() {
     let mut dom = EcsDom::new();
-    let mut nested = dom.create_element_ownerless_fixture("style", Attributes::default());
+    let mut nested = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let first = dom.create_element_ownerless_fixture("style", Attributes::default());
+    assert!(dom.append_child(nested, first));
     let text = dom.create_text_ownerless_fixture("a{}");
-    assert!(dom.append_child(nested, text));
+    assert!(dom.append_child(first, text));
     for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
         let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
         assert!(dom.append_child(parent, nested));
