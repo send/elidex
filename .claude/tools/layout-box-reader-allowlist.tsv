@@ -84,6 +84,7 @@ import	crates/dom/elidex-a11y/src/tree.rs	use elidex_plugin::LayoutBox;
 pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.get::<&LayoutBox>(entity)
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	LayoutBox {
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	let lb = LayoutBox {
+import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::BoxModel;
 import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
 producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
@@ -129,7 +130,7 @@ producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_e
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
 import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector, WritingModeContext};
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {
-import	crates/layout/elidex-layout-table/src/helpers.rs	BorderCollapse, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect,
+import	crates/layout/elidex-layout-table/src/helpers.rs	BorderCollapse, BoxSizing, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox,
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
 import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, LayoutBox, Point,
 producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {

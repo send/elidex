@@ -50,8 +50,8 @@ pub use components::{
     CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl, ElementState, IframeData,
     ImageData, InColumn, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle,
     IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace, NodeKind,
-    OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState, ShadowRoot,
-    ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
+    NonAtomicInlineBox, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, SrcdocReferrerSource, TagType, TextContent,
     TopLevelCreationUrl,
 };
 pub use dom::equality::{

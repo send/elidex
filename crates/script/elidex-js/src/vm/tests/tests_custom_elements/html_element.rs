@@ -125,7 +125,7 @@ fn define_accepts_deep_class_extends_chain() {
 
 #[test]
 fn instanceof_post_upgrade_via_parser_baked() {
-    // [C1] §3.2.3 step 14 + D-17b §6 pre-publication invariant —
+    // [C1] §3.2.3 step 14 —
     // after upgrade the wrapper's prototype chain reaches
     // `MyEl.prototype`, so `instanceof MyEl` returns true.
     let out = run_then_read(
@@ -140,7 +140,7 @@ fn instanceof_post_upgrade_via_parser_baked() {
 
 #[test]
 fn callback_this_dot_helper_method_resolves() {
-    // [C1] §3.2.3 step 14 + D-17b §6 pre-publication — the wrapper
+    // [C1] §3.2.3 step 14 — the wrapper
     // has `MyEl.prototype` in its chain after upgrade, so
     // `this.helper()` inside a lifecycle callback reaches the
     // class-declared method (Copilot D-17 R6 #1 / R12 #1 closure).

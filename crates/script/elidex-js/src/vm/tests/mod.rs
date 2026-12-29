@@ -205,6 +205,7 @@ mod tests_iteration_environment;
 mod tests_iterator_close;
 mod tests_json;
 mod tests_json_shortcut_date;
+mod tests_layout_metrics;
 mod tests_legacy_delete;
 mod tests_legacy_global_assignment;
 #[cfg(feature = "engine")]

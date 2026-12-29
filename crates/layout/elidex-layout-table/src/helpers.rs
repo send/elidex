@@ -6,11 +6,12 @@
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_layout_block::intrinsic::{cell_content_sizes, Stated};
 use elidex_layout_block::{
-    FormattingDispatch, ItemContext, LayoutEnv, LayoutInput, PercentageBasis, UsedAssignment,
+    inline_pb, sanitize_border, sanitize_padding, FormattingDispatch, ItemContext, LayoutEnv,
+    LayoutInput, PercentageBasis, UsedAssignment,
 };
 use elidex_plugin::{
-    BorderCollapse, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect,
-    TableLayout, WritingModeContext,
+    BorderCollapse, BoxSizing, ComputedStyle, CssSize, Dimension, Display, EdgeSizes, LayoutBox,
+    Point, Rect, TableLayout, WritingModeContext,
 };
 
 use crate::algo::{
@@ -326,11 +327,34 @@ pub(crate) fn is_fixed(style: &ComputedStyle, flow: WritingModeContext, resolves
     style.table_layout == TableLayout::Fixed && !auto
 }
 
+/// The outer width that a cell of the first row specifies for a fixed table (CSS Tables 3 §3.8.3).
+/// `box-sizing` puts the padding and border around a length or in it; percentages of padding count
+/// as 0 (`#11-cell-percentage-padding-not-in-column-widths`). A percentage ignores both (§3.9.3.1),
+/// and with `collapse` a length does, a gap (`#11-collapsed-border-half-used-inconsistently`).
+fn specified_cell_width(
+    style: &ComputedStyle,
+    flow: WritingModeContext,
+    available: Option<f32>,
+    collapse: bool,
+) -> ColumnWidth {
+    let width = resolve_width(inline_width(style, flow).0, available).specified();
+    let ColumnWidth::Length(px) = width else {
+        return width;
+    };
+    let edges = inline_pb(&flow, &sanitize_padding(style), &sanitize_border(style));
+    ColumnWidth::Length(match style.box_sizing {
+        _ if collapse => px,
+        BoxSizing::ContentBox => px + edges,
+        BoxSizing::BorderBox => px.max(edges),
+    })
+}
+
 /// The sum of the column widths that the first row and `columns` specify for a fixed table (CSS
 /// Tables 3 §3.8.3). A percentage is none here, although §3.8.3 has it of a definite table width.
-/// Collapsed borders are not taken off (`#11-collapsed-border-half-used-inconsistently`).
+/// `collapse` is as in [`specified_cell_width`]; the halves of the borders are not taken off here.
 pub(crate) fn fixed_sum(
     dom: &EcsDom,
+    collapse: bool,
     flow: WritingModeContext,
     cells: &[CellInfo],
     columns: &[Column],
@@ -339,7 +363,7 @@ pub(crate) fn fixed_sum(
     let first_row: Vec<CellInfo> = first_row.cloned().collect();
     let width = |cell: &CellInfo| {
         let style = elidex_layout_block::get_style(dom, cell.entity);
-        resolve_width(inline_width(&style, flow).0, None).specified()
+        specified_cell_width(&style, flow, None, collapse)
     };
     let widths: Vec<ColumnWidth> = first_row.iter().map(width).collect();
     let columns: Vec<ColumnWidth> = columns.iter().map(|column| column.fixed).collect();
@@ -374,8 +398,9 @@ pub(crate) fn compute_column_widths(
         let first_row_explicit: Vec<ColumnWidth> = first_row
             .iter()
             .map(|&(i, _)| {
-                let (width, _) = inline_width(&cell_styles[i], params.cell_flow);
-                let raw = resolve_width(width, Some(available_for_cols)).specified();
+                let style = &cell_styles[i];
+                let available = Some(available_for_cols);
+                let raw = specified_cell_width(style, params.cell_flow, available, is_collapse);
                 // In the collapsing border model, subtract collapsed border half-widths
                 // from explicit cell widths (CSS 2.1 §17.6.2, F-4 fix).
                 if is_collapse {

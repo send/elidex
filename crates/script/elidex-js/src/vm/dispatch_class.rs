@@ -131,8 +131,7 @@ impl VmInner {
     /// and [`Self::construct_synchronous`] (the `super(...)` /
     /// invoke_upgrade path) call — and, through its target-only form
     /// [`Self::bound_chain_target`], by the predicate
-    /// [`super::construct_admission::is_constructor`] and by the
-    /// TypedArray resolver (`vm/host/typed_array_static.rs`), so the
+    /// [`super::construct_admission::is_constructor`], so the
     /// depth limit is applied by one piece of code. Keeping the logic
     /// in one place ensures
     /// `new BoundCtor()` and `class B extends BoundCtor { ... }` /

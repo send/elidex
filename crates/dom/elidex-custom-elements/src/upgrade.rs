@@ -12,8 +12,8 @@
 //!    has begun or unregistered definitions, and to retrieve the
 //!    `constructor_id` + `observed_attributes`.
 //! 2. Calls [`begin_upgrade`], which queues the element's first reactions.
-//! 3. Performs the engine-bound steps (constructor.prototype Object
-//!    validation, element-wrapper allocation, `ctx.vm.call`).
+//! 3. Performs the engine-bound steps (element-wrapper allocation, the
+//!    construction).
 //! 4. Ends with [`finalize_success`] / [`finalize_failure`].
 
 use elidex_ecs::{Attributes, CloneScope, EcsDom, Entity, TagType};

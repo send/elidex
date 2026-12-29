@@ -641,20 +641,16 @@ fn e13b_the_assigned_object_survives_a_collection_in_the_callback() {
     }
 }
 
-/// A bound constructor can have a `prototype` getter. Its object is held by
-/// nothing until the upgrade gives it to the element's wrapper, which does not
-/// exist yet: the element comes from the parser. `super()` replaces the
-/// wrapper's prototype, so the constructor reads the marker before it.
+/// The element comes from the parser, so the upgrade makes its wrapper, and the
+/// construction result is compared with it (HTML §4.13.5 step 11.4).
 #[test]
-fn e13c_the_prototype_from_a_getter_survives_a_collection_in_the_upgrade() {
+fn e13c_the_element_survives_a_collection_in_the_upgrade() {
     let script = "document.body.innerHTML = '<x-g></x-g>'; \
-         const C = (class extends HTMLElement { constructor() { \
-             fill(); globalThis.v = document.body.firstChild.marker; super(); } }).bind(null); \
-         Object.setPrototypeOf(C, HTMLElement); \
-         Object.defineProperty(C, 'prototype', { get() { \
-             const p = Object.create(HTMLElement.prototype); \
-             p.marker = 'kept'; return p; } }); \
-         ARM; customElements.define('x-g', C); String(v)";
+         const C = class extends HTMLElement { constructor(...rest) { \
+             fill(); super(); this.marker = rest.length === 0 ? 'kept' : 'rest'; } }; \
+         ARM; customElements.define('x-g', C); \
+         globalThis.v = document.body.firstChild; \
+         v instanceof C ? v.marker : 'not upgraded'";
     on_page(|vm| {
         vm.eval(JUNK).expect("junk");
         assert_eq!(read(vm, &script.replace("ARM", "")), "kept", "control");
