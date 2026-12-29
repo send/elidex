@@ -146,9 +146,27 @@ pub struct Machine {
     flights: Vec<Flight>,
     response: Option<Response>,
     received: Vec<u8>,
+    #[cfg(test)]
+    exhaust: bool,
 }
 
 impl Machine {
+    // Exercise the real try_reserve failure path with a capacity overflow.
+    fn reservation(&self, amount: usize) -> usize {
+        #[cfg(test)]
+        if self.exhaust {
+            return usize::MAX;
+        }
+        amount
+    }
+
+    /// XHR §3.5.6 request error steps 1–3.
+    fn request_error(&mut self) {
+        self.state = State::Done;
+        self.sending = false;
+        self.clear_response();
+    }
+
     #[must_use]
     pub fn state(&self) -> State {
         self.state
@@ -220,9 +238,7 @@ impl Machine {
     pub fn abort(&mut self) -> Step {
         let stop = self.stop();
         if self.sending || matches!(self.state, State::HeadersReceived | State::Loading) {
-            self.sending = false;
-            self.clear_response();
-            self.state = State::Done;
+            self.request_error();
             if let Some(id) = stop {
                 return Step::new(Action::Stop(id), Next::AbortEvents);
             }

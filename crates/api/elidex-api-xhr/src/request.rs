@@ -82,11 +82,16 @@ impl Machine {
             }
         }
         let generation = self.generation.checked_add(1).ok_or(Error::Capacity)?;
+        let mut owned = String::new();
+        owned
+            .try_reserve(self.reservation(method.len()))
+            .map_err(|_| Error::Capacity)?;
+        owned.push_str(method);
         let stop = self.stop();
         self.generation = generation;
         self.sending = false;
         self.request = Some(Request {
-            method: method.to_owned(),
+            method: owned,
             url,
             headers: Vec::new(),
             body: None,
@@ -116,13 +121,7 @@ impl Machine {
     ) -> Result<(), Error> {
         let used = self.header_bytes;
         let request = self.editable()?;
-        let mut bytes = value;
-        while let [b' ' | b'\t' | b'\r' | b'\n', rest @ ..] = bytes {
-            bytes = rest;
-        }
-        while let [rest @ .., b' ' | b'\t' | b'\r' | b'\n'] = bytes {
-            bytes = rest;
-        }
+        let bytes = &value[elidex_api_fetch::normalized_header_range(value)];
         // The Fetch predicates inspect ASCII delimiters. Keep the original bytes for delivery.
         let mut view = String::new();
         view.try_reserve(bytes.len().checked_mul(2).ok_or(Error::Capacity)?)

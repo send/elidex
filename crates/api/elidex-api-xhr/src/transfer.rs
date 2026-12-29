@@ -124,9 +124,7 @@ impl Machine {
         } else {
             return None;
         };
-        self.sending = false;
-        self.state = State::Done;
-        self.clear_response();
+        self.request_error();
         Some(Self::error_events(why, false))
     }
 
@@ -156,6 +154,7 @@ impl Machine {
 
     /// XHR §3.5.6 step 11.9.10. Only deliver after ReadBody.
     pub fn chunk(&mut self, id: u64, bytes: Vec<u8>, now: u64) -> Step {
+        let amount = self.reservation(bytes.len());
         let Some(reader) = self
             .flights
             .iter_mut()
@@ -167,7 +166,7 @@ impl Machine {
         if self.received.is_empty() {
             self.received = bytes;
         } else {
-            if self.received.try_reserve(bytes.len()).is_err() {
+            if self.received.try_reserve(amount).is_err() {
                 return Step::new(Action::Capacity, Next::CapacityFailure);
             }
             self.received.extend(bytes);
@@ -226,10 +225,8 @@ impl Machine {
                     reader: None,
                 };
                 let timer = f.timer(self.timeout);
-                if self.flights.try_reserve(1).is_err() {
-                    self.sending = false;
-                    self.clear_response();
-                    self.state = State::Done;
+                if self.flights.try_reserve(self.reservation(1)).is_err() {
+                    self.request_error();
                     return Step::new(Action::Capacity, Next::StartFailed);
                 }
                 self.controller = Some(id);

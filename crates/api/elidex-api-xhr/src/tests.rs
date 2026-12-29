@@ -1,5 +1,7 @@
 use super::*;
 
+mod sequences;
+
 fn url() -> Url {
     Url::parse("https://example.test/a").unwrap()
 }
@@ -408,34 +410,13 @@ fn chunk_notification_survives_abort_or_open() {
             assert_eq!(log, failure(Failure::Abort));
         }
         let step = x.resume(c, 60);
-        let state = x.state();
+        let state = if abort { State::Unsent } else { State::Opened };
         assert_eq!(
             events_at(&mut x, step, 60),
             [(Event::Progress, state, u64::from(abort), 1)]
         );
         assert!(x.end_body(id).take().is_none());
     }
-}
-
-#[test]
-fn final_progress_resend_retains_controller() {
-    let (mut x, id) = transfer();
-    read(&mut x, id, None);
-    let c = dispatched(x.end_body(id), Event::Progress);
-    let new = resend(&mut x, 20);
-    let c = dispatched(x.resume(c, 20), Event::ReadyStateChange);
-    let c = dispatched(x.resume(c, 20), Event::Load);
-    let (Action::Stop(old), after_stop) = x.abort().take().unwrap() else {
-        panic!()
-    };
-    assert_eq!(old, new);
-    assert!(x.resume(after_stop, 20).take().is_none());
-    assert_eq!(x.state(), State::Unsent);
-    let step = x.resume(c, 20);
-    assert_eq!(
-        events_at(&mut x, step, 20),
-        [(Event::LoadEnd, State::Unsent, 0, 0)]
-    );
 }
 
 #[test]
@@ -456,10 +437,20 @@ fn overlapping_reads_keep_their_lengths_and_share_received_bytes() {
             );
         }
         for id in [first, second] {
+            let state = if id == first {
+                State::Loading
+            } else {
+                State::Done
+            };
             let step = x.end_body(id);
             assert_eq!(
-                events_at(&mut x, step, 71)[2],
-                (Event::Load, State::Done, 2, 3)
+                events_at(&mut x, step, 71),
+                [
+                    (Event::Progress, state, 2, 3),
+                    (Event::ReadyStateChange, State::Done, 0, 0),
+                    (Event::Load, State::Done, 2, 3),
+                    (Event::LoadEnd, State::Done, 2, 3),
+                ]
             );
             x.fetch_done(id);
             x.release(id);
@@ -513,105 +504,27 @@ fn a_deadline_only_consumes_its_source() {
         if restart {
             let new = resend(&mut x, 110);
             let _ = x.set_timeout(0);
-            assert!(x.fire_timer(old).take().is_none());
             let _ = x.set_timeout(100);
             assert_eq!(x.timers().collect::<Vec<_>>(), [timer(&x, new)]);
         }
         let c = dispatched(x.resume(c, 110), Event::LoadEnd);
         assert!(x.resume(c, 110).take().is_none());
+        assert!(x.fire_timer(old).take().is_none());
         if !restart {
             let step = x.receive(b, response(None), true);
-            assert_eq!(events_at(&mut x, step, 111)[3].0, Event::Load);
+            assert_eq!(
+                events_at(&mut x, step, 111),
+                [
+                    (Event::ReadyStateChange, State::HeadersReceived, 0, 0),
+                    (Event::Progress, State::HeadersReceived, 0, 0),
+                    (Event::ReadyStateChange, State::Done, 0, 0),
+                    (Event::Load, State::Done, 0, 0),
+                    (Event::LoadEnd, State::Done, 0, 0),
+                ]
+            );
             assert_eq!(x.response().unwrap().status, 404);
         }
     }
-}
-
-#[test]
-fn leaving_headers_does_not_set_done() {
-    let (mut x, a, b) = nested();
-    let c = dispatched(x.receive(b, response(None), false), Event::ReadyStateChange);
-    let new = resend(&mut x, 20);
-    let _ = x.set_timeout(1);
-    assert!(x.resume(c, 20).take().is_none());
-    assert!(x.fail(a, false).take().is_none());
-    let reservation = timer(&x, b);
-    terminate(&mut x, reservation, new, 20);
-    assert_eq!(x.retire().count(), 2);
-}
-
-#[test]
-fn delayed_deadlines_use_the_controller_at_delivery() {
-    for success in [true, false] {
-        let (mut x, a, b) = nested();
-        let _ = x.set_timeout(10);
-        let reservation = timer(&x, b);
-        let step = if success {
-            x.receive(a, response(None), true)
-        } else {
-            x.fail(a, false)
-        };
-        let log = events_at(&mut x, step, 23);
-        assert_eq!(
-            log[log.len() - 2].0,
-            if success {
-                Event::Load
-            } else {
-                Event::Failed(Failure::Network)
-            }
-        );
-        let current = if success { a } else { resend(&mut x, 23) };
-        terminate(&mut x, reservation, current, 23);
-        assert!(x.fire_timer(reservation).take().is_none());
-    }
-}
-
-#[test]
-fn a_late_timer_after_loadstart_targets_the_outer_send() {
-    let mut x = Machine::default();
-    let _ = x.set_timeout(10);
-    let _ = open(&mut x, "GET");
-    let outer = dispatched(x.send::<Error>(|| Ok(None)).unwrap(), Event::LoadStart);
-    let b = resend(&mut x, 10);
-    let reservation = timer(&x, b);
-    let (Action::Start { id: a, .. }, _) = x.resume(outer, 31).take().unwrap() else {
-        panic!()
-    };
-    assert_ne!(a, b);
-    terminate(&mut x, reservation, a, 31);
-}
-
-#[test]
-fn close_reads_the_current_response_after_done() {
-    let (mut x, a, b) = nested();
-    read(&mut x, b, Some(1));
-    assert!(x.chunk(b, vec![1], 20).take().is_none());
-    x.fetch_done(b);
-    let mut later = response(Some(3));
-    later.status = 201;
-    let c = dispatched(x.receive(a, later, false), Event::ReadyStateChange);
-    assert!(matches!(
-        x.resume(c, 21).take(),
-        Some((Action::ReadBody(_), _))
-    ));
-    let step = x.end_body(b);
-    assert_eq!(
-        events_at(&mut x, step, 22)[2],
-        (Event::Load, State::Done, 1, 3)
-    );
-    assert_eq!(x.response().unwrap().status, 201);
-}
-
-#[test]
-fn close_handles_the_error_of_a_reopened_request() {
-    let (mut x, _, b) = nested();
-    read(&mut x, b, None);
-    let c = dispatched(x.chunk(b, vec![1], 60), Event::ReadyStateChange);
-    let c = dispatched(x.resume(c, 60), Event::Progress);
-    let _ = resend(&mut x, 60);
-    assert!(x.resume(c, 60).take().is_none());
-    let step = x.end_body(b);
-    assert_eq!(events_at(&mut x, step, 61), failure(Failure::Network));
 }
 
 #[test]
