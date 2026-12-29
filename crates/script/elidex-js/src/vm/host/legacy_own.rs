@@ -328,6 +328,22 @@ pub(in crate::vm) fn descriptor(
     Ok(Some(prop))
 }
 
+/// Web IDL §3.9.2 and ECMA-262 §10.1.9.2. For an inherited index,
+/// Set only needs the descriptor's writability. Never fetch the item.
+pub(in crate::vm) fn index_for_set(
+    vm: &mut VmInner,
+    id: ObjectId,
+    index: usize,
+) -> Result<Option<Property>, VmError> {
+    let kind = &vm.get_object(id).kind;
+    if !supports(kind) || named_only(kind) || index >= prefix(vm, id)?.0 {
+        return Ok(None);
+    }
+    let mut prop = Property::data(JsValue::Undefined);
+    prop.writable = indexed_setter(vm, id)?.is_some();
+    Ok(Some(prop))
+}
+
 /// The `<select>` behind the object's indexed setter, if it has one. A released
 /// collection throws, and an unbound one has none. VM-defined.
 fn indexed_setter(vm: &VmInner, id: ObjectId) -> Result<Option<Entity>, VmError> {
