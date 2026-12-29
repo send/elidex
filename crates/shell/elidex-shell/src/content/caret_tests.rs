@@ -9,6 +9,7 @@ use super::test_support::{build_test_content_state, by_id, eval, user_key, Brows
 use super::user_activation_tests::move_to_thread;
 use super::{event_handlers, scroll, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
+use crate::screen_list::ShowCursor;
 use crate::PipelineResult;
 
 const CSS: &str = "body { margin: 0 } \
@@ -324,30 +325,36 @@ fn a_press_in_a_frame_has_client_coordinates_in_the_viewport_of_the_frame() {
 /// `clientX` and `clientY` are doubles, and 100.1 is not an f32.
 #[test]
 fn a_press_in_a_frame_keeps_the_precision_of_its_client_coordinates() {
-    let (mut state, _browser) = setup(
-        "<iframe id=frame style='position: absolute; left: 100px; top: 100px; width: 400px; \
-         height: 200px; border: 0' srcdoc=\"<!doctype html><body style='margin: 0'>\
-         <div id=f style='height: 100px'></div>\"></iframe>",
-    );
-    let frame = by_id(&state.pipeline, "frame");
-    let origin = content_box(&state.pipeline, frame).origin;
-    assert_eq!(origin, Point::new(100., 100.));
-    eval(
-        frame_pipeline(&mut state, frame),
-        "document.getElementById('f').addEventListener('mousedown', function (e) { \
-         this.title = e.clientX + ' ' + e.clientY });",
-    );
-    let client_point = Point::new(100.1_f64, 130.7);
-    let click = MouseClickEvent {
-        client_point,
-        ..event(client_point.to_f32(), 0, false)
-    };
-    event_handlers::handle_click(&mut state, &click);
-    eval(
-        frame_pipeline(&mut state, frame),
-        "const seen = document.getElementById('f').title, expected = (100.1 - 100) + ' ' + (130.7 - 100); \
-         if (seen !== expected) throw Error(seen);",
-    );
+    // The f32 next to 100.1 is not the one next to 300.1, less 200.
+    for left in [100_i16, -200] {
+        let (mut state, _browser) = setup(&format!(
+            "<iframe id=frame style='position: absolute; left: {left}px; top: 100px; \
+             width: 400px; height: 200px; border: 0' srcdoc=\"<!doctype html>\
+             <body style='margin: 0'><div id=f style='height: 100px'></div>\"></iframe>",
+        ));
+        let frame = by_id(&state.pipeline, "frame");
+        let origin = content_box(&state.pipeline, frame).origin;
+        assert_eq!(origin, Point::new(f32::from(left), 100.));
+        eval(
+            frame_pipeline(&mut state, frame),
+            "document.getElementById('f').addEventListener('mousedown', function (e) { \
+             this.title = e.clientX + ' ' + e.clientY });",
+        );
+        let client_point = Point::new(100.1_f64, 130.7);
+        let click = MouseClickEvent {
+            client_point,
+            ..event(client_point.to_f32(), 0, false)
+        };
+        event_handlers::handle_click(&mut state, &click);
+        eval(
+            frame_pipeline(&mut state, frame),
+            &format!(
+                "const seen = document.getElementById('f').title, \
+                 expected = (100.1 - ({left})) + ' ' + (130.7 - 100); \
+                 if (seen !== expected) throw Error(seen);"
+            ),
+        );
+    }
 }
 
 #[test]
@@ -433,6 +440,8 @@ fn press_on_every_path(script: &str, check: impl Fn(&mut PipelineResult)) {
     eval(&mut thread.pipeline, &script);
     let point = after(field(&thread.pipeline));
     iframe::dispatch_click_in_pipeline(&mut thread.pipeline, &event(point, 0, false));
+    // The thread updates its document at the end of the turn.
+    crate::re_render(&mut thread.pipeline);
     check(&mut thread.pipeline);
 }
 
@@ -535,4 +544,61 @@ fn the_scroll_of_a_control_keeps_its_cursor_inside() {
     assert!(offset(&state) < end);
     user_key(&mut state, "Home");
     assert_eq!(offset(&state), 0.);
+}
+
+/// Listeners can change the width of the control and its selection after the press put the
+/// cursor. The scroll follows from what they left, on every path.
+#[test]
+fn the_painted_cursor_is_inside_the_control_that_the_listeners_left() {
+    // The left and the right edge of the cursor in the control, and its scroll.
+    let caret = |pipeline: &PipelineResult| {
+        assert_eq!(
+            pipeline.dom.world().query::<&ShowCursor>().iter().count(),
+            0
+        );
+        let f = by_id(pipeline, "f");
+        let caret = elidex_render::text_field_caret(&pipeline.dom, &pipeline.font_db, f).unwrap();
+        let scroll = read(pipeline, |control| control.scroll_offset_x);
+        (caret.left - scroll, caret.right - scroll, scroll)
+    };
+    for event in ["mousedown", "focus"] {
+        let script =
+            format!("f.addEventListener('{event}', () => f.setAttribute('style', 'width: 40px'));");
+        press_on_every_path(&script, |pipeline| {
+            assert_eq!(cursor(pipeline), 9);
+            assert_eq!(field(pipeline).size.width, 40.);
+            let (left, right, scroll) = caret(pipeline);
+            assert!(
+                left >= 0. && right <= 40.01 && scroll > 0.,
+                "{event}: {right}"
+            );
+        });
+    }
+    press_on_every_path(
+        "f.addEventListener('mousedown', () => f.setAttribute('style', 'width: 40px')); \
+         f.addEventListener('focus', () => f.setSelectionRange(0, 0));",
+        |pipeline| {
+            assert_eq!(cursor(pipeline), 0);
+            assert_eq!(caret(pipeline).2, 0.);
+        },
+    );
+}
+
+#[test]
+fn a_control_without_a_box_is_not_scrolled_later() {
+    for change in [
+        "f.setAttribute('style', 'display: none')",
+        "f.type = 'checkbox'",
+    ] {
+        press_on_every_path(
+            &format!("f.addEventListener('focus', () => {{ {change} }});"),
+            |pipeline| {
+                assert_eq!(
+                    pipeline.dom.world().query::<&ShowCursor>().iter().count(),
+                    0
+                );
+                assert_eq!(read(pipeline, |control| control.scroll_offset_x), 0.);
+            },
+        );
+    }
 }

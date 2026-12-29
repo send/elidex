@@ -9,6 +9,7 @@ use elidex_script_session::DispatchEvent;
 
 use crate::app::hover::{apply_hover_diff, collect_hover_chain, update_element_state};
 use crate::ipc::ModifierState;
+use crate::screen_list::ShowCursor;
 
 use elidex_dom_api::focus::current_focus;
 
@@ -356,12 +357,11 @@ pub(super) fn handle_key(
 
         if control_info.is_some_and(FormControlKind::is_text_control) {
             handle_key_text(state, target, key, code, mods);
+            let world = state.pipeline.dom.world_mut();
+            let _ = world.insert_one(target, ShowCursor);
         } else {
             handle_key_widget(state, target, key, control_info);
         }
-
-        // Update scroll_offset_x to keep caret visible in single-line text inputs (M-12).
-        caret::update_scroll_offset(&mut state.pipeline, target);
     }
 
     state.page_changed();
@@ -771,11 +771,12 @@ pub(super) fn try_route_click_to_iframe(
         .unwrap_or_default();
 
     // The content box of the element is the viewport of the frame.
-    let point = elidex_plugin::Point::new(hit.point.x - origin.x, hit.point.y - origin.y);
+    let (at, origin) = (hit.point.to_f64(), origin.to_f64());
+    let point = elidex_plugin::Point::new(at.x - origin.x, at.y - origin.y);
     let local_click = crate::ipc::MouseClickEvent {
-        point,
+        point: point.to_f32(),
         // The same mapping, but what `click.point` lost by its rounding to f32 stays.
-        client_point: point.to_f64() + (click.client_point - click.point.to_f64()),
+        client_point: point + (click.client_point - click.point.to_f64()),
         button: click.button,
         mods: click.mods,
         // Pass through the parent's placement seq. The child iframe is a separate

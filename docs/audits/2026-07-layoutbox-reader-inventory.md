@@ -175,7 +175,7 @@ are in the **`elidex-js` host closures** — this is the current live observer-g
 | `elidex-js/.../host/resize_observer.rs:405` (`size_fn`) | get<&LayoutBox> → `.content_rect_local()`, `.border_box().size` | RO contentRect + borderBoxSize | screen-post-layout | pending-migration | C-3d |
 | `elidex-layout/src/layout/mod.rs` `content_extent` | **walk of the document root's flat tree**, `get::<&LayoutBox>` → `.border_box()` | scroll-extent (max far edge, skip display:none) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/scroll.rs:236` `scroll_offset_for_fragment` | get<&LayoutBox> → `.border_box()` | URL-fragment nav scroll target | screen-post-layout | pending-migration | C-3d |
-| `elidex-shell/.../content/caret.rs` `update_scroll_offset` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
+| `elidex-shell/src/screen_list.rs` `scroll_to_cursors` | get<&LayoutBox> → `.content.size.width` | single-line text caret tracking | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/event_handlers.rs` `try_route_click_to_iframe` | get<&LayoutBox> → `.content.origin` | iframe click-routing offset (hit point → point in the viewport of the frame) | screen-post-layout | pending-migration | C-3d |
 | `elidex-shell/.../content/iframe/lifecycle.rs:267` `check_lazy_iframes` | get<&LayoutBox> → `.content.origin`/`.size` | lazy-iframe viewport-proximity (200px margin) | screen-post-layout | pending-migration | C-3d |
 
@@ -414,7 +414,7 @@ WHATWG HTML §7.4.6.4 step 3 substep 5 = cssom-view "scroll a target into view")
 dom-api ScrollIntoView** — decided **once** (seed 9). 7 **identity/lifetime** none. 8 **transform-basis**
 scroll target position → pre-transform (uncited).
 
-### C-3d — shell caret tracking (`caret.rs`, `update_scroll_offset`)
+### C-3d — shell caret tracking (`screen_list.rs`, `scroll_to_cursors`)
 
 1 **frame** frame-agnostic `content.size.width`. 2 **phase** screen-post-layout. 3 **boxless**
 box-absent → `None` → skip. 4 **source-vs-routing** N=1 (form controls are not multicol) →

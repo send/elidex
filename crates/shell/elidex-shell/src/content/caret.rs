@@ -1,12 +1,12 @@
-//! The text entry cursor of a text control: where a press puts it, and the scroll of the
-//! control that keeps it in view.
+//! Where a press puts the text entry cursor of a text control. The next
+//! display list has the control scrolled to it.
 
 use elidex_ecs::Entity;
-use elidex_form::{FormControlKind, FormControlState};
+use elidex_form::FormControlState;
 use elidex_layout::HitTestResult;
-use elidex_plugin::LayoutBox;
 
 use crate::ipc::MouseClickEvent;
+use crate::screen_list::ShowCursor;
 use crate::PipelineResult;
 
 /// Whether the press goes on to the cursor and then the focus after the dispatch of
@@ -55,36 +55,6 @@ pub(super) fn place_on_mousedown(
             fcs.set_cursor(position);
         }
     }
-    update_scroll_offset(pipeline, control);
+    let _ = pipeline.dom.world_mut().insert_one(control, ShowCursor);
     true
-}
-
-/// Scroll a single-line text control so that its caret is inside it, and no further than
-/// the end of its text.
-pub(super) fn update_scroll_offset(pipeline: &mut PipelineResult, control: Entity) {
-    let dom = &mut pipeline.dom;
-    let is_single_line = dom
-        .world()
-        .get::<&FormControlState>(control)
-        .is_ok_and(|fcs| FormControlKind::is_single_line_text(fcs.kind));
-    if !is_single_line {
-        return;
-    }
-    let Ok(width) = dom
-        .world()
-        .get::<&LayoutBox>(control)
-        .map(|layout| layout.content.size.width)
-    else {
-        return;
-    };
-    let Some(caret) = elidex_render::text_field_caret(dom, &pipeline.font_db, control) else {
-        return;
-    };
-    if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(control) {
-        fcs.scroll_offset_x = fcs
-            .scroll_offset_x
-            .max(caret.right - width)
-            .min(caret.left)
-            .clamp(0., (caret.line_right - width).max(0.));
-    }
 }

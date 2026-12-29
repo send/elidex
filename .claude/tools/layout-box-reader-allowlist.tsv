@@ -156,8 +156,6 @@ pending-migration:C-3d	crates/script/elidex-js/src/vm/host/resize_observer.rs	le
 pending-migration:C-4	crates/script/elidex-js/src/vm/test_helpers.rs	..LayoutBox::default()
 pending-migration:C-4	crates/script/elidex-js/src/vm/test_helpers.rs	let lb = LayoutBox {
 import	crates/script/elidex-js/src/vm/test_helpers.rs	use elidex_plugin::{EventPayload, EventPhase, LayoutBox, Rect};
-pending-migration:C-3d	crates/shell/elidex-shell/src/content/caret.rs	.get::<&LayoutBox>(control)
-import	crates/shell/elidex-shell/src/content/caret.rs	use elidex_plugin::LayoutBox;
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/event_handlers.rs	.get::<&elidex_plugin::LayoutBox>(hit_entity)
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/iframe/lifecycle.rs	.get::<&elidex_plugin::LayoutBox>(entity)
 pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	let border_box = dom.world().get::<&LayoutBox>(element).ok()?.border_box();
@@ -168,4 +166,6 @@ test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	.get:
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	let cell = p.dom.world().get::<&LayoutBox>(child).unwrap();
 test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	p.dom.world().get::<&LayoutBox>(child).is_ok(),
 import	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	use elidex_plugin::{LayoutBox, Point};
+pending-migration:C-3d	crates/shell/elidex-shell/src/screen_list.rs	.get::<&LayoutBox>(control)
+import	crates/shell/elidex-shell/src/screen_list.rs	use elidex_plugin::LayoutBox;
 test	crates/tools/elidex-wpt/src/harness.rs	use elidex_plugin::BoxModel;
