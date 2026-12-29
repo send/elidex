@@ -133,6 +133,12 @@ impl Step {
     }
 }
 
+#[derive(Debug)]
+struct CurrentResponse {
+    metadata: Response,
+    null_body: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Machine {
     state: State,
@@ -145,8 +151,7 @@ pub struct Machine {
     sending: bool,
     timed_out: bool,
     flights: Vec<Flight>,
-    response: Option<Response>,
-    null_body: bool,
+    response: Option<CurrentResponse>,
     override_mime: Option<elidex_plugin::MimeType>,
     received: Vec<u8>,
     // Tests inject usize::MAX to exercise actual try_reserve failures.
@@ -185,7 +190,7 @@ impl Machine {
     }
     #[must_use]
     pub fn response(&self) -> Option<&Response> {
-        self.response.as_ref()
+        self.response.as_ref().map(|current| &current.metadata)
     }
     #[must_use]
     pub fn received(&self) -> &[u8] {

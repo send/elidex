@@ -140,8 +140,10 @@ impl Machine {
         if self.index(id).is_none() {
             return Step::idle();
         }
-        self.response = Some(response);
-        self.null_body = null_body;
+        self.response = Some(crate::CurrentResponse {
+            metadata: response,
+            null_body,
+        });
         if let Some(step) = self.handle_errors(false) {
             return step;
         }
@@ -150,7 +152,7 @@ impl Machine {
     }
 
     fn total(&self) -> u64 {
-        self.response.as_ref().and_then(|r| r.length).unwrap_or(0)
+        self.response().and_then(|r| r.length).unwrap_or(0)
     }
 
     /// XHR §3.5.6 step 11.9.10. Only deliver after ReadBody.

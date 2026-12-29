@@ -60,8 +60,7 @@ impl Machine {
 
     /// XHR §3.6, get a response MIME type.
     fn response_mime(&self) -> MimeType {
-        self.response
-            .as_ref()
+        self.response()
             .and_then(|r| {
                 MimeType::extract(
                     r.headers
@@ -87,7 +86,7 @@ impl Machine {
     /// when another transfer has appended bytes to the received buffer.
     #[must_use]
     pub fn response_bytes(&self) -> Option<&[u8]> {
-        (self.response.is_some() && !self.null_body).then_some(self.received())
+        (!self.response.as_ref()?.null_body).then_some(self.received())
     }
 
     /// XHR §3.6, get a text response and get a final encoding. The binding

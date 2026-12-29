@@ -647,7 +647,7 @@ fn response_fields_use_legacy_uppercase_order_and_preserve_bytes() {
 #[test]
 fn xml_declaration_only_applies_to_empty_response_type() {
     let mut x = Machine::default();
-    open(&mut x, "GET");
+    let _ = open(&mut x, "GET");
     let (id, _, _) = start(&mut x);
     read(&mut x, id, None);
     let xml = b"<?xml version='1.0' encoding='windows-1252'?><r>\xe9";
@@ -673,7 +673,7 @@ fn override_label_precedes_lookup_and_bom_precedes_fallback() {
     ] {
         let mut x = Machine::default();
         x.override_mime_type(mime).unwrap();
-        open(&mut x, "GET");
+        let _ = open(&mut x, "GET");
         let (id, _, _) = start(&mut x);
         let mut r = response(None);
         r.headers.push((
@@ -694,7 +694,7 @@ fn override_label_precedes_lookup_and_bom_precedes_fallback() {
 #[test]
 fn null_body_hides_bytes_from_another_transfer() {
     let mut x = Machine::default();
-    open(&mut x, "HEAD");
+    let _ = open(&mut x, "HEAD");
     let (id, _, _) = start(&mut x);
     let _ = x.receive(id, response(Some(42)), true);
     x.received.push(b'x');
