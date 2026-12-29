@@ -14,6 +14,7 @@ mod anon_wrapping;
 mod border_collapse;
 mod box_model;
 mod col_span;
+mod column_group;
 mod fragmentation;
 mod height_sizing;
 mod inline_table;

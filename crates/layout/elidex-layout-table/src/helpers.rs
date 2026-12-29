@@ -136,8 +136,8 @@ pub(crate) fn collect_col_info(
             Display::TableColumnGroup => {
                 let group_start = col_idx;
                 let group = resolve_col_width(&child_style, Column::default(), available_for_cols);
-                let mut col_child = dom.get_first_child(child);
-                while let Some(cc) = col_child {
+                // CSS Display 3 §2.5 and CSS Shadow 1 §4.1 apply inside a column group too.
+                for cc in elidex_layout_block::composed_children_flat(dom, child) {
                     if col_idx >= num_cols {
                         break;
                     }
@@ -153,7 +153,6 @@ pub(crate) fn collect_col_info(
                             }
                         }
                     }
-                    col_child = dom.get_next_sibling(cc);
                 }
                 // If the colgroup has no col children, apply its span attribute.
                 if col_idx == group_start {

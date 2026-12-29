@@ -74,7 +74,6 @@ _HELPERS = "crates/layout/elidex-layout-block/src/"
 KNOWN_MEMBERS = (
     # Stream ordinary children. On hosts and assigned slots recover generated siblings only until BX-3.
     ("raw-child", _HELPERS + "positioned/mod.rs", "let mut physical = dom.children_iter(parent);"),
-    ("raw-child", "crates/layout/elidex-layout-table/src/helpers.rs", "let mut col_child = dom.get_first_child(child);"),
     ("is-root", "crates/layout/elidex-layout-flex/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout-grid/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout-multicol/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
