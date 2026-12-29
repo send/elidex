@@ -143,6 +143,9 @@ const ABSTRACT: Recipe = NoInstance("every instance is of an interface that inhe
 
 pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     // DOM, Web IDL, Geometry
+    ("EventTarget", Any("new EventTarget()")),
+    // The unpublished global scope interfaces inherit this name.
+    ("constructor", Any("new globalThis.constructor()")),
     ("AbortController", Any("new AbortController()")),
     ("AbortSignal", Any("new AbortController().signal")),
     ("DOMException", Any("new DOMException('m', 'DataError')")),
@@ -350,12 +353,9 @@ pub(super) fn of_interface(interface: PlatformInterface) -> (Realm, Recipe) {
         | I::DOMException
         | I::DOMRect
         | I::DOMRectReadOnly
+        | I::EventTarget
         | I::ImageData => listed(Realm::Window),
         I::Clients => listed(Realm::ServiceWorker),
-        I::EventTarget => (
-            Realm::Window,
-            NoInstance("the VM does not give script its constructor"),
-        ),
         I::History => window("history"),
         I::IntersectionObserverEntry => (
             Realm::Window,

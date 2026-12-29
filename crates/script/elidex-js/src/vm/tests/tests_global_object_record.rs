@@ -162,7 +162,7 @@ const SCOPE_OPERATIONS: &str = "queueMicrotask setTimeout setInterval clearTimeo
 
 /// Interfaces and namespaces every kind of global exposes, and is given.
 const EVERY_SCOPE: &str =
-    "AbortController AbortSignal CustomEvent Event CloseEvent ErrorEvent EventSource \
+    "AbortController AbortSignal CustomEvent Event EventTarget CloseEvent ErrorEvent EventSource \
     ImageData MessageEvent OffscreenCanvas OffscreenCanvasRenderingContext2D \
     PromiseRejectionEvent Blob File FileList FileReader ByteLengthQueuingStrategy \
     CountQueuingStrategy ReadableStream ReadableStreamDefaultController \

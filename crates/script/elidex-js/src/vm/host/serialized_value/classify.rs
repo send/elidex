@@ -148,6 +148,8 @@ pub(in crate::vm::host) fn classify(kind: &ObjectKind) -> CloneKind {
         // attribute); both throw DataCloneError (StructuredSerializeInternal step 21).
         ObjectKind::DomParser => CloneKind::Unclonable("DOMParser"),
         ObjectKind::XmlSerializer => CloneKind::Unclonable("XMLSerializer"),
+        // DOM §2.7 EventTarget has no [Serializable] declaration.
+        ObjectKind::EventTarget => CloneKind::Unclonable("EventTarget"),
         // CSSOM-View §4.3 — `Screen` is a live per-window singleton, not
         // [Serializable]; StructuredSerializeInternal step 21 throws DataCloneError. Without
         // this arm the accessor-only Ordinary object would clone to `{}`

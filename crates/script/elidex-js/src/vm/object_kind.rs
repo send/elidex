@@ -855,6 +855,9 @@ pub enum ObjectKind {
     /// `TextEncoder` precedent).
     #[cfg(feature = "engine")]
     Screen,
+    /// DOM §2.7 standalone target. Listener storage is keyed by object ID.
+    #[cfg(feature = "engine")]
+    EventTarget,
     /// `VisualViewport` singleton (CSSOM-View §12.1) — a non-Node
     /// `EventTarget` (chains `VisualViewport.prototype →
     /// EventTarget.prototype`).  Payload-free: the geometry attributes
@@ -1703,7 +1706,8 @@ impl ObjectKind {
     pub(crate) fn is_non_node_event_target(&self) -> bool {
         matches!(
             self,
-            Self::AbortSignal
+            Self::EventTarget
+                | Self::AbortSignal
                 | Self::IdbRequest
                 | Self::IdbTransaction
                 | Self::IdbDatabase

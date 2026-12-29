@@ -1,10 +1,4 @@
-//! PR3 C0: `EventTarget.prototype` intrinsic tests.
-//!
-//! Verifies that the prototype is allocated during `register_globals()` and
-//! that it exposes the three interface methods as own data properties.
-//! Functional testing of the methods themselves arrives in PR3 C5+ (first
-//! green path) once `create_element_wrapper` (C2) and listener dispatch
-//! (C5) are in place.
+//! The shared EventTarget prototype, feature exposure and binding lifetime.
 
 use super::super::value::{JsValue, ObjectKind, PropertyKey, PropertyValue};
 use super::super::Vm;
@@ -69,4 +63,57 @@ fn event_target_prototype_chains_to_object_prototype() {
         vm.inner.object_prototype,
         "EventTarget.prototype → Object.prototype chain broken"
     );
+}
+
+#[cfg(not(feature = "engine"))]
+#[test]
+fn event_target_stubs_do_not_publish_a_constructor() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        vm.eval("'EventTarget' in globalThis").unwrap(),
+        JsValue::Boolean(false)
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn event_target_keeps_listener_and_intrinsic_across_rebind() {
+    use super::super::test_helpers::bind_vm;
+    let mut session = elidex_script_session::SessionCore::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut vm = Vm::new();
+    // SAFETY: both bindings borrow the same live session and DOM exclusively.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        "globalThis.hits = 0;
+        globalThis.held = new EventTarget();
+        globalThis.cb = () => hits++;
+        held.addEventListener('x', cb);
+        delete globalThis.EventTarget;",
+    )
+    .unwrap();
+    vm.unbind();
+    vm.inner.collect_garbage();
+    // SAFETY: same session and DOM, still exclusively available.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(
+        vm.eval(
+            "held.dispatchEvent(new Event('x'));
+        held.removeEventListener('x', cb);
+        held.dispatchEvent(new Event('x'));
+        hits === 1 && held.constructor === document.constructor &&
+        held.constructor.prototype === Object.getPrototypeOf(held) &&
+        new held.constructor() instanceof held.constructor"
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
 }

@@ -749,6 +749,8 @@ pub(super) fn trace_work_list(
             // via `VmInner::screen_instance` (mark-roots step). S5-2.
             #[cfg(feature = "engine")]
             ObjectKind::Screen => {}
+            #[cfg(feature = "engine")]
+            ObjectKind::EventTarget => {}
             // `VisualViewport` is a payload-free singleton: its geometry
             // derives from the VM-global `ViewportState`, so the trace step has
             // nothing to fan out (the `DOMParser` precedent; its
