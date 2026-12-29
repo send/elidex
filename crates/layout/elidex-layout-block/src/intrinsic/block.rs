@@ -29,7 +29,7 @@ pub(super) fn run_content_sizes(
     env: &LayoutEnv<'_>,
     line: &mut IndentLine,
     atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
-) -> inline::measure::MeasuredRun {
+) -> IntrinsicSizes {
     let (items, ..) =
         inline::collect_inline_items(dom, children, parent_style, parent, None, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
@@ -263,7 +263,7 @@ impl BlockWalk<'_, '_> {
         let full = env.deeper();
         let reference = self.reference;
         let mut next_direct = 0;
-        let measured = run_content_sizes(
+        let mut sizes = run_content_sizes(
             dom,
             run,
             self.style,
@@ -285,36 +285,12 @@ impl BlockWalk<'_, '_> {
                 intrinsic_contribution(dom, atomic, flow, reference, env)
             },
         );
-        let mut sizes = measured.sizes;
         if self.has_block_child {
-            // The floor estimates edges omitted by the inline measure. Only
-            // its excess over the unindented run is extra space. Reapplying
-            // the indent to each child would restart the first line, and
-            // comparing natural floors to indented widths loses negative indents.
-            let mut floor = IntrinsicSizes::default();
             for &child in run {
-                if let Some(child_floor) = self.inline_box_floor(dom, child) {
-                    floor = largest(floor, child_floor);
+                if let Some(floor) = self.inline_box_floor(dom, child) {
+                    sizes = largest(sizes, floor);
                 }
             }
-            let with_floor = |used: f32, natural: f32, lower: f32| {
-                if used == natural {
-                    used.max(lower)
-                } else {
-                    used + (lower - natural).max(0.)
-                }
-            };
-            sizes.min_content = with_floor(
-                sizes.min_content,
-                measured.natural.min_content,
-                floor.min_content,
-            );
-            sizes.max_content = with_floor(
-                sizes.max_content,
-                measured.natural.max_content,
-                floor.max_content,
-            )
-            .max(sizes.min_content);
         }
         sizes
     }
@@ -323,7 +299,7 @@ impl BlockWalk<'_, '_> {
     /// run: its padding, border and margins on the run's inline axis plus the sizes of its own
     /// items with atomics counted zero. It reads no sizing property of the element.
     fn inline_box_floor(&self, dom: &mut EcsDom, child: Entity) -> Option<IntrinsicSizes> {
-        let style = crate::try_get_style(dom, child)?;
+        let mut style = crate::try_get_style(dom, child)?;
         if inline::inline_child(dom, child, &style) == inline::InlineChild::Atomic {
             return None;
         }
@@ -336,6 +312,9 @@ impl BlockWalk<'_, '_> {
             padding.vertical() + border.vertical() + margin.vertical()
         };
         let own = crate::composed_children_flat(dom, child);
+        // The floor measures the inline's own content without the block's
+        // indentation. Line-box PR-1b will replace it with edge advances.
+        style.text_indent = elidex_plugin::TextIndent::default();
         let mut first = IndentLine::First;
         let content = run_content_sizes(
             dom,
@@ -345,8 +324,7 @@ impl BlockWalk<'_, '_> {
             self.env,
             &mut first,
             &mut |_, _| IntrinsicSizes::default(),
-        )
-        .natural;
+        );
         Some(IntrinsicSizes {
             min_content: content.min_content + edges,
             max_content: content.max_content + edges,
@@ -425,7 +403,6 @@ pub(crate) fn text_sizes(
     run_content_sizes(dom, text, style, parent, env, &mut line, &mut |_, _| {
         IntrinsicSizes::default()
     })
-    .sizes
 }
 
 /// Collect per-child outer contributions (`intrinsic_contribution`), and the sizes of each

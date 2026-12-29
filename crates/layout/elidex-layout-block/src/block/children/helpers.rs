@@ -226,7 +226,6 @@ fn run_max_content(
         line,
         &mut |_| crate::IntrinsicSizes::default(),
     )
-    .sizes
     .max_content
 }
 

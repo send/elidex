@@ -85,7 +85,7 @@ fn indent_fraction_is_zero_only_for_intrinsic_measurement() {
 }
 
 #[test]
-fn indent_negative_survives_inline_floor_and_is_clamped_after_summing() {
+fn indent_negative_ignores_inline_style_and_is_clamped_after_summing() {
     let mut fx = fixture();
     for (amount, width) in [(-10., 30.), (-60., 0.)] {
         let d = fx.d_with(|s| s.text_indent.amount = px(amount));
@@ -93,7 +93,6 @@ fn indent_negative_survives_inline_floor_and_is_clamped_after_summing() {
         digits(&mut style);
         let span = fx.el(Some(d), "span", style);
         fx.text(span, "1234");
-        fx.block(d, |_| {});
         assert_eq!(fx.measure(d), (width, width));
     }
 }
@@ -189,5 +188,87 @@ fn indent_auto_width_preserves_history_across_a_float() {
         assert_eq!(fx.measure(d), (expected, expected), "{before:?}");
         fx.layout(parent, 100.);
         assert_eq!(fx.width_of(d), expected, "{before:?}");
+    }
+}
+
+#[test]
+fn indent_empty_box_consumes_only_a_completed_line() {
+    for (decorated, split, expected) in [(false, true, 40.), (true, false, 40.), (true, true, 50.)]
+    {
+        let mut fx = fixture();
+        let parent = fx.d();
+        let d = fx.block(parent, |s| {
+            digits(s);
+            s.float = Float::Left;
+            s.text_indent.hanging = true;
+        });
+        let mut style = st(Display::Inline);
+        if decorated {
+            style.padding.top = px(1.);
+        }
+        fx.el(Some(d), "span", style);
+        if split {
+            fx.block(d, |s| {
+                s.float = Float::Left;
+                s.width = px(0.);
+            });
+        }
+        fx.text(d, "1234");
+        assert_eq!(fx.measure(d), (expected, expected));
+        fx.layout(parent, 100.);
+        assert_eq!(fx.width_of(d), expected);
+    }
+}
+
+#[test]
+fn indent_auto_width_respects_a_wider_min_content_piece() {
+    for absolute in [false, true] {
+        for (amount, hanging, expected) in [(0., true, 60.), (40., true, 80.), (-40., false, 40.)] {
+            let mut fx = fixture();
+            let parent = fx.d_with(|s| s.position = Position::Relative);
+            let d = fx.block(parent, |s| {
+                digits(s);
+                s.text_indent.amount = px(amount);
+                s.text_indent.hanging = hanging;
+                if absolute {
+                    s.position = Position::Absolute;
+                } else {
+                    s.float = Float::Left;
+                }
+            });
+            fx.text(d, "1 1234");
+            assert_eq!(fx.measure(d).1, expected);
+            fx.layout(parent, 100.);
+            assert_eq!(
+                fx.width_of(d),
+                expected,
+                "absolute={absolute}, indent={amount}"
+            );
+        }
+    }
+}
+
+#[test]
+fn indent_current_inline_edge_floor_beside_blocks() {
+    // Line-box PR-1b will count the edge in its own line before indentation
+    // and remove the floor. Then these widths should become 40 and 0.
+    for (amount, second) in [(-10., true), (-60., false)] {
+        let mut fx = fixture();
+        let parent = fx.d();
+        let d = fx.auto_ib(parent, |s| {
+            digits(s);
+            s.text_indent.amount = px(amount);
+        });
+        let mut style = st(Display::Inline);
+        digits(&mut style);
+        style.padding.left = px(10.);
+        let span = fx.el(Some(d), "span", style);
+        fx.text(span, "1234");
+        if second {
+            fx.el(Some(d), "br", st(Display::Inline));
+            fx.text(d, "1234");
+        }
+        fx.block(d, |_| {});
+        assert_eq!(fx.measure(d), (50., 50.), "indent={amount}");
     }
 }

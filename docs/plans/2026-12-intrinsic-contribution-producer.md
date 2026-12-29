@@ -641,7 +641,7 @@ it, right also when the item holds an image, a form control or an `inline-block`
 | A table box whose stated width is below its content's minimum (CSS Tables 3 §3.9.1) | PR 2 | The stated width is the contribution, as on main |
 | The flex, grid and table rules that combine content sizes with `OwnSizing` (§5.1, §8) | PR 5, PR 4, PR 2 | Probes, as on main |
 | A percentage reference that a layout caller assigns and the box's style does not state (layout takes an assigned reference first, `reference_or_else`): a stretched flex or grid item, a table cell, an absolutely positioned box with both block-axis insets (positioned/layout.rs gives it the origin `SizeOrigin::Definite`, read). Also a flex or grid item's reference where the container's style states it, since those two callers pass `None` in PR 1 (§7.1(b); §10.1 D33) | PR 5, PR 4, PR 2, PR 3, whose callers pass the reference their layout has | Indefinite in the measure, as on main |
-| `text-indent` | Outside the original PR 1 scope | CSS Text 3 §8.1 now contributes the length component once per selected forced line for max-content and per selected piece for min-content. The measure still uses the existing word boundaries. |
+| `text-indent` | Outside the original PR 1 scope | CSS Text 3 §8.1 now contributes the length component once per selected forced line for max-content and per selected piece for min-content. Until Layout unifies break opportunities, two 10px ideographs (日本) with a 5px indent give 25px min-content instead of 15px. |
 
 **(a) The box rule** — intrinsic/mod.rs. `explicit_intrinsic` is replaced by `OwnSizing` (§5.1) and its
 `contribution`. `OwnSizing` is read from the style; the asked axis picks `width` or `height` and their

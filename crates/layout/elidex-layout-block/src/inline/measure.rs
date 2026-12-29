@@ -19,7 +19,6 @@ struct MeasureLine {
     trimmed: f32,
     occupied: bool,
     widest: f32,
-    natural: f32,
 }
 
 impl MeasureLine {
@@ -30,7 +29,6 @@ impl MeasureLine {
             trimmed: 0.,
             occupied: false,
             widest: 0.,
-            natural: 0.,
         }
     }
 
@@ -40,13 +38,10 @@ impl MeasureLine {
         self.occupied |= occupied;
     }
 
-    fn finish(&mut self, indents: Indents, forced: bool) {
-        let indent = if self.occupied {
-            indents.for_line(self.kind)
-        } else {
-            0.
-        };
-        self.natural = self.natural.max(self.trimmed);
+    fn finish(&mut self, indents: Option<Indents>, forced: bool) {
+        let indent = indents
+            .filter(|_| self.occupied)
+            .map_or(0., |values| values.for_line(self.kind));
         self.widest = self.widest.max(self.trimmed + indent);
         if forced {
             self.kind = IndentLine::AfterForcedBreak;
@@ -57,13 +52,6 @@ impl MeasureLine {
         self.trimmed = 0.;
         self.occupied = false;
     }
-}
-
-/// Keep the unindented widths from the same pass for the legacy inline
-/// box floor beside blocks. A span cannot start a new paragraph.
-pub(crate) struct MeasuredRun {
-    pub(crate) natural: IntrinsicSizes,
-    pub(crate) sizes: IntrinsicSizes,
 }
 
 /// Min-content and max-content inline sizes of the items of one inline run (CSS Sizing 3
@@ -82,8 +70,7 @@ pub(crate) struct MeasuredRun {
 /// result's max is floored by its min, and both by zero, at the end and not per item, so a
 /// negative margin takes from its line as it does in layout.
 ///
-/// `wanted` says which sizes the caller reads. With [`Wanted::Max`] no word is measured for
-/// min-content: the result's `min_content` is 0 and its max is floored by zero alone.
+/// [`Wanted::Max`] skips word measurement unless wrapping can increase indentation.
 pub(crate) fn inline_content_sizes(
     items: &[InlineItem],
     font_db: &FontDatabase,
@@ -92,13 +79,18 @@ pub(crate) fn inline_content_sizes(
     indent: &elidex_plugin::TextIndent,
     start: &mut IndentLine,
     atomic: &mut dyn FnMut(Entity) -> IntrinsicSizes,
-) -> MeasuredRun {
+) -> IntrinsicSizes {
     #[cfg(test)]
     MEASURE_CALLS.set(MEASURE_CALLS.get() + 1);
-    let want_min = wanted == Wanted::Both;
     // CSS Text 3 §8.1: percentage indentation contributes zero to intrinsic
     // sizes, including the percentage term of a mixed length.
-    let indents = Indents::resolve(indent, 0.);
+    let values = Indents::resolve(indent, 0.);
+    let first = values.for_line(IndentLine::First);
+    let continuation = values.for_line(IndentLine::Continuation);
+    let indents = (first != 0. || continuation != 0.).then_some(values);
+    // CSS Sizing 3 §2.1: even a max-only request needs the min-content
+    // floor when a soft wrap can increase the indent.
+    let want_min = wanted == Wanted::Both || continuation > first;
     let mut piece = MeasureLine::new(*start);
     let mut line = MeasureLine::new(*start);
     for (index, item) in items.iter().enumerate() {
@@ -118,7 +110,8 @@ pub(crate) fn inline_content_sizes(
                 let mut measure = |text: &str| {
                     let shown = trim_mandatory_break(text);
                     let full = width(shown);
-                    let occupied = !super::collapses_away(shown, run.white_space);
+                    let occupied =
+                        indents.is_some() && !super::collapses_away(shown, run.white_space);
                     line.add(full, full, occupied);
                     if want_min && allows_soft_wraps(run.white_space) {
                         // Min-content: each word is measured on its own. The first joins the
@@ -157,6 +150,9 @@ pub(crate) fn inline_content_sizes(
                     }
                 }
                 measure(&run.text[start..]);
+                // CSS 2 §9.4.2: an empty decorated inline can make a line.
+                // It never starts a new min-content piece before a word.
+                line.occupied |= run.empty_box.is_some();
             }
             InlineItem::Atomic { entity, .. } => {
                 let sizes = atomic(*entity);
@@ -172,15 +168,9 @@ pub(crate) fn inline_content_sizes(
     line.finish(indents, false);
     piece.finish(indents, false);
     *start = line.kind;
-    MeasuredRun {
-        natural: IntrinsicSizes {
-            min_content: piece.natural,
-            max_content: line.natural.max(piece.natural),
-        },
-        sizes: IntrinsicSizes {
-            min_content: piece.widest,
-            max_content: line.widest.max(piece.widest),
-        },
+    IntrinsicSizes {
+        min_content: piece.widest,
+        max_content: line.widest.max(piece.widest),
     }
 }
 
