@@ -808,13 +808,11 @@ mod tests {
     /// while the DOM version is unchanged, and that peeking does NOT consume.
     #[test]
     fn scroll_only_turn_flags_render_without_dom_version_bump() {
-        let mut pipeline = build_pipeline_interactive(
-            "<body><div id='a'>hi</div><script>window.scrollTo(0, 100);</script></body>",
-            "",
-        );
+        let mut pipeline = build_pipeline_interactive("<body><div id='a'>hi</div></body>", "");
         let doc = pipeline.document;
-        // The scrollTo ran during build; its request is pending (undrained — the
-        // build path never calls take_pending_scroll).
+        // After the build, whose own list takes the request of an initial script.
+        let result = pipeline.eval_script("window.scrollTo(0, 100)");
+        assert!(result.outcome.is_ok(), "{:?}", result.error);
         let version_after_scroll = pipeline.dom.inclusive_descendants_version(doc);
 
         // The event-loop render-dirty peek picks it up...
