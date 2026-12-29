@@ -8,6 +8,7 @@ use elidex_text::ShapeAxis;
 use super::floats::Floats;
 use super::{contribution, intrinsic_contribution, ContentQuestion};
 use crate::block::FlowChild;
+use crate::items::{next_item, Item};
 
 #[cfg(test)]
 thread_local! {
@@ -378,42 +379,29 @@ fn collect_child_intrinsic_sizes(
         .scroll_limits
         .flow_for_children(dom, question.entity(), parent_style);
     let mut result = Vec::new();
-    // Adjacent text nodes form one anonymous flex item (Flexbox 1 §4).
     let mut remaining = question.children();
-    while let Some((&child, rest)) = remaining.split_first() {
-        if crate::try_get_style(dom, child).is_some() {
+    while let Some(item) = next_item(dom, &mut remaining) {
+        result.push(match item {
             // No percentage reference until PR 5 hands the flex container's (plan §7.1(b)).
-            let indefinite = Size {
-                width: None,
-                height: None,
-            };
-            result.push(intrinsic_contribution(
+            Item::Element(child) => intrinsic_contribution(
                 dom,
                 child,
                 flow,
-                indefinite,
+                Size {
+                    width: None,
+                    height: None,
+                },
                 &env.deeper(),
-            ));
-            remaining = rest;
-        } else {
-            let end = 1 + rest
-                .iter()
-                .take_while(|&&node| crate::try_get_style(dom, node).is_none())
-                .count();
-            let (text, tail) = remaining.split_at(end);
-            if crate::helpers::text_sequence_has_content(dom, text) {
-                // Text only: no atomic reaches this run.
-                result.push(run_content_sizes(
-                    dom,
-                    text,
-                    parent_style,
-                    question.entity(),
-                    env,
-                    &mut |_, _| IntrinsicSizes::default(),
-                ));
-            }
-            remaining = tail;
-        }
+            ),
+            Item::Text(text) => run_content_sizes(
+                dom,
+                &text,
+                parent_style,
+                question.entity(),
+                env,
+                &mut |_, _| IntrinsicSizes::default(),
+            ),
+        });
     }
     result
 }

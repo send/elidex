@@ -113,23 +113,7 @@ fn order_items(dom: &EcsDom, children: &mut std::borrow::Cow<'_, [Entity]>) {
     }
 }
 
-/// Direct box children for stacking contexts. Preserve the generated pair
-/// around projected content, including when a contents slot is transparent.
-#[must_use]
-pub fn paint_children(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
-    fn direct(dom: &EcsDom, parent: Entity) -> Vec<Entity> {
-        if elidex_form::is_drop_down_select(dom, parent) {
-            Vec::new()
-        } else {
-            crate::positioned::children_with_generated(dom, parent, |child| {
-                is_positioned(dom, child)
-            })
-            .collect()
-        }
-    }
-    let raw = direct(dom, parent);
-    crate::helpers::flatten_with(dom, &raw, 0, direct)
-}
+pub use crate::items::item_children as paint_children;
 
 /// Classify a stacking context entity by z-index into the appropriate layer.
 fn classify_by_z(style: &ComputedStyle, entity: Entity, layers: &mut StackingContextLayers) {
