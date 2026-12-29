@@ -535,6 +535,8 @@ fn fetch_unhandled_rejection_drained_by_vm() {
     let mut vm = Vm::new();
     vm.eval("globalThis.p = fetch('http://example.com/no-handle');")
         .unwrap();
+    assert!(vm.has_deliveries());
+    vm.tick_network();
     let JsValue::Object(id) = vm.get_global("p").expect("p must be defined") else {
         panic!("p must be a Promise Object");
     };
