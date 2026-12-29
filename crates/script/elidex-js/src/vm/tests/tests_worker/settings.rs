@@ -2,19 +2,19 @@
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use elidex_net::broker::{spawn_network_process, NetworkHandle};
 use elidex_plugin::{EngineMode, SecurityOrigin};
 use url::Url;
 
-use super::super::tests_worker_parent::{pump_until, with_main_vm};
+use super::super::tests_worker_parent::with_main_vm;
 use super::{
     bind_worker_vm, eval_str_on, outside_origin, run_worker, spawn_worker, with_service_worker_vm,
     CredentialsMode, EcsDom, SessionCore, Vm, WorkerSettings, WorkerToParent,
 };
 
-const LIMIT: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(5);
 
 fn check_settings(script: &str, outside: &SecurityOrigin) -> SecurityOrigin {
     let mut session = SessionCore::new();
@@ -91,20 +91,22 @@ fn server() -> (TcpListener, String) {
     (listener, origin)
 }
 
-fn receive(listener: &TcpListener, target: &str) -> (TcpStream, Vec<String>) {
-    let deadline = Instant::now() + LIMIT;
+fn receive(
+    listener: &TcpListener,
+    target: &str,
+    mut check_worker: impl FnMut(),
+) -> (TcpStream, Vec<String>) {
     let mut stream = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
-            Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5))
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                check_worker();
+                std::thread::sleep(POLL);
             }
             Err(e) => panic!("{target}: {e}"),
         }
     };
     stream.set_nonblocking(false).unwrap();
-    stream.set_read_timeout(Some(LIMIT)).unwrap();
-    stream.set_write_timeout(Some(LIMIT)).unwrap();
     let mut lines = BufReader::new(&mut stream).lines().map(Result::unwrap);
     assert_eq!(lines.next().unwrap(), format!("{target} HTTP/1.1"));
     let headers = lines
@@ -116,6 +118,30 @@ fn receive(listener: &TcpListener, target: &str) -> (TcpStream, Vec<String>) {
 
 fn respond(mut stream: TcpStream, body: &str) {
     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
+fn delivery(vm: &mut Vm) -> Option<String> {
+    vm.drain_worker_messages();
+    if super::eval_bool_on(vm, "got !== null") {
+        return Some(eval_str_on(vm, "got"));
+    }
+    assert!(!vm.inner.worker_registry.is_empty(), "worker disconnected");
+    None
+}
+
+fn receive_for(vm: &mut Vm, listener: &TcpListener, target: &str) -> (TcpStream, Vec<String>) {
+    receive(listener, target, || {
+        assert_eq!(delivery(vm), None, "worker replied before {target}");
+    })
+}
+
+fn reply(vm: &mut Vm) -> String {
+    loop {
+        if let Some(value) = delivery(vm) {
+            return value;
+        }
+        std::thread::sleep(POLL);
+    }
 }
 
 #[test]
@@ -153,30 +179,28 @@ fn dedicated_worker_fetch_uses_script_directory_and_settings_origin() {
                 "rejected",
             ),
         ] {
-            vm.eval("globalThis.got = null; globalThis.w = new Worker('/scripts/main.js'); w.onmessage = e => { globalThis.got = e.data; };").unwrap();
-            let (stream, _) = receive(&local, "GET /scripts/main.js");
+            vm.eval("globalThis.got = null; globalThis.w = new Worker('/scripts/main.js'); w.onerror = () => globalThis.got = 'error'; w.onmessage = e => { globalThis.got = e.data; };").unwrap();
+            let (stream, _) = receive_for(vm, &local, "GET /scripts/main.js");
             respond(stream, &format!("fetch({arg}).then(r => r.text()).then(s => postMessage(s), () => postMessage('rejected'));"));
-            let (stream, headers) = receive(listener, &format!("GET {path}"));
+            let (stream, headers) = receive_for(vm, listener, &format!("GET {path}"));
             respond(stream, "ok");
             assert_eq!(
                 headers.iter().any(|s| s == "cookie: worker=yes"),
                 cookie,
                 "{arg} {headers:?}"
             );
-            assert!(pump_until(vm, "got !== null", LIMIT), "{arg}");
-            assert_eq!(eval_str_on(vm, "got"), result, "{arg}");
+            assert_eq!(reply(vm), result, "{arg}");
             vm.eval("w.terminate()").unwrap();
         }
 
         vm.eval(&format!(r#"globalThis.got = null;
             globalThis.w = new Worker("data:text/javascript,fetch('item').then(()=>postMessage('relative'),()=>fetch('{origin}/absolute').then(()=>postMessage('absolute'),()=>postMessage(self.origin)))");
-            w.onmessage = e => {{ globalThis.got = e.data; }};"#)).unwrap();
-        let (stream, headers) = receive(&local, "GET /absolute");
+            w.onerror = () => globalThis.got = 'error'; w.onmessage = e => {{ globalThis.got = e.data; }};"#)).unwrap();
+        let (stream, headers) = receive_for(vm, &local, "GET /absolute");
         respond(stream, "ok");
         assert!(headers.iter().any(|s| s == "origin: null"), "{headers:?}");
         assert!(!headers.iter().any(|s| s.starts_with("cookie:")));
-        assert!(pump_until(vm, "got !== null", LIMIT));
-        assert_eq!(eval_str_on(vm, "got"), "null");
+        assert_eq!(reply(vm), "null");
         vm.eval("w.terminate()").unwrap();
     });
     np.shutdown();
@@ -205,27 +229,67 @@ fn termination_during_script_fetch_precedes_first_evaluation() {
             );
             done.send(()).unwrap();
         });
-        let (stream, _) = receive(&listener, "GET /main.js");
+        let (stream, _) = receive(&listener, "GET /main.js", || {
+            assert!(matches!(
+                worker.try_recv(),
+                Err(crossbeam_channel::TryRecvError::Empty)
+            ));
+        });
         if terminate {
             worker.terminate();
         }
-        respond(
-            stream,
-            "fetch('start',{method:'POST'}).then(() => close()); postMessage('started');",
-        );
-        if !terminate {
-            respond(receive(&listener, "POST /start").0, "ok");
-        }
-        finished.recv_timeout(LIMIT).unwrap();
+        respond(stream, &format!("postMessage('started'); fetch('{origin}/start',{{method:'POST'}}).then(() => close(), () => close());"));
         if !terminate {
             assert!(matches!(
-                worker.try_recv(),
-                Ok(WorkerToParent::PostMessage { .. })
+                super::recv_next(&worker),
+                Some(WorkerToParent::PostMessage { .. })
             ));
+            let (post, _) = receive(&listener, "POST /start", || {
+                assert!(matches!(
+                    worker.try_recv(),
+                    Err(crossbeam_channel::TryRecvError::Empty)
+                ));
+            });
+            respond(post, "ok");
         }
+        finished.recv().unwrap();
         assert!(matches!(worker.try_recv(), Ok(WorkerToParent::Closed)));
         drop(worker);
         np.shutdown();
         assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
+}
+
+#[test]
+fn termination_after_registration_precedes_script_evaluation() {
+    for terminate in [false, true] {
+        let mut vm = Vm::new_worker(
+            String::new(),
+            Url::parse(super::WORKER_URL).unwrap(),
+            true,
+            CredentialsMode::SameOrigin,
+            EngineMode::BrowserCompat,
+        );
+        let closing = vm.inner.worker_closing.clone();
+        let (registered, ready) = std::sync::mpsc::channel();
+        let (resume, acknowledged) = std::sync::mpsc::channel();
+        let parent = std::thread::spawn(move || {
+            ready.recv().unwrap();
+            if terminate {
+                closing.set();
+            }
+            resume.send(()).unwrap();
+        });
+        vm.inner
+            .run_initial_worker_script("globalThis.ran = true;", || {
+                registered.send(()).unwrap();
+                acknowledged.recv().unwrap();
+            })
+            .unwrap();
+        parent.join().unwrap();
+        assert_eq!(
+            super::eval_bool_on(&mut vm, "globalThis.ran === true"),
+            !terminate
+        );
     }
 }

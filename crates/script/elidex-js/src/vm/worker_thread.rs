@@ -225,7 +225,7 @@ pub(crate) fn run_worker_with_source(
         let _ = channel.send(WorkerToParent::Closed);
         return;
     }
-    if let Err(e) = vm.eval(source) {
+    if let Err(e) = vm.inner.run_initial_worker_script(source, || {}) {
         let message = uncaught_error_message(&mut vm, &e);
         send_error(channel, message, script_url.as_str());
         let _ = channel.send(WorkerToParent::Closed);
@@ -262,6 +262,20 @@ pub(crate) fn run_worker_with_source(
 }
 
 impl VmInner {
+    /// HTML §10.2.4, terminate a worker. Observe termination between
+    /// ParseScript and ScriptEvaluation, before any script code runs.
+    pub(super) fn run_initial_worker_script(
+        &mut self,
+        source: &str,
+        registered: impl FnOnce(),
+    ) -> Result<super::value::JsValue, super::value::VmError> {
+        let result = self.evaluate_classic_script_if(source, false, |vm| {
+            registered();
+            !vm.worker_closing.is_set()
+        });
+        self.finish_classic_script(result)
+    }
+
     /// One event-loop iteration of a non-window realm: drain queued tasks
     /// (completions settled via `pending_tasks` — IndexedDB, FileReader, Cache
     /// API `settle_async`) + microtask checkpoint + timer drain + network tick.
