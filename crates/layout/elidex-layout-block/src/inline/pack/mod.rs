@@ -110,6 +110,8 @@ pub(super) struct LinePacker {
     counts: beside::Counts,
     current_inline: f32,
     current_line_height: f32,
+    // CSS Text 3 §4.1.2: a separate space run only adds height if followed by ink or a box.
+    pending_space_height: f32,
     current_block_offset: f32,
     on_line: bool,
     /// Whether the current line has emitted any rendered content — a non-collapsible
@@ -198,6 +200,11 @@ fn baseline_in_line(
     Some(half_leading + metrics.ascent)
 }
 
+fn break_only(text: &str, mode: elidex_plugin::WhiteSpace) -> bool {
+    let shown = trim_mandatory_break(text);
+    shown.len() < text.len() && super::collapses_away(shown, mode)
+}
+
 impl LinePacker {
     pub fn new(parent_entity: Entity, flow_align: FlowAlign) -> Self {
         Self {
@@ -213,6 +220,7 @@ impl LinePacker {
             counts: beside::Counts::default(),
             current_inline: 0.0,
             current_line_height: 0.0,
+            pending_space_height: 0.,
             current_block_offset: 0.0,
             on_line: false,
             any_rendered_content: false,
@@ -452,6 +460,7 @@ impl LinePacker {
         self.room = None;
         self.current_inline = 0.0;
         self.current_line_height = 0.0;
+        self.pending_space_height = 0.;
         self.current_line_last_hang = 0.0;
         self.any_rendered_content = false;
     }
@@ -574,10 +583,13 @@ impl LinePacker {
                 };
                 let single = pieces.get(1).is_none_or(|p| p.source().0 != index);
                 let first_widths = measure(first);
+                let space_only = single && super::collapses_away(first, run.white_space);
+                let after_space = !space_only && !break_only(first, run.white_space);
+                let first_height = if space_only { 0. } else { seg_line_advance };
                 let height = if single {
-                    seg_line_advance.max(tail_height)
+                    first_height.max(tail_height)
                 } else {
-                    seg_line_advance
+                    first_height
                 };
                 let first_needed = if single {
                     tail.map_or(first_widths.1, |w| first_widths.0 + w)
@@ -585,7 +597,12 @@ impl LinePacker {
                     first_widths.1
                 };
                 let line = loop {
-                    let mut room = self.room_for(space, height);
+                    let candidate = if after_space {
+                        height.max(self.pending_space_height)
+                    } else {
+                        height
+                    };
+                    let mut room = self.room_for(space, candidate);
                     self.descend(space, &mut room, first_needed);
                     let available = room.band.width() - self.current_inline;
                     // A multi-piece run only joins its successor at the last cut.
@@ -609,7 +626,13 @@ impl LinePacker {
                     );
                     self.lookahead_bytes = budget;
                     // UAX #14 LB6 and LB7, CSS Text 3 §4.1.2.
-                    let hangs = super::collapses_away(&line.text, run.white_space)
+                    let removed = super::collapses_away(&line.text, run.white_space);
+                    // A leading space may fit alone before the word wraps.
+                    // Its rejected word must not narrow the preceding line.
+                    if removed && line.wrap {
+                        break line;
+                    }
+                    let hangs = removed
                         || line.trimmed <= 0.
                             && trim_mandatory_break(&line.text).len() < line.text.len();
                     if self.on_line
@@ -628,7 +651,10 @@ impl LinePacker {
                         self.descend(space, &mut room, line.needed);
                         end_room = room;
                     }
-                    self.accept(if line.wrap { room } else { end_room });
+                    self.accept(room);
+                    if !line.wrap && end_room.height > room.height {
+                        self.accept(end_room);
+                    }
                     break line;
                 };
                 let text = line.text.as_str();
@@ -657,10 +683,18 @@ impl LinePacker {
                         .map(|baseline| self.current_block_offset + baseline);
                 }
 
+                let advance = if !contributes_content {
+                    self.pending_space_height = self.pending_space_height.max(seg_line_advance);
+                    0.
+                } else if break_only(text, run.white_space) {
+                    seg_line_advance
+                } else {
+                    seg_line_advance.max(std::mem::take(&mut self.pending_space_height))
+                };
                 self.place_item(
                     line.full,
                     line.trimmed,
-                    seg_line_advance,
+                    advance,
                     run.entity,
                     run.box_element,
                     contributes_content,
@@ -691,7 +725,7 @@ impl LinePacker {
 
                 let needed = inline_size + tail.unwrap_or_default();
                 let height = block_size.max(tail_height);
-                let mut room = self.room_for(space, height);
+                let mut room = self.room_for(space, height.max(self.pending_space_height));
                 if self.on_line && can_wrap && self.current_inline + needed > room.band.width() {
                     self.flush_line(FlushReason::SoftWrap);
                     self.on_line = false;
@@ -735,10 +769,11 @@ impl LinePacker {
                 //   flow member; render Layer 6 paints it, so a member would
                 //   double-paint), and layout repositions its box preserving the
                 //   applied relative offset (slice 3p-b-2).
+                let advance = block_size.max(std::mem::take(&mut self.pending_space_height));
                 self.place_item(
                     *inline_size,
                     *inline_size,
-                    *block_size,
+                    advance,
                     *entity,
                     *entity,
                     true,

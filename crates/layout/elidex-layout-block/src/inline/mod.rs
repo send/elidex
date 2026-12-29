@@ -349,7 +349,8 @@ pub(crate) fn layout_styled_context(
         }
         !skipped
     });
-    if items.iter().any(InlineItem::joins_line) {
+    let frame = floats.filter(|frame| frame.active(containing_inline_size));
+    if frame.is_some() || items.iter().any(InlineItem::joins_line) {
         packer.joined =
             pack::joined_widths(&pack_items, &items, font_db, flow_align.axis, is_vertical);
     }
@@ -357,7 +358,7 @@ pub(crate) fn layout_styled_context(
     packer.reserve_lookahead(remaining);
     let space = pack::beside::Space {
         width: containing_inline_size,
-        frame: floats.filter(|frame| frame.active(containing_inline_size)),
+        frame,
     };
     while let Some(pi) = remaining.first() {
         let (index, start) = pi.source();

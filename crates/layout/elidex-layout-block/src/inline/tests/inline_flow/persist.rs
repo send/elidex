@@ -461,3 +461,63 @@ fn line_band_staircase_takes_at_most_two_steps_per_box() {
     assert_eq!((lines, drops), (usize::from(W), 0));
     assert!(steps <= 2 * usize::from(W));
 }
+
+#[test]
+fn float_band_regression_counts_both_accepted_heights_before_wrap() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use elidex_plugin::{LineHeight, WhiteSpace};
+    let db = FontDatabase::from_fixture(include_bytes!(
+        "../../../../../../text/elidex-shaping/tests/fixtures/kana.ttf"
+    ));
+    let mut dom = EcsDom::new();
+    let mut make = |style: ComputedStyle| {
+        let node = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.world_mut().insert_one(node, style).unwrap();
+        node
+    };
+    let parent = make(ComputedStyle::default());
+    let group = make(ComputedStyle {
+        white_space: WhiteSpace::NoWrap,
+        ..Default::default()
+    });
+    let normal = make(ComputedStyle {
+        font_family: vec!["Kana".into()],
+        line_height: LineHeight::Px(16.),
+        ..Default::default()
+    });
+    let atomic = |w, h| ComputedStyle {
+        display: Display::InlineBlock,
+        width: Dimension::Length(w),
+        height: Dimension::Length(h),
+        ..Default::default()
+    };
+    let short = make(atomic(10., 32.));
+    let tall = make(atomic(200., 48.));
+    let text = dom.create_text_ownerless_fixture("あ あ");
+    for (p, c) in [
+        (parent, group),
+        (group, normal),
+        (normal, text),
+        (group, short),
+        (parent, tall),
+    ] {
+        assert!(dom.append_child(p, c));
+    }
+    let ctx = std::cell::RefCell::new(FloatContext::default());
+    ctx.borrow_mut()
+        .place_float(elidex_plugin::Float::Left, 20., 100., 0., [0., 200.]);
+    let result = crate::inline::layout_with_floats(
+        &mut dom,
+        &[group, tall],
+        200.,
+        Some(200.),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &env(&db),
+        None,
+        Some(FloatFrame::new(&ctx)),
+    );
+    assert_eq!(result.line_count, 2);
+}

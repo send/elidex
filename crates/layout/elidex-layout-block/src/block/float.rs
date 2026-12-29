@@ -239,7 +239,8 @@ impl<'a> FloatFrame<'a> {
     /// interprets text direction. A zero-height line tests an interior point.
     pub(crate) fn band(self, reach: [f32; 2], y: f32, height: f32) -> Band {
         let ctx = self.ctx.borrow();
-        let top = self.start + y;
+        // Compare in the same coordinates as next. Adding the origin back
+        // can round a returned bottom down into the float again.
         let [left, right] = reach.map(|x| x + self.inline_start);
         let mut band = Band {
             start: reach[0],
@@ -254,8 +255,10 @@ impl<'a> FloatFrame<'a> {
                 {
                     scanned += 1;
                 }
+                let bottom = f.bottom() - self.start;
                 if f.size.height <= 0.
-                    || !f.overlaps_span(top, height)
+                    || bottom <= y
+                    || f.origin.y - self.start >= y + height
                     || f.right() <= left
                     || f.origin.x >= right
                 {
@@ -266,8 +269,7 @@ impl<'a> FloatFrame<'a> {
                 } else {
                     band.end = band.end.min(f.origin.x - self.inline_start);
                 }
-                let bottom = f.bottom() - self.start;
-                if bottom.is_finite() && bottom > y {
+                if bottom.is_finite() {
                     band.next = Some(band.next.map_or(bottom, |prev| prev.min(bottom)));
                 }
             }

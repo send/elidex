@@ -722,3 +722,42 @@ fn float_beside_lines_includes_the_height_of_a_joined_atomic() {
     assert_eq!(rect(&p, "small").origin, Point::new(0., 52.));
     assert_eq!(rect(&p, "tall").origin, Point::new(25., 52.));
 }
+
+#[test]
+fn float_band_regression_break_height_moves_the_preceding_box() {
+    for width in [80, 0] {
+        let p=page("<div><header></header><i></i><section><span id='a'></span><br></section></div>",
+            &format!("div {{width:100px}} header {{height:20px}} section {{margin-top:-20px}} i {{float:left;width:70px;height:32px}} span {{width:{width}px;height:16px}} br {{line-height:32px}}"));
+        let expected = if width == 0 {
+            Point::new(70., 0.)
+        } else {
+            Point::new(0., 52.)
+        };
+        assert_eq!(rect(&p, "a").origin, expected);
+    }
+}
+
+#[test]
+fn float_band_regression_removed_space_does_not_narrow_the_band() {
+    let p=page("<div><header></header><i></i><section><span id='a'></span><b> </b></section></div>",
+        "div {width:100px} header {height:20px} section {margin-top:-20px} i {float:left;width:70px;height:32px} span {width:80px;height:16px} b {line-height:32px}");
+    assert_eq!(rect(&p, "a").origin, Point::ZERO);
+}
+
+#[test]
+fn float_band_regression_fractional_origin_releases_the_float() {
+    let p=page("<div><i></i><section><span id='a'></span></section></div>",
+        "div {width:100px} i {float:left;width:30px;height:20.4px} section {padding-top:4.3px} span {width:80px;height:16px}");
+    let a = rect(&p, "a");
+    assert_near(a.origin.y, 20.4);
+    assert_near(a.origin.x, 0.);
+}
+
+#[test]
+fn float_band_regression_leading_space_only_counts_with_its_word() {
+    for (width, x) in [(5, 70.), (80, 0.)] {
+        let p=page("<div><header></header><i></i><section><span id='a'></span><b> a</b></section></div>",
+            &format!("div {{width:100px;font-size:10px}} header {{height:20px}} section {{margin-top:-20px}} i {{float:left;width:70px;height:32px}} span {{width:{width}px;height:16px}} b {{line-height:32px}}"));
+        assert_near(rect(&p, "a").origin.x, x);
+    }
+}

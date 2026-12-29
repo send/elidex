@@ -84,7 +84,15 @@ pub(in crate::inline) fn joined_widths(
         };
         next = None;
         // Nothing is before the first item, so its width is not asked for.
-        if items[index].can_start_line() || index == pieces[0].source().0 {
+        if index == pieces[0].source().0 {
+            continue;
+        }
+        // LB6: a preserved break alone stays with its predecessor, even
+        // when the wrapping mode would otherwise allow a new line here.
+        let break_only = matches!((&items[index], &chunk[0]),
+            (InlineItem::Text(run), PackItem::Text { text, .. })
+                if super::break_only(text, run.white_space));
+        if items[index].can_start_line() && !break_only {
             continue;
         }
         let ((full, trimmed), height) = match (&items[index], &chunk[0]) {
@@ -93,7 +101,11 @@ pub(in crate::inline) fn joined_widths(
                 let params = run.measure_params(&families);
                 (
                     measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis),
-                    if vertical {
+                    if super::super::collapses_away(text, run.white_space)
+                        && joined[index].and_then(|j| j.width).is_none()
+                    {
+                        0.
+                    } else if vertical {
                         run.font_size
                     } else {
                         run.line_height
