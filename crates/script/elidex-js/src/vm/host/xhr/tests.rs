@@ -28,6 +28,8 @@ fn started(method: &str) -> (Vm, Route) {
 fn reply(body: Option<&'static [u8]>) -> FilteredResponse {
     FilteredResponse {
         status: 200,
+        redirected: false,
+        response_type: super::super::request_response::ResponseType::Basic,
         status_message: std::borrow::Cow::Borrowed(b"OK"),
         headers: vec![],
         body: body.map(bytes::Bytes::from_static),

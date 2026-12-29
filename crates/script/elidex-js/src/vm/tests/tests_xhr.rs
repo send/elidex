@@ -316,3 +316,128 @@ fn xhr_disconnected_client_is_asynchronous() {
         "log.join() === '0,0,end' && x.status === 0 && x.readyState===4"
     ));
 }
+
+#[test]
+fn xhr_active_listener_roots_and_release() {
+    for event in [
+        "readystatechange",
+        "progress",
+        "abort",
+        "error",
+        "load",
+        "timeout",
+        "loadend",
+    ] {
+        let mut vm = fixture();
+        vm.eval(&format!(
+            r#"
+            var x=new XMLHttpRequest();
+            x.open("GET","/resource");
+            x.on{event}=function(){{}};
+            x.send(); x=null;
+        "#
+        ))
+        .unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(vm.inner.xhr.keys().count(), 1, "{event}");
+        finish(&mut vm);
+        vm.inner.collect_garbage();
+        assert_eq!(vm.inner.xhr.keys().count(), 0, "{event}");
+    }
+}
+
+#[test]
+fn xhr_gc_during_reader_and_handle_swap() {
+    for swap in [false, true] {
+        let mut vm = fixture();
+        vm.eval(
+            r#"
+            var calls=0,x=new XMLHttpRequest();
+            x.open("GET","/resource");
+            x.onload=()=>calls++;
+            x.timeout=60000; x.send();
+        "#,
+        )
+        .unwrap();
+        vm.tick_network();
+        assert!(eval_bool(&mut vm, "x.readyState===2"));
+        if swap {
+            vm.install_network_handle(std::rc::Rc::new(
+                elidex_net::broker::NetworkHandle::mock_with_responses(vec![]),
+            ));
+        } else {
+            vm.eval("x.onload=null").unwrap();
+        }
+        vm.eval("x=null").unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(vm.inner.xhr.keys().count(), 0);
+        finish(&mut vm);
+        assert!(eval_bool(&mut vm, "calls===0"));
+    }
+}
+
+#[test]
+fn xhr_and_fetch_cancellation_are_independent() {
+    let mut vm = fixture();
+    vm.eval(
+        r#"
+        var x=new XMLHttpRequest(), body="";
+        x.open("GET","/unrelated"); x.send();
+        fetch("/resource").then(r=>r.text()).then(t=>body=t);
+        x.abort();
+    "#,
+    )
+    .unwrap();
+    finish(&mut vm);
+    assert!(eval_bool(
+        &mut vm,
+        r#"x.readyState===0 && body==='{"answer":42}'"#
+    ));
+}
+
+#[test]
+fn xhr_cross_origin_wildcard_is_not_a_credentialed_response() {
+    for credentials in [false, true] {
+        let mut r = ok_response("http://elsewhere.example/item", "payload");
+        r.headers
+            .push(("access-control-allow-origin".into(), "*".into()));
+        let mut vm = mock_vm(vec![(r.url.clone(), Ok(r))]);
+        vm.install_host_data(HostData::new());
+        vm.eval(&format!(
+            r#"
+            var x=new XMLHttpRequest();
+            x.open("GET","http://elsewhere.example/item");
+            x.withCredentials={credentials};
+            x.send();
+        "#
+        ))
+        .unwrap();
+        finish(&mut vm);
+        assert!(eval_bool(
+            &mut vm,
+            if credentials {
+                "x.status===0 && x.responseText===''"
+            } else {
+                "x.status===200 && x.responseText==='payload'"
+            }
+        ));
+    }
+}
+
+#[test]
+fn xhr_response_checkpoint_precedes_reader() {
+    let mut vm = fixture();
+    vm.eval(
+        r#"
+        var x=new XMLHttpRequest(),log=[];
+        x.onreadystatechange=()=>{
+            if(x.readyState===2) Promise.resolve().then(()=>log.push(x.readyState));
+        };
+        x.onload=()=>log.push(x.readyState);
+        x.open("GET","/resource"); x.send();
+    "#,
+    )
+    .unwrap();
+    finish(&mut vm);
+    assert!(eval_bool(&mut vm, "log.join()==='2,4'"));
+}

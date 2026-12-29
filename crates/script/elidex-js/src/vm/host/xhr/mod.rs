@@ -51,7 +51,8 @@ impl Registry {
     // XHR §3.2. loadstart by itself does not retain the wrapper.
     pub(crate) fn survivors<'a>(&'a self, vm: &'a VmInner) -> impl Iterator<Item = ObjectId> + 'a {
         self.keys().filter(move |&id| {
-            self.rows[&id].machine.active_for_gc()
+            !self.rows[&id].routes.is_empty()
+                && self.rows[&id].machine.active_for_gc()
                 && [
                     "readystatechange",
                     "progress",

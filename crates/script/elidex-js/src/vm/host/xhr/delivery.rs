@@ -10,7 +10,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Route {
-    target: ObjectId,
+    pub(super) target: ObjectId,
     serial: u64,
     send: u64,
     head: bool,
