@@ -691,3 +691,43 @@ fn handover_cache_validation_leaves_source_readable() {
         });
     }
 }
+
+#[test]
+fn status_message_rejects_cache_match_with_full_string_pool() {
+    // Use different VMs so the stored phrase has never been interned in the reader.
+    let backend = with_vm(|vm| {
+        assert_eq!(
+            drive_string(
+                vm,
+                r"
+            caches.open('v1').then(c => c.put('https://example.com/x',
+                new Response('body', {statusText:'Unseen status phrase'})))
+                .then(() => { globalThis.__out = 'stored'; });
+        "
+            ),
+            "stored"
+        );
+        vm.inner.require_cache_backend().unwrap()
+    });
+    with_vm(|vm| {
+        vm.inner
+            .host_data
+            .as_deref_mut()
+            .unwrap()
+            .install_cache_storage(backend);
+        vm.eval(
+            r"
+            var rejected = false;
+            function read() {
+                caches.match('https://example.com/x').then(
+                    () => { rejected = false; },
+                    e => { rejected = e instanceof RangeError; });
+            }
+        ",
+        )
+        .unwrap();
+        vm.inner.strings.simulate_full_pool();
+        vm.eval("read()").unwrap();
+        assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(true)));
+    });
+}
