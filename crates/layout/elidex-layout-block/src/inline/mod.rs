@@ -162,11 +162,40 @@ pub fn layout_inline_context_fragmented(
     frag_constraint: Option<&InlineFragConstraint>,
 ) -> InlineLayoutResult {
     let parent_style = crate::get_style(dom, parent_entity);
+    layout_styled_context(
+        dom,
+        children,
+        containing_inline_size,
+        inline_reference,
+        parent_entity,
+        containing_block_size,
+        known_block_size,
+        content_origin,
+        env,
+        frag_constraint,
+        &parent_style,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn layout_styled_context(
+    dom: &mut EcsDom,
+    children: &[Entity],
+    containing_inline_size: f32,
+    inline_reference: Option<f32>,
+    parent_entity: Entity,
+    containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
+    content_origin: Point,
+    env: &crate::LayoutEnv<'_>,
+    frag_constraint: Option<&InlineFragConstraint>,
+    parent_style: &elidex_plugin::ComputedStyle,
+) -> InlineLayoutResult {
     let font_db = env.font_db;
     let (mut items, candidate_keys, top_level_key) = collect_inline_items(
         dom,
         children,
-        &parent_style,
+        parent_style,
         parent_entity,
         inline_reference,
         frag_constraint.is_some(),
@@ -191,8 +220,10 @@ pub fn layout_inline_context_fragmented(
     // entity that could have been a run-start key in a prior pass (§ reconcile).
     let no_persisted: std::collections::HashSet<Entity> = std::collections::HashSet::new();
     if items.is_empty() {
-        clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
-        dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+        if !env.is_probe {
+            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+        }
         return InlineLayoutResult {
             height: 0.0,
             static_positions: HashMap::new(),
@@ -209,7 +240,7 @@ pub fn layout_inline_context_fragmented(
     // offset).
     let flow = env
         .scroll_limits
-        .flow_for_children(dom, parent_entity, &parent_style);
+        .flow_for_children(dom, parent_entity, parent_style);
     let unoffset_origins = atomic::layout_atomic_items(
         dom,
         &mut items,
@@ -233,8 +264,10 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
         if !any_font && !items.iter().any(|i| matches!(i, InlineItem::Atomic { .. })) {
-            clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
-            dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+            if !env.is_probe {
+                clear_inline_flows(dom, &candidate_keys, &no_persisted, env.placement());
+                dom.take_output::<ColumnFlowSlice>(parent_entity, env.placement());
+            }
             return InlineLayoutResult {
                 height: 0.0,
                 static_positions: HashMap::new(),

@@ -658,3 +658,251 @@ fn adjacent_text_contributes_one_flex_item_gap_on_each_side() {
     assert_eq!(with_gap.min_content, without_gap.min_content + 20.);
     assert_eq!(with_gap.max_content, without_gap.max_content + 20.);
 }
+
+#[test]
+fn form_feed_counts_as_an_item_but_document_white_space_does_not() {
+    let fonts = FontDatabase::new();
+    for (text, gaps) in [("\x0c", 2.), (" \r\n\t", 1.)] {
+        let measure = |gap| {
+            let mut dom = EcsDom::new();
+            let flex = el(
+                &mut dom,
+                None,
+                "div",
+                with(Display::Flex, |s| {
+                    s.column_gap = elidex_plugin::Gap::Value(px(gap));
+                }),
+            );
+            ib(&mut dom, flex, 20.);
+            let key = dom.create_text_ownerless_fixture(text);
+            assert!(dom.append_child(flex, key));
+            ib(&mut dom, flex, 20.);
+            compute_intrinsic_sizes(&mut dom, flex, &env(&fonts))
+        };
+        let before = measure(0.);
+        let after = measure(10.);
+        assert_eq!(after.min_content, before.min_content + gaps * 10.);
+        assert_eq!(after.max_content, before.max_content + gaps * 10.);
+    }
+}
+
+#[test]
+fn direct_text_probe_preserves_old_keys_until_definitive_rejoin() {
+    use elidex_ecs::{ColumnFlowSlice, Placement};
+    use elidex_layout_block::{LayoutInput, PercentageBasis};
+    use elidex_plugin::CssSize;
+    let fonts = FontDatabase::new();
+    let empty = FontDatabase::from_fixtures(&[], "");
+    for display in [Display::Flex, Display::Grid] {
+        let mut dom = EcsDom::new();
+        let parent = el(&mut dom, None, "div", st(display));
+        let first = dom.create_text_ownerless_fixture("A");
+        assert!(dom.append_child(parent, first));
+        let separator = el(&mut dom, Some(parent), "i", st(Display::None));
+        let second = dom.create_text_ownerless_fixture("B");
+        assert!(dom.append_child(parent, second));
+        let run = |dom: &mut EcsDom, db: &FontDatabase, is_probe| {
+            let basis = PercentageBasis::horizontal(CssSize::width_only(300.));
+            let input = LayoutInput {
+                is_probe,
+                ..LayoutInput::probe(&env(db), basis, 300.)
+            };
+            DISPATCH.layout(dom, parent, &input);
+        };
+        run(&mut dom, &fonts, false);
+        let flow = |dom: &EcsDom, key| {
+            dom.world()
+                .get::<&InlineFlow>(key)
+                .ok()
+                .map(|f| (*f).clone())
+        };
+        let a = flow(&dom, first).unwrap();
+        let b = flow(&dom, second).unwrap();
+        assert!(dom.remove_child(parent, separator));
+        dom.put_output(
+            parent,
+            ColumnFlowSlice {
+                flow_groups: Vec::new(),
+                laid_out: vec![first],
+            },
+            Placement::Definitive,
+        );
+        for db in [&empty, &fonts] {
+            run(&mut dom, db, true);
+            assert_eq!(
+                dom.output::<ColumnFlowSlice>(parent).unwrap().laid_out,
+                [first]
+            );
+            assert_eq!(flow(&dom, first).as_ref(), Some(&a));
+            assert_eq!(flow(&dom, second).as_ref(), Some(&b));
+        }
+        run(&mut dom, &fonts, false);
+        assert!(flow(&dom, first).is_some());
+        assert!(flow(&dom, second).is_none());
+        assert!(dom.output::<ColumnFlowSlice>(parent).is_none());
+        let joined = flow(&dom, first).unwrap();
+        assert!(dom.insert_before(parent, separator, second));
+        run(&mut dom, &fonts, false);
+        assert_eq!(flow(&dom, second).unwrap(), b);
+        assert!(dom.remove_child(parent, separator));
+        for kind in [Display::Block, display, Display::Block, display] {
+            dom.world()
+                .get::<&mut ComputedStyle>(parent)
+                .unwrap()
+                .display = kind;
+            run(&mut dom, &fonts, false);
+            let once = flow(&dom, first).unwrap();
+            run(&mut dom, &fonts, false);
+            assert_eq!(flow(&dom, first).unwrap(), once);
+            assert!(flow(&dom, second).is_none());
+            if kind == display {
+                assert_eq!(once, joined);
+            }
+        }
+        dom.set_text_data(first, " ");
+        dom.set_text_data(second, "\t");
+        run(&mut dom, &fonts, true);
+        assert_eq!(flow(&dom, first).as_ref(), Some(&joined));
+        run(&mut dom, &fonts, false);
+        assert!(flow(&dom, first).is_none());
+        dom.set_text_data(second, "B");
+        run(&mut dom, &fonts, false);
+        assert!(flow(&dom, first).is_some());
+        assert!(flow(&dom, second).is_none());
+        assert!(dom.remove_child(parent, first));
+        run(&mut dom, &fonts, false);
+        assert!(flow(&dom, second).is_some());
+        for key in [first, second] {
+            assert!(!dom.world().satisfies::<&LayoutBox>(key));
+            assert!(!dom.world().satisfies::<&ComputedStyle>(key));
+        }
+    }
+}
+
+#[test]
+fn direct_text_intrinsic_gaps_preserve_element_boundaries() {
+    use elidex_plugin::{GridAutoFlow, Position};
+    let fonts = FontDatabase::new();
+    for display in [Display::Flex, Display::Grid] {
+        for (separator, gaps) in [
+            (None, 0.),
+            (Some(Position::Static), 1.),
+            (Some(Position::Absolute), 1.),
+            (Some(Position::Relative), 2.),
+        ] {
+            let mut dom = EcsDom::new();
+            let parent = el(
+                &mut dom,
+                None,
+                "div",
+                with(display, |s| {
+                    s.grid_auto_flow = GridAutoFlow::Column;
+                    s.column_gap = elidex_plugin::Gap::Value(px(10.));
+                }),
+            );
+            let first = dom.create_text_ownerless_fixture("");
+            let a = dom.create_text_ownerless_fixture("A");
+            assert!(dom.append_child(parent, first));
+            assert!(dom.append_child(parent, a));
+            if let Some(position) = separator {
+                let kind = if position == Position::Static {
+                    Display::None
+                } else {
+                    Display::Block
+                };
+                el(
+                    &mut dom,
+                    Some(parent),
+                    "i",
+                    with(kind, |s| s.position = position),
+                );
+            } else {
+                let comment = dom.create_comment_ownerless_fixture("nothing");
+                assert!(dom.append_child(parent, comment));
+            }
+            let b = dom.create_text_ownerless_fixture("B");
+            assert!(dom.append_child(parent, b));
+            let after = compute_intrinsic_sizes(&mut dom, parent, &env(&fonts));
+            dom.world()
+                .get::<&mut ComputedStyle>(parent)
+                .unwrap()
+                .column_gap = elidex_plugin::Gap::Value(px(0.));
+            let before = compute_intrinsic_sizes(&mut dom, parent, &env(&fonts));
+            assert!(before.min_content > 0.);
+            for (small, large) in [
+                (before.min_content, after.min_content),
+                (before.max_content, after.max_content),
+            ] {
+                assert!(
+                    (large - small - gaps * 10.).abs() < 0.01,
+                    "{display:?} {separator:?} {small} {large}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_text_split_and_single_nodes_have_the_same_intrinsic_sizes() {
+    let fonts = FontDatabase::new();
+    for display in [Display::Flex, Display::Grid] {
+        let measure = |parts: &[&str]| {
+            let mut dom = EcsDom::new();
+            let parent = el(&mut dom, None, "div", st(display));
+            for &part in parts {
+                let node = dom.create_text_ownerless_fixture(part);
+                assert!(dom.append_child(parent, node));
+            }
+            let sizes = compute_intrinsic_sizes(&mut dom, parent, &env(&fonts));
+            (sizes.min_content, sizes.max_content)
+        };
+        assert_eq!(measure(&["", "word ", "word"]), measure(&["word word"]));
+    }
+}
+
+#[test]
+fn direct_text_projected_slot_pair_separates_items_before_filtering() {
+    use elidex_ecs::{PseudoElementMarker, ShadowRootMode};
+    use elidex_plugin::{GridAutoFlow, Position};
+    let fonts = FontDatabase::new();
+    for display in [Display::Flex, Display::Grid] {
+        for (position, gaps) in [(Position::Absolute, 1.), (Position::Relative, 2.)] {
+            let mut dom = EcsDom::new();
+            let host = el(
+                &mut dom,
+                None,
+                "div",
+                with(display, |s| s.grid_auto_flow = GridAutoFlow::Column),
+            );
+            let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+            let a = dom.create_text_ownerless_fixture("A");
+            assert!(dom.append_child(root, a));
+            let slot = el(&mut dom, Some(root), "slot", st(Display::Contents));
+            let before = dom.create_text_ownerless_fixture("");
+            dom.world_mut()
+                .insert(
+                    before,
+                    (
+                        PseudoElementMarker::Before,
+                        with(Display::Block, |s| s.position = position),
+                    ),
+                )
+                .unwrap();
+            assert!(dom.append_child(slot, before));
+            let b = dom.create_text_ownerless_fixture("B");
+            assert!(dom.append_child(host, b));
+            dom.prepare_slot_projections();
+            assert_eq!(
+                elidex_layout_block::items::item_children(&dom, host),
+                [a, before, b]
+            );
+            let small = compute_intrinsic_sizes(&mut dom, host, &env(&fonts));
+            dom.world()
+                .get::<&mut ComputedStyle>(host)
+                .unwrap()
+                .column_gap = elidex_plugin::Gap::Value(px(10.));
+            let large = compute_intrinsic_sizes(&mut dom, host, &env(&fonts));
+            assert!((large.max_content - small.max_content - 10. * gaps).abs() < 0.01);
+        }
+    }
+}

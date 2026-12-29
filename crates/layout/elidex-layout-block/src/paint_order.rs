@@ -52,7 +52,7 @@ pub fn collect_sc_participants(
 ) -> StackingContextLayers {
     let mut layers = StackingContextLayers::new();
     let mut ordered = std::borrow::Cow::Borrowed(children);
-    if parent_display.is_some_and(orders_items) {
+    if parent_display.is_some_and(crate::items::is_item_container) {
         order_items(dom, &mut ordered);
     }
     for &child in ordered.iter() {
@@ -88,13 +88,6 @@ pub fn collect_sc_participants(
     layers.positive_z.sort_by_key(|&e| get_z_index(dom, e));
 
     layers
-}
-
-fn orders_items(display: Display) -> bool {
-    matches!(
-        display,
-        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-    )
 }
 
 // CSS Display 3 §3, Flexbox 1 §4.3 and Grid 1 §6.5. Sort siblings before
@@ -139,7 +132,7 @@ fn bubble_up(
     if depth >= MAX_ANCESTOR_DEPTH || elidex_form::is_drop_down_select(dom, entity) {
         return;
     }
-    if orders_items(display) {
+    if crate::items::is_item_container(display) {
         let mut children = std::borrow::Cow::Owned(paint_children(dom, entity));
         order_items(dom, &mut children);
         bubble_children(dom, children.iter().copied(), layers, depth);
