@@ -50,7 +50,7 @@ pub(super) mod flush;
 pub(super) mod html_element;
 pub(super) mod lookup;
 pub(super) mod records;
-pub(super) mod upgrade;
+pub(in crate::vm) mod upgrade;
 
 use elidex_custom_elements::LifecycleCallback;
 

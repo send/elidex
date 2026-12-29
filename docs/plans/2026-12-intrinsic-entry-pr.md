@@ -130,7 +130,7 @@ a crate is given; "—" means no test there pins the row (the new test does, §6
 | `TableColumn` | Block | as `TableRow` | as `TableRow` | — | — |
 | `TableColumnGroup` | Block | as `TableRow` | as `TableRow` | — | — |
 | `Contents` | Contents | no box, zero size | **block** (2) | `a_boxless_dispatch_after_publish_leaves_the_phase_alone` | — |
-| any other than `None` and `Contents`, **replaced** box | by `display` | the row's formatter; in the block arm the replaced branch of `layout_block_inner` | **the natural size** (3) | `control_that_is_flex` (the walk) | block crate: `case08_form_controls`, `case15_inline_image` |
+| any other than `None` and `Contents`, **replaced** box | by `display`; `Block` for a replaced element | the row's formatter; in the block arm the replaced branch of `layout_block_inner` | **the natural size** (3) | `image_that_is_flex` (the walk) | block crate: `case08_form_controls`, `case15_inline_image` |
 
 The rows where layout and the measure differ. Each keeps today's result:
 
@@ -148,9 +148,9 @@ The rows where layout and the measure differ. Each keeps today's result:
 
 | Box | Rule | Side to change, receiver |
 |---|---|---|
-| image, iframe, canvas: flex, grid | CSS Display 3 §2.2 gives an inner display type to non-replaced elements only | layout: `#11-replaced-element-with-table-display`, extended by PM 2772; this part starts when this PR lands, Re-eval-date 2027-01-31 |
+| image, iframe, canvas: flex, grid | CSS Display 3 §2.2 gives an inner display type to non-replaced elements only | layout: `#11-replaced-element-with-table-display`, extended by PM 2772. Done: `formatting_context` answers `Block` for a replaced element |
 | the same: columns | CSS Multicol 1 §3.1, §3.2 apply to block containers; a replaced element is not one (CSS Display 3 §A, "block box" note) | the same |
-| the same: table, inline-table | CSS Tables 3 §2.1, note: such an element behaves by its outer display type | layout: the same slot, this part with BX-4 |
+| the same: table, inline-table | CSS Tables 3 §2.1, note: such an element behaves by its outer display type | the same |
 | the same: table-internal values, caption | CSS Display 3 §2.4: the used value is `inline` | none here: layout's block arm and the measure both use the natural size. How such a box is placed is not this PR's |
 | `<button>`: flex, grid | HTML §15.5.3: it behaves as the computed value | **the measure**, which should ask the flex or grid measure: `#11-button-layout` |
 | `<button>`: table, inline-table | HTML §15.5.3: it behaves as `flow-root` or `inline-block` | layout: `#11-button-layout` |
@@ -324,7 +324,7 @@ program (written in March 2026; one of the lines quotes a signature that has sin
 
    | Case: an orphan cell in … | Block | Multicol | Flex | Grid |
    |---|---|---|---|---|
-   | R: a block child of a **replaced** container | no | yes | yes (`control_that_is_flex`) | yes |
+   | R: a block child of a **replaced** container | no | yes | yes (`image_that_is_flex`) | yes |
    | I: a block inside an **inline** child | no | no | yes | yes |
    | F: a **fixed** box in a relative block child (grid items get no viewport) | yes | yes | yes | no |
 

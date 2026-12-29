@@ -228,10 +228,8 @@ fn content_sizes_of(
     }
     // A replaced box: the solver's answer on the asked axis, with the other axis's stated size
     // and limits resolved against `reference` as layout resolves them (CSS 2 §10.4).
-    // Layout picks the formatter by `display` alone, so the two differ on a replaced box with
-    // a flex, grid, table or multicol formatter. For a `<button>` with flex or grid the
-    // measure is the wrong side, otherwise layout is (`#11-button-layout`,
-    // `#11-replaced-element-with-table-display`).
+    // For a control with a flex, grid, table or multicol formatter, layout differs from this. For
+    // a `<button>` with flex or grid the measure is the wrong side (`#11-button-layout`).
     if let Some(natural) = crate::helpers::replaced_size(dom, entity, None) {
         let axis = if horizontal {
             crate::block::ContentAxis::Width

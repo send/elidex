@@ -738,7 +738,7 @@ kills is a missing cell, added before the PR leaves review.
 - **M17** `serialized_error_name` returns the `Error` variant for every value → T-NAME-UNIT. No script-level
   E1 cell can see it (every table arm returns `error_prototype` until E2); E2 observes the table's values.
 - **M18** `promote_to_error` promotes every receiver kind → T-PROMO-UPGRADE (the wrapper's brand-checked
-  `tagName` throws). R-JS retires it with that cell's flip.
+  `tagName` throws). Retired with that cell's flip (R-JS plan §4.3.4, C3-11b): no receiver is an element.
 - **M19** `vm_error_to_thrown` allocates `Ordinary` → T-TAG-CTL's thrown row, T-CLONE-THROWN.
 - **M20** `clone_error` calls `remember` after the own-property copy → T-CLONE-MEMO's `cause` rows (the
   self-cycle recurses to the stack guard; the other rows pass). **M25** `clone_error` never calls `remember`

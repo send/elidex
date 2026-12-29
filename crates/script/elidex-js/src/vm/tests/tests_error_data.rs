@@ -242,17 +242,12 @@ fn wasm_errors_have_error_data() {
     );
 }
 
-/// T-PROMO-UPGRADE. Pins a known deviation: HTML §4.13.5 *upgrade an element*
-/// step 11.3 constructs C, whose `super()` reaches a native constructor and creates
-/// a fresh object, so step 11.4's SameValue test fails, the element is not upgraded
-/// and has no member of the other interface. The VM passes the element itself to
-/// the constructor, which must not take its kind away (`tagName` is brand-checked)
-/// nor give it the state of a second interface. The PR that gives a derived
-/// constructor its own receiver
-/// (R-JS, `docs/plans/2026-11-vm-native-construct-contract.md` §4.2) turns this
-/// test to the spec outcome.
+/// T-PROMO-UPGRADE. HTML §4.13.5 *upgrade an element* step 11.3 constructs C,
+/// whose `super()` reaches a native constructor and creates an object of its own,
+/// so step 11.4's SameValue test fails: the element is not upgraded, is still an
+/// element (`tagName` is brand-checked) and has no member of the other interface.
 #[test]
-fn a_native_constructor_leaves_an_element_receiver_an_element() {
+fn a_native_constructor_reached_by_an_upgrade_does_not_get_the_element() {
     for (superclass, probe, expected) in [
         ("TypeError", "el.name", "undefined"),
         ("DOMException", "Error.isError(el)", "false"),
@@ -277,14 +272,14 @@ fn a_native_constructor_leaves_an_element_receiver_an_element() {
     ] {
         assert_eq!(
             upgraded_with(superclass, probe),
-            format!("X-E {expected}"),
+            format!("X-E false {expected}"),
             "{superclass}: {probe}"
         );
     }
 }
 
 /// Upgrade an element whose class has `superclass` as its parent, and give its
-/// `tagName` and `probe`.
+/// `tagName`, whether it was `this` after `super()`, and `probe`.
 fn upgraded_with(superclass: &str, probe: &str) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -301,12 +296,12 @@ fn upgraded_with(superclass: &str, probe: &str) -> String {
     let result = vm
         .eval(&format!(
             "var el = document.createElement('x-e');
-             var reached = 0;
+             var seen = [];
              class X extends HTMLElement {{
                  constructor() {{
                      super(...({superclass} === CountQueuingStrategy ? [{{ highWaterMark: 1 }}]
                          : {superclass} === ImageData ? [1, 1] : []));
-                     reached += this === el ? 1 : 0;
+                     seen.push(this === el);
                  }}
              }}
              var refused = (proto, name, accessor) => {{
@@ -316,7 +311,7 @@ fn upgraded_with(superclass: &str, probe: &str) -> String {
              customElements.define('x-e', X);
              Object.setPrototypeOf(X, {superclass});
              customElements.upgrade(el);
-             reached === 1 ? el.tagName + ' ' + ({probe}) : 'the constructor did not get the element';"
+             el.tagName + ' ' + seen + ' ' + ({probe});"
         ))
         .unwrap();
     let JsValue::String(sid) = result else {
