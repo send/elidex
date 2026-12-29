@@ -143,7 +143,7 @@ fn hit_test_subtree(
     let point = query.point_in(ctx.in_fixed);
     pass.missed.extend(part.clips_without(outside, point));
     ctx.cumulative = part.matrix(outside);
-    ctx.perspective = part.perspective;
+    ctx.perspective = part.child_perspective(&ctx.perspective);
     if part.is_open {
         let columns = columns.map(|columns| (columns, (outside, missed)));
         hit_test_box(dom, entity, query, pass, depth, ctx, columns);

@@ -6,7 +6,6 @@
 //! testing keep the effects of the boxes around them in a [`ColumnEffects`], and ask it for
 //! those of the column in which a child lies.
 
-use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, FragmentNode, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
@@ -120,7 +119,7 @@ pub struct BoxEffects {
 
 impl BoxEffects {
     /// A box with these [`fragments_to_paint`], of which there is at least one. `outer` are the
-    /// effects around it, and `perspective` is that of the parent if there are none.
+    /// effects around it, and `perspective` is that of the direct box parent.
     #[must_use]
     pub fn broken(
         dom: &EcsDom,
@@ -130,20 +129,17 @@ impl BoxEffects {
         outer: &ColumnEffects,
         perspective: &Perspective,
     ) -> Self {
-        let around = |column| {
-            outer.boxes.last().map(|outer| {
-                perspective_for_child(
-                    dom,
-                    outer.entity,
-                    entity,
-                    outer.at(Some(column)).perspective,
-                )
-            })
-        };
+        // The walk checked the box parent once. Only the origin changes
+        // between columns, never whether this parent supplies perspective.
+        let parent = outer
+            .boxes
+            .last()
+            .filter(|_| perspective.distance.is_some());
         let is_sliced = style.box_decoration_break == BoxDecorationBreak::Slice;
         let sliced = is_sliced.then(|| fragment_flow(dom, style, fragments));
         let of_fragment = |(i, node): (usize, &&FragmentNode)| {
-            let perspective = around(node.fragmentainer).unwrap_or(*perspective);
+            let perspective =
+                parent.map_or(*perspective, |p| p.at(Some(node.fragmentainer)).perspective);
             let clip = overflow_clip(style, slice::padding_box(fragments, i, sliced));
             let effects = FragmentEffects::new(style, node.border_box(), &perspective);
             FragmentEffects { clip, ..effects }
@@ -268,14 +264,25 @@ pub struct ColumnEffects {
 pub struct PartEffects {
     /// Outermost first. The key says of which fragment they are.
     pub boxes: Vec<((Entity, Option<u32>), FragmentEffects)>,
-    /// That of the box whose child the part is.
-    pub perspective: Perspective,
+    /// Origin for the column of this part, even when it escapes the parent’s clip.
+    perspective: Perspective,
     /// Whether the content of the part is to be asked for by itself
     /// ([`ColumnPlace::is_open`]).
     pub is_open: bool,
 }
 
 impl PartEffects {
+    /// The walk already checked the direct parent. A column can change
+    /// its perspective origin but cannot introduce another perspective.
+    #[must_use]
+    pub fn child_perspective(&self, parent: &Perspective) -> Perspective {
+        if parent.distance.is_some() {
+            self.perspective
+        } else {
+            *parent
+        }
+    }
+
     /// `outside` with the matrices of the boxes around the part.
     #[must_use]
     pub fn matrix(&self, outside: [f64; 6]) -> [f64; 6] {
@@ -363,10 +370,7 @@ impl ColumnEffects {
         if !is_part {
             return Some((None, broken));
         }
-        let mut part = self.of_part(dom, ColumnPart::Node(child))?;
-        if let Some(outer) = self.boxes.last() {
-            part.perspective = perspective_for_child(dom, outer.entity, child, part.perspective);
-        }
+        let part = self.of_part(dom, ColumnPart::Node(child))?;
         let open = part.is_open.then_some(InColumns::Open);
         Some((Some(part), broken.or(open)))
     }
@@ -408,7 +412,15 @@ impl ColumnEffects {
     fn collect(&self, around: usize, place: Option<&ColumnPlace>) -> Option<PartEffects> {
         let mut out = PartEffects {
             boxes: Vec::new(),
-            perspective: Perspective::default(),
+            // CSS Transforms 2 §4.1.4 step 4.3. The direct parent can
+            // be outside the containing chain of an absolute or fixed
+            // child. A missing column record selects its last fragment.
+            perspective: self
+                .boxes
+                .last()
+                .map_or_else(Perspective::default, |parent| {
+                    parent.at(place.map(|p| p.column)).perspective
+                }),
             is_open: place.is_some_and(|place| place.is_open),
         };
         for (index, effects) in self.boxes.iter().enumerate() {
@@ -419,9 +431,6 @@ impl ColumnEffects {
             let column = place.filter(|_| is_broken).map(|place| place.column);
             let at = effects.at(column);
             at.matrix?;
-            if index + 1 == self.boxes.len() {
-                out.perspective = at.perspective;
-            }
             out.boxes.push(((effects.entity, column), *at));
         }
         Some(out)

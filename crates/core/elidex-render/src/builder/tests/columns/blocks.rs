@@ -436,3 +436,24 @@ fn perspective_of_a_positioned_grandchild() {
         }
     }
 }
+
+/// The absolute/fixed containing block skips P. The perspective still
+/// comes from P's last fragment, whose origin is at x=200.
+#[test]
+fn perspective_of_a_broken_parent_outside_the_containing_chain() {
+    for position in ["absolute", "fixed"] {
+        let css = format!(
+            "position:{position};left:0;top:0;width:20px;height:20px;transform:translateZ(50px)"
+        );
+        let content = [div("X", &css, Tree::new()), blocks(10)].concat();
+        let page = Page::laid_out(
+            &format!("position:relative;{}", filled(2)),
+            div("P", "perspective:100px;perspective-origin:0 0", content),
+        );
+        let painted = page.paint();
+        let x = painted.iter().find(|item| item.what == "X").unwrap();
+        assert_eq!(rect(x.rect), "-200,0 40x40", "{position}");
+        assert_eq!(page.hit(-170., 10.), "X", "{position}");
+        assert_ne!(page.hit(10., 10.), "X", "{position}");
+    }
+}
