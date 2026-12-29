@@ -23,7 +23,9 @@ impl DomApiHandler for GetBoundingClientRect {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let bb = get_border_box(dom, this);
+        let Some(bb) = border_box(dom, this) else {
+            return Ok(dom_rect_value(0.0, 0.0, 0.0, 0.0));
+        };
         // Subtract accumulated scroll offsets from ancestor scroll containers
         // to convert document coordinates to viewport-relative coordinates
         // (CSSOM View §5 getBoundingClientRect).
@@ -233,8 +235,10 @@ impl DomApiHandler for GetClientRects {
             return Ok(JsValue::String(entries.join("\n").into()));
         }
 
-        // Fallback: single rect from border box.
-        let bb = get_border_box(dom, this);
+        // Fallback: single rect from border box. Without a box the list is empty (CSSOM View §6).
+        let Some(bb) = border_box(dom, this) else {
+            return Ok(JsValue::String(String::new().into()));
+        };
         Ok(dom_rect_value(bb.0 - scroll_x, bb.1 - scroll_y, bb.2, bb.3))
     }
 }
@@ -334,12 +338,18 @@ impl DomApiHandler for ScrollIntoView {
 
 /// Get border box as (x, y, width, height).
 fn get_border_box(dom: &EcsDom, entity: Entity) -> (f32, f32, f32, f32) {
+    border_box(dom, entity).unwrap_or_default()
+}
+
+/// The border box as (x, y, width, height); `None` for a node without a box.
+fn border_box(dom: &EcsDom, entity: Entity) -> Option<(f32, f32, f32, f32)> {
     dom.world()
         .get::<&LayoutBox>(entity)
-        .map_or((0.0, 0.0, 0.0, 0.0), |lb| {
+        .map(|lb| {
             let bb = lb.border_box();
             (bb.origin.x, bb.origin.y, bb.size.width, bb.size.height)
         })
+        .ok()
 }
 
 /// Get padding box as (x, y, width, height).
@@ -416,6 +426,7 @@ fn dom_rect_value(x: f32, y: f32, w: f32, h: f32) -> JsValue {
 mod tests {
     use super::*;
     use elidex_ecs::Attributes;
+    use elidex_plugin::Display;
 
     #[test]
     fn border_box_from_layout_box() {
@@ -449,11 +460,11 @@ mod tests {
     fn only_containing_boxes_scroll_a_box() {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
-        let mut add = |parent, position, has_transform| {
+        let mut add_as = |display, parent, position, has_transform| {
             let node = dom.create_element_ownerless_fixture("div", Attributes::default());
             assert!(dom.append_child(parent, node));
             let style = ComputedStyle {
-                display: elidex_plugin::Display::Block,
+                display,
                 position,
                 has_transform,
                 ..Default::default()
@@ -461,6 +472,9 @@ mod tests {
             let _ = dom.world_mut().insert_one(node, style);
             node
         };
+        let boxless = add_as(Display::Contents, root, Position::Fixed, false);
+        let mut add = |parent, position, turned| add_as(Display::Block, parent, position, turned);
+        let in_boxless = add(boxless, Position::Static, false);
         let fixed = add(root, Position::Fixed, false);
         let in_fixed = add(fixed, Position::Static, false);
         let turned = add(root, Position::Static, true);
@@ -485,6 +499,7 @@ mod tests {
         for (what, node, top) in [
             ("fixed", fixed, 60),
             ("in a fixed box", in_fixed, 60),
+            ("in a fixed node without a box", in_boxless, 10),
             ("fixed in a transformed box", fixed_in_turned, 10),
             ("absolute in a box further out", absolute, 10),
             ("in that absolute box", in_absolute, 10),
@@ -496,6 +511,36 @@ mod tests {
             let want = JsValue::String(format!("0,{top},10,10").into());
             assert_eq!(rect.unwrap(), want, "{what}");
         }
+    }
+
+    /// No box, no scroll: the rectangle is zero and the list is empty.
+    #[test]
+    fn a_node_without_a_box_has_no_rectangle_when_the_page_is_scrolled() {
+        let mut dom = EcsDom::new();
+        let root = dom.create_document_root();
+        let state = elidex_ecs::ScrollState {
+            scroll_offset: elidex_plugin::Vector::new(0.0, 50.0),
+            ..Default::default()
+        };
+        let _ = dom.world_mut().insert_one(root, state);
+        let new =
+            |dom: &mut EcsDom| dom.create_element_ownerless_fixture("div", Attributes::default());
+        let [in_page, detached, absolute] = [(); 3].map(|()| new(&mut dom));
+        assert!(dom.append_child(root, in_page));
+        let style = ComputedStyle {
+            position: Position::Absolute,
+            ..Default::default()
+        };
+        let _ = dom.world_mut().insert_one(absolute, style);
+        for node in [in_page, detached, absolute] {
+            let session = &mut SessionCore::new();
+            let rect = GetBoundingClientRect.invoke(node, &[], session, &mut dom);
+            assert_eq!(rect.unwrap(), JsValue::String("0,0,0,0".into()));
+            let rects = GetClientRects.invoke(node, &[], session, &mut dom);
+            assert_eq!(rects.unwrap(), JsValue::String("".into()));
+        }
+        let offsets = [in_page, detached, absolute].map(|n| accumulated_scroll_offset(&dom, n).1);
+        assert_eq!(offsets, [50.0, 0.0, 0.0]);
     }
 
     /// A slotted box is in the box around its slot (CSS Shadow 1 §4.1).

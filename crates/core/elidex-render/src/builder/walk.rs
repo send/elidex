@@ -1,5 +1,6 @@
 //! Pre-order tree walk for display list building.
 
+use elidex_ecs::containing_box::owns_positioned_descendants;
 use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{
@@ -292,6 +293,8 @@ pub(crate) fn walk(
         let child_perspective = resolve_child_perspective(style, &border_box);
         let child_in_transform = in_transform
             || has_transform_push
+            // Also with a matrix that does nothing (CSS Transforms 1 §2).
+            || (style.has_transform && owns_positioned_descendants(style))
             || (!single_box
                 && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
         let bg_images = ctx.dom.background_source(entity);

@@ -59,33 +59,36 @@ pub fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -
 /// Not `box_parent_of_reached_child`: that assumes a node that a walk has reached, and a later
 /// reader, as of a rectangle, can ask for any node.
 fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+    parents(dom, entity).take_while(|&node| !dom.is_document_root(node))
+}
+
+/// [`nodes_around`] and then the document, if `entity` is in it.
+fn parents(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
     let parent = |node| {
         dom.current_assigned_slot(node, false).or_else(|| {
             let physical = dom.get_parent(node)?;
             Some(dom.shadow_host(physical).unwrap_or(physical))
         })
     };
-    std::iter::successors(parent(entity), move |&node| parent(node))
-        .take(MAX_ANCESTOR_DEPTH)
-        .take_while(|&node| !dom.is_document_root(node))
+    std::iter::successors(parent(entity), move |&node| parent(node)).take(MAX_ANCESTOR_DEPTH)
 }
 
 /// What contains the box of `entity`, inside out: the clips and scroll offsets of these nodes,
 /// and of no others, apply to it (CSS 2 §11.1.1). An absolute or fixed box goes on at its
-/// containing box, every other one at the node around it. The last is the document, but not for
-/// a box that is fixed to the viewport, or in one.
+/// containing box, every other one at the node around it; `display: contents` has no box that a
+/// `position` could move. The last is the document, but not for a box that is fixed to the
+/// viewport, or in one.
 pub fn containing_nodes(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
     let outward = move |node| {
-        if dom.is_document_root(node) {
-            return None;
-        }
-        let style = dom.world().get::<&ComputedStyle>(node);
+        let style = dom.world().get::<&ComputedStyle>(node).ok();
+        let style = style.filter(|style| style.display != Display::Contents);
         let position = style.map_or(Position::Static, |style| style.position);
-        let around = match position {
-            Position::Absolute | Position::Fixed => containing_box_around(dom, node, position),
-            _ => nodes_around(dom, node).next(),
-        };
-        around.or_else(|| dom.document_root().filter(|_| position != Position::Fixed))
+        match position {
+            Position::Fixed => containing_box_around(dom, node, position),
+            Position::Absolute => containing_box_around(dom, node, position)
+                .or_else(|| parents(dom, node).find(|&node| dom.is_document_root(node))),
+            _ => parents(dom, node).next(),
+        }
     };
     std::iter::successors(outward(entity), move |&node| outward(node)).take(MAX_ANCESTOR_DEPTH)
 }

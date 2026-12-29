@@ -330,6 +330,7 @@ fn continued_block_paints_each_child_and_page_counter_once() {
                 ComputedStyle {
                     display: Display::Block,
                     height: Dimension::Length(60.),
+                    overflow_x: elidex_plugin::Overflow::Hidden,
                     overflow_y: elidex_plugin::Overflow::Hidden,
                     background_color: color,
                     ..Default::default()
@@ -456,6 +457,7 @@ fn continued_percentage_width_tracks_the_page_in_count_and_paint() {
                 ComputedStyle {
                     display: Display::Block,
                     height: Dimension::Length(60.),
+                    overflow_x: elidex_plugin::Overflow::Hidden,
                     overflow_y: elidex_plugin::Overflow::Hidden,
                     background_color: color,
                     ..Default::default()

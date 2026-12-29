@@ -330,7 +330,13 @@ impl Page {
     fn wrong_hits(&self, painted: &[Painted]) -> Vec<String> {
         let painted: Vec<_> = painted
             .iter()
-            .filter_map(|item| Some((item.rect, item.background?)))
+            .filter_map(|item| {
+                Some((
+                    item.clip
+                        .map_or(item.rect, |clip| intersection(item.rect, clip)),
+                    item.background?,
+                ))
+            })
             .collect();
         let mut wrong = Vec::new();
         let mut points = Vec::new();

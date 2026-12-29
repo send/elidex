@@ -11,7 +11,7 @@ use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
     resolve_child_perspective, Perspective,
 };
-use elidex_plugin::{BoxDecorationBreak, ComputedStyle, Overflow, Point, Rect};
+use elidex_plugin::{BoxDecorationBreak, ComputedStyle, Display, Overflow, Point, Rect};
 
 use crate::positioned::{column_of, fragment_flow, ColumnPart, ColumnPlace};
 use crate::slice;
@@ -44,30 +44,34 @@ impl<'a> InColumns<'a> {
     }
 }
 
-/// Whether an area that is drawn with this matrix covers a point.
+/// Whether an area that is drawn with this matrix covers a point. Nothing is drawn with one that
+/// has no inverse (CSS Transforms 1 §8).
 #[must_use]
 pub fn is_drawn_over(area: &Rect, matrix: [f64; 6], point: Point) -> bool {
     if is_affine_identity(&matrix) {
         return area.contains(point);
     }
     let Some(inverse) = invert_affine(matrix) else {
-        return area.contains(point);
+        return false;
     };
     let local = apply_affine(&inverse, point.to_f64());
     local.is_finite() && area.contains(local.to_f32())
 }
 
-/// How far a clip goes along an axis that it does not cut: finite, for the matrices.
-const UNCUT: f32 = 1.0e6;
+/// How far a clip goes along an axis that it does not cut: finite, for the matrices. Further out
+/// an `f32` does not hold every whole pixel.
+const UNCUT: f32 = 16_777_216.0;
 
 /// The area to which `overflow` clips the content of a box, for the painter and hit testing.
-/// Each axis is cut by itself (CSS Overflow 3 §3.1). `overflow` does not apply to rows.
+/// Each axis is cut by itself. `overflow` does not apply to rows and inline boxes (CSS Overflow 3
+/// §3.1).
 #[must_use]
 pub fn overflow_clip(style: &ComputedStyle, padding_box: Rect) -> Option<Rect> {
     let far = |overflow: Overflow| if overflow.clips() { 0.0 } else { UNCUT };
     let (x, y) = (far(style.overflow_x), far(style.overflow_y));
     let Rect { origin, size } = padding_box;
-    (style.clips_overflow() && !is_table_row_track(style.display)).then(|| {
+    let applies = !is_table_row_track(style.display) && style.display != Display::Inline;
+    (applies && style.clips_overflow()).then(|| {
         let (width, height) = (size.width + 2.0 * x, size.height + 2.0 * y);
         Rect::new(origin.x - x, origin.y - y, width, height)
     })

@@ -214,6 +214,66 @@ fn an_open_box_does_not_keep_the_clip_of_its_column() {
     check_in("open", &filled(2), content, &points);
 }
 
+/// `display: contents` has no box that `position` could take out of the clip.
+#[test]
+fn a_node_without_a_box_does_not_leave_a_clip() {
+    for position in ["fixed", "absolute"] {
+        let css = format!("display:contents;position:{position}");
+        let content = div("C", CLIP, div("N", &css, relative("")));
+        check(position, content, &[(20., 20., "X"), (60., 20., "U")]);
+    }
+}
+
+/// `overflow` does not apply to inline boxes.
+#[test]
+fn an_inline_box_does_not_cut() {
+    let away = "display:inline-block;width:20px;height:20px;transform:translateX(80px)";
+    let content = span("S", "overflow:hidden", x(away));
+    let page = check("inline", content, &[(90., 10., "X")]);
+    assert_eq!(clip_of(&page, "X"), None);
+}
+
+/// The axis that is not cut has no end near the box.
+#[test]
+fn an_axis_that_is_not_cut_goes_far() {
+    let css = "overflow-x:clip;height:10px;transform:translateY(-1100000px)";
+    let far = x("position:relative;top:1100000px;width:20px;height:20px");
+    check("far", div("C", css, far), &[(10., 15., "X")]);
+}
+
+/// Nothing is drawn with a matrix that has no inverse, and so nothing is hit.
+#[test]
+fn a_box_scaled_to_nothing_is_not_hit() {
+    for css in ["transform:scale(0)", "transform:scale(0);overflow:hidden"] {
+        let content = div("C", css, relative(""));
+        let points = [(20., 20., "U"), (50., 50., "U"), (0.5, 0.5, "U")];
+        check(css, content, &points);
+    }
+}
+
+/// A transform that moves nothing contains fixed boxes too (CSS Transforms 1 §2): they scroll.
+#[test]
+fn a_fixed_box_scrolls_in_a_transform_that_moves_nothing() {
+    let fixed = x("position:fixed;top:60px;width:20px;height:20px");
+    let content = div("C", "height:200px;transform:translateX(0)", fixed);
+    let page = Page::laid_out("", content);
+    let list = build_display_list_with_scroll(
+        &page.dom,
+        &elidex_text::FontDatabase::new(),
+        true,
+        elidex_plugin::Vector::new(0.0, 30.0),
+    );
+    let pops = list
+        .0
+        .iter()
+        .filter(|item| matches!(item, DisplayItem::PopScrollOffset));
+    assert_eq!(
+        pops.count(),
+        1,
+        "only the end of the page closes the offset"
+    );
+}
+
 /// The clip of a fixed box stays with it when the page is scrolled.
 #[test]
 fn a_fixed_clip_does_not_scroll() {
