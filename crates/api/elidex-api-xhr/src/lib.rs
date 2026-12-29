@@ -84,7 +84,7 @@ pub enum Action {
     /// Cancel any timer together with its controller.
     Stop(u64),
     /// Replace the previous reservation, including disarming it.
-    Schedule(Option<Timer>),
+    Reschedule,
     /// Terminate the controller and enqueue a separate timeout task.
     Expire(u64),
 }
@@ -96,8 +96,8 @@ pub struct Continuation(Next);
 enum Next {
     End,
     Opened(u64, bool),
-    Start(u64),
-    Body(u64, Vec<u8>, bool),
+    Start(u64, Request),
+    Body(u64, Option<Vec<u8>>, bool),
     ChunkProgress(u64, u64),
     Finish(u64),
     Done(Progress),
@@ -135,7 +135,10 @@ pub struct Machine {
     header_bytes: usize,
     credentials: bool,
     timeout: u32,
-    flight: Option<Flight>,
+    controller: Option<u64>,
+    sending: bool,
+    timed_out: bool,
+    flights: Vec<Flight>,
     response: Option<Response>,
     received: Vec<u8>,
 }
@@ -144,6 +147,15 @@ impl Machine {
     #[must_use]
     pub fn state(&self) -> State {
         self.state
+    }
+    /// XHR §3.2. The binding also checks for the specified listeners.
+    #[must_use]
+    pub fn active_for_gc(&self) -> bool {
+        match self.state {
+            State::Opened => self.sending,
+            State::HeadersReceived | State::Loading => true,
+            State::Unsent | State::Done => false,
+        }
     }
     #[must_use]
     pub fn timeout(&self) -> u32 {
@@ -164,7 +176,7 @@ impl Machine {
 
     /// XHR §3.5.4.
     pub fn set_with_credentials(&mut self, value: bool) -> Result<(), Error> {
-        if !matches!(self.state, State::Unsent | State::Opened) || self.flight.is_some() {
+        if !matches!(self.state, State::Unsent | State::Opened) || self.sending {
             return Err(Error::InvalidState);
         }
         self.credentials = value;
@@ -172,7 +184,7 @@ impl Machine {
     }
 
     fn editable(&mut self) -> Result<&mut Request, Error> {
-        if self.state != State::Opened || self.flight.is_some() {
+        if self.state != State::Opened || self.sending {
             return Err(Error::InvalidState);
         }
         self.request.as_mut().ok_or(Error::InvalidState)
@@ -189,14 +201,21 @@ impl Machine {
             request.body = extract()?;
         }
         request.with_credentials = credentials;
-        self.flight = Some(Flight::default());
-        Ok(Step::event(Event::LoadStart, Next::Start(self.generation)))
+        // XHR §3.5.6 step 6 fixes req before loadstart can reenter.
+        let request = self.request.take().ok_or(Error::InvalidState)?;
+        self.timed_out = false;
+        self.sending = true;
+        Ok(Step::event(
+            Event::LoadStart,
+            Next::Start(self.generation, request),
+        ))
     }
 
     /// XHR §3.5.7. The final DONE check follows the synchronous error events.
     pub fn abort(&mut self) -> Step {
-        if self.flight.is_some() {
-            let stop = self.stop();
+        let stop = self.stop();
+        if self.sending || matches!(self.state, State::HeadersReceived | State::Loading) {
+            self.sending = false;
             self.clear_response();
             self.state = State::Done;
             if let Some(id) = stop {
@@ -205,7 +224,7 @@ impl Machine {
             return Self::error_events(Failure::Abort, true);
         }
         self.reset_done();
-        Step::idle()
+        stop.map_or_else(Step::idle, |id| Step::new(Action::Stop(id), Next::End))
     }
 
     fn reset_done(&mut self) {
@@ -216,14 +235,14 @@ impl Machine {
     }
 
     fn clear_response(&mut self) {
-        self.received.clear();
+        // XHR request error steps replace the response, but a pending
+        // processBodyChunk still reads the received bytes until open().
         self.response = None;
     }
 
     /// Tear down without dispatching script.
-    pub fn retire(self) -> Option<u64> {
-        self.flight
-            .and_then(|flight| flight.running().then_some(self.generation))
+    pub fn retire(self) -> impl Iterator<Item = u64> {
+        self.flights.into_iter().map(|flight| flight.id)
     }
 }
 

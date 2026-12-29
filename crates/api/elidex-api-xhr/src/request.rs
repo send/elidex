@@ -84,6 +84,7 @@ impl Machine {
         let generation = self.generation.checked_add(1).ok_or(Error::Capacity)?;
         let stop = self.stop();
         self.generation = generation;
+        self.sending = false;
         self.request = Some(Request {
             method: method.to_owned(),
             url,
@@ -123,11 +124,20 @@ impl Machine {
             bytes = rest;
         }
         // The Fetch predicates inspect ASCII delimiters. Keep the original bytes for delivery.
-        let view = String::from_utf8_lossy(bytes);
+        let mut view = String::new();
+        view.try_reserve(bytes.len().checked_mul(2).ok_or(Error::Capacity)?)
+            .map_err(|_| Error::Capacity)?;
+        for &byte in bytes {
+            view.push(char::from(byte));
+        }
         if !is_valid_header_name(name) || !is_valid_header_value(&view) {
             return Err(Error::Syntax);
         }
-        if is_forbidden_request_header(&name.to_ascii_lowercase(), || view.as_ref()) {
+        let mut lower = String::new();
+        lower.try_reserve(name.len()).map_err(|_| Error::Capacity)?;
+        lower.push_str(name);
+        lower.make_ascii_lowercase();
+        if is_forbidden_request_header(&lower, || &view) {
             return Ok(());
         }
         let total = append(
@@ -137,6 +147,7 @@ impl Machine {
             used,
             max_bytes,
             max_count,
+            |data, size| data.try_reserve(size).map_err(|_| Error::Capacity),
         )?;
         self.header_bytes = total;
         Ok(())
@@ -150,6 +161,7 @@ fn append(
     used: usize,
     limit: usize,
     count: usize,
+    reserve: impl FnOnce(&mut Vec<u8>, usize) -> Result<(), Error>,
 ) -> Result<usize, Error> {
     let existing = headers
         .iter_mut()
@@ -161,7 +173,7 @@ fn append(
         .filter(|&n| n <= limit)
         .ok_or(Error::Capacity)?;
     if let Some((_, old)) = existing {
-        old.try_reserve(extra).map_err(|_| Error::Capacity)?;
+        reserve(old, extra)?;
         old.extend_from_slice(b", ");
         old.extend_from_slice(value);
     } else {
@@ -172,7 +184,7 @@ fn append(
         key.try_reserve(name.len()).map_err(|_| Error::Capacity)?;
         key.push_str(name);
         let mut data = Vec::new();
-        data.try_reserve(value.len()).map_err(|_| Error::Capacity)?;
+        reserve(&mut data, value.len())?;
         data.extend_from_slice(value);
         headers.try_reserve(1).map_err(|_| Error::Capacity)?;
         headers.push((key, data));
@@ -188,9 +200,32 @@ mod tests {
     fn overflow_leaves_author_headers_intact() {
         let mut headers = vec![("X".to_owned(), vec![255])];
         assert_eq!(
-            append(&mut headers, "x", b"", usize::MAX, usize::MAX, 1),
+            append(
+                &mut headers,
+                "x",
+                b"",
+                usize::MAX,
+                usize::MAX,
+                1,
+                |_, _| panic!()
+            ),
             Err(Error::Capacity)
         );
         assert_eq!(headers[0].1, [255]);
+    }
+
+    #[test]
+    fn failed_reservation_keeps_new_and_combined_headers_atomic() {
+        let mut headers = vec![("X".to_owned(), vec![255])];
+        for (name, expected) in [("x", 3), ("Y", 1)] {
+            assert_eq!(
+                append(&mut headers, name, b"a", 2, 8, 2, |_, amount| {
+                    assert_eq!(amount, expected);
+                    Err(Error::Capacity)
+                }),
+                Err(Error::Capacity)
+            );
+            assert_eq!(headers, [("X".to_owned(), vec![255])]);
+        }
     }
 }

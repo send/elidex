@@ -15,97 +15,122 @@ pub struct Timer {
     pub deadline: u64,
 }
 
-#[derive(Debug, Default)]
-pub(super) enum Flight {
-    #[default]
-    Starting,
-    Running {
-        start: u64,
-        revision: u64,
-    },
+#[derive(Debug)]
+pub(super) struct Flight {
+    pub(super) id: u64,
+    start: u64,
+    revision: u64,
+    phase: Phase,
+    done: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Phase {
+    Pending,
+    Reading,
+    AwaitingDone,
     Expired,
-    Delivering,
 }
 
 impl Flight {
-    pub(super) fn running(&self) -> bool {
-        matches!(self, Self::Running { .. })
-    }
-}
-
-impl Machine {
-    pub(super) fn stop(&mut self) -> Option<u64> {
-        self.flight
-            .take()
-            .and_then(|f| f.running().then_some(self.generation))
-    }
-
-    fn timer(&self) -> Option<Timer> {
-        let Flight::Running { start, revision } = *self.flight.as_ref()? else {
-            return None;
-        };
-        (self.timeout != 0).then(|| Timer {
-            id: self.generation,
-            revision,
-            deadline: start.saturating_add(u64::from(self.timeout)),
+    fn timer(&self, timeout: u32) -> Option<Timer> {
+        (timeout != 0 && !self.done && self.phase != Phase::Expired).then(|| Timer {
+            id: self.id,
+            revision: self.revision,
+            deadline: self.start.saturating_add(u64::from(timeout)),
         })
     }
 
-    fn overdue(&self, clock: Clock) -> bool {
-        self.timer().is_some_and(|timer| match clock.done {
+    fn overdue(&self, timeout: u32, clock: Clock) -> bool {
+        self.timer(timeout).is_some_and(|timer| match clock.done {
             Some(done) => done > timer.deadline,
             None => clock.now >= timer.deadline,
         })
     }
+}
 
+impl Machine {
+    fn index(&self, id: u64) -> Option<usize> {
+        self.flights.iter().position(|f| f.id == id)
+    }
+
+    // Elidex policy for open() and abort(): discard that fetch's late replies.
+    // Fetch response handover step 5 can still deliver a cancellation error.
+    // XHR §3.5.6 step 11.9.1 does not check which send it belongs to, so
+    // applying it literally could terminate a subsequent send.
+    pub(super) fn stop(&mut self) -> Option<u64> {
+        let id = self.controller.take()?;
+        let index = self.index(id)?;
+        let flight = self.flights.swap_remove(index);
+        (!flight.done && flight.phase != Phase::Expired).then_some(id)
+    }
+
+    /// Replace all reservations after a timeout change.
+    pub fn timers(&self) -> impl Iterator<Item = Timer> + '_ {
+        self.flights.iter().filter_map(|f| f.timer(self.timeout))
+    }
+
+    // XHR §3.5.6 step 11.12.2 targets the object's current controller,
+    // even if the elapsed deadline belongs to a different send.
     fn expire(&mut self) -> Step {
-        self.flight = Some(Flight::Expired);
-        Step::new(Action::Expire(self.generation), Next::End)
+        self.timed_out = true;
+        if let Some(i) = self.controller.and_then(|id| self.index(id)) {
+            let f = &mut self.flights[i];
+            if f.phase != Phase::Expired && !f.done {
+                f.phase = Phase::Expired;
+                return Step::new(Action::Expire(f.id), Next::End);
+            }
+        }
+        Step::idle()
     }
 
-    /// XHR §3.5.3. Check the previous deadline before overwriting the value.
-    pub fn set_timeout(&mut self, value: u32, clock: Clock) -> Step {
-        let elapsed = self.overdue(clock);
+    /// XHR §3.5.3. Report Fetch done through fetch_done before calling this.
+    pub fn set_timeout(&mut self, value: u32, now: u64) -> Step {
+        let elapsed = self.timers().any(|t| now >= t.deadline);
         self.timeout = value;
-        if elapsed {
+        for f in &mut self.flights {
+            f.revision = f.revision.wrapping_add(1);
+        }
+        if elapsed || self.timers().any(|t| now >= t.deadline) {
             return self.expire();
         }
-        let Some(Flight::Running { revision, .. }) = &mut self.flight else {
-            return Step::idle();
-        };
-        *revision = revision.wrapping_add(1);
-        if clock.done.is_some() {
-            self.flight = Some(Flight::Delivering);
-            return Step::new(Action::Schedule(None), Next::End);
+        if self
+            .flights
+            .iter()
+            .any(|f| !f.done && f.phase != Phase::Expired)
+        {
+            Step::new(Action::Reschedule, Next::End)
+        } else {
+            Step::idle()
         }
-        if self.overdue(clock) {
-            return self.expire();
-        }
-        Step::new(Action::Schedule(self.timer()), Next::End)
     }
 
-    pub fn fire_timer(&mut self, timer: Timer, clock: Clock) -> Step {
-        if self.timer() == Some(timer) && self.overdue(clock) {
+    pub fn fire_timer(&mut self, timer: Timer, now: u64) -> Step {
+        if now >= timer.deadline && self.timers().any(|t| t == timer) {
             self.expire()
         } else {
             Step::idle()
         }
     }
 
-    /// XHR §3.5.6 handle errors. An expired deadline wins over cancellation.
+    /// XHR §3.5.6 handle errors. Consume each network error only once.
     pub fn fail(&mut self, id: u64, clock: Clock, aborted: bool) -> Step {
-        if id != self.generation || self.flight.is_none() {
+        let Some(i) = self.index(id) else {
+            return Step::idle();
+        };
+        let f = self.flights.swap_remove(i);
+        self.clear_response();
+        if !self.sending {
             return Step::idle();
         }
-        let why = if matches!(self.flight, Some(Flight::Expired)) || self.overdue(clock) {
+        let why = if self.timed_out || f.phase == Phase::Expired || f.overdue(self.timeout, clock) {
             Failure::Timeout
         } else if aborted {
             Failure::Abort
         } else {
             Failure::Network
         };
-        self.flight = None;
-        self.clear_response();
+        self.sending = false;
         self.state = State::Done;
         Self::error_events(why, false)
     }
@@ -117,48 +142,84 @@ impl Machine {
         )
     }
 
-    /// Deliver a complete filtered response. The caller reports whether
-    /// processBodyChunk passes the roughly 50 ms progress check.
-    pub fn complete(
+    /// XHR §3.5.6 step 11.9. A null body ends immediately after
+    /// HEADERS_RECEIVED. Even an empty non-null body has a separate finale.
+    pub fn receive(
         &mut self,
         id: u64,
-        done: u64,
+        clock: Clock,
         response: Response,
-        bytes: Vec<u8>,
+        bytes: Option<Vec<u8>>,
         report_chunk: bool,
     ) -> Step {
-        if id != self.generation
-            || self.state != State::Opened
-            || !matches!(
-                self.flight,
-                Some(Flight::Running { .. } | Flight::Delivering | Flight::Expired)
-            )
-        {
+        let Some(i) = self.index(id) else {
             return Step::idle();
-        }
-        let clock = Clock {
-            now: done,
-            done: Some(done),
         };
-        if matches!(self.flight, Some(Flight::Expired)) || self.overdue(clock) {
+        let f = &mut self.flights[i];
+        if f.phase == Phase::Expired
+            || f.overdue(self.timeout, clock)
+            || self.timed_out && self.sending
+        {
             return self.fail(id, clock, false);
         }
-        self.flight = Some(Flight::Delivering);
+        if f.phase != Phase::Pending {
+            return Step::idle();
+        }
+        f.done |= clock.done.is_some();
+        f.phase = Phase::Reading;
         self.response = Some(response);
         self.state = State::HeadersReceived;
         Step::event(Event::ReadyStateChange, Next::Body(id, bytes, report_chunk))
     }
 
-    fn current(&self, id: u64) -> bool {
-        self.generation == id && matches!(self.flight, Some(Flight::Delivering))
+    /// Fetch finale 4.3.1 and 4.4. This input is distinct from response arrival.
+    pub fn fetch_done(&mut self, id: u64, done: u64) -> Step {
+        let Some(i) = self.index(id) else {
+            return Step::idle();
+        };
+        let f = &mut self.flights[i];
+        if f.done || f.phase == Phase::Expired {
+            return Step::idle();
+        }
+        let late = f.overdue(
+            self.timeout,
+            Clock {
+                now: done,
+                done: Some(done),
+            },
+        );
+        if late {
+            return self.expire();
+        }
+        f.done = true;
+        if f.phase == Phase::AwaitingDone {
+            self.finish(id)
+        } else {
+            Step::idle()
+        }
     }
 
     fn total(&self) -> u64 {
         self.response.as_ref().and_then(|r| r.length).unwrap_or(0)
     }
 
-    fn finish(&self, id: u64) -> Step {
-        if !self.current(id) {
+    fn finish(&mut self, id: u64) -> Step {
+        let Some(i) = self.index(id) else {
+            return Step::idle();
+        };
+        let f = &mut self.flights[i];
+        if f.phase == Phase::Expired {
+            return Step::idle();
+        }
+        if !f.done {
+            f.phase = Phase::AwaitingDone;
+            return Step::idle();
+        }
+        if self.timed_out && self.sending {
+            return self.fail(id, Clock::default(), false);
+        }
+        self.flights.swap_remove(i);
+        if self.response.is_none() {
             return Step::idle();
         }
         let progress = Progress {
@@ -178,28 +239,43 @@ impl Machine {
             Next::Opened(id, true) if id == self.generation => {
                 Step::event(Event::ReadyStateChange, Next::End)
             }
-            Next::Start(id)
-                if id == self.generation && matches!(self.flight, Some(Flight::Starting)) =>
-            {
-                let Some(request) = self.request.take() else {
-                    return Step::idle();
-                };
-                self.flight = Some(Flight::Running {
+            // XHR §3.5.6 step 11.6 checks state and send only. A nested
+            // send may already have started its own independent request.
+            Next::Start(id, request) if self.state == State::Opened && self.sending => {
+                let f = Flight {
+                    id,
                     start: now,
                     revision: 0,
-                });
-                Step::new(
-                    Action::Start {
-                        id,
-                        request,
-                        timer: self.timer(),
-                    },
-                    Next::End,
-                )
+                    done: false,
+                    phase: Phase::Pending,
+                };
+                let timer = f.timer(self.timeout);
+                self.controller = Some(id);
+                self.flights.push(f);
+                Step::new(Action::Start { id, request, timer }, Next::End)
             }
-            Next::Body(id, bytes, report) if self.current(id) => {
-                self.received = bytes;
-                if report && !self.received.is_empty() {
+            Next::Body(id, bytes, report) => {
+                let Some(i) = self.index(id) else {
+                    return Step::idle();
+                };
+                if self.flights[i].phase == Phase::Expired {
+                    return Step::idle();
+                }
+                if self.state != State::HeadersReceived {
+                    self.flights.swap_remove(i);
+                    return Step::idle();
+                }
+                let Some(bytes) = bytes else {
+                    self.flights[i].done = true;
+                    return self.finish(id);
+                };
+                let has_chunk = !bytes.is_empty();
+                if self.received.is_empty() {
+                    self.received = bytes;
+                } else {
+                    self.received.extend(bytes);
+                }
+                if report && has_chunk {
                     self.state = State::Loading;
                     Step::event(
                         Event::ReadyStateChange,
@@ -222,7 +298,7 @@ impl Machine {
             Next::Finish(id) => self.finish(id),
             Next::Done(progress) => {
                 self.state = State::Done;
-                self.flight = None;
+                self.sending = false;
                 Step::event(
                     Event::ReadyStateChange,
                     Next::Result(Event::Load, progress, false),
@@ -241,7 +317,7 @@ impl Machine {
                 Step::idle()
             }
             Next::AbortEvents => Self::error_events(Failure::Abort, true),
-            Next::End | Next::Opened(..) | Next::Start(_) | Next::Body(..) => Step::idle(),
+            Next::End | Next::Opened(..) | Next::Start(..) => Step::idle(),
         }
     }
 }
