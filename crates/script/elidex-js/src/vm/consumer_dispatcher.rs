@@ -164,6 +164,7 @@ impl MutationDispatcher for ConsumerDispatcher {
         self.form_control.handle(event, dom);
         self.event_handler_attrs.handle(event, dom);
         self.canvas.handle(event, dom);
+        elidex_script_element::handle_mutation(event, dom);
         self.custom_elements.handle(event, dom);
     }
 }
