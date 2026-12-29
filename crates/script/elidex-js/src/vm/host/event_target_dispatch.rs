@@ -344,7 +344,16 @@ impl<S> ListenerDriver for VmDriver<'_, '_, S> {
         entry: &ListenerPlanEntry,
         callable: ObjectId,
     ) -> Result<(), ScriptFailure> {
-        let vm = &mut *self.ctx.vm;
+        // DOM §2.9 inner invoke 2.5 removes a once entry before 2.13.
+        // Keep its detached callback through microtasks and error reporting
+        // until the driver can prune the ListenerId without running script.
+        let mut guard;
+        let vm = if entry.once {
+            guard = self.ctx.vm.push_temp_root(JsValue::Object(callable));
+            &mut *guard
+        } else {
+            &mut *self.ctx.vm
+        };
         let result = vm.call_event_listener(callable, current, self.event_id, entry.is_handler);
         result.map_err(|error| {
             vm.report_exception("JS Listener Error", &error);

@@ -71,6 +71,22 @@ mod engine_feature {
             + Sync,
     >;
 
+    // DOM §2.7: a VM target owns its callbacks. ECS registrations have
+    // no VM target to trace, so keep those rooted across unbound turns.
+    #[derive(Clone, Copy)]
+    pub(crate) enum ListenerValue {
+        Root(ObjectId),
+        FromTarget(ObjectId),
+    }
+
+    impl ListenerValue {
+        fn callback(self) -> ObjectId {
+            match self {
+                Self::Root(id) | Self::FromTarget(id) => id,
+            }
+        }
+    }
+
     pub struct HostData {
         session_ptr: *mut elidex_script_session::SessionCore,
         dom_ptr: *mut elidex_ecs::EcsDom,
@@ -91,7 +107,7 @@ mod engine_feature {
         /// and the next bind.
         window_entity: Option<Entity>,
         pub(crate) handler_removals: elidex_script_session::HandlerRemovals,
-        pub(crate) listener_store: HashMap<ListenerId, ObjectId>,
+        pub(crate) listener_store: HashMap<ListenerId, ListenerValue>,
         /// Unified wrapper-identity store (`#11-wrapper-identity-seam`) —
         /// every `[SameObject]` DOM wrapper identity (node wrappers + the 23
         /// former per-purpose caches: classList / dataset / style / attr /

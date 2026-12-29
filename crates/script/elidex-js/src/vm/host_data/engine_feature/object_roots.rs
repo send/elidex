@@ -8,7 +8,8 @@
 use super::super::super::host::custom_elements::CeConstructor;
 use super::super::super::value::ObjectId;
 use super::super::super::wrapper_intern::{WrapperKey, WrapperKind};
-use super::{HostData, TreeWalkerState};
+use super::{HostData, ListenerValue, TreeWalkerState};
+use crate::vm::host::dispatch_target::DispatchTarget;
 use elidex_ecs::Entity;
 use elidex_script_session::ListenerId;
 use std::collections::HashMap;
@@ -31,17 +32,37 @@ impl HostData {
     /// use-after-free if any JS-side reference to the old listener
     /// still exists.  Enforced in release too.
     pub fn store_listener(&mut self, id: ListenerId, func: ObjectId) {
+        self.insert_listener(id, ListenerValue::Root(func));
+    }
+
+    pub(crate) fn store_target_listener(
+        &mut self,
+        target: DispatchTarget,
+        id: ListenerId,
+        func: ObjectId,
+    ) {
+        let value = match target {
+            DispatchTarget::Node(_) => ListenerValue::Root(func),
+            DispatchTarget::VmObject(_) => ListenerValue::FromTarget(func),
+        };
+        self.insert_listener(id, value);
+    }
+
+    fn insert_listener(&mut self, id: ListenerId, value: ListenerValue) {
         self.retire_removed_handlers();
-        let prev = self.listener_store.insert(id, func);
+        let prev = self.listener_store.insert(id, value);
         assert!(prev.is_none(), "duplicate ListenerId {id:?}");
     }
 
     pub fn get_listener(&self, id: ListenerId) -> Option<ObjectId> {
-        self.listener_store.get(&id).copied()
+        self.listener_store
+            .get(&id)
+            .copied()
+            .map(ListenerValue::callback)
     }
 
     pub fn remove_listener(&mut self, id: ListenerId) -> Option<ObjectId> {
-        self.listener_store.remove(&id)
+        self.listener_store.remove(&id).map(ListenerValue::callback)
     }
 
     pub fn get_cached_wrapper(&self, entity: Entity) -> Option<ObjectId> {
@@ -127,7 +148,10 @@ impl HostData {
         // mark bit in `gc/prune.rs`.
         self.listener_store
             .values()
-            .copied()
+            .filter_map(|value| match *value {
+                ListenerValue::Root(id) => Some(id),
+                ListenerValue::FromTarget(_) => None,
+            })
             .chain(self.remote_windows.iter().copied())
             // D-17 `#11-custom-elements-vm`: every registered CE
             // constructor, its lifecycle callbacks + cached whenDefined Promise must stay

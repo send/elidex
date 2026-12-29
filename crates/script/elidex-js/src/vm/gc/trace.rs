@@ -40,6 +40,12 @@ pub(super) fn trace_work_list(
         ObjectId,
         super::super::host::abort::AbortSignalState,
     >,
+    #[cfg(feature = "engine")] dependent_candidates: &std::collections::HashSet<ObjectId>,
+    #[cfg(feature = "engine")] listeners: &std::collections::HashMap<
+        ObjectId,
+        elidex_script_session::EventListeners,
+    >,
+    #[cfg(feature = "engine")] listener_host: Option<&crate::vm::host_data::HostData>,
     #[cfg(feature = "engine")] request_states: &std::collections::HashMap<
         ObjectId,
         super::super::host::request_response::RequestState,
@@ -117,11 +123,8 @@ pub(super) fn trace_work_list(
         ObjectId,
     >,
     #[cfg(feature = "engine")] cssom: &mut super::cssom::CssomEdges,
-    // (WebSocket / EventSource handler ObjectIds are NOT traced here
-    // since `#11-realtime-event-listeners`: their on* handlers +
-    // addEventListener listeners live in `vm_event_listeners`, rooted
-    // via `HostData::listener_store` / `gc_root_object_ids`, like
-    // AbortSignal / IndexedDB.  The `websocket_states` /
+    // (WebSocket and EventSource callbacks use the common listener
+    // trace. The `websocket_states` /
     // `event_source_states` side-stores carry no `ObjectId` fields now,
     // so they are no longer threaded into the mark phase — only the
     // sweep phase in `gc/prune.rs` still prunes their dead entries.)
@@ -175,7 +178,7 @@ pub(super) fn trace_work_list(
     // list + the upgrade request.  IDBObjectStore arms mark the owning
     // transaction.  IDBFactory / IDBKeyRange carry no `ObjectId` references
     // (no-op).  IDBDatabase is also a no-op here: its handlers + listeners
-    // now live in `vm_event_listeners` (rooted via `listener_store`), and
+    // now live in `vm_event_listeners` (traced from the target), and
     // its one `ObjectId` field (`IdbDatabaseState::upgrade_txn`) is already
     // rooted by `mark_roots` (j.2b) for the upgrade transaction's whole
     // live window — see the `IdbDatabase` arm for the full invariant.
@@ -250,6 +253,12 @@ pub(super) fn trace_work_list(
         let Some(obj) = &objects[obj_idx as usize] else {
             continue;
         };
+
+        // DOM §2.7: listeners are strong edges from their target.
+        #[cfg(feature = "engine")]
+        if !listeners.is_empty() && obj.kind.is_non_node_event_target() {
+            host::listeners(ObjectId(obj_idx), listeners, listener_host, obj_marks, work);
+        }
 
         // Prototype
         if let Some(proto) = obj.prototype {
@@ -459,13 +468,13 @@ pub(super) fn trace_work_list(
             }
             #[cfg(feature = "engine")]
             ObjectKind::AbortSignal => {
-                host::abort_signal(obj_idx, abort_signal_states, obj_marks, work);
+                host::abort_signal(obj_idx, abort_signal_states, dependent_candidates, obj_marks, work);
             }
             // `MediaQueryList` (CSSOM-View §4.2): its out-of-band state
             // (`media_query_list_registry`) is a CSS AST + a `bool` + the
             // `seq` integer + the `document` `Entity` — ZERO `ObjectId`/`JsValue` to
             // mark.  The `change` listeners
-            // live in `vm_event_listeners` (rooted via `listener_store`),
+            // live in `vm_event_listeners` (traced from the target),
             // not here.  So this is a deliberate no-op trace arm; the
             // sweep tail prunes dead entries.  Engine-only (the variant
             // is `#[cfg(feature = "engine")]`).
@@ -506,7 +515,7 @@ pub(super) fn trace_work_list(
             // IDBFactory singleton + IDBKeyRange carry no `ObjectId`
             // references (backend `IdbKeyRange` holds only `IdbKey` values).
             // IDBDatabase's handlers + listeners now live in
-            // `vm_event_listeners` (rooted via `listener_store`).  Its one
+            // `vm_event_listeners` (traced from the target).  Its one
             // remaining `ObjectId` field — `IdbDatabaseState::upgrade_txn`,
             // the active `versionchange` transaction — is deliberately NOT
             // marked here: an upgrade transaction is non-`Finished` for its
@@ -888,7 +897,7 @@ pub(super) fn trace_work_list(
             // `result::ArrayBuffer(buf_id)` — without this, a live
             // FileReader whose `r.result` is the only reference to the
             // ArrayBuffer can see it swept while still JS-observable.  Its
-            // event listeners + on* handlers root via `listener_store`
+            // event listeners + on* handlers are traced from the target
             // (they live in `vm_event_listeners` now, not a FileReader
             // side-store).
             #[cfg(feature = "engine")]
@@ -903,7 +912,7 @@ pub(super) fn trace_work_list(
             }
             // `WebSocket` / `EventSource` carry no traceable `ObjectId`
             // fields: their on* handlers + addEventListener listeners
-            // live in `vm_event_listeners` (rooted via `listener_store`).
+            // live in `vm_event_listeners` (traced from the target).
             #[cfg(feature = "engine")]
             ObjectKind::WebSocket | ObjectKind::EventSource => {}
             // D-16 `#11-wasm-vm` (WASM JS API §5.1) — `WebAssembly.Module`

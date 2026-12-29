@@ -597,11 +597,7 @@ pub(super) fn mark_roots(
     // whose Promise the user never stored (e.g. `fetch(url).then(...)`
     // where `.then` returns a derived Promise reachable only via
     // its own reaction queue) could be collected mid-flight.  The
-    // Signal back-refs map (`fetch_signal_back_refs`) is *not*
-    // rooted here: a signal is kept alive only by a JS reference to it
-    // (its `abort_signal_states` row is reached through the signal's own
-    // ObjectId, see (k)) — collecting a signal whose user references are
-    // gone is the correct outcome (its abort handler can never fire again).
+    // Fetch back-references do not root signals. See (k).
     #[cfg(feature = "engine")]
     for &promise_id in roots.pending_fetches.values() {
         mark_object(promise_id, obj_marks, work);
@@ -617,22 +613,6 @@ pub(super) fn mark_roots(
         mark_object(event_id, obj_marks, work);
     }
 
-    // (k) The DOM §3.2 source signals / dependent signals of an
-    // `AbortSignal` (`AbortSignalState::links`) are weak sets — NOT GC
-    // roots.  Marking a dependent from its source's set would retain every
-    // `any([...])` result until every input signal also dies, letting a
-    // caller that discards the result (e.g. `AbortSignal.any([a, b])` in a
-    // loop without storing results) accumulate unreachable dependents
-    // indefinitely.
-    //
-    // `abort_signal_states` is not a root either: a row is reached only
-    // through the signal's own ObjectId, so a dependent is kept alive only
-    // by a JS reference to it (stack frame, global, upvalue, etc.), and one
-    // with no such reference is collected even if it has an `'abort'`
-    // listener or `onabort` handler; the sweep tail prunes it from every
-    // set (`DependentLinks::retain_live`).  The DOM §3.2.1 requirement that
-    // a *listenered* unreferenced dependent must not be collected is not
-    // met yet: it is the keepalive arm of slot
-    // `#11-abort-signal-dependent-keepalive` — a new arm on the keepalive
-    // seam (`gc/keepalive.rs`), never a divergent root pass here.
+    // (k) DOM §3.2: both sets are weak. Only a live source can retain
+    // a §3.2.1 candidate (gc/keepalive.rs and gc/trace/host.rs).
 }
