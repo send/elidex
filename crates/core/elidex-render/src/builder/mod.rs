@@ -19,7 +19,6 @@ mod inline;
 mod inline_flow;
 mod paged;
 mod paint;
-mod slice;
 mod text;
 pub(crate) mod transform;
 mod walk;

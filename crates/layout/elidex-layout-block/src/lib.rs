@@ -14,6 +14,7 @@ pub mod intrinsic;
 mod no_probe;
 pub mod paint_order;
 pub mod positioned;
+pub mod slice;
 pub mod source_progress;
 pub mod table_parts;
 

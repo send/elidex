@@ -187,7 +187,10 @@ fn a_slotted_inner_host_reaches_the_outer_shadow_containing_block() {
     let nested = dom.attach_shadow(inner, ShadowRootMode::Open).unwrap();
     let absolute = add(&mut dom, nested, "div", style(Position::Absolute));
     dom.prepare_slot_projections();
-    assert_eq!(positioned::containing_box_of(&dom, absolute), Some(owner));
+    assert_eq!(
+        elidex_ecs::containing_box::containing_box_of(&dom, absolute),
+        Some(owner)
+    );
     layout(&mut dom);
     assert!(origin(&dom, owner).is_some());
     assert_eq!(origin(&dom, absolute), origin(&dom, owner));
@@ -224,8 +227,11 @@ fn positioned_edges_round_trip_through_the_containing_box_walk() {
         assert_eq!(children, expected);
         for child in children {
             // None of these ancestors is transformed, so the first step is visible.
-            let mut ancestors =
-                positioned::nodes_inside_containing_box(&dom, child, Position::Fixed);
+            let mut ancestors = elidex_ecs::containing_box::nodes_inside_containing_box(
+                &dom,
+                child,
+                Position::Fixed,
+            );
             assert_eq!(ancestors.next(), Some(parent));
         }
     }

@@ -3,8 +3,8 @@
 //! `overflow` does not clip a box whose containing block is outside the clipping box (CSS 2
 //! §11.1.1), so such a box is painted while the clips inside its containing block are closed.
 
+use elidex_ecs::containing_box::nodes_inside_containing_box;
 use elidex_ecs::Entity;
-use elidex_layout_block::positioned::nodes_inside_containing_box;
 use elidex_plugin::transform_math::is_affine_identity;
 use elidex_plugin::{Position, Rect};
 
