@@ -32,7 +32,7 @@ fn event_target_interface_object() {
                     data(p, 'constructor', C, true, true) &&
                     !Object.getOwnPropertyDescriptor(globalThis, 'constructor') &&
                     globalThis.constructor === C && globalThis instanceof C &&
-                    (typeof document === 'undefined' || (owner(document) === p && document.constructor === C));
+                    (typeof document === 'undefined' || (owner(document) === Node.prototype && document.constructor === Node));
             })()"
                 ),
                 "{realm:?}"

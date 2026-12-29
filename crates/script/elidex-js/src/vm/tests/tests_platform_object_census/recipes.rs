@@ -161,6 +161,7 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
                  return new StaticRange({ startContainer: n, startOffset: 0, endContainer: n, endOffset: 0 });
              })()"),
     ),
+    ("Node", Window("document")),
     ("NodeIterator", Window("document.createNodeIterator(document)")),
     ("TreeWalker", Window("document.createTreeWalker(document)")),
     ("Selection", Window("getSelection()")),

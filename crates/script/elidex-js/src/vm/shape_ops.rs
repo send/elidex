@@ -515,6 +515,31 @@ impl VmInner {
         self.create_native_function_impl(name_id, func, super::value::CallShape::ConstructorOnly)
     }
 
+    /// Web IDL §3.7.1 steps 1–3. The parent pair is already installed in
+    /// this realm. Read its own data slot during initialization, before script.
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn create_illegal_interface(
+        &mut self,
+        name: &str,
+        parent_prototype: ObjectId,
+    ) -> ObjectId {
+        let Some(JsValue::Object(parent)) =
+            self.own_data(parent_prototype, self.well_known.constructor)
+        else {
+            panic!("parent interface must be installed before {name}");
+        };
+        let name_id = self.strings.intern(name);
+        let ctor = self.create_native_function_keyed(
+            name_id,
+            value::native_illegal_constructor_unreachable,
+            value::CallShape::IllegalConstructor,
+            None,
+            Some(0),
+        );
+        self.get_object_mut(ctor).prototype = Some(parent);
+        ctor
+    }
+
     /// Create a constructor with an own length before its name (ECMA-262
     /// §10.3.4 CreateBuiltinFunction, steps 12–13).
     #[cfg(feature = "engine")]
