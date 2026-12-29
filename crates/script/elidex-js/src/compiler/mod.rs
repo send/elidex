@@ -80,7 +80,7 @@ impl std::error::Error for CompileError {}
 /// Compile a parsed program into bytecode.
 ///
 /// # Arguments
-/// * `program` — The parsed AST (from [`parse_script`](crate::parse_script) or [`parse_module`](crate::parse_module))
+/// * `program` — The parsed AST (from [`parse_script_with`](crate::parse_script_with))
 /// * `analysis` — Scope analysis result (from [`analyze_scopes`](crate::analyze_scopes))
 /// * `source` — Original source text (kept for error messages)
 /// * `options` — What the realm that compiles the program has installed
@@ -164,7 +164,7 @@ fn compile_script_if(
 ) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
-    let mut output = crate::parse_script(source);
+    let mut output = crate::parse_script_with(source, options);
     if !output.errors.is_empty() {
         return Err(CompileError {
             kind: CompileErrorKind::Syntax,

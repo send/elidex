@@ -62,10 +62,11 @@ use elidex_script_session::{
 use super::super::script_table::ScriptKind;
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
-use super::super::{CompileOptions, NativeFn, VmInner};
+use super::super::{NativeFn, VmInner};
 use super::dispatch_target::{target_from_this, DispatchTarget};
 use super::event_target::require_receiver;
-use crate::compiler::compile_function_expression;
+use crate::compiler::{compile_function_expression, CompileError, CompileErrorKind};
+use crate::lexer::body_begins_with_close_comment;
 
 // ---------------------------------------------------------------------------
 // Install
@@ -745,8 +746,9 @@ fn activate_event_handler(
     }
 }
 
-/// What [`CompileOptions::for_event_handler`] takes. Only this file can make
-/// one, and [`VmInner::lazy_compile_handler`] does.
+/// What the options of an event handler take
+/// ([`for_event_handler`](super::super::CompileOptions::for_event_handler)). Only
+/// this file can make one, and [`VmInner::lazy_compile_handler`] does.
 pub(in crate::vm) struct HandlerGate(());
 
 impl VmInner {
@@ -769,11 +771,12 @@ impl VmInner {
     /// ([`compile_function_expression`] rejects a body that closes the
     /// function), so no queues need draining.
     ///
-    /// The options are those of the gate
-    /// ([`CompileOptions::for_event_handler`]): LegacySemantics is not
-    /// installed, whatever the realm's policy is (VM-defined). Without the
-    /// object environments below, a free name that one of them binds would be
-    /// taken for unresolvable. The facet that makes them removes the gate.
+    /// The options are those of the realm, through the gate
+    /// ([`for_event_handler`](super::super::CompileOptions::for_event_handler)):
+    /// LegacySemantics is not installed, whatever the realm's policy is
+    /// (VM-defined). Without the object environments below, a free name that one
+    /// of them binds would be taken for unresolvable. The facet that makes them
+    /// removes the gate.
     ///
     /// The special inline-handler scope chain (`with(document)
     /// with(form-owner) with(element)`) is deferred
@@ -785,17 +788,27 @@ impl VmInner {
         body: &str,
         parameters: HandlerParameters,
     ) -> Result<Option<ObjectId>, VmError> {
-        let options = CompileOptions::for_event_handler(HandlerGate(()));
-        let script =
-            match compile_function_expression(&handler_script(name, body, parameters), options) {
-                Ok(script) => script,
-                Err(e) if e.is_resource_limit() => return Err(e.into()),
-                Err(e) => {
-                    let error = VmError::syntax_error(e.message);
-                    self.report_exception("JS Event Handler Error", &error);
-                    return Ok(None);
-                }
-            };
+        let options = self.compile_options().for_event_handler(HandlerGate(()));
+        // The body has to be a FunctionBody by itself (HTML §8.1.8.1 *get the
+        // current value of the event handler* step 3.7), without the line
+        // terminator that the function's text has before it.
+        let compiled = if body_begins_with_close_comment(body) {
+            Err(CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: "the body begins with '-->'".to_string(),
+            })
+        } else {
+            compile_function_expression(&handler_script(name, body, parameters), options)
+        };
+        let script = match compiled {
+            Ok(script) => script,
+            Err(e) if e.is_resource_limit() => return Err(e.into()),
+            Err(e) => {
+                let error = VmError::syntax_error(e.message);
+                self.report_exception("JS Event Handler Error", &error);
+                return Ok(None);
+            }
+        };
         let top_level = self.register_script(script, ScriptKind::NoScript);
         match self.run_top_level(top_level)? {
             JsValue::Object(id) if self.get_object(id).kind.is_callable() => Ok(Some(id)),

@@ -17,8 +17,9 @@
 //! legacy hoisting of function declarations in blocks belong to
 //! LegacySemantics; the Annex B features (HTML-like comments, the
 //! `Object.prototype.__proto__` accessor, relaxed `RegExp` syntax in non-unicode
-//! mode) belong to AnnexB. The lowering of LegacySemantics is in
-//! `compiler/legacy.rs` and the bodies of its instructions are in `vm/legacy/`.
+//! mode) belong to AnnexB. The comments are read in `lexer/annex_b.rs`. The
+//! lowering of LegacySemantics is in `compiler/legacy.rs` and the bodies of its
+//! instructions are in `vm/legacy/`.
 //! See `docs/design` for rationale.
 
 // Source positions are always < 4GB in a JS parser.
@@ -90,16 +91,28 @@ pub use error::{JsParseError, JsParseErrorKind, ParseOutput};
 pub use scope::{Binding, BindingKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
 pub use span::Span;
 
-/// Parse source as a Script. Always returns a `Program` (possibly with Error nodes).
-pub fn parse_script(source: &str) -> ParseOutput {
-    let p = parser::Parser::new(source, ProgramKind::Script);
-    p.parse()
+/// Parse source as a Script of a realm with `options`. Always returns a
+/// `Program` (possibly with Error nodes).
+pub(crate) fn parse_script_with(source: &str, options: vm::CompileOptions) -> ParseOutput {
+    parser::Parser::new(source, ProgramKind::Script, options).parse()
 }
 
-/// Parse source as a Module. Always returns a `Program` (possibly with Error nodes).
-pub fn parse_module(source: &str) -> ParseOutput {
-    let p = parser::Parser::new(source, ProgramKind::Module);
-    p.parse()
+/// [`parse_script_with`] with nothing installed, for tests.
+#[cfg(test)]
+pub(crate) fn parse_script(source: &str) -> ParseOutput {
+    parse_script_with(source, vm::CompileOptions::not_installed())
+}
+
+/// Parse source as a Module, for tests: nothing loads one yet. Always returns a
+/// `Program` (possibly with Error nodes).
+#[cfg(test)]
+pub(crate) fn parse_module(source: &str) -> ParseOutput {
+    parser::Parser::new(
+        source,
+        ProgramKind::Module,
+        vm::CompileOptions::not_installed(),
+    )
+    .parse()
 }
 
 /// Post-parse scope analysis. Skips Error nodes gracefully.

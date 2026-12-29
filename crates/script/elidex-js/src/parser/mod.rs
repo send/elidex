@@ -20,9 +20,10 @@ use crate::arena::{Arena, NodeId};
 use crate::ast::*;
 use crate::atom::{Atom, WellKnownAtoms};
 use crate::error::{JsParseError, JsParseErrorKind, ParseOutput, MAX_ERRORS, MAX_NESTING_DEPTH};
-use crate::lexer::Lexer;
+use crate::lexer::{HtmlLikeComments, Lexer};
 use crate::span::Span;
 use crate::token::{Keyword, Token, TokenKind};
+use crate::vm::CompileOptions;
 
 /// Maximum number of items in parser-collected lists (args, params, cases, etc.).
 /// Prevents unbounded `Vec` growth on pathological input.
@@ -112,8 +113,8 @@ impl<'a> Parser<'a> {
     /// Maximum source size (`u32::MAX` bytes) to prevent span truncation.
     const MAX_SOURCE_LEN: usize = u32::MAX as usize;
 
-    pub(crate) fn new(source: &'a str, kind: ProgramKind) -> Self {
-        let mut lexer = Lexer::new(source);
+    pub(crate) fn new(source: &'a str, kind: ProgramKind, options: CompileOptions) -> Self {
+        let mut lexer = Lexer::new(source, HtmlLikeComments::of(kind, options));
         let atoms = WellKnownAtoms::new(&mut lexer.interner);
         let (first_token, had_newline) = lexer.next_token();
         let mut parser = Self {

@@ -20,8 +20,16 @@ impl LexResult {
     }
 }
 
+fn lexer(src: &str) -> Lexer<'_> {
+    let options = crate::vm::CompileOptions::not_installed();
+    Lexer::new(
+        src,
+        HtmlLikeComments::of(crate::ProgramKind::Script, options),
+    )
+}
+
 fn lex(src: &str) -> LexResult {
-    let mut lexer = Lexer::new(src);
+    let mut lexer = lexer(src);
     let mut tokens = Vec::new();
     loop {
         let (tok, _) = lexer.next_token();
@@ -199,7 +207,7 @@ fn line_comment_and_block_comment() {
 
 #[test]
 fn newline_tracking() {
-    let mut lex = Lexer::new("a\nb\r\nc");
+    let mut lex = lexer("a\nb\r\nc");
     let (_, nl1) = lex.next_token(); // a
     assert!(!nl1);
     let (_, nl2) = lex.next_token(); // b
@@ -222,7 +230,7 @@ fn dot_number() {
 
 #[test]
 fn spans_are_correct() {
-    let mut lex = Lexer::new("let x");
+    let mut lex = lexer("let x");
     let (t1, _) = lex.next_token();
     assert_eq!(t1.span, Span::new(0, 3));
     let (t2, _) = lex.next_token();
@@ -231,7 +239,7 @@ fn spans_are_correct() {
 
 #[test]
 fn template_with_expression() {
-    let mut lex = Lexer::new("`a${b}c`");
+    let mut lex = lexer("`a${b}c`");
     let (t1, _) = lex.next_token();
     let a = lex.interner.intern("a");
     assert_eq!(
@@ -279,7 +287,7 @@ fn question_dot_vs_optional_chain() {
 
 #[test]
 fn octal_escape_after_null() {
-    let mut lex = Lexer::new(r#""\01""#);
+    let mut lex = lexer(r#""\01""#);
     let (tok, _) = lex.next_token();
     assert!(matches!(tok.kind, TokenKind::StringLiteral(_)));
     assert!(!lex.errors.is_empty(), "Expected error for octal escape");
@@ -289,7 +297,7 @@ fn octal_escape_after_null() {
 
 #[test]
 fn legacy_octal_escape_error() {
-    let mut lex = Lexer::new(r#""\8""#);
+    let mut lex = lexer(r#""\8""#);
     let (tok, _) = lex.next_token();
     assert!(matches!(tok.kind, TokenKind::StringLiteral(_)));
     assert!(!lex.errors.is_empty(), "Expected error for \\8 escape");
@@ -299,14 +307,14 @@ fn legacy_octal_escape_error() {
 
 #[test]
 fn bigint_decimal_error() {
-    let mut lex = Lexer::new("1.5n");
+    let mut lex = lexer("1.5n");
     let (_tok, _) = lex.next_token();
     assert!(!lex.errors.is_empty(), "BigInt cannot have decimal point");
 }
 
 #[test]
 fn bigint_exponent_error() {
-    let mut lex = Lexer::new("1e5n");
+    let mut lex = lexer("1e5n");
     let (_tok, _) = lex.next_token();
     assert!(!lex.errors.is_empty(), "BigInt cannot have exponent");
 }
@@ -327,7 +335,7 @@ fn template_raw_escape() {
 
 #[test]
 fn template_invalid_escape_cooked_none() {
-    let mut lex = Lexer::new(r"`\8`");
+    let mut lex = lexer(r"`\8`");
     let (tok, _) = lex.next_token();
     match tok.kind {
         TokenKind::TemplateNoSub { cooked, raw } => {
@@ -340,7 +348,7 @@ fn template_invalid_escape_cooked_none() {
 
 #[test]
 fn template_head_tail_raw() {
-    let mut lex = Lexer::new(r"`a\n${x}b\t`");
+    let mut lex = lexer(r"`a\n${x}b\t`");
     let (t1, _) = lex.next_token();
     match t1.kind {
         TokenKind::TemplateHead { cooked, raw } => {
@@ -388,7 +396,7 @@ fn identifier_unicode_brace_escape() {
 
 #[test]
 fn escaped_keyword_is_identifier_with_error() {
-    let mut lex = Lexer::new(r"\u006Cet");
+    let mut lex = lexer(r"\u006Cet");
     let (tok, _) = lex.next_token();
     let let_atom = lex.interner.intern("let");
     assert_eq!(tok.kind, TokenKind::Identifier(let_atom));
@@ -402,7 +410,7 @@ fn escaped_keyword_is_identifier_with_error() {
 
 #[test]
 fn unicode_escape_digit_as_id_start_error() {
-    let mut lex = Lexer::new(r"\u0030");
+    let mut lex = lexer(r"\u0030");
     let (tok, _) = lex.next_token();
     assert!(matches!(tok.kind, TokenKind::Identifier(_)));
     assert!(
@@ -416,7 +424,7 @@ fn unicode_escape_digit_as_id_start_error() {
 
 #[test]
 fn unicode_escape_valid_id_continue() {
-    let mut lex = Lexer::new(r"x\u0041");
+    let mut lex = lexer(r"x\u0041");
     let (tok, _) = lex.next_token();
     let xa = lex.interner.intern("xA");
     assert_eq!(tok.kind, TokenKind::Identifier(xa));
@@ -496,7 +504,7 @@ fn leading_zero_allowed() {
 
 #[test]
 fn unicode_escape_out_of_range_error() {
-    let mut lex = Lexer::new(r#""\u{110000}""#);
+    let mut lex = lexer(r#""\u{110000}""#);
     let (tok, _) = lex.next_token();
     assert!(matches!(tok.kind, TokenKind::StringLiteral(_)));
     assert!(
@@ -511,7 +519,7 @@ fn unicode_escape_out_of_range_error() {
 #[test]
 fn unicode_escape_surrogate_preserved() {
     // Lone surrogates are valid in ES string literals; now preserved as WTF-16
-    let mut lex = Lexer::new(r#""\uD800""#);
+    let mut lex = lexer(r#""\uD800""#);
     let (tok, _) = lex.next_token();
     assert!(matches!(tok.kind, TokenKind::StringLiteral(_)));
     assert!(
@@ -574,7 +582,7 @@ fn empty_binary_digits_error() {
 #[test]
 fn regexp_ls_ps_unterminated() {
     let src = format!("/abc{}def/", '\u{2028}');
-    let mut lex = Lexer::new(&src);
+    let mut lex = lexer(&src);
     lex.prev_allows_regexp = true;
     let (tok, _) = lex.next_token();
     assert!(
@@ -595,14 +603,14 @@ fn regexp_ls_ps_unterminated() {
 
 #[test]
 fn unicode_brace_escape_unterminated() {
-    let mut lex = Lexer::new("\"\\u{41G}\"");
+    let mut lex = lexer("\"\\u{41G}\"");
     let _ = lex.next_token();
     assert!(!lex.errors.is_empty(), "\\u{{41G}} should produce an error");
 }
 
 #[test]
 fn unicode_brace_escape_missing_close() {
-    let mut lex = Lexer::new("\"\\u{41\"");
+    let mut lex = lexer("\"\\u{41\"");
     let _ = lex.next_token();
     assert!(
         !lex.errors.is_empty(),
@@ -612,7 +620,7 @@ fn unicode_brace_escape_missing_close() {
 
 #[test]
 fn unicode_brace_escape_valid() {
-    let mut lex = Lexer::new("\"\\u{41}\"");
+    let mut lex = lexer("\"\\u{41}\"");
     let (tok, _) = lex.next_token();
     let a = lex.interner.intern("A");
     assert_eq!(tok.kind, TokenKind::StringLiteral(a));
@@ -623,7 +631,7 @@ fn unicode_brace_escape_valid() {
 
 #[test]
 fn unterminated_string() {
-    let mut lex = Lexer::new("\"hello");
+    let mut lex = lexer("\"hello");
     let _ = lex.next_token();
     assert!(
         lex.errors.iter().any(|e| e.message.contains("nterminated")),
@@ -636,7 +644,7 @@ fn unterminated_string() {
 
 #[test]
 fn unterminated_block_comment() {
-    let mut lex = Lexer::new("/* unclosed");
+    let mut lex = lexer("/* unclosed");
     let _ = lex.next_token();
     assert!(
         lex.errors
@@ -737,7 +745,7 @@ fn template_cr_lf_still_normalizes() {
 
 #[test]
 fn combining_mark_as_first_private_id_char_rejected() {
-    let mut lex = Lexer::new("#\u{0301}");
+    let mut lex = lexer("#\u{0301}");
     let (tok, _) = lex.next_token();
     match tok.kind {
         TokenKind::PrivateIdentifier(name) => {
