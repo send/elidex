@@ -52,6 +52,7 @@ fn ok_response(url: &str, status: u16, body: &'static str) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }

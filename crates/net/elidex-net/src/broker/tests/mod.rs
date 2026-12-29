@@ -66,6 +66,7 @@ pub(super) fn ok_response() -> crate::Response {
         version: crate::HttpVersion::H1,
         url_list: vec![url],
         encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }

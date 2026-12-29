@@ -61,6 +61,7 @@ fn text_response(at: &url::Url, body: &'static str) -> elidex_net::Response {
         version: elidex_net::HttpVersion::H1,
         url_list: vec![at.clone()],
         encoded_size: None,
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }

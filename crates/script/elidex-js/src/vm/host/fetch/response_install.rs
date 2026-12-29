@@ -3,7 +3,7 @@
 //! `super::super::fetch_tick::settle_fetch` once the broker
 //! reply lands during `vm.tick_network()`.
 
-use super::super::super::value::{JsValue, Object, ObjectId, ObjectKind, PropertyStorage};
+use super::super::super::value::{JsValue, Object, ObjectId, ObjectKind, PropertyStorage, VmError};
 use super::super::super::{shape, VmInner};
 use super::super::headers::HeadersGuard;
 use super::super::request_response::ResponseState;
@@ -13,7 +13,15 @@ use super::delivery::FilteredResponse;
 pub(in crate::vm::host) fn create_response_from_net(
     vm: &mut VmInner,
     response: FilteredResponse,
-) -> ObjectId {
+) -> Result<ObjectId, VmError> {
+    // Web IDL ByteString maps each byte to one code unit.
+    let units: Vec<_> = response
+        .status_message
+        .iter()
+        .copied()
+        .map(u16::from)
+        .collect();
+    let status_text_sid = super::super::request_response::intern_status_text(vm, &units)?;
     let proto = vm.response_prototype;
     let inst_id = vm.alloc_object(Object {
         kind: ObjectKind::Response,
@@ -82,7 +90,6 @@ pub(in crate::vm::host) fn create_response_from_net(
         .url
         .as_ref()
         .map_or(g2.well_known.empty, |url| g2.strings.intern(url.as_str()));
-    let status_text_sid = g2.well_known.empty;
     g2.response_states.insert(
         inst_id,
         ResponseState {
@@ -99,5 +106,5 @@ pub(in crate::vm::host) fn create_response_from_net(
     // `headers_id` is referenced from its ResponseState field),
     // so dropping the root is safe.
     drop(g);
-    inst_id
+    Ok(inst_id)
 }

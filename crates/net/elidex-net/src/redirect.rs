@@ -741,6 +741,7 @@ mod tests {
             version: crate::HttpVersion::H1,
             url_list: vec![u],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
         }
     }
@@ -830,6 +831,7 @@ mod tests {
     #[tokio::test]
     async fn redirect_inherits_fragment_in_final_url_but_not_on_the_wire() {
         let (response, lines) = follow_scripted("/old#s", &["/new"]).await;
+        assert_eq!(response.status_message.as_ref(), b"OK");
         assert_eq!(response.status, 200);
         let port = response.url.port().unwrap();
         assert_eq!(

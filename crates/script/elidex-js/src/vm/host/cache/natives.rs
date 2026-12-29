@@ -232,7 +232,7 @@ fn caches_match_outcome(
         .map_err(|e| VmError::type_error(format!("{e}")))?;
     Ok(match found {
         Some(entry) => {
-            let resp = marshal::build_response_from_entry(ctx.vm, &entry);
+            let resp = marshal::build_response_from_entry(ctx.vm, &entry)?;
             CacheDelivery::Resolve(JsValue::Object(resp))
         }
         None => CacheDelivery::Resolve(JsValue::Undefined),
@@ -271,7 +271,7 @@ fn cache_match_outcome(
         .map_err(|e| VmError::type_error(format!("{e}")))?;
     Ok(match found {
         Some(entry) => {
-            let resp = marshal::build_response_from_entry(ctx.vm, &entry);
+            let resp = marshal::build_response_from_entry(ctx.vm, &entry)?;
             CacheDelivery::Resolve(JsValue::Object(resp))
         }
         None => CacheDelivery::Resolve(JsValue::Undefined),
@@ -323,7 +323,7 @@ fn cache_match_all_outcome(
     let mut frame = ctx.vm.push_stack_scope();
     let base = frame.saved_len();
     for entry in &entries {
-        let obj = marshal::build_response_from_entry(&mut frame, entry);
+        let obj = marshal::build_response_from_entry(&mut frame, entry)?;
         frame.stack.push(JsValue::Object(obj));
     }
     let elements: Vec<JsValue> = frame.stack[base..].to_vec();

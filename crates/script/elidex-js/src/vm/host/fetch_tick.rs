@@ -392,13 +392,14 @@ impl VmInner {
         match destination {
             FetchDestination::Promise(promise) => {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
-                match reply {
-                    Ok(response) => {
-                        let resp_id = create_response_from_net(&mut g, response);
+                match reply
+                    .map_err(|msg| VmError::type_error(format!("Failed to fetch: {msg}")))
+                    .and_then(|response| create_response_from_net(&mut g, response))
+                {
+                    Ok(resp_id) => {
                         resolve_promise_sync(&mut g, promise, JsValue::Object(resp_id));
                     }
-                    Err(msg) => {
-                        let err = VmError::type_error(format!("Failed to fetch: {msg}"));
+                    Err(err) => {
                         let _ = reject_with_error(&mut g, promise, &err);
                     }
                 }
@@ -447,6 +448,7 @@ mod tests {
             version: HttpVersion::H1,
             url_list: vec![parsed],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
         }
     }

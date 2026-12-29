@@ -7,6 +7,8 @@ use hashbrown::HashTable;
 /// WTF-16 string interner with contiguous buffer and span-based indexing.
 #[derive(Debug)]
 pub struct Wtf16Interner {
+    #[cfg(all(test, feature = "engine"))]
+    pub(crate) full_for_test: bool,
     buffer: Vec<u16>,
     spans: Vec<(u32, u32)>, // (offset, length) in u16 units
     table: HashTable<u32>,
@@ -25,6 +27,8 @@ impl Wtf16Interner {
 
     pub fn new() -> Self {
         let mut si = Self {
+            #[cfg(all(test, feature = "engine"))]
+            full_for_test: false,
             buffer: Vec::with_capacity(4096),
             spans: Vec::with_capacity(256),
             table: HashTable::with_capacity(256),
@@ -56,6 +60,10 @@ impl Wtf16Interner {
             return idx;
         }
 
+        #[cfg(all(test, feature = "engine"))]
+        if self.full_for_test {
+            return 0;
+        }
         if self.spans.len() >= Self::MAX_STRINGS
             || self.buffer.len() + units.len() > Self::MAX_BUFFER_UNITS
         {

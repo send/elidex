@@ -602,3 +602,18 @@ pub(super) fn ensure_content_type(
         }
     }
 }
+
+/// Fetch §5.5 statusText. The string pool signals exhaustion with
+/// the empty ID, which is also a legitimate empty status message.
+pub(super) fn intern_status_text(vm: &mut VmInner, units: &[u16]) -> Result<StringId, VmError> {
+    if units.is_empty() {
+        return Ok(vm.well_known.empty);
+    }
+    let id = vm.strings.intern_utf16(units);
+    if id == vm.well_known.empty {
+        return Err(VmError::range_error(
+            "Response statusText exceeds string pool capacity",
+        ));
+    }
+    Ok(id)
+}

@@ -4,6 +4,7 @@ use super::super::request_response::{RequestCredentials, ResponseType};
 
 pub(in crate::vm::host) struct FilteredResponse {
     pub(super) status: u16,
+    pub(super) status_message: std::borrow::Cow<'static, [u8]>,
     pub(super) headers: Vec<(String, String)>,
     pub(super) body: Option<bytes::Bytes>,
     pub(super) url: Option<String>,
@@ -37,6 +38,7 @@ pub(in crate::vm::host) fn filter_reply(
     if classification.opaque_shape {
         return Ok(FilteredResponse {
             status: 0,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             headers: Vec::new(),
             body: None,
             url: None,
@@ -58,6 +60,7 @@ pub(in crate::vm::host) fn filter_reply(
     url.truncate(end);
     Ok(FilteredResponse {
         status: response.status,
+        status_message: response.status_message,
         headers,
         body: (!matches!(response.status, 204 | 205 | 304)).then_some(response.body),
         url: Some(url),
@@ -97,6 +100,7 @@ mod tests {
                 url_list: vec![origin, url],
                 version: HttpVersion::H1,
                 encoded_size: None,
+                status_message: std::borrow::Cow::Borrowed(b"Custom"),
                 is_redirect_tainted: false,
             },
         )
@@ -108,6 +112,7 @@ mod tests {
             let (meta, mut raw) = pair("https://a.test/f?q#frag");
             raw.status = status;
             let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            assert_eq!(reply.status_message.as_ref(), b"Custom");
             assert_eq!(
                 reply.headers,
                 [("X".into(), "one".into()), ("X".into(), "two".into())]
@@ -136,6 +141,7 @@ mod tests {
                 ("Access-Control-Expose-Headers".into(), expose.into()),
             ]);
             let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            assert_eq!(reply.status_message.as_ref(), b"Custom");
             assert_eq!(
                 reply.headers.iter().filter(|(n, _)| n == "X").count(),
                 if visible { 2 } else { 0 }
@@ -144,6 +150,23 @@ mod tests {
                 .headers
                 .iter()
                 .any(|(n, _)| n.eq_ignore_ascii_case("set-cookie")));
+        }
+    }
+
+    #[test]
+    fn manual_redirect_preserves_non_redirect_status_messages() {
+        for status in 300..400 {
+            let (mut meta, mut raw) = pair("https://a.test/x");
+            meta.redirect_mode = RedirectMode::Manual;
+            raw.status = status;
+            let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                assert!(reply.status_message.is_empty(), "{status}");
+                assert_eq!(reply.status, 0);
+            } else {
+                assert_eq!(reply.status_message.as_ref(), b"Custom", "{status}");
+                assert_eq!(reply.status, status);
+            }
         }
     }
 
@@ -161,6 +184,7 @@ mod tests {
             let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
             assert!(reply.headers.is_empty() && reply.body.is_none() && reply.url.is_none());
             assert_eq!(reply.status, 0);
+            assert!(reply.status_message.is_empty());
             assert_eq!(reply.redirected, manual);
         }
     }

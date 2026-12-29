@@ -249,6 +249,7 @@ fn an_error_document_is_no_visit_and_has_no_origin() {
                 version: elidex_net::HttpVersion::H1,
                 url_list: vec![at.clone()],
                 encoded_size: None,
+                status_message: std::borrow::Cow::Borrowed(&[]),
                 is_redirect_tainted: false,
             }),
         )

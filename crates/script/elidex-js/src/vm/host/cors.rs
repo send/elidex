@@ -19,7 +19,7 @@
 //!   succeeds at the network level but body / headers / url
 //!   are stripped from JS).
 //! - `OpaqueRedirect` — `redirect: "manual"` redirect response
-//!   (a 3xx surfaced as if it had no body and no headers).
+//!   (a redirect surfaced as if it had no body and no headers).
 //! - Network error — `mode: "cors"` cross-origin response without
 //!   ACAO; the JS Promise rejects with `TypeError`.
 
@@ -62,7 +62,7 @@ pub(crate) struct FetchCorsMeta {
     /// Fetch §4.1 step 14.1 uses the request credentials mode after init overrides.
     pub(crate) credentials: RequestCredentials,
     /// `init.redirect` — `Manual` triggers the OpaqueRedirect
-    /// classification when the response status is 3xx.
+    /// classification when the response status is a redirect status.
     pub(crate) redirect_mode: RedirectMode,
 }
 
@@ -102,7 +102,7 @@ pub(crate) enum CorsOutcome {
 ///   preflight).
 /// - `mode = "no-cors"` cross-origin → `Opaque` (body / headers
 ///   / url stripped).
-/// - `redirect = "manual"` returning a 3xx (regardless of
+/// - `redirect = "manual"` returning a redirect status (regardless of
 ///   origin) → `OpaqueRedirect`.
 /// - `mode = "cors"` cross-origin:
 ///   - For non-credentialed requests:
@@ -154,10 +154,11 @@ pub(crate) fn classify_response_type(
     is_redirect_tainted: bool,
     check_include: bool,
 ) -> CorsOutcome {
-    // `manual` redirect mode + 3xx response → OpaqueRedirect
-    // regardless of cross-origin status (spec §4.4 "main fetch"
-    // step 13.2).
-    if matches!(redirect_mode, RedirectMode::Manual) && (300..400).contains(&response_status) {
+    // Fetch §4.4 step 6 and §2.2.3: manual filtering applies only
+    // to redirect statuses, irrespective of origin.
+    if matches!(redirect_mode, RedirectMode::Manual)
+        && elidex_api_fetch::REDIRECT_STATUSES.contains(&response_status)
+    {
         return CorsOutcome::Ok(CorsClassification {
             response_type: ResponseType::OpaqueRedirect,
             opaque_shape: true,
@@ -423,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_redirect_3xx_classifies_as_opaque_redirect() {
+    fn manual_redirect_status_classifies_as_opaque_redirect() {
         let source = origin("http://example.com/page");
         let target = url("http://example.com/api");
         let out = classify_response_type(
@@ -447,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_redirect_non_3xx_falls_through_to_normal_classification() {
+    fn manual_non_redirect_status_falls_through_to_normal_classification() {
         let source = origin("http://example.com/page");
         let target = url("http://example.com/api");
         let out = classify_response_type(

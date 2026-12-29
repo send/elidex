@@ -259,6 +259,7 @@ fn net_ok(url: &str, body: &'static str) -> (url::Url, Result<NetResponse, Strin
             version: HttpVersion::H1,
             url_list: vec![parsed],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(b"From network"),
             is_redirect_tainted: false,
         }),
     )
@@ -450,7 +451,10 @@ fn respond_with_sync_response() {
     let h = Harness::spawn("self.onfetch = e => e.respondWith(new Response('sync'));");
     h.send(fetch_event("https://example.com/x", "c1"));
     match h.recv() {
-        SwToContent::FetchResponse { response, .. } => assert_eq!(body_string(&response), "sync"),
+        SwToContent::FetchResponse { response, .. } => {
+            assert_eq!(body_string(&response), "sync");
+            assert!(response.status_text.is_empty());
+        }
         other => panic!("expected FetchResponse, got {other:?}"),
     }
     h.shutdown();
@@ -499,6 +503,7 @@ fn respond_with_fetch_network_path() {
     match h.recv() {
         SwToContent::FetchResponse { response, .. } => {
             assert_eq!(body_string(&response), "from-network");
+            assert_eq!(response.status_text, "From network");
         }
         other => panic!("expected FetchResponse, got {other:?}"),
     }

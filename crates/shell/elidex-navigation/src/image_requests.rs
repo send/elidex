@@ -99,6 +99,13 @@ struct Driver {
     events: Option<Receiver<FetchEvent>>,
 }
 
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "receive hands one stack value directly to apply. Boxing would allocate on every fetch notification."
+    )
+)]
 enum Notice {
     Fetch(FetchEvent),
     Disconnected,
