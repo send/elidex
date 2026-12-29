@@ -37,7 +37,8 @@ fn keys_reach_listeners_at_the_body() {
 #[test]
 fn a_key_that_nothing_hears_renders_nothing() {
     let mut app = app_at("<body></body>", base());
-    crate::RENDER_PASSES.with(|n| n.set(0));
+    let passes = |app: &App| app.interactive.as_ref().unwrap().pipeline.render_passes;
+    let before = passes(&app);
     press(&mut app, "keydown");
-    assert_eq!(crate::RENDER_PASSES.with(std::cell::Cell::get), 0);
+    assert_eq!(passes(&app), before);
 }

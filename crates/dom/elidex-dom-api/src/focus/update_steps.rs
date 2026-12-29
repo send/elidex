@@ -213,13 +213,17 @@ pub fn unfocusing_steps(sink: &mut dyn FocusEventSink, old_target: Entity) {
 /// fires nothing (no holder, or a focusable one).
 pub fn focus_fixup_steps(sink: &mut dyn FocusEventSink) {
     let doc = sink.document();
-    let Some(holder) = current_focus(sink.dom(), doc) else {
-        return;
-    };
-    if is_focusable(sink.dom(), holder) {
-        return;
+    if focus_needs_fixup(sink.dom(), doc) {
+        focusing_steps_for_viewport(sink);
     }
-    focusing_steps_for_viewport(sink);
+}
+
+/// The condition of HTML §8.1.7.3 "update the rendering" step 17: the focused area of
+/// `document` is not a focusable area. It can hold again after [`focus_fixup_steps`],
+/// because a listener that they call can focus another control and disable it.
+#[must_use]
+pub fn focus_needs_fixup(dom: &EcsDom, document: Entity) -> bool {
+    current_focus(dom, document).is_some_and(|holder| !is_focusable(dom, holder))
 }
 
 /// §6.6.4 **focusing steps** (`#focusing-steps`) with the document's

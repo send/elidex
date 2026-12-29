@@ -50,7 +50,7 @@ fn assert_every_recursion_ends_in_the_limit() {
         let mut vm = Vm::new();
         let error = vm.eval(source).expect_err(what);
         assert!(error.is_resource_limit(), "{what}: {error:?}");
-        assert_eq!(error.message, STACK_EXHAUSTED_MSG, "{what}");
+        assert_eq!(&*error.message, STACK_EXHAUSTED_MSG, "{what}");
     }
 }
 

@@ -258,7 +258,7 @@ fn check_grouping_repaint(link: bool) {
                 },
             )
             .unwrap();
-        state.re_render();
+        state.page_changed();
     }
     let id = state
         .pipeline

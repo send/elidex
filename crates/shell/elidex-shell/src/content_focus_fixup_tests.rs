@@ -277,7 +277,7 @@ fn vm_native_hidden_focused_iframe_blurs_parent_and_child() {
         &mut state.pipeline,
         "document.getElementById('b').hidden = true;",
     );
-    state.re_render();
+    state.page_changed();
 
     assert_eq!(focused(&state.pipeline), None, "parent focus dropped");
     assert_eq!(state.focused_iframe, None, "focused_iframe cleared");
@@ -325,7 +325,7 @@ fn in_process_iframe_load_time_disabled_runs_focus_fixup() {
         );
     }
 
-    state.re_render();
+    state.page_changed();
     let ip = super::test_support::in_process_entry(&state);
     assert_eq!(
         event_log(&ip.pipeline),
@@ -338,8 +338,7 @@ fn in_process_iframe_load_time_disabled_runs_focus_fixup() {
 /// `setTimeout` while the parent stays idle (no parent DOM change); the delay is
 /// non-zero so the child build's own load-time timer drain leaves it pending,
 /// and only the event loop's `run_frame_turns` runs it. The child
-/// timer's `needs_render` must schedule the parent's rendering update (the
-/// child's runs only inside it), so the child's step-17 fixup fires
+/// timer makes an update of the child due, whose step-17 fixup fires
 /// `blur`/`focusout` once and clears its `activeElement` on that turn.
 #[test]
 fn in_process_iframe_timer_disabled_runs_focus_fixup_with_idle_parent() {
@@ -405,13 +404,11 @@ fn in_process_iframe_timer_disabled_runs_focus_fixup_with_idle_parent() {
     );
 }
 
-/// Idle-wait half of the S9 fix: a child `needs_render` set after the turn's
-/// `re_render_all_iframes` (late registration; simulated by setting the flag
-/// directly) folds into the idle-wait timeout as zero, so the next `pump_turn`
-/// renders the child without waiting `DEFAULT_POLL_INTERVAL`. Asserts the timeout
-/// computation itself (`idle_wait_timeout`), not wall-clock.
+/// A frame that needs an update after the turn (simulated by setting the flag directly)
+/// ends the idle wait at the next frame: before `DEFAULT_POLL_INTERVAL`, and not at once.
+/// Asserts the timeout computation itself (`idle_wait_timeout`), not wall-clock.
 #[test]
-fn in_process_iframe_late_needs_render_skips_idle_wait() {
+fn a_frame_that_needs_an_update_waits_for_the_next_frame() {
     let (mut state, _browser) =
         build_test_content_state(r#"<iframe id=f srcdoc="<p id=p>x</p>"></iframe>"#, "");
     let entity = super::test_support::iframe_entity(&state);
@@ -427,17 +424,17 @@ fn in_process_iframe_late_needs_render_skips_idle_wait() {
         "control: nothing pending => the idle poll interval"
     );
     match &mut state.iframes.get_mut(entity).expect("entry").handle {
-        super::iframe::IframeHandle::InProcess(ip) => ip.needs_render = true,
+        super::iframe::IframeHandle::InProcess(ip) => ip.pipeline.update_due = true,
         super::iframe::IframeHandle::OutOfProcess(_) => panic!("expected in-process"),
     }
-    assert_eq!(
-        super::event_loop::idle_wait_timeout(&mut state, last_frame, now),
-        std::time::Duration::ZERO,
-        "a pending child rendering update must fold in as a zero wait"
+    let wait = super::event_loop::idle_wait_timeout(&mut state, last_frame, now);
+    assert!(
+        wait > std::time::Duration::ZERO && wait <= super::FRAME_INTERVAL,
+        "{wait:?}"
     );
     assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
     assert!(
-        !super::iframe::any_iframe_needs_render(&state),
+        !super::iframe::any_iframe_needs_update(&state),
         "the child rendering update ran this turn"
     );
 }
@@ -460,7 +457,7 @@ fn in_process_iframe_timer_deadline_wakes_idle_wait() {
         "precondition: the parent has no timer of its own"
     );
     assert!(
-        !super::iframe::any_iframe_needs_render(&state),
+        !super::iframe::any_iframe_needs_update(&state),
         "precondition: no pending child render"
     );
     let near = std::time::Duration::from_millis(30);

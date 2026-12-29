@@ -799,7 +799,7 @@ fn r3_a_hidden_lazy_iframe_loads_when_shown() {
                 &mut state.pipeline,
                 &format!("window.scrollTo(0, {scroll})"),
             );
-            state.re_render();
+            state.page_changed();
             let requests = state
                 .pipeline
                 .network_handle
@@ -855,7 +855,7 @@ fn b2_a_hidden_iframe_keeps_no_layout_output() {
     let mut held = Vec::new();
     restyle(&mut state.pipeline, "w", "display:none");
     for _ in 0..2 {
-        state.re_render();
+        state.page_changed();
         fragments.push(has_fragment(&state));
         let dom = &state.pipeline.dom;
         held.extend(
@@ -865,7 +865,7 @@ fn b2_a_hidden_iframe_keeps_no_layout_output() {
         );
     }
     restyle(&mut state.pipeline, "w", "");
-    state.re_render();
+    state.page_changed();
     fragments.push(has_fragment(&state));
     assert_eq!(fragments, [true, false, false, true]);
     assert_eq!(held, Vec::<&str>::new(), "while hidden");

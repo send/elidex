@@ -467,7 +467,7 @@ fn an_owed_render_ends_the_wait_at_the_next_frame() {
         event_loop::idle_wait_timeout(state, now, now)
     };
     assert_eq!(wait(&mut state), DEFAULT_POLL_INTERVAL);
-    state.render_owed = true;
+    state.pipeline.update_due = true;
     assert_eq!(wait(&mut state), FRAME_INTERVAL);
     state.system_visible = false;
     assert_eq!(wait(&mut state), DEFAULT_POLL_INTERVAL);

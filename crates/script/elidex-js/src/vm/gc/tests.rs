@@ -472,6 +472,7 @@ fn frame_holding(vm: &mut Vm, handle: Handle, place: bool) -> (ObjectId, CallFra
                 f.exception_handlers
                     .push(HandlerEntry::Finally(FrameCompletion::Throw(
                         JsValue::Object(obj),
+                        crate::vm::value::ThrowScript::UNSET,
                     )));
             }
         }

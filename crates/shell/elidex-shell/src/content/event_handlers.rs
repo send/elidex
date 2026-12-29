@@ -47,7 +47,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     // Route clicks on iframe elements to the iframe's own DOM.
     // Events do not bubble out of iframe boundaries (WHATWG HTML).
     if try_route_click_to_iframe(state, hit_entity, click) {
-        state.re_render();
+        state.update_documents();
         state.send_picture();
         return;
     }
@@ -170,7 +170,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         handle_label_click(state, hit_entity, checkbox_toggled);
     }
 
-    state.re_render();
+    state.page_changed();
 
     // Phase 1 (in-task): window-opens → §7.4.4 sync updates → last-wins nav;
     // an in-range `history.back()/forward()/go()` enqueues for the async pump's
@@ -184,7 +184,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         // `suppress_default` gates ONLY the `<a href>` default action, NOT frame
         // shipping (F3). A turn that mutates the DOM in the click handler AND queues
         // an in-range traversal has `own_context_action == false` (the traversal is
-        // deferred), so the drain shipped nothing — the `re_render()`'d frame (with
+        // deferred), so the drain shipped nothing — the updated frame (with
         // the mutation) would strand until Phase 2, and never ship if Phase 2's
         // apply fails. Ship it here (keyed on `!shipped`, not on suppression); if
         // the drain already shipped (an applied nav / pushState render) don't
@@ -214,7 +214,7 @@ pub(super) fn handle_mouse_release(state: &mut ContentState) {
         return;
     }
     clear_active_chain(state);
-    state.re_render();
+    state.page_changed();
     state.send_picture();
 }
 
@@ -240,7 +240,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     apply_hover_diff(&mut state.pipeline.dom, &old_chain, &new_chain);
     state.hover_chain = new_chain;
 
-    state.re_render();
+    state.page_changed();
     state.send_picture();
 }
 
@@ -259,7 +259,7 @@ pub(super) fn handle_cursor_left(state: &mut ContentState) {
     }
 
     if had_hover || had_active {
-        state.re_render();
+        state.page_changed();
         state.send_picture();
     }
 }
@@ -273,11 +273,9 @@ pub(super) fn handle_key(
     mods: ModifierState,
 ) {
     // Route keyboard events to focused iframe if applicable.
-    if let Some(changed) = try_route_key_to_iframe(state, event_type, key, code, repeat, mods) {
-        if changed {
-            state.re_render();
-            state.send_picture();
-        }
+    if try_route_key_to_iframe(state, event_type, key, code, repeat, mods) {
+        state.update_documents();
+        state.send_picture();
         return;
     }
 
@@ -324,7 +322,7 @@ pub(super) fn handle_key(
             // on the in-process-iframe test harness, `#11-iframe-focus-test-infra`).
             set_focus(&mut state.pipeline, next);
         }
-        state.re_render();
+        state.page_changed();
         state.send_picture();
         return;
     }
@@ -355,10 +353,10 @@ pub(super) fn handle_key(
         update_scroll_offset(state, target);
     }
 
-    state.re_render();
+    state.page_changed();
 
     // Phase 1 (in-task) — same phase-separated drain as the click path. Ship the
-    // keyboard turn's `re_render()`'d frame whenever the drain did not already ship
+    // keyboard turn's updated frame whenever the drain did not already ship
     // it (keyed on `!shipped`, NOT `!suppress_default` — F3). Decoupling
     // frame-ship from default-suppression: a turn that mutates the DOM AND queues
     // an in-range traversal has `own_context_action == false` (traversal deferred)
@@ -766,7 +764,7 @@ fn blur_iframe_focus(state: &mut ContentState, entity: elidex_ecs::Entity) {
         state.iframes.get_mut(entity).map(|entry| &mut entry.handle)
     {
         super::focus::blur_current(&mut iframe.pipeline);
-        iframe.needs_render = true;
+        iframe.pipeline.update_due = true;
     }
 }
 
@@ -859,7 +857,9 @@ pub(super) fn try_route_click_to_iframe(
     // cannot reach the parent `FOCUS` bit. Runs for both in-process and OOP
     // iframes (the `<iframe>` element is default-focusable as a navigable
     // container).
-    super::focus::set_focus(&mut state.pipeline, hit_entity);
+    // No other script of the page runs for a routed click, so the baseline is here.
+    let page = &mut state.pipeline;
+    page.with_baseline(|page| super::focus::set_focus(page, hit_entity));
     // ...and any *other* iframe that previously held focus — a sibling
     // iframe-to-iframe click. Each frame owns a separate `EcsDom`, so the
     // iframe-side `set_focus` below reaches none of the others; without this the
@@ -894,8 +894,8 @@ pub(super) fn try_route_click_to_iframe(
                     event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
                     iframe.pipeline.dispatch_event(&mut event);
                 }
+                iframe.pipeline.update_due = true;
             }
-            iframe.needs_render = true;
         }
         IframeHandle::OutOfProcess(oop) => {
             let _ = oop.channel.send(BrowserToIframe::MouseClick(local_click));
@@ -906,8 +906,8 @@ pub(super) fn try_route_click_to_iframe(
     true
 }
 
-/// Route keyboard events to the focused iframe. `None` if not routed; else
-/// whether the parent has a frame to ship.
+/// Route keyboard events to the focused iframe. Returns whether the event was routed. It
+/// runs no script of the page.
 pub(super) fn try_route_key_to_iframe(
     state: &mut ContentState,
     event_type: &str,
@@ -915,10 +915,12 @@ pub(super) fn try_route_key_to_iframe(
     code: &str,
     repeat: bool,
     mods: ModifierState,
-) -> Option<bool> {
+) -> bool {
     use super::iframe::{BrowserToIframe, IframeHandle};
 
-    let iframe_entity = state.focused_iframe?;
+    let Some(iframe_entity) = state.focused_iframe else {
+        return false;
+    };
     // Gate on the parent document's canonical `FOCUS` bit, not just this side
     // field: a parent-side `HTMLElement.focus()` (e.g. from a timer / postMessage
     // handler) can move the parent's focused area off the `<iframe>` element
@@ -930,16 +932,18 @@ pub(super) fn try_route_key_to_iframe(
     // top-level click's `focused_iframe.take()` + `blur_iframe_focus` still runs
     // the iframe's deferred blur.
     if current_focus(&state.pipeline.dom, state.pipeline.document) != Some(iframe_entity) {
-        return None;
+        return false;
     }
     if state.iframes.get(iframe_entity).is_none() {
         state.focused_iframe = None;
-        return None;
+        return false;
     }
     if key_activates(event_type, key, mods) {
         state.notify_user_activation(InputDocument::Frame(iframe_entity));
     }
-    let entry = state.iframes.get_mut(iframe_entity)?;
+    let Some(entry) = state.iframes.get_mut(iframe_entity) else {
+        return false;
+    };
 
     match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
@@ -953,12 +957,8 @@ pub(super) fn try_route_key_to_iframe(
                 shift_key: mods.shift,
                 ..Default::default()
             };
-            let dispatched = iframe
-                .pipeline
-                .dispatch_key_event(event_type, init)
-                .dispatched;
-            iframe.needs_render |= dispatched;
-            Some(dispatched)
+            let key = iframe.pipeline.dispatch_key_event(event_type, init);
+            iframe.pipeline.update_due |= key.dispatched;
         }
         IframeHandle::OutOfProcess(oop) => {
             // Forward both keydown and keyup to OOP iframes (B5 fix).
@@ -969,9 +969,9 @@ pub(super) fn try_route_key_to_iframe(
                 repeat,
                 mods,
             });
-            Some(true)
         }
     }
+    true
 }
 
 #[cfg(test)]

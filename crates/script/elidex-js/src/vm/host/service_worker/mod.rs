@@ -307,26 +307,10 @@ pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> ObjectId {
     promise
 }
 
-/// A fresh promise rejected with `reason` — the reject mirror of
-/// [`promise_resolve`].  `reason` (a thrown exception value, not a thenable)
-/// is rooted across `create_promise` (which can GC).  Used by the
-/// `navigator.serviceWorker` natives to turn a synchronous registration
-/// failure into a rejected Promise (WebIDL §3.7.7), and never follows
-/// `reason` as a thenable.
-#[cfg(feature = "engine")]
-pub(super) fn promise_reject(vm: &mut VmInner, reason: JsValue) -> ObjectId {
-    let mut g = vm.push_temp_root(reason);
-    let promise = super::super::natives_promise::create_promise(&mut g);
-    drop(g);
-    settle_rooted(vm, promise, true, reason);
-    promise
-}
-
 /// Settle an existing `promise` with `value`, rooting BOTH across
 /// `settle_promise` (which runs reactions / may GC, so a value reachable only
 /// through this local must survive).  The single rooted-settle body shared by
-/// the `register()`/`unregister()` deliver settles + the `ready` resolve +
-/// [`promise_reject`].
+/// the `register()`/`unregister()` deliver settles + the `ready` resolve.
 #[cfg(feature = "engine")]
 pub(super) fn settle_rooted(vm: &mut VmInner, promise: ObjectId, is_reject: bool, value: JsValue) {
     let mut g = vm.push_temp_root(value);
@@ -344,8 +328,13 @@ pub(super) fn settle_rooted(vm: &mut VmInner, promise: ObjectId, is_reject: bool
 /// promise-returning operation surfaces synchronous failures as a *rejected*
 /// Promise, not a thrown exception).
 pub(super) fn reject_promise(vm: &mut VmInner, err: &VmError) -> ObjectId {
-    let reason = vm.vm_error_to_thrown(err);
-    promise_reject(vm, reason)
+    let mut root = vm.push_temp_root(err.thrown_value());
+    let promise = super::super::natives_promise::create_promise(&mut root);
+    drop(root);
+    let mut root = vm.push_temp_root(JsValue::Object(promise));
+    let _ = super::super::natives_promise::reject_with_error(&mut root, promise, err);
+    drop(root);
+    promise
 }
 
 /// Allocate a fresh interface-prototype object chaining to `Object.prototype`

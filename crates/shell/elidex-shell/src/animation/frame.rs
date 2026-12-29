@@ -28,7 +28,8 @@ impl OwnerPosition {
     fn capture(dom: &elidex_ecs::EcsDom, mut entity: Entity) -> Self {
         let mut path = Vec::new();
         let mut remaining = dom.world().len();
-        while let Some(parent) = dom.get_parent(entity) {
+        // A shadow root whose physical link is gone still belongs to its host.
+        while let Some(parent) = dom.get_parent(entity).or_else(|| dom.shadow_host(entity)) {
             let Some(count) = remaining.checked_sub(1) else {
                 break;
             };

@@ -81,6 +81,6 @@ fn local_limit_preserves_the_compiler_diagnostic() {
     let mut vm = super::Vm::new();
     let error = vm.eval(&too_many_locals()).unwrap_err();
     assert!(error.is_resource_limit());
-    assert_eq!(error.message, "local slot count exceeds bytecode limit");
+    assert_eq!(&*error.message, "local slot count exceeds bytecode limit");
     assert!(error.to_string().starts_with("RangeError"));
 }

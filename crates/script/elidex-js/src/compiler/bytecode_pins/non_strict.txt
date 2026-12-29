@@ -388,7 +388,7 @@ for (x of [1]) {}
   0005: Dup
   0006: SetLocal 0
   0009: Pop
-  0010: PushExceptionHandler catch=Some(48), finally=Some(52)
+  0010: PushExceptionHandler catch=Some(48), finally=Some(51)
   0019: IteratorNext
   0020: JumpIfTrue 15 (-> 40)
   0025: SetGlobal 0, ic=0 ; "x"
@@ -397,16 +397,15 @@ for (x of [1]) {}
   0040: PopExceptionHandler
   0041: Pop
   0042: Pop
-  0043: Jump 6 (-> 54)
-  0048: PushException
-  0049: Swap
-  0050: IteratorCloseThrow
-  0051: Throw
-  0052: IteratorClose
-  0053: EndFinally
-  0054: ReturnUndefined
+  0043: Jump 5 (-> 53)
+  0048: HoldException
+  0049: IteratorCloseThrow
+  0050: EndFinally
+  0051: IteratorClose
+  0052: EndFinally
+  0053: ReturnUndefined
 ----- bytes
-<script>: 63 04 01 64 69 06 0c 00 00 07 76 30 00 00 00 34 00 00 00 6b 4b 0f 00 00 00 12 00 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>: 63 04 01 64 69 06 0c 00 00 07 76 30 00 00 00 33 00 00 00 6b 4b 0f 00 00 00 12 00 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### global-top/for-in
 ----- source
@@ -443,7 +442,7 @@ for (var x of [1]) {}
   0010: Dup
   0011: SetLocal 0
   0014: Pop
-  0015: PushExceptionHandler catch=Some(53), finally=Some(57)
+  0015: PushExceptionHandler catch=Some(53), finally=Some(56)
   0024: IteratorNext
   0025: JumpIfTrue 15 (-> 45)
   0030: SetGlobal 1, ic=0 ; "x"
@@ -452,16 +451,15 @@ for (var x of [1]) {}
   0045: PopExceptionHandler
   0046: Pop
   0047: Pop
-  0048: Jump 6 (-> 59)
-  0053: PushException
-  0054: Swap
-  0055: IteratorCloseThrow
-  0056: Throw
-  0057: IteratorClose
-  0058: EndFinally
-  0059: ReturnUndefined
+  0048: Jump 5 (-> 58)
+  0053: HoldException
+  0054: IteratorCloseThrow
+  0055: EndFinally
+  0056: IteratorClose
+  0057: EndFinally
+  0058: ReturnUndefined
 ----- bytes
-<script>: 16 00 00 00 00 63 04 01 64 69 06 0c 00 00 07 76 35 00 00 00 39 00 00 00 6b 4b 0f 00 00 00 12 01 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>: 16 00 00 00 00 63 04 01 64 69 06 0c 00 00 07 76 35 00 00 00 38 00 00 00 6b 4b 0f 00 00 00 12 01 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### global-top/for-var-in
 ----- source
@@ -547,11 +545,11 @@ for ([x] of [[1]]) {}
   0007: Dup
   0008: SetLocal 0
   0011: Pop
-  0012: PushExceptionHandler catch=Some(92), finally=Some(96)
+  0012: PushExceptionHandler catch=Some(91), finally=Some(94)
   0021: IteratorNext
-  0022: JumpIfTrue 57 (-> 84)
+  0022: JumpIfTrue 56 (-> 83)
   0027: GetIterator
-  0028: PushExceptionHandler catch=Some(72), finally=Some(76)
+  0028: PushExceptionHandler catch=Some(72), finally=Some(75)
   0037: ResolveGlobal 0, ic=0 ; "x"
   0046: SetLocal 1
   0049: Pop
@@ -562,28 +560,26 @@ for ([x] of [[1]]) {}
   0056: SetGlobalRef 0, ic=1 ; "x"
   0065: Pop
   0066: PopExceptionHandler
-  0067: Jump 6 (-> 78)
-  0072: PushException
-  0073: Swap
-  0074: IteratorCloseThrow
-  0075: Throw
-  0076: IteratorClose
-  0077: EndFinally
-  0078: IteratorClose
-  0079: Jump -63 (-> 21)
-  0084: PopExceptionHandler
+  0067: Jump 5 (-> 77)
+  0072: HoldException
+  0073: IteratorCloseThrow
+  0074: EndFinally
+  0075: IteratorClose
+  0076: EndFinally
+  0077: IteratorClose
+  0078: Jump -62 (-> 21)
+  0083: PopExceptionHandler
+  0084: Pop
   0085: Pop
-  0086: Pop
-  0087: Jump 6 (-> 98)
-  0092: PushException
-  0093: Swap
-  0094: IteratorCloseThrow
-  0095: Throw
-  0096: IteratorClose
-  0097: EndFinally
-  0098: ReturnUndefined
+  0086: Jump 5 (-> 96)
+  0091: HoldException
+  0092: IteratorCloseThrow
+  0093: EndFinally
+  0094: IteratorClose
+  0095: EndFinally
+  0096: ReturnUndefined
 ----- bytes
-<script>: 63 63 04 01 64 64 69 06 0c 00 00 07 76 5c 00 00 00 60 00 00 00 6b 4b 39 00 00 00 69 76 48 00 00 00 4c 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 49 c1 ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>: 63 63 04 01 64 64 69 06 0c 00 00 07 76 5b 00 00 00 5e 00 00 00 6b 4b 38 00 00 00 69 76 48 00 00 00 4b 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 49 c2 ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### global-top/for-of-object-pattern
 ----- source
@@ -598,7 +594,7 @@ for ({ a: x = 2 } of [{}]) {}
   0004: Dup
   0005: SetLocal 0
   0008: Pop
-  0009: PushExceptionHandler catch=Some(87), finally=Some(91)
+  0009: PushExceptionHandler catch=Some(87), finally=Some(90)
   0018: IteratorNext
   0019: JumpIfTrue 55 (-> 79)
   0024: RequireObjectCoercible
@@ -622,16 +618,15 @@ for ({ a: x = 2 } of [{}]) {}
   0079: PopExceptionHandler
   0080: Pop
   0081: Pop
-  0082: Jump 6 (-> 93)
-  0087: PushException
-  0088: Swap
-  0089: IteratorCloseThrow
-  0090: Throw
-  0091: IteratorClose
-  0092: EndFinally
-  0093: ReturnUndefined
+  0082: Jump 5 (-> 92)
+  0087: HoldException
+  0088: IteratorCloseThrow
+  0089: EndFinally
+  0090: IteratorClose
+  0091: EndFinally
+  0092: ReturnUndefined
 ----- bytes
-<script>: 63 58 64 69 06 0c 00 00 07 76 57 00 00 00 5b 00 00 00 6b 4b 37 00 00 00 6d 06 13 01 00 00 00 00 00 00 00 0c 01 00 07 17 00 00 00 00 01 00 00 00 06 00 33 4b 03 00 00 00 07 04 02 0b 01 00 09 14 01 00 00 00 02 00 00 00 07 07 49 c3 ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>: 63 58 64 69 06 0c 00 00 07 76 57 00 00 00 5a 00 00 00 6b 4b 37 00 00 00 6d 06 13 01 00 00 00 00 00 00 00 0c 01 00 07 17 00 00 00 00 01 00 00 00 06 00 33 4b 03 00 00 00 07 04 02 0b 01 00 09 14 01 00 00 00 02 00 00 00 07 07 49 c3 ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### global-top/array-pattern
 ----- source
@@ -644,7 +639,7 @@ for ({ a: x = 2 } of [{}]) {}
   0003: ArrayPush
   0004: Dup
   0005: GetIterator
-  0006: PushExceptionHandler catch=Some(50), finally=Some(54)
+  0006: PushExceptionHandler catch=Some(50), finally=Some(53)
   0015: ResolveGlobal 0, ic=0 ; "x"
   0024: SetLocal 0
   0027: Pop
@@ -655,18 +650,17 @@ for ({ a: x = 2 } of [{}]) {}
   0034: SetGlobalRef 0, ic=1 ; "x"
   0043: Pop
   0044: PopExceptionHandler
-  0045: Jump 6 (-> 56)
-  0050: PushException
-  0051: Swap
-  0052: IteratorCloseThrow
-  0053: Throw
-  0054: IteratorClose
-  0055: EndFinally
-  0056: IteratorClose
-  0057: PopCompletion
-  0058: ReturnUndefined
+  0045: Jump 5 (-> 55)
+  0050: HoldException
+  0051: IteratorCloseThrow
+  0052: EndFinally
+  0053: IteratorClose
+  0054: EndFinally
+  0055: IteratorClose
+  0056: PopCompletion
+  0057: ReturnUndefined
 ----- bytes
-<script>: 63 04 01 64 06 69 76 32 00 00 00 36 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 63 04 01 64 06 69 76 32 00 00 00 35 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### global-top/array-default
 ----- source
@@ -677,7 +671,7 @@ for ({ a: x = 2 } of [{}]) {}
   0000: CreateArray
   0001: Dup
   0002: GetIterator
-  0003: PushExceptionHandler catch=Some(58), finally=Some(62)
+  0003: PushExceptionHandler catch=Some(58), finally=Some(61)
   0012: ResolveGlobal 0, ic=0 ; "x"
   0021: SetLocal 0
   0024: Pop
@@ -694,18 +688,17 @@ for ({ a: x = 2 } of [{}]) {}
   0042: SetGlobalRef 0, ic=1 ; "x"
   0051: Pop
   0052: PopExceptionHandler
-  0053: Jump 6 (-> 64)
-  0058: PushException
-  0059: Swap
-  0060: IteratorCloseThrow
-  0061: Throw
-  0062: IteratorClose
-  0063: EndFinally
-  0064: IteratorClose
-  0065: PopCompletion
-  0066: ReturnUndefined
+  0053: Jump 5 (-> 63)
+  0058: HoldException
+  0059: IteratorCloseThrow
+  0060: EndFinally
+  0061: IteratorClose
+  0062: EndFinally
+  0063: IteratorClose
+  0064: PopCompletion
+  0065: ReturnUndefined
 ----- bytes
-<script>: 63 06 69 76 3a 00 00 00 3e 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 63 06 69 76 3a 00 00 00 3d 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### global-top/array-rest
 ----- source
@@ -720,7 +713,7 @@ for ({ a: x = 2 } of [{}]) {}
   0006: ArrayPush
   0007: Dup
   0008: GetIterator
-  0009: PushExceptionHandler catch=Some(81), finally=Some(85)
+  0009: PushExceptionHandler catch=Some(81), finally=Some(84)
   0018: ResolveGlobal 0, ic=0 ; "y"
   0027: SetLocal 0
   0030: Pop
@@ -739,18 +732,17 @@ for ({ a: x = 2 } of [{}]) {}
   0065: SetGlobalRef 1, ic=3 ; "x"
   0074: Pop
   0075: PopExceptionHandler
-  0076: Jump 6 (-> 87)
-  0081: PushException
-  0082: Swap
-  0083: IteratorCloseThrow
-  0084: Throw
-  0085: IteratorClose
-  0086: EndFinally
-  0087: IteratorClose
-  0088: PopCompletion
-  0089: ReturnUndefined
+  0076: Jump 5 (-> 86)
+  0081: HoldException
+  0082: IteratorCloseThrow
+  0083: EndFinally
+  0084: IteratorClose
+  0085: EndFinally
+  0086: IteratorClose
+  0087: PopCompletion
+  0088: ReturnUndefined
 ----- bytes
-<script>: 63 04 01 64 04 02 64 06 69 76 51 00 00 00 55 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 13 01 00 00 00 02 00 00 00 0c 01 00 07 75 0b 01 00 09 14 01 00 00 00 03 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 63 04 01 64 04 02 64 06 69 76 51 00 00 00 54 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 13 01 00 00 00 02 00 00 00 0c 01 00 07 75 0b 01 00 09 14 01 00 00 00 03 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### global-top/array-nested
 ----- source
@@ -761,7 +753,7 @@ for ({ a: x = 2 } of [{}]) {}
   0000: CreateArray
   0001: Dup
   0002: GetIterator
-  0003: PushExceptionHandler catch=Some(85), finally=Some(89)
+  0003: PushExceptionHandler catch=Some(84), finally=Some(87)
   0012: IteratorNext
   0013: Pop
   0014: Dup
@@ -773,7 +765,7 @@ for ({ a: x = 2 } of [{}]) {}
   0024: PushI8 2
   0026: ArrayPush
   0027: GetIterator
-  0028: PushExceptionHandler catch=Some(72), finally=Some(76)
+  0028: PushExceptionHandler catch=Some(72), finally=Some(75)
   0037: ResolveGlobal 0, ic=0 ; "x"
   0046: SetLocal 0
   0049: Pop
@@ -784,27 +776,25 @@ for ({ a: x = 2 } of [{}]) {}
   0056: SetGlobalRef 0, ic=1 ; "x"
   0065: Pop
   0066: PopExceptionHandler
-  0067: Jump 6 (-> 78)
-  0072: PushException
-  0073: Swap
-  0074: IteratorCloseThrow
-  0075: Throw
-  0076: IteratorClose
-  0077: EndFinally
-  0078: IteratorClose
-  0079: PopExceptionHandler
-  0080: Jump 6 (-> 91)
-  0085: PushException
-  0086: Swap
-  0087: IteratorCloseThrow
-  0088: Throw
+  0067: Jump 5 (-> 77)
+  0072: HoldException
+  0073: IteratorCloseThrow
+  0074: EndFinally
+  0075: IteratorClose
+  0076: EndFinally
+  0077: IteratorClose
+  0078: PopExceptionHandler
+  0079: Jump 5 (-> 89)
+  0084: HoldException
+  0085: IteratorCloseThrow
+  0086: EndFinally
+  0087: IteratorClose
+  0088: EndFinally
   0089: IteratorClose
-  0090: EndFinally
-  0091: IteratorClose
-  0092: PopCompletion
-  0093: ReturnUndefined
+  0090: PopCompletion
+  0091: ReturnUndefined
 ----- bytes
-<script>: 63 06 69 76 55 00 00 00 59 00 00 00 6b 07 06 00 33 4b 05 00 00 00 07 63 04 02 64 69 76 48 00 00 00 4c 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 63 06 69 76 54 00 00 00 57 00 00 00 6b 07 06 00 33 4b 05 00 00 00 07 63 04 02 64 69 76 48 00 00 00 4b 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### global-top/object-pattern
 ----- source
@@ -963,7 +953,7 @@ var [x = 2, ...y] = [];
   0000: GlobalDeclarationInstantiation 0 ; functions: [], vars: [x, y], lexical: []
   0005: CreateArray
   0006: GetIterator
-  0007: PushExceptionHandler catch=Some(90), finally=Some(94)
+  0007: PushExceptionHandler catch=Some(90), finally=Some(93)
   0016: ResolveGlobal 1, ic=0 ; "x"
   0025: SetLocal 0
   0028: Pop
@@ -988,17 +978,16 @@ var [x = 2, ...y] = [];
   0074: SetGlobalRef 2, ic=3 ; "y"
   0083: Pop
   0084: PopExceptionHandler
-  0085: Jump 6 (-> 96)
-  0090: PushException
-  0091: Swap
-  0092: IteratorCloseThrow
-  0093: Throw
-  0094: IteratorClose
-  0095: EndFinally
-  0096: IteratorClose
-  0097: ReturnUndefined
+  0085: Jump 5 (-> 95)
+  0090: HoldException
+  0091: IteratorCloseThrow
+  0092: EndFinally
+  0093: IteratorClose
+  0094: EndFinally
+  0095: IteratorClose
+  0096: ReturnUndefined
 ----- bytes
-<script>: 16 00 00 00 00 63 69 76 5a 00 00 00 5e 00 00 00 13 01 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 01 00 00 00 01 00 00 00 07 13 02 00 00 00 02 00 00 00 0c 01 00 07 75 0b 01 00 09 14 02 00 00 00 03 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 55
+<script>: 16 00 00 00 00 63 69 76 5a 00 00 00 5d 00 00 00 13 01 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 01 00 00 00 01 00 00 00 07 13 02 00 00 00 02 00 00 00 0c 01 00 07 75 0b 01 00 09 14 02 00 00 00 03 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 55
 
 ##### global-top/var-object-pattern
 ----- source
@@ -1278,7 +1267,7 @@ function f() { for (x of [1]) {} }
     0005: Dup
     0006: SetLocal 1
     0009: Pop
-    0010: PushExceptionHandler catch=Some(48), finally=Some(52)
+    0010: PushExceptionHandler catch=Some(48), finally=Some(51)
     0019: IteratorNext
     0020: JumpIfTrue 15 (-> 40)
     0025: SetGlobal 0, ic=0 ; "x"
@@ -1287,17 +1276,16 @@ function f() { for (x of [1]) {} }
     0040: PopExceptionHandler
     0041: Pop
     0042: Pop
-    0043: Jump 6 (-> 54)
-    0048: PushException
-    0049: Swap
-    0050: IteratorCloseThrow
-    0051: Throw
-    0052: IteratorClose
-    0053: EndFinally
-    0054: ReturnUndefined
+    0043: Jump 5 (-> 53)
+    0048: HoldException
+    0049: IteratorCloseThrow
+    0050: EndFinally
+    0051: IteratorClose
+    0052: EndFinally
+    0053: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 63 04 01 64 69 06 0c 01 00 07 76 30 00 00 00 34 00 00 00 6b 4b 0f 00 00 00 12 00 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f: 63 04 01 64 69 06 0c 01 00 07 76 30 00 00 00 33 00 00 00 6b 4b 0f 00 00 00 12 00 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### global-in-function/for-in
 ----- source
@@ -1340,7 +1328,7 @@ function f() { [x = 2] = []; }
     0000: CreateArray
     0001: Dup
     0002: GetIterator
-    0003: PushExceptionHandler catch=Some(58), finally=Some(62)
+    0003: PushExceptionHandler catch=Some(58), finally=Some(61)
     0012: ResolveGlobal 0, ic=0 ; "x"
     0021: SetLocal 1
     0024: Pop
@@ -1357,19 +1345,18 @@ function f() { [x = 2] = []; }
     0042: SetGlobalRef 0, ic=1 ; "x"
     0051: Pop
     0052: PopExceptionHandler
-    0053: Jump 6 (-> 64)
-    0058: PushException
-    0059: Swap
-    0060: IteratorCloseThrow
-    0061: Throw
-    0062: IteratorClose
-    0063: EndFinally
-    0064: IteratorClose
-    0065: PopCompletion
-    0066: ReturnUndefined
+    0053: Jump 5 (-> 63)
+    0058: HoldException
+    0059: IteratorCloseThrow
+    0060: EndFinally
+    0061: IteratorClose
+    0062: EndFinally
+    0063: IteratorClose
+    0064: PopCompletion
+    0065: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 63 06 69 76 3a 00 00 00 3e 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f: 63 06 69 76 3a 00 00 00 3d 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### global-in-function/object-rest
 ----- source
@@ -1663,7 +1650,7 @@ function f() { var x = 0; for (x of [1]) {} }
     0016: Dup
     0017: SetLocal 2
     0020: Pop
-    0021: PushExceptionHandler catch=Some(53), finally=Some(57)
+    0021: PushExceptionHandler catch=Some(53), finally=Some(56)
     0030: IteratorNext
     0031: JumpIfTrue 9 (-> 45)
     0036: SetLocal 1
@@ -1672,17 +1659,16 @@ function f() { var x = 0; for (x of [1]) {} }
     0045: PopExceptionHandler
     0046: Pop
     0047: Pop
-    0048: Jump 6 (-> 59)
-    0053: PushException
-    0054: Swap
-    0055: IteratorCloseThrow
-    0056: Throw
-    0057: IteratorClose
-    0058: EndFinally
-    0059: ReturnUndefined
+    0048: Jump 5 (-> 58)
+    0053: HoldException
+    0054: IteratorCloseThrow
+    0055: EndFinally
+    0056: IteratorClose
+    0057: EndFinally
+    0058: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 00 0c 01 00 07 04 00 0c 01 00 07 63 04 01 64 69 06 0c 02 00 07 76 35 00 00 00 39 00 00 00 6b 4b 09 00 00 00 0c 01 00 07 49 f1 ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f: 00 0c 01 00 07 04 00 0c 01 00 07 63 04 01 64 69 06 0c 02 00 07 76 35 00 00 00 38 00 00 00 6b 4b 09 00 00 00 0c 01 00 07 49 f1 ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### local/for-in
 ----- source
@@ -1737,7 +1723,7 @@ function f() { var x = 0; [x = 2] = []; }
     0011: CreateArray
     0012: Dup
     0013: GetIterator
-    0014: PushExceptionHandler catch=Some(46), finally=Some(50)
+    0014: PushExceptionHandler catch=Some(46), finally=Some(49)
     0023: IteratorNext
     0024: Pop
     0025: Dup
@@ -1749,19 +1735,18 @@ function f() { var x = 0; [x = 2] = []; }
     0036: SetLocal 1
     0039: Pop
     0040: PopExceptionHandler
-    0041: Jump 6 (-> 52)
-    0046: PushException
-    0047: Swap
-    0048: IteratorCloseThrow
-    0049: Throw
-    0050: IteratorClose
-    0051: EndFinally
-    0052: IteratorClose
-    0053: PopCompletion
-    0054: ReturnUndefined
+    0041: Jump 5 (-> 51)
+    0046: HoldException
+    0047: IteratorCloseThrow
+    0048: EndFinally
+    0049: IteratorClose
+    0050: EndFinally
+    0051: IteratorClose
+    0052: PopCompletion
+    0053: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 00 0c 01 00 07 04 00 0c 01 00 07 63 06 69 76 2e 00 00 00 32 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0c 01 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f: 00 0c 01 00 07 04 00 0c 01 00 07 63 06 69 76 2e 00 00 00 31 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0c 01 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### local/object-rest
 ----- source
@@ -2142,7 +2127,7 @@ function f() { var x = 0; function g() { return x; } for (x of [1]) {} }
     0030: Dup
     0031: SetLocal 3
     0034: Pop
-    0035: PushExceptionHandler catch=Some(67), finally=Some(71)
+    0035: PushExceptionHandler catch=Some(67), finally=Some(70)
     0044: IteratorNext
     0045: JumpIfTrue 9 (-> 59)
     0050: SetLocal 1
@@ -2151,21 +2136,20 @@ function f() { var x = 0; function g() { return x; } for (x of [1]) {} }
     0059: PopExceptionHandler
     0060: Pop
     0061: Pop
-    0062: Jump 6 (-> 73)
-    0067: PushException
-    0068: Swap
-    0069: IteratorCloseThrow
-    0070: Throw
-    0071: IteratorClose
-    0072: EndFinally
-    0073: ReturnUndefined
+    0062: Jump 5 (-> 72)
+    0067: HoldException
+    0068: IteratorCloseThrow
+    0069: EndFinally
+    0070: IteratorClose
+    0071: EndFinally
+    0072: ReturnUndefined
 
     --- g (locals=1, params=0, upvalues=1) ---
       0000: GetUpvalue 0
       0003: Return
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 00 0c 01 00 07 00 0c 02 00 07 57 00 00 00 00 0c 02 00 07 04 00 0c 01 00 07 63 04 01 64 69 06 0c 03 00 07 76 43 00 00 00 47 00 00 00 6b 4b 09 00 00 00 0c 01 00 07 49 f1 ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f: 00 0c 01 00 07 00 0c 02 00 07 57 00 00 00 00 0c 02 00 07 04 00 0c 01 00 07 63 04 01 64 69 06 0c 03 00 07 76 43 00 00 00 46 00 00 00 6b 4b 09 00 00 00 0c 01 00 07 49 f1 ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 <script>/0:f/0:g: 0f 00 00 54
 
 ##### captured/for-in
@@ -2238,7 +2222,7 @@ function f() { var x = 0; function g() { return x; } [x = 2] = []; }
     0025: CreateArray
     0026: Dup
     0027: GetIterator
-    0028: PushExceptionHandler catch=Some(60), finally=Some(64)
+    0028: PushExceptionHandler catch=Some(60), finally=Some(63)
     0037: IteratorNext
     0038: Pop
     0039: Dup
@@ -2250,23 +2234,22 @@ function f() { var x = 0; function g() { return x; } [x = 2] = []; }
     0050: SetLocal 1
     0053: Pop
     0054: PopExceptionHandler
-    0055: Jump 6 (-> 66)
-    0060: PushException
-    0061: Swap
-    0062: IteratorCloseThrow
-    0063: Throw
-    0064: IteratorClose
-    0065: EndFinally
-    0066: IteratorClose
-    0067: PopCompletion
-    0068: ReturnUndefined
+    0055: Jump 5 (-> 65)
+    0060: HoldException
+    0061: IteratorCloseThrow
+    0062: EndFinally
+    0063: IteratorClose
+    0064: EndFinally
+    0065: IteratorClose
+    0066: PopCompletion
+    0067: ReturnUndefined
 
     --- g (locals=1, params=0, upvalues=1) ---
       0000: GetUpvalue 0
       0003: Return
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 00 0c 01 00 07 00 0c 02 00 07 57 00 00 00 00 0c 02 00 07 04 00 0c 01 00 07 63 06 69 76 3c 00 00 00 40 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0c 01 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f: 00 0c 01 00 07 00 0c 02 00 07 57 00 00 00 00 0c 02 00 07 04 00 0c 01 00 07 63 06 69 76 3c 00 00 00 3f 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0c 01 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 <script>/0:f/0:g: 0f 00 00 54
 
 ##### captured/object-rest
@@ -2617,7 +2600,7 @@ function f() { var x = 0; return function g() { x; for (x of [1]) {} }; }
       0009: Dup
       0010: SetLocal 1
       0013: Pop
-      0014: PushExceptionHandler catch=Some(46), finally=Some(50)
+      0014: PushExceptionHandler catch=Some(46), finally=Some(49)
       0023: IteratorNext
       0024: JumpIfTrue 9 (-> 38)
       0029: SetUpvalue 0
@@ -2626,18 +2609,17 @@ function f() { var x = 0; return function g() { x; for (x of [1]) {} }; }
       0038: PopExceptionHandler
       0039: Pop
       0040: Pop
-      0041: Jump 6 (-> 52)
-      0046: PushException
-      0047: Swap
-      0048: IteratorCloseThrow
-      0049: Throw
-      0050: IteratorClose
-      0051: EndFinally
-      0052: ReturnUndefined
+      0041: Jump 5 (-> 51)
+      0046: HoldException
+      0047: IteratorCloseThrow
+      0048: EndFinally
+      0049: IteratorClose
+      0050: EndFinally
+      0051: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
 <script>/0:f: 00 0c 01 00 07 04 00 0c 01 00 07 57 00 00 00 00 54
-<script>/0:f/0:g: 0f 00 00 08 63 04 01 64 69 06 0c 01 00 07 76 2e 00 00 00 32 00 00 00 6b 4b 09 00 00 00 10 00 00 07 49 f1 ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f/0:g: 0f 00 00 08 63 04 01 64 69 06 0c 01 00 07 76 2e 00 00 00 31 00 00 00 6b 4b 09 00 00 00 10 00 00 07 49 f1 ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### upvalue/for-in
 ----- source
@@ -2705,7 +2687,7 @@ function f() { var x = 0; return function g() { x; [x = 2] = []; }; }
       0004: CreateArray
       0005: Dup
       0006: GetIterator
-      0007: PushExceptionHandler catch=Some(39), finally=Some(43)
+      0007: PushExceptionHandler catch=Some(39), finally=Some(42)
       0016: IteratorNext
       0017: Pop
       0018: Dup
@@ -2717,20 +2699,19 @@ function f() { var x = 0; return function g() { x; [x = 2] = []; }; }
       0029: SetUpvalue 0
       0032: Pop
       0033: PopExceptionHandler
-      0034: Jump 6 (-> 45)
-      0039: PushException
-      0040: Swap
-      0041: IteratorCloseThrow
-      0042: Throw
-      0043: IteratorClose
-      0044: EndFinally
-      0045: IteratorClose
-      0046: PopCompletion
-      0047: ReturnUndefined
+      0034: Jump 5 (-> 44)
+      0039: HoldException
+      0040: IteratorCloseThrow
+      0041: EndFinally
+      0042: IteratorClose
+      0043: EndFinally
+      0044: IteratorClose
+      0045: PopCompletion
+      0046: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
 <script>/0:f: 00 0c 01 00 07 04 00 0c 01 00 07 57 00 00 00 00 54
-<script>/0:f/0:g: 0f 00 00 08 63 06 69 76 27 00 00 00 2b 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 10 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f/0:g: 0f 00 00 08 63 06 69 76 27 00 00 00 2a 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 10 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### upvalue/object-rest
 ----- source
@@ -2917,7 +2898,7 @@ let x = 0; for (x of [1]) {}
   0018: Dup
   0019: SetLocal 0
   0022: Pop
-  0023: PushExceptionHandler catch=Some(61), finally=Some(65)
+  0023: PushExceptionHandler catch=Some(61), finally=Some(64)
   0032: IteratorNext
   0033: JumpIfTrue 15 (-> 53)
   0038: SetGlobal 1, ic=0 ; "x"
@@ -2926,16 +2907,15 @@ let x = 0; for (x of [1]) {}
   0053: PopExceptionHandler
   0054: Pop
   0055: Pop
-  0056: Jump 6 (-> 67)
-  0061: PushException
-  0062: Swap
-  0063: IteratorCloseThrow
-  0064: Throw
-  0065: IteratorClose
-  0066: EndFinally
-  0067: ReturnUndefined
+  0056: Jump 5 (-> 66)
+  0061: HoldException
+  0062: IteratorCloseThrow
+  0063: EndFinally
+  0064: IteratorClose
+  0065: EndFinally
+  0066: ReturnUndefined
 ----- bytes
-<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 04 01 64 69 06 0c 00 00 07 76 3d 00 00 00 41 00 00 00 6b 4b 0f 00 00 00 12 01 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 04 01 64 69 06 0c 00 00 07 76 3d 00 00 00 40 00 00 00 6b 4b 0f 00 00 00 12 01 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### top-let/for-in
 ----- source
@@ -2975,7 +2955,7 @@ let x = 0; [x = 2] = [];
   0013: CreateArray
   0014: Dup
   0015: GetIterator
-  0016: PushExceptionHandler catch=Some(71), finally=Some(75)
+  0016: PushExceptionHandler catch=Some(71), finally=Some(74)
   0025: ResolveGlobal 1, ic=0 ; "x"
   0034: SetLocal 0
   0037: Pop
@@ -2992,18 +2972,17 @@ let x = 0; [x = 2] = [];
   0055: SetGlobalRef 1, ic=1 ; "x"
   0064: Pop
   0065: PopExceptionHandler
-  0066: Jump 6 (-> 77)
-  0071: PushException
-  0072: Swap
-  0073: IteratorCloseThrow
-  0074: Throw
-  0075: IteratorClose
-  0076: EndFinally
-  0077: IteratorClose
-  0078: PopCompletion
-  0079: ReturnUndefined
+  0066: Jump 5 (-> 76)
+  0071: HoldException
+  0072: IteratorCloseThrow
+  0073: EndFinally
+  0074: IteratorClose
+  0075: EndFinally
+  0076: IteratorClose
+  0077: PopCompletion
+  0078: ReturnUndefined
 ----- bytes
-<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 06 69 76 47 00 00 00 4b 00 00 00 13 01 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 01 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 06 69 76 47 00 00 00 4a 00 00 00 13 01 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 01 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### top-let/object-rest
 ----- source
@@ -3180,7 +3159,7 @@ const x = 0; for (x of [1]) {}
   0018: Dup
   0019: SetLocal 0
   0022: Pop
-  0023: PushExceptionHandler catch=Some(61), finally=Some(65)
+  0023: PushExceptionHandler catch=Some(61), finally=Some(64)
   0032: IteratorNext
   0033: JumpIfTrue 15 (-> 53)
   0038: SetGlobal 1, ic=0 ; "x"
@@ -3189,16 +3168,15 @@ const x = 0; for (x of [1]) {}
   0053: PopExceptionHandler
   0054: Pop
   0055: Pop
-  0056: Jump 6 (-> 67)
-  0061: PushException
-  0062: Swap
-  0063: IteratorCloseThrow
-  0064: Throw
-  0065: IteratorClose
-  0066: EndFinally
-  0067: ReturnUndefined
+  0056: Jump 5 (-> 66)
+  0061: HoldException
+  0062: IteratorCloseThrow
+  0063: EndFinally
+  0064: IteratorClose
+  0065: EndFinally
+  0066: ReturnUndefined
 ----- bytes
-<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 04 01 64 69 06 0c 00 00 07 76 3d 00 00 00 41 00 00 00 6b 4b 0f 00 00 00 12 01 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 04 01 64 69 06 0c 00 00 07 76 3d 00 00 00 40 00 00 00 6b 4b 0f 00 00 00 12 01 00 00 00 00 00 00 00 07 49 eb ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### top-const/for-in
 ----- source
@@ -3238,7 +3216,7 @@ const x = 0; [x = 2] = [];
   0013: CreateArray
   0014: Dup
   0015: GetIterator
-  0016: PushExceptionHandler catch=Some(71), finally=Some(75)
+  0016: PushExceptionHandler catch=Some(71), finally=Some(74)
   0025: ResolveGlobal 1, ic=0 ; "x"
   0034: SetLocal 0
   0037: Pop
@@ -3255,18 +3233,17 @@ const x = 0; [x = 2] = [];
   0055: SetGlobalRef 1, ic=1 ; "x"
   0064: Pop
   0065: PopExceptionHandler
-  0066: Jump 6 (-> 77)
-  0071: PushException
-  0072: Swap
-  0073: IteratorCloseThrow
-  0074: Throw
-  0075: IteratorClose
-  0076: EndFinally
-  0077: IteratorClose
-  0078: PopCompletion
-  0079: ReturnUndefined
+  0066: Jump 5 (-> 76)
+  0071: HoldException
+  0072: IteratorCloseThrow
+  0073: EndFinally
+  0074: IteratorClose
+  0075: EndFinally
+  0076: IteratorClose
+  0077: PopCompletion
+  0078: ReturnUndefined
 ----- bytes
-<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 06 69 76 47 00 00 00 4b 00 00 00 13 01 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 01 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 16 00 00 00 00 04 00 15 01 00 00 00 07 63 06 69 76 47 00 00 00 4a 00 00 00 13 01 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0b 00 00 09 14 01 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### top-const/object-rest
 ----- source
@@ -3486,7 +3463,7 @@ function f() { let x = 0; for (x of [1]) {} }
     0014: Dup
     0015: SetLocal 2
     0018: Pop
-    0019: PushExceptionHandler catch=Some(54), finally=Some(58)
+    0019: PushExceptionHandler catch=Some(54), finally=Some(57)
     0028: IteratorNext
     0029: JumpIfTrue 12 (-> 46)
     0034: CheckTdz 1
@@ -3496,17 +3473,16 @@ function f() { let x = 0; for (x of [1]) {} }
     0046: PopExceptionHandler
     0047: Pop
     0048: Pop
-    0049: Jump 6 (-> 60)
-    0054: PushException
-    0055: Swap
-    0056: IteratorCloseThrow
-    0057: Throw
-    0058: IteratorClose
-    0059: EndFinally
-    0060: ReturnUndefined
+    0049: Jump 5 (-> 59)
+    0054: HoldException
+    0055: IteratorCloseThrow
+    0056: EndFinally
+    0057: IteratorClose
+    0058: EndFinally
+    0059: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 04 01 64 69 06 0c 02 00 07 76 36 00 00 00 3a 00 00 00 6b 4b 0c 00 00 00 0d 01 00 0c 01 00 07 49 ee ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 04 01 64 69 06 0c 02 00 07 76 36 00 00 00 39 00 00 00 6b 4b 0c 00 00 00 0d 01 00 0c 01 00 07 49 ee ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### let-in-function/for-in
 ----- source
@@ -3558,7 +3534,7 @@ function f() { let x = 0; [x = 2] = []; }
     0009: CreateArray
     0010: Dup
     0011: GetIterator
-    0012: PushExceptionHandler catch=Some(47), finally=Some(51)
+    0012: PushExceptionHandler catch=Some(47), finally=Some(50)
     0021: IteratorNext
     0022: Pop
     0023: Dup
@@ -3571,19 +3547,18 @@ function f() { let x = 0; [x = 2] = []; }
     0037: SetLocal 1
     0040: Pop
     0041: PopExceptionHandler
-    0042: Jump 6 (-> 53)
-    0047: PushException
-    0048: Swap
-    0049: IteratorCloseThrow
-    0050: Throw
-    0051: IteratorClose
-    0052: EndFinally
-    0053: IteratorClose
-    0054: PopCompletion
-    0055: ReturnUndefined
+    0042: Jump 5 (-> 52)
+    0047: HoldException
+    0048: IteratorCloseThrow
+    0049: EndFinally
+    0050: IteratorClose
+    0051: EndFinally
+    0052: IteratorClose
+    0053: PopCompletion
+    0054: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 06 69 76 2f 00 00 00 33 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0d 01 00 0c 01 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 06 69 76 2f 00 00 00 32 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0d 01 00 0c 01 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### let-in-function/object-rest
 ----- source
@@ -3809,7 +3784,7 @@ function f() { const x = 0; for (x of [1]) {} }
     0014: Dup
     0015: SetLocal 2
     0018: Pop
-    0019: PushExceptionHandler catch=Some(56), finally=Some(60)
+    0019: PushExceptionHandler catch=Some(56), finally=Some(59)
     0028: IteratorNext
     0029: JumpIfTrue 14 (-> 48)
     0034: CheckTdz 1
@@ -3819,17 +3794,16 @@ function f() { const x = 0; for (x of [1]) {} }
     0048: PopExceptionHandler
     0049: Pop
     0050: Pop
-    0051: Jump 6 (-> 62)
-    0056: PushException
-    0057: Swap
-    0058: IteratorCloseThrow
-    0059: Throw
-    0060: IteratorClose
-    0061: EndFinally
-    0062: ReturnUndefined
+    0051: Jump 5 (-> 61)
+    0056: HoldException
+    0057: IteratorCloseThrow
+    0058: EndFinally
+    0059: IteratorClose
+    0060: EndFinally
+    0061: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 04 01 64 69 06 0c 02 00 07 76 38 00 00 00 3c 00 00 00 6b 4b 0e 00 00 00 0d 01 00 79 00 00 00 00 07 49 ec ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 04 01 64 69 06 0c 02 00 07 76 38 00 00 00 3b 00 00 00 6b 4b 0e 00 00 00 0d 01 00 79 00 00 00 00 07 49 ec ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### const-in-function/for-in
 ----- source
@@ -3881,7 +3855,7 @@ function f() { const x = 0; [x = 2] = []; }
     0009: CreateArray
     0010: Dup
     0011: GetIterator
-    0012: PushExceptionHandler catch=Some(49), finally=Some(53)
+    0012: PushExceptionHandler catch=Some(49), finally=Some(52)
     0021: IteratorNext
     0022: Pop
     0023: Dup
@@ -3894,19 +3868,18 @@ function f() { const x = 0; [x = 2] = []; }
     0037: ThrowTypeError 0 ; "Assignment to constant variable"
     0042: Pop
     0043: PopExceptionHandler
-    0044: Jump 6 (-> 55)
-    0049: PushException
-    0050: Swap
-    0051: IteratorCloseThrow
-    0052: Throw
-    0053: IteratorClose
-    0054: EndFinally
-    0055: IteratorClose
-    0056: PopCompletion
-    0057: ReturnUndefined
+    0044: Jump 5 (-> 54)
+    0049: HoldException
+    0050: IteratorCloseThrow
+    0051: EndFinally
+    0052: IteratorClose
+    0053: EndFinally
+    0054: IteratorClose
+    0055: PopCompletion
+    0056: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 06 69 76 31 00 00 00 35 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0d 01 00 79 00 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f: 04 00 0e 01 00 0c 01 00 07 63 06 69 76 31 00 00 00 34 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0d 01 00 79 00 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### const-in-function/object-rest
 ----- source
@@ -4111,7 +4084,7 @@ function f(x) { for (x of [1]) {} }
     0005: Dup
     0006: SetLocal 2
     0009: Pop
-    0010: PushExceptionHandler catch=Some(42), finally=Some(46)
+    0010: PushExceptionHandler catch=Some(42), finally=Some(45)
     0019: IteratorNext
     0020: JumpIfTrue 9 (-> 34)
     0025: SetLocal 0
@@ -4120,17 +4093,16 @@ function f(x) { for (x of [1]) {} }
     0034: PopExceptionHandler
     0035: Pop
     0036: Pop
-    0037: Jump 6 (-> 48)
-    0042: PushException
-    0043: Swap
-    0044: IteratorCloseThrow
-    0045: Throw
-    0046: IteratorClose
-    0047: EndFinally
-    0048: ReturnUndefined
+    0037: Jump 5 (-> 47)
+    0042: HoldException
+    0043: IteratorCloseThrow
+    0044: EndFinally
+    0045: IteratorClose
+    0046: EndFinally
+    0047: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 63 04 01 64 69 06 0c 02 00 07 76 2a 00 00 00 2e 00 00 00 6b 4b 09 00 00 00 0c 00 00 07 49 f1 ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:f: 63 04 01 64 69 06 0c 02 00 07 76 2a 00 00 00 2d 00 00 00 6b 4b 09 00 00 00 0c 00 00 07 49 f1 ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### parameter/for-in
 ----- source
@@ -4173,7 +4145,7 @@ function f(x) { [x = 2] = []; }
     0000: CreateArray
     0001: Dup
     0002: GetIterator
-    0003: PushExceptionHandler catch=Some(35), finally=Some(39)
+    0003: PushExceptionHandler catch=Some(35), finally=Some(38)
     0012: IteratorNext
     0013: Pop
     0014: Dup
@@ -4185,19 +4157,18 @@ function f(x) { [x = 2] = []; }
     0025: SetLocal 0
     0028: Pop
     0029: PopExceptionHandler
-    0030: Jump 6 (-> 41)
-    0035: PushException
-    0036: Swap
-    0037: IteratorCloseThrow
-    0038: Throw
-    0039: IteratorClose
-    0040: EndFinally
-    0041: IteratorClose
-    0042: PopCompletion
-    0043: ReturnUndefined
+    0030: Jump 5 (-> 40)
+    0035: HoldException
+    0036: IteratorCloseThrow
+    0037: EndFinally
+    0038: IteratorClose
+    0039: EndFinally
+    0040: IteratorClose
+    0041: PopCompletion
+    0042: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:f: 63 06 69 76 23 00 00 00 27 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0c 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:f: 63 06 69 76 23 00 00 00 26 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 0c 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### parameter/object-rest
 ----- source
@@ -4463,7 +4434,7 @@ function f(x) { var { a: x = 2, ...y } = {}; }
     0005: Dup
     0006: SetLocal 1
     0009: Pop
-    0010: PushExceptionHandler catch=Some(44), finally=Some(48)
+    0010: PushExceptionHandler catch=Some(44), finally=Some(47)
     0019: IteratorNext
     0020: JumpIfTrue 11 (-> 36)
     0025: ThrowTypeError 0 ; "Assignment to constant variable"
@@ -4472,17 +4443,16 @@ function f(x) { var { a: x = 2, ...y } = {}; }
     0036: PopExceptionHandler
     0037: Pop
     0038: Pop
-    0039: Jump 6 (-> 50)
-    0044: PushException
-    0045: Swap
-    0046: IteratorCloseThrow
-    0047: Throw
-    0048: IteratorClose
-    0049: EndFinally
-    0050: ReturnUndefined
+    0039: Jump 5 (-> 49)
+    0044: HoldException
+    0045: IteratorCloseThrow
+    0046: EndFinally
+    0047: IteratorClose
+    0048: EndFinally
+    0049: ReturnUndefined
 ----- bytes
 <script>: 95 00 00 57 00 00 00 00 0e 00 00 0c 00 00 08 55
-<script>/0:x: 63 04 01 64 69 06 0c 01 00 07 76 2c 00 00 00 30 00 00 00 6b 4b 0b 00 00 00 79 00 00 00 00 07 49 ef ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/0:x: 63 04 01 64 69 06 0c 01 00 07 76 2c 00 00 00 2f 00 00 00 6b 4b 0b 00 00 00 79 00 00 00 00 07 49 ef ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### own-name/for-in
 ----- source
@@ -4531,7 +4501,7 @@ function f(x) { var { a: x = 2, ...y } = {}; }
     0000: CreateArray
     0001: Dup
     0002: GetIterator
-    0003: PushExceptionHandler catch=Some(37), finally=Some(41)
+    0003: PushExceptionHandler catch=Some(37), finally=Some(40)
     0012: IteratorNext
     0013: Pop
     0014: Dup
@@ -4543,19 +4513,18 @@ function f(x) { var { a: x = 2, ...y } = {}; }
     0025: ThrowTypeError 0 ; "Assignment to constant variable"
     0030: Pop
     0031: PopExceptionHandler
-    0032: Jump 6 (-> 43)
-    0037: PushException
-    0038: Swap
-    0039: IteratorCloseThrow
-    0040: Throw
-    0041: IteratorClose
-    0042: EndFinally
-    0043: IteratorClose
-    0044: PopCompletion
-    0045: ReturnUndefined
+    0032: Jump 5 (-> 42)
+    0037: HoldException
+    0038: IteratorCloseThrow
+    0039: EndFinally
+    0040: IteratorClose
+    0041: EndFinally
+    0042: IteratorClose
+    0043: PopCompletion
+    0044: ReturnUndefined
 ----- bytes
 <script>: 95 00 00 57 00 00 00 00 0e 00 00 0c 00 00 08 55
-<script>/0:x: 63 06 69 76 25 00 00 00 29 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 79 00 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:x: 63 06 69 76 25 00 00 00 28 00 00 00 6b 07 06 00 33 4b 03 00 00 00 07 04 02 79 00 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### own-name/object-rest
 ----- source
@@ -4727,7 +4696,7 @@ function* g() { [x = yield 1] = []; }
     0000: CreateArray
     0001: Dup
     0002: GetIterator
-    0003: PushExceptionHandler catch=Some(59), finally=Some(63)
+    0003: PushExceptionHandler catch=Some(59), finally=Some(62)
     0012: ResolveGlobal 0, ic=0 ; "x"
     0021: SetLocal 1
     0024: Pop
@@ -4745,19 +4714,18 @@ function* g() { [x = yield 1] = []; }
     0043: SetGlobalRef 0, ic=1 ; "x"
     0052: Pop
     0053: PopExceptionHandler
-    0054: Jump 6 (-> 65)
-    0059: PushException
-    0060: Swap
-    0061: IteratorCloseThrow
-    0062: Throw
-    0063: IteratorClose
-    0064: EndFinally
-    0065: IteratorClose
-    0066: PopCompletion
-    0067: ReturnUndefined
+    0054: Jump 5 (-> 64)
+    0059: HoldException
+    0060: IteratorCloseThrow
+    0061: EndFinally
+    0062: IteratorClose
+    0063: EndFinally
+    0064: IteratorClose
+    0065: PopCompletion
+    0066: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:g: 63 06 69 76 3b 00 00 00 3f 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 06 00 33 4b 04 00 00 00 07 04 01 88 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>/0:g: 63 06 69 76 3b 00 00 00 3e 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 06 00 33 4b 04 00 00 00 07 04 01 88 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### suspend/yield-local
 ----- source
@@ -4976,7 +4944,7 @@ async function g() { for await (x of y) {} }
     0017: AsyncIteratorNext
     0018: Await
     0019: UnpackAsyncStep
-    0020: JumpIfTrue 55 (-> 80)
+    0020: JumpIfTrue 62 (-> 87)
     0025: SetLocal 2
     0028: Pop
     0029: PushExceptionHandler catch=Some(57), finally=None
@@ -4985,19 +4953,22 @@ async function g() { for await (x of y) {} }
     0050: Pop
     0051: PopExceptionHandler
     0052: Jump -43 (-> 14)
-    0057: PushException
-    0058: PushExceptionHandler catch=Some(79), finally=None
+    0057: HoldException
+    0058: PushExceptionHandler catch=Some(84), finally=None
     0067: GetLocal 1
     0070: AsyncIteratorReturn
     0071: JumpIfFalse 2 (-> 78)
     0076: Await
     0077: CheckIteratorReturn
     0078: PopExceptionHandler
-    0079: Throw
-    0080: ReturnUndefined
+    0079: Jump 2 (-> 86)
+    0084: PushException
+    0085: Pop
+    0086: EndFinally
+    0087: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 16 01 00 00 00 55
-<script>/0:g: 11 00 00 00 00 00 00 00 00 70 0c 01 00 07 0b 01 00 71 89 72 4b 37 00 00 00 0c 02 00 07 76 39 00 00 00 ff ff ff ff 0b 02 00 12 01 00 00 00 01 00 00 00 07 77 49 d5 ff ff ff 7a 76 4f 00 00 00 ff ff ff ff 0b 01 00 73 4a 02 00 00 00 89 74 77 78 55
+<script>/0:g: 11 00 00 00 00 00 00 00 00 70 0c 01 00 07 0b 01 00 71 89 72 4b 3e 00 00 00 0c 02 00 07 76 39 00 00 00 ff ff ff ff 0b 02 00 12 01 00 00 00 01 00 00 00 07 77 49 d5 ff ff ff 98 76 54 00 00 00 ff ff ff ff 0b 01 00 73 4a 02 00 00 00 89 74 77 49 02 00 00 00 7a 07 7c 55
 
 ##### property/assign
 ----- source
@@ -5202,7 +5173,7 @@ delete o.x; delete o[k];
   0003: ArrayPush
   0004: Dup
   0005: GetIterator
-  0006: PushExceptionHandler catch=Some(50), finally=Some(54)
+  0006: PushExceptionHandler catch=Some(50), finally=Some(53)
   0015: GetGlobal 0, ic=0 ; "o"
   0024: SetLocal 0
   0027: Pop
@@ -5213,38 +5184,37 @@ delete o.x; delete o[k];
   0034: SetProp 1, ic=1 ; "x"
   0043: Pop
   0044: PopExceptionHandler
-  0045: Jump 6 (-> 56)
-  0050: PushException
-  0051: Swap
-  0052: IteratorCloseThrow
-  0053: Throw
-  0054: IteratorClose
-  0055: EndFinally
-  0056: IteratorClose
-  0057: PopCompletion
-  0058: CreateObject
-  0059: Dup
-  0060: RequireObjectCoercible
-  0061: Dup
-  0062: GetGlobal 0, ic=2 ; "o"
-  0071: GetGlobal 3, ic=3 ; "k"
-  0080: SetLocal 1
-  0083: Pop
-  0084: SetLocal 2
-  0087: Pop
-  0088: GetProp 2, ic=4 ; "a"
-  0097: SetLocal 3
-  0100: Pop
-  0101: GetLocal 2
-  0104: GetLocal 1
-  0107: GetLocal 3
-  0110: SetElem
+  0045: Jump 5 (-> 55)
+  0050: HoldException
+  0051: IteratorCloseThrow
+  0052: EndFinally
+  0053: IteratorClose
+  0054: EndFinally
+  0055: IteratorClose
+  0056: PopCompletion
+  0057: CreateObject
+  0058: Dup
+  0059: RequireObjectCoercible
+  0060: Dup
+  0061: GetGlobal 0, ic=2 ; "o"
+  0070: GetGlobal 3, ic=3 ; "k"
+  0079: SetLocal 1
+  0082: Pop
+  0083: SetLocal 2
+  0086: Pop
+  0087: GetProp 2, ic=4 ; "a"
+  0096: SetLocal 3
+  0099: Pop
+  0100: GetLocal 2
+  0103: GetLocal 1
+  0106: GetLocal 3
+  0109: SetElem
+  0110: Pop
   0111: Pop
-  0112: Pop
-  0113: PopCompletion
-  0114: ReturnUndefined
+  0112: PopCompletion
+  0113: ReturnUndefined
 ----- bytes
-<script>: 63 04 01 64 06 69 76 32 00 00 00 36 00 00 00 11 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 18 01 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 58 06 6d 06 11 00 00 00 00 02 00 00 00 11 03 00 00 00 03 00 00 00 0c 01 00 07 0c 02 00 07 17 02 00 00 00 04 00 00 00 0c 03 00 07 0b 02 00 0b 01 00 0b 03 00 1b 07 07 08 55
+<script>: 63 04 01 64 06 69 76 32 00 00 00 35 00 00 00 11 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 0b 00 00 09 18 01 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 58 06 6d 06 11 00 00 00 00 02 00 00 00 11 03 00 00 00 03 00 00 00 0c 01 00 07 0c 02 00 07 17 02 00 00 00 04 00 00 00 0c 03 00 07 0b 02 00 0b 01 00 0b 03 00 1b 07 07 08 55
 
 ##### property/for-head
 ----- source
@@ -5259,7 +5229,7 @@ for (o.x of [1]) {} for (o[k] in o) {}
   0005: Dup
   0006: SetLocal 0
   0009: Pop
-  0010: PushExceptionHandler catch=Some(64), finally=Some(68)
+  0010: PushExceptionHandler catch=Some(64), finally=Some(67)
   0019: IteratorNext
   0020: JumpIfTrue 31 (-> 56)
   0025: SetLocal 1
@@ -5272,30 +5242,29 @@ for (o.x of [1]) {} for (o[k] in o) {}
   0056: PopExceptionHandler
   0057: Pop
   0058: Pop
-  0059: Jump 6 (-> 70)
-  0064: PushException
-  0065: Swap
-  0066: IteratorCloseThrow
-  0067: Throw
-  0068: IteratorClose
-  0069: EndFinally
-  0070: GetGlobal 0, ic=2 ; "o"
-  0079: ForInIterator
-  0080: ForInNext
-  0081: JumpIfTrue 32 (-> 118)
-  0086: SetLocal 2
-  0089: Pop
-  0090: GetGlobal 0, ic=3 ; "o"
-  0099: GetGlobal 2, ic=4 ; "k"
-  0108: GetLocal 2
-  0111: SetElem
-  0112: Pop
-  0113: Jump -38 (-> 80)
+  0059: Jump 5 (-> 69)
+  0064: HoldException
+  0065: IteratorCloseThrow
+  0066: EndFinally
+  0067: IteratorClose
+  0068: EndFinally
+  0069: GetGlobal 0, ic=2 ; "o"
+  0078: ForInIterator
+  0079: ForInNext
+  0080: JumpIfTrue 32 (-> 117)
+  0085: SetLocal 2
+  0088: Pop
+  0089: GetGlobal 0, ic=3 ; "o"
+  0098: GetGlobal 2, ic=4 ; "k"
+  0107: GetLocal 2
+  0110: SetElem
+  0111: Pop
+  0112: Jump -38 (-> 79)
+  0117: Pop
   0118: Pop
-  0119: Pop
-  0120: ReturnUndefined
+  0119: ReturnUndefined
 ----- bytes
-<script>: 63 04 01 64 69 06 0c 00 00 07 76 40 00 00 00 44 00 00 00 6b 4b 1f 00 00 00 0c 01 00 07 11 00 00 00 00 00 00 00 00 0b 01 00 18 01 00 00 00 01 00 00 00 07 49 db ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 11 00 00 00 00 02 00 00 00 90 91 4b 20 00 00 00 0c 02 00 07 11 00 00 00 00 03 00 00 00 11 02 00 00 00 04 00 00 00 0b 02 00 1b 07 49 da ff ff ff 07 07 55
+<script>: 63 04 01 64 69 06 0c 00 00 07 76 40 00 00 00 43 00 00 00 6b 4b 1f 00 00 00 0c 01 00 07 11 00 00 00 00 00 00 00 00 0b 01 00 18 01 00 00 00 01 00 00 00 07 49 db ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 11 00 00 00 00 02 00 00 00 90 91 4b 20 00 00 00 0c 02 00 07 11 00 00 00 00 03 00 00 00 11 02 00 00 00 04 00 00 00 0b 02 00 1b 07 49 da ff ff ff 07 07 55
 
 ##### property/in-function
 ----- source
@@ -6288,7 +6257,7 @@ x = function () {};
   0000: CreateArray
   0001: Dup
   0002: GetIterator
-  0003: PushExceptionHandler catch=Some(76), finally=Some(80)
+  0003: PushExceptionHandler catch=Some(76), finally=Some(79)
   0012: ResolveGlobal 0, ic=0 ; "y"
   0021: SetLocal 0
   0024: Pop
@@ -6307,18 +6276,17 @@ x = function () {};
   0060: SetGlobalRef 0, ic=3 ; "y"
   0069: Pop
   0070: PopExceptionHandler
-  0071: Jump 6 (-> 82)
-  0076: PushException
-  0077: Swap
-  0078: IteratorCloseThrow
-  0079: Throw
-  0080: IteratorClose
-  0081: EndFinally
-  0082: IteratorClose
-  0083: PopCompletion
-  0084: ReturnUndefined
+  0071: Jump 5 (-> 81)
+  0076: HoldException
+  0077: IteratorCloseThrow
+  0078: EndFinally
+  0079: IteratorClose
+  0080: EndFinally
+  0081: IteratorClose
+  0082: PopCompletion
+  0083: ReturnUndefined
 ----- bytes
-<script>: 63 06 69 76 4c 00 00 00 50 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 15 00 00 00 07 13 01 00 00 00 01 00 00 00 04 01 14 01 00 00 00 02 00 00 00 0b 00 00 09 14 00 00 00 00 03 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 55
+<script>: 63 06 69 76 4c 00 00 00 4f 00 00 00 13 00 00 00 00 00 00 00 00 0c 00 00 07 6b 07 06 00 33 4b 15 00 00 00 07 13 01 00 00 00 01 00 00 00 04 01 14 01 00 00 00 02 00 00 00 0b 00 00 09 14 00 00 00 00 03 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 55
 
 ##### param-default-assign
 ----- source
@@ -6835,7 +6803,7 @@ class C { [(x = 'k')]() {} }
     0003: ArrayPush
     0004: Dup
     0005: GetIterator
-    0006: PushExceptionHandler catch=Some(50), finally=Some(54)
+    0006: PushExceptionHandler catch=Some(50), finally=Some(53)
     0015: ResolveGlobal 0, ic=0 ; "x"
     0024: SetLocal 1
     0027: Pop
@@ -6846,41 +6814,39 @@ class C { [(x = 'k')]() {} }
     0034: SetGlobalRef 0, ic=1 ; "x"
     0043: Pop
     0044: PopExceptionHandler
-    0045: Jump 6 (-> 56)
-    0050: PushException
-    0051: Swap
-    0052: IteratorCloseThrow
-    0053: Throw
-    0054: IteratorClose
-    0055: EndFinally
-    0056: IteratorClose
-    0057: PopCompletion
-    0058: GetGlobal 1, ic=2 ; "y"
-    0067: GetIterator
-    0068: Dup
-    0069: SetLocal 2
-    0072: Pop
-    0073: PushExceptionHandler catch=Some(111), finally=Some(115)
-    0082: IteratorNext
-    0083: JumpIfTrue 15 (-> 103)
-    0088: SetGlobal 0, ic=3 ; "x"
-    0097: Pop
-    0098: Jump -21 (-> 82)
-    0103: PopExceptionHandler
+    0045: Jump 5 (-> 55)
+    0050: HoldException
+    0051: IteratorCloseThrow
+    0052: EndFinally
+    0053: IteratorClose
+    0054: EndFinally
+    0055: IteratorClose
+    0056: PopCompletion
+    0057: GetGlobal 1, ic=2 ; "y"
+    0066: GetIterator
+    0067: Dup
+    0068: SetLocal 2
+    0071: Pop
+    0072: PushExceptionHandler catch=Some(110), finally=Some(113)
+    0081: IteratorNext
+    0082: JumpIfTrue 15 (-> 102)
+    0087: SetGlobal 0, ic=3 ; "x"
+    0096: Pop
+    0097: Jump -21 (-> 81)
+    0102: PopExceptionHandler
+    0103: Pop
     0104: Pop
-    0105: Pop
-    0106: Jump 6 (-> 117)
-    0111: PushException
-    0112: Swap
-    0113: IteratorCloseThrow
-    0114: Throw
-    0115: IteratorClose
-    0116: EndFinally
-    0117: ReturnUndefined
+    0105: Jump 5 (-> 115)
+    0110: HoldException
+    0111: IteratorCloseThrow
+    0112: EndFinally
+    0113: IteratorClose
+    0114: EndFinally
+    0115: ReturnUndefined
 ----- bytes
 <script>: 57 00 00 00 00 06 17 02 00 00 00 00 00 00 00 57 01 00 00 00 7e 03 00 00 00 00 07 08 55
 <script>/0:: 55
-<script>/1:: 63 04 01 64 06 69 76 32 00 00 00 36 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 06 00 00 00 7a 09 6f 78 6e 7c 6e 08 11 01 00 00 00 02 00 00 00 69 06 0c 02 00 07 76 6f 00 00 00 73 00 00 00 6b 4b 0f 00 00 00 12 00 00 00 00 03 00 00 00 07 49 eb ff ff ff 77 07 07 49 06 00 00 00 7a 09 6f 78 6e 7c 55
+<script>/1:: 63 04 01 64 06 69 76 32 00 00 00 35 00 00 00 13 00 00 00 00 00 00 00 00 0c 01 00 07 6b 07 0b 01 00 09 14 00 00 00 00 01 00 00 00 07 77 49 05 00 00 00 98 6f 7c 6e 7c 6e 08 11 01 00 00 00 02 00 00 00 69 06 0c 02 00 07 76 6e 00 00 00 71 00 00 00 6b 4b 0f 00 00 00 12 00 00 00 00 03 00 00 00 07 49 eb ff ff ff 77 07 07 49 05 00 00 00 98 6f 7c 6e 7c 55
 
 ##### nested/function-only
 ----- source

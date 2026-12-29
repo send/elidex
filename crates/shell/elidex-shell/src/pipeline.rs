@@ -561,6 +561,10 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
+        listed_version: None,
+        update_due: false,
+        #[cfg(test)]
+        render_passes: 0,
     };
 
     // Start CSS animations declared in initial styles.
@@ -662,6 +666,10 @@ pub(crate) fn build_pipeline_interactive_with_network(
         scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
+        listed_version: None,
+        update_due: false,
+        #[cfg(test)]
+        render_passes: 0,
     };
 
     if !activation.defer_until_registered {
@@ -763,6 +771,10 @@ pub(crate) fn build_pipeline_interactive_shared(
         scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
+        listed_version: None,
+        update_due: false,
+        #[cfg(test)]
+        render_passes: 0,
     };
 
     if !activation.defer_until_registered {
@@ -865,6 +877,10 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         scroll_offset: Vector::<f32>::ZERO,
         broker_keepalive: None,
         engine_mode: EngineMode::BrowserCompat,
+        listed_version: None,
+        update_due: false,
+        #[cfg(test)]
+        render_passes: 0,
     };
 
     // Start CSS animations declared in initial styles.

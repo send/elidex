@@ -74,7 +74,8 @@ impl PipelineResult {
         };
         event.cancelable = true;
         event.bubbles = false;
-        self.fire_while_unloading(&mut event);
+        // The document can stay, as its listeners left it.
+        self.with_baseline(|document| document.fire_while_unloading(&mut event));
 
         let asked_for = event.flags.default_prevented
             || matches!(
