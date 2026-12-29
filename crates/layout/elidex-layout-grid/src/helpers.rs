@@ -164,13 +164,8 @@ pub(crate) fn measure_item_content(
     let probe_env = LayoutEnv::from_input(input, dispatch);
     for item in items.iter_mut() {
         if let Some(text) = &item.text {
-            let along = |length| {
-                if owner_flow.is_horizontal() {
-                    Size::new(length, 0.)
-                } else {
-                    Size::new(0., length)
-                }
-            };
+            let along =
+                |inline| elidex_plugin::LogicalSize { inline, block: 0. }.to_physical(owner_flow);
             item.min_content_size = along(text.sizes.min_content);
             item.content_size = along(text.sizes.max_content);
             continue;
@@ -747,6 +742,37 @@ pub(crate) fn auto_repeat_space(
     }
 }
 
+fn intrinsic_track_contribution(
+    item: &GridItem,
+    dom: &mut EcsDom,
+    owner_flow: WritingModeContext,
+    env: &LayoutEnv<'_>,
+) -> track::TrackContribution {
+    // No percentage reference: the column measure has not sized the grid area
+    // yet (PR 4 hands it, plan §7.1(b)).
+    let sizes = if let Some(text) = &item.text {
+        text.sizes
+    } else {
+        elidex_layout_block::intrinsic::intrinsic_contribution(
+            dom,
+            item.entity,
+            owner_flow,
+            Size {
+                width: None,
+                height: None,
+            },
+            env,
+        )
+    };
+    track::TrackContribution {
+        start: item.col_start,
+        span: item.col_span,
+        min_content: sizes.min_content,
+        max_content: sizes.max_content,
+        minimum: None,
+    }
+}
+
 /// Compute intrinsic sizes for a grid container using actual placement.
 ///
 /// Runs the full placement pipeline (item collection → expand tracks → place →
@@ -821,29 +847,7 @@ pub fn compute_grid_intrinsic(
         .flow_for_children(dom, question.entity(), style);
     let col_contribs: Vec<_> = items
         .iter()
-        .map(|item| {
-            // No percentage reference: a grid item's is its grid area, which the column
-            // measure has not sized (PR 4 hands it, plan §7.1(b)).
-            let (width, height) = (None, None);
-            let sizes = if let Some(text) = &item.text {
-                text.sizes
-            } else {
-                elidex_layout_block::intrinsic::intrinsic_contribution(
-                    dom,
-                    item.entity,
-                    owner_flow,
-                    Size { width, height },
-                    &deeper,
-                )
-            };
-            track::TrackContribution {
-                start: item.col_start,
-                span: item.col_span,
-                min_content: sizes.min_content,
-                max_content: sizes.max_content,
-                minimum: None,
-            }
-        })
+        .map(|item| intrinsic_track_contribution(item, dom, owner_flow, &deeper))
         .collect();
 
     // Determine actual column count

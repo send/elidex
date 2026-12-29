@@ -583,6 +583,13 @@ citation (so it is *not* "the anon-box / flattened-`contents` insert" either).
 | 8 | flex/grid baseline in-layout | `flex/lib.rs:474`, `flex/baseline.rs:18`, `grid/position.rs:444` (+ sweep sibling `inline/pack/mod.rs:613`) — **four** sites | in-layout (axis 2) + local frames (axis 1) → stay on `LayoutBox` | C-3c |
 | 9 | ScrollIntoView == URL-fragment nav | `layout_query.rs:257-276` `ScrollIntoView` + `scroll.rs:210-246` `scroll_offset_for_fragment` | same algorithm (cssom-view "scroll a target into view") — one shared helper | C-3b + C-3d |
 
+## Anonymous flex and grid text items
+
+`elidex-layout-block/src/items/text.rs` imports and constructs a temporary
+`LayoutBox` for the formatter's `LayoutOutcome` (producer). Flex and grid
+use the resulting size and first baseline during layout. No box is read
+from or stored on a text node, and paint reads the inline flow.
+
 ## Appendix — producer-crate test-only reads (noted, not in the CONSUMER classification)
 
 Producer/consumer crates have extensive `#[cfg(test)]` `get::<&LayoutBox>` assertions and `LayoutBox {

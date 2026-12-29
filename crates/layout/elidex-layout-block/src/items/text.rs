@@ -80,7 +80,7 @@ pub fn layout_children(dom: &mut EcsDom, parent: Entity, placement: Placement) -
     let children = super::item_children(dom, parent);
     if placement == Placement::Definitive {
         for &child in &children {
-            if is_text_node(dom, child) && dom.world().satisfies::<&InlineFlow>(child) {
+            if is_text_node(dom, child) {
                 dom.take_output::<InlineFlow>(child, placement);
             }
         }

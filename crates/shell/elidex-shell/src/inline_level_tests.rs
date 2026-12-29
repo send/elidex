@@ -327,7 +327,7 @@ fn direct_text_and_neighbor_share_grid_page_and_row_offset() {
             }
         }
     }
-    for pair in runs.chunks_exact(2) {
+    for pair in runs.as_chunks::<2>().0 {
         assert!(!pair[0].is_empty(), "{runs:?}");
         assert_eq!(pair[0].len(), pair[1].len());
         for ((a, text), (b, neighbor)) in pair[0].iter().zip(&pair[1]) {
