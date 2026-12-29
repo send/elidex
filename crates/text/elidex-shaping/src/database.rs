@@ -142,11 +142,8 @@ impl FontDatabase {
     /// Check whether the font with the given ID contains a glyph for `ch`.
     #[must_use]
     pub fn has_glyph(&self, id: fontdb::ID, ch: char) -> bool {
-        self.probe_face_data(id, |data, face_index| {
-            rustybuzz::Face::from_slice(data, face_index)
-                .is_some_and(|face| face.glyph_index(ch).is_some())
-        })
-        .unwrap_or(false)
+        self.probe_face(id, |face| face.glyph_index(ch).is_some())
+            .unwrap_or(false)
     }
 
     /// Returns pixel-scaled font metrics for the given font and size.
@@ -154,10 +151,11 @@ impl FontDatabase {
     /// Pixel conversion: `pixel = design_units * font_size / units_per_em`
     #[must_use]
     pub fn font_metrics(&self, id: fontdb::ID, font_size: f32) -> Option<FontMetrics> {
-        self.with_face_data(id, |data, face_index| {
-            let face = rustybuzz::Face::from_slice(data, face_index)?;
-            FontMetrics::from_face(&face, font_size)
-        })?
+        FontMetrics::from_face(self.face(id)?, font_size)
+    }
+
+    pub(crate) fn face(&self, id: fontdb::ID) -> Option<&rustybuzz::Face<'_>> {
+        self.files.selected(id)
     }
 
     /// The face's font file and its index in it, for painting.
@@ -167,7 +165,7 @@ impl FontDatabase {
     /// Returns `None` if the ID is invalid or the file could not be read.
     #[must_use]
     pub fn font_data(&self, id: fontdb::ID) -> Option<FontData> {
-        let (file, index) = self.files.get(&self.db, id)?;
+        let (file, index) = self.files.get(id)?;
         Some(FontData::new(file.clone(), index))
     }
 
@@ -175,7 +173,7 @@ impl FontDatabase {
     /// [`system`](Self::system) database it lives as long as the process.
     #[must_use]
     pub fn font_file(&self, id: fontdb::ID) -> Option<(&[u8], u32)> {
-        let (file, index) = self.files.get(&self.db, id)?;
+        let (file, index) = self.files.get(id)?;
         Some((file.data(), index))
     }
 
@@ -185,20 +183,16 @@ impl FontDatabase {
     /// font collection. Returns `None` for an invalid ID or unreadable file.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
-        #[cfg(test)]
-        READS.with_borrow_mut(|ids| ids.push(id));
         let (data, index) = self.font_file(id)?;
         Some(f(data, index))
     }
 
     /// Inspect a candidate without retaining the files of every fallback.
-    pub(crate) fn probe_face_data<R>(
+    pub(crate) fn probe_face<R>(
         &self,
         id: fontdb::ID,
-        f: impl FnOnce(&[u8], u32) -> R,
+        f: impl FnOnce(&rustybuzz::ttf_parser::Face<'_>) -> R,
     ) -> Option<R> {
-        #[cfg(test)]
-        READS.with_borrow_mut(|ids| ids.push(id));
         self.files.probe(&self.db, id, f)
     }
 }

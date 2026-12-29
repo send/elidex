@@ -2116,6 +2116,7 @@ dependencies = [
  "icu_properties",
  "linebender_resource_handle",
  "rustybuzz",
+ "self_cell",
  "unicode-normalization",
  "unicode-segmentation",
 ]

@@ -30,8 +30,7 @@ pub struct ShapedText {
 
 /// Shapes `text` using the specified font and returns glyph positions.
 ///
-/// Uses [`FontDatabase::with_face_data`] to access the font binary, then
-/// creates a `rustybuzz::Face` and runs OpenType shaping.
+/// Runs OpenType shaping on a copy of the database face with its own size.
 ///
 /// Returns `None` if the font data cannot be accessed or the face cannot be
 /// parsed.
@@ -102,10 +101,8 @@ fn shape_with_options(
     text: &str,
     vertical: bool,
 ) -> Option<ShapedText> {
-    db.with_face_data(font_id, |data, index| {
-        let mut face = rustybuzz::Face::from_slice(data, index)?;
-        shape_span(&mut face, font_size, text, vertical, None)
-    })?
+    let mut face = db.face(font_id)?.clone();
+    shape_span(&mut face, font_size, text, vertical, None)
 }
 
 /// Face boundaries must not reset segment direction or joining context.
