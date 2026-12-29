@@ -62,7 +62,7 @@ use elidex_script_session::{
 use super::super::script_table::ScriptKind;
 use super::super::shape::PropertyAttrs;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
-use super::super::{CompileOptions, NativeFn, VmInner};
+use super::super::{NativeFn, VmInner};
 use super::dispatch_target::{target_from_this, DispatchTarget};
 use super::event_target::require_receiver;
 use crate::compiler::compile_function_expression;
@@ -745,8 +745,9 @@ fn activate_event_handler(
     }
 }
 
-/// What [`CompileOptions::for_event_handler`] takes. Only this file can make
-/// one, and [`VmInner::lazy_compile_handler`] does.
+/// What the options of an event handler take
+/// ([`for_event_handler`](super::super::CompileOptions::for_event_handler)). Only
+/// this file can make one, and [`VmInner::lazy_compile_handler`] does.
 pub(in crate::vm) struct HandlerGate(());
 
 impl VmInner {
@@ -769,11 +770,12 @@ impl VmInner {
     /// ([`compile_function_expression`] rejects a body that closes the
     /// function), so no queues need draining.
     ///
-    /// The options are those of the gate
-    /// ([`CompileOptions::for_event_handler`]): LegacySemantics is not
-    /// installed, whatever the realm's policy is (VM-defined). Without the
-    /// object environments below, a free name that one of them binds would be
-    /// taken for unresolvable. The facet that makes them removes the gate.
+    /// The options are those of the realm, through the gate
+    /// ([`for_event_handler`](super::super::CompileOptions::for_event_handler)):
+    /// LegacySemantics is not installed, whatever the realm's policy is
+    /// (VM-defined). Without the object environments below, a free name that one
+    /// of them binds would be taken for unresolvable. The facet that makes them
+    /// removes the gate.
     ///
     /// The special inline-handler scope chain (`with(document)
     /// with(form-owner) with(element)`) is deferred
@@ -785,7 +787,7 @@ impl VmInner {
         body: &str,
         parameters: HandlerParameters,
     ) -> Result<Option<ObjectId>, VmError> {
-        let options = CompileOptions::for_event_handler(HandlerGate(()));
+        let options = self.compile_options().for_event_handler(HandlerGate(()));
         let script =
             match compile_function_expression(&handler_script(name, body, parameters), options) {
                 Ok(script) => script,

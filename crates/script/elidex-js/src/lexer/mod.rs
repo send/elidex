@@ -9,6 +9,7 @@
 //!
 //! Strict mode syntax only (see crate-level docs).
 
+mod annex_b;
 mod ident;
 mod literal;
 mod regexp_lit;
@@ -19,6 +20,7 @@ use crate::atom::StringInterner;
 use crate::error::{JsParseError, JsParseErrorKind};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
+pub(crate) use annex_b::HtmlLikeComments;
 
 /// The lexer state.
 pub(crate) struct Lexer<'a> {
@@ -35,10 +37,12 @@ pub(crate) struct Lexer<'a> {
     pub(crate) errors: Vec<JsParseError>,
     /// Shared string interner for all identifier/literal strings.
     pub(crate) interner: StringInterner,
+    /// Whether `<!--` and `-->` start comments in this source.
+    html_like_comments: HtmlLikeComments,
 }
 
 impl<'a> Lexer<'a> {
-    pub(crate) fn new(source: &'a str) -> Self {
+    pub(crate) fn new(source: &'a str, html_like_comments: HtmlLikeComments) -> Self {
         Self {
             source: source.as_bytes(),
             pos: 0,
@@ -47,6 +51,7 @@ impl<'a> Lexer<'a> {
             line_starts: vec![0],
             errors: Vec::new(),
             interner: StringInterner::new(),
+            html_like_comments,
         }
     }
 

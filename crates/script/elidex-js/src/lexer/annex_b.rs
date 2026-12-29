@@ -1,0 +1,57 @@
+//! HTML-like comments (ECMA-262 §B.1.1), a part of AnnexB. A build without
+//! `compat-webapi` has none.
+
+use super::Lexer;
+use crate::ast::ProgramKind;
+use crate::vm::CompileOptions;
+
+/// Whether `<!--` and `-->` start comments in a source.
+#[derive(Clone, Copy)]
+pub(crate) struct HtmlLikeComments {
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    read: bool,
+}
+
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+impl HtmlLikeComments {
+    /// §B.1.1 does not allow them "when parsing source text using the goal
+    /// symbol Module".
+    pub(crate) fn of(goal: ProgramKind, options: CompileOptions) -> Self {
+        Self {
+            read: goal == ProgramKind::Script && options.installs_annex_b(),
+        }
+    }
+}
+
+#[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+impl HtmlLikeComments {
+    pub(crate) fn of(_goal: ProgramKind, _options: CompileOptions) -> Self {
+        Self {}
+    }
+}
+
+impl Lexer<'_> {
+    /// Skip an HTML-like comment that starts here, up to the end of its line.
+    /// Returns whether there was one.
+    ///
+    /// `<!--` starts one anywhere (SingleLineHTMLOpenComment). `-->` does only
+    /// with nothing but white space and comments before it on its line
+    /// (HTMLCloseComment, which follows a line terminator, a comment that holds
+    /// one, or the start of the source). `line_is_blank` says that.
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    pub(super) fn skip_html_like_comment(&mut self, line_is_blank: bool) -> bool {
+        let rest = &self.source[self.pos..];
+        let found = self.html_like_comments.read
+            && (rest.starts_with(b"<!--") || (line_is_blank && rest.starts_with(b"-->")));
+        if found {
+            self.skip_to_line_end();
+        }
+        found
+    }
+
+    #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
+    pub(super) fn skip_html_like_comment(&mut self, _line_is_blank: bool) -> bool {
+        let HtmlLikeComments {} = self.html_like_comments;
+        false
+    }
+}

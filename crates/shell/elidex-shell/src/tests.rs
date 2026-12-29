@@ -76,6 +76,19 @@ fn inline_script_executes_well_formed_unicode_source() {
     assert_eq!(result.dom.child_text_content(target), "雪😀");
 }
 
+/// The realm of a page has AnnexB installed: ECMA-262 §B.1.1, HTML-like comments.
+#[test]
+fn inline_script_between_html_like_comments_executes() {
+    let result = build_pipeline_interactive(
+        "<div id='target'></div><script><!--\n\
+         document.getElementById('target').textContent = 'ran';\n\
+         //--></script>",
+        "",
+    );
+    let target = find_by_id(&result, "div", "target").expect("target element");
+    assert_eq!(result.dom.child_text_content(target), "ran");
+}
+
 #[test]
 fn build_pipeline_interactive_compatible_with_build_pipeline() {
     // Both functions should produce similar display lists for the same input.

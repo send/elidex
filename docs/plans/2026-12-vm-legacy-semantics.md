@@ -249,8 +249,10 @@ every cache on the global object misses once and looks again. §7 reports what t
   `importScripts` (`vm/host/worker_scope.rs`), `lazy_compile_handler` (`vm/host/event_handler_attrs.rs`, through
   `compile_function_expression`). Verified 2026-12-25 via `git grep -n -P
   '\bcompile_script\(|compile_function_expression\('` without test files.
-- **The path.** `CompileOptions` (NEW) carries one fact, whether LegacySemantics is installed. One function on the
-  VM, `VmInner::compile_options` (NEW), is the only code that reads the policy for the compiler; without the feature it
+- **The path.** `CompileOptions` (NEW) carries whether LegacySemantics is installed. (It also carries whether AnnexB is,
+  for the HTML-like comments of ECMA-262 §B.1.1; those do not depend on strictness, so the rest of this plan is not about
+  them.) One function on the VM, `VmInner::compile_options` (NEW), is the only code that reads the policy for the
+  compiler; without the feature it
   answers "not installed". The options are a required argument of `compile_script`, `compile` and
   `compile_function_expression`, and no form without them stays. `VmInner::eval` and `importScripts` pass the answer of
   `compile_options`. Tests pass options explicitly (33 calls, §6).

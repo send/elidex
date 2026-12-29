@@ -12,6 +12,8 @@ use super::VmInner;
 pub(crate) struct CompileOptions {
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     legacy_semantics: bool,
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    annex_b: bool,
     /// Keeps the literal private where there is no other field.
     _private: (),
 }
@@ -23,14 +25,22 @@ impl CompileOptions {
         self.legacy_semantics
     }
 
-    /// The options of an event handler's function: nothing is installed,
-    /// whatever the realm's policy is.
+    /// Whether the parser may read the syntax of AnnexB.
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    pub(crate) fn installs_annex_b(self) -> bool {
+        self.annex_b
+    }
+
+    /// These options for an event handler's function. LegacySemantics is not
+    /// installed, whatever the realm's policy is: the function does not have the
+    /// environments of its element yet (VM-defined). AnnexB stays as the realm
+    /// has it: ECMA-262 §B.1.1 asks only for the goal symbol.
     #[cfg(feature = "engine")]
-    pub(in crate::vm) fn for_event_handler(_gate: HandlerGate) -> Self {
+    pub(in crate::vm) fn for_event_handler(self, _gate: HandlerGate) -> Self {
         Self {
             #[cfg(feature = "compat-webapi")]
             legacy_semantics: false,
-            _private: (),
+            ..self
         }
     }
 
@@ -40,16 +50,19 @@ impl CompileOptions {
         Self {
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             legacy_semantics: false,
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            annex_b: false,
             _private: (),
         }
     }
 
-    /// Options with LegacySemantics installed, for tests that compile without a
-    /// VM.
+    /// Options with LegacySemantics and AnnexB installed, for tests that compile
+    /// without a VM.
     #[cfg(all(test, feature = "engine", feature = "compat-webapi"))]
     pub(crate) fn installed() -> Self {
         Self {
             legacy_semantics: true,
+            annex_b: true,
             _private: (),
         }
     }
@@ -60,13 +73,17 @@ impl VmInner {
     #[cfg_attr(
         not(all(feature = "engine", feature = "compat-webapi")),
         allow(clippy::unused_self)
-    )] // Only a build with LegacySemantics has a fact to read.
+    )] // Only a build with the compat plugins has a fact to read.
     pub(super) fn compile_options(&self) -> CompileOptions {
         CompileOptions {
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             legacy_semantics: self
                 .spec_level_policy
                 .installs_es(elidex_plugin::EsSpecLevel::LegacySemantics),
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            annex_b: self
+                .spec_level_policy
+                .installs_es(elidex_plugin::EsSpecLevel::AnnexB),
             _private: (),
         }
     }
