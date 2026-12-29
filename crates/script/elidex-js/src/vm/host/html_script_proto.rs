@@ -131,19 +131,21 @@ fn require_script_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    let Some(entity) =
+    // Web IDL §3.7.6, attribute getter and setter. An SVG script
+    // shares the local name but does not implement HTMLScriptElement.
+    let receiver =
         super::event_target::require_receiver(ctx, this, "HTMLScriptElement", method, |k| {
             k == NodeKind::Element
-        })?
-    else {
-        return Ok(None);
-    };
-    if !ctx.host().tag_matches_ascii_case(entity, "script") {
-        return Err(super::super::value::VmError::type_error(format!(
-            "Failed to execute '{method}' on 'HTMLScriptElement': Illegal invocation"
-        )));
+        })?;
+    if receiver.is_some_and(|entity| {
+        ctx.host().tag_matches_ascii_case(entity, "script")
+            && ctx.host().dom_shared().is_html_namespace(entity)
+    }) {
+        return Ok(receiver);
     }
-    Ok(Some(entity))
+    Err(super::super::value::VmError::type_error(format!(
+        "Failed to execute '{method}' on 'HTMLScriptElement': Illegal invocation"
+    )))
 }
 
 // ---------------------------------------------------------------------------

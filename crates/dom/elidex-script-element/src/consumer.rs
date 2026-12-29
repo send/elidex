@@ -31,7 +31,7 @@ fn html_script(dom: &EcsDom, node: Entity) -> bool {
 }
 
 /// DOM §4.9, append an attribute, step 4, also applies when cloning
-/// (§4.4, clone a single node, step 2.5.2). The dispatcher batches those
+/// (§4.4, clone a single node, step 2.6.2). The dispatcher batches those
 /// attributes in a creation event. No page code runs here.
 pub fn handle_mutation(event: &MutationEvent<'_>, dom: &mut EcsDom) {
     match *event {

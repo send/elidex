@@ -712,3 +712,23 @@ fn script_async_on_clones_includes_template_contents_and_shadow_trees() {
          [read(copy.firstChild.content.firstChild), read(copy.shadowRoot.firstChild)].join(',')");
     assert_eq!(out, "true:false,true:false");
 }
+
+#[test]
+fn script_async_accessors_reject_foreign_and_non_element_receivers() {
+    let out = run("const box = document.createElement('div');
+         box.innerHTML = '<svg><script></script></svg>';
+         const v = box.firstChild.firstChild.cloneNode(false);
+         const s = document.createElement('script');
+         const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(s), 'async');
+         function check(receiver) {
+             let log = '';
+             try { d.get.call(receiver); } catch (e) { log += e.name; }
+             try { d.set.call(receiver, true); } catch (e) { log += e.name; }
+             return log;
+         }
+         [check(v), v.hasAttribute('async'), check({}), check(document)].join(',')");
+    assert_eq!(
+        out,
+        "TypeErrorTypeError,false,TypeErrorTypeError,TypeErrorTypeError"
+    );
+}
