@@ -955,3 +955,26 @@ fn request_init_detach_during_conversion() {
         Some(JsValue::Boolean(true))
     ));
 }
+
+#[test]
+fn body_init_fetch_stream_rejection_precedes_string_and_dictionary_getters() {
+    let mut vm = mock_vm(vec![]);
+    vm.eval(
+        r"
+        const url = 'http://example.com/';
+        const stream = new ReadableStream();
+        globalThis.reads = 0;
+        stream.toString = () => { reads++; return 'unexpected'; };
+        const init = {body: stream, get cache(){ reads++; }, method: 'POST'};
+        try { new Request(url, init); } catch(e) { globalThis.req = e instanceof TypeError; }
+        try { new Response(stream, {get status(){ reads++; return 200; }}); }
+        catch(e) { globalThis.res = e instanceof TypeError; }
+        fetch(url, init).catch(e => { globalThis.call = e instanceof TypeError; });
+    ",
+    )
+    .unwrap();
+    for key in ["req", "res", "call"] {
+        assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
+    }
+    assert_eq!(vm.get_global("reads"), Some(JsValue::Number(0.0)));
+}

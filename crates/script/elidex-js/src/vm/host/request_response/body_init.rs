@@ -27,6 +27,24 @@ pub(super) enum BodyInit {
 }
 
 impl BodyInit {
+    /// Fetch §5.2 BodyInit also admits ReadableStream. Check that arm
+    /// before the XMLHttpRequestBodyInit string fallback can run script.
+    pub(super) fn convert_fetch(
+        ctx: &mut NativeContext<'_>,
+        val: JsValue,
+    ) -> Result<Option<Self>, VmError> {
+        // Stream input is tracked by #11-vm-fetch-bodyinit-readable-stream.
+        if matches!(val, JsValue::Object(id) if matches!(ctx.vm.get_object(id).kind, ObjectKind::ReadableStream))
+        {
+            return Err(VmError::type_error(
+                "ReadableStream bodies are not yet supported",
+            ));
+        }
+        Self::convert(ctx, val)
+    }
+
+    /// Web IDL §3.2.25, XMLHttpRequestBodyInit. Only conversion happens
+    /// here. The caller keeps the input rooted until extraction.
     pub(super) fn convert(
         ctx: &mut NativeContext<'_>,
         val: JsValue,
@@ -60,12 +78,6 @@ impl BodyInit {
             ObjectKind::Blob => Self::Blob(id),
             ObjectKind::URLSearchParams => Self::Params(id),
             ObjectKind::FormData => Self::Form(id),
-            // Stream input is tracked by #11-vm-fetch-bodyinit-readable-stream.
-            ObjectKind::ReadableStream => {
-                return Err(VmError::type_error(
-                    "ReadableStream bodies are not yet supported",
-                ))
-            }
             _ => text(ctx)?,
         }))
     }
@@ -118,4 +130,24 @@ impl BodyInit {
             }
         }
     }
+}
+
+#[test]
+fn non_fetch_body_init_converts_a_stream_to_text_once() {
+    let mut vm = crate::vm::Vm::new();
+    vm.eval(
+        r"
+        globalThis.stream = new ReadableStream();
+        globalThis.reads = 0;
+        stream.toString = () => { reads++; return 'stream body'; };
+        ",
+    )
+    .unwrap();
+    let stream = vm.get_global("stream").unwrap();
+    let mut ctx = NativeContext::new_call(&mut vm.inner);
+    let Some(BodyInit::Text(text)) = BodyInit::convert(&mut ctx, stream).unwrap() else {
+        panic!("expected the USVString arm");
+    };
+    assert_eq!(ctx.vm.strings.get_utf8(text), "stream body");
+    assert_eq!(vm.get_global("reads"), Some(JsValue::Number(1.0)));
 }
