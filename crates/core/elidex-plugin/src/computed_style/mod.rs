@@ -709,7 +709,7 @@ impl ComputedStyle {
     /// - CSS Masking L1 §3.1: mask/mask-image != none
     /// - CSS Containment L2 §3: contain includes paint/layout/strict/content
     #[must_use]
-    pub fn creates_stacking_context(&self, transformable: bool) -> bool {
+    pub fn creates_stacking_context(&self, transformable: impl FnOnce() -> bool) -> bool {
         // CSS 2.1 §9.9.1: positioned + z-index: <integer> → stacking context.
         // positioned + z-index: auto → NOT a stacking context (children bubble up).
         if self.position != Position::Static && self.z_index.is_some() {
@@ -724,20 +724,17 @@ impl ComputedStyle {
             return true;
         }
         // CSS Will Change 1 §2: a hint only creates a context if the property could.
-        let hint = self.will_change_stacking
-            && (transformable
-                || crate::transform_math::will_change_creates_stacking(
-                    &self.will_change,
-                    transformable,
-                ));
-        (transformable && (self.has_transform || self.has_perspective))
-            || self.has_filter
+        let other_hint = self.will_change_stacking
+            && crate::transform_math::will_change_creates_stacking(&self.will_change, false);
+        self.has_filter
             || self.has_backdrop_filter
             || self.has_clip_path
             || self.has_mask
-            || hint
+            || other_hint
             || self.isolation_isolate
             || self.has_mix_blend
             || self.contain_stacking
+            || ((self.has_transform || self.has_perspective || self.will_change_stacking)
+                && transformable())
     }
 }

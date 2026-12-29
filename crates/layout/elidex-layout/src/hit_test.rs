@@ -264,7 +264,7 @@ fn hit_test_box(
     // Determine if this element is a stacking context.
     let is_sc = style_opt
         .as_ref()
-        .is_some_and(|s| s.creates_stacking_context(transformable))
+        .is_some_and(|s| s.creates_stacking_context(|| transformable))
         || dom.get_parent(entity).is_none();
 
     let pushed = effects.is_some_and(|effects| pass.columns.push(effects));

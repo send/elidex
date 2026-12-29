@@ -209,7 +209,7 @@ pub(crate) fn walk(
         .is_some_and(|style| transformable_box(ctx.dom, entity, style));
     let is_sc = style_ref
         .as_ref()
-        .is_some_and(|s| s.creates_stacking_context(transformable))
+        .is_some_and(|s| s.creates_stacking_context(|| transformable))
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
     let children = if is_sc
         || style_ref

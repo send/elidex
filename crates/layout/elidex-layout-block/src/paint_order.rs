@@ -63,8 +63,8 @@ pub fn collect_sc_participants(
             continue;
         }
 
-        let is_sc =
-            style.creates_stacking_context(crate::helpers::transformable_box(dom, child, &style));
+        let is_sc = style
+            .creates_stacking_context(|| crate::helpers::transformable_box(dom, child, &style));
         if style.position == Position::Static {
             // Non-positioned
             if style.float != Float::None {
@@ -166,8 +166,8 @@ fn bubble_children(
             bubble_up(dom, child, style.display, layers, depth + 1);
             continue;
         }
-        let is_sc =
-            style.creates_stacking_context(crate::helpers::transformable_box(dom, child, &style));
+        let is_sc = style
+            .creates_stacking_context(|| crate::helpers::transformable_box(dom, child, &style));
         if style.position != Position::Static {
             if is_sc {
                 classify_by_z(&style, child, layers);
