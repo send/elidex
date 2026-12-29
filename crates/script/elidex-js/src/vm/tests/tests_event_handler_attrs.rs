@@ -613,3 +613,85 @@ fn syntax_failure_and_replacement_keep_the_registration_position() {
         );
     });
 }
+
+#[test]
+fn object_listener_uses_identity_and_gets_the_current_method_only_at_dispatch() {
+    with_el(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+            let log = '';
+            const proto = {get handleEvent() {
+                log += 'g';
+                return function(e) { if (this === obj && e.currentTarget === el) log += 'a'; };
+            }};
+            const obj = Object.create(proto);
+            el.addEventListener('x', obj);
+            el.addEventListener('x', obj);
+            el.removeEventListener('x', Object.create(proto));
+            el.dispatchEvent(new Event('x'));
+            Object.defineProperty(obj, 'handleEvent', {value() { log += 'b'; }});
+            el.dispatchEvent(new Event('x'));
+            el.removeEventListener('x', obj);
+            el.dispatchEvent(new Event('x'));
+            log
+        "
+            ),
+            "gab"
+        );
+    });
+}
+
+#[test]
+fn object_listener_removal_and_callable_precedence() {
+    with_el(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+            let log = '';
+            const c = new AbortController();
+            const obj = {get handleEvent() {
+                log += 'g';
+                el.dispatchEvent(new Event('x'));
+                return function() { if (this === obj) log += 'o'; };
+            }};
+            const fn = function() { if (this === el) log += 'f'; };
+            Object.defineProperty(fn, 'handleEvent', {get() { log += 'bad'; }});
+            el.addEventListener('x', obj, {once:true});
+            el.addEventListener('x', obj, {capture:true, signal:c.signal});
+            c.abort();
+            el.addEventListener('x', fn);
+            el.dispatchEvent(new Event('x'));
+            log
+        "
+            ),
+            "gfof"
+        );
+    });
+}
+
+#[test]
+fn object_listener_abort_removes_only_the_capture_registration() {
+    with_el(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+            let n = 0;
+            const c = new AbortController();
+            const obj = {handleEvent() { n++; }};
+            window.addEventListener('x', obj);
+            window.addEventListener('x', obj, {capture:true, signal:c.signal});
+            window.dispatchEvent(new Event('x'));
+            const before = n;
+            c.abort();
+            window.dispatchEvent(new Event('x'));
+            [before,n].join(',')
+        "
+            ),
+            "2,3"
+        );
+    });
+}
