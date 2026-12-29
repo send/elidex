@@ -91,7 +91,6 @@ pub(crate) fn assert_eval_string(vm: &mut Vm, src: &str, expected: &str) {
 
 /// `vm.eval(src)` and assert the result is `Boolean(expected)`.
 /// Companion to [`assert_eval_number`].
-#[cfg(feature = "engine")]
 pub(crate) fn assert_eval_bool(vm: &mut Vm, src: &str, expected: bool) {
     match vm.eval(src).unwrap() {
         JsValue::Boolean(b) => assert_eq!(b, expected, "src: {src}"),

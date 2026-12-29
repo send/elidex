@@ -3453,6 +3453,7 @@ globalThis .decodeURIComponent W-C function "decodeURIComponent" absent
 globalThis .document aE- get "get document" absent
 globalThis .encodeURI W-C function "encodeURI" absent
 globalThis .encodeURIComponent W-C function "encodeURIComponent" absent
+globalThis .escape W-C function "escape" 1
 globalThis .fetch WEC function "fetch" absent
 globalThis .globalThis W-C globalThis
 globalThis .history WEC object
@@ -3579,6 +3580,7 @@ globalThis .status aEC get "get status" absent, set "set status" 1
 globalThis .structuredClone WEC function "structuredClone" absent
 globalThis .top aE- get "get top" absent
 globalThis .undefined --- undefined undefined
+globalThis .unescape W-C function "unescape" 1
 globalThis .window aE- get "get window" absent
 globalThis 0 parent Window.prototype
 globalThis 1 length absent

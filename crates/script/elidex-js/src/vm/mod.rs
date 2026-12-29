@@ -6,6 +6,8 @@
 //! carries `Option<Box<HostData>>` whose raw pointers render `Vm` `!Send`
 //! by default — see [`host_data`].
 
+#[cfg(all(feature = "engine", feature = "compat-webapi"))]
+mod annex_b_escape;
 mod array_index;
 mod array_length;
 mod array_like;
