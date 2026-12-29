@@ -71,6 +71,68 @@ fn piece(item: &PackItem, index: usize) -> Option<(&str, bool)> {
     }
 }
 
+impl Search {
+    fn extend(
+        &mut self,
+        items: &[PackItem],
+        index: usize,
+        available: f32,
+        budget: &mut usize,
+        mut scans: Option<&mut usize>,
+        widths: &mut impl FnMut((usize, usize), &str, &mut usize, bool) -> Option<Widths>,
+    ) {
+        let start = items.len();
+        let Search {
+            text,
+            ends,
+            thresholds,
+            estimate,
+            threshold,
+            forced,
+        } = self;
+        while !*forced && *threshold <= available {
+            let n = ends.len();
+            let Some((next, mandatory)) = items.get(n).and_then(|i| piece(i, index)) else {
+                break;
+            };
+            // Bound scans across distinct starts too. A replay at this start
+            // uses partition_point below and pays neither cost again.
+            let scan = scans.as_deref_mut().unwrap_or(budget);
+            let Some(rest) = scan.checked_sub(next.len()) else {
+                break;
+            };
+            *scan = rest;
+            let prev_start = if n == 1 { 0 } else { ends[n - 2] };
+            let previous = &text[prev_start..];
+            let previous_width = if n == 1 {
+                *estimate
+            } else {
+                let Some((w, _)) = widths((start - n + 1, 1), previous, budget, false) else {
+                    break;
+                };
+                w
+            };
+            let Some((pair, trimmed)) = widths(
+                (start - n + 1, 2),
+                &format!("{previous}{next}"),
+                budget,
+                false,
+            ) else {
+                break;
+            };
+            let prior = *estimate - previous_width;
+            text.push_str(next);
+            ends.push(text.len());
+            *estimate = prior + pair;
+            *threshold = threshold.max(prior + trimmed);
+            *forced = mandatory;
+            if scans.is_some() {
+                thresholds.push(*threshold);
+            }
+        }
+    }
+}
+
 /// Estimate with adjacent pairs, then check the actual line and one extra cut.
 /// Ligatures spanning three or more pieces can leave a longer fitting cut undiscovered.
 pub(super) fn fit(
@@ -84,7 +146,7 @@ pub(super) fn fit(
 ) -> Fit {
     let start = items.len();
     let mut local = Search::default();
-    let (search, mut ranges, mut scans) = match cache.as_mut() {
+    let (search, mut ranges, scans) = match cache.as_mut() {
         Some(c) => (
             c.searches.entry(start).or_default(),
             Some(&mut c.ranges),
@@ -117,54 +179,14 @@ pub(super) fn fit(
         search.forced = forced;
         search.threshold = f32::NEG_INFINITY;
     }
+    search.extend(items, index, available, budget, scans, &mut widths);
     let Search {
         text,
         ends,
         thresholds,
-        estimate,
-        threshold,
         forced,
+        ..
     } = search;
-    while !*forced && *threshold <= available {
-        let n = ends.len();
-        let Some((next, mandatory)) = items.get(n).and_then(|i| piece(i, index)) else {
-            break;
-        };
-        // Bound scans across distinct starts too. A replay at this start
-        // uses partition_point below and pays neither cost again.
-        let scan = scans.as_deref_mut().unwrap_or(budget);
-        let Some(rest) = scan.checked_sub(next.len()) else {
-            break;
-        };
-        *scan = rest;
-        let prev_start = if n == 1 { 0 } else { ends[n - 2] };
-        let previous = &text[prev_start..];
-        let previous_width = if n == 1 {
-            initial.0
-        } else {
-            let Some((w, _)) = widths((start - n + 1, 1), previous, budget, false) else {
-                break;
-            };
-            w
-        };
-        let Some((pair, trimmed)) = widths(
-            (start - n + 1, 2),
-            &format!("{previous}{next}"),
-            budget,
-            false,
-        ) else {
-            break;
-        };
-        let prior = *estimate - previous_width;
-        text.push_str(next);
-        ends.push(text.len());
-        *estimate = prior + pair;
-        *threshold = threshold.max(prior + trimmed);
-        *forced = mandatory;
-        if retry {
-            thresholds.push(*threshold);
-        }
-    }
     let upper = if retry {
         (thresholds.partition_point(|&t| t <= available) + 2).min(ends.len())
     } else {

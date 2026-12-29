@@ -4,7 +4,7 @@ use super::{
     PackItem,
 };
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub(super) struct Cursor {
     pub inline: f32,
     pub height: f32,
@@ -48,7 +48,7 @@ impl LinePacker {
         fonts: &FontDatabase,
         vertical: bool,
         width: f32,
-        cursor: &Cursor,
+        cursor: Cursor,
         cache: Option<&mut fit::Cache>,
     ) -> Step {
         let index = pieces[0].source().0;

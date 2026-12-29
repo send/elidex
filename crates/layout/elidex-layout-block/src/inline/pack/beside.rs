@@ -179,7 +179,7 @@ impl LinePacker {
                 input.fonts,
                 input.vertical,
                 width,
-                &cursor,
+                cursor,
                 Some(&mut input.cache),
             );
             if step.wrap_before {

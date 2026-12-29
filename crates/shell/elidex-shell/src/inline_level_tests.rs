@@ -659,3 +659,32 @@ fn float_beside_lines_long_distinct_words_keep_the_final_line() {
     assert_near(measure("height:2000px", 1000), plain);
     assert_near(measure("height:20px;margin-top:-20px", 960), plain);
 }
+
+#[test]
+fn float_beside_lines_matches_ordinary_wraps_above_a_distant_float() {
+    for content in [
+        "<span id='wide'></span><span id='end'></span>",
+        "unbreakableword    <br><span id='end'></span>",
+        "<b></b>A <br><br><span id='end'></span>",
+    ] {
+        let geometry = |display: &str| {
+            let p=page(&format!("<div><i></i><section id='box'>{content}</section></div>"),
+            &format!("div {{width:80px;font-size:16px;line-height:20px}} i {{display:{display};float:left;margin-top:500px;width:40px;height:20px}} span {{width:0;height:16px}} #wide {{width:120px}} b {{padding:2px}}"));
+            (rect(&p, "box"), rect(&p, "end"))
+        };
+        assert_eq!(geometry("block"), geometry("none"), "{content}");
+    }
+}
+
+#[test]
+fn float_beside_lines_reports_the_same_end_in_a_normal_child() {
+    // Fragment placement (including a 40px remainder) belongs to the
+    // block break selector. Test only the end it gets from the line.
+    for content in ["<span></span>", "<section><span></span></section>"] {
+        let p = page(
+            &format!("<div id='box'><i></i>{content}</div>"),
+            "div {width:100px} i {float:left;width:30px;height:32px} span {width:80px;height:16px}",
+        );
+        assert_near(rect(&p, "box").size.height, 48.);
+    }
+}

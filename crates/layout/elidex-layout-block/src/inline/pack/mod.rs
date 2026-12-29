@@ -511,18 +511,15 @@ impl LinePacker {
         let mut step = if let Some(step) = selected {
             step
         } else {
-            let cursor = std::mem::take(&mut self.cursor);
-            let step = self.step(
+            self.step(
                 pieces,
                 items,
                 font_db,
                 is_vertical,
                 containing_inline_size,
-                &cursor,
+                self.cursor,
                 None,
-            );
-            self.cursor = cursor;
-            step
+            )
         };
         if step.wrap_before {
             self.flush_line(FlushReason::SoftWrap);
@@ -535,7 +532,7 @@ impl LinePacker {
                     font_db,
                     is_vertical,
                     containing_inline_size,
-                    &Cursor::default(),
+                    Cursor::default(),
                     None,
                 );
             }
