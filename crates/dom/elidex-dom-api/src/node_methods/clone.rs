@@ -236,71 +236,95 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
     clone_into(dom, src, deep, dom.node_document_for_new_nodes(src), None)
 }
 
-/// DOM §4.5. Attributes are stored by the caller outside the tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImportNode {
-    Attribute,
-    Tree(Entity),
-}
-
-/// Registry identity after Web IDL conversion.
-#[derive(Clone, Copy)]
-pub enum ImportRegistry {
-    Omitted,
-    Current,
-    Foreign,
-}
-
-/// Failures of the DOM §4.5 import steps.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ImportError {
-    UnsupportedNode,
-    ForeignRegistry,
-    InvalidNode,
-}
-
-/// DOM §4.5 importNode. Validate both representations before copying.
-/// The caller snapshots an attribute only on a successful Attribute result.
+/// DOM §4.5. The binding supplies registry identity after Web IDL conversion.
+/// Attributes have no tree entity and use the same check before wrapper copy.
 ///
 /// # Errors
-/// Reject documents, shadow roots, mismatched global registries and invalid nodes.
-pub fn import_node(
-    dom: &mut EcsDom,
-    src: ImportNode,
-    deep: bool,
-    destination: Entity,
-    has_browsing_context: bool,
-    registry: ImportRegistry,
-) -> Result<ImportNode, ImportError> {
-    if let ImportNode::Tree(entity) = src {
-        if dom.node_kind(entity) == Some(NodeKind::Document)
-            || dom.world().get::<&ShadowRoot>(entity).is_ok()
-        {
-            return Err(ImportError::UnsupportedNode);
+/// A supplied global registry must belong to the destination document.
+pub fn check_import_registry(active: bool, current: Option<bool>) -> Result<(), DomApiError> {
+    if current.is_some_and(|same| !same || !active) {
+        return Err(DomApiError {
+            kind: DomApiErrorKind::NotSupportedError,
+            message:
+                "importNode: the provided registry is not the document's custom element registry"
+                    .into(),
+        });
+    }
+    Ok(())
+}
+
+/// DOM §4.5 Document.importNode. Arguments are a node reference, deep,
+/// optional registry identity and the binding's browsing-context flag.
+/// Without a binding override the ECS document root owns the global registry.
+pub struct ImportNode;
+
+impl DomApiHandler for ImportNode {
+    fn method_name(&self) -> &str {
+        "importNode"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        use crate::util::{not_found_error, require_object_ref_arg};
+        use elidex_script_session::JsObjectRef;
+        let invalid = || DomApiError {
+            kind: DomApiErrorKind::TypeError,
+            message: "importNode: invalid document or source".into(),
+        };
+        if dom.node_kind(this) != Some(NodeKind::Document) {
+            return Err(invalid());
         }
+        let reference = require_object_ref_arg(args, 0)?;
+        let (entity, kind) = session
+            .identity_map()
+            .get(JsObjectRef::from_raw(reference))
+            .ok_or_else(|| not_found_error("importNode: node not found"))?;
+        let node = dom.node_kind(entity).ok_or_else(invalid)?;
+        if !node.is_node()
+            || kind != ComponentKind::from_node_kind(node)
+            || node == NodeKind::Attribute
+        {
+            return Err(invalid());
+        }
+        if node == NodeKind::Document || dom.is_shadow_root(entity) {
+            return Err(DomApiError {
+                kind: DomApiErrorKind::NotSupportedError,
+                message: "importNode: cannot import a document or shadow root".into(),
+            });
+        }
+        let deep = matches!(args.get(1), Some(JsValue::Bool(true)));
+        let registry = match args.get(2) {
+            None | Some(JsValue::Undefined) => None,
+            Some(JsValue::Bool(current)) => Some(*current),
+            _ => return Err(invalid()),
+        };
+        let active = match args.get(3) {
+            Some(JsValue::Bool(value)) => *value,
+            None => dom.is_document_root(this),
+            _ => return Err(invalid()),
+        };
+        check_import_registry(active, registry)?;
+        let fallback = if active {
+            RegistryAssociation::Document
+        } else {
+            RegistryAssociation::Null
+        };
+        let cloned = clone_into(
+            dom,
+            entity,
+            deep,
+            dom.node_document_for_new_nodes(this),
+            Some(fallback),
+        )
+        .ok_or_else(invalid)?;
+        let wrapper = session.get_or_create_wrapper(cloned, kind);
+        Ok(JsValue::ObjectRef(wrapper.to_raw()))
     }
-    if matches!(registry, ImportRegistry::Foreign)
-        || (!has_browsing_context && matches!(registry, ImportRegistry::Current))
-    {
-        return Err(ImportError::ForeignRegistry);
-    }
-    let ImportNode::Tree(entity) = src else {
-        return Ok(ImportNode::Attribute);
-    };
-    let fallback = if has_browsing_context {
-        RegistryAssociation::Document
-    } else {
-        RegistryAssociation::Null
-    };
-    clone_into(
-        dom,
-        entity,
-        deep,
-        dom.node_document_for_new_nodes(destination),
-        Some(fallback),
-    )
-    .map(ImportNode::Tree)
-    .ok_or(ImportError::InvalidNode)
 }
 
 fn clone_into(

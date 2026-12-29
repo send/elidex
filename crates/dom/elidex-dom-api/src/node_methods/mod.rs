@@ -15,7 +15,7 @@ mod core;
 mod text_content;
 
 pub(crate) use clone::clone_node_with_shadow_honor;
-pub use clone::{import_node, CloneNode, ClonedFrom, ImportError, ImportNode, ImportRegistry};
+pub use clone::{check_import_registry, CloneNode, ClonedFrom, ImportNode};
 pub use core::{
     CompareDocumentPosition, Contains, GetRootNode, IsConnected, IsEqualNode, IsSameNode,
     NodeInput, Normalize, OwnerDocument,
