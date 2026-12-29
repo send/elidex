@@ -170,7 +170,8 @@ struct FieldText<'a> {
 /// the IME text (`composition`, see [`FieldText`]); every other range is empty.
 fn painted(value: &str, composition: Option<&Range<usize>>, byte: usize) -> Range<usize> {
     let Some(composition) = composition else {
-        let masks = value[..byte].chars().take(MAX_MASK_RENDER_CHARS).count();
+        let chars = value[..byte].chars().take(MAX_MASK_RENDER_CHARS);
+        let masks = chars.inspect(|_| count_press_work()).count();
         let at = masks * PASSWORD_MASK_STR.len();
         return at..at;
     };
@@ -208,55 +209,102 @@ impl<'a> FieldText<'a> {
     }
 }
 
-/// Glyph clusters use absolute byte indices within this line, even after
-/// a face change. Never reshape a prefix: it can change kerning and ligatures.
-fn offset(shaped: &ShapedTextWithFonts, line: &str, byte: usize) -> f32 {
-    let glyphs = shaped.runs.iter().flat_map(|r| &r.glyphs);
-    let rtl = match (glyphs.clone().next(), glyphs.clone().next_back()) {
-        (Some(a), Some(b)) if a.cluster != b.cluster => a.cluster > b.cluster,
-        _ => matches!(
-            elidex_text::first_strong_direction(line),
-            elidex_text::ParagraphLevel::Rtl
-        ),
-    };
-    // A ligature can span several editing boundaries. Track the last
-    // cluster before the caret, even for descending glyph order.
-    let (mut start, mut end) = (0, line.len());
-    let mut advance = 0.0;
-    let mut x = 0.0;
-    for glyph in glyphs {
-        let cluster = glyph.cluster as usize;
-        if (cluster < byte) != rtl {
-            x += glyph.x_advance;
+#[cfg(test)]
+thread_local! {
+    /// The work of a press on this thread: glyphs and masked characters read, positions
+    /// looked up and graphemes seen.
+    static PRESS_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn count_press_work() {
+    #[cfg(test)]
+    PRESS_WORK.set(PRESS_WORK.get() + 1);
+}
+
+/// The advances of a line, summed up once for the x of its byte positions.
+struct LineOffsets {
+    rtl: bool,
+    /// The glyph clusters by ascending byte.
+    clusters: Vec<Cluster>,
+}
+
+struct Cluster {
+    /// Where it starts in the line.
+    byte: usize,
+    advance: f32,
+    /// The advances of this cluster and of those before it, or for RTL after it.
+    sum: f32,
+}
+
+impl LineOffsets {
+    /// Glyph clusters use absolute byte indices within this line, even after
+    /// a face change. Never reshape a prefix: it can change kerning and ligatures.
+    fn new(shaped: &ShapedTextWithFonts, line: &str) -> Self {
+        let mut glyphs: Vec<(usize, f32)> = shaped
+            .runs
+            .iter()
+            .flat_map(|r| &r.glyphs)
+            .inspect(|_| count_press_work())
+            .map(|glyph| (glyph.cluster as usize, glyph.x_advance))
+            .collect();
+        let rtl = match (glyphs.first(), glyphs.last()) {
+            (Some(a), Some(b)) if a.0 != b.0 => a.0 > b.0,
+            _ => matches!(
+                elidex_text::first_strong_direction(line),
+                elidex_text::ParagraphLevel::Rtl
+            ),
+        };
+        // In the order of the sums. A stable sort keeps the glyphs of a cluster in order.
+        glyphs.sort_by(|a, b| if rtl { b.0.cmp(&a.0) } else { a.0.cmp(&b.0) });
+        let mut sum = 0.0;
+        let mut clusters: Vec<Cluster> = glyphs
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|cluster| {
+                let mut advance = 0.0;
+                for &(_, x_advance) in cluster {
+                    advance += x_advance;
+                    sum += x_advance;
+                }
+                let byte = cluster[0].0;
+                Cluster { byte, advance, sum }
+            })
+            .collect();
+        if rtl {
+            clusters.reverse();
         }
-        if cluster >= byte {
-            end = end.min(cluster);
-        } else if cluster >= start {
-            if cluster > start {
-                start = cluster;
-                advance = 0.0;
+        Self { rtl, clusters }
+    }
+
+    /// The x of `byte` from the start of `line`.
+    fn at(&self, line: &str, byte: usize) -> f32 {
+        count_press_work();
+        let next = self.clusters.partition_point(|c| c.byte < byte);
+        let before = self.clusters[..next].last();
+        let after = self.clusters.get(next);
+        let x = if self.rtl { after } else { before }.map_or(0.0, |c| c.sum);
+        // A ligature can span several editing boundaries.
+        let start = before.map_or(0, |c| c.byte);
+        let end = after.map_or(line.len(), |c| c.byte);
+        if byte == end || byte == 0 {
+            return x;
+        }
+        // The sum above includes the whole cluster for LTR and none for RTL.
+        // Move back by the share following the caret in logical order.
+        let mut remaining = 0.0;
+        let mut total = 0.0;
+        for (index, grapheme) in line[start..end].grapheme_indices(true) {
+            count_press_work();
+            total += 1.0;
+            if start + index + grapheme.len() > byte {
+                remaining += 1.0;
             }
-            advance += glyph.x_advance;
         }
-    }
-    if byte == end || byte == 0 {
-        return x;
-    }
-    // The sum above includes the whole cluster for LTR and none for RTL.
-    // Move back by the share following the caret in logical order.
-    let mut remaining = 0.0;
-    let mut total = 0.0;
-    for (index, grapheme) in line[start..end].grapheme_indices(true) {
-        total += 1.0;
-        if start + index + grapheme.len() > byte {
-            remaining += 1.0;
+        let correction = before.map_or(0.0, |c| c.advance) * (remaining / total);
+        if self.rtl {
+            x + correction
+        } else {
+            x - correction
         }
-    }
-    let correction = advance * (remaining / total);
-    if rtl {
-        x + correction
-    } else {
-        x - correction
     }
 }
 
@@ -279,6 +327,7 @@ struct FieldLine {
     /// Its part of [`FieldText::text`], without the newline.
     bytes: Range<usize>,
     shaped: ShapedTextWithFonts,
+    offsets: LineOffsets,
     /// Where its text starts on the baseline, with the scroll of the field.
     origin: Point,
     /// The width of the field, and the height for the caret and the selection.
@@ -327,9 +376,11 @@ impl<'a> FieldLayout<'a> {
             }
             let bytes = start..start + line.len();
             start = bytes.end + 1;
+            let offsets = LineOffsets::new(&shaped, line);
             lines.push(FieldLine {
                 bytes,
                 shaped,
+                offsets,
                 origin,
                 rect,
             });
@@ -347,7 +398,7 @@ impl<'a> FieldLayout<'a> {
     fn x(&self, line: &FieldLine, byte: usize) -> f32 {
         let Range { start, end } = line.bytes;
         let text = &self.field.text[start..end];
-        line.origin.x + offset(&line.shaped, text, byte.clamp(start, end) - start)
+        line.origin.x + line.offsets.at(text, byte.clamp(start, end) - start)
     }
 
     /// The left edge and the width of the part of `range` in the line.
@@ -389,21 +440,28 @@ impl<'a> FieldLayout<'a> {
             (self.x(line, painted.start), self.x(line, painted.end))
         };
         // Without a negative spacing, x only grows with the position in a line or only
-        // shrinks, so the nearest is next to where x passes the point. Each x adds up the
-        // glyphs of the line, so ask for few of them.
-        let candidates = if self.has_negative_spacing {
+        // shrinks, so the nearest is next to where x passes the point. A password has no
+        // spacing behind its last mask, so its last boundary is looked at apart.
+        let mut ordered = &boundaries[..];
+        let candidates = if self.has_negative_spacing && composition.is_some() {
             0..boundaries.len()
         } else {
-            let is_rtl = xs(part.end).1 < xs(part.start).0;
-            let next = boundaries.partition_point(|&byte| {
+            if self.has_negative_spacing {
+                let start = |byte| painted(&value, composition, byte).start;
+                let end = start(part.end);
+                ordered = &boundaries[..boundaries.partition_point(|&byte| start(byte) < end)];
+            }
+            let last = ordered.last();
+            let goes_left = last.is_some_and(|&byte| xs(byte).1 < xs(part.start).0);
+            let next = ordered.partition_point(|&byte| {
                 let (x, _) = xs(byte);
-                if is_rtl {
+                if goes_left {
                     x > point.x
                 } else {
                     x < point.x
                 }
             });
-            next.saturating_sub(1)..boundaries.len().min(next + 1)
+            next.saturating_sub(1)..ordered.len().min(next + 1)
         };
         let distance = |byte| {
             let (a, b) = xs(byte);
@@ -411,6 +469,7 @@ impl<'a> FieldLayout<'a> {
         };
         boundaries[candidates]
             .iter()
+            .chain(boundaries.last())
             .copied()
             .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
     }

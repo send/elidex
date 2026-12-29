@@ -320,6 +320,64 @@ fn negative_spacing_finds_the_nearest_boundary() {
             assert_eq!(found, Some(at), "{value} {xs:?}");
         }
     }
+    let value = "A".repeat(30_000);
+    let style = ComputedStyle {
+        letter_spacing: Some(-0.1),
+        ..style
+    };
+    let state = field(FormControlKind::TextInput, &value);
+    let layout = FieldLayout::new(&lb.content, &state, &style, &db);
+    for at in [0, value.len() / 2, value.len()] {
+        let point = Point::new(layout.x(&layout.lines[0], at), 1.);
+        assert_eq!(layout.position_at(&state, point), Some(at));
+    }
+}
+
+/// A password has no spacing behind its last mask, so with a negative spacing only the
+/// boundaries before that are in the order of x.
+#[test]
+fn a_password_with_negative_spacing_looks_at_its_last_boundary_apart() {
+    let (db, style, lb) = fixture();
+    let mask = shape_label(&db, &style, PASSWORD_MASK_STR).unwrap();
+    let mask = mask.total_advance;
+    let long = "a".repeat(MAX_MASK_RENDER_CHARS + 10);
+    for value in ["", "a b漢cd", &long] {
+        let state = field(FormControlKind::Password, value);
+        let ends = boundaries(value);
+        let end = painted(value, None, value.len());
+        let before = ends.partition_point(|&byte| painted(value, None, byte) != end);
+        // Less than a mask, more than a mask, and exactly a mask.
+        for letter_spacing in [-mask / 4., -mask * 2., -mask] {
+            let style = ComputedStyle {
+                letter_spacing: Some(letter_spacing),
+                ..style.clone()
+            };
+            let layout = FieldLayout::new(&lb.content, &state, &style, &db);
+            let x = |byte| layout.x(&layout.lines[0], painted(value, None, byte).start);
+            let xs: Vec<f32> = ends[..before].iter().map(|&byte| x(byte)).collect();
+            let in_order = xs.windows(2).all(|w| {
+                if letter_spacing == -mask {
+                    w[0] == w[1]
+                } else {
+                    w[0] != w[1] && (w[1] < w[0]) == (letter_spacing < -mask)
+                }
+            });
+            assert!(in_order, "{letter_spacing} {xs:?}");
+            // Every boundary of a short value, the ends of a long one.
+            let step = (value.len() / 16).max(1);
+            for &byte in ends.iter().step_by(step).chain(ends.last()) {
+                let at = x(byte);
+                let found = layout.position_at(&state, Point::new(at, 1.)).unwrap();
+                assert_eq!(x(found), at, "{letter_spacing} {byte} {found}");
+                let alone = ends.iter().filter(|&&other| x(other) == at).count() == 1;
+                assert!(!alone || found == byte, "{letter_spacing} {byte} {found}");
+            }
+            if letter_spacing > -mask {
+                let far = Point::new(1e6, 1.);
+                assert_eq!(layout.position_at(&state, far), Some(value.len()));
+            }
+        }
+    }
 }
 
 #[test]
@@ -358,9 +416,49 @@ fn a_masked_value_longer_than_the_painted_masks_ends_behind_them() {
     let (db, style, lb) = fixture();
     let value = "a".repeat(MAX_MASK_RENDER_CHARS + 10);
     let state = field(FormControlKind::Password, &value);
-    let layout = FieldLayout::new(&lb.content, &state, &style, &db);
-    let far = Point::new(1e6, 1.);
-    assert_eq!(layout.position_at(&state, far), Some(value.len()));
+    for letter_spacing in [None, Some(-0.5)] {
+        let style = ComputedStyle {
+            letter_spacing,
+            ..style.clone()
+        };
+        let layout = FieldLayout::new(&lb.content, &state, &style, &db);
+        let far = Point::new(1e6, 1.);
+        assert_eq!(layout.position_at(&state, far), Some(value.len()));
+    }
+}
+
+/// A press does work in proportion to the clusters of the line.
+#[test]
+fn a_press_with_negative_spacing_is_linear_in_the_line() {
+    use FormControlKind::{Password, TextInput};
+    let (db, style, lb) = fixture();
+    for (kind, unit, repeats, word_spacing, letter_spacing) in [
+        (TextInput, "A A ", 200, Some(-1.), None),
+        // One glyph for three clusters.
+        (TextInput, "あいうA", 200, None, Some(-0.1)),
+        // More characters than are painted as masks.
+        (Password, "a", 5000, None, Some(-0.1)),
+    ] {
+        let style = ComputedStyle {
+            word_spacing,
+            letter_spacing,
+            ..style.clone()
+        };
+        let work = |repeats| {
+            let value = unit.repeat(repeats);
+            let state = field(kind, &value);
+            let before = PRESS_WORK.get();
+            let layout = FieldLayout::new(&lb.content, &state, &style, &db);
+            assert!(layout.has_negative_spacing);
+            assert!(layout.position_at(&state, Point::new(50., 1.)).is_some());
+            (PRESS_WORK.get() - before, boundaries(&value).len() - 1)
+        };
+        let (short, long) = (work(repeats), work(repeats * 4));
+        for (done, clusters) in [short, long] {
+            assert!(done <= 16 * clusters, "{unit}: {done} for {clusters}");
+        }
+        assert!(long.0 <= 5 * short.0, "{unit}: {short:?} {long:?}");
+    }
 }
 
 #[test]
