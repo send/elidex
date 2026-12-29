@@ -49,12 +49,6 @@ fn is_valid_header_value_content(s: &str) -> bool {
     !s.bytes().any(|b| matches!(b, 0x00 | 0x0A | 0x0D))
 }
 
-/// Fetch §2.2.2 #concept-header-value-normalize and #http-whitespace-byte.
-/// Only the leading and trailing runs of HTTP whitespace are removed.
-fn trim_http_whitespace(s: &str) -> &str {
-    s.trim_matches(['\t', ' ', '\r', '\n'])
-}
-
 /// Fetch §5.1, append a header and Headers.set, steps 1–2. Normalize the
 /// value before validation. Broker responses share this conversion.
 pub(in crate::vm::host) fn validate_and_normalise(
@@ -65,7 +59,7 @@ pub(in crate::vm::host) fn validate_and_normalise(
 ) -> Result<(StringId, StringId), VmError> {
     let name_sid = validate_and_normalise_name(vm, name_sid, error_prefix)?;
     let value_raw = vm.strings.get_utf8(value_sid);
-    let trimmed = trim_http_whitespace(&value_raw);
+    let trimmed = &value_raw[elidex_api_fetch::normalized_header_range(value_raw.as_bytes())];
     if !is_valid_header_value_content(trimmed) {
         return Err(VmError::type_error(format!(
             "{error_prefix}: Invalid header value — contains CR, LF, or NUL"
