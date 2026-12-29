@@ -256,6 +256,9 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
         fn run_classic(&mut self, source: &str) {
             let document = self.inner.document;
             self.log.push(current_script(&self.dom, document));
+            if source == "destroy" {
+                self.dom.mark_destroyed(document);
+            }
             if source == "outer" {
                 ResolvedScript {
                     result: ScriptResult::Inline("inner".into()),
@@ -311,7 +314,14 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
         result: ScriptResult::Inline("moved".into()),
     }
     .execute(&mut host);
-    host.dom.mark_destroyed(document);
-    run.execute(&mut host);
     assert!(host.log.is_empty());
+    ResolvedScript {
+        document,
+        entity: outer,
+        result: ScriptResult::External("destroy".into()),
+    }
+    .execute(&mut host);
+    assert_eq!(current_script(&host.dom, document), None);
+    run.execute(&mut host);
+    assert_eq!(host.log, [Some(outer)]);
 }

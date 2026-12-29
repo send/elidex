@@ -7,6 +7,7 @@ use super::pending_tasks::PendingTask;
 
 impl ScriptHost for VmInner {
     fn dom(&mut self) -> &mut EcsDom {
+        // Binding check: git grep -A10 "pub fn execute_script_element" -- crates/script/elidex-js/src/engine.rs
         self.host_data
             .as_deref_mut()
             .expect("bound script host")
@@ -16,7 +17,8 @@ impl ScriptHost for VmInner {
     fn run_classic(&mut self, source: &str) {
         // HTML §8.1.4.4, run a classic script and clean up after running script.
         if let Err(error) = self.evaluate_classic_script(source, false) {
-            self.report_exception("JS Script Error", &error);
+            self.push_temp_root(error.thrown_value())
+                .report_exception("JS Script Error", &error);
         }
         if self.execution_context_stack_is_empty() {
             self.drain_microtasks();

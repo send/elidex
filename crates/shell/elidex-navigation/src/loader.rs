@@ -42,8 +42,8 @@ pub struct LoadedDocument {
 pub use elidex_script_element::ResolvedScript;
 use elidex_script_element::ScriptResult;
 
-/// Prepare the scripts a parser created, in its order, and return those that
-/// run, in the order they run: the deferred ones come last
+/// Prepare in parser order, then return the ordinary scripts, the deferred
+/// scripts and finally the tasks for failed preparations
 /// (HTML §13.2.7 The end, step 5).
 ///
 /// Without a loader, only inline scripts and preparation errors are available.
@@ -57,6 +57,7 @@ fn resolve_scripts(
 ) -> Vec<ResolvedScript> {
     let mut resolved = Vec::new();
     let mut deferred = Vec::new();
+    let mut preparation_errors = Vec::new();
     for &entity in scripts {
         let Some(script) =
             elidex_script_element::prepare(dom, entity, Some(document), sandbox_flags)
@@ -73,9 +74,9 @@ fn resolve_scripts(
                 result
             }
         };
-        let list = if script.schedule == ScriptSchedule::AfterParsing
-            && result != ScriptResult::PreparationError
-        {
+        let list = if result == ScriptResult::PreparationError {
+            &mut preparation_errors
+        } else if script.schedule == ScriptSchedule::AfterParsing {
             &mut deferred
         } else {
             &mut resolved
@@ -87,11 +88,15 @@ fn resolve_scripts(
         });
     }
     resolved.append(&mut deferred);
+    // Submit the preparation errors as tasks after the parser batch.
+    // Ordinary tasks still settle between successive parser evaluations.
+    resolved.append(&mut preparation_errors);
     resolved
 }
 
 /// Prepare the scripts of a document that is built without a network, and
-/// return the inline ones. `scripts` is
+/// return inline scripts and preparation errors. The URL is resolved even
+/// when the embedding does not fetch subresources. `scripts` is
 /// [`ParseResult::scripts`](elidex_html_parser::ParseResult::scripts).
 #[must_use]
 pub fn prepare_inline_scripts(
@@ -99,8 +104,15 @@ pub fn prepare_inline_scripts(
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
+    base: Option<&url::Url>,
 ) -> Vec<ResolvedScript> {
-    resolve_scripts(dom, document, scripts, sandbox_flags, |_| None)
+    resolve_scripts(dom, document, scripts, sandbox_flags, |src| {
+        url::Url::options()
+            .base_url(base)
+            .parse(src)
+            .is_err()
+            .then_some(ScriptResult::PreparationError)
+    })
 }
 
 /// Why a load has no document: an error of [`receive_document`] or of
@@ -295,13 +307,7 @@ pub fn publish_document(
     let AcceptedResponse(response) = accepted;
 
     // 1. Extract charset from Content-Type header.
-    let mime = elidex_plugin::MimeType::extract(
-        response
-            .headers
-            .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value),
-    );
+    let mime = response_mime(&response.headers);
     let charset_hint = mime.as_ref().and_then(|m| m.parameter("charset"));
 
     // 2. Parse the HTML with design doc §11.3 progressive degradation
@@ -313,7 +319,7 @@ pub fn publish_document(
     // 3. Extract and fetch stylesheets.
     // The cascade parses the attached sources with its own property registry.
     for StyleSource { href, entity } in &extract_style_sources(&dom, document) {
-        match resolve_and_fetch_text(&response.url, href, network_handle) {
+        match resolve_and_fetch_text(&response.url, href, network_handle, TextDestination::Style) {
             Ok((css_text, sheet_url)) => {
                 // HTML §4.6.8.23: a successfully fetched stylesheet
                 // resource becomes the link's associated CSS style
@@ -353,7 +359,12 @@ pub fn publish_document(
         document,
         &parse_result.scripts,
         sandbox_flags,
-        |src| match resolve_and_fetch_text(&response.url, src, network_handle) {
+        |src| match resolve_and_fetch_text(
+            &response.url,
+            src,
+            network_handle,
+            TextDestination::Script,
+        ) {
             Ok((js_text, _)) => Some(ScriptResult::External(js_text.into())),
             Err(LoadError::InvalidUrl(_)) => Some(ScriptResult::PreparationError),
             Err(e) => {
@@ -438,7 +449,7 @@ fn resolve_and_fetch(
         let parsed = elidex_net::data_url::parse_data_url(&resolved)?;
         return Ok(elidex_net::Response {
             status: 200,
-            headers: Vec::new(),
+            headers: vec![("content-type".into(), parsed.media_type)],
             body: parsed.body,
             url: resolved.clone(),
             version: elidex_net::HttpVersion::H1,
@@ -463,6 +474,42 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
     )
 }
 
+fn response_mime(headers: &[(String, String)]) -> Option<elidex_plugin::MimeType> {
+    elidex_plugin::MimeType::extract(
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum TextDestination {
+    Style,
+    Script,
+}
+
+/// Fetch §4.1 steps 20 and 22, §2.10 and §3.6.1. A 200 response with
+/// zero bytes still has a body, unlike a response with a null body status.
+fn blocked_script(response: &elidex_net::Response) -> bool {
+    if matches!(response.status, 204 | 205) {
+        return true;
+    }
+    let mime = response_mime(&response.headers);
+    let essence = mime.as_ref().map_or("", elidex_plugin::MimeType::essence);
+    let nosniff = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("x-content-type-options"))
+        .and_then(|(_, value)| elidex_api_fetch::split_header_value(value).next())
+        .is_some_and(|v| v.eq_ignore_ascii_case("nosniff"));
+    (nosniff && !elidex_api_fetch::is_javascript_mime_essence(essence))
+        || essence == "text/csv"
+        || ["image/", "audio/", "video/"]
+            .iter()
+            .any(|prefix| essence.starts_with(prefix))
+}
+
 /// Resolve a potentially relative URL against a base and fetch its text
 /// content. Returns the decoded text **and** the resolved/final response
 /// URL (post-redirect) — the latter is used as `StyleSheet.href` for an
@@ -474,6 +521,7 @@ fn resolve_and_fetch_text(
     base: &url::Url,
     href: &str,
     network_handle: &NetworkHandle,
+    destination: TextDestination,
 ) -> Result<(String, url::Url), LoadError> {
     let response = resolve_and_fetch(base, href, network_handle)?;
     // HTML §8.1.4.2 fetch a classic script, step 5.2, and §4.2.4.3
@@ -482,6 +530,13 @@ fn resolve_and_fetch_text(
         return Err(NetError::new(
             elidex_net::NetErrorKind::Other,
             format!("HTTP {}", response.status),
+        )
+        .into());
+    }
+    if matches!(destination, TextDestination::Script) && blocked_script(&response) {
+        return Err(NetError::new(
+            elidex_net::NetErrorKind::Other,
+            "unusable classic script response",
         )
         .into());
     }
@@ -652,6 +707,7 @@ mod tests {
                 document,
                 &[original, inserted],
                 SandboxingFlagSet::unsandboxed(),
+                None,
             );
             assert_eq!(scripts.len(), 1);
             assert_eq!(scripts[0].entity, original);
@@ -667,7 +723,7 @@ mod tests {
             let (mut dom, document) = (parsed.dom, parsed.document);
             let run = |dom: &mut EcsDom, script| {
                 let flags = SandboxingFlagSet::unsandboxed();
-                prepare_inline_scripts(dom, document, &[script], flags).len()
+                prepare_inline_scripts(dom, document, &[script], flags, None).len()
             };
             let [script] = parsed.scripts[..] else {
                 panic!("one script")
@@ -701,6 +757,46 @@ mod tests {
             assert_eq!(
                 resolved(&html, SandboxingFlagSet::unsandboxed()),
                 ["one", "two", "three"]
+            );
+        }
+    }
+
+    #[test]
+    fn classic_script_response_filters_preserve_permissive_and_data_cases() {
+        let url = url::Url::parse("https://example.test/").unwrap();
+        let handle = NetworkHandle::disconnected();
+        let fetch = |src| resolve_and_fetch_text(&url, src, &handle, TextDestination::Script);
+        assert_eq!(fetch("data:,ok").unwrap().0, "ok");
+        assert_eq!(fetch("data:text/javascript,").unwrap().0, "");
+        assert!(fetch("data:image/png,wrong").is_err());
+        for (status, mime, nosniff, allowed) in [
+            (204, "text/javascript", false, false),
+            (205, "text/javascript", false, false),
+            (200, "image/png", false, false),
+            (200, "audio/mp4", false, false),
+            (200, "video/mp4", false, false),
+            (200, "text/csv", false, false),
+            (200, "text/plain", true, false),
+            (200, "text/plain", false, true),
+            (200, "", false, true),
+            (200, "", true, false),
+            (200, "Text/JavaScript; charset=utf-8", true, true),
+        ] {
+            let mut response = resolve_and_fetch(&url, "data:,ok", &handle).unwrap();
+            response.status = status;
+            response.headers.clear();
+            if !mime.is_empty() {
+                response.headers.push(("Content-Type".into(), mime.into()));
+            }
+            if nosniff {
+                response
+                    .headers
+                    .push(("X-Content-Type-Options".into(), "NoSnIfF, other".into()));
+            }
+            assert_eq!(
+                !blocked_script(&response),
+                allowed,
+                "{status} {mime} {nosniff}"
             );
         }
     }
@@ -765,8 +861,13 @@ mod tests {
             let text = dom.create_text_ownerless_fixture(DomString::from_units(units));
             assert!(dom.append_child(script, text));
         }
-        let scripts =
-            prepare_inline_scripts(&mut dom, doc, &[script], SandboxingFlagSet::unsandboxed());
+        let scripts = prepare_inline_scripts(
+            &mut dom,
+            doc,
+            &[script],
+            SandboxingFlagSet::unsandboxed(),
+            None,
+        );
         let ScriptResult::Inline(text) = &scripts[0].result else {
             panic!()
         };

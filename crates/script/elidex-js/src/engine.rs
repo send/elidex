@@ -46,6 +46,9 @@ impl ElidexJsEngine {
             && host.and_then(HostData::document_entity_opt) == Some(script.document)
         {
             script.execute(&mut self.vm.inner);
+            if !script.is_preparation_error() {
+                self.settle_tasks_and_reactions();
+            }
         }
     }
 

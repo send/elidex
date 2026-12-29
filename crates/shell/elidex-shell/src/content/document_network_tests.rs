@@ -369,3 +369,28 @@ fn parser_scripts_continue_after_a_navigation_request() {
     assert!(state.pipeline.runtime.take_pending_navigation().is_some());
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
 }
+
+#[test]
+fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_settle() {
+    let html = r#"<!doctype html><iframe srcdoc="<!doctype html><body>
+        <script>
+          const note = x => document.body.setAttribute('data-log',
+              (document.body.getAttribute('data-log') || '') + x);
+          const listen = () => note('message;');
+          window.addEventListener('message', listen);
+          window.postMessage(1, '*');
+          for (const id of ['bad', 'empty', 'valid']) {
+            document.getElementById(id).addEventListener('error', () => note(id + ';'));
+          }
+        </script>
+        <script id=bad src='http://['></script>
+        <script id=empty src=''></script>
+        <script id=valid src='https://example.com/valid.js'></script>
+        <script>window.removeEventListener('message', listen); note('last;')</script>
+        "></iframe>"#;
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(
+        log(&mut state, Of::Frame).as_deref(),
+        Some("message;last;bad;empty;")
+    );
+}

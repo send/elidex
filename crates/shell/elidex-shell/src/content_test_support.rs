@@ -429,17 +429,19 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
     let mut parsed = elidex_html_parser::parse_progressive_str(html);
+    let document_url = url::Url::parse(url).expect("test URL should parse");
     let scripts = elidex_navigation::prepare_inline_scripts(
         &mut parsed.dom,
         parsed.document,
         &parsed.scripts,
         elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        Some(&document_url),
     );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
         scripts,
-        url: url::Url::parse(url).expect("test URL should parse"),
+        url: document_url,
         redirected: false,
         manifest_url: None,
     }

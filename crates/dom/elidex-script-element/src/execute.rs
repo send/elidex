@@ -48,6 +48,12 @@ pub trait ScriptHost {
 }
 
 impl ResolvedScript {
+    /// The parser submits these only when the batch has finished.
+    #[must_use]
+    pub fn is_preparation_error(&self) -> bool {
+        self.result == ScriptResult::PreparationError
+    }
+
     /// Handle preparation errors or execute the script element (HTML §4.12.1.1).
     pub fn execute(&self, host: &mut impl ScriptHost) {
         let (document, entity) = (self.document, self.entity);

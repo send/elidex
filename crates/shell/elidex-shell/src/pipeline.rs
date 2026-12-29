@@ -509,6 +509,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
+        None,
     );
 
     let device_facts = crate::ipc::DeviceFacts::default();
@@ -618,6 +619,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         document,
         &parse_result.scripts,
         SandboxingFlagSet::unsandboxed(),
+        None,
     );
 
     let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
@@ -717,6 +719,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         pre_eval_state
             .as_ref()
             .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+        url.as_ref(),
     );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
