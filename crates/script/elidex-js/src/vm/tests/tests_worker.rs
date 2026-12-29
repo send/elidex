@@ -486,12 +486,19 @@ fn a_closing_worker_runs_no_task_that_waits() {
 // Thread-level round-trip (spawn_worker + run_worker_with_source)
 // ---------------------------------------------------------------------------
 
+fn classic(source: &str) -> elidex_script_element::ClassicScript<'_> {
+    elidex_script_element::ClassicScript {
+        source,
+        muted_errors: false,
+    }
+}
+
 #[test]
 fn worker_thread_round_trip_echo() {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            "self.onmessage = function(e) { postMessage(e.data + ' pong'); };",
+            classic("self.onmessage = function(e) { postMessage(e.data + ' pong'); };"),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
@@ -519,11 +526,13 @@ fn worker_thread_drains_pending_tasks_without_timer() {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            "self.onmessage = () => {
+            classic(
+                "self.onmessage = () => {
                  const fr = new FileReader();
                  fr.onload = () => postMessage(fr.result);
                  fr.readAsText(new Blob(['x']));
              };",
+            ),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
@@ -559,7 +568,7 @@ fn check_close(actions: &'static str) {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            &format!(
+            classic(&format!(
                 "self.onmessage = () => {{
                  postMessage('first');
                  const fr = new FileReader();
@@ -567,7 +576,7 @@ fn check_close(actions: &'static str) {
                  const read = () => fr.readAsText(new Blob(['x']));
                  {actions}
              }};"
-            ),
+            )),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
@@ -595,11 +604,13 @@ fn worker_thread_discards_timer_set_before_close() {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            "self.onmessage = () => {
+            classic(
+                "self.onmessage = () => {
                  postMessage('first');
                  setTimeout(() => postMessage('late'), 0);
                  close();
              };",
+            ),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
@@ -635,9 +646,11 @@ fn worker_thread_inbound_message_origin_is_empty() {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            "self.onmessage = function(e) {
+            classic(
+                "self.onmessage = function(e) {
                  postMessage(typeof e.origin + ':' + (e.origin === '' ? 'empty' : e.origin));
              };",
+            ),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
@@ -670,7 +683,7 @@ fn worker_thread_accepts_sibling_network_handle() {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            "self.onmessage = function(e) { postMessage(typeof fetch); };",
+            classic("self.onmessage = function(e) { postMessage(typeof fetch); };"),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
@@ -698,7 +711,7 @@ fn worker_data_url_skips_mime_check() {
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker(
             url,
-            outside_origin(),
+            &outside_origin(),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -719,7 +732,7 @@ fn worker_thread_close_sends_closed_and_exits() {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
-            "close();",
+            classic("close();"),
             WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,

@@ -605,3 +605,35 @@ fn inserted_inline_script_currently_observes_only_the_end_of_successive_removals
         "between;new;",
     );
 }
+
+#[test]
+fn parser_classic_scripts_apply_html_muted_errors() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+            const note = x => document.body.setAttribute('data-log',
+                (document.body.getAttribute('data-log') || '') + x);
+            window.addEventListener('unhandledrejection', e => {
+                e.preventDefault();
+                note(e.reason);
+            });
+        </script>
+        <script src="https://other.test/a.js"></script>
+        <script src="/b.js"></script>"#;
+    let resource = |path: &str, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        resource("https://other.test/a.js", "note('a'); Promise.reject('1')"),
+        resource("/b.js", "note('b'); Promise.reject('2')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    run_turn(&mut state, Of::Parent);
+    run_turn(&mut state, Of::Parent);
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ab2"));
+}
