@@ -1,5 +1,7 @@
 //! Font database wrapping [`fontdb`] for font discovery and metric queries.
 
+mod answers;
+pub(crate) use answers::Probe;
 mod font_data;
 mod matcher;
 
@@ -83,7 +85,15 @@ impl FontDatabase {
         Self::from_db(db)
     }
 
-    fn from_db(db: fontdb::Database) -> Self {
+    fn from_db(mut db: fontdb::Database) -> Self {
+        let shared: Vec<_> = db
+            .faces()
+            .filter(|face| matches!(face.source, fontdb::Source::SharedFile(..)))
+            .map(|face| face.id)
+            .collect();
+        for id in shared {
+            db.make_face_data_unshared(id);
+        }
         Self {
             index: Index::new(&db),
             files: FontFiles::new(&db),
@@ -142,7 +152,7 @@ impl FontDatabase {
     /// Check whether the font with the given ID contains a glyph for `ch`.
     #[must_use]
     pub fn has_glyph(&self, id: fontdb::ID, ch: char) -> bool {
-        self.probe_face(id, |face| face.glyph_index(ch).is_some())
+        self.probe_face(id, |face| face.has(ch, None))
             .unwrap_or(false)
     }
 
@@ -155,7 +165,7 @@ impl FontDatabase {
     }
 
     pub(crate) fn face(&self, id: fontdb::ID) -> Option<&rustybuzz::Face<'_>> {
-        self.files.selected(id)
+        self.files.selected(&self.db, id)
     }
 
     /// The face's font file and its index in it, for painting.
@@ -165,7 +175,7 @@ impl FontDatabase {
     /// Returns `None` if the ID is invalid or the file could not be read.
     #[must_use]
     pub fn font_data(&self, id: fontdb::ID) -> Option<FontData> {
-        let (file, index) = self.files.get(id)?;
+        let (file, index) = self.files.get(&self.db, id)?;
         Some(FontData::new(file.clone(), index))
     }
 
@@ -173,7 +183,7 @@ impl FontDatabase {
     /// [`system`](Self::system) database it lives as long as the process.
     #[must_use]
     pub fn font_file(&self, id: fontdb::ID) -> Option<(&[u8], u32)> {
-        let (file, index) = self.files.get(id)?;
+        let (file, index) = self.files.get(&self.db, id)?;
         Some((file.data(), index))
     }
 
@@ -194,9 +204,9 @@ impl FontDatabase {
     pub(crate) fn probe_face<R>(
         &self,
         id: fontdb::ID,
-        f: impl FnOnce(&rustybuzz::ttf_parser::Face<'_>) -> R,
+        f: impl FnMut(&mut Probe<'_, '_>) -> Option<R>,
     ) -> Option<R> {
-        self.files.probe(&self.db, id, f)
+        self.files.probe(&self.db, id, false, f)
     }
 }
 
