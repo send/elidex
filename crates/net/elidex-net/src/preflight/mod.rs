@@ -176,6 +176,7 @@ pub fn is_broker_injected_header(name: &str) -> bool {
             | "connection"
             | "transfer-encoding"
             | "upgrade"
+            | "accept-encoding"
             | "user-agent"
             | "cookie"
     )
