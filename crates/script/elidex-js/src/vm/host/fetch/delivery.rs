@@ -6,7 +6,7 @@ pub(in crate::vm::host) struct FilteredResponse {
     pub(super) status: u16,
     pub(super) headers: Vec<(String, String)>,
     pub(super) body: Option<bytes::Bytes>,
-    pub(super) url: Option<url::Url>,
+    pub(super) url: Option<String>,
     pub(super) redirected: bool,
     pub(super) response_type: ResponseType,
 }
@@ -15,7 +15,7 @@ pub(in crate::vm::host) fn filter_reply(
     result: Result<elidex_net::Response, String>,
     meta: Option<&FetchCorsMeta>,
 ) -> Result<FilteredResponse, String> {
-    let mut response = result?;
+    let response = result?;
     // Missing metadata must never turn a CORS response into a basic one.
     let meta = meta.ok_or("missing CORS metadata for pending fetch (internal invariant)")?;
     let include = meta.credentials == RequestCredentials::Include;
@@ -51,12 +51,16 @@ pub(in crate::vm::host) fn filter_reply(
         headers = elidex_api_fetch::filter_headers_for_cors_response(include, headers);
     }
     // Fetch §5.5 excludes the fragment from the exposed URL.
-    response.url.set_fragment(None);
+    // Serialize without mutating the URL. set_fragment(None) can also
+    // strip trailing spaces from an opaque path.
+    let end = response.url[..url::Position::AfterQuery].len();
+    let mut url = String::from(response.url);
+    url.truncate(end);
     Ok(FilteredResponse {
         status: response.status,
         headers,
         body: (!matches!(response.status, 204 | 205 | 304)).then_some(response.body),
-        url: Some(response.url),
+        url: Some(url),
         redirected,
         response_type,
     })
@@ -108,7 +112,7 @@ mod tests {
                 reply.headers,
                 [("X".into(), "one".into()), ("X".into(), "two".into())]
             );
-            assert_eq!(reply.url.unwrap().as_str(), "https://a.test/f?q");
+            assert_eq!(reply.url.unwrap(), "https://a.test/f?q");
             assert!(reply.redirected);
             assert_eq!(reply.body, (status == 200).then(bytes::Bytes::new));
         }

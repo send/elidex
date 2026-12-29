@@ -1,4 +1,4 @@
-//! Materialise a broker [`elidex_net::Response`] into a VM
+//! Materialise a [`FilteredResponse`] into a VM
 //! `Response` object.  Called from
 //! `super::super::fetch_tick::settle_fetch` once the broker
 //! reply lands during `vm.tick_network()`.
@@ -30,10 +30,7 @@ pub(in crate::vm::host) fn create_response_from_net(
     // `alloc_object`'s contract, any subsequent alloc that
     // triggers GC would reclaim it.  Same defensive invariant
     // as `wrap_in_array_iterator` (R10) and `native_fetch`
-    // (R13).  The current runtime runs this site with
-    // `gc_enabled = false` (called from inside `native_fetch`),
-    // so the hazard is unreachable today; the guard future-
-    // proofs it.
+    // (R13).
     let mut g = vm.push_temp_root(JsValue::Object(inst_id));
 
     // Companion Headers — allocate mutable, splice, then flip
