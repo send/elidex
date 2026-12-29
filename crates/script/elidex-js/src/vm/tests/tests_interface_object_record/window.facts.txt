@@ -2108,11 +2108,55 @@ NamedNodeMap.prototype .setNamedItemNS W-C function "setNamedItemNS" absent
 NamedNodeMap.prototype 0 parent Object.prototype
 NamedNodeMap.prototype 1 length accessor
 NamedNodeMap.prototype 2 class string absent
+Node .ATTRIBUTE_NODE -E- number 2
+Node .CDATA_SECTION_NODE -E- number 4
+Node .COMMENT_NODE -E- number 8
+Node .DOCUMENT_FRAGMENT_NODE -E- number 11
+Node .DOCUMENT_NODE -E- number 9
+Node .DOCUMENT_POSITION_CONTAINED_BY -E- number 16
+Node .DOCUMENT_POSITION_CONTAINS -E- number 8
+Node .DOCUMENT_POSITION_DISCONNECTED -E- number 1
+Node .DOCUMENT_POSITION_FOLLOWING -E- number 4
+Node .DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC -E- number 32
+Node .DOCUMENT_POSITION_PRECEDING -E- number 2
+Node .DOCUMENT_TYPE_NODE -E- number 10
+Node .ELEMENT_NODE -E- number 1
+Node .ENTITY_NODE -E- number 6
+Node .ENTITY_REFERENCE_NODE -E- number 5
+Node .NOTATION_NODE -E- number 12
+Node .PROCESSING_INSTRUCTION_NODE -E- number 7
+Node .TEXT_NODE -E- number 3
+Node .length --C number 0
+Node .name --C string "Node"
+Node .prototype --- Node.prototype
+Node 0 parent EventTarget
+Node 1 length 0
+Node 2 class string absent
+Node 3 shape IllegalConstructor
+Node.prototype .ATTRIBUTE_NODE -E- number 2
+Node.prototype .CDATA_SECTION_NODE -E- number 4
+Node.prototype .COMMENT_NODE -E- number 8
+Node.prototype .DOCUMENT_FRAGMENT_NODE -E- number 11
+Node.prototype .DOCUMENT_NODE -E- number 9
+Node.prototype .DOCUMENT_POSITION_CONTAINED_BY -E- number 16
+Node.prototype .DOCUMENT_POSITION_CONTAINS -E- number 8
+Node.prototype .DOCUMENT_POSITION_DISCONNECTED -E- number 1
+Node.prototype .DOCUMENT_POSITION_FOLLOWING -E- number 4
+Node.prototype .DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC -E- number 32
+Node.prototype .DOCUMENT_POSITION_PRECEDING -E- number 2
+Node.prototype .DOCUMENT_TYPE_NODE -E- number 10
+Node.prototype .ELEMENT_NODE -E- number 1
+Node.prototype .ENTITY_NODE -E- number 6
+Node.prototype .ENTITY_REFERENCE_NODE -E- number 5
+Node.prototype .NOTATION_NODE -E- number 12
+Node.prototype .PROCESSING_INSTRUCTION_NODE -E- number 7
+Node.prototype .TEXT_NODE -E- number 3
 Node.prototype .appendChild W-C function "appendChild" absent
 Node.prototype .baseURI aEC get "get baseURI" absent
 Node.prototype .childNodes aEC get "get childNodes" absent
 Node.prototype .cloneNode W-C function "cloneNode" absent
 Node.prototype .compareDocumentPosition W-C function "compareDocumentPosition" absent
+Node.prototype .constructor W-C Node
 Node.prototype .contains W-C function "contains" absent
 Node.prototype .firstChild aEC get "get firstChild" absent
 Node.prototype .getRootNode W-C function "getRootNode" absent
@@ -3371,6 +3415,7 @@ globalThis .MessageEvent W-C MessageEvent
 globalThis .MouseEvent W-C MouseEvent
 globalThis .MutationObserver W-C MutationObserver
 globalThis .NaN --- number NaN
+globalThis .Node W-C Node
 globalThis .NodeFilter W-C NodeFilter
 globalThis .NodeIterator W-C NodeIterator
 globalThis .Number W-C Number

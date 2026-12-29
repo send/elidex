@@ -93,6 +93,67 @@ impl VmInner {
         self.install_node_ro_accessors(proto_id);
         self.install_node_rw_accessors(proto_id);
         self.install_node_methods(proto_id);
+        if matches!(self.global_scope_kind, crate::vm::GlobalScopeKind::Window) {
+            let ctor = self.create_illegal_interface("Node", event_target_proto);
+            // Web IDL §§3.7.1, 3.7.3: constants precede constructor on
+            // the prototype and follow prototype on the interface object.
+            self.install_node_constants(proto_id);
+            self.wire_constructor_global("Node", ctor, proto_id);
+            self.install_node_constants(ctor);
+        }
+    }
+
+    /// DOM §4.4, including the three historical node types, and Web IDL §3.7.5.
+    fn install_node_constants(&mut self, target: ObjectId) {
+        use crate::vm::value::{PropertyKey, PropertyValue};
+        use elidex_ecs::{
+            DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS,
+            DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_FOLLOWING,
+            DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, DOCUMENT_POSITION_PRECEDING,
+        };
+        for (name, value) in [
+            ("ELEMENT_NODE", NodeKind::Element.node_type()),
+            ("ATTRIBUTE_NODE", NodeKind::Attribute.node_type()),
+            ("TEXT_NODE", NodeKind::Text.node_type()),
+            ("CDATA_SECTION_NODE", NodeKind::CdataSection.node_type()),
+            ("ENTITY_REFERENCE_NODE", 5),
+            ("ENTITY_NODE", 6),
+            (
+                "PROCESSING_INSTRUCTION_NODE",
+                NodeKind::ProcessingInstruction.node_type(),
+            ),
+            ("COMMENT_NODE", NodeKind::Comment.node_type()),
+            ("DOCUMENT_NODE", NodeKind::Document.node_type()),
+            ("DOCUMENT_TYPE_NODE", NodeKind::DocumentType.node_type()),
+            (
+                "DOCUMENT_FRAGMENT_NODE",
+                NodeKind::DocumentFragment.node_type(),
+            ),
+            ("NOTATION_NODE", 12),
+            (
+                "DOCUMENT_POSITION_DISCONNECTED",
+                DOCUMENT_POSITION_DISCONNECTED,
+            ),
+            ("DOCUMENT_POSITION_PRECEDING", DOCUMENT_POSITION_PRECEDING),
+            ("DOCUMENT_POSITION_FOLLOWING", DOCUMENT_POSITION_FOLLOWING),
+            ("DOCUMENT_POSITION_CONTAINS", DOCUMENT_POSITION_CONTAINS),
+            (
+                "DOCUMENT_POSITION_CONTAINED_BY",
+                DOCUMENT_POSITION_CONTAINED_BY,
+            ),
+            (
+                "DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC",
+                DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
+            ),
+        ] {
+            let key = self.strings.intern(name);
+            self.define_shaped_property(
+                target,
+                PropertyKey::String(key),
+                PropertyValue::Data(JsValue::Number(f64::from(value))),
+                shape::PropertyAttrs::WEBIDL_RO_PERMANENT,
+            );
+        }
     }
 
     fn install_node_ro_accessors(&mut self, proto_id: ObjectId) {

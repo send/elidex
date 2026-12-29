@@ -70,7 +70,8 @@ fn event_target_prototype_chains_to_object_prototype() {
 fn event_target_stubs_do_not_publish_a_constructor() {
     let mut vm = Vm::new();
     assert_eq!(
-        vm.eval("'EventTarget' in globalThis").unwrap(),
+        vm.eval("'EventTarget' in globalThis || 'Node' in globalThis")
+            .unwrap(),
         JsValue::Boolean(false)
     );
 }
@@ -116,7 +117,9 @@ fn event_target_keeps_listener_and_intrinsic_across_rebind() {
         held.removeEventListener('x', cb);
         held.dispatchEvent(new Event('x'));
         map.get(key).dispatchEvent(new Event('x'));
-        hits === 11 && held.constructor === document.constructor &&
+        hits === 11 && document.constructor === Node &&
+        held.constructor === Object.getPrototypeOf(document.constructor) &&
+        held.constructor === globalThis.constructor &&
         held.constructor.prototype === Object.getPrototypeOf(held) &&
         new held.constructor() instanceof held.constructor"
         )

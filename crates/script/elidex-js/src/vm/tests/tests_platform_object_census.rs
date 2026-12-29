@@ -433,3 +433,4 @@ fn a_platform_object_enumerates_as_an_ordinary_object() {
     }
 }
 mod event_target;
+mod node_interface;
