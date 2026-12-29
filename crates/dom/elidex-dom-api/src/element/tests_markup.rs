@@ -290,7 +290,8 @@ fn styled_insertion(position: &str, with_child: bool, text: bool) -> String {
                     return 'o';
                 }
                 let data = dom.world().get::<&elidex_ecs::TextContent>(node).unwrap();
-                char::from_u32(u32::from(data.0.units().next().unwrap())).unwrap()
+                let unit = data.0.units().next().unwrap();
+                char::from_u32(u32::from(unit)).unwrap()
             })
             .collect()
     };
