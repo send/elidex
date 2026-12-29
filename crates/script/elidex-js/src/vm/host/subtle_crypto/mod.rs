@@ -64,14 +64,14 @@ mod differential;
 mod marshal;
 mod ops;
 
-use super::super::natives_promise::create_promise;
+use super::super::natives_promise::{create_promise, reject_with_error};
 use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,
 };
 use super::super::{NativeFn, VmInner};
-use super::blob::{reject_promise_sync, resolve_promise_sync};
+use super::blob::resolve_promise_sync;
 use ops::{
     native_subtle_crypto_decrypt, native_subtle_crypto_derive_bits,
     native_subtle_crypto_derive_key, native_subtle_crypto_digest, native_subtle_crypto_encrypt,
@@ -267,8 +267,7 @@ fn settle_promise(
     match result {
         Ok(value) => resolve_promise_sync(ctx.vm, promise, value),
         Err(e) => {
-            let reason = ctx.vm.vm_error_to_thrown(&e);
-            reject_promise_sync(ctx.vm, promise, reason);
+            let _ = reject_with_error(ctx.vm, promise, &e);
         }
     }
 }

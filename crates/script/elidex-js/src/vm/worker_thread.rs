@@ -290,7 +290,7 @@ fn uncaught_error_message(vm: &mut Vm, error: &super::value::VmError) -> String 
             }
         }
     }
-    error.message.clone()
+    error.message.to_string()
 }
 
 /// Report an uncaught worker error to the parent (WHATWG HTML §10.2.5).

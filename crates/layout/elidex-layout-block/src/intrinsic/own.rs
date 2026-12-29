@@ -1,7 +1,7 @@
 //! A box's own sizing on one axis and the box rule over it (CSS Sizing 3 §5.2, §5.2.1).
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension};
+use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display};
 
 use crate::IntrinsicSizes;
 use crate::{get_style, resolve_margins, resolve_padding, sanitize, sanitize_border};
@@ -33,6 +33,8 @@ pub struct OwnSizing {
     /// Whether rule 3 of CSS Sizing 3 §5.2.1 applies (`is_compressible_replaced`). Not implied
     /// by `replaced`.
     pub compressible: bool,
+    /// Whether the box is a table, which is never narrower than its content (`border_box`).
+    pub table: bool,
     /// The other axis's minimum size, if it is a length, taken through the natural ratio. Only
     /// rule 3 reads it (§5.2.1 resolves a percentage minimum of the other axis against zero).
     pub transferred_min: Option<f32>,
@@ -45,7 +47,7 @@ pub struct OwnSizing {
 impl OwnSizing {
     /// The box rule: content sizes in, outer contribution out (CSS Sizing 3 §5.2, §5.2.1).
     /// `content` runs only when the result depends on it (not when the preferred size is a
-    /// length).
+    /// length, except for a table).
     pub fn contribution(&self, content: impl FnOnce() -> IntrinsicSizes) -> IntrinsicSizes {
         let border_box = self.border_box(content);
         IntrinsicSizes {
@@ -63,6 +65,19 @@ impl OwnSizing {
     /// maximum (CSS 2 §10.4). The two sizes go through these steps apart, the max-content is
     /// floored by the min-content, and padding and border are added.
     pub fn border_box(&self, content: impl FnOnce() -> IntrinsicSizes) -> IntrinsicSizes {
+        if !self.table {
+            return self.limited(content);
+        }
+        // CSS Tables 3 §3.9.1: "The used min-width of a table is the greater of the resolved
+        // min-width, CAPMIN, and GRIDMIN."
+        let content = content();
+        let mut own = *self;
+        own.min = own.min.max(content.min_content);
+        own.limited(|| content)
+    }
+
+    /// [`Self::border_box`] of a box that is no table.
+    fn limited(&self, content: impl FnOnce() -> IntrinsicSizes) -> IntrinsicSizes {
         let (mut min, mut max, mut compressed) = match self.preferred {
             Stated::Length(size) => (size, size, false),
             Stated::Auto => {
@@ -219,6 +234,7 @@ pub(super) fn own_sizing_of(
         max: stated(max),
         replaced: natural.is_some(),
         compressible: crate::helpers::is_compressible_replaced(dom, entity),
+        table: natural.is_none() && matches!(style.display, Display::Table | Display::InlineTable),
         transferred_min,
         edges,
         margins,

@@ -245,10 +245,7 @@ fn each_kind_of_vm_error_is_thrown_as_its_class() {
             }
         };
         let label = format!("{kind:?}");
-        let error = VmError {
-            kind,
-            message: "m".to_string(),
-        };
+        let error = VmError::new(kind, "m");
         let thrown = vm.inner.vm_error_to_thrown(&error);
         vm.set_global("made", thrown);
         let own = if want == "DOMException" {

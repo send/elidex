@@ -33,9 +33,10 @@
 
 use elidex_net::broker::FetchId;
 
+use super::super::natives_promise::reject_with_error;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::VmInner;
-use super::blob::{reject_promise_sync, resolve_promise_sync};
+use super::blob::resolve_promise_sync;
 use super::cors::{classify_response_type, CorsOutcome};
 use super::fetch::create_response_from_net;
 
@@ -357,8 +358,7 @@ impl VmInner {
         let mut roots = self.root_promise_batch(promises.iter().copied());
         for promise in promises {
             let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-            let reason = roots.vm_error_to_thrown(&err);
-            reject_promise_sync(&mut roots, promise, reason);
+            let _ = reject_with_error(&mut roots, promise, &err);
         }
     }
 
@@ -427,8 +427,7 @@ impl VmInner {
                         "Failed to fetch: missing CORS metadata for pending fetch (internal invariant)"
                             .to_string(),
                     );
-                    let reason = g.vm_error_to_thrown(&err);
-                    reject_promise_sync(&mut g, promise, reason);
+                    let _ = reject_with_error(&mut g, promise, &err);
                     return;
                 };
                 let outcome = classify_response_type(
@@ -457,15 +456,13 @@ impl VmInner {
                             "Failed to fetch: CORS check failed (no matching Access-Control-Allow-Origin)"
                                 .to_string(),
                         );
-                        let reason = g.vm_error_to_thrown(&err);
-                        reject_promise_sync(&mut g, promise, reason);
+                        let _ = reject_with_error(&mut g, promise, &err);
                     }
                 }
             }
             Err(msg) => {
                 let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-                let reason = g.vm_error_to_thrown(&err);
-                reject_promise_sync(&mut g, promise, reason);
+                let _ = reject_with_error(&mut g, promise, &err);
             }
         }
     }

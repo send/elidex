@@ -88,6 +88,7 @@ mod ops_property;
 pub mod pools;
 mod regexp_compile;
 pub(crate) mod resource_limit;
+mod script_table;
 pub(crate) mod shape;
 mod shape_ops;
 mod string_replace;
@@ -228,9 +229,10 @@ pub(crate) struct VmInner {
     pub(crate) objects: Vec<Option<Object>>,
     pub(crate) free_objects: Vec<u32>,
     pub(crate) compiled_functions: Vec<CompiledFunction>,
-    /// The source text of each registered script that has functions, with the
-    /// id of its first function; in id order, as a script's ids are one run.
-    pub(crate) script_sources: Vec<(value::FuncId, std::sync::Arc<str>)>,
+    /// One row for each registered script. Rows are never removed.
+    pub(crate) scripts: Vec<script_table::ScriptRecord>,
+    /// The active script that was kept for the callback of the running job.
+    pub(crate) job_script: Option<script_table::ScriptId>,
     pub(crate) upvalues: Vec<frame::Upvalue>,
     pub(crate) free_upvalues: Vec<u32>,
     /// Symbol table: indexed by `SymbolId`.
@@ -313,8 +315,9 @@ pub(crate) struct VmInner {
     /// What [`Self::write_to_console`] wrote, and the marks of a test's script.
     #[cfg(test)]
     pub(crate) console_lines: Vec<String>,
-    /// The most recently thrown/caught exception value (for PushException).
-    pub(crate) current_exception: JsValue,
+    /// The exception on its way to a `catch` target, with its script. The first
+    /// instruction there takes it (`Self::take_exception`).
+    pub(crate) current_exception: (JsValue, value::ThrowScript),
     /// xorshift64 PRNG state for `Math.random()`.
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
@@ -629,26 +632,9 @@ pub(crate) struct VmInner {
     /// `assignedElements` methods.  Chains to `HTMLElement.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) html_slot_prototype: Option<ObjectId>,
-    /// Signal-slots set for the `slotchange` event (WHATWG DOM
-    /// §4.2.2.5 "signal a slot change" + §4.3 "notify mutation
-    /// observers").  Each `<slot>` entity appended here gets a
-    /// `slotchange` Event fired at it (bubbles=true, composed=false)
-    /// at the next microtask checkpoint.  Snapshotted by
-    /// [`crate::vm::host::html_slot_proto::snapshot_pending_slot_change_signals`]
-    /// (before observer callbacks) and fired by
-    /// [`crate::vm::host::html_slot_proto::fire_slot_change_signals`]
-    /// during `drain_microtasks`.
-    ///
-    /// `VecDeque` for O(1) front-pop in FIFO drain order; dedup on
-    /// append uses a linear scan because the set is typically tiny
-    /// (a handful per microtask burst — even a list-view re-render
-    /// signals once per slot, not per item).  Order is preserved
-    /// per the spec's "signal slots" ordered-set semantics.
-    #[cfg(feature = "engine")]
-    pub(crate) pending_slot_change_signals: std::collections::VecDeque<elidex_ecs::Entity>,
     /// Coalescing flag for the "notify mutation observers" microtask
     /// (WHATWG DOM §4.3 step 1).  Set to `true` when
-    /// [`Self::signal_slot_change`]
+    /// [`Self::schedule_pending_notifications`]
     /// enqueues the first signal of a tick and resets to `false`
     /// when the microtask dispatches.  Ensures exactly one
     /// `slotchange` checkpoint per microtask burst, ordered at

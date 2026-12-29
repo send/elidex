@@ -11,10 +11,11 @@
 //! - Registration lives in [`VmInner::register_promise_global`].
 
 use super::natives_promise_reaction::{run_reaction, then_impl_internal};
+use super::script_table::ScriptId;
 use super::shape;
 use super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PromiseState, PromiseStatus,
-    PropertyStorage, Reaction, ReactionKind, ReactionTarget, VmError,
+    PropertyStorage, Reaction, ReactionKind, ReactionTarget, ThrowScript, VmError,
 };
 use super::VmInner;
 
@@ -32,6 +33,7 @@ pub(crate) enum Microtask {
         promise: ObjectId,
         receiver: ObjectId,
         then: ObjectId,
+        script: ThrowScript,
     },
     /// A pending Promise reaction: run `handler(resolution)` (or propagate
     /// the resolution directly if `handler` is `None`) and settle `target`
@@ -46,6 +48,7 @@ pub(crate) enum Microtask {
         handler: Option<ObjectId>,
         target: ReactionTarget,
         resolution: JsValue,
+        script: ThrowScript,
     },
     /// A bare callback enqueued via `globalThis.queueMicrotask(fn)`
     /// (HTML §8.8).  Invoked with `this = undefined` and no arguments;
@@ -66,6 +69,9 @@ pub(crate) enum Microtask {
     #[cfg(feature = "engine")]
     InvokeBackupReactions,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Microtask>() == 40);
 
 // ---------------------------------------------------------------------------
 // Low-level helpers (crate-internal)
@@ -186,21 +192,71 @@ pub(super) fn settle_promise_gated(
     is_reject: bool,
     value: JsValue,
 ) -> Settle {
-    // AlreadyResolved check: once any resolver call has fired (either
-    // settling directly or adopting a pending thenable), subsequent calls
-    // become no-ops even while `status` is still `Pending`.
-    {
-        let ObjectKind::Promise(state) = &mut vm.get_object_mut(promise).kind else {
-            return Settle::AlreadyFinal;
-        };
-        if state.already_resolved {
-            return Settle::AlreadyFinal;
-        }
-        state.already_resolved = true;
+    if !take_gate(vm, promise) {
+        return Settle::AlreadyFinal;
     }
-
     finish_resolution(vm, promise, is_reject, value);
     Settle::Applied
+}
+
+/// The already-resolved gate: whether this is the first settle.  Once any
+/// resolver call has fired (either settling directly or adopting a pending
+/// thenable), a later one is a no-op even while `status` is still `Pending`.
+fn take_gate(vm: &mut VmInner, promise: ObjectId) -> bool {
+    match &mut vm.get_object_mut(promise).kind {
+        ObjectKind::Promise(state) => !std::mem::replace(&mut state.already_resolved, true),
+        _ => false,
+    }
+}
+
+/// Reject `promise` with an exception, which the rejection's tracker gets with
+/// the script of the exception.  Gated as [`settle_promise_gated`]; every place
+/// that holds a [`VmError`] and settles a promise with it goes through here.
+/// The caller keeps `promise` rooted: making the error object can collect.
+pub(super) fn reject_with_error(vm: &mut VmInner, promise: ObjectId, error: &VmError) -> Settle {
+    if !take_gate(vm, promise) {
+        return Settle::AlreadyFinal;
+    }
+    reject_claimed(vm, promise, error);
+    Settle::Applied
+}
+
+/// [`reject_with_error`] for a caller that holds the gate.
+fn reject_claimed(vm: &mut VmInner, promise: ObjectId, error: &VmError) {
+    let script = vm.script_of(error);
+    let reason = vm.vm_error_to_thrown(error);
+    reject_with_script(vm, promise, reason, script);
+}
+
+/// Call the reject function of a capability with an exception.  A built-in one
+/// takes the gates that a call of it takes, and the script of the exception goes
+/// with the rejection; any other function gets the value.
+pub(super) fn reject_capability(
+    vm: &mut VmInner,
+    reject: ObjectId,
+    error: &VmError,
+) -> Result<(), VmError> {
+    let ObjectKind::PromiseResolver {
+        promise,
+        continuation,
+        is_reject: true,
+    } = &vm.get_object(reject).kind
+    else {
+        let reason = vm.vm_error_to_thrown(error);
+        return vm.call(reject, JsValue::Undefined, &[reason]).map(drop);
+    };
+    let Some(target) = promise.take() else {
+        return Ok(());
+    };
+    let continuation = *continuation;
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(target));
+    if continuation {
+        reject_claimed(&mut scope, target, error);
+    } else {
+        let _ = reject_with_error(&mut scope, target, error);
+    }
+    Ok(())
 }
 
 /// ECMA-262 §27.5.1.3 after claiming the original capability or a job pair.
@@ -228,15 +284,16 @@ pub(super) fn finish_resolution(
         )
     };
     match then {
-        Err(err) => {
-            let reason = vm.vm_error_to_thrown(&err);
-            reject_promise(vm, promise, reason);
-        }
+        Err(err) => reject_claimed(vm, promise, &err),
         Ok(JsValue::Object(then)) if vm.get_object(then).kind.is_callable() => {
+            #[cfg(feature = "engine")]
+            vm.schedule_pending_notifications();
+            let [script] = vm.job_script_for([Some(then)]);
             vm.microtask_queue.push_back(Microtask::ResolveThenable {
                 promise,
                 receiver,
                 then,
+                script,
             });
         }
         Ok(_) => fulfill_promise(vm, promise, value),
@@ -266,12 +323,25 @@ pub(super) fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValu
     }
 }
 
+/// [`reject_with_script`] for a rejection that no exception made: its script is
+/// the active one.
+pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValue) {
+    let script = vm.active_script();
+    reject_with_script(vm, promise, reason, script);
+}
+
 /// Transition `promise` to Rejected and queue each reject reaction.
 ///
 /// Also tracks unhandled rejections: if no reject reactions were attached
 /// when we settle, add the promise to `VmInner::pending_rejections` so the
-/// end-of-drain check can warn about it.
-pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValue) {
+/// end-of-drain check can warn about it (HTML *HostPromiseRejectionTracker*,
+/// "reject"), unless the muted errors of `script` are true (step 2).
+fn reject_with_script(
+    vm: &mut VmInner,
+    promise: ObjectId,
+    reason: JsValue,
+    script: Option<ScriptId>,
+) {
     let (reactions, unhandled) = {
         let obj = vm.get_object_mut(promise);
         let ObjectKind::Promise(state) = &mut obj.kind else {
@@ -289,7 +359,7 @@ pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValu
         let unhandled = taken.is_empty() && !state.handled;
         (taken, unhandled)
     };
-    if unhandled {
+    if unhandled && !vm.has_muted_errors(script) {
         vm.pending_rejections.push(promise);
     }
     for r in reactions {
@@ -299,46 +369,32 @@ pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValu
 
 /// §27.5.2.2 step 1. The current task roots all three inputs. Keep the
 /// reject function across the call, including error materialisation.
-fn run_thenable(vm: &mut VmInner, promise: ObjectId, receiver: ObjectId, then: ObjectId) {
+fn run_thenable(
+    vm: &mut VmInner,
+    promise: ObjectId,
+    receiver: ObjectId,
+    then: ObjectId,
+    script: ThrowScript,
+) {
     let (resolve, reject) = resolver_pair(vm, promise, true);
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(reject));
     let args = [JsValue::Object(resolve), JsValue::Object(reject)];
-    if let Err(err) = scope.call(then, JsValue::Object(receiver), &args) {
-        reject_if_unused(&mut scope, reject, &err);
-    }
-}
-
-/// Calling the built-in reject after an abrupt executor or then call must
-/// consult the very same pair, even when a previous resolve is still pending.
-fn reject_if_unused(vm: &mut VmInner, reject: ObjectId, err: &VmError) {
-    let ObjectKind::PromiseResolver {
-        promise,
-        continuation,
-        ..
-    } = &vm.get_object(reject).kind
-    else {
-        unreachable!()
-    };
-    let Some(target) = promise.take() else { return };
-    let continuation = *continuation;
-    let mut scope = vm.push_stack_scope();
-    scope.stack.push(JsValue::Object(target));
-    let reason = scope.vm_error_to_thrown(err);
-    if continuation {
-        reject_promise(&mut scope, target, reason);
-    } else {
-        let _ = settle_promise_gated(&mut scope, target, true, reason);
+    if let Err(err) = scope.call_job_callback(then, JsValue::Object(receiver), &args, script) {
+        let _ = reject_capability(&mut scope, reject, &err);
     }
 }
 
 /// Enqueue a single reaction as a PromiseReaction microtask.
 pub(super) fn enqueue_reaction(vm: &mut VmInner, reaction: Reaction, resolution: JsValue) {
+    #[cfg(feature = "engine")]
+    vm.schedule_pending_notifications();
     vm.microtask_queue.push_back(Microtask::PromiseReaction {
         kind: reaction.kind,
         handler: reaction.handler,
         target: reaction.target,
         resolution,
+        script: reaction.script,
     });
 }
 
@@ -361,6 +417,8 @@ impl VmInner {
             return;
         }
         self.microtask_drain_depth += 1;
+        #[cfg(feature = "engine")]
+        self.schedule_pending_notifications();
         // Drain the queue in FIFO order.  `NotifyMutationObservers`
         // microtasks (queued at signal time, not at drain-tail) are
         // interleaved naturally with `PromiseReaction` / `Callback`
@@ -400,14 +458,16 @@ fn drain_queue_pass(vm: &mut VmInner) {
                 promise,
                 receiver,
                 then,
-            } => run_thenable(vm, promise, receiver, then),
+                script,
+            } => run_thenable(vm, promise, receiver, then, script),
             Microtask::PromiseReaction {
                 kind,
                 handler,
                 target,
                 resolution,
+                script,
             } => {
-                run_reaction(vm, kind, handler, target, resolution);
+                run_reaction(vm, kind, handler, target, resolution, script);
             }
             Microtask::Callback { func } => {
                 run_callback(vm, func);
@@ -561,7 +621,8 @@ pub(super) fn native_promise_constructor(
         .stack
         .extend([JsValue::Object(promise_id), JsValue::Object(reject)]);
     if let Err(e) = scope.call(executor_id, JsValue::Undefined, &exec_args) {
-        reject_if_unused(&mut scope, reject, &e);
+        // The very same pair, even when a previous resolve is still pending.
+        let _ = reject_capability(&mut scope, reject, &e);
     }
     Ok(JsValue::Object(promise_id))
 }
@@ -659,6 +720,8 @@ pub(super) fn native_queue_microtask(
             "queueMicrotask argument is not a function",
         ));
     }
+    #[cfg(feature = "engine")]
+    ctx.vm.schedule_pending_notifications();
     ctx.vm
         .microtask_queue
         .push_back(Microtask::Callback { func });
@@ -702,13 +765,14 @@ fn a_thenable_that_resolves_to_itself_keeps_scheduling_jobs() {
             promise,
             receiver,
             then,
+            script,
         } = task
         else {
             panic!("expected another thenable job")
         };
         assert_ne!(promise, receiver);
         vm.inner.current_microtask = Some(task);
-        run_thenable(&mut vm.inner, promise, receiver, then);
+        run_thenable(&mut vm.inner, promise, receiver, then, script);
         vm.inner.current_microtask = None;
         assert_eq!(vm.inner.microtask_queue.len(), 1);
     }

@@ -52,7 +52,7 @@ pub(super) fn app_at(html: &str, url: url::Url) -> App {
         html,
         Some(url),
         std::sync::Arc::clone(elidex_text::FontDatabase::system()),
-        std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected()),
+        crate::DocumentInput::offline(),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
         None, // No WebStorageManager (app-mode test → in-memory fallback).

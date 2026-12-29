@@ -227,7 +227,9 @@ pub(super) fn mark_frame(
                 let _: &usize = stack_depth;
             }
             HandlerEntry::Finally(
-                FrameCompletion::Normal(v) | FrameCompletion::Return(v) | FrameCompletion::Throw(v),
+                FrameCompletion::Normal(v)
+                | FrameCompletion::Return(v)
+                | FrameCompletion::Throw(v, _),
             ) => mark_value(*v, obj_marks, work),
         }
     }

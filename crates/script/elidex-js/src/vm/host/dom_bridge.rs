@@ -735,7 +735,7 @@ mod tests {
             panic!("expected DomException, got {:?}", err.kind);
         };
         assert_eq!(vm.inner.strings.get_utf8(name), "SyntaxError");
-        assert_eq!(err.message, "test syntax error");
+        assert_eq!(&*err.message, "test syntax error");
     }
 
     #[test]
@@ -753,7 +753,7 @@ mod tests {
             },
         );
         assert!(matches!(err.kind, VmErrorKind::TypeError));
-        assert_eq!(err.message, "test type error");
+        assert_eq!(&*err.message, "test type error");
     }
 
     /// Bridge-direct test: feed `prepare_arg` a `JsValue::Symbol`

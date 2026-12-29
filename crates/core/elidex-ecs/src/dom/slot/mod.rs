@@ -61,11 +61,7 @@ impl EcsDom {
     }
 
     /// HTML §4.12.4 assign: update ordered intent, then publish for the receiver's tree.
-    pub fn slot_assign(
-        &mut self,
-        slot: Entity,
-        nodes: Vec<Entity>,
-    ) -> Result<Vec<Entity>, SlotAssignError> {
+    pub fn slot_assign(&mut self, slot: Entity, nodes: Vec<Entity>) -> Result<(), SlotAssignError> {
         if !self.is_slot_element(slot) {
             return Err(SlotAssignError::NotASlot);
         }
@@ -74,10 +70,8 @@ impl EcsDom {
         }
         self.set_manual_inputs([(slot, nodes)]);
         let changes = self.publish_slot_tree(slot);
-        if let Some(trace) = &mut self.slot_change_trace {
-            trace.extend_from_slice(&changes);
-        }
-        Ok(changes)
+        self.note_slot_changes(changes);
+        Ok(())
     }
 
     fn set_manual_inputs(&mut self, inputs: impl IntoIterator<Item = (Entity, Vec<Entity>)>) {

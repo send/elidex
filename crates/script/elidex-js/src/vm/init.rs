@@ -206,7 +206,8 @@ impl Vm {
                 objects: Vec::new(),
                 free_objects: Vec::new(),
                 compiled_functions: Vec::new(),
-                script_sources: Vec::new(),
+                scripts: Vec::new(),
+                job_script: None,
                 upvalues: Vec::new(),
                 free_upvalues: Vec::new(),
                 symbols,
@@ -249,7 +250,7 @@ impl Vm {
                 saved_completion_stack: Vec::new(),
                 #[cfg(test)]
                 console_lines: Vec::new(),
-                current_exception: JsValue::Undefined,
+                current_exception: (JsValue::Undefined, super::value::ThrowScript::UNSET),
                 rng_state: {
                     // Seed from OS-RNG via RandomState so each Vm gets a
                     // unique sequence without requiring `rand`.
@@ -367,8 +368,6 @@ impl Vm {
                 document_unforgeables: None,
                 #[cfg(feature = "engine")]
                 html_slot_prototype: None,
-                #[cfg(feature = "engine")]
-                pending_slot_change_signals: std::collections::VecDeque::new(),
                 #[cfg(feature = "engine")]
                 mutation_observer_microtask_queued: false,
                 #[cfg(feature = "engine")]

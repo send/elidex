@@ -14,6 +14,7 @@ mod anon_wrapping;
 mod border_collapse;
 mod box_model;
 mod col_span;
+mod column_group;
 mod fragmentation;
 mod height_sizing;
 mod inline_table;
@@ -115,6 +116,20 @@ fn create_simple_table(
     }
 
     (dom, table, cells)
+}
+
+/// Put a block of this width in each cell: an `auto` table is as wide as its content.
+fn fill_cells(dom: &mut EcsDom, cells: &[elidex_ecs::Entity], width: f64) {
+    for &cell in cells {
+        let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let style = ComputedStyle {
+            display: Display::Block,
+            width: Dimension::Length(width),
+            ..Default::default()
+        };
+        dom.world_mut().insert_one(block, style).unwrap();
+        assert!(dom.append_child(cell, block));
+    }
 }
 
 fn default_table_style() -> ComputedStyle {

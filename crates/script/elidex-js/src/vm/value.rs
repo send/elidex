@@ -22,6 +22,7 @@ pub use super::function_types::*;
 // keeps working for downstream code without churn.
 pub(crate) use super::error::ErrorClass;
 pub use super::error::{VmError, VmErrorKind};
+pub use super::script_table::ThrowScript;
 
 // `ObjectKind` lives in `vm/object_kind.rs` (split out for the same
 // 1000-line reason).  Re-exported so `value::ObjectKind` keeps

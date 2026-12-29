@@ -32,7 +32,7 @@ use super::super::VmInner;
 use super::readable_stream as streams;
 use std::sync::Arc;
 
-use super::super::natives_promise::create_promise;
+use super::super::natives_promise::{create_promise, reject_with_error};
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 use super::blob::{create_blob_from_bytes, reject_promise_sync, resolve_promise_sync};
 
@@ -69,15 +69,6 @@ fn body_illegal_invocation(method: &str) -> VmError {
     VmError::type_error(format!(
         "Failed to execute '{method}' on 'Request or Response': Illegal invocation"
     ))
-}
-
-/// Produce a `TypeError` `JsValue` suitable for rejecting a
-/// settle_promise-returned capability.  Uses the same `vm_error_to_thrown`
-/// mechanism as the runtime's other throwers so `.catch(e => e)`
-/// receives a real Error instance.
-fn thrown_type_error(ctx: &mut NativeContext<'_>, msg: &str) -> JsValue {
-    let err = VmError::type_error(msg);
-    ctx.vm.vm_error_to_thrown(&err)
 }
 
 /// The object whose identity carries the bytes and disturbed flag.
@@ -268,8 +259,8 @@ pub(super) fn take_bytes(vm: &mut VmInner, id: ObjectId) -> Result<Vec<u8>, VmEr
 /// already used" TypeError.  The caller holds the root for
 /// `promise`; this helper only mutates Promise state.
 fn reject_body_already_used(ctx: &mut NativeContext<'_>, promise: ObjectId) {
-    let reason = thrown_type_error(ctx, "Body stream is already used");
-    reject_promise_sync(ctx.vm, promise, reason);
+    let error = VmError::type_error("Body stream is already used");
+    let _ = reject_with_error(ctx.vm, promise, &error);
 }
 
 pub(super) fn native_body_text(
@@ -314,7 +305,7 @@ pub(super) fn native_body_json(
             let sid = ctx.vm.strings.intern(&text);
             // Delegate to `JSON.parse` — matches spec §5 "consume
             // body" → "parse JSON from bytes" step.  Errors
-            // propagate via `vm_error_to_thrown`.
+            // propagate via `reject_with_error`.
             let parse_result = super::super::natives_json::native_json_parse(
                 ctx,
                 JsValue::Undefined,
@@ -323,8 +314,7 @@ pub(super) fn native_body_json(
             match parse_result {
                 Ok(val) => resolve_promise_sync(ctx.vm, promise, val),
                 Err(err) => {
-                    let reason = ctx.vm.vm_error_to_thrown(&err);
-                    reject_promise_sync(ctx.vm, promise, reason);
+                    let _ = reject_with_error(ctx.vm, promise, &err);
                 }
             }
         }

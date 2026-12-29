@@ -121,7 +121,7 @@ fn a_form_submission_while_loading_replaces_the_entry() {
                 ),
                 Some(base()),
                 state.pipeline.font_db.clone(),
-                state.pipeline.network_handle.clone(),
+                crate::DocumentInput::for_test(&state.pipeline.network_handle),
                 state.pipeline.registry.clone(),
                 None,
                 Some(test_web_storage()),

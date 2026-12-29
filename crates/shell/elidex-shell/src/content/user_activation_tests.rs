@@ -84,7 +84,7 @@ pub(super) fn move_to_thread(
     let element = entity(state, id);
     state.iframes.get_mut(element).unwrap().handle =
         IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
-            generation: crate::DocumentActivation::new(true).generation,
+            generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
             channel: parent,
             thread: None,
@@ -363,7 +363,6 @@ fn a_frame_thread_consumes_when_it_is_told() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        crate::DocumentActivation::new(true),
         elidex_plugin::SecurityOrigin::from_url(&base()),
     );
     let IframeHandle::OutOfProcess(mut oop) = entry.handle else {

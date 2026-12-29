@@ -323,7 +323,7 @@ pub enum Op {
     RequireObjectCoercible,
     /// `[record -- ]`
     IteratorClose,
-    /// An incoming throw stays on the stack. [throw record -- throw]
+    /// The close under a throw, which an active finally holds. `[record -- ]`
     IteratorCloseThrow,
     // Async iteration (§14.7.5.7). Await remains a separate suspension point.
     GetAsyncIterator,
@@ -444,6 +444,10 @@ pub enum Op {
     Wide,
     /// `[value -- numeric]` ToNumeric.
     ToNumeric,
+    /// Save the exception as the throw completion of an active finally, which
+    /// `EndFinally` resumes with its script. The first instruction of a `catch`
+    /// target that is not a page's `catch`. `[ -- ]`
+    HoldException,
     /// Operands: u32 (constant index for name), u32 (inline cache slot).
     /// `[reference value -- value]`  PutValue (ECMA-262 §6.2.5.6) through what
     /// `ResolveGlobal` answered, for a reference that is not strict. An
@@ -472,7 +476,7 @@ const _: () = assert!(Op::LegacySetGlobalRef as u8 == Op::LAST_CORE as u8 + 1);
 
 impl Op {
     /// The core instruction with the largest number, named here for every build.
-    const LAST_CORE: Self = Self::ToNumeric;
+    const LAST_CORE: Self = Self::HoldException;
     /// The instruction with the largest number.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
     const LAST: Self = Self::LegacySetGlobalRef;
@@ -670,7 +674,8 @@ impl Op {
             | Self::CloseLocal
             | Self::FreshLocal
             | Self::Wide
-            | Self::ToNumeric => ThisEnvRead::No,
+            | Self::ToNumeric
+            | Self::HoldException => ThisEnvRead::No,
             #[cfg(all(feature = "engine", feature = "compat-webapi"))]
             Self::LegacySetGlobalRef => ThisEnvRead::No,
         }
@@ -774,7 +779,8 @@ impl Op {
             | Self::IncrementNumeric
             | Self::DecrementNumeric
             | Self::Wide
-            | Self::ToNumeric => 0,
+            | Self::ToNumeric
+            | Self::HoldException => 0,
 
             // 1-byte operand (u8 or i8)
             Self::PushI8

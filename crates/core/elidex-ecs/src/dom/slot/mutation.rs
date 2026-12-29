@@ -289,14 +289,29 @@ impl EcsDom {
         self.note_slot_changes(changed);
     }
 
-    fn note_slot_changes(&mut self, changes: Vec<Entity>) {
+    pub(super) fn note_slot_changes(&mut self, changes: Vec<Entity>) {
+        #[cfg(any(test, feature = "fixtures"))]
         if let Some(trace) = &mut self.slot_change_trace {
-            trace.extend(changes);
+            trace.extend_from_slice(&changes);
+        }
+        for slot in changes {
+            self.signal_slots.insert(slot);
         }
     }
 
-    /// Capture ordered signal identities produced synchronously inside one DOM operation.
-    /// No native notifications are retained across operations (VM P4 owns scheduling).
+    /// Whether DOM §4.2.2.5 has signaled a slot since the last snapshot.
+    #[must_use]
+    pub fn has_signal_slots(&self) -> bool {
+        !self.signal_slots.is_empty()
+    }
+
+    /// DOM §4.3 notify mutation observers, steps 4–5, before callbacks.
+    pub fn take_signal_slots(&mut self) -> Vec<Entity> {
+        self.signal_slots.drain(..).collect()
+    }
+
+    /// Capture publications inside an operation, including repeated signals.
+    #[cfg(any(test, feature = "fixtures"))]
     pub fn with_slot_changes<R>(&mut self, op: impl FnOnce(&mut Self) -> R) -> (R, Vec<Entity>) {
         let outer = self.slot_change_trace.replace(Vec::new());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(self)));

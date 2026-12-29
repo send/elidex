@@ -353,10 +353,13 @@ impl PipelineResult {
         {
             let mut ctx = ScriptContext::new(session, dom, document);
             // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-            // assume-bound trait methods (eval / drain_timers), never touching
+            // assume-bound trait methods (run_microtasks / eval / drain_timers), never touching
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
+                    // HTML §13.2.6.4.8, script end tag: checkpoint before script
+                    // preparation. Parsing currently finishes before this batch.
+                    engine.run_microtasks(ctx);
                     for script in scripts {
                         engine.eval(&script.source_for_vm(), ctx);
                     }
@@ -465,18 +468,6 @@ pub(super) fn build_paged_pipeline_at_scale(
     (display, pages)
 }
 
-/// The network handle of a new document: a client of its own at the broker
-/// behind `source`, which only this document reads.
-///
-/// `source` is given up here, so a builder has no other handle to give the
-/// document.
-#[allow(clippy::needless_pass_by_value)]
-fn document_network_handle(
-    source: Rc<elidex_net::broker::NetworkHandle>,
-) -> Rc<elidex_net::broker::NetworkHandle> {
-    Rc::new(source.create_sibling_handle())
-}
-
 // ---------------------------------------------------------------------------
 // Pipeline builders (moved from lib.rs — touch-time 1000-line split, S5-4b F-f)
 // ---------------------------------------------------------------------------
@@ -498,6 +489,7 @@ fn html_with_author_style<'a>(html: &'a str, css: &str) -> std::borrow::Cow<'a, 
 #[must_use]
 pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let activation = crate::DocumentActivation::new(true);
+    let (generation, network_handle) = crate::DocumentInput::offline().into_parts();
     let html = html_with_author_style(html, css);
     let parse_result = parse_progressive_str(html.as_ref());
     for err in &parse_result.errors {
@@ -542,8 +534,9 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     );
 
     let mut result = PipelineResult {
+        retry_source: None,
         pending_initial_scripts: Some(scripts),
-        generation: activation.generation,
+        generation,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -554,7 +547,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         font_db,
         url: None,
         redirected: false,
-        network_handle: Rc::new(elidex_net::broker::NetworkHandle::disconnected()),
+        network_handle,
         cookie_jar: None,
         credentialless: false,
         referrer: None,
@@ -589,8 +582,21 @@ pub(crate) fn build_pipeline_interactive_with_network(
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
 ) -> PipelineResult {
-    let network_handle = document_network_handle(network_handle);
-    let activation = crate::DocumentActivation::new(true);
+    let (input, candidate) = crate::DocumentInput::issue(&network_handle, html);
+    let activation = crate::DocumentActivation::new(true).after_publication();
+    let Ok(html) = candidate else {
+        return crate::document_activation::registration_failure(
+            input,
+            network_handle,
+            Arc::clone(FontDatabase::system()),
+            Some(cookie_jar),
+            viewport,
+            device_facts,
+            activation,
+            None,
+        );
+    };
+    let (generation, network_handle) = input.into_parts();
     let html = html_with_author_style(html, css);
     let parse_result = parse_progressive_str(html.as_ref());
     for err in &parse_result.errors {
@@ -629,8 +635,9 @@ pub(crate) fn build_pipeline_interactive_with_network(
     );
 
     let mut result = PipelineResult {
+        retry_source: None,
         pending_initial_scripts: Some(scripts),
-        generation: activation.generation,
+        generation,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -667,8 +674,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 /// Build a pipeline from HTML, sharing the parent's resources.
 ///
 /// Like [`build_pipeline_interactive`], but uses the provided `font_db` and
-/// `registry` instead of creating fresh instances. The document gets a network
-/// handle of its own, a sibling of `network_handle`.
+/// `registry` instead of creating fresh instances.
 // Mirrors `prepare_script_runtime`: the construction inputs (resources + viewport +
 // device facts) are each distinct values fed straight through to the builder; bundling
 // them into a struct would only move the argument list, not reduce it.
@@ -677,7 +683,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     html: &str,
     url: Option<url::Url>,
     font_db: Arc<FontDatabase>,
-    network_handle: Rc<elidex_net::broker::NetworkHandle>,
+    input: crate::DocumentInput,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
@@ -686,7 +692,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
-    let network_handle = document_network_handle(network_handle);
+    let (generation, network_handle) = input.into_parts();
     let parse_result = parse_progressive_str(html);
     for err in &parse_result.errors {
         eprintln!("HTML parse warning: {err}");
@@ -730,8 +736,9 @@ pub(crate) fn build_pipeline_interactive_shared(
     );
 
     let mut result = PipelineResult {
+        retry_source: None,
         pending_initial_scripts: Some(scripts),
-        generation: activation.generation,
+        generation,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,
@@ -769,7 +776,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 ///
 /// Merges all stylesheets, executes all scripts in document order,
 /// resolves styles, computes layout, and builds the display list. The document
-/// gets a network handle of its own, a sibling of `network_handle`, which loaded it.
+/// consumes the input issued for this load.
 ///
 /// `pre_eval_state` is `Some` on iframe builds (in-process AND the OOP iframe
 /// thread): it installs the sandbox flags / origin / depth on the bridge
@@ -784,7 +791,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_pipeline_from_loaded_for_activation(
     loaded: elidex_navigation::LoadedDocument,
-    network_handle: Rc<elidex_net::broker::NetworkHandle>,
+    input: crate::DocumentInput,
     font_db: Arc<FontDatabase>,
     cookie_jar: Option<Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
@@ -794,7 +801,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> PipelineResult {
-    let network_handle = document_network_handle(network_handle);
+    let (generation, network_handle) = input.into_parts();
     let elidex_navigation::LoadedDocument {
         mut dom,
         document,
@@ -831,8 +838,9 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     );
 
     let mut result = PipelineResult {
+        retry_source: None,
         pending_initial_scripts: Some(scripts),
-        generation: activation.generation,
+        generation,
         display_list: Arc::default(),
         backgrounds: None,
         background_frame: None,

@@ -118,7 +118,7 @@ fn a_first_load_answered_without_a_document_sends_nothing() {
         let (browser, content) = crate::ipc::channel_pair();
         let state = super::load_initial_document(
             super::BrowserChannel::new(content, Box::new(|| {})),
-            status_handle(status, &url(MISSING), &[], ""),
+            &status_handle(status, &url(MISSING), &[], ""),
             Arc::new(elidex_net::CookieJar::new()),
             test_web_storage(),
             &url(MISSING),
@@ -265,5 +265,69 @@ fn a_frame_thread_keeps_its_document_for_an_answer_without_one() {
         assert_eq!(frame.url, Some(url("https://child.example/")), "{status}");
         assert!(!frame.is_destroyed(), "{status}");
         assert!(parent.try_recv().is_err(), "{status}");
+    }
+}
+
+#[test]
+fn only_the_last_adjacent_navigation_fetches_and_a_204_keeps_the_document() {
+    for buffered in [false, true] {
+        let (mut state, browser) = build_test_content_state_with_url("<p>current</p>", base());
+        let generation = state.pipeline.generation;
+        let network = status_handle(204, &url(LAST), &[], "");
+        state.pipeline.network_handle = Rc::clone(&network);
+        let first = BrowserToContent::Navigate(url(FIRST));
+        if buffered {
+            state.deferred_reentrant_messages.push_back(first);
+        } else {
+            browser.send(first).unwrap();
+        }
+        browser.send(BrowserToContent::Navigate(url(LAST))).unwrap();
+        assert!(
+            super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue()
+        );
+        assert_eq!(sent_requests(&network), [format!("GET {LAST}")]);
+        assert_eq!(state.pipeline.generation, generation);
+        assert!(state.deferred_reentrant_messages.is_empty());
+    }
+}
+
+#[test]
+fn an_intervening_message_preserves_both_navigations() {
+    for barrier in [
+        BrowserToContent::Navigate(base().join("#part").unwrap()),
+        BrowserToContent::Navigate(url("mailto:reader@example.com")),
+        BrowserToContent::GoBack,
+        BrowserToContent::GoForward,
+        BrowserToContent::Reload,
+        BrowserToContent::CursorLeft,
+    ] {
+        let (mut state, browser) = build_test_content_state_with_url("<p>current</p>", base());
+        let network = status_handle(204, &url(FIRST), &[], "");
+        state.pipeline.network_handle = Rc::clone(&network);
+        for message in [
+            BrowserToContent::Navigate(url(FIRST)),
+            barrier,
+            BrowserToContent::Navigate(url(LAST)),
+        ] {
+            browser.send(message).unwrap();
+        }
+        assert!(
+            super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue()
+        );
+        assert_eq!(sent_requests(&network), [format!("GET {FIRST}")]);
+        assert!(state.looked_ahead.is_some());
+        assert_eq!(state.channel.len(), 1);
+        for _ in 0..2 {
+            assert!(
+                super::event_loop::pump_turn(&mut state, &mut std::time::Instant::now())
+                    .is_continue()
+            );
+        }
+        let requests = sent_requests(&network);
+        let last = format!("GET {LAST}");
+        assert_eq!(
+            requests.iter().filter(|request| *request == &last).count(),
+            1
+        );
     }
 }

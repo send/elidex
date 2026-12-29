@@ -403,6 +403,7 @@ pub(super) fn mark_roots(
             promise,
             receiver,
             then,
+            script: _,
         } => {
             for id in [promise, receiver, then] {
                 mark_object(*id, obj_marks, work);
@@ -424,7 +425,7 @@ pub(super) fn mark_roots(
             mark_object(*func, obj_marks, work);
         }
         // No GC-traceable payload — the variant references
-        // `VmInner::pending_slot_change_signals` (entity bits, not
+        // the DOM signal slots (entity bits, not
         // ObjectIds) via the dispatch path, not via the queued
         // task itself.
         #[cfg(feature = "engine")]
@@ -543,7 +544,7 @@ pub(super) fn mark_roots(
                 mark_object(*promise_id, obj_marks, work);
                 match outcome {
                     super::super::host::cache::CacheDelivery::Resolve(v)
-                    | super::super::host::cache::CacheDelivery::Reject(v) => {
+                    | super::super::host::cache::CacheDelivery::Reject(v, _) => {
                         mark_value(*v, obj_marks, work);
                     }
                 }

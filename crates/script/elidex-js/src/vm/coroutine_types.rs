@@ -7,7 +7,7 @@
 //! external `vm::value::X` paths continue to work.
 
 use super::frame::CallFrame;
-use super::value::{JsValue, ObjectId, UpvalueId};
+use super::value::{JsValue, ObjectId, ThrowScript, UpvalueId};
 
 /// `[[GeneratorState]]` internal slot.  Tracks where in its lifecycle the
 /// generator is, so `.next()` can reject invalid re-entry (running into
@@ -45,12 +45,17 @@ pub struct GeneratorState {
 /// ECMA-262 §6.2.4. A resumption passed to a generator, or the completion
 /// saved by an active finally (§14.15.3). Normal entry to finally uses
 /// undefined here; script completion values are tracked independently.
+/// The script beside a thrown value is set in a saved completion, and not in a
+/// resumption: that value is thrown anew, by the coroutine.
 #[derive(Clone, Copy, Debug)]
 pub enum FrameCompletion {
     Normal(JsValue),
     Return(JsValue),
-    Throw(JsValue),
+    Throw(JsValue, ThrowScript),
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<FrameCompletion>() == 24);
 
 /// Saved state of a generator's call frame while the generator is paused.
 ///
@@ -157,12 +162,16 @@ pub enum ReactionKind {
 /// - `target` is where the reaction's outcome goes: the derived promise
 ///   (`Capability`), or, for an internal subscriber that observes no
 ///   derived promise, the owner a failed handler call settles (`Internal`).
+/// - `script` is what `VmInner::job_script_for` keeps for `handler`.
 #[derive(Clone, Copy, Debug)]
 pub struct Reaction {
     pub kind: ReactionKind,
     pub handler: Option<ObjectId>,
     pub target: ReactionTarget,
+    pub script: ThrowScript,
 }
+
+const _: () = assert!(size_of::<Reaction>() == 24);
 
 /// Where a promise reaction's outcome goes (plan P0a-1 §5.5).  There is no
 /// "no target" value: every subscription states where a failed handler call

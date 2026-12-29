@@ -13,7 +13,7 @@
 //! exotic.  Stage 4 wires `Memory` / `Table` / `Global` ctors.
 
 use super::super::super::error::VmError;
-use super::super::super::natives_promise::{create_promise, settle_promise};
+use super::super::super::natives_promise::{create_promise, reject_with_error, settle_promise};
 use super::super::super::shape::{self, PropertyAttrs};
 use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
@@ -421,8 +421,7 @@ pub(super) fn native_wasm_compile(
             // per WebIDL §3.2.26 Buffer source types — `compile`
             // rejects with the
             // converted exception value (does NOT wrap in CompileError).
-            let reason = ctx.vm.vm_error_to_thrown(&e);
-            let _ = settle_promise(ctx.vm, promise, true, reason);
+            let _ = reject_with_error(ctx.vm, promise, &e);
             return Ok(JsValue::Object(promise));
         }
     };
@@ -517,8 +516,7 @@ pub(super) fn native_wasm_instantiate(
         ) {
             Ok(b) => b,
             Err(e) => {
-                let reason = ctx.vm.vm_error_to_thrown(&e);
-                let _ = settle_promise(ctx.vm, promise, true, reason);
+                let _ = reject_with_error(ctx.vm, promise, &e);
                 return Ok(JsValue::Object(promise));
             }
         };
@@ -556,8 +554,8 @@ pub(super) fn native_wasm_instantiate(
     let instance_id =
         match super::instance::instantiate_module(ctx, module_id, import_object_arg, None) {
             Ok(id) => id,
-            Err(reason) => {
-                let _ = settle_promise(ctx.vm, promise, true, reason);
+            Err(error) => {
+                let _ = reject_with_error(ctx.vm, promise, &error);
                 return Ok(JsValue::Object(promise));
             }
         };

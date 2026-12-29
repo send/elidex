@@ -89,7 +89,8 @@ struct ContentState {
     /// Phase 2 (`run_deferred_traversals`). CLAUDE.md side-store exception (b)
     /// (browsing-context/session-level state, not a per-entity ECS component).
     traversal_queue: TraversalQueue,
-    /// **Interim reentrancy guard buffer** (Codex PR#469 R4). The SW-fetch wait
+    /// Messages deferred by navigation lookahead and the
+    /// **interim reentrancy guard buffer** (Codex PR#469 R4). The SW-fetch wait
     /// loop in `content/navigation.rs` synchronously re-dispatches non-matching
     /// `BrowserToContent` messages while blocked. If that re-dispatch fires DURING
     /// a Phase-2 traversal apply (the §7.3.1.1 "running nested apply history step"
@@ -104,7 +105,10 @@ struct ContentState {
     /// inherits that turn's Phase-2 apply and R9 bottom drain. This is the bounded
     /// interim guard; the FULL canonical serialization (routing every nav-mutating
     /// step through the traversal queue) is Slice 4.
-    deferred_reentrant_messages: Vec<BrowserToContent>,
+    deferred_reentrant_messages: std::collections::VecDeque<BrowserToContent>,
+    // We read ahead on the channel only after exhausting the deferred queue,
+    // so this message precedes anything deferred subsequently.
+    looked_ahead: Option<BrowserToContent>,
     /// Number of the navigation or traversal that started last
     /// ([`navigation::OngoingNavigation`]).
     last_navigation: u64,
@@ -262,12 +266,13 @@ impl ContentState {
         applied_viewport_seq: u64,
         applied_facts_seq: u64,
     ) -> Self {
-        Self {
+        let mut state = Self {
             channel,
             web_storage,
             nav_controller,
             traversal_queue: TraversalQueue::new(),
-            deferred_reentrant_messages: Vec::new(),
+            deferred_reentrant_messages: std::collections::VecDeque::new(),
+            looked_ahead: None,
             last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
@@ -293,7 +298,9 @@ impl ContentState {
             sent_list: Arc::default(),
             #[cfg(test)]
             picture_sends: 0,
-        }
+        };
+        state.pipeline.run_initial_scripts();
+        state
     }
 
     /// Echo the committed viewport scroll offset to the two JS-observable
@@ -645,15 +652,22 @@ fn content_thread_main(
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     let nh = std::rc::Rc::new(network_handle);
+    let retirement = nh.retirement();
+    if retirement.retired() {
+        return;
+    }
     let pipeline = crate::build_pipeline_interactive_with_network(
         html,
         css,
-        nh,
+        std::rc::Rc::clone(&nh),
         cookie_jar,
         std::sync::Arc::clone(&web_storage),
         viewport,
         snapshot.facts,
     );
+    if retirement.retired() {
+        return;
+    }
     let mut state = ContentState::new(
         channel,
         NavigationController::new(),
@@ -690,7 +704,7 @@ fn content_thread_main_url(
 
     let Some(mut state) = load_initial_document(
         channel,
-        std::rc::Rc::new(network_handle),
+        &std::rc::Rc::new(network_handle),
         cookie_jar,
         web_storage,
         url,
@@ -711,7 +725,7 @@ fn content_thread_main_url(
 /// `LoadedDocument::url`), and `url` for an error document.
 fn load_initial_document(
     channel: BrowserChannel,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &std::rc::Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: &url::Url,
@@ -720,16 +734,14 @@ fn load_initial_document(
     if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
         return None;
     }
-    let loaded = elidex_navigation::receive_document(url, None, &nh)
+    let accepted = elidex_navigation::receive_document(url, None, nh)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
-        .transpose()?
-        .map(|accepted| {
-            elidex_navigation::publish_document(
-                accepted,
-                &nh,
-                elidex_plugin::SandboxingFlagSet::unsandboxed(),
-            )
-        });
+        .transpose()?;
+    let crate::document_activation::PublishedDocument {
+        input,
+        loaded,
+        retry_source,
+    } = crate::document_activation::publish_top_level(nh, accepted)?;
     let failed = loaded.as_ref().err().map(ToString::to_string);
     // Read the cell **after** the blocking load returns, so a resize that landed
     // during the load is observed by construction (the build's `innerWidth`/`@media`
@@ -741,17 +753,18 @@ fn load_initial_document(
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
     // The manifest URL and the entry's URL are read before the builder consumes `loaded`.
-    let (pipeline, entry_url, manifest_url) = match loaded {
+    let (mut pipeline, entry_url, manifest_url) = match loaded {
         Ok(loaded) => {
             let (entry_url, manifest_url) = (loaded.url.clone(), loaded.manifest_url.clone());
-            let mut pipeline = crate::build_pipeline_from_loaded(
+            let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
-                nh,
+                input,
                 font_db,
                 Some(cookie_jar),
                 Some(std::sync::Arc::clone(&web_storage)),
                 viewport,
                 snapshot.facts,
+                crate::DocumentActivation::new(true).after_publication(),
                 // Top-level document: no frame security (URL-derived origin).
                 None,
                 // Initial document load (not a traversal) → no `history.state` seed.
@@ -766,20 +779,26 @@ fn load_initial_document(
                 LoadFailure::from(&e),
                 url.host_str(),
                 font_db,
-                nh,
+                input,
                 std::sync::Arc::new(crate::create_css_property_registry()),
                 Some(cookie_jar),
                 viewport,
                 snapshot.facts,
-                crate::DocumentActivation::new(true),
+                crate::DocumentActivation::new(true).after_publication(),
             );
             (pipeline, url.clone(), None)
         }
     };
 
+    pipeline.retry_source = retry_source;
     let mut nav_controller = NavigationController::new();
     nav_controller.push(entry_url);
 
+    #[cfg(test)]
+    drop(error_document_tests::RETIRE_BEFORE_INSTALL.take());
+    if nh.retirement().retired() {
+        return None;
+    }
     let mut state = ContentState::new(
         channel,
         nav_controller,

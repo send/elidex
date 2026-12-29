@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use super::super::super::natives_promise::{create_promise, settle_promise};
+use super::super::super::natives_promise::{create_promise, reject_with_error, settle_promise};
 use super::super::super::shape::{self, PropertyAttrs};
 use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -235,8 +235,7 @@ fn native_reader_read(
         let err = VmError::type_error(
             "Failed to execute 'read' on 'ReadableStreamDefaultReader': reader is released",
         );
-        let reason = vm.vm_error_to_thrown(&err);
-        let _ = settle_promise(vm, p, true, reason);
+        let _ = reject_with_error(vm, p, &err);
         return Ok(JsValue::Object(p));
     };
 
@@ -356,8 +355,7 @@ fn native_reader_cancel(
         let err = VmError::type_error(
             "Failed to execute 'cancel' on 'ReadableStreamDefaultReader': reader is released",
         );
-        let r = ctx.vm.vm_error_to_thrown(&err);
-        let _ = settle_promise(ctx.vm, p, true, r);
+        let _ = reject_with_error(ctx.vm, p, &err);
         return Ok(JsValue::Object(p));
     };
     Ok(JsValue::Object(do_stream_cancel(ctx.vm, stream_id, reason)))
