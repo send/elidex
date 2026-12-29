@@ -491,7 +491,7 @@ fn content_thread_viewport_resize_updates_scroll() {
     // Drain initial display list.
     let _ = browser.recv_timeout(Duration::from_secs(5)).unwrap();
 
-    // Resize viewport — triggers re_render which calls update_viewport_scroll_dimensions.
+    // Resize viewport — triggers re_render which commits the new sizes.
     // `seq: 1` clears the build's high-water mark (0) so the changed size applies.
     browser
         .send(BrowserToContent::SetViewport {

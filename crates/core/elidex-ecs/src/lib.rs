@@ -13,6 +13,7 @@ mod dom;
 mod fragment_tree;
 mod images;
 mod script_state;
+mod scroll;
 
 pub use elidex_plugin::NavigableId;
 pub use images::{
@@ -70,6 +71,7 @@ pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, 
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
 pub use script_state::ScriptState;
+pub use scroll::{commit_scroll, scroll_offset, WantedScroll};
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;

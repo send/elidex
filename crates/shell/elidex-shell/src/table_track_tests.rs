@@ -4,10 +4,7 @@
 use super::pipeline::build_paged_pipeline;
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_ecs::Entity;
-use elidex_layout::HitTestQuery;
-use elidex_plugin::{
-    EdgeSizes, InlineClientRects, LayoutBox, PageGeometry, Point, Rect, Size, Vector,
-};
+use elidex_plugin::{EdgeSizes, InlineClientRects, LayoutBox, PageGeometry, Point, Rect, Size};
 use elidex_render::{DisplayItem, DisplayList};
 
 /// Two 40px columns and 10px spacing: cells start at x 10 and 60, rows at y 10 and 50.
@@ -442,10 +439,7 @@ fn next_row_does_not_cover_a_spanning_cell() {
         [(GREEN, tall), (GREEN, b), (BLUE, d)]
     );
     for y in [12., 45., 78.] {
-        let hit = p.hit_test(&HitTestQuery {
-            point: Point::new(48., y),
-            scroll: Vector::<f32>::ZERO,
-        });
+        let hit = p.hit_test(Point::new(48., y));
         assert_eq!(hit.map(|h| h.entity), Some(id(&p, "a")), "at y {y}");
     }
 }
@@ -472,10 +466,7 @@ fn a_cell_over_two_columns_draws_its_row_once() {
 fn a_point_in_a_cell_hits_the_cell() {
     let mut p = page(GROUPED, "#a, #d { width: 20px; height: 10px }");
     for (name, (_, cell)) in ["a", "b", "c", "d"].into_iter().zip(four_cells()) {
-        let hit = p.hit_test(&HitTestQuery {
-            point: Point::new(cell.right() - 1., cell.bottom() - 1.),
-            scroll: Vector::<f32>::ZERO,
-        });
+        let hit = p.hit_test(Point::new(cell.right() - 1., cell.bottom() - 1.));
         assert_eq!(hit.map(|h| h.entity), Some(id(&p, name)), "#{name}");
     }
 }

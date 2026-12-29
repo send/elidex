@@ -73,9 +73,10 @@ use elidex_dom_compat::{
 use elidex_ecs::EcsDom;
 use elidex_ecs::Entity;
 use elidex_js::ElidexJsEngine;
+mod page_scroll;
 mod screen;
 mod screen_list;
-use elidex_plugin::{EngineMode, Size, Vector, ViewportOverflow};
+use elidex_plugin::{EngineMode, Size, ViewportOverflow};
 use elidex_render::DisplayList;
 use elidex_script_session::{HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_style::resolve_styles_with_compat;
@@ -314,8 +315,6 @@ pub struct PipelineResult {
     pub caret_visible: bool,
     /// Viewport-level overflow propagated from root/body element.
     pub viewport_overflow: ViewportOverflow,
-    /// Viewport scroll offset synced from content thread before re-render.
-    pub scroll_offset: Vector,
     /// Engine-wide operating mode — the embedder's single mode authority.
     ///
     /// The shell is a browser embedder, so a production session is
@@ -446,12 +445,14 @@ impl PipelineResult {
         self.dom.document_is_visible(self.document)
     }
 
-    fn hit_test(
-        &mut self,
-        query: &elidex_layout::HitTestQuery,
-    ) -> Option<elidex_layout::HitTestResult> {
+    /// What is painted at `point` of the viewport.
+    fn hit_test(&mut self, point: elidex_plugin::Point) -> Option<elidex_layout::HitTestResult> {
         self.dom.prepare_slot_projections();
-        elidex_layout::hit_test_with_scroll(&self.dom, query)
+        let scroll = self.scroll_offset();
+        elidex_layout::hit_test_with_scroll(
+            &self.dom,
+            &elidex_layout::HitTestQuery { point, scroll },
+        )
     }
 
     /// Dispatch a DOM event through the propagation path.
@@ -837,7 +838,8 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 }
 
 /// Re-resolve styles and re-layout, unless the published pass still holds
-/// ([`Screen::current`]), and rebuild the display list. No script runs.
+/// ([`Screen::current`]), settle the scroll offset and rebuild the display list. No script
+/// runs.
 ///
 /// A pass includes transition detection: saves old computed values for entities with
 /// `AnimStyle`, re-resolves styles, compares old vs new values to detect
@@ -846,6 +848,7 @@ pub(crate) fn settle_before_paint(result: &mut PipelineResult) {
 pub(crate) fn paint(result: &mut PipelineResult) {
     let kept = Screen::from(&*result).current(&result.dom, FrameDuties::Done)
         || style_and_layout(result) == LayoutRun::Kept;
+    result.settle_scroll();
     result.rebuild_screen_list();
     #[cfg(not(test))]
     let _ = kept;

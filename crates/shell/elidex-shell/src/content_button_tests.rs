@@ -3,7 +3,6 @@
 use super::test_support::{base, build_test_content_state_with_url, probe_attr, serve_page};
 use super::{event_handlers, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
-use elidex_layout::HitTestQuery;
 use elidex_plugin::{LayoutBox, Point};
 
 fn page(attrs: &str) -> String {
@@ -35,10 +34,7 @@ fn click_button(state: &mut ContentState, script: &str) {
     let point = bounds.center();
     let hit = state
         .pipeline
-        .hit_test(&HitTestQuery {
-            point,
-            scroll: state.viewport_scroll.scroll_offset,
-        })
+        .hit_test(point)
         .expect("hit the centre of the submit button");
     assert_eq!(hit.entity, button);
     event_handlers::handle_click(

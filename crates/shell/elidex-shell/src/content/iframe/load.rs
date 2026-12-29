@@ -387,7 +387,6 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
         handle: IframeHandle::InProcess(Box::new(InProcessIframe {
             pipeline,
             nav_controller: NavigationController::new(),
-            scroll_state: elidex_ecs::ScrollState::default(),
         })),
         // The caller supplies the connection and the loaded attributes.
         navigable: None,

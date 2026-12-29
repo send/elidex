@@ -7,8 +7,7 @@
 use std::sync::Arc;
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_layout::{screen_content_extent, HitTestQuery};
-use elidex_plugin::{LayoutBox, Point, Vector};
+use elidex_plugin::{LayoutBox, Overflow, Point, Vector};
 
 use super::ContentState;
 
@@ -27,7 +26,6 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
     let refreshed = state.refresh_backgrounds();
     let vp = state.pipeline.viewport_overflow;
     // Early exit if viewport doesn't allow scrolling on any axis.
-    // Per-axis checks happen in apply_viewport_scroll.
     if !vp.allows_scroll() {
         if refreshed {
             state.send_picture();
@@ -35,33 +33,31 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         return;
     }
 
-    let so = state.viewport_scroll.scroll_offset;
-    let query = HitTestQuery { point, scroll: so };
-    let hit = state.pipeline.hit_test(&query);
+    let so = state.pipeline.scroll_offset();
+    #[allow(clippy::cast_possible_truncation)] // render space is f32
+    let moved = |on: Overflow, at, by| {
+        at + if on.is_scroll_container() {
+            by as f32
+        } else {
+            0.
+        }
+    };
+    let wanted = Vector::new(
+        moved(vp.overflow_x, so.x, delta.x),
+        moved(vp.overflow_y, so.y, delta.y),
+    );
+    let hit = state.pipeline.hit_test(point);
     let target = hit.map_or(ScrollTarget::Viewport, |h| {
         find_scroll_target(&state.pipeline.dom, h.entity)
     });
 
     let consumed = match target {
-        ScrollTarget::Viewport => apply_viewport_scroll(
-            state,
-            delta,
-            vp.overflow_x.is_scroll_container(),
-            vp.overflow_y.is_scroll_container(),
-        ),
+        ScrollTarget::Viewport => state.pipeline.commit_page_scroll(Some(wanted)),
     };
 
     if consumed {
-        // Echo the committed offset to the JS-observable consumers
-        // (`window.scrollX`/`scrollY` + the document-root `ScrollState` that
-        // `getBoundingClientRect` reads) through the shared chokepoint — the
-        // same sink `re_render` uses. This fast path skips `re_render`, so
-        // without the echo `scrollX`/`scrollY` and `getBoundingClientRect`
-        // would stay stale after user wheel scrolling until an unrelated render.
-        state.echo_viewport_scroll();
         state.wheel_scrolled = true;
-        let new_offset = state.viewport_scroll.scroll_offset;
-        state.pipeline.scroll_offset = new_offset;
+        let new_offset = state.pipeline.scroll_offset();
         // `build_display_list_with_scroll` only emits the
         // `PushScrollOffset`/`PopScrollOffset` wrapper for a NON-zero offset, so
         // the first scroll away from 0 (the display list was last built at offset
@@ -96,53 +92,6 @@ fn find_scroll_target(dom: &EcsDom, hit_entity: Entity) -> ScrollTarget {
     ScrollTarget::Viewport
 }
 
-/// Apply scroll delta to the viewport `ScrollState`. Returns `true` if scroll changed.
-fn apply_viewport_scroll(
-    state: &mut ContentState,
-    delta: Vector<f64>,
-    can_scroll_x: bool,
-    can_scroll_y: bool,
-) -> bool {
-    let (dx, dy) = (delta.x, delta.y);
-    let old = state.viewport_scroll.scroll_offset;
-    if can_scroll_x {
-        #[allow(clippy::cast_possible_truncation)]
-        let dx_f32 = dx as f32;
-        debug_assert!(
-            dx_f32.is_finite(),
-            "scroll delta x must be finite after cast"
-        );
-        state.viewport_scroll.scroll_offset.x += dx_f32;
-    }
-    if can_scroll_y {
-        #[allow(clippy::cast_possible_truncation)]
-        let dy_f32 = dy as f32;
-        debug_assert!(
-            dy_f32.is_finite(),
-            "scroll delta y must be finite after cast"
-        );
-        state.viewport_scroll.scroll_offset.y += dy_f32;
-    }
-    state.viewport_scroll.clamp_scroll();
-    let new = state.viewport_scroll.scroll_offset;
-    (new.x - old.x).abs() > f32::EPSILON || (new.y - old.y).abs() > f32::EPSILON
-}
-
-/// Update `viewport_scroll` dimensions after re-render.
-///
-/// Should be called after `re_render()` completes layout, so that
-/// `LayoutBox` values reflect the current content size.
-pub(super) fn update_viewport_scroll_dimensions(state: &mut ContentState) {
-    let extent = screen_content_extent(&state.pipeline.dom);
-    state.viewport_scroll.client_size.width = state.pipeline.viewport.width;
-    state.viewport_scroll.client_size.height = state.pipeline.viewport.height;
-    state.viewport_scroll.scroll_size.width =
-        extent.width.max(state.viewport_scroll.client_size.width);
-    state.viewport_scroll.scroll_size.height =
-        extent.height.max(state.viewport_scroll.client_size.height);
-    state.viewport_scroll.clamp_scroll();
-}
-
 /// Convert a persisted session-history `scroll_position` — `(x, y)` in CSS px,
 /// stored as `f64` on the `HistoryEntry` — into a viewport scroll offset for
 /// restoration (HTML §7.4.6.2 step 7.4.4 for an existing document or
@@ -174,8 +123,8 @@ pub(crate) fn scroll_offset_from_position((x, y): (f64, f64)) -> elidex_plugin::
 /// horizontally, in which case it scrolls the minimum to reveal the nearer edge
 /// (so an already-visible target on a wide page is NOT yanked sideways). `current`
 /// is the pre-nav scroll offset and `viewport_width` the client width, both for
-/// the inline visibility test. The caller applies + clamps the result through the
-/// post-layout `re_render` scroll seam (application currency, §6.4). This function
+/// the inline visibility test. The caller hands the result to
+/// [`crate::PipelineResult::want_scroll`], which clamps it after the layout. This function
 /// only resolves geometry from the DOM + layout, so it is engine-independent (the
 /// Layering mandate keeps scroll-resolution out of `vm/host/`). The focusing steps
 /// (§7.4.6.4 step 3.6) are deferred (§10-D2) — this lands the scroll only.
@@ -296,6 +245,7 @@ fn inline_nearest(target_left: f32, target_width: f32, current_x: f32, viewport_
 #[cfg(test)]
 mod tests {
     use elidex_ecs::ScrollState;
+    use elidex_layout::screen_content_extent;
     use elidex_plugin::{Overflow, ViewportOverflow};
 
     use crate::content::test_support::build_test_content_state;
@@ -367,7 +317,7 @@ mod tests {
     #[test]
     fn viewport_scroll_no_change_overflow_hidden() {
         // When overflow is Hidden, allows_scroll is false so handle_wheel
-        // returns early. Test that apply_viewport_scroll respects axis flags.
+        // returns early. Here: a clamp alone moves nothing.
         let mut scroll = ScrollState::new(1024.0, 2000.0, 1024.0, 768.0);
         let old_y = scroll.scroll_offset.y;
         // Simulate: can_scroll_y = false
@@ -403,7 +353,7 @@ mod tests {
     #[test]
     fn content_height_empty_dom() {
         let dom = elidex_ecs::EcsDom::new();
-        let height = super::screen_content_extent(&dom).height;
+        let height = screen_content_extent(&dom).height;
         assert!((height).abs() < f32::EPSILON);
     }
 
@@ -411,7 +361,7 @@ mod tests {
     fn content_height_single_block() {
         let (state, _browser) =
             build_test_content_state("<div></div>", "body {margin:0} div {height:500px}");
-        let height = super::screen_content_extent(&state.pipeline.dom).height;
+        let height = screen_content_extent(&state.pipeline.dom).height;
         assert!((height - 500.0).abs() < f32::EPSILON);
     }
 
@@ -420,7 +370,7 @@ mod tests {
         let (mut state, _browser) = build_test_content_state(html, PAGE_CSS);
         run(&mut state, script);
         state.page_changed();
-        super::screen_content_extent(&state.pipeline.dom).height
+        screen_content_extent(&state.pipeline.dom).height
     }
 
     fn run(state: &mut ContentState, script: &str) {
@@ -442,16 +392,13 @@ mod tests {
         state.page_changed();
         for delta in [13., 47., 10000.] {
             super::handle_wheel(&mut state, Vector::new(0., delta), Point::new(5., 5.));
-            let offset = state.viewport_scroll.scroll_offset;
+            let offset = state.pipeline.scroll_offset();
             let p = &state.pipeline;
             let fresh = build_display_list_with_scroll(&p.dom, &p.font_db, p.caret_visible, offset);
             assert_eq!(format!("{:?}", p.display_list), format!("{fresh:?}"));
         }
         let p = &state.pipeline;
-        assert_eq!(
-            state.viewport_scroll.scroll_offset.y,
-            5000. - p.viewport.height
-        );
+        assert_eq!(state.pipeline.scroll_offset().y, 5000. - p.viewport.height);
         let layers: Vec<_> = p
             .display_list
             .ungrouped_items()
@@ -475,13 +422,13 @@ mod tests {
         state.page_changed();
         let max = 1200.0 - state.pipeline.viewport.height;
         assert!(max > 0.0);
-        assert!((state.viewport_scroll.scroll_offset.y - max).abs() < f32::EPSILON);
+        assert!((state.pipeline.scroll_offset().y - max).abs() < f32::EPSILON);
         run(
             &mut state,
             "window.kept = document.getElementById('last'); kept.remove()",
         );
         state.page_changed();
-        assert!(state.viewport_scroll.scroll_offset.y.abs() < f32::EPSILON);
+        assert!(state.pipeline.scroll_offset().y.abs() < f32::EPSILON);
         run(&mut state, "if (scrollY !== 0) throw Error(scrollY)");
     }
 

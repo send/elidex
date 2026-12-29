@@ -2,7 +2,6 @@
 
 use std::thread::JoinHandle;
 
-use elidex_ecs::ScrollState;
 use elidex_navigation::NavigationController;
 use elidex_plugin::SecurityOrigin;
 use elidex_render::PictureUpdate;
@@ -119,8 +118,6 @@ pub struct InProcessIframe {
     pub pipeline: PipelineResult,
     /// Independent navigation history for this iframe.
     pub nav_controller: NavigationController,
-    /// Independent scroll state for this iframe's viewport.
-    pub scroll_state: ScrollState,
 }
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.
