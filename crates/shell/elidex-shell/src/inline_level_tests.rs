@@ -27,12 +27,24 @@ fn rect(p: &PipelineResult, name: &str) -> Rect {
 /// Where the painted text run of `glyphs` glyphs starts.
 #[track_caller]
 fn text_start(p: &PipelineResult, glyphs: usize) -> Point {
+    text_start_in_group(p, glyphs, &[])
+}
+
+#[track_caller]
+fn text_start_in_group(p: &PipelineResult, glyphs: usize, expected: &[f32]) -> Point {
     let starts: Vec<Point> = p
         .display_list
-        .ungrouped_items()
-        .filter_map(|item| match item {
-            DisplayItem::Text { glyphs: run, .. } if run.len() == glyphs => Some(run[0].position),
-            _ => None,
+        .grouped_items()
+        .filter_map(|(item, groups)| {
+            if expected.is_empty() || matches!(item, DisplayItem::Text { .. }) {
+                assert_eq!(groups, expected);
+            }
+            match item {
+                DisplayItem::Text { glyphs: run, .. } if run.len() == glyphs => {
+                    Some(run[0].position)
+                }
+                _ => None,
+            }
         })
         .collect();
     assert_eq!(starts.len(), 1, "one run of {glyphs} glyphs: {starts:?}");
@@ -279,8 +291,9 @@ fn direct_text_gaps_count_boundaries_before_filtering() {
                         .unwrap()
                         .union_border_boxes(key)
                         .is_none());
-                    let x = text_start(&p, 2).x;
-                    assert!(x > text_start(&p, 1).x);
+                    let expected: &[f32] = if stacking.is_empty() { &[] } else { &[0.8] };
+                    let x = text_start_in_group(&p, 2, expected).x;
+                    assert!(x > text_start_in_group(&p, 1, expected).x);
                     x
                 };
                 assert_near(measure(10) - measure(0), gaps * 10.);
@@ -406,7 +419,8 @@ fn direct_text_form_feed_takes_a_slot_but_preformatted_spaces_do_not() {
 }
 
 #[test]
-fn direct_text_shrink_to_fit_includes_padding_once() {
+fn direct_text_link_size_and_hit_area() {
+    let mut unpadded = None;
     for display in [
         "inline-flex",
         "inline-grid",
@@ -423,8 +437,19 @@ fn direct_text_shrink_to_fit_includes_padding_once() {
             assert_near(text_start(&p, 4).x, link.origin.x + padding);
             let hit = elidex_layout::hit_test(&p.dom, link.center()).unwrap();
             assert_eq!(hit.entity, p.dom.find_by_id(p.document, "link").unwrap());
+            if display.starts_with("inline") {
+                assert!(text_start(&p, 1).x < link.origin.x);
+                assert!(text_start(&p, 2).x >= link.origin.x + link.size.width - 0.01);
+            }
             link.size.width
         };
-        assert_near(measure(4.) - measure(0.), 8.);
+        let width = measure(0.);
+        assert!(width > 0.);
+        assert_near(width, *unpadded.get_or_insert(width));
+        let padded = measure(4.);
+        // The float width still uses max_content_width (intrinsic plan §8).
+        if display.starts_with("inline") {
+            assert_near(padded - width, 8.);
+        }
     }
 }
