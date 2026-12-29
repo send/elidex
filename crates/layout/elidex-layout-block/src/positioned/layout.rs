@@ -11,7 +11,7 @@ use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
-    resolve_padding, sanitize_border, try_get_style, LayoutInput, SizeOrigin, MAX_LAYOUT_DEPTH,
+    resolve_padding, sanitize_border, try_get_style, LayoutInput, SizeOrigin,
 };
 
 use super::constraints::{
@@ -32,7 +32,7 @@ pub fn layout_positioned_children(
     static_positions: &HashMap<Entity, Point>,
     env: &crate::LayoutEnv<'_>,
 ) {
-    if env.depth >= MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(env.depth) {
         return;
     }
     let (abs_children, fixed_children) = super::collect_positioned_descendants(dom, entity);

@@ -123,7 +123,7 @@ pub(crate) fn max_content_width(
     font_db: &elidex_text::FontDatabase,
     depth: u32,
 ) -> f32 {
-    if depth >= crate::MAX_LAYOUT_DEPTH {
+    if crate::limit::reached(depth) {
         return 0.0;
     }
     let style = crate::get_style(dom, entity);

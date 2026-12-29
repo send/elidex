@@ -25,7 +25,7 @@ pub(crate) use crate::LayoutInput;
 #[cfg(test)]
 pub(crate) use elidex_plugin::Rect;
 
-use crate::{sanitize, try_get_style, MAX_LAYOUT_DEPTH};
+use crate::{sanitize, try_get_style};
 
 pub use column::{column_of, fragment_flow, prepare_parents_in_columns, ColumnPart, ColumnPlace};
 pub(crate) use layout::descendant_shift;
@@ -221,7 +221,7 @@ fn collect_inner(
     fixed: &mut Vec<Entity>,
     depth: u32,
 ) {
-    if depth >= MAX_LAYOUT_DEPTH || crate::helpers::is_replaced(dom, parent) {
+    if crate::limit::reached(depth) || crate::helpers::is_replaced(dom, parent) {
         return;
     }
     for child in positioned_children(dom, parent) {

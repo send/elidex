@@ -188,6 +188,7 @@ impl Published {
     /// and its row in [`Inputs`] compares it. Its pixels are read only by the paint.
     fn layout_inputs_hold(&self, dom: &EcsDom, screen: &Screen) -> bool {
         dom.published_screen_generation() == Some(self.generation)
+            && !elidex_layout::can_extend_layout(dom, screen.document)
             && dom.generated_revision() == self.generated
             && screen.viewport == self.screen.viewport
             && screen.mode == self.screen.mode

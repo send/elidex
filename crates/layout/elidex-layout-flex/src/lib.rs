@@ -7,7 +7,7 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
     horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, EmptyContainerParams,
-    FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
+    FormattingDispatch, LayoutInput,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
@@ -373,7 +373,7 @@ pub fn layout_flex(
 
     // --- Early return for empty containers ---
     let children = elidex_layout_block::composed_children_flat(dom, entity);
-    if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
+    if children.is_empty() || elidex_layout_block::limit::reached(depth) {
         let layout_box = elidex_layout_block::empty_container_box(
             dom,
             entity,
