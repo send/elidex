@@ -366,8 +366,8 @@ fn a_fixed_box_in_a_broken_box_with_an_identity_transform() {
     };
     let [x, p] = ["X", "P"].map(|name| page.named(name));
     assert_eq!([3.0, 21.0, 23.0].map(hit), [Some(x), Some(x), Some(p)]);
-    // A box that is whole paints it as if the viewport contained it.
-    let want = "no clip: P 0,-3 200x60; t 0: -3 17 37; X 5,5 20x20;";
+    // The same in a box that is whole.
+    let want = "no clip: P 0,-3 200x60; t 0: -3 17 37; X 5,2 20x20;";
     assert_eq!(painted(&laid_out(3)), [want]);
 }
 

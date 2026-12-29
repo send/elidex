@@ -324,9 +324,9 @@ impl Page {
         node.map_or("-", |node| if node.0 == "M" { "-" } else { &node.0 })
     }
 
-    /// Hit testing finds at each point the box whose background is on top there. It reads no
-    /// clip; and a box that has no background in the display list, as a plain inline one,
-    /// stands for the box around it.
+    /// Hit testing finds at each point the box whose background is on top there, as far as its
+    /// clip shows it (CSS 2 §11.1.1). A box that has no background in the display list, as a
+    /// plain inline one, stands for the box around it.
     fn wrong_hits(&self, painted: &[Painted]) -> Vec<String> {
         let painted: Vec<_> = painted
             .iter()

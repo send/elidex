@@ -17,17 +17,6 @@ fn relative(more: &str) -> Tree {
     x(&format!("position:relative;{WIDE};{more}"))
 }
 
-/// What is painted, cut to what is seen of it.
-fn seen(page: &Page) -> Vec<Painted> {
-    let mut painted = page.paint();
-    for item in &mut painted {
-        if let Some(clip) = item.clip {
-            item.rect = intersection(item.rect, clip);
-        }
-    }
-    painted
-}
-
 /// `content` in `U`, which contains absolute boxes and is behind everything.
 fn check(what: &str, content: Tree, points: &[(f32, f32, &str)]) -> Page {
     let under = "position:relative;width:200px;height:200px";
@@ -41,7 +30,7 @@ fn check_in(what: &str, css: &str, content: Tree, points: &[(f32, f32, &str)]) -
         .map(|&(x, y, _)| (x, y, page.hit(x, y)))
         .collect();
     assert_eq!(got, points, "{what}");
-    let wrong = page.wrong_hits(&seen(&page));
+    let wrong = page.wrong_hits(&page.paint());
     assert!(wrong.is_empty(), "{what}: {wrong:#?}");
     page
 }
