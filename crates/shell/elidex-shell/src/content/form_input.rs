@@ -123,7 +123,7 @@ pub(super) fn dispatch_input_event_typed(
 /// Handle implicit form submission (Enter on text input/password).
 ///
 /// Per HTML §4.10.22.3 (form submission algorithm; the implicit-Enter
-/// trigger is §4.10.22.2): finds the form ancestor, dispatches a "submit"
+/// trigger is §4.10.22.2): finds the form owner, dispatches a "submit"
 /// event, and if not prevented, runs the method-dispatched submission.
 ///
 /// Sandbox `allow-forms` enforcement: if this document is inside a sandboxed
@@ -135,7 +135,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
     if !state.pipeline.runtime.forms_allowed() {
         return;
     }
-    let Some(form_entity) = elidex_form::find_form_ancestor(&state.pipeline.dom, target) else {
+    let Some(form_entity) = elidex_form::resolve_form_owner(&state.pipeline.dom, target) else {
         return;
     };
 
@@ -288,10 +288,8 @@ fn execute_submission(
 
 /// Reset button path. HTML §4.10.23 fires a bubbling, cancelable reset
 /// event and runs the controls' reset algorithms only if it was not canceled.
-/// The ancestor lookup can miss a button's external form owner
-/// (`#11-form-owner-ecs-component`).
 pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
-    let Some(form_entity) = elidex_form::find_form_ancestor(&state.pipeline.dom, target) else {
+    let Some(form_entity) = elidex_form::resolve_form_owner(&state.pipeline.dom, target) else {
         return;
     };
 
@@ -305,6 +303,29 @@ pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
             state.pipeline.deliver_records_and_drain(&records);
         }
     }
+}
+
+/// The control that a press on `hit` acts on: the `<button>` that `hit` is in, unless an
+/// element that a press acts on is nearer (DOM §2.9 *dispatch* picks the nearest element
+/// with activation behavior), otherwise `hit` itself.
+pub(super) fn pressed_control(dom: &elidex_ecs::EcsDom, hit: Entity) -> Entity {
+    std::iter::successors(Some(hit), |&e| dom.get_parent(e))
+        .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
+        .find(|&e| is_pressable(dom, e))
+        .filter(|&e| dom.has_tag(e, "button"))
+        .unwrap_or(hit)
+}
+
+/// Whether a press acts on `element` itself and not on an element around it.
+fn is_pressable(dom: &elidex_ecs::EcsDom, element: Entity) -> bool {
+    let is = |tag| dom.has_tag(element, tag);
+    dom.is_html_namespace(element)
+        && (["button", "input", "label", "select"].into_iter().any(is)
+            || ((is("a") || is("area")) && dom.has_attribute(element, "href"))
+            || (is("summary")
+                && dom
+                    .get_parent(element)
+                    .is_some_and(|parent| dom.has_tag(parent, "details"))))
 }
 
 /// Walk up ancestors to find a `<label>` element.

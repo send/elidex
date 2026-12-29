@@ -137,8 +137,9 @@ fn silence_guard_and_late_start_are_distinct() {
     assert!(t.expire(before_guard(29)).is_empty());
     let assigned = before_guard(31);
     t.apply(FetchEvent::Started(id, assigned));
-    assert_eq!(t.deadline(), Some(before_guard(1)));
-    assert_eq!(t.expire(before_guard(1)), [0]);
+    assert_eq!(t.deadline(), Some(assigned + Duration::from_secs(60)));
+    assert!(t.expire(assigned + Duration::from_secs(59)).is_empty());
+    assert_eq!(t.expire(assigned + Duration::from_secs(60)), [0]);
     assert!(t.apply(FetchEvent::NotStarted(id)).is_none());
     assert!(t.submit(&main, 1, page()));
     assert!(t.submit(&main, 2, page()));
@@ -391,7 +392,7 @@ fn a_queued_reply_beats_expiry_and_terminal_events_are_idempotent() {
 }
 
 #[test]
-fn a_wait_for_connection_uses_the_original_response_deadline() {
+fn a_wait_for_connection_preserves_time_for_the_sixth_image() {
     let _serial = cpu::serial();
     // Six HTTP/1.1 connections. A peer holds one for 20 s, the five
     // others return at 16 s. The sixth 16 s image cannot finish by 30 s.
@@ -419,11 +420,11 @@ fn a_wait_for_connection_uses_the_original_response_deadline() {
     let last = t.id_for(6);
     t.apply(FetchEvent::Started(last, start + seconds(16)));
     assert!(t.expire(start + seconds(20)).is_empty());
-    assert_eq!(t.expire(start + seconds(30)), [5]);
+    assert!(t.expire(start + seconds(30)).is_empty());
+    assert!(t.expire(start + seconds(32)).is_empty());
     assert!(t
         .apply(FetchEvent::Response(ids[5], response(page(), 200, png()).1))
-        .is_none());
-    assert!(t.expire(start + seconds(32)).is_empty());
+        .is_some());
     assert_eq!(
         t.apply(FetchEvent::Response(last, response(page(), 200, png()).1))
             .unwrap()
@@ -518,7 +519,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
         let id = driver.transport.id_for(row);
         tx.send(FetchEvent::Started(
             id,
-            Instant::now().checked_sub(Duration::from_secs(31)).unwrap(),
+            Instant::now().checked_sub(Duration::from_secs(61)).unwrap(),
         ))
         .unwrap();
     }
@@ -668,7 +669,7 @@ fn expiry_snapshot_settles_one_row_per_operation() {
     driver.events = Some(rx);
     let base = page();
     let mut parsed = Parsed::new(Entity::DANGLING, &base, &[]);
-    let at = Instant::now().checked_sub(Duration::from_secs(31)).unwrap();
+    let at = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
     for row in 0..3 {
         assert!(driver.transport.submit(&main, row, page()));
         driver.positions += 1;
@@ -888,4 +889,114 @@ fn retired_document_does_not_return_a_pending_attempt() {
         .unwrap()
         .is_some());
     process.shutdown();
+}
+
+fn ordinary_request_expires(main: &elidex_net::broker::NetworkHandle, url: Url, limit: Duration) {
+    let ordinary = main.subscribe_fetches(limit).unwrap();
+    let id = ordinary
+        .submit(crate::loader::make_get_request(url), None)
+        .unwrap();
+    assert!(matches!(ordinary.recv_timeout(limit), Ok(FetchEvent::Started(key, _)) if key == id));
+    assert!(
+        matches!(ordinary.recv_timeout(limit), Ok(FetchEvent::Response(key, Err(_))) if key == id)
+    );
+}
+
+#[test]
+fn staged_image_precedes_expiry_and_is_released_on_root_end() {
+    use elidex_net::{broker::spawn_network_process, NetClient, NetClientConfig, TransportConfig};
+    use std::io::{Read, Write};
+    let _serial = cpu::serial();
+    let limit = Duration::from_secs(10);
+    let process = spawn_network_process(NetClient::with_config(NetClientConfig {
+        transport: TransportConfig {
+            allow_private_ips: true,
+            request_timeout: Duration::ZERO,
+            ..Default::default()
+        },
+        ..Default::default()
+    }));
+    for (silent, retire) in [(false, false), (true, false), (false, true)] {
+        let (root, main) = process.create_root();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: Url = format!("http://{}/", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        ordinary_request_expires(&main, url.clone(), limit);
+        let (tx, connections) = crossbeam_channel::unbounded();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(limit)).unwrap();
+                assert!(socket.read(&mut [0; 1024]).unwrap() > 0);
+                tx.send(socket).unwrap();
+            }
+        });
+        let mut dom = EcsDom::new();
+        let mut driver = Driver::new(main.retirement());
+        driver.rows = std::mem::take(&mut test_driver(&mut dom, &["a", "b"]).rows);
+        driver.manual = true;
+        driver.positions = 2;
+        driver.transport.subscription = Some(main.subscribe_fetches(limit).unwrap().into_images());
+        let mut submit = |driver: &mut Driver, row, consume| {
+            assert!(driver.transport.submit(&main, row, url.clone()));
+            let id = driver.transport.id_for(row);
+            let socket = connections.recv_timeout(limit).unwrap();
+            if consume {
+                let notice = driver.receive(false).unwrap();
+                assert!(
+                    matches!(&notice,Notice::Fetch(FetchEvent::Started(actual,_)) if *actual==id)
+                );
+                driver.apply(&mut dom, notice);
+            }
+            (id, socket)
+        };
+        let (a, mut first) = submit(&mut driver, 0, true);
+        let hold = driver
+            .transport
+            .subscription
+            .as_ref()
+            .unwrap()
+            .hold_response(a);
+        let second = (!silent).then(|| submit(&mut driver, 1, true));
+        let bytes = png();
+        write!(
+            first,
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        )
+        .unwrap();
+        first.write_all(&bytes).unwrap();
+        let (body, flush) = hold();
+        let (b, _socket) = second.unwrap_or_else(|| submit(&mut driver, 1, false));
+        server.join().unwrap();
+        assert_eq!(body, bytes);
+        assert!(driver.receive(false).is_none());
+        driver.transport.force_expiry(a, false);
+        driver.transport.force_expiry(b, silent);
+        let base = page();
+        let mut input = Parsed::new(Entity::DANGLING, &base, &[]);
+        driver.step(&mut dom, &main, &mut input, 1);
+        assert_eq!(driver.failures.len(), 1);
+        assert_eq!(driver.failures[0].0, 1);
+        assert_eq!(driver.transport.subscription.is_none(), silent);
+        if !silent {
+            assert_eq!(driver.transport.cancelled, [b]);
+        }
+        assert!(!body.is_unique());
+        assert!(driver.tasks.is_empty());
+        if retire {
+            root.end();
+            assert!(body.is_unique());
+            driver
+                .jobs
+                .stage((0, response(page(), 200, body.clone()).1));
+            assert!(body.is_unique());
+        } else {
+            driver.step(&mut dom, &main, &mut input, 1);
+            assert_eq!(driver.tasks.len(), 1);
+            assert_eq!(driver.tasks[0].row, 0);
+        }
+        flush();
+    }
 }

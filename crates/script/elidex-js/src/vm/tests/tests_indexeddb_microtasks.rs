@@ -523,3 +523,39 @@ fn commit_on_inactive_transaction_throws_invalid_state() {
         );
     });
 }
+
+#[test]
+fn object_listener_getter_errors_run_the_callback_checkpoint() {
+    for (body, reports) in [
+        ("throw new Error('x');", 1),
+        ("return 1;", 1),
+        (
+            "return function() { if (this === obj) log.push('call'); };",
+            0,
+        ),
+    ] {
+        with_vm(|vm| {
+            open_seeded(vm);
+            let ((), count) = count_reports(|| {
+                vm.eval(&format!(
+                    "const r = db.transaction('s').objectStore('s').get(1);
+                     const obj = {{get handleEvent() {{
+                         log.push('get');
+                         Promise.resolve().then(() => log.push('microtask'));
+                         {body}
+                     }}}};
+                     r.addEventListener('success', obj);
+                     r.addEventListener('success', () => log.push('second'));"
+                ))
+                .unwrap();
+            });
+            let expected = if reports == 0 {
+                "get,call,microtask,second"
+            } else {
+                "get,microtask,second"
+            };
+            assert_eq!(eval_string(vm, "log.join(',')"), expected, "{body}");
+            assert_eq!(count, reports, "{body}");
+        });
+    }
+}

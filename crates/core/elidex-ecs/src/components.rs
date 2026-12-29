@@ -225,7 +225,9 @@ pub struct TextContent(pub DomString);
 // and same shape as `inline_style` below; re-exported so `components::InlineFlow`
 // (and friends) still resolve.
 mod inline_flow;
-pub use inline_flow::{ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment};
+pub use inline_flow::{
+    ColumnFlowSlice, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment, NonAtomicInlineBox,
+};
 
 // `InlineStyle` (the CSSOM inline-declaration block) lives in its own
 // submodule to keep this shared component-definition file under the

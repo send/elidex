@@ -14,6 +14,11 @@
 // reason; only `use super::*` is ruled out here, by clippy's `wildcard_imports`.)
 use hecs::Entity;
 
+/// Layout placed this element as a non-atomic inline box (CSS Display 3 §A).
+/// This pass output includes single-line boxes without per-line rectangles.
+#[derive(Clone, Copy, Debug)]
+pub struct NonAtomicInlineBox;
+
 /// Persisted collapsed + positioned inline runs for one render-run GROUP within an
 /// inline formatting context (CSS 2 §9.4.2) — not one per IFC. `LinePacker` buckets
 /// `flow_lines` per group, and a relatively-positioned or sticky subtree gets its own

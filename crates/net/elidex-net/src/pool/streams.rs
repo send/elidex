@@ -90,7 +90,7 @@ impl Flow {
             if self.reserve() {
                 return budget.leave();
             }
-            budget.start();
+            budget.start()?;
             if self.ended()
                 || tokio::select! {
                     error = budget.timer() => return Err(error),

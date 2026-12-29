@@ -67,7 +67,8 @@ mod visits;
 mod work;
 
 pub use admission::{
-    FetchEvent, FetchSubscription, PendingSubscription, RegistrationError, SendFailed,
+    FetchEvent, FetchSubscription, ImageSubscription, PendingSubscription, RegistrationError,
+    SendFailed,
 };
 pub use buffered::RealtimeBatch;
 pub use handle::{
@@ -119,6 +120,7 @@ enum BrokerRequest {
         Request,
         Option<std::time::Instant>,
         Option<cancel::Blocking>,
+        bool, // Separate image transfer and pool wait deadlines.
     ),
     Open(RendererToNetwork, Box<realtime::Completion>),
     Message(RendererToNetwork),

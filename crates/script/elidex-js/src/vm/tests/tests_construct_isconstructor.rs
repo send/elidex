@@ -429,6 +429,123 @@ fn t_messages() {
     assert_rows("T-MSG", &rows);
 }
 
+/// Every global interface object with no constructor operation, in a Window
+/// and in both workers, is valid class heritage; the object, a class over it and
+/// a bound form of it throw when constructed (WebIDL §3.7.1 step 1.1).
+#[cfg(feature = "engine")]
+#[test]
+fn an_interface_without_a_constructor_is_a_constructor_that_throws() {
+    use super::super::test_helpers::eval_str;
+    use super::super::value::{CallShape, ObjectKind, PropertyKey};
+    use super::tests_worker::{with_service_worker_vm, with_worker_vm, WORKER_URL};
+    use super::tests_worker_parent::with_main_vm;
+
+    fn check(vm: &mut Vm) -> (Vec<String>, Vec<String>) {
+        let global = vm.inner.global_object;
+        let names: Vec<String> = eval_str(
+            vm,
+            "Object.getOwnPropertyNames(globalThis).filter((n) => /^[A-Z]\\w*$/.test(n)).join()",
+        )
+        .split(',')
+        .map(str::to_owned)
+        .collect();
+        let mut checked = Vec::new();
+        let mut failures = Vec::new();
+        for name in names {
+            let key = PropertyKey::String(vm.inner.strings.intern(&name));
+            let Ok(JsValue::Object(id)) = vm.inner.get_property_value(global, key) else {
+                continue;
+            };
+            if !matches!(&vm.inner.get_object(id).kind, ObjectKind::NativeFunction(nf)
+                if matches!(nf.shape, CallShape::IllegalConstructor))
+            {
+                continue;
+            }
+            let got = eval_str(
+                vm,
+                &format!(
+                    "(() => {{ const I = globalThis.{name}; const t = (f) => {{ \
+                       try {{ f(); return 'no throw'; }} \
+                       catch (e) {{ return e instanceof TypeError ? e.message : 'other'; }} }}; \
+                     class X extends I {{}} class Y extends I {{ constructor() {{ super(); }} }} \
+                     class Z extends I {{ constructor() {{ return {{}}; }} }} \
+                     const all = [() => new I(), () => I(), () => new X(), () => new Y(), \
+                                  () => new (I.bind(null))()].map(t); \
+                     return [new Set(all).size, all[0], typeof new Z(), \
+                             Object.getPrototypeOf(X.prototype) === I.prototype].join('|'); }})()"
+                ),
+            );
+            let want = format!("1|Failed to construct '{name}': Illegal constructor|object|true");
+            if got != want {
+                failures.push(format!("{name}: {got}"));
+            }
+            checked.push(name);
+        }
+        (checked, failures)
+    }
+
+    for (realm, known, (checked, failures)) in [
+        ("window", "Crypto FileList Selection", with_main_vm(check)),
+        (
+            "worker",
+            "Crypto FileList",
+            with_worker_vm("", WORKER_URL, true, check),
+        ),
+        (
+            "service worker",
+            "Client Clients Crypto ExtendableEvent FetchEvent",
+            with_service_worker_vm(check),
+        ),
+    ] {
+        for name in known.split(' ') {
+            assert!(checked.iter().any(|n| n == name), "{realm}: {name}");
+        }
+        assert!(failures.is_empty(), "{realm}: {failures:#?}");
+    }
+}
+
+/// The other callers of IsConstructor with such an interface: each passes the
+/// check and ends in the TypeError of the construction, also when the
+/// interface object's prototype chain reaches a constructor that would accept.
+#[cfg(feature = "engine")]
+#[test]
+fn an_interface_without_a_constructor_throws_wherever_it_is_constructed() {
+    let illegal = "TE:Failed to construct 'Crypto': Illegal constructor";
+    let species = "const C = { [Symbol.species]: Crypto }; ";
+    let rows = [
+        (
+            "Promise.resolve",
+            "Promise.resolve.call(Crypto, 1)".to_string(),
+        ),
+        (
+            "promise species",
+            format!("{species}const p = Promise.resolve(); p.constructor = C; p.then()"),
+        ),
+        (
+            "regexp species",
+            format!("{species}const r2 = /a/; r2.constructor = C; r2[Symbol.split]('a')"),
+        ),
+        (
+            "typed array of",
+            "Object.setPrototypeOf(Crypto, Uint8Array); Uint8Array.of.call(Crypto, 1)".to_string(),
+        ),
+        (
+            "typed array from",
+            "Object.setPrototypeOf(Crypto, Uint8Array); Uint8Array.from.call(Crypto, [1])"
+                .to_string(),
+        ),
+        (
+            "typed array species",
+            format!(
+                "{species}Object.setPrototypeOf(Crypto, Uint8Array); \
+                 const a = new Uint8Array(1); a.constructor = C; a.map((x) => x)"
+            ),
+        ),
+    ]
+    .map(|(label, stmts)| row(label, catch_as("TypeError", true, &stmts, "r"), illegal));
+    assert_rows("other callers", &rows);
+}
+
 /// T-DEPTH: a bound chain one wrapper past `MAX_BIND_CHAIN_DEPTH` is a
 /// RangeError at both entries (the admission unwraps with
 /// `unwrap_bound_function_chain`, it does not classify the wrapper).
@@ -488,5 +605,26 @@ fn t_custom_elements_define() {
                  x-c defined:true"
             )
         );
+    });
+}
+
+/// `define` step 1 accepts an interface object with no constructor operation,
+/// so step 2 answers for a name that is not valid. For a valid name `define`
+/// still ends in a TypeError, by the VM's own check of the constructor's
+/// prototype chain, and defines nothing.
+#[cfg(feature = "engine")]
+#[test]
+fn define_takes_an_interface_without_a_constructor_past_its_first_step() {
+    use super::super::test_helpers::{eval_str, with_page};
+
+    with_page(|vm| {
+        let out = eval_str(
+            vm,
+            "['x', 'x-i'].map((n) => { \
+                 try { customElements.define(n, Crypto); return 'no throw'; } \
+                 catch (e) { return e.name; } \
+             }).concat(customElements.get('x-i') === undefined).join()",
+        );
+        assert_eq!(out, "SyntaxError,TypeError,true");
     });
 }

@@ -424,6 +424,7 @@ impl Parser<'_> {
                 self.context.in_generator = false;
                 self.context.in_loop = false;
                 self.context.in_switch = false;
+                self.context.no_in = false;
                 self.context.in_static_block = true;
                 // ECMA-262 §15.7.1: labels do not cross a static block boundary.
                 let labels = std::mem::take(&mut self.labels);

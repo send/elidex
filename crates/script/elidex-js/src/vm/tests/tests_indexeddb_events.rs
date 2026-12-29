@@ -435,12 +435,8 @@ fn transaction_store_names_are_deduplicated() {
 }
 
 #[test]
-fn remove_event_listener_rejects_non_callable_argument() {
+fn remove_event_listener_rejects_primitives_but_accepts_objects() {
     with_vm(|vm| {
-        // R14 #2 / WebIDL `EventListener? callback`: a non-callable, non-null
-        // argument throws TypeError (matching the shared
-        // `EventTarget.removeEventListener`), not a silent no-op; `null` is the
-        // documented no-op.
         vm.eval("globalThis.__o = indexedDB.open('db_rel', 1);")
             .unwrap();
         assert!(eval_bool(
@@ -450,8 +446,8 @@ fn remove_event_listener_rejects_non_callable_argument() {
         ));
         assert!(eval_bool(
             vm,
-            "(() => { try { globalThis.__o.removeEventListener('x', {}); return false; } \
-             catch (e) { return e instanceof TypeError; } })()"
+            "(() => { try { globalThis.__o.removeEventListener('x', {}); return true; } \
+             catch (e) { return false; } })()"
         ));
         // null callback is a silent no-op (no throw).
         assert!(eval_bool(

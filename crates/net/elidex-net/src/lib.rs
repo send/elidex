@@ -380,9 +380,28 @@ impl NetClient {
     /// [`NetErrorKind::Cancelled`] error.
     pub async fn send_cancellable(
         &self,
-        mut request: Request,
+        request: Request,
         cancel: Option<&CancelHandle>,
     ) -> Result<Response, NetError> {
+        self.send_assigned(request, cancel, None).await
+    }
+
+    async fn send_assigned(
+        &self,
+        mut request: Request,
+        cancel: Option<&CancelHandle>,
+        assigned: Option<std::time::Instant>,
+    ) -> Result<Response, NetError> {
+        let mut image = assigned.map(pool::WaitBudget::image);
+        if let Some(budget) = &image {
+            if cancel.is_some_and(CancelHandle::is_cancelled) {
+                return Err(NetError::new(
+                    NetErrorKind::Cancelled,
+                    "request cancelled before dispatch",
+                ));
+            }
+            budget.check()?;
+        }
         #[cfg(test)]
         if request.url.path() == "/gate" {
             let gate = self.assignment_gate.lock().unwrap().take();
@@ -425,7 +444,15 @@ impl NetClient {
         // so the server gets a chance to allow / deny the
         // method + non-safelisted headers up front.
         if requires_preflight(&request) {
-            run_preflight(&self.transport, &self.preflight_cache, &request, cancel).await?;
+            preflight::run_preflight_with_wire_mode(
+                &self.transport,
+                &self.preflight_cache,
+                &request,
+                request.credentials,
+                cancel,
+                image.as_mut(),
+            )
+            .await?;
         }
 
         // Add cookies — gated by `request.credentials` (WHATWG
@@ -467,13 +494,14 @@ impl NetClient {
         // CORS redirects can re-issue OPTIONS preflights
         // against the redirect target (§4.4 step 14).
         let max_redirects = self.transport.config().max_redirects;
-        let (mut response, credentials_for_store) = redirect::follow_redirects(
+        let (mut response, credentials_for_store) = redirect::follow_timed(
             &self.transport,
             request,
             max_redirects,
             Some(&self.preflight_cache),
             cancel,
             !self.credentialless,
+            image.as_mut(),
         )
         .await?;
 

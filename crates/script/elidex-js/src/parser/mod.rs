@@ -38,6 +38,8 @@ pub(crate) struct ParseContext {
     pub(crate) in_loop: bool,
     pub(crate) in_switch: bool,
     pub(crate) is_module: bool,
+    /// The grammar's `[~In]`: `in` is not an operator here. Only the start of a
+    /// `for` head sets it.
     pub(crate) no_in: bool,
     /// A7: true when inside a class constructor (allows `super()` calls).
     pub(crate) in_constructor: bool,
@@ -507,6 +509,7 @@ impl<'a> Parser<'a> {
         self.context.in_generator = is_generator;
         self.context.in_loop = false;
         self.context.in_switch = false;
+        self.context.no_in = false;
         self.context.in_constructor = false;
         self.context.in_static_block = false;
         self.context.in_method = false;

@@ -16,7 +16,8 @@ use super::caret;
 use super::focus::set_focus;
 use super::form_input::{
     dispatch_input_event, dispatch_input_event_typed, dispatch_state_change_events,
-    handle_form_reset, handle_form_submit, handle_label_click, toggle_checkbox_if_needed,
+    handle_form_reset, handle_form_submit, handle_label_click, pressed_control,
+    toggle_checkbox_if_needed,
 };
 use super::user_activation::{key_activates, InputDocument};
 use super::ContentState;
@@ -87,7 +88,12 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
     };
 
     let mut click_prevented = false;
+    let mut control = hit_entity;
     for event_type in event_types {
+        if *event_type == "click" {
+            // DOM §2.9 *dispatch* finds the activation target before a listener runs.
+            control = pressed_control(&state.pipeline.dom, hit_entity);
+        }
         let mut event = DispatchEvent::new_composed(*event_type, hit_entity);
         // UI Events §3.5: auxclick is not cancelable.
         if *event_type == "auxclick" {
@@ -137,7 +143,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
             .pipeline
             .dom
             .world()
-            .get::<&FormControlState>(hit_entity)
+            .get::<&FormControlState>(control)
             .ok()
             .filter(|fcs| !fcs.disabled)
             .map(|fcs| fcs.kind);
@@ -158,11 +164,11 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, hit_entity) => {
-                handle_form_submit(state, hit_entity);
+            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, control) => {
+                handle_form_submit(state, control);
             }
             Some(FormControlKind::ResetButton) => {
-                handle_form_reset(state, hit_entity);
+                handle_form_reset(state, control);
             }
             _ => {}
         }

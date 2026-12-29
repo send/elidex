@@ -172,6 +172,29 @@ impl ConnectionPool {
         }
     }
 
+    fn queue_ticket<'a>(
+        &'a self,
+        key: &'a OriginKey,
+        kind: usize,
+        wake: Arc<Notify>,
+    ) -> Ticket<'a> {
+        let id = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(key.clone())
+            .or_insert_with(OriginPool::new)
+            .wait
+            .insert(kind, wake);
+        Ticket {
+            pool: self,
+            key,
+            kind,
+            id,
+            queued: true,
+        }
+    }
+
     pub(super) async fn checkout(
         &self,
         key: &OriginKey,
@@ -185,21 +208,7 @@ impl ConnectionPool {
             usize::from(credentials)
         };
         let wake = Arc::new(Notify::new());
-        let id = self
-            .pools
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(key.clone())
-            .or_insert_with(OriginPool::new)
-            .wait
-            .insert(kind, wake.clone());
-        let mut ticket = Ticket {
-            pool: self,
-            key,
-            kind,
-            id,
-            queued: true,
-        };
+        let mut ticket = self.queue_ticket(key, kind, wake.clone());
         let mut permit = None;
         let mut acquiring = None;
         loop {
@@ -210,16 +219,17 @@ impl ConnectionPool {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let origin = pools.get_mut(key).expect("queued origin");
-                let changes = if kind != FRESH && origin.wait.index[kind].first() == Some(&id) {
-                    origin.h2_sender[kind].as_ref().map(|h| h.flow.subscribe())
-                } else {
-                    None
-                };
+                let changes =
+                    if kind != FRESH && origin.wait.index[kind].first() == Some(&ticket.id) {
+                        origin.h2_sender[kind].as_ref().map(|h| h.flow.subscribe())
+                    } else {
+                        None
+                    };
                 origin.evict_stale();
                 budget.check()?;
                 let choice = ticket.choose(origin, permit.is_some(), budget)?;
                 if matches!(choice, Choice::Reuse(_) | Choice::Dial) {
-                    origin.wait.remove(kind, id);
+                    origin.wait.remove(kind, ticket.id);
                     ticket.queued = false;
                     origin.wait.changed();
                 }
@@ -244,7 +254,7 @@ impl ConnectionPool {
                 Choice::Wait => {
                     drop(permit.take());
                     acquiring = None;
-                    budget.start();
+                    budget.start()?;
                     tokio::select! {
                         error = budget.timer() => return Err(error),
                         () = notified => {},
@@ -256,9 +266,16 @@ impl ConnectionPool {
                     }
                 }
                 Choice::Permit => {
+                    // An immediately available permit is not a blocked interval.
+                    if acquiring.is_none() && budget.transfer_end().is_some() {
+                        if let Ok(available) = self.global_semaphore.try_acquire() {
+                            permit = Some(available);
+                            continue;
+                        }
+                    }
                     let request =
                         acquiring.get_or_insert_with(|| Box::pin(self.global_semaphore.acquire()));
-                    budget.start();
+                    budget.start()?;
                     tokio::select! {
                         error = budget.timer() => return Err(error),
                         () = notified => {},

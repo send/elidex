@@ -155,18 +155,14 @@ impl HttpTransport {
         url: &url::Url,
         credentials: bool,
         fresh: bool,
-        deadline: Option<tokio::time::Instant>,
+        budget: &mut crate::pool::WaitBudget,
         cancel: Option<&crate::CancelHandle>,
     ) -> Result<(SendGuard, bool), NetError> {
-        let mut budget = crate::pool::WaitBudget::new(deadline);
         #[cfg(test)]
         if let Some(at) = self.checkout_departure {
             budget.set_wait(Duration::from_secs(1), Some(at));
         }
-        let (conn, reused) = self
-            .pool
-            .acquire(url, credentials, fresh, &mut budget)
-            .await?;
+        let (conn, reused) = self.pool.acquire(url, credentials, fresh, budget).await?;
         let guard = SendGuard {
             conn: Some(conn),
             uploaded: None,
@@ -192,6 +188,16 @@ impl HttpTransport {
         cancel: Option<&crate::CancelHandle>,
         credentials: bool,
     ) -> Result<Response, NetError> {
+        self.send_timed(request, cancel, credentials, None).await
+    }
+
+    pub(crate) async fn send_timed(
+        &self,
+        request: &Request,
+        cancel: Option<&crate::CancelHandle>,
+        credentials: bool,
+        image: Option<&mut crate::pool::WaitBudget>,
+    ) -> Result<Response, NetError> {
         // Fast-path: caller already cancelled before we even
         // entered the transport.  Skip the connection checkout
         // entirely so cancel-spam workloads don't consume pool
@@ -207,7 +213,7 @@ impl HttpTransport {
         // Validate HTTP method
         validate_method(&request.method)?;
 
-        // Wrap the entire operation (checkout + send + body read) in request_timeout.
+        // Ordinary requests have a single deadline for the whole hop.
         // When `cancel` is provided, `tokio::select!` drops the
         // hyper future the moment cancel fires — the connection
         // pool's `SendGuard` then returns the half-used H1
@@ -217,15 +223,19 @@ impl HttpTransport {
         let timeout = self.config.request_timeout;
         #[cfg(test)]
         let timeout = self.timeout_for(&url, timeout);
-        let deadline = tokio::time::Instant::now().checked_add(timeout);
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .filter(|_| image.is_none());
+        let mut ordinary = crate::pool::WaitBudget::new(deadline);
+        let budget = image.unwrap_or(&mut ordinary);
         let send_future = async {
             let mut fresh = false;
             let (hyper_resp, version, mut guard) = loop {
                 let hyper_req = self.build_request(request)?;
                 let (mut guard, reused) = self
-                    .acquire_guard(&url, credentials, fresh, deadline, cancel)
+                    .acquire_guard(&url, credentials, fresh, budget, cancel)
                     .await?;
-                match guard.send(hyper_req).await {
+                match budget.transfer(guard.send(hyper_req)).await? {
                     Ok((response, version)) => break (response, version, guard),
                     Err((error, retry)) => {
                         if !reused || fresh || !retry {
@@ -250,11 +260,13 @@ impl HttpTransport {
                 .collect();
 
             // Read body with size limit
-            let body = self.read_body(hyper_resp.into_body(), version).await?;
+            let body = budget
+                .transfer(self.read_body(hyper_resp.into_body(), version))
+                .await??;
             let wait = self.reuse_wait;
             #[cfg(test)]
             let wait = self.reuse_override.get().copied().unwrap_or(wait);
-            guard.finish(deadline, wait).await;
+            guard.finish(deadline, wait, budget.transfer_end()).await;
 
             Ok(Response {
                 status,
@@ -570,7 +582,12 @@ impl SendGuard {
 
     /// The driver can finish processing the body on another thread.
     /// Keep the guard armed until it signals readiness or disconnection.
-    async fn finish(&mut self, deadline: Option<tokio::time::Instant>, limit: Duration) {
+    async fn finish(
+        &mut self,
+        deadline: Option<tokio::time::Instant>,
+        limit: Duration,
+        transfer: Option<tokio::time::Instant>,
+    ) {
         if let Some(PooledConnection::H2(h)) = &self.conn {
             if self
                 .uploaded
@@ -591,13 +608,19 @@ impl SendGuard {
         }
         // A complete early response can leave a large upload blocked.
         // Never spend the remaining request deadline on optional reuse.
-        let wait = deadline.map_or(limit, |at| {
-            at.saturating_duration_since(tokio::time::Instant::now()) / 2
-        });
+        let now = tokio::time::Instant::now();
+        let wait = deadline
+            .or(transfer)
+            .map_or(limit, |at| at.saturating_duration_since(now) / 2)
+            .min(limit);
+        if transfer.is_some() && wait.is_zero() {
+            return;
+        }
         if !matches!(
-            tokio::time::timeout(wait.min(limit), sender.sender.ready()).await,
+            tokio::time::timeout_at(now + wait, sender.sender.ready()).await,
             Ok(Ok(()))
-        ) {
+        ) || transfer.is_some_and(|end| tokio::time::Instant::now() >= end)
+        {
             return;
         }
         if let Some(PooledConnection::H1(sender)) = self.conn.take() {
@@ -623,6 +646,16 @@ impl Drop for SendGuard {
 
 #[cfg(test)]
 impl HttpTransport {
+    pub(crate) fn occupy_dial_slot(&self) {
+        self.pool.occupy_dial_slot();
+    }
+
+    pub(crate) async fn return_idle_sender(&self, url: &url::Url) -> tokio::io::DuplexStream {
+        let (io, server) = tokio::io::duplex(4096);
+        self.pool.seed_http1(url, io).await;
+        server
+    }
+
     pub(crate) fn waiting(&self) -> usize {
         self.pool.waiting()
     }
