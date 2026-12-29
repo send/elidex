@@ -132,7 +132,7 @@ impl Driver {
     }
 
     fn enqueue(&mut self, row: usize, input: Input) {
-        let Some(task) = Task::new(&self.jobs, input, row) else {
+        let Some(task) = Task::new(&self.jobs, input, row, self.transport.veto.clone()) else {
             return;
         };
         #[cfg(test)]

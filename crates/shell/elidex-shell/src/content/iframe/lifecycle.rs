@@ -634,7 +634,15 @@ fn register_iframe_entry(
     let mut finished = None;
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
+        if state.pipeline.backgrounds.is_some() {
+            let lifetime = state.pipeline.dom.iframe_connection_lifetime(entity);
+            let veto = elidex_net::broker::StartVeto::new(lifetime);
+            ip.pipeline.backgrounds = Some(Box::new(
+                elidex_navigation::BackgroundRequests::with_start_veto(veto),
+            ));
+        }
         ip.pipeline.run_initial_scripts();
+        ip.pipeline.select_backgrounds();
         first_list = Some(std::sync::Arc::clone(&ip.pipeline.display_list));
         // A frame thread reports this itself (`IframeToBrowser::DocumentLoaded`).
         if matches!(load_event, FrameLoadEvent::AfterLoading) {
@@ -642,7 +650,7 @@ fn register_iframe_entry(
         }
     }
     if let Some(list) = first_list {
-        state.iframes.show(entity, list);
+        state.iframes.show(&state.pipeline.dom, entity, list);
     }
     if let Some(generation) = finished {
         state.iframes.finished_documents.push((entity, generation));

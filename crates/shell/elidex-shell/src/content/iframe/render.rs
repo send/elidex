@@ -5,7 +5,7 @@ use std::sync::Arc;
 use elidex_ecs::Entity;
 use elidex_script_session::HostDriver;
 
-use super::types::{IframeEntry, IframeHandle};
+use super::types::{IframeEntry, IframeHandle, InProcessIframe};
 use super::IframeRegistry;
 use crate::content::ContentState;
 use crate::PipelineResult;
@@ -17,12 +17,10 @@ fn position(
     page: &PipelineResult,
     entity: Entity,
     entry: &IframeEntry,
-    wanted: impl Fn(&PipelineResult) -> bool,
+    wanted: impl Fn(&InProcessIframe) -> bool,
 ) -> Option<Vec<usize>> {
     match &entry.handle {
-        IframeHandle::InProcess(ip)
-            if wanted(&ip.pipeline) && entry.is_current(&page.dom, entity) =>
-        {
+        IframeHandle::InProcess(ip) if wanted(ip) && entry.is_current(&page.dom, entity) => {
             crate::animation::document_order_key(&page.dom, page.document, entity)
         }
         _ => None,
@@ -34,8 +32,8 @@ fn position(
 fn frames_in_tree_order<'a>(
     page: &PipelineResult,
     iframes: &'a mut IframeRegistry,
-    wanted: impl Fn(&PipelineResult) -> bool,
-) -> Vec<(Entity, &'a mut PipelineResult)> {
+    wanted: impl Fn(&InProcessIframe) -> bool,
+) -> Vec<(Entity, &'a mut InProcessIframe)> {
     let mut frames: Vec<_> = iframes
         .iter_mut()
         .filter_map(|(&entity, entry)| {
@@ -43,7 +41,7 @@ fn frames_in_tree_order<'a>(
             let IframeHandle::InProcess(ip) = &mut entry.handle else {
                 return None;
             };
-            Some((key, entity, &mut ip.pipeline))
+            Some((key, entity, ip.as_mut()))
         })
         .collect();
     frames.sort_unstable_by(|(a, ..), (b, ..)| a.cmp(b));
@@ -56,28 +54,37 @@ fn frames_in_tree_order<'a>(
 /// Update each current frame of this thread that needs it, in tree order, and record its
 /// new display list. Returns whether one was updated.
 pub(in crate::content) fn render_frames(state: &mut ContentState) -> bool {
-    let updated: Vec<_> = frames_in_tree_order(
-        &state.pipeline,
-        &mut state.iframes,
-        PipelineResult::needs_update,
-    )
-    .into_iter()
-    .map(|(entity, frame)| {
-        frame.update_frame();
-        (entity, Arc::clone(&frame.display_list))
-    })
-    .collect();
-    let any = !updated.is_empty();
-    for (entity, list) in updated {
-        state.iframes.show(entity, list);
+    let mut updated = false;
+    let frames = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
+        ip.pixels || ip.pipeline.needs_update()
+    });
+    let mut lists = Vec::with_capacity(frames.len());
+    for (entity, ip) in frames {
+        let frame = &mut ip.pipeline;
+        if !ip.pixels || frame.needs_update() {
+            frame.update_frame();
+            frame.settle_backgrounds();
+            updated = true;
+        } else {
+            // Repainting a completed image is not a rendering opportunity.
+            frame.rebuild_screen_list();
+        }
+        ip.pixels = false;
+        lists.push((entity, Arc::clone(&frame.display_list)));
     }
-    any
+    for (entity, list) in lists {
+        state.iframes.show(&state.pipeline.dom, entity, list);
+    }
+    updated
 }
 
 /// Whether a current frame of this thread needs an update.
 pub(in crate::content) fn any_iframe_needs_update(state: &ContentState) -> bool {
     state.iframes.iter().any(|(&entity, entry)| {
-        position(&state.pipeline, entity, entry, PipelineResult::needs_update).is_some()
+        position(&state.pipeline, entity, entry, |ip| {
+            ip.pipeline.needs_update()
+        })
+        .is_some()
     })
 }
 
@@ -118,13 +125,11 @@ pub(in crate::content) fn advance_document_animation_frames(
     if !state.system_visible {
         return;
     }
-    let children = frames_in_tree_order(
-        &state.pipeline,
-        &mut state.iframes,
-        PipelineResult::is_visible,
-    );
+    let children = frames_in_tree_order(&state.pipeline, &mut state.iframes, |ip| {
+        ip.pipeline.is_visible()
+    });
     state.pipeline.update_due |= state.pipeline.advance_animation_frame(now);
     for (_, child) in children {
-        child.update_due |= child.advance_animation_frame(now);
+        child.pipeline.update_due |= child.pipeline.advance_animation_frame(now);
     }
 }

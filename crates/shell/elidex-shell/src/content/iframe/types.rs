@@ -117,6 +117,8 @@ pub enum IframeToBrowser {
 pub struct InProcessIframe {
     /// Full rendering pipeline (DOM, JS, styles, layout, display list).
     pub pipeline: PipelineResult,
+    /// The image turn changed pixels. A full update, if due, includes them.
+    pub(super) pixels: bool,
     /// Independent navigation history for this iframe.
     pub nav_controller: NavigationController,
     /// Independent scroll state for this iframe's viewport.

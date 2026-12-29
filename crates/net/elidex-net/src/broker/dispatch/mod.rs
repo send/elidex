@@ -471,7 +471,7 @@ impl NetworkProcessState {
     ) {
         self.enqueue(
             Pending {
-                image: false,
+                image: None,
                 blocking: None,
                 charge: None,
                 client: cid,
@@ -566,7 +566,12 @@ impl NetworkProcessState {
                 break;
             };
             let at = Instant::now();
-            if item.deadline.is_some_and(|deadline| at >= deadline) {
+            if item.deadline.is_some_and(|deadline| at >= deadline)
+                || item
+                    .image
+                    .as_ref()
+                    .is_some_and(super::admission::ImageStart::expired)
+            {
                 self.not_started(&item);
                 continue;
             }
@@ -650,7 +655,11 @@ impl NetworkProcessState {
             worker.result = Some(
                 crate::runtime::scoped(
                     worker.slot.clone(),
-                    client.send_assigned(request, Some(&worker.token), image.then_some(at)),
+                    client.send_assigned(
+                        request,
+                        Some(&worker.token),
+                        image.is_some().then_some(at),
+                    ),
                 )
                 .await
                 .map_err(|error| format!("{error:#}")),

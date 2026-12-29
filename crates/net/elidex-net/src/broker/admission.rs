@@ -21,7 +21,7 @@ pub struct SendFailed(pub FetchId);
 pub enum FetchEvent {
     /// Exactly one worker assigned, before connection acquisition.
     Started(FetchId, Instant),
-    /// The start deadline was reached in the queue. Terminal.
+    /// The start deadline or the observed lifetime expired in the queue. Terminal.
     NotStarted(FetchId),
     /// Response including the complete body, failure, or cancellation.
     Response(FetchId, Result<Response, String>),
@@ -144,6 +144,35 @@ impl PendingSubscription {
 /// One image driver owns both the FIFO and the deadline snapshot.
 pub struct ImageSubscription(FetchSubscription);
 
+/// A queued operation may be refused when its owner has gone away.
+/// This check never grants permission or extends the owner's lifetime.
+#[derive(Clone, Debug)]
+pub struct StartVeto(std::sync::Weak<dyn Send + Sync>);
+
+impl StartVeto {
+    /// Observe a lifetime without acquiring ownership.
+    #[must_use]
+    pub fn new(lifetime: std::sync::Weak<dyn Send + Sync>) -> Self {
+        Self(lifetime)
+    }
+
+    /// Whether work that has not yet started must be skipped.
+    #[must_use]
+    pub fn expired(&self) -> bool {
+        self.0.strong_count() == 0
+    }
+}
+
+/// Images have separate transfer and pool wait deadlines, even without a veto.
+#[derive(Debug)]
+pub(super) struct ImageStart(Option<StartVeto>);
+
+impl ImageStart {
+    pub(super) fn expired(&self) -> bool {
+        self.0.as_ref().is_some_and(StartVeto::expired)
+    }
+}
+
 impl ImageSubscription {
     /// Stop after staging a successful response. Return its body and the FIFO release action.
     #[cfg(feature = "test-hooks")]
@@ -154,7 +183,19 @@ impl ImageSubscription {
 
     /// Allow 30 seconds each for pool waits and transfer after assignment.
     pub fn submit(&self, request: Request, start_by: Instant) -> Result<FetchId, SendFailed> {
-        self.0.enqueue(request, Some(start_by), true)
+        self.submit_with_veto(request, start_by, None)
+    }
+
+    /// Refuse assignment with the same notice as a missed start deadline
+    /// if the observed lifetime ends while the image waits.
+    pub fn submit_with_veto(
+        &self,
+        request: Request,
+        start_by: Instant,
+        veto: Option<StartVeto>,
+    ) -> Result<FetchId, SendFailed> {
+        self.0
+            .enqueue(request, Some(start_by), Some(ImageStart(veto)))
     }
 
     /// Cancel an outstanding submission.
@@ -209,7 +250,7 @@ impl FetchSubscription {
         request: Request,
         start_by: Option<Instant>,
     ) -> Result<FetchId, SendFailed> {
-        self.enqueue(request, start_by, false)
+        self.enqueue(request, start_by, None)
     }
 
     /// Transfer exclusive receipt and deadline reconciliation to the image driver.
@@ -222,7 +263,7 @@ impl FetchSubscription {
         &self,
         request: Request,
         start_by: Option<Instant>,
-        image: bool,
+        image: Option<ImageStart>,
     ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
         let registry = self.handle.scope.registry();
@@ -237,7 +278,9 @@ impl FetchSubscription {
                 .flatten()
                 .ok_or(SendFailed(id))?;
             let at = Instant::now();
-            let event = if start_by.is_some_and(|end| at >= end) {
+            let event = if start_by.is_some_and(|end| at >= end)
+                || image.as_ref().is_some_and(ImageStart::expired)
+            {
                 FetchEvent::NotStarted(id)
             } else {
                 if tx.send(FetchEvent::Started(id, at)).is_err() {
