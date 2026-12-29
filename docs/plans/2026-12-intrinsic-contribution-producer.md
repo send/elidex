@@ -641,7 +641,7 @@ it, right also when the item holds an image, a form control or an `inline-block`
 | A table box whose stated width is below its content's minimum (CSS Tables 3 §3.9.1) | PR 2 | The stated width is the contribution, as on main |
 | The flex, grid and table rules that combine content sizes with `OwnSizing` (§5.1, §8) | PR 5, PR 4, PR 2 | Probes, as on main |
 | A percentage reference that a layout caller assigns and the box's style does not state (layout takes an assigned reference first, `reference_or_else`): a stretched flex or grid item, a table cell, an absolutely positioned box with both block-axis insets (positioned/layout.rs gives it the origin `SizeOrigin::Definite`, read). Also a flex or grid item's reference where the container's style states it, since those two callers pass `None` in PR 1 (§7.1(b); §10.1 D33) | PR 5, PR 4, PR 2, PR 3, whose callers pass the reference their layout has | Indefinite in the measure, as on main |
-| `text-indent` | no unit: nothing under crates/ reads the property (searched) | No effect in layout or in the measure |
+| `text-indent` | Outside the original PR 1 scope | CSS Text 3 §8.1 now contributes the length component once per selected forced line for max-content and per selected piece for min-content. Until Layout unifies break opportunities, two 10px ideographs (日本) with a 5px indent give 25px min-content instead of 15px. |
 
 **(a) The box rule** — intrinsic/mod.rs. `explicit_intrinsic` is replaced by `OwnSizing` (§5.1) and its
 `contribution`. `OwnSizing` is read from the style; the asked axis picks `width` or `height` and their
@@ -1333,7 +1333,7 @@ The D-numbers are this memo's own; none is reused.
 
 For this revision the functions each finding rests on were read at 68d964b4c (which holds the planning
 base), and inline/measure.rs, inline/collect.rs and inline/pack/items.rs on branch
-`layout-run-end-line-feed` at 85e219f10. A search for `text_indent` under crates/ finds nothing (the
+`layout-run-end-line-feed` at 85e219f10. At that planning base a search for `text_indent` under crates/ found nothing (the
 same search finds `white_space`). CSS2 §10.3.2, §10.3.5, §10.4, §10.6.2 and CSS Sizing 3 §5.1, §5.2.1,
 §5.2.2 are from `.claude/tools/webref body`. The per-finding records, with the functions read, are
 handoff/layout/umbrella-rev-68d964b4-disposition.md and, for the review before it,
