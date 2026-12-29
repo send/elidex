@@ -42,12 +42,11 @@ use super::fetch::{create_response_from_net, filter_reply, FetchDestination};
 impl VmInner {
     /// Allocate the local reply channel only when a request needs it.
     pub(in crate::vm) fn submission_client(&mut self) -> &elidex_net::broker::NetworkHandle {
-        self.network_handle.as_deref().unwrap_or_else(|| {
-            self.standalone_client
-                .get_or_insert_with(|| {
-                    std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected())
-                })
-                .as_ref()
+        if let Some(handle) = &self.network_handle {
+            return handle;
+        }
+        self.standalone_client.get_or_insert_with(|| {
+            std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected())
         })
     }
 
