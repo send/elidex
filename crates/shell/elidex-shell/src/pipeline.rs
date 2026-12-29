@@ -719,7 +719,11 @@ pub(crate) fn build_pipeline_interactive_shared(
         pre_eval_state
             .as_ref()
             .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
-        url.as_ref(),
+        // HTML §2.4.3, fallback base URL step 1 for srcdoc.
+        pre_eval_state
+            .as_ref()
+            .and_then(|state| state.about_base_url.as_ref())
+            .or(url.as_ref()),
     );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`

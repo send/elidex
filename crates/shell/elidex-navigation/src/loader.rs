@@ -42,9 +42,9 @@ pub struct LoadedDocument {
 pub use elidex_script_element::ResolvedScript;
 use elidex_script_element::ScriptResult;
 
-/// Prepare in parser order, then return the ordinary scripts, the deferred
-/// scripts and finally the tasks for failed preparations
-/// (HTML §13.2.7 The end, step 5).
+/// Prepare in parser order and run deferred scripts last (HTML §13.2.7
+/// The end, step 7). The loader appends preparation errors after the batch
+/// so their tasks cannot run between parser evaluations.
 ///
 /// Without a loader, only inline scripts and preparation errors are available.
 /// A script with `async` runs in document order with the others.

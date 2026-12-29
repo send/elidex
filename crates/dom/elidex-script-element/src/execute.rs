@@ -48,18 +48,13 @@ pub trait ScriptHost {
 }
 
 impl ResolvedScript {
-    /// The parser submits these only when the batch has finished.
-    #[must_use]
-    pub fn is_preparation_error(&self) -> bool {
-        self.result == ScriptResult::PreparationError
-    }
-
-    /// Handle preparation errors or execute the script element (HTML §4.12.1.1).
-    pub fn execute(&self, host: &mut impl ScriptHost) {
+    /// Execute the script element (HTML §4.12.1.1). Return true only when
+    /// the host evaluated a classic script, so the parser can settle its tasks.
+    pub fn execute(&self, host: &mut impl ScriptHost) -> bool {
         let (document, entity) = (self.document, self.entity);
         let dom = host.dom();
         if dom.is_destroyed(document) {
-            return;
+            return false;
         }
         match &self.result {
             ScriptResult::PreparationError => host.queue_error(entity),
@@ -78,7 +73,9 @@ impl ResolvedScript {
                 {
                     host.fire(entity, "load");
                 }
+                return true;
             }
         }
+        false
     }
 }

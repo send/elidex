@@ -379,12 +379,13 @@ fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_set
           const listen = () => note('message;');
           window.addEventListener('message', listen);
           window.postMessage(1, '*');
-          for (const id of ['bad', 'empty', 'valid']) {
+          for (const id of ['bad', 'empty', 'valid', 'relative']) {
             document.getElementById(id).addEventListener('error', () => note(id + ';'));
           }
         </script>
         <script id=bad src='http://['></script>
         <script id=empty src=''></script>
+        <script id=relative src='a.js'></script>
         <script id=valid src='https://example.com/valid.js'></script>
         <script>window.removeEventListener('message', listen); note('last;')</script>
         "></iframe>"#;
@@ -392,5 +393,37 @@ fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_set
     assert_eq!(
         log(&mut state, Of::Frame).as_deref(),
         Some("message;last;bad;empty;")
+    );
+}
+
+#[test]
+fn parser_script_fetch_failure_fires_error_without_an_extra_message_turn() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+          const note = x => document.body.setAttribute('data-log',
+              (document.body.getAttribute('data-log') || '') + x);
+          const listen = e => {
+            note(e.data + ';');
+            if (e.data === 1) window.postMessage(2, '*');
+          };
+          window.addEventListener('message', listen);
+          window.postMessage(1, '*');
+          document.getElementById('bad').addEventListener('error', () => note('error;'));
+        </script>
+        <script id=bad src="/bad.js"></script>
+        <script>window.removeEventListener('message', listen); note('last;')</script>"#;
+    let bad = page.join("/bad.js").unwrap();
+    let mut response = text_response(&bad, "");
+    response.status = 404;
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        (bad, Ok(response)),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("1;error;last;")
     );
 }
