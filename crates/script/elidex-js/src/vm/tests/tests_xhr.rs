@@ -411,6 +411,11 @@ fn xhr_cross_origin_wildcard_is_not_a_credentialed_response() {
         let mut r = ok_response("http://elsewhere.example/item", "payload");
         r.headers
             .push(("access-control-allow-origin".into(), "*".into()));
+        r.headers.extend([
+            ("access-control-expose-headers".into(), "*".into()),
+            ("x-marker".into(), "visible".into()),
+            ("set-cookie".into(), "secret".into()),
+        ]);
         let mut vm = mock_vm(vec![(r.url.clone(), Ok(r))]);
         vm.install_host_data(HostData::new());
         vm.eval(&format!(
@@ -428,7 +433,7 @@ fn xhr_cross_origin_wildcard_is_not_a_credentialed_response() {
             if credentials {
                 "x.status===0 && x.responseText===''"
             } else {
-                "x.status===200 && x.responseText==='payload'"
+                "x.status===200 && x.responseText==='payload' && x.getResponseHeader('x-marker')==='visible' && x.getResponseHeader('set-cookie')===null"
             }
         ));
     }
@@ -517,7 +522,7 @@ fn xhr_pumps_deliver_checkpoints_and_release_routes() {
             assert!(vm.inner.pending_fetches.is_empty());
             assert!(vm.inner.pending_fetch_cors.is_empty());
             assert!(vm.inner.next_timer_deadline().is_none());
-            assert_eq!(vm.inner.xhr.survivors(&vm.inner).count(), 0);
+            assert!(vm.inner.xhr.routes_empty());
         }
     }
 }
@@ -527,7 +532,7 @@ fn xhr_pumps_wake_for_disconnect_without_other_work() {
     for worker in [false, true] {
         let mut vm = realm(worker);
         assert!(!vm.has_deliveries());
-        vm.eval("var x=new XMLHttpRequest(),errors=0;x.onerror=()=>errors++;x.open('GET','/resource');x.send()").unwrap();
+        vm.eval("var x=new XMLHttpRequest(),errors=[];x.onerror=()=>errors.push('error');x.onloadend=()=>errors.push('end');x.open('GET','/resource');x.send();if(errors.length)throw Error('sync')").unwrap();
         assert!(vm.has_deliveries());
         assert!(vm.inner.next_timer_deadline().is_none());
         pump(&mut vm, worker);
@@ -537,9 +542,9 @@ fn xhr_pumps_wake_for_disconnect_without_other_work() {
         assert!(!vm.has_deliveries());
         assert!(eval_bool(
             &mut vm,
-            "errors===1 && x.status===0 && x.readyState===4"
+            "errors.join()==='error,end' && x.status===0 && x.readyState===4"
         ));
-        assert_eq!(vm.inner.xhr.survivors(&vm.inner).count(), 0);
+        assert!(vm.inner.xhr.routes_empty());
     }
 }
 
@@ -612,5 +617,91 @@ fn xhr_and_fetch_share_file_body() {
         "#
         ));
         finish(&mut vm);
+    }
+}
+
+#[test]
+fn xhr_handler_changes_conversion_reentry_and_json_errors() {
+    let mut vm = fixture();
+    vm.eval(
+        r#"
+        var x=new XMLHttpRequest(), log=[];
+        x.addEventListener("load",()=>log.push("before"));
+        x.onload=()=>log.push("old");
+        x.addEventListener("load",()=>log.push("after"));
+        x.onload=()=>{log.push("new");throw 1};
+        x.onloadend=()=>log.push("removed");
+        x.onloadend=null;
+        x.open("GET","/first");
+        x.send({toString(){x.open("GET","/resource");return "ignored"}});
+    "#,
+    )
+    .unwrap();
+    finish(&mut vm);
+    assert!(eval_bool(
+        &mut vm,
+        "log.join()==='before,new,after' && x.status===200"
+    ));
+    for worker in [true, false] {
+        let mut vm = realm(worker);
+        let r = ok_response(URL, "{broken");
+        vm.install_network_handle(std::rc::Rc::new(
+            elidex_net::broker::NetworkHandle::mock_with_responses(vec![(r.url.clone(), Ok(r))]),
+        ));
+        vm.eval(
+            r#"
+            var x=new XMLHttpRequest(),log=[];
+            x.open("GET","/resource");x.responseType="json";
+            x.onreadystatechange=()=>{
+                if(x.readyState===2||x.readyState===4){
+                    log.push(x.response===null);
+                    try{x.responseText}catch(e){log.push(e.name)}
+                    try{x.overrideMimeType("text/plain");log.push("ok")}catch(e){log.push(e.name)}
+                }
+            };
+            x.send()
+        "#,
+        )
+        .unwrap();
+        finish(&mut vm);
+        assert!(eval_bool(
+            &mut vm,
+            "log.join()==='true,InvalidStateError,ok,true,InvalidStateError,InvalidStateError'"
+        ));
+    }
+}
+
+#[test]
+fn xhr_form_data_and_empty_bodies() {
+    for (body, mime) in [
+        ("null", None),
+        ("''", Some("text/plain")),
+        ("form", Some("multipart/form-data; boundary=")),
+    ] {
+        let mut vm = realm(false);
+        let handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+            vec![],
+        ));
+        vm.install_network_handle(handle.clone());
+        vm.eval(&format!("var form=new FormData();form.append('field','value');var x=new XMLHttpRequest();x.open('POST','/resource');x.send({body})")).unwrap();
+        let requests = handle.drain_recorded_requests();
+        let request = &requests[0];
+        let content_type = request
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.as_str());
+        if let Some(prefix) = mime {
+            assert!(content_type.unwrap().starts_with(prefix));
+        } else {
+            assert!(content_type.is_none());
+        }
+        if body == "form" {
+            assert!(std::str::from_utf8(&request.body)
+                .unwrap()
+                .contains("name=\"field\"\r\n\r\nvalue"));
+        } else {
+            assert!(request.body.is_empty());
+        }
     }
 }

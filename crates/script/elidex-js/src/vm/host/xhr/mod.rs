@@ -55,6 +55,10 @@ impl Registry {
     pub(in crate::vm) fn clear_document(&mut self) {
         self.rows.clear();
     }
+    #[cfg(test)]
+    pub(crate) fn routes_empty(&self) -> bool {
+        self.rows.values().all(|row| row.routes.is_empty())
+    }
     pub(crate) fn keys(&self) -> impl Iterator<Item = ObjectId> + '_ {
         self.rows.keys().copied()
     }

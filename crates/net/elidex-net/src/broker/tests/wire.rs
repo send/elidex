@@ -223,6 +223,12 @@ async fn redirect_chain(
     let result = receive(&requester, id).await;
     broker.shutdown();
     assert_eq!(result.is_ok(), allowed, "{hosts:?}");
+    if let Ok(response) = result {
+        let sanitized: Vec<_> = urls.iter().map(crate::display_url).collect();
+        assert_eq!(response.url_list, sanitized);
+        assert_eq!(response.url, *sanitized.last().unwrap());
+        assert_eq!(crate::display_url(urls.last().unwrap()), response.url);
+    }
     for (i, peer) in peers.into_iter().rev().enumerate() {
         let received = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
         assert_eq!(
@@ -248,7 +254,7 @@ async fn fetch_redirect_response_tainting() {
 async fn fetch_redirect_step_9() {
     use crate::RedirectMode::Follow;
     use crate::RequestMode::{Cors, NoCors};
-    redirect_chain(Cors, Follow, &["a", "user@a"], true, true).await;
+    redirect_chain(Cors, Follow, &["a", "user:secret@a"], true, true).await;
     redirect_chain(NoCors, Follow, &["a", "user@b"], true, true).await;
     redirect_chain(Cors, Follow, &["a", "user@b"], false, true).await;
 }

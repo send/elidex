@@ -208,8 +208,14 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
             globalThis.worker = new Worker("../scripts/main.js");
             worker.onmessage = e => document.body.setAttribute("data-worker",e.data);
         };
+        xhr.open("POST","value");
+        try { xhr.send(document); }
+        catch(e) {
+            if(e.name==="NotSupportedError" && e.message.includes("Document serialization"))
+                document.body.setAttribute("data-unsupported","yes");
+        }
         xhr.open("GET","value");
-        xhr.send();
+        xhr.send(document);
     "#,
     );
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -224,6 +230,11 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
         );
     }
     eval(&mut state.pipeline, "worker.terminate()");
+    assert_eq!(
+        probe_body_attr(&state.pipeline, "data-unsupported").as_deref(),
+        Some("yes")
+    );
+    assert!(!log.lock().unwrap().iter().any(|s| s.starts_with("POST ")));
     assert_eq!(requests(&log, "scripts/value"), 1);
     assert_eq!(requests(&log, "page/value"), 1);
     let records = log.lock().unwrap();
