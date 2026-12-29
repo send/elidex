@@ -656,8 +656,8 @@ fn child_pixel_turn_selects_the_second_image() {
         iframe::IframeHandle,
         test_support::{entity, in_process_entry},
     };
-    let _off = check_off();
     static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let _off = check_off();
     let page =
         PAGE.get_or_init(|| format!(r#"<iframe id="frame" srcdoc="{}"></iframe>"#, two_images()));
     let (mut state, _browser) = live_frames(page);
