@@ -8,18 +8,6 @@ pub(super) const KNOWN_DEFECTS: &[Defect] = &[
     (Module, "export default async () => 1", ParseError),
     (Module, "export default async x => x", ParseError),
     (Module, "export default async (x) => x", ParseError),
-    // `in` inside a bracket in a for head is refused
-    (Script, "for (var i = (a in b); ; ) ;", ParseError),
-    (Script, "for (var i = [a in b]; ; ) ;", ParseError),
-    (Script, "for (var i = {x: a in b}; ; ) ;", ParseError),
-    (Script, "for (var i = f(a in b); ; ) ;", ParseError),
-    (Script, "for (var i = x[a in b]; ; ) ;", ParseError),
-    (Script, "for (var i = `${a in b}`; ; ) ;", ParseError),
-    (Script, "for (var i = c ? a in b : d; ; ) ;", ParseError),
-    (Script, "for (var i = function(){ a in b }; ; ) ;", ParseError),
-    (Script, "for (var i = () => { a in b }; ; ) ;", ParseError),
-    (Script, "for ((a in b) ; ; ) ;", ParseError),
-    (Script, "for (var a = (b in c);;) ;", ParseError),
     // `new.target` in a static block is refused
     (Script, "class C { static { new.target } }", ParseError),
     // `new.target` in an arrow at script level is accepted
