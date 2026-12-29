@@ -77,7 +77,7 @@ fn node_interface_rejects_calls_but_permits_class_definition() {
         assert!(eval_bool_on(
             vm,
             r"(() => {
-            return [Node, Element].every(Base => {
+            return [Node, Element, ShadowRoot].every(Base => {
                 class A extends Base {}
                 class B extends Base { constructor() { super(); } }
                 const token = {};
@@ -131,8 +131,9 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         const attr = div.getAttributeNode('id');
         const nodes = [attr,document,document.createTextNode(''),document.createComment(''),
             cdata,pi,doctype];
-        if (![document.createDocumentFragment(),shadow].every(n =>
-            n instanceof Node && !(n instanceof Element) && n.constructor === DocumentFragment)) return false;
+        const fragment = document.createDocumentFragment();
+        if (fragment.constructor !== DocumentFragment || shadow.constructor !== ShadowRoot ||
+            ![fragment,shadow].every(n => n instanceof Node && !(n instanceof Element))) return false;
         return attr.ATTRIBUTE_NODE === 2 && !Object.getOwnPropertyDescriptor(attr,'ATTRIBUTE_NODE') &&
             div instanceof Element && div instanceof Node && nodes.every(n => {
             let owner = n;

@@ -135,6 +135,11 @@ impl VmInner {
             super::dom_inner_html::native_shadow_root_get_html,
             shape::PropertyAttrs::METHOD,
         );
+        // DOM §4.8 and Web IDL §3.7.1. ShadowRoot has no constructor operation.
+        if matches!(self.global_scope_kind, crate::vm::GlobalScopeKind::Window) {
+            let ctor = self.create_illegal_interface("ShadowRoot", df_proto);
+            self.wire_constructor_global("ShadowRoot", ctor, proto_id);
+        }
     }
 }
 
