@@ -338,12 +338,34 @@ impl HttpTransport {
         // Set Host header (including port for non-default ports)
         builder = builder.header("host", &authority);
 
+        // Fetch §4.6 steps 8.19–20. Decide per hop, after preflight.
+        // Range takes precedence even over a trusted caller's explicit value.
+        let has_header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case(name))
+        };
+        let range = has_header("range");
+        if range {
+            builder = builder.header(http::header::ACCEPT_ENCODING, "identity");
+        } else {
+            // RFC 9110 §5.2: combine repeated list fields in received order.
+            let explicit = request
+                .headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>();
+            if explicit.is_empty() {
+                builder = builder.header(http::header::ACCEPT_ENCODING, coding::accept_encoding());
+            } else {
+                builder = builder.header(http::header::ACCEPT_ENCODING, explicit.join(", "));
+            }
+        }
+
         // Set User-Agent if not already present
-        let has_ua = request
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"));
-        if !has_ua {
+        if !has_header("user-agent") {
             builder = builder.header("user-agent", &self.config.user_agent);
         }
 
@@ -353,6 +375,9 @@ impl HttpTransport {
             builder = builder.header(http::header::CONTENT_LENGTH, request.body.len());
         }
         for (name, value) in &request.headers {
+            if name.eq_ignore_ascii_case("accept-encoding") {
+                continue;
+            }
             if !name.eq_ignore_ascii_case("content-length")
                 && !name.eq_ignore_ascii_case("transfer-encoding")
             {

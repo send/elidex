@@ -68,7 +68,15 @@ pub(super) async fn run(method: &str, close: Close) {
                 stage.set("retry accept");
                 let (mut next, _) = peer.accept().await.unwrap();
                 stage.set("retry request");
-                assert!(head(&mut next).await.starts_with(b"GET "), "{case}");
+                let request = String::from_utf8(head(&mut next).await).unwrap();
+                assert!(request.starts_with("GET "), "{case}");
+                let encodings = request
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .filter(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
+                    .map(|(_, value)| value.trim())
+                    .collect::<Vec<_>>();
+                assert_eq!(encodings, ["gzip, deflate"], "{case}");
                 stage.set("retry response");
                 next.write_all(OK).await.unwrap();
                 stage.set("retry completion");

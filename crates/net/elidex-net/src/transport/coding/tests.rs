@@ -236,7 +236,10 @@ async fn h2_gzip_requires_both_a_complete_member_and_end_stream() {
         let sent = std::cell::Cell::new(false);
         let peer = async {
             let mut conn = h2::server::handshake(server).await.unwrap();
-            let (_, mut reply) = conn.accept().await.unwrap().unwrap();
+            let (request, mut reply) = conn.accept().await.unwrap().unwrap();
+            let mut values = request.headers().get_all("accept-encoding").iter();
+            assert_eq!(values.next().unwrap(), "gzip, deflate");
+            assert!(values.next().is_none());
             let head = http::Response::builder()
                 .header("content-encoding", "gzip")
                 .body(())

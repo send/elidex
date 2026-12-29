@@ -21,6 +21,18 @@ enum Coding {
 
 const SUPPORTED: &[(&str, Coding)] = &[("gzip", Coding::Gzip), ("deflate", Coding::Deflate)];
 
+// Fetch §4.6 step 8.20. Advertise only the canonical decoder names.
+pub(super) fn accept_encoding() -> &'static str {
+    static VALUE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        SUPPORTED
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    &VALUE
+}
+
 fn codings(headers: &[(String, String)]) -> Result<Vec<Coding>, NetError> {
     let mut layers = Vec::new();
     for token in headers

@@ -873,19 +873,4 @@ async fn cors_redirect_same_origin_hop_to_different_url_re_preflights() {
     assert!(reqs[3].starts_with("PUT /dest"));
 }
 
-#[tokio::test]
-async fn broken_gzip_prevents_redirect_and_preflight_follow_up() {
-    for (method, status, first) in [("GET", "302 Found", "GET "), ("PUT", "200 OK", "OPTIONS ")] {
-        let head = format!("HTTP/1.1 {status}\r\nLocation: /next\r\nAccess-Control-Allow-Origin: http://example.com\r\nAccess-Control-Allow-Methods: PUT\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad");
-        let (port, recorded) = spawn_scripted_server(vec![
-            head.into_bytes(),
-            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
-        ])
-        .await;
-        let response = test_client().send(cors_request(method, port, vec![])).await;
-        assert!(matches!(response, Err(e) if e.kind == NetErrorKind::Other));
-        let requests = recorded.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].starts_with(first));
-    }
-}
+mod encoding;
