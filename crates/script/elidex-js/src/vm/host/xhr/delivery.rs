@@ -15,7 +15,7 @@ use std::time::Duration;
 pub(crate) struct Route {
     pub(super) target: ObjectId,
     serial: u64,
-    send: u64,
+    pub(super) send: u64,
     head: bool,
 }
 

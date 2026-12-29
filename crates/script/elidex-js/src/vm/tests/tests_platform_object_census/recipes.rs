@@ -278,6 +278,10 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("CacheStorage", Any("caches")),
     ("WebSocket", Any("new WebSocket('wss://example.com/')")),
     ("EventSource", Any("new EventSource('https://example.com/')")),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequestEventTarget", ABSTRACT),
+    #[cfg(feature = "compat-webapi")]
+    ("XMLHttpRequest", Any("new XMLHttpRequest()")),
     (
         "Worker",
         Later("const w = new Worker('data:text/javascript,0'); w.terminate(); done(w);"),

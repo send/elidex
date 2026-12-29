@@ -132,3 +132,56 @@ fn aborting_during_loading_invalidates_the_old_close() {
     );
     assert!(vm.inner.timer_queue.is_empty());
 }
+
+#[test]
+fn nested_sends_keep_one_response_object_until_open() {
+    for reverse in [false, true] {
+        for interleaved in [false, true] {
+            let mut vm = Vm::new();
+            vm.install_host_data(HostData::new());
+            vm.inner.navigation.current_url = "http://example.com/".parse().unwrap();
+            vm.eval(
+                r#"
+                var x=new XMLHttpRequest(),values=[];
+                x.responseType="arraybuffer";
+                x.onload=()=>values.push(x.response);
+                x.onloadstart=()=>{
+                    x.onloadstart=null;
+                    x.open("GET","/inner"); x.send();
+                };
+                x.open("GET","/outer"); x.send();
+            "#,
+            )
+            .unwrap();
+            let mut routes: Vec<_> = vm
+                .inner
+                .pending_fetches
+                .drain()
+                .map(|(_, destination)| {
+                    let FetchDestination::Xhr(route) = destination else {
+                        panic!("XHR only")
+                    };
+                    route
+                })
+                .collect();
+            vm.inner.pending_fetch_cors.clear();
+            assert_eq!(routes.len(), 2);
+            routes.sort_by_key(|r| r.send);
+            if reverse {
+                routes.reverse();
+            }
+            for route in routes {
+                vm.inner.receive_xhr(route, Some(reply(Some(b"A"))));
+                if !interleaved {
+                    vm.inner.settle_tasks_and_reactions();
+                }
+            }
+            vm.inner.settle_tasks_and_reactions();
+            check(
+                &mut vm,
+                "values.length===2 && values[0]===values[1] && values[0].byteLength===1",
+            );
+            check(&mut vm, "x.open('GET','/new'); x.response===null");
+        }
+    }
+}
