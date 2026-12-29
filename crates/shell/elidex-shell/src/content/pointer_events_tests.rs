@@ -63,10 +63,10 @@ fn pointer_events_skip_only_the_box() {
           front.style.pointerEvents='AUTO';
           if(front.style.pointerEvents!=='auto') throw Error('inline');",
         );
-        state.re_render();
+        state.page_changed();
         check_hit(&mut state, pass, "child");
         eval(&mut state.pipeline, "child.style.visibility='hidden';");
-        state.re_render();
+        state.page_changed();
         check_hit(&mut state, inside, "front");
     }
 }
@@ -94,7 +94,7 @@ fn pointer_events_iframe_click_and_wheel() {
         &mut state.pipeline,
         "document.getElementById('front').style.pointerEvents='auto';",
     );
-    state.re_render();
+    state.page_changed();
     check_hit(&mut state, point, "front");
     click(&mut state, point);
     assert_eq!(state.focused_iframe, Some(entity(&state, "front")));
@@ -136,7 +136,7 @@ fn pointer_events_grammar_and_cssom() {
         if(x.style.pointerEvents!=='visiblepainted') throw Error('serialization');
         x.style.pointerEvents='unset'; x.style.pointerEvents='bogus';
         if(x.style.getPropertyValue('pointer-events')!=='unset') throw Error('invalid');");
-    state.re_render();
+    state.page_changed();
     eval(
         &mut state.pipeline,
         "if(getComputedStyle(x).pointerEvents!=='none') throw Error('unset');",
@@ -162,7 +162,7 @@ fn pointer_events_anonymous_table_wrappers() {
             &mut state.pipeline,
             &format!("document.getElementById('front').style.pointerEvents='{value}';"),
         );
-        state.re_render();
+        state.page_changed();
         check_hit(&mut state, point, target);
         click(&mut state, point);
     }

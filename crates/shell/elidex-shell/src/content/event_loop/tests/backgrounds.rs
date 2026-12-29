@@ -1,5 +1,7 @@
 use super::super::{idle_wait_timeout, pump_turn_within, wait_for_browser, ContentState};
-use crate::content::test_support::{build_test_content_state, take_sends};
+use crate::content::test_support::{
+    build_test_content_state, drain_browser, forget_sends, take_sends,
+};
 use crate::ipc::BrowserToContent;
 use crate::screen::check::{check_off, SCREEN_PASSES};
 use crate::task_turn::SNAPSHOTS;
@@ -39,7 +41,8 @@ fn background_turn_only_paints_new_pixels() {
     start(&mut state);
     let now = Instant::now();
     assert!(idle_wait_timeout(&mut state, now, now).is_zero());
-    take_sends(&mut state);
+    forget_sends(&mut state);
+    drain_browser(&browser);
     let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
     finish(&mut state);
     assert_eq!(before, (SCREEN_PASSES.get(), SNAPSHOTS.get()));
@@ -86,7 +89,7 @@ fn terminal_background_failure_does_not_send_a_picture() {
         "#x{background:url(data:,bad);height:20px}",
     );
     start(&mut state);
-    take_sends(&mut state);
+    forget_sends(&mut state);
     finish(&mut state);
     assert_eq!(take_sends(&mut state), 0);
 }
@@ -118,7 +121,7 @@ fn first_wheel_observes_a_new_extent_and_an_open_read_is_enough() {
         let (mut state, _browser) =
             build_test_content_state("<div id=x>text</div>", "#x{height:2px}");
         state.pipeline.backgrounds = Some(Box::default());
-        state.re_render();
+        state.page_changed();
         let script = if read {
             "let x=document.getElementById('x'); x.style.setProperty('height','4000px'); x.innerText"
         } else {
@@ -144,7 +147,7 @@ fn callback_changes_the_effective_base_without_changing_a_frame() {
     );
     state.nav_controller.push(url);
     state.pipeline.backgrounds = Some(Box::default());
-    state.re_render();
+    state.page_changed();
     assert!(state.pipeline.background_current());
     assert!(state
         .pipeline
@@ -154,7 +157,7 @@ fn callback_changes_the_effective_base_without_changing_a_frame() {
     assert!(!state.pipeline.background_current());
     let before = SCREEN_PASSES.get();
     assert!(state.refresh_backgrounds());
-    assert!(state.render_owed);
+    assert!(state.pipeline.update_due);
     assert!(state.pipeline.background_current());
     assert_eq!(SCREEN_PASSES.get(), before + 1);
     assert!(!state.refresh_backgrounds());
@@ -183,7 +186,7 @@ fn removing_a_ready_layer_removes_its_pixels_and_last_binding() {
         &format!("#x{{height:20px;background:url({RED})}}"),
     );
     state.pipeline.backgrounds = Some(Box::default());
-    state.re_render();
+    state.page_changed();
     finish(&mut state);
     let image = |p: &crate::PipelineResult| {
         p.display_list
@@ -196,13 +199,16 @@ fn removing_a_ready_layer_removes_its_pixels_and_last_binding() {
         .eval_script("document.getElementById('x').style.setProperty('background-image','none')")
         .outcome
         .is_ok());
-    state.re_render();
+    state.page_changed();
     let page = &state.pipeline;
     let x = page.dom.find_by_id(page.document, "x").unwrap();
     assert!(page.dom.background_source(x).image(0).is_none());
     assert!(!image(page));
 }
 
+/// The selection takes a second update, because an update does not lay out again after the
+/// callbacks of the resize observers. When it does (HTML §8.1.7.3 "update the rendering"
+/// step 16.2, `#11-resize-observer-no-loop-back`), one update is enough here again.
 #[test]
 fn live_background_focus_from_resize_changes_selection() {
     let _off = check_off();
@@ -212,7 +218,7 @@ fn live_background_focus_from_resize_changes_selection() {
     );
     state.pipeline.backgrounds = Some(Box::default());
     assert!(state.pipeline.eval_script("let target=document.getElementById('x'); new ResizeObserver(()=>target.focus()).observe(target)").outcome.is_ok());
-    state.re_render();
+    state.page_changed();
     let x = state
         .pipeline
         .dom
@@ -222,8 +228,9 @@ fn live_background_focus_from_resize_changes_selection() {
         elidex_dom_api::focus::current_focus(&state.pipeline.dom, state.pipeline.document),
         Some(x)
     );
+    assert!(state.pipeline.update_due);
+    assert!(state.update_documents());
     assert!(state.pipeline.backgrounds.as_ref().unwrap().busy());
-    assert!(state.render_owed);
 }
 
 #[test]
@@ -265,7 +272,7 @@ fn live_background_reuses_selection_until_a_release() {
         "#x{height:20px;background-image:url(data:,bad)}",
     );
     state.pipeline.backgrounds = Some(Box::default());
-    state.re_render();
+    state.page_changed();
     let p = &mut state.pipeline;
     assert!(p.background_frame.as_ref().unwrap().selected);
     p.rebuild_screen_list();
@@ -273,7 +280,7 @@ fn live_background_reuses_selection_until_a_release() {
     let x = p.dom.find_by_id(p.document, "x").unwrap();
     assert!(p.dom.despawn_subtree(x));
     assert!(p.dom.has_background_releases(p.document));
-    state.re_render();
+    state.page_changed();
     assert!(!state
         .pipeline
         .dom

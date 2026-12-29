@@ -2,8 +2,8 @@
 //! the ordinary document version check causes that frame to be delivered.
 
 use super::super::{pump_turn_within, ContentState};
-use super::PRE_VERSION_RENDER;
-use crate::content::test_support::{build_test_content_state, take_sends};
+use super::UPDATE_DUE;
+use crate::content::test_support::{build_test_content_state, forget_sends, take_sends};
 use elidex_plugin::{ComputedStyle, CssColor};
 use elidex_script_session::HostDriver;
 use std::time::Duration;
@@ -148,7 +148,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
         "
         );
         let (mut state, _browser) = build_test_content_state(HTML, &css);
-        take_sends(&mut state);
+        forget_sends(&mut state);
         script(
             &mut state,
             "for (const id of ['p','q','a','b','c','d','e']) window[id] = document.getElementById(id);",
@@ -158,7 +158,7 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
         for (edit, results, first) in STEPS {
             let expected = results[index];
             let before = state.pipeline.dom.inclusive_descendants_version(doc);
-            assert_eq!(state.last_render_dom_version, before);
+            assert_eq!(state.pipeline.listed_version, Some(before));
             // Keep the snapshot across mutation within one script binding.
             let source = format!("
                 (() => {{
@@ -194,11 +194,11 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
                 assert!(!state.pipeline.has_running_animations());
                 assert!(state.pipeline.runtime.next_timer_deadline().is_none());
                 assert!(!state.pipeline.runtime.has_pending_scroll());
-                PRE_VERSION_RENDER.with(|sample| sample.set(None));
+                UPDATE_DUE.with(|sample| sample.set(None));
                 assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
-                assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+                assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
                 assert_eq!(take_sends(&mut state), 1);
-                assert_eq!(state.last_render_dom_version, after);
+                assert_eq!(state.pipeline.listed_version, Some(after));
             }
             check_styles(
                 &state,

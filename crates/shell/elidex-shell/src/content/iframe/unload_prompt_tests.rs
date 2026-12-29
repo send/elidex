@@ -19,7 +19,7 @@ use crate::content::error_document_tests::click;
 use crate::content::event_loop::pump_turn;
 use crate::content::picture_tests::{changes_of, id_of, paints, references};
 use crate::content::test_support::{
-    base, drain_browser, entity, eval, fire_frame_loads, send, take_sends, url,
+    base, drain_browser, entity, eval, fire_frame_loads, forget_sends, send, take_sends, url,
 };
 use crate::content::unload_prompt_tests::{answering, answering_with, pictures, prompts};
 use crate::content::ContentState;
@@ -119,13 +119,13 @@ fn a_prompt_inside_a_render_shows_the_page_without_the_removed_frame() {
     );
     turn(&mut state);
     assert!(
-        state.render_owed,
-        "the render around the prompt keeps the mark"
+        state.pipeline.update_due,
+        "the update around the prompt keeps the flag"
     );
-    take_sends(&mut state);
+    forget_sends(&mut state);
     turn(&mut state);
-    assert_eq!(take_sends(&mut state), 1, "the turn renders");
-    assert!(!state.render_owed);
+    assert_eq!(take_sends(&mut state), 1, "the turn updates");
+    assert!(!state.pipeline.update_due);
 
     let (_browser, got) = answering.finish();
     let [before, _] = pictures(&got);

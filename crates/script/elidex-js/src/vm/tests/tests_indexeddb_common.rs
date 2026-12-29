@@ -208,7 +208,10 @@ pub(crate) fn run_logged(vm: &mut Vm, script: &str) -> String {
 /// Runs `script` as a function: neither a microtask checkpoint nor a task
 /// follows it.
 pub(crate) fn call_only(vm: &mut Vm, script: &str) {
-    let JsValue::Object(f) = vm.eval(&format!("L = ''; () => {{ {script} }}")).unwrap() else {
+    let JsValue::Object(f) = vm
+        .eval(&format!("globalThis.L = ''; () => {{ {script} }}"))
+        .unwrap()
+    else {
         panic!("function expected");
     };
     vm.call(f, JsValue::Undefined, &[]).unwrap();
