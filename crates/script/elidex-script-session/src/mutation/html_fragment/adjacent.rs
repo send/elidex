@@ -16,19 +16,6 @@ pub enum AdjacentSite {
     },
 }
 
-/// First authored child after the anchor, or the first child at the start.
-fn authored_after(dom: &EcsDom, parent: Entity, anchor: Option<Entity>) -> Option<Entity> {
-    let mut previous = None;
-    let mut next = None;
-    dom.visit_authored_children(parent, |child| {
-        if previous == anchor {
-            next = Some(child);
-        }
-        previous = Some(child);
-    });
-    next
-}
-
 /// Resolve `position` against `this` into an [`AdjacentSite`] per the four
 /// WHATWG "insert adjacent" cases (`#insert-adjacent`), read-only and
 /// ASCII-case-insensitive. The "Otherwise" branch is a SyntaxError. `this` must
@@ -56,7 +43,7 @@ pub fn resolve_adjacent_site(
         },
         "afterbegin" => AdjacentSite::Into {
             parent: this,
-            before: authored_after(dom, this, None),
+            before: dom.authored_child_after(this, None),
         },
         "beforeend" => AdjacentSite::Into {
             parent: this,
@@ -65,7 +52,7 @@ pub fn resolve_adjacent_site(
         "afterend" => match dom.get_parent(this) {
             Some(parent) => AdjacentSite::Into {
                 parent,
-                before: authored_after(dom, parent, Some(this)),
+                before: dom.authored_child_after(parent, Some(this)),
             },
             None => AdjacentSite::NoOp,
         },
@@ -131,14 +118,7 @@ pub fn apply_insert_adjacent_html(
         return Ok(None);
     }
     // DOM §4.2.3 insert steps 3, 6–9: snapshot public siblings before insertion.
-    let mut previous_sibling = None;
-    let mut reached_reference = false;
-    dom.visit_authored_children(parent, |child| {
-        reached_reference |= Some(child) == before;
-        if !reached_reference {
-            previous_sibling = Some(child);
-        }
-    });
+    let previous_sibling = dom.authored_child_before(parent, before);
     let parent_was_connected = dom.is_connected(parent);
     if !dom.insert_children_before(parent, &added_nodes, before) {
         return Err(DomApiError {
