@@ -10,7 +10,15 @@
 //! (elidex-render's `walk`) calls them; keeping them here keeps the central walk under the
 //! 1000-line file budget.
 
+use elidex_ecs::{FragmentContent, FragmentNode};
 use elidex_plugin::{BoxModel, EdgeSizes, Rect, Vector, WritingMode};
+
+/// The padding box of fragment `i`, without padding at a break along `sliced`, if it is.
+pub(crate) fn padding_box(nodes: &[&FragmentNode], i: usize, sliced: Option<WritingMode>) -> Rect {
+    let FragmentContent::Box(fragment) = &nodes[i].content;
+    let cut = sliced.map_or([false; 4], |flow| break_edges(i, nodes.len(), flow));
+    sliced_box(fragment, cut).padding_box()
+}
 
 /// Physical `[top, right, bottom, left]` "this edge is at a fragmentation break"
 /// flags for fragment `i` of `n` along the writing-mode block axis (css-break-3

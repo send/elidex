@@ -391,28 +391,16 @@ fn offset_from_parent(dom: &EcsDom, entity: Entity) -> (f32, f32) {
     (ex - px, ey - py)
 }
 
-/// Compute accumulated scroll offset from all ancestor scroll containers.
-///
-/// Walks up the ancestor chain and sums `ScrollState.scroll_offset` from each
-/// ancestor that has one. This converts document-absolute coordinates to
-/// viewport-relative coordinates for `getBoundingClientRect`.
+/// The scroll offsets that move the box of `entity`: those of what contains it, so not that of
+/// the document for a box that is fixed to the viewport. The layout boxes do not have them, and
+/// the rectangles of CSSOM View §6 are relative to the viewport.
 fn accumulated_scroll_offset(dom: &EcsDom, entity: Entity) -> (f32, f32) {
-    let mut sx = 0.0_f32;
-    let mut sy = 0.0_f32;
-    let mut current = dom.get_parent(entity);
-    let mut depth = 0;
-    while let Some(ancestor) = current {
-        if depth > elidex_ecs::MAX_ANCESTOR_DEPTH {
-            break;
-        }
-        if let Ok(scroll) = dom.world().get::<&elidex_ecs::ScrollState>(ancestor) {
-            sx += scroll.scroll_offset.x;
-            sy += scroll.scroll_offset.y;
-        }
-        current = dom.get_parent(ancestor);
-        depth += 1;
-    }
-    (sx, sy)
+    let world = dom.world();
+    elidex_ecs::containing_box::containing_nodes(dom, entity)
+        .filter_map(|node| world.get::<&elidex_ecs::ScrollState>(node).ok())
+        .fold((0.0, 0.0), |(x, y), scroll| {
+            (x + scroll.scroll_offset.x, y + scroll.scroll_offset.y)
+        })
 }
 
 /// Create a `JsValue` representing a `DOMRect`.
@@ -453,6 +441,84 @@ mod tests {
         assert!((y - 13.0).abs() < f32::EPSILON);
         assert!((w - 114.0).abs() < f32::EPSILON);
         assert!((h - 64.0).abs() < f32::EPSILON);
+    }
+
+    /// CSSOM View §6: the rectangle is relative to the viewport. A box moves with the scroll
+    /// offsets of what contains it.
+    #[test]
+    fn only_containing_boxes_scroll_a_box() {
+        let mut dom = EcsDom::new();
+        let root = dom.create_document_root();
+        let mut add = |parent, position, has_transform| {
+            let node = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(parent, node));
+            let style = ComputedStyle {
+                display: elidex_plugin::Display::Block,
+                position,
+                has_transform,
+                ..Default::default()
+            };
+            let _ = dom.world_mut().insert_one(node, style);
+            node
+        };
+        let fixed = add(root, Position::Fixed, false);
+        let in_fixed = add(fixed, Position::Static, false);
+        let turned = add(root, Position::Static, true);
+        let fixed_in_turned = add(turned, Position::Fixed, false);
+        let owner = add(root, Position::Relative, false);
+        let scroller = add(owner, Position::Static, false);
+        let absolute = add(scroller, Position::Absolute, false);
+        let in_absolute = add(absolute, Position::Static, false);
+        let normal = add(scroller, Position::Relative, false);
+        let in_page = add(root, Position::Absolute, false);
+        for (node, y) in [(root, 50.0), (scroller, 7.0)] {
+            let state = elidex_ecs::ScrollState {
+                scroll_offset: elidex_plugin::Vector::new(0.0, y),
+                ..Default::default()
+            };
+            let _ = dom.world_mut().insert_one(node, state);
+        }
+        let lb = LayoutBox {
+            content: elidex_plugin::Rect::new(0.0, 60.0, 10.0, 10.0),
+            ..Default::default()
+        };
+        for (what, node, top) in [
+            ("fixed", fixed, 60),
+            ("in a fixed box", in_fixed, 60),
+            ("fixed in a transformed box", fixed_in_turned, 10),
+            ("absolute in a box further out", absolute, 10),
+            ("in that absolute box", in_absolute, 10),
+            ("in the scroller", normal, 3),
+            ("absolute in the page", in_page, 10),
+        ] {
+            let _ = dom.world_mut().insert_one(node, lb.clone());
+            let rect = GetBoundingClientRect.invoke(node, &[], &mut SessionCore::new(), &mut dom);
+            let want = JsValue::String(format!("0,{top},10,10").into());
+            assert_eq!(rect.unwrap(), want, "{what}");
+        }
+    }
+
+    /// A slotted box is in the box around its slot (CSS Shadow 1 §4.1).
+    #[test]
+    fn a_scroller_around_a_slot_scrolls_the_slotted_box() {
+        let mut dom = EcsDom::new();
+        let root = dom.create_document_root();
+        let new = |dom: &mut EcsDom, tag| {
+            dom.create_element_ownerless_fixture(tag, Attributes::default())
+        };
+        let [host, scroller, child] = ["div"; 3].map(|tag| new(&mut dom, tag));
+        let slot = new(&mut dom, "slot");
+        assert!(dom.append_child(root, host));
+        let shadow = dom.attach_shadow(host, elidex_ecs::ShadowRootMode::Open);
+        assert!(dom.append_child(shadow.unwrap(), scroller));
+        assert!(dom.append_child(scroller, slot));
+        assert!(dom.append_child(host, child));
+        let state = elidex_ecs::ScrollState {
+            scroll_offset: elidex_plugin::Vector::new(2.0, 7.0),
+            ..Default::default()
+        };
+        let _ = dom.world_mut().insert_one(scroller, state);
+        assert_eq!(accumulated_scroll_offset(&dom, child), (2.0, 7.0));
     }
 
     #[test]

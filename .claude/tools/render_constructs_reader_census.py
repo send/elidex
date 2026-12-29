@@ -29,6 +29,9 @@ def _load_ratchet():
 ratchet = _load_ratchet()
 
 CENSUS_PATHS = ("crates/css/elidex-style", "crates/layout", "crates/core/elidex-render", "crates/dom/elidex-a11y", "crates/shell")
+# The way out of a box that layout, painting, hit testing and the DOM API share. It is part of these paths, though its
+# crate is not.
+CENSUS_FILES = ("crates/core/elidex-ecs/src/containing_box.rs",)
 CHILD, PARENT, ORDER = "child", "parent", "order"
 # accessor -> direction. The umbrella's expression (its section 5.3) and the names section 1.4 widens it by. Child
 # direction: children, siblings, first / last child, composed / flat children, descendant walks, what a slot or a
@@ -106,7 +109,8 @@ def reader_census_lines(an):
     in file order. `text` is the line with comments and strings masked and whitespace collapsed; `definition` is true
     when every match on the line is the name of an `fn` being defined (a definition is not a read)."""
     out = []
-    for src in an.prod_files(prefixes=CENSUS_PATHS):
+    shared = [src for src in an.prod_files() if src.path in CENSUS_FILES]
+    for src in [*an.prod_files(prefixes=CENSUS_PATHS), *shared]:
         by_line = collections.OrderedDict()
         lines = src.masked.split("\n")
         for m in READER_RE.finditer(src.masked):
@@ -135,7 +139,7 @@ def census_family(an, path):
         return "shell"
     if posixpath.basename(path) == "hit_test.rs":
         return "hit"
-    if path.startswith("crates/layout/"):
+    if path.startswith("crates/layout/") or path in CENSUS_FILES:
         return "layout"
     raise ratchet.ScanError("%s: no family for crate %r (unscanned)" % (path, crate))
 
@@ -172,7 +176,7 @@ def census_header(root, rows):
         "# measured at: %s (git rev-parse HEAD of the root scanned; BX-2 re-runs the mode at its own base)" % sha,
         "# at the memo's base %s the memo counts 111 lines in 43 files; this mode drops its 3 comment-only lines" % CENSUS_BASE,
         "# command: python3 .claude/tools/render_constructs_reader_census.py",
-        "# population: %s" % " ".join(CENSUS_PATHS),
+        "# population: %s" % " ".join(CENSUS_PATHS + CENSUS_FILES),
         "# counts: %d production lines in %d files; by direction (accessor matches) child %d, parent %d, order %d" % (
             len(rows), len({r[0] for r in rows}), by_dir[CHILD], by_dir[PARENT], by_dir[ORDER]),
         "# a row is a measurement, not a verdict: BX-2's memo judges 'moves onto the entry' against 'stays DOM-keyed'.",

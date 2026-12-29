@@ -56,6 +56,8 @@ pub fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -
 
 /// Inverse of `positioned_children` of elidex-layout-block up to the document (CSS Shadow 1 §4.1).
 /// Only generated siblings stop using their physical parent in BX-3.
+/// Not `box_parent_of_reached_child`: that assumes a node that a walk has reached, and a later
+/// reader, as of a rectangle, can ask for any node.
 fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
     let parent = |node| {
         dom.current_assigned_slot(node, false).or_else(|| {
@@ -66,6 +68,26 @@ fn nodes_around(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + 
     std::iter::successors(parent(entity), move |&node| parent(node))
         .take(MAX_ANCESTOR_DEPTH)
         .take_while(|&node| !dom.is_document_root(node))
+}
+
+/// What contains the box of `entity`, inside out: the clips and scroll offsets of these nodes,
+/// and of no others, apply to it (CSS 2 §11.1.1). An absolute or fixed box goes on at its
+/// containing box, every other one at the node around it. The last is the document, but not for
+/// a box that is fixed to the viewport, or in one.
+pub fn containing_nodes(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+    let outward = move |node| {
+        if dom.is_document_root(node) {
+            return None;
+        }
+        let style = dom.world().get::<&ComputedStyle>(node);
+        let position = style.map_or(Position::Static, |style| style.position);
+        let around = match position {
+            Position::Absolute | Position::Fixed => containing_box_around(dom, node, position),
+            _ => nodes_around(dom, node).next(),
+        };
+        around.or_else(|| dom.document_root().filter(|_| position != Position::Fixed))
+    };
+    std::iter::successors(outward(entity), move |&node| outward(node)).take(MAX_ANCESTOR_DEPTH)
 }
 
 /// Whether the box of `node` contains a box with this `position` further in.
