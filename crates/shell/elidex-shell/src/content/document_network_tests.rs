@@ -542,7 +542,7 @@ fn inserted_inline_script_distinguishes_templates_and_inert_fragments() {
         c.removeAttribute('type');
         document.body.append(a,b,c);
     ",
-        "clone;clone;clone;2;3;",
+        "clone;clone;clone;3;",
     );
 }
 
@@ -564,5 +564,44 @@ fn inserted_inline_script_runs_before_outer_reactions() {
         note('outer');
     "#,
         "y;after-y;x;attr;after-x;outer;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_filled_while_detached_runs_after_adoption() {
+    check_inserted_inline_script(
+        "",
+        r"
+        const d = new DOMParser().parseFromString('<body><script><\/script>', 'text/html');
+        const s = d.body.firstChild;
+        s.remove();
+        s.textContent = 'note(4)';
+        document.body.append(s);
+    ",
+        "4;",
+    );
+}
+
+// #11-multi-insert-native-runs-scripts-after-the-last. At present a single
+// native observes the final text. DOM §4.2.3 remove step 17 would run the
+// old text after removing the comment in each operation.
+#[test]
+fn inserted_inline_script_currently_observes_only_the_end_of_successive_removals() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        function setup() {
+            const s = make('');
+            s.type = 'x';
+            s.append(document.createComment(''),"note('old')");
+            document.body.append(s);
+            s.removeAttribute('type');
+            return s;
+        }
+        setup().replaceChildren();
+        note('between');
+        setup().textContent = "note('new')";
+    "#,
+        "between;new;",
     );
 }

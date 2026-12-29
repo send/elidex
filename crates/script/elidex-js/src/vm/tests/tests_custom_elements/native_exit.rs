@@ -919,9 +919,9 @@ fn inserted_inline_script_from_the_host_obeys_the_sandbox_at_the_checkpoint() {
                 host.set_sandbox_flags(elidex_plugin::SandboxingFlagSet::all_represented());
             }
             assert!(host.dom().append_child(parent, script));
-            assert_eq!(vm.inner.native_mark(), (0, 1));
+            assert!(vm.host_data().unwrap().insertions.pending_since(0));
             vm.inner.settle_tasks_and_reactions();
-            assert_eq!(vm.inner.native_mark(), (0, 0));
+            assert!(!vm.host_data().unwrap().insertions.pending_since(0));
             assert_eq!(read(vm, "log.join()"), if sandbox { "" } else { "1" });
         });
     }
@@ -956,3 +956,5 @@ fn inserted_inline_script_list_is_not_read_by_a_native_without_changes() {
         assert_eq!(VmInner::insertion_reads(), before + 1);
     });
 }
+
+mod inserted;

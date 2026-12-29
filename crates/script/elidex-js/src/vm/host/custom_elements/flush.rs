@@ -77,18 +77,19 @@ impl VmInner {
             .map_or(0, |h| h.ce_element_queues.length())
     }
 
-    pub(crate) fn native_mark(&self) -> (usize, usize) {
-        (
-            self.element_queue_length(),
-            self.host_data.as_deref().map_or(0, |h| h.insertions.mark()),
-        )
+    pub(crate) fn native_mark(&self) -> u64 {
+        self.host_data.as_deref().map_or(0, |h| {
+            h.ce_element_queues
+                .sequence()
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
     }
 
-    pub(crate) fn run_pending_scripts(&mut self, start: usize) {
+    pub(crate) fn run_pending_scripts(&mut self, start: u64) {
         let Some(host) = self.host_data.as_deref() else {
             return;
         };
-        if host.insertions.mark() <= start {
+        if !host.insertions.pending_since(start) {
             return;
         }
         let Some(document) = host.document_entity_opt() else {
@@ -115,16 +116,20 @@ impl VmInner {
     /// in its IDL (such as `attachShadow()`) transfers its entries to the backup
     /// queue before reaching this point.
     /// Also schedule pending observer and slot notifications here, even without reactions.
-    pub(crate) fn leave_element_queue(&mut self, mark: (usize, usize), kept: &[JsValue]) {
+    pub(crate) fn leave_element_queue(&mut self, mark: u64, kept: &[JsValue]) {
         self.schedule_pending_notifications();
         if self.native_mark() == mark {
             return;
         }
         let mut scope = self.push_stack_scope();
         scope.stack.extend_from_slice(kept);
-        scope.run_pending_scripts(mark.1);
-        if scope.element_queue_length() > mark.0 {
-            scope.invoke_reactions_above(mark.0);
+        let boundary = scope
+            .host_data
+            .as_deref()
+            .map_or(0, |h| h.ce_element_queues.boundary(mark));
+        scope.run_pending_scripts(mark);
+        if scope.element_queue_length() > boundary {
+            scope.invoke_reactions_above(boundary);
         }
     }
 

@@ -443,6 +443,8 @@ impl EcsDom {
         // cutting off a valid parent chain, including its shadow hosts.
         for _ in 0..self.world.len() {
             if let Some(parent) = self.get_parent(current) {
+                #[cfg(feature = "fixtures")]
+                super::super::ANCESTOR_STEPS.with(|count| count.set(count.get() + 1));
                 current = parent;
             } else if let Ok(sr) = self.world.get::<&ShadowRoot>(current) {
                 current = sr.host;

@@ -344,3 +344,90 @@ fn clone_attribute_steps_preserve_already_started() {
     assert!(state.already_started);
     assert!(!state.force_async);
 }
+
+#[test]
+fn insertion_walk_cost_tracks_depth_width_and_surviving_child_text() {
+    use crate::consumer::VISITS;
+    use elidex_ecs::MutationEvent;
+
+    struct Host(EcsDom);
+    impl crate::ScriptHost for Host {
+        fn dom(&mut self) -> &mut EcsDom {
+            &mut self.0
+        }
+        fn run_classic(&mut self, _: &str) {
+            panic!("inert type")
+        }
+        fn queue_error(&mut self, _: Entity) {
+            panic!("unexpected task")
+        }
+        fn fire(&mut self, _: Entity, _: &'static str) {
+            panic!("unexpected event")
+        }
+    }
+    const N: usize = 256;
+    let (mut dom, doc, root) = script(&[("type", "x")], "");
+    let owner = dom.node_document_for_new_nodes(doc);
+    let mut parent = root;
+    for _ in 1..N {
+        let child = dom.create_element_with_owner("div", Attributes::default(), owner);
+        assert!(dom.append_child(parent, child));
+        parent = child;
+    }
+    let mut roots = Vec::new();
+    for _ in 0..N {
+        let child = dom.create_text_with_owner("🌲", owner);
+        assert!(dom.append_child(parent, child));
+        roots.push(child);
+    }
+    let mut host = Host(dom);
+    let queue = crate::Insertions::default();
+    let _ = EcsDom::take_walk_counts_fixture();
+    VISITS.set(0);
+    queue.collect(
+        &MutationEvent::InsertionFinished {
+            parent,
+            roots: &roots,
+        },
+        &mut host.0,
+        doc,
+    );
+    let changes = queue.take(&host.0, doc, 0);
+    crate::run_insertions(&mut host, doc, UNSANDBOXED, changes);
+    assert_eq!(VISITS.take(), N);
+    assert_eq!(EcsDom::take_walk_counts_fixture(), (N, 0, 0));
+
+    let mut removed = Vec::new();
+    for _ in 0..N {
+        let child = host.0.create_comment_with_owner("", owner);
+        assert!(host.0.append_child(root, child));
+        removed.push(child);
+    }
+    for _ in 0..N {
+        let child = host.0.create_text_with_owner("🌲", owner);
+        assert!(host.0.append_child(root, child));
+    }
+    for &node in &removed {
+        assert!(host.0.remove_child(root, node));
+    }
+    let _ = EcsDom::take_walk_counts_fixture();
+    for node in removed {
+        queue.collect(
+            &MutationEvent::Remove {
+                parent: root,
+                node,
+                removed_index: 1,
+                descendants: &[],
+                was_connected: true,
+            },
+            &mut host.0,
+            doc,
+        );
+    }
+    let changes = queue.take(&host.0, doc, 0);
+    assert_eq!(changes.len(), N);
+    crate::run_insertions(&mut host, doc, UNSANDBOXED, changes);
+    assert_eq!(VISITS.take(), 0);
+    // Each removal checks the parent. The exit and prepare each check it once more.
+    assert_eq!(EcsDom::take_walk_counts_fixture(), (N + 2, N + 1, 2 * N));
+}

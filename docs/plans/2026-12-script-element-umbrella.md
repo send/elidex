@@ -121,7 +121,7 @@ was right without it (PM 2142). It lands before S3, as its own PR. The consumer 
 **Relation to `#11-element-lifecycle-hooks`.** That program gives every element type insertion and attribute steps for every writer. Script elements are the first with post-connection steps. S3's *inserted* list is written so that the
 program can take it over: it holds entities, and only the function it calls is about scripts.
 
-**Known difference.** A native with several insertions in a row (`Range.surroundContents`, not implemented today) runs the scripts after the last one, HTML after each. Cell C29 records it. Receiver: `#11-multi-insert-native-runs-scripts-after-the-last` (L3).
+**Known difference.** A native with several insertions in a row (`Range.surroundContents`, not implemented today) runs the scripts after the last one, HTML after each. Cell C29 records it. Successive removals in one call also see only the final text, so when removing a comment would run the old script, `replaceChildren()` can skip it and assigning `textContent` can run the replacement instead. Receiver: `#11-multi-insert-native-runs-scripts-after-the-last` (DOM).
 
 ## §6. The PRs
 

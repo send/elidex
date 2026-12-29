@@ -1,6 +1,7 @@
 //! HTML §4.12.1, async IDL attribute, and §4.12.1.1, attribute changes and insertion.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use elidex_ecs::{EcsDom, Entity, MutationEvent, ScriptLists, ScriptState, TemplateContentsWalk};
 use elidex_script_session::scripting::clear_force_async;
@@ -48,15 +49,26 @@ pub fn handle_mutation(event: &MutationEvent<'_>, dom: &mut EcsDom) {
     }
 }
 
-/// Shared by the bound dispatcher and its host. The document owns the work.
-/// An unchanged native reads only the length, without borrowing the World.
+/// The sequence is shared with custom element reactions. The document
+/// owns the entries. Only the last pending stamp is cached outside the World.
 #[derive(Default)]
-pub struct Insertions(AtomicUsize);
+pub struct Insertions {
+    sequence: Arc<AtomicU64>,
+    last: AtomicU64,
+}
 
 impl Insertions {
     #[must_use]
-    pub fn mark(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
+    pub fn new(sequence: Arc<AtomicU64>) -> Self {
+        Self {
+            sequence,
+            last: AtomicU64::new(0),
+        }
+    }
+
+    #[must_use]
+    pub fn pending_since(&self, start: u64) -> bool {
+        self.last.load(Ordering::Relaxed) > start
     }
 
     /// DOM §4.2.3 children changed and post-connection steps. No script
@@ -74,39 +86,53 @@ impl Insertions {
             _ => return,
         };
         if (roots.is_empty() && !html_script(dom, parent))
-            || dom.find_tree_root_composed(parent) != document
+            || !dom.is_connected(parent)
             || dom.is_destroyed(document)
         {
             return;
         }
+        let stamp = self.sequence.fetch_add(1, Ordering::Relaxed);
+        let entry = (stamp, parent, roots.to_vec());
         if let Ok(mut lists) = dom.world().get::<&mut ScriptLists>(document) {
-            lists.inserted.push((parent, roots.to_vec()));
-            self.0.store(lists.inserted.len(), Ordering::Relaxed);
+            lists.inserted.push(entry);
+            self.last.store(stamp + 1, Ordering::Relaxed);
             return;
         }
+        let last = stamp + 1;
         let lists = ScriptLists {
-            inserted: vec![(parent, roots.to_vec())],
+            inserted: vec![entry],
             ..ScriptLists::default()
         };
         if dom.world_mut().insert_one(document, lists).is_ok() {
-            self.0.store(1, Ordering::Relaxed);
+            self.last.store(last, Ordering::Relaxed);
         }
     }
 
     /// Detach this operation's entries before the first call into page code.
-    pub fn take(&self, dom: &EcsDom, document: Entity, mark: usize) -> Vec<(Entity, Vec<Entity>)> {
-        if self.mark() <= mark {
+    pub fn take(
+        &self,
+        dom: &EcsDom,
+        document: Entity,
+        mark: u64,
+    ) -> Vec<(u64, Entity, Vec<Entity>)> {
+        if !self.pending_since(mark) {
             return Vec::new();
         }
-        self.0.store(mark, Ordering::Relaxed);
         let Ok(mut lists) = dom.world().get::<&mut ScriptLists>(document) else {
+            self.last.store(0, Ordering::Relaxed);
             return Vec::new();
         };
-        if mark == 0 {
+        let start = lists.inserted.partition_point(|entry| entry.0 < mark);
+        let taken = if start == 0 {
             std::mem::take(&mut lists.inserted)
         } else {
-            lists.inserted.split_off(mark)
-        }
+            lists.inserted.split_off(start)
+        };
+        self.last.store(
+            lists.inserted.last().map_or(0, |entry| entry.0 + 1),
+            Ordering::Relaxed,
+        );
+        taken
     }
 }
 
@@ -116,10 +142,10 @@ pub fn run_insertions(
     host: &mut impl crate::ScriptHost,
     document: Entity,
     flags: elidex_plugin::SandboxingFlagSet,
-    changes: Vec<(Entity, Vec<Entity>)>,
+    changes: Vec<(u64, Entity, Vec<Entity>)>,
 ) {
     let mut previous_empty = None;
-    for (parent, roots) in changes {
+    for (_, parent, roots) in changes {
         if roots.is_empty() && previous_empty == Some(parent) {
             continue;
         }
@@ -134,6 +160,8 @@ pub fn run_insertions(
                 root,
                 TemplateContentsWalk::Exclude,
                 &mut |node| {
+                    #[cfg(test)]
+                    VISITS.with(|count| count.set(count.get() + 1));
                     if html_script(dom, node) {
                         scripts.push(node);
                     }
@@ -153,7 +181,7 @@ fn run_inline(
     entity: Entity,
 ) {
     let dom = host.dom();
-    if dom.is_destroyed(document) || dom.find_tree_root_composed(entity) != document {
+    if dom.is_destroyed(document) || !dom.is_connected(entity) {
         return;
     }
     if dom.has_attribute(entity, "src") {
@@ -179,3 +207,8 @@ fn run_inline(
 }
 
 struct ExternalWarning;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

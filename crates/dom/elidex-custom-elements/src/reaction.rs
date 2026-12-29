@@ -4,8 +4,8 @@
 //! An element's reactions live in its [`CustomElementState`]. The
 //! [`ElementQueues`] hold the elements whose reactions are still to be run.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::DomString;
@@ -71,7 +71,8 @@ impl CustomElementReaction {
 /// reaction queued on it, so it can be listed after its reactions have run.
 #[derive(Debug, Default)]
 pub struct ElementQueues {
-    elements: Mutex<Vec<Entity>>,
+    elements: Mutex<Vec<(u64, Entity)>>,
+    sequence: Arc<AtomicU64>,
     /// `elements.len()`, readable without the lock.
     length: AtomicUsize,
     backup: Mutex<Backup>,
@@ -84,10 +85,26 @@ struct Backup {
 }
 
 impl ElementQueues {
+    /// Shared with the document's insertion consumer. The VM alone advances
+    /// this sequence, so a native without writes needs just one read per end.
+    #[must_use]
+    pub fn sequence(&self) -> &Arc<AtomicU64> {
+        &self.sequence
+    }
+
+    /// Number of entries still pending from before a native began.
+    #[must_use]
+    pub fn boundary(&self, mark: u64) -> usize {
+        if self.length() == 0 {
+            return 0;
+        }
+        self.lock().partition_point(|(stamp, _)| *stamp < mark)
+    }
+
     /// Add `element` to the innermost element queue.
     pub fn add(&self, element: Entity) {
         let mut elements = self.lock();
-        elements.push(element);
+        elements.push((self.sequence.fetch_add(1, Ordering::Relaxed), element));
         self.length.store(elements.len(), Ordering::Relaxed);
     }
 
@@ -102,7 +119,10 @@ impl ElementQueues {
     pub fn take_above(&self, mark: usize) -> Vec<Entity> {
         let mut elements = self.lock();
         let start = mark.min(elements.len());
-        let taken = elements.split_off(start);
+        let taken = elements
+            .drain(start..)
+            .map(|(_, element)| element)
+            .collect();
         self.length.store(elements.len(), Ordering::Relaxed);
         taken
     }
@@ -141,7 +161,7 @@ impl ElementQueues {
     }
 
     /// The list is whole after every operation, so a poisoned lock is usable.
-    fn lock(&self) -> MutexGuard<'_, Vec<Entity>> {
+    fn lock(&self) -> MutexGuard<'_, Vec<(u64, Entity)>> {
         self.elements.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

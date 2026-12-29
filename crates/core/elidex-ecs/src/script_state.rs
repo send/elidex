@@ -74,5 +74,5 @@ pub struct ScriptLists {
     /// The element exposed by Document.currentScript, if any.
     pub current: Option<Entity>,
     /// Connected child changes in operation order, with their inserted roots.
-    pub inserted: Vec<(Entity, Vec<Entity>)>,
+    pub inserted: Vec<(u64, Entity, Vec<Entity>)>,
 }
