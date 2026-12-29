@@ -4,7 +4,8 @@ use crate::CssValue;
 use std::fmt;
 
 /// CSS Text 3 §8.1. Inherit the computed length-percentage, not the
-/// displacement of the parent line. Percentages use the child's own measure.
+/// displacement of the parent line. Percentages use the block container's
+/// content-box inline size and resolve to zero for intrinsic contributions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextIndent {
     pub amount: super::Dimension,

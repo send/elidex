@@ -13,6 +13,11 @@ mod atomic;
 mod indent;
 mod line_start;
 pub use indent::IndentLine;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LAST_RUN: std::cell::Cell<Option<(Entity, IndentLine)>> = const { std::cell::Cell::new(None) };
+}
 pub(crate) mod measure;
 mod pack;
 
@@ -73,8 +78,6 @@ pub struct InlineLayoutResult {
     pub first_baseline: Option<f32>,
     /// Total number of line boxes produced.
     pub line_count: usize,
-    #[cfg(test)]
-    first_line_kind: IndentLine,
     /// Source coverage at the committed break, if more content remains.
     pub continuation: Option<crate::source_progress::SourceProgress>,
 }
@@ -273,8 +276,6 @@ pub(crate) fn layout_styled_context(
             static_positions: HashMap::new(),
             first_baseline: None,
             line_count: 0,
-            #[cfg(test)]
-            first_line_kind: *line,
             continuation: None,
         };
     }
@@ -319,8 +320,6 @@ pub(crate) fn layout_styled_context(
                 static_positions: HashMap::new(),
                 first_baseline: None,
                 line_count: 0,
-                #[cfg(test)]
-                first_line_kind: *line,
                 continuation: None,
             };
         }
@@ -371,7 +370,7 @@ pub(crate) fn layout_styled_context(
         !skipped
     });
     #[cfg(test)]
-    let first_line_kind = packer.indent_line;
+    LAST_RUN.set(children.first().map(|&key| (key, packer.indent_line)));
     let frame = floats.filter(|frame| frame.active(containing_inline_size));
     if frame.is_some() || items.iter().any(InlineItem::joins_line) {
         packer.joined =
@@ -561,8 +560,6 @@ pub(crate) fn layout_styled_context(
         static_positions,
         first_baseline: packer.first_baseline.filter(|_| effective_line_count > 0),
         line_count: effective_line_count,
-        #[cfg(test)]
-        first_line_kind,
         continuation,
     }
 }

@@ -16,6 +16,7 @@ pub enum IndentLine {
 }
 
 impl IndentLine {
+    /// Shared by line placement (B) and intrinsic measurement (C).
     /// CSS Text 3 §8.1. Hanging reverses the selection including each-line.
     #[must_use]
     pub fn applies(self, indent: &TextIndent) -> bool {
@@ -40,6 +41,7 @@ impl IndentLine {
         }
     }
 
+    /// Skip history reconstruction for the initial zero indentation.
     /// CSS Break 3 §5.1. LocalRun progress covers only the resumed run.
     /// Look back through earlier siblings to the last line or in-flow
     /// block, skipping floats and runs which made no box.
