@@ -492,7 +492,6 @@ fn apply_document_style(
         ctx,
         media_env,
         hint_generator,
-        depth: 0,
         active_slots: std::collections::HashSet::new(),
         effective_parent: None,
         document_element: dom.first_element_child(document),

@@ -52,7 +52,7 @@ fn shadow_host_uses_the_shadow_sheet_location() {
     let sheet = linked(":host{background-image:url(host)}");
     let shadow = ShadowCascade {
         host: Some(&sheet),
-        slot: None,
+        slots: &[],
     };
     let winners = ordinary_winners(host, &dom, &[], &[], &[], &shadow, &test_env());
     assert_eq!(winners["background-image"], expected("host"));

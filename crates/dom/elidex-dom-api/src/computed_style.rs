@@ -341,21 +341,21 @@ mod tests {
     }
 
     #[test]
-    fn missing_style_read_beyond_the_style_walk_limit_is_empty() {
-        // Exercise the handler after a depth-limited refresh without recursively
-        // running the renderer on the test stack (#11-render-pipeline-recursion-depth-abort).
+    fn refresh_reads_the_leaf_after_styling_nested_elements() {
         #[derive(Debug)]
-        struct LimitedReader(std::sync::Arc<std::sync::atomic::AtomicBool>);
-        impl elidex_script_session::LayoutReader for LimitedReader {
+        struct StyleReader(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl elidex_script_session::LayoutReader for StyleReader {
             fn document_url_changed(&mut self, _: &url::Url) {}
 
             fn refresh(&mut self, dom: &mut EcsDom, target: Entity, _: &str) -> bool {
-                let mut ancestor = target;
-                for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
-                    ancestor = dom.get_parent(ancestor).unwrap();
-                }
+                assert!(dom
+                    .world()
+                    .get::<&elidex_plugin::ComputedStyle>(target)
+                    .is_err());
                 self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-                false
+                let _ =
+                    elidex_style::resolve_styles(dom, &[], elidex_plugin::Size::new(800., 600.));
+                true
             }
 
             fn rendered_text(
@@ -378,9 +378,12 @@ mod tests {
             root = parent;
         }
         assert!(dom.append_child(doc, root));
+        // Keep generated content outside this style refresh check.
+        dom.set_attribute(root, "style", "display:none");
+        dom.set_attribute(leaf, "style", "display:flex");
         let mut session = SessionCore::new();
         let refreshed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        session.set_layout_reader(LimitedReader(refreshed.clone()));
+        session.set_layout_reader(StyleReader(refreshed.clone()));
         let result = GetComputedStyle.invoke(
             leaf,
             &[JsValue::String("display".into())],
@@ -388,7 +391,7 @@ mod tests {
             &mut dom,
         );
         assert!(refreshed.load(std::sync::atomic::Ordering::Relaxed));
-        assert_eq!(result.unwrap(), JsValue::String(String::new().into()));
+        assert_eq!(result.unwrap(), JsValue::String("flex".into()));
     }
 
     #[test]
