@@ -131,7 +131,7 @@ impl Parser<'_> {
             if matches!(this.at(), TokenKind::LBrace) {
                 ArrowBody::Block(this.parse_function_body())
             } else {
-                // §15.3: `ConciseBody[?In]`.
+                // §15.3 `ConciseBody[?In]`, §15.9 `AsyncConciseBody[?In]`.
                 this.context.no_in = saved_no_in;
                 ArrowBody::Expression(this.parse_assignment_expression_same_in())
             }

@@ -202,7 +202,7 @@ impl Parser<'_> {
         })
     }
 
-    /// `VariableDeclarationList[?In]`.
+    /// `VariableDeclarationList[?In]` (§14.3.2) or `BindingList[?In]` (§14.3.1).
     pub(crate) fn parse_declarators(&mut self) -> Vec<Declarator> {
         let mut declarators = Vec::new();
         loop {

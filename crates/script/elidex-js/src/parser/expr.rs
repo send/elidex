@@ -45,7 +45,11 @@ impl Parser<'_> {
     /// Parse an expression (assignment level, no comma) in which `in` is an
     /// operator.
     pub(crate) fn parse_assignment_expression(&mut self) -> NodeId<Expr> {
-        let outer = std::mem::replace(&mut self.context.no_in, false);
+        self.parse_assignment_expression_with(false)
+    }
+
+    fn parse_assignment_expression_with(&mut self, no_in: bool) -> NodeId<Expr> {
+        let outer = std::mem::replace(&mut self.context.no_in, no_in);
         let expr = self.parse_assignment_expression_same_in();
         self.context.no_in = outer;
         expr
@@ -63,8 +67,8 @@ impl Parser<'_> {
         self.parse_sequence(false).0
     }
 
-    /// `Expression[~In]`: the expression that a `for` head starts with
-    /// (§14.7.4, §14.7.5).
+    /// The expression that a `for` head starts with: `Expression[~In]` of
+    /// §14.7.4, or the target of §14.7.5, which the caller checks.
     pub(super) fn parse_expression_no_in(&mut self) -> NodeId<Expr> {
         self.parse_sequence_with(true, false).0
     }
@@ -81,14 +85,7 @@ impl Parser<'_> {
         no_in: bool,
         before_paren: bool,
     ) -> (NodeId<Expr>, Option<Span>) {
-        let outer = std::mem::replace(&mut self.context.no_in, no_in);
-        let result = self.parse_sequence_same_in(before_paren);
-        self.context.no_in = outer;
-        result
-    }
-
-    fn parse_sequence_same_in(&mut self, before_paren: bool) -> (NodeId<Expr>, Option<Span>) {
-        let first = self.parse_assignment_expression_same_in();
+        let first = self.parse_assignment_expression_with(no_in);
         if !matches!(self.at(), TokenKind::Comma) {
             return (first, None);
         }
@@ -102,7 +99,7 @@ impl Parser<'_> {
                 trailing_comma = Some(comma);
                 break;
             }
-            exprs.push(self.parse_assignment_expression_same_in());
+            exprs.push(self.parse_assignment_expression_with(no_in));
             if self.check_list_limit(exprs.len(), "sequence expressions") {
                 break;
             }
@@ -309,7 +306,7 @@ impl Parser<'_> {
             // Spread (in arguments/array context)
             TokenKind::Ellipsis => {
                 self.advance();
-                let arg = self.parse_assignment_expression();
+                let arg = self.parse_assignment_expression_same_in();
                 let end = self.exprs.get(arg).span;
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Spread(arg),
