@@ -224,28 +224,13 @@ impl EcsDom {
     /// itself counts as connected — its shadow-including root IS a
     /// Document (self).
     ///
-    /// Walks via [`Self::get_parent`], which (per the shadow plumbing
-    /// in `shadow.rs`) returns `Some(host)` for a `ShadowRoot`, so the
-    /// walk is shadow-including. Bounded by `MAX_ANCESTOR_DEPTH` to
-    /// guard against corrupted parent chains. Returns `false` for
-    /// orphaned subtrees.
+    /// A detached subtree has a non-Document root.
     #[must_use]
     pub fn is_connected(&self, entity: Entity) -> bool {
-        let mut current = Some(entity);
-        let mut depth = 0;
-        while let Some(e) = current {
-            if let Ok(kind) = self.world.get::<&NodeKind>(e) {
-                if matches!(*kind, NodeKind::Document) {
-                    return true;
-                }
-            }
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
-                return false;
-            }
-            current = self.get_parent(e);
-        }
-        false
+        let root = self.find_tree_root_composed(entity);
+        self.world
+            .get::<&NodeKind>(root)
+            .is_ok_and(|kind| matches!(*kind, NodeKind::Document))
     }
 
     /// Compare two entities by tree order (pre-order depth-first traversal).
@@ -454,20 +439,18 @@ impl EcsDom {
     #[must_use]
     pub fn find_tree_root_composed(&self, entity: Entity) -> Entity {
         let mut current = entity;
-        let mut depth = 0;
-        loop {
+        // As in find_tree_root, the world bounds a corrupt cycle without
+        // cutting off a valid parent chain, including its shadow hosts.
+        for _ in 0..self.world.len() {
             if let Some(parent) = self.get_parent(current) {
                 current = parent;
             } else if let Ok(sr) = self.world.get::<&ShadowRoot>(current) {
                 current = sr.host;
             } else {
-                return current;
-            }
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
-                return current;
+                break;
             }
         }
+        current
     }
 
     /// Pre-order DFS over descendants of `root` (excluding `root`
