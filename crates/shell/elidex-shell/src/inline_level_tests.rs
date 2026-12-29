@@ -212,11 +212,24 @@ fn closed_select_stops_exposing_previous_list_box_items() {
 #[test]
 fn list_item_body_matches_the_parent_edge_but_justify_ends_at_its_own_start() {
     let p = page(
-        "<!doctype html><ul><li>AA</li><li id=i>BBB</li></ul><ul id=j><li>CCCC</li></ul>",
+        "<!doctype html><ul><li>AA</li><li id=i>BBB</li></ul>",
         "ul { padding:0; margin:0 } li { direction:rtl; width:400px; list-style-type:none }
-         #i { text-align:inherit } #j { text-align:justify }",
+         #i { text-align:inherit }",
     );
     assert!(text_start(&p, 2).x < 50.);
     assert!(text_start(&p, 3).x > 300.);
-    assert!(text_start(&p, 4).x > 300.);
+    // A word gap gives justification a chance to spread the last line.
+    let justified = page(
+        "<!doctype html><ul><li>CC CC</li></ul>",
+        "ul { padding:0; margin:0; text-align:justify }
+         li { direction:rtl; width:400px; list-style-type:none }",
+    );
+    let mut count = 0;
+    for item in justified.display_list.ungrouped_items() {
+        if let DisplayItem::Text { glyphs, .. } = item {
+            count += glyphs.len();
+            assert!(glyphs.iter().all(|g| g.position.x > 300.));
+        }
+    }
+    assert!(count >= 4);
 }
