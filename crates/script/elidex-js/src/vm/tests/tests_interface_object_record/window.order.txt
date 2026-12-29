@@ -321,9 +321,9 @@ WheelEvent: name prototype DOM_DELTA_PIXEL DOM_DELTA_LINE DOM_DELTA_PAGE
 Window.prototype: scrollTo scroll scrollBy focus blur moveTo moveBy resizeTo resizeBy postMessage getComputedStyle getSelection matchMedia alert print confirm prompt open innerWidth innerHeight scrollX scrollY pageXOffset pageYOffset devicePixelRatio self parent frames frameElement opener length closed isSecureContext crossOriginIsolated originAgentCluster screen visualViewport localStorage sessionStorage
 Worker.prototype: postMessage terminate onmessage onmessageerror onerror constructor
 Worker: name prototype
-XMLHttpRequest.prototype: constructor onreadystatechange UNSENT OPENED HEADERS_RECEIVED LOADING DONE open send abort setRequestHeader getResponseHeader getAllResponseHeaders overrideMimeType readyState timeout withCredentials responseURL status statusText responseType response responseText responseXML
-XMLHttpRequest: length name prototype UNSENT OPENED HEADERS_RECEIVED LOADING DONE
-XMLHttpRequestEventTarget.prototype: constructor onloadstart onprogress onabort onerror onload ontimeout onloadend
+XMLHttpRequest.prototype: onreadystatechange readyState timeout withCredentials responseURL status statusText responseType response responseText responseXML open send abort setRequestHeader getResponseHeader getAllResponseHeaders overrideMimeType UNSENT OPENED HEADERS_RECEIVED LOADING DONE constructor
+XMLHttpRequest: length name UNSENT OPENED HEADERS_RECEIVED LOADING DONE prototype
+XMLHttpRequestEventTarget.prototype: onloadstart onprogress onabort onerror onload ontimeout onloadend constructor
 XMLHttpRequestEventTarget: length name prototype
 XMLSerializer.prototype: serializeToString constructor
 XMLSerializer: name prototype

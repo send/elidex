@@ -459,9 +459,9 @@ fn xhr_response_checkpoint_precedes_reader() {
 
 fn pump(vm: &mut Vm, worker: bool) {
     if worker {
-        vm.inner.pump_once()
+        vm.inner.pump_once();
     } else {
-        vm.inner.deliver_arrivals()
+        vm.inner.deliver_arrivals();
     }
 }
 

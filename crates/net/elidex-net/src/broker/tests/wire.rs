@@ -227,7 +227,6 @@ async fn redirect_chain(
         let sanitized: Vec<_> = urls.iter().map(crate::display_url).collect();
         assert_eq!(response.url_list, sanitized);
         assert_eq!(response.url, *sanitized.last().unwrap());
-        assert_eq!(crate::display_url(urls.last().unwrap()), response.url);
     }
     for (i, peer) in peers.into_iter().rev().enumerate() {
         let received = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
