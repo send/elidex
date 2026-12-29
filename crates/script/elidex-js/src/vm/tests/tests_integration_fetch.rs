@@ -616,9 +616,7 @@ fn fetch_rejects_null_headers() {
 
 #[test]
 fn request_method_canonical_uppercase_is_normalised() {
-    // WHATWG Fetch §5.3 step 24: a case-insensitive match against
-    // the seven canonical methods is uppercased to the canonical
-    // form.  `get` → `"GET"`, `post` → `"POST"`, etc.
+    // Fetch §2.2.1 normalizes six methods, including POST.
     let mut vm = Vm::new();
     vm.eval(
         "globalThis.m = ''; \
@@ -633,13 +631,34 @@ fn request_method_canonical_uppercase_is_normalised() {
 }
 
 #[test]
+fn normalize_method_preserves_patch_in_request_and_outbound_fetch() {
+    let mut vm = Vm::new();
+    let url = url::Url::parse("http://example.com/").unwrap();
+    vm.inner.navigation.current_url = url.clone();
+    let handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+        url,
+        Ok(json_response("http://example.com/", "ok")),
+    )]));
+    vm.install_network_handle(Rc::clone(&handle));
+    vm.eval(
+        r#"
+        globalThis.m = new Request("http://example.com/", {method: "PaTcH"}).method;
+        fetch("http://example.com/", {method: "patch"});
+    "#,
+    )
+    .unwrap();
+    let Some(JsValue::String(id)) = vm.get_global("m") else {
+        panic!("expected method")
+    };
+    assert_eq!(vm.get_string(id), "PaTcH");
+    let sent = handle.drain_recorded_requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].method, "patch");
+}
+
+#[test]
 fn request_method_unknown_extension_preserves_case() {
-    // WHATWG Fetch §5.3 step 24 only canonicalises the seven
-    // byte-case-insensitive methods.  Unknown tokens (WebDAV's
-    // `MKCOL`, custom RPC verbs like `CustomOperation`) must
-    // pass through *verbatim* without uppercasing.  Regression:
-    // before R6, `{method: 'CustomOperation'}` stored the
-    // all-uppercase `CUSTOMOPERATION`, diverging from browsers.
+    // Fetch §2.2.1 preserves extension method spelling.
     let mut vm = Vm::new();
     vm.eval(
         "globalThis.m1 = ''; \
