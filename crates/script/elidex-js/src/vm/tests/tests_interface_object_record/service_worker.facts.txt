@@ -558,7 +558,15 @@ EventSource.prototype .withCredentials aEC get "get withCredentials" absent
 EventSource.prototype 0 parent EventTarget.prototype
 EventSource.prototype 1 length absent
 EventSource.prototype 2 class string absent
+EventTarget .length --C number 0
+EventTarget .name --C string "EventTarget"
+EventTarget .prototype --- EventTarget.prototype
+EventTarget 0 parent Function.prototype
+EventTarget 1 length 0
+EventTarget 2 class string absent
+EventTarget 3 shape ConstructorOnly
 EventTarget.prototype .addEventListener W-C function "addEventListener" absent
+EventTarget.prototype .constructor W-C EventTarget
 EventTarget.prototype .dispatchEvent W-C function "dispatchEvent" absent
 EventTarget.prototype .removeEventListener W-C function "removeEventListener" absent
 EventTarget.prototype 0 parent Object.prototype
@@ -2563,6 +2571,7 @@ globalThis .ErrorEvent W-C ErrorEvent
 globalThis .EvalError W-C EvalError
 globalThis .Event W-C Event
 globalThis .EventSource W-C EventSource
+globalThis .EventTarget W-C EventTarget
 globalThis .ExtendableEvent W-C ExtendableEvent
 globalThis .FetchEvent W-C FetchEvent
 globalThis .File W-C File

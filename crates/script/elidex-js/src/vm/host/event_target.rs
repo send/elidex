@@ -38,8 +38,8 @@ impl VmInner {
     /// place (every DOM wrapper's prototype chain terminates in
     /// `Object.prototype`, so this intrinsic sits one level above it).
     ///
-    /// The three method bodies are **stubs** at C0 — see module doc for
-    /// the per-method replacement schedule.
+    /// Only engine realms expose the constructor. Without the engine
+    /// the prototype still provides the three stubs.
     pub(in crate::vm) fn register_event_target_prototype(&mut self) {
         // `create_object_with_methods` interns the literal names; the
         // resulting StringIds match `WellKnownStrings`'s pre-cached
@@ -59,10 +59,38 @@ impl VmInner {
             ("dispatchEvent", native_event_target_dispatch_event),
         ]);
         self.event_target_prototype = Some(proto_id);
-        // Node-level accessors live on `Node.prototype` (one level
-        // up), installed by `register_node_prototype` during
-        // `register_globals`.
+        #[cfg(feature = "engine")]
+        {
+            // DOM §2.7 [Exposed=*], Web IDL §3.7.1: no required arguments.
+            let ctor = self.create_constructor_only_function_with_arity(
+                "EventTarget",
+                native_event_target_constructor,
+                0,
+            );
+            self.wire_constructor_global("EventTarget", ctor, proto_id);
+        }
     }
+}
+
+/// DOM §2.7: construction has no extra steps. The VM has allocated a fresh
+/// receiver with the new target's prototype. Its listener list starts empty
+/// and gets storage only on the first registration.
+#[cfg(feature = "engine")]
+fn native_event_target_constructor(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let JsValue::Object(id) = this else {
+        // git grep -nE 'call_construct_native\(|construct_synchronous\(|take_super_receiver\(' -- crates/script/elidex-js/src/vm
+        // ConstructorOnly rejects calls in interpreter_call. For new, ops
+        // passes an Object. For super, frame hands out that receiver once
+        // or dispatch_class allocates a fresh one, as for other synchronous
+        // constructions. No script path supplies its own receiver.
+        unreachable!("native construction supplies an object receiver")
+    };
+    ctx.vm.get_object_mut(id).kind = ObjectKind::EventTarget;
+    Ok(this)
 }
 
 /// `EventTarget.prototype.addEventListener` — non-engine-feature stub.

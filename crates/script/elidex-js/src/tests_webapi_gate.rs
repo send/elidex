@@ -402,13 +402,11 @@ fn text_prototype_members_preserve_pre_exposure_globals() {
     );
     let mut window = Vm::new();
     for vm in [&mut window, &mut worker, &mut sw] {
-        for name in [
-            "EventTarget",
-            "Node",
-            "CharacterData",
-            "Text",
-            "CDATASection",
-        ] {
+        assert_eq!(
+            vm.eval("globalThis.constructor === EventTarget").unwrap(),
+            JsValue::Boolean(true)
+        );
+        for name in ["Node", "CharacterData", "Text", "CDATASection"] {
             let visible = vm.eval(&format!("'{name}' in globalThis")).unwrap();
             assert_eq!(
                 visible,

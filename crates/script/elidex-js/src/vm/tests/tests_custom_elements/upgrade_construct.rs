@@ -79,6 +79,7 @@ fn a_constructor_that_does_not_reach_html_element_fails_the_upgrade() {
         ("CountQueuingStrategy", "{ highWaterMark: 1 }"),
         ("DOMException", ""),
         ("DOMRect", ""),
+        ("EventTarget", ""),
         ("FileReader", ""),
         ("ImageData", "1, 1"),
         ("Map", ""),
