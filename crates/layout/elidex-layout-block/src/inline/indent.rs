@@ -15,6 +15,35 @@ pub enum IndentLine {
     Continuation,
 }
 
+/// CSS Text 3 §8.1. Resolve against the block container once, before
+/// floats narrow individual lines. Keep negative displacements.
+#[derive(Clone, Copy)]
+pub(super) struct Indents {
+    first: f32,
+    forced: f32,
+    continuation: f32,
+}
+
+impl Indents {
+    pub(super) fn resolve(indent: &TextIndent, basis: f32) -> Self {
+        let amount = indent.amount.used_value(Some(basis)).unwrap_or_default();
+        let select = |kind: IndentLine| if kind.applies(indent) { amount } else { 0. };
+        Self {
+            first: select(IndentLine::First),
+            forced: select(IndentLine::AfterForcedBreak),
+            continuation: select(IndentLine::Continuation),
+        }
+    }
+
+    pub(super) fn for_line(self, kind: IndentLine) -> f32 {
+        match kind {
+            IndentLine::First => self.first,
+            IndentLine::AfterForcedBreak => self.forced,
+            IndentLine::Continuation => self.continuation,
+        }
+    }
+}
+
 impl IndentLine {
     /// Shared by line placement (B) and intrinsic measurement (C).
     /// CSS Text 3 §8.1. Hanging reverses the selection including each-line.

@@ -13,6 +13,7 @@ pub(in crate::inline) struct Space<'a> {
 pub(super) struct Room {
     pub height: f32,
     pub band: Band,
+    pub available: f32,
 }
 
 #[cfg(test)]
@@ -53,13 +54,17 @@ impl LinePacker {
                 next: None,
             }
         };
-        Room { height, band }
+        Room {
+            height,
+            band,
+            available: band.width() - self.indent(),
+        }
     }
 
     // Only the first indivisible unit can move down. Its measured width
     // survives every bottom edge, without a speculative fit at each y.
     pub(super) fn descend(&mut self, space: Space<'_>, room: &mut Room, needed: f32) {
-        while !self.on_line && needed > room.band.width() {
+        while !self.on_line && needed > room.available {
             let Some(next) = room.band.next else { break };
             #[cfg(test)]
             {

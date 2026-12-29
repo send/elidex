@@ -340,6 +340,7 @@ pub(crate) fn layout_styled_context(
             parent_style.text_orientation,
         ),
         text_align: parent_style.text_align,
+        indents: indent::Indents::resolve(&parent_style.text_indent, containing_inline_size),
         direction: parent_style.direction,
         containing_inline_size,
         top_level_key,
