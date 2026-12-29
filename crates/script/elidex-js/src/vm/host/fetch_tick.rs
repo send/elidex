@@ -79,11 +79,14 @@ impl VmInner {
     /// `close()`: *close a worker* step 1 (HTML §10.2.1.2) discards the
     /// tasks that wait, so nothing after it is delivered.
     ///
-    /// Always runs one more microtask checkpoint at the end, even when
+    /// Unless a Window is unbound, runs a final checkpoint even when
     /// no handle is installed — `tick_network` is also a generic
     /// "advance the event loop one beat" hook for embedders that
     /// only use the VM's microtask queue (R4.1).
     pub(in crate::vm) fn tick_network(&mut self) {
+        if self.window_is_unbound() {
+            return;
+        }
         if let Some(handle) = self.realtime_handle().cloned() {
             // A callback can replace the client. Its successor owns a different
             // routing table even when both clients start their IDs at zero.

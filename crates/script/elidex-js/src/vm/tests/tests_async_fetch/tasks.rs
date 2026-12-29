@@ -179,3 +179,32 @@ fn replaced_handle_cannot_settle_new_request_with_reused_id() {
     assert!(vm.inner.pending_fetches.is_empty());
     assert!(vm.inner.pending_fetch_cors.is_empty());
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn network_tick_preserves_answers_while_the_window_is_unbound() {
+    let mut vm = mock_vm(answers(&["http://example.com/a", "http://example.com/b"]));
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
+    vm.eval(&format!(
+        "globalThis.log = ''; {}{}",
+        two_reactions("a", "/a"),
+        two_reactions("b", "/b")
+    ))
+    .unwrap();
+    vm.unbind();
+    vm.inner.collect_garbage();
+    assert!(vm.has_deliveries());
+    vm.tick_network();
+    assert!(vm.has_deliveries());
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
+    assert_eq!(eval_str_on(&mut vm, "log"), "");
+    vm.tick_network();
+    assert_eq!(eval_str_on(&mut vm, "log"), "a1;a2;b1;b2;");
+    assert!(!vm.has_deliveries());
+    vm.tick_network();
+    assert_eq!(eval_str_on(&mut vm, "log"), "a1;a2;b1;b2;");
+    vm.unbind();
+}
