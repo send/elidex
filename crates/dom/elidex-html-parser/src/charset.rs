@@ -215,7 +215,7 @@ fn xml_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     let rest = bytes.strip_prefix(b"<?xml")?;
     let declaration = &rest[..rest.iter().position(|&b| b == b'>')?];
     let rest = after(declaration, b"encoding")?;
-    // Steps 6–9 allow all ASCII controls.
+    // Steps 6–9. Skip bytes ≤ 0x20.
     let rest = rest
         .get(rest.iter().position(|&b| b > b' ')?..)?
         .strip_prefix(b"=")?;
