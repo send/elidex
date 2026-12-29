@@ -717,18 +717,20 @@ fn status_message_rejects_cache_match_with_full_string_pool() {
             .install_cache_storage(backend);
         vm.eval(
             r"
-            var rejected = false;
-            function read() {
-                caches.match('https://example.com/x').then(
-                    () => { rejected = false; },
-                    e => { rejected = e instanceof RangeError; });
+            var result = null, url = 'https://example.com/x';
+            function read(key) {
+                caches.match(key).then(
+                    r => { result = r === undefined ? 1 : 2; },
+                    e => { result = e instanceof RangeError ? 3 : 4; });
             }
+            read('https://example.com/missing');
         ",
         )
         .unwrap();
+        assert_eq!(vm.get_global("result"), Some(JsValue::Number(1.0)));
+        assert!(vm.inner.strings.lookup("Unseen status phrase").is_none());
         vm.inner.strings.simulate_full_pool();
-        vm.eval("read()").unwrap();
-        vm.tick_network();
-        assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(true)));
+        vm.eval("read(url)").unwrap();
+        assert_eq!(vm.get_global("result"), Some(JsValue::Number(3.0)));
     });
 }
