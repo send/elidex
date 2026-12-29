@@ -803,7 +803,7 @@ fn text_indent_button_clips_its_label_and_keeps_background_and_hit() {
                     clips.pop();
                 }
                 DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED => {
-                    background = true
+                    background = true;
                 }
                 DisplayItem::Text { glyphs, .. } if glyphs.len() == 4 => {
                     label = true;
