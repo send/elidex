@@ -288,15 +288,20 @@ fn live_background_reuses_selection_until_a_release() {
 }
 
 fn live_child_page() -> (ContentState, crate::content::test_support::Browser) {
+    live_frames(image_frame())
+}
+
+fn image_frame() -> &'static str {
+    static FRAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FRAME.get_or_init(|| format!(r#"<iframe id="frame" srcdoc="<div style='height:20px;background:url({RED})'></div>"></iframe>"#))
+}
+
+fn live_frames(html: &'static str) -> (ContentState, crate::content::test_support::Browser) {
     use crate::content::test_support::{base, build_test_content_state_with_url, send, serve_page};
     let (mut state, browser) = build_test_content_state_with_url("", base());
     state.nav_controller.push(base());
     let next = base().join("with-frame").unwrap();
-    serve_page(
-        &mut state,
-        &next,
-        r#"<iframe id="frame" srcdoc="<div style='height:20px;background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==)'></div>"></iframe>"#,
-    );
+    serve_page(&mut state, &next, html);
     send(&mut state, BrowserToContent::Navigate(next));
     crate::content::test_support::fire_frame_loads(&mut state);
     state.update_documents();
@@ -336,4 +341,102 @@ fn live_child_background_wakes_and_ships_only_child_pixels() {
         panic!("expected one frame")
     };
     assert!(list.iter().any(|item|matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])));
+}
+
+#[test]
+fn live_child_background_disconnect_excludes_pending_work_before_rescan() {
+    use crate::content::iframe;
+    use crate::content::test_support::{entity, eval, in_process_entry, sent};
+    let _off = check_off();
+    let (mut state, browser) = live_child_page();
+    let frame = entity(&state, "frame");
+    let old = state.pipeline.dom.iframe_navigable(frame).unwrap();
+    assert_eq!(super::super::image_work(&state).count(), 1);
+    eval(
+        &mut state.pipeline,
+        "const f = document.getElementById('frame'); f.remove(); document.body.appendChild(f);",
+    );
+    assert_ne!(state.pipeline.dom.iframe_navigable(frame).unwrap(), old);
+    assert_eq!(super::super::image_work(&state).count(), 0);
+    iframe::run_frame_turns(&mut state);
+    assert!(!iframe::render_frames(&mut state));
+    state.send_picture();
+    assert!(sent(&browser).is_empty());
+    let child = &in_process_entry(&state).pipeline;
+    assert_eq!(child.dom.image_paint_revision(child.document), 0);
+    assert!(child.backgrounds.as_ref().unwrap().busy());
+    state.update_documents();
+    state.send_picture();
+    for picture in sent(&browser) {
+        assert!(!picture.frames.iter().any(
+            |(id, change)| id == &old && matches!(change, elidex_render::FrameChange::Shows(_))
+        ));
+    }
+}
+
+#[test]
+fn live_child_background_and_page_can_ship_together() {
+    use crate::content::{
+        iframe,
+        test_support::{in_process_entry, sent},
+    };
+    let _off = check_off();
+    let (mut state, browser) = live_child_page();
+    let start = Instant::now();
+    while in_process_entry(&state)
+        .pipeline
+        .backgrounds
+        .as_ref()
+        .unwrap()
+        .busy()
+    {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        iframe::run_frame_turns(&mut state);
+        std::thread::yield_now();
+    }
+    state.page_changed();
+    state.send_picture();
+    let updates = sent(&browser);
+    assert_eq!(updates.len(), 1);
+    assert!(updates[0].page.is_some());
+    assert!(updates[0].frames.iter().any(|(_, change)| matches!(change,elidex_render::FrameChange::Shows(list) if list.iter().any(|item| matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])))));
+}
+
+#[test]
+fn live_child_background_offscreen_in_a_hidden_tab_wakes_among_idle_siblings() {
+    use crate::content::test_support::{entity, send, sent};
+    let _off = check_off();
+    static PAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let page = PAGE.get_or_init(|| {
+        let mut page = r#"<iframe srcdoc="idle"></iframe>"#.repeat(99);
+        page.push_str("<div style='height:10000px'></div>");
+        page.push_str(image_frame());
+        page
+    });
+    let (mut state, browser) = live_frames(page);
+    assert_eq!(state.iframes.len(), 100);
+    let frame = entity(&state, "frame");
+    let current = state.pipeline.dom.iframe_navigable(frame).unwrap();
+    send(
+        &mut state,
+        BrowserToContent::VisibilityChanged { visible: false },
+    );
+    state.update_documents();
+    state.send_picture();
+    drain_browser(&browser);
+    assert_eq!(super::super::image_work(&state).count(), 1);
+    let start = Instant::now();
+    let before = start.checked_sub(Duration::from_secs(1)).unwrap();
+    let mut last = before;
+    while super::super::image_work(&state).next().is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+    }
+    assert_eq!(last, before);
+    let pictures = sent(&browser);
+    assert_eq!(pictures.len(), 1);
+    assert!(pictures[0].page.is_none());
+    assert!(
+        matches!(&pictures[0].frames[..], [(id, elidex_render::FrameChange::Shows(_))] if *id == current)
+    );
 }

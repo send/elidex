@@ -42,7 +42,9 @@ fn run_turn(state: &mut ContentState, of: Of) {
         Of::Parent => {
             pipeline.pump_host_turn();
         }
-        Of::Frame => run_frame_turn(pipeline),
+        Of::Frame => {
+            run_frame_turn(pipeline);
+        }
     }
 }
 

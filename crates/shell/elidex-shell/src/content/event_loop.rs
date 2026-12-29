@@ -16,6 +16,22 @@ use crate::pipeline::QueuedForOthers;
 use super::message_dispatch::handle_message;
 use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 
+// Borrow only active receivers. An old document can still be in the registry
+// after its element was removed and reinserted, until the next rescan.
+fn image_work(
+    state: &ContentState,
+) -> impl Iterator<Item = &elidex_navigation::BackgroundRequests> {
+    let page = state.pipeline.backgrounds.as_deref().filter(|b| b.busy());
+    page.into_iter()
+        .chain(state.iframes.iter().filter_map(|(&entity, entry)| {
+            let iframe::IframeHandle::InProcess(ip) = &entry.handle else {
+                return None;
+            };
+            let requests = ip.pipeline.backgrounds.as_deref()?;
+            (requests.busy() && entry.is_current(&state.pipeline.dom, entity)).then_some(requests)
+        }))
+}
+
 pub(super) fn run_event_loop(state: &mut ContentState) {
     let mut last_frame = Instant::now();
     // One `pump_turn` per event-loop turn; `Break` stops the loop (the document has
@@ -57,11 +73,7 @@ pub(super) fn idle_wait_timeout(
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
             iframe::next_iframe_timer_deadline(state),
-            state
-                .pipeline
-                .backgrounds
-                .as_ref()
-                .and_then(|b| b.deadline(now)),
+            image_work(state).filter_map(|b| b.deadline(now)).min(),
         ]
         .into_iter()
         .flatten()
@@ -104,7 +116,7 @@ fn wait_for_browser(
         }
         let mut select = Select::new();
         let browser = state.channel.register(&mut select);
-        if let Some(requests) = &state.pipeline.backgrounds {
+        for requests in image_work(state) {
             requests.register(&mut select);
         }
         if select
@@ -328,12 +340,7 @@ fn pump_turn_within(
         // Because step 3 did NOT run Phase 1c, a popstate-staged CROSS-document
         // navigation is still pending here, so a held input hits the pre-nav document;
         // that nav applies below at step 6.
-        let image_wake = msg.is_none()
-            && state
-                .pipeline
-                .backgrounds
-                .as_ref()
-                .is_some_and(|b| b.busy());
+        let image_wake = msg.is_none() && image_work(state).next().is_some();
         if let Some(msg) = msg {
             let msg = latest_navigation(state, msg);
             // `handle_message` returns `false` on `Close` / `Shutdown` (already excluded) — the

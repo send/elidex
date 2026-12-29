@@ -386,6 +386,7 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
     IframeEntry {
         handle: IframeHandle::InProcess(Box::new(InProcessIframe {
             pipeline,
+            pixels: false,
             nav_controller: NavigationController::new(),
             scroll_state: elidex_ecs::ScrollState::default(),
         })),
