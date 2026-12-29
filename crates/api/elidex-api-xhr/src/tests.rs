@@ -777,19 +777,21 @@ fn notification_end_does_not_cancel_an_unfinished_fetch_deadline() {
 
 #[test]
 fn both_header_tasks_can_run_before_either_chunk() {
+    use Event::{Progress as Tick, ReadyStateChange as Change};
+    use State::{HeadersReceived as Headers, Loading};
     let (mut x, a, b) = nested();
     let mut queue = Vec::new();
     let mut log = Vec::new();
     for (id, byte, total) in [(b, 1, 8), (a, 2, 9)] {
-        let (Action::Dispatch(event, p), c) = x
+        let (Action::Dispatch(event, progress), continuation) = x
             .receive(id, now(13), response(Some(total)), Some(vec![byte]), true)
             .take()
             .unwrap()
         else {
             panic!()
         };
-        log.push((event, x.state(), p.loaded, p.total));
-        let (Action::QueueBody, task) = x.resume(c, 13).take().unwrap() else {
+        log.push((event, x.state(), progress.loaded, progress.total));
+        let (Action::QueueBody, task) = x.resume(continuation, 13).take().unwrap() else {
             panic!()
         };
         queue.push(task);
@@ -798,8 +800,6 @@ fn both_header_tasks_can_run_before_either_chunk() {
         let step = x.resume(task, 14);
         log.extend(events(&mut x, step));
     }
-    use Event::{Progress as Tick, ReadyStateChange as Change};
-    use State::{HeadersReceived as Headers, Loading};
     assert_eq!(
         log,
         [
