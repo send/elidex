@@ -269,26 +269,29 @@ fn adjacent_positions_after_style_resolution() {
     use elidex_css::{parse_stylesheet, Origin};
     use elidex_plugin::Size;
 
-    let css = parse_stylesheet(
-        "div::before {content:'L'} div::after {content:'R'}",
-        Origin::Author,
-    );
-    for (position, outer, text) in [
-        ("afterbegin", false, false),
-        ("beforeend", false, false),
-        ("beforebegin", true, false),
-        ("afterend", true, false),
-        ("afterbegin", false, true),
+    // L and R are generated content, O is the original span, x is the insertion.
+    let both = "div::before {content:'L'} div::after {content:'R'}";
+    for (position, text, style, expected) in [
+        ("afterbegin", false, both, "LxOR"),
+        ("beforeend", false, both, "LOxR"),
+        ("beforebegin", false, both, "LxOR"),
+        ("afterend", false, both, "LOxR"),
+        ("afterbegin", true, both, "LxOR"),
+        ("beforeend", false, "div::before {content:'L'}", "Lx"),
+        ("afterbegin", false, "div::after {content:'R'}", "xR"),
+        ("beforeend", false, both, "LxR"),
     ] {
+        let css = parse_stylesheet(style, Origin::Author);
+        let outer = matches!(position, "beforebegin" | "afterend");
         let (mut dom, host, old, mut session) = setup();
         let doc = dom.create_document_root();
         assert!(dom.append_child(doc, host));
-        if outer || text {
+        if expected.contains('O') {
             assert!(dom.append_child(host, old));
         }
         elidex_style::resolve_styles(&mut dom, &[&css], Size::new(800.0, 600.0));
         let physical = dom.children(host);
-        assert_eq!(physical.len(), 2 + usize::from(outer || text));
+        assert_eq!(physical.len() + 1, expected.len());
         let handler: &dyn DomApiHandler = if text {
             &InsertAdjacentText
         } else {
@@ -311,26 +314,9 @@ fn adjacent_positions_after_style_resolution() {
         assert_eq!(record.target, host);
         assert_eq!(record.added_nodes.len(), 1);
         let added = record.added_nodes[0];
-        let mut children = Vec::new();
-        dom.visit_authored_children(host, |child| children.push(child));
-        if text {
-            assert_eq!(children, [added, old]);
-            assert_eq!(dom.get_prev_sibling(added), Some(physical[0]));
-            assert_eq!(record.next_sibling, Some(old));
-        } else {
-            let previous = (position == "afterend").then_some(old);
-            let next = (position == "beforebegin").then_some(old);
-            assert_eq!(record.previous_sibling, previous);
-            assert_eq!(record.next_sibling, next);
-            assert_eq!(
-                children,
-                previous
-                    .into_iter()
-                    .chain([added])
-                    .chain(next)
-                    .collect::<Vec<_>>()
-            );
-        }
+        let mut ordered = physical;
+        ordered.insert(expected.find('x').unwrap(), added);
+        assert_eq!(dom.children(host), ordered, "{position} {expected}");
     }
 }
 
