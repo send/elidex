@@ -27,24 +27,30 @@ pub(crate) struct Registry {
     rows: HashMap<ObjectId, Instance>,
     serial: u64,
     epoch: Option<Instant>,
+    pub(in crate::vm) cancelled: std::collections::HashSet<u64>,
 }
 
 #[derive(Default)]
 struct Instance {
     serial: u64,
     machine: Machine,
-    response_type: String,
+    text: Option<(State, crate::vm::value::StringId)>,
     routes: HashMap<u64, Transfer>,
 }
 
 // Fetch completion and reader completion are independent (XHR §3.5.6).
 struct Transfer {
     key: elidex_net::broker::FetchId,
+    order: Option<u64>,
     reading: bool,
     done: bool,
 }
 
 impl Registry {
+    // Class 2 document teardown. Keep the serial monotonic across discarded tasks.
+    pub(in crate::vm) fn clear_document(&mut self) {
+        self.rows.clear();
+    }
     pub(crate) fn keys(&self) -> impl Iterator<Item = ObjectId> + '_ {
         self.rows.keys().copied()
     }
@@ -142,11 +148,11 @@ impl VmInner {
         let parent = self.event_target_prototype.expect("EventTarget installed");
         let base = prototype(self, parent);
         let base_ctor = self.create_illegal_interface("XMLHttpRequestEventTarget", parent);
-        self.wire_constructor_global("XMLHttpRequestEventTarget", base_ctor, base);
+
         let proto = prototype(self, base);
         let ctor = self.create_constructor_only_function_with_arity("XMLHttpRequest", construct, 0);
         self.get_object_mut(ctor).prototype = Some(base_ctor);
-        self.wire_constructor_global("XMLHttpRequest", ctor, proto);
+
         for (owner, events) in [
             (
                 base,
@@ -175,41 +181,6 @@ impl VmInner {
                 );
             }
         }
-        for (index, name) in ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"]
-            .iter()
-            .enumerate()
-        {
-            let key = PropertyKey::String(self.strings.intern(name));
-            for owner in [proto, ctor] {
-                self.define_shaped_property(
-                    owner,
-                    key,
-                    PropertyValue::Data(JsValue::Number(f64::from(
-                        u8::try_from(index).expect("five states"),
-                    ))),
-                    PropertyAttrs::WEBIDL_RO_PERMANENT,
-                );
-            }
-        }
-        let methods: [(&str, NativeFn, u8); 7] = [
-            ("open", bindings::open, 2),
-            ("send", bindings::send, 0),
-            ("abort", bindings::abort, 0),
-            ("setRequestHeader", bindings::header, 2),
-            ("getResponseHeader", response::header, 1),
-            ("getAllResponseHeaders", response::headers, 0),
-            ("overrideMimeType", bindings::override_mime, 1),
-        ];
-        for (name, func, arity) in methods {
-            let key = PropertyKey::String(self.strings.intern(name));
-            let method = self.create_native_with_arity(name, func, arity);
-            self.define_shaped_property(
-                proto,
-                key,
-                PropertyValue::Data(JsValue::Object(method)),
-                PropertyAttrs::DATA,
-            );
-        }
         for name in [
             "readyState",
             "timeout",
@@ -237,5 +208,42 @@ impl VmInner {
                 PropertyAttrs::WEBIDL_RO_ACCESSOR,
             );
         }
+        let methods: [(&str, NativeFn, u8); 7] = [
+            ("open", bindings::open, 2),
+            ("send", bindings::send, 0),
+            ("abort", bindings::abort, 0),
+            ("setRequestHeader", bindings::header, 2),
+            ("getResponseHeader", response::header, 1),
+            ("getAllResponseHeaders", response::headers, 0),
+            ("overrideMimeType", bindings::override_mime, 1),
+        ];
+        for (name, func, arity) in methods {
+            let key = PropertyKey::String(self.strings.intern(name));
+            let method = self.create_native_with_arity(name, func, arity);
+            self.define_shaped_property(
+                proto,
+                key,
+                PropertyValue::Data(JsValue::Object(method)),
+                PropertyAttrs::DATA,
+            );
+        }
+        for (index, name) in ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"]
+            .iter()
+            .enumerate()
+        {
+            let key = PropertyKey::String(self.strings.intern(name));
+            for owner in [proto, ctor] {
+                self.define_shaped_property(
+                    owner,
+                    key,
+                    PropertyValue::Data(JsValue::Number(f64::from(
+                        u8::try_from(index).expect("five states"),
+                    ))),
+                    PropertyAttrs::WEBIDL_RO_PERMANENT,
+                );
+            }
+        }
+        self.wire_constructor_global("XMLHttpRequestEventTarget", base_ctor, base);
+        self.wire_constructor_global("XMLHttpRequest", ctor, proto);
     }
 }

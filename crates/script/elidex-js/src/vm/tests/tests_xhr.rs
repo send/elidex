@@ -241,7 +241,7 @@ fn xhr_request_body_and_credentials() {
             "new Uint8Array([1,65,66,3]).subarray(1,3)",
             "AB",
         ),
-        ("'/resource'", "new URLSearchParams('a=b')", "a=b"),
+        ("'/resource'", "new URLSearchParams('a=é')", "a=%C3%A9"),
         ("'/resource'", "new Blob(['text'])", "text"),
     ] {
         let mut vm = Vm::new();
@@ -283,11 +283,13 @@ fn xhr_request_body_and_credentials() {
         assert_eq!(field("x-test"), Some("a, b"));
         assert_eq!(
             field("content-type"),
-            Some(if body == "'abc'" {
-                "text/plain;charset=UTF-8"
-            } else {
-                "text/plain;charset=ascii"
-            })
+            Some(
+                if body == "'abc'" || body.starts_with("new URLSearchParams") {
+                    "text/plain;charset=UTF-8"
+                } else {
+                    "text/plain;charset=ascii"
+                }
+            )
         );
         assert!(eval_bool(
             &mut vm,

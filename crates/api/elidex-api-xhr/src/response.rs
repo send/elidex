@@ -47,8 +47,74 @@ use crate::{Error, Machine, State};
 use elidex_plugin::MimeType;
 use encoding_rs::{Encoding, UTF_8};
 
+/// XHR §3.6.9. The VM materializes the selected representation.
+pub enum ResponseValue<'a> {
+    Null,
+    Text(std::borrow::Cow<'a, str>),
+    Json(std::borrow::Cow<'a, str>),
+    Buffer(&'a [u8]),
+    Blob(&'a [u8], String),
+}
+
 impl Machine {
-    /// XHR §3.6.6. An override persists across open().
+    #[must_use]
+    pub fn response_type(&self) -> &'static str {
+        self.response_type
+    }
+
+    /// XHR §3.6.8. Ignore unsupported values before checking the state.
+    pub fn set_response_type(&mut self, value: &str, worker: bool) -> Result<(), Error> {
+        let Some(kind) = ["", "text", "json", "blob", "arraybuffer", "document"]
+            .into_iter()
+            .find(|&s| s == value)
+        else {
+            return Ok(());
+        };
+        if worker && kind == "document" {
+            return Ok(());
+        }
+        if matches!(self.state, State::Loading | State::Done) {
+            return Err(Error::InvalidState);
+        }
+        self.response_type = kind;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn can_use_object_cache(&self) -> bool {
+        self.state == State::Done && !matches!(self.response_type, "" | "text")
+    }
+
+    /// XHR §3.6.9–11. Document creation awaits #11-xhr-document-and-upload-missing.
+    pub fn read_response(&self, attribute: &str) -> Result<ResponseValue<'_>, Error> {
+        let kind = self.response_type;
+        if attribute == "responseXML" {
+            return if matches!(kind, "" | "document") {
+                Ok(ResponseValue::Null)
+            } else {
+                Err(Error::InvalidState)
+            };
+        }
+        if matches!(kind, "" | "text") {
+            return Ok(ResponseValue::Text(self.text_response(kind.is_empty())));
+        }
+        if attribute == "responseText" {
+            return Err(Error::InvalidState);
+        }
+        if self.state != State::Done {
+            return Ok(ResponseValue::Null);
+        }
+        Ok(match kind {
+            "arraybuffer" => ResponseValue::Buffer(self.received()),
+            "blob" => ResponseValue::Blob(self.received(), self.final_mime().serialize()),
+            "json" => self.response_bytes().map_or(ResponseValue::Null, |b| {
+                ResponseValue::Json(UTF_8.decode_with_bom_removal(b).0)
+            }),
+            _ => ResponseValue::Null,
+        })
+    }
+
+    /// XHR §3.6.7. An override persists across open().
     pub fn override_mime_type(&mut self, value: &str) -> Result<(), Error> {
         if matches!(self.state, State::Loading | State::Done) {
             return Err(Error::InvalidState);

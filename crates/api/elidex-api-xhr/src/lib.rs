@@ -5,6 +5,7 @@
 
 mod request;
 mod response;
+pub use response::ResponseValue;
 mod transfer;
 pub use request::Body;
 pub use request::{Global, Headers, Open, Request};
@@ -153,6 +154,7 @@ pub struct Machine {
     timed_out: bool,
     flights: Vec<Flight>,
     response: Option<CurrentResponse>,
+    response_type: &'static str,
     override_mime: Option<elidex_plugin::MimeType>,
     received: Vec<u8>,
     // Tests inject usize::MAX to exercise actual try_reserve failures.

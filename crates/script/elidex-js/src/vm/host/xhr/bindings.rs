@@ -4,7 +4,7 @@ use super::super::{
 };
 use super::{
     coerce, exception, target, Error, Global, GlobalScopeKind, JsValue, NativeContext, ObjectKind,
-    Open, State, VmError,
+    Open, VmError,
 };
 
 fn arg(args: &[JsValue], i: usize) -> Result<JsValue, VmError> {
@@ -61,7 +61,7 @@ pub(super) fn open(
             &method,
             || base.join(&url).ok(),
             options,
-            row.response_type.is_empty(),
+            row.machine.response_type().is_empty(),
         )
         .map_err(|err| exception(ctx.vm, err))?;
     ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(None);
@@ -79,11 +79,12 @@ pub(super) fn header(
     let name = to_byte_string(ctx, args[0])?;
     let name = ctx.get_utf8(name);
     let value = to_byte_string(ctx, value)?;
-    let bytes = ctx
-        .get_u16(value)
-        .iter()
-        .map(|&u| u8::try_from(u).expect("ByteString"))
-        .collect::<Vec<_>>();
+    let units = ctx.get_u16(value);
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(units.len())
+        .map_err(|_| VmError::range_error("Header value exceeds capacity"))?;
+    bytes.extend(units.iter().map(|&u| u8::try_from(u).expect("ByteString")));
     ctx.vm
         .xhr
         .get(id)
@@ -107,6 +108,7 @@ pub(super) fn override_mime(
         .machine
         .override_mime_type(&mime)
         .map_err(|e| exception(ctx.vm, e))?;
+    ctx.vm.xhr.get(id).text = None;
     Ok(JsValue::Undefined)
 }
 
@@ -141,7 +143,7 @@ pub(super) fn send(
             return Err(SendError::Document);
         }
         Ok(converted.map(|body| {
-            let text = matches!(body, BodyInit::Text(_));
+            let text = matches!(body, BodyInit::Text(_) | BodyInit::Params(_));
             let (bytes, mime) = body.extract(ctx);
             elidex_api_xhr::Body {
                 bytes,
@@ -179,7 +181,7 @@ pub(super) fn set(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = target(ctx, this)?;
-    let value = arg(args, 0)?;
+    let value = args.first().copied().unwrap_or(JsValue::Undefined);
     match ctx.get_utf8(ctx.bound_key().expect("attribute")).as_str() {
         "timeout" => {
             let ms = coerce::to_uint32(ctx.vm, value)?;
@@ -198,19 +200,14 @@ pub(super) fn set(
         _ => {
             let sid = coerce::to_string(ctx.vm, value)?;
             let name = ctx.get_utf8(sid);
-            if !matches!(
-                name.as_str(),
-                "" | "text" | "blob" | "json" | "arraybuffer" | "document"
-            ) || (name == "document"
-                && !matches!(ctx.vm.global_scope_kind, GlobalScopeKind::Window))
-            {
-                return Ok(JsValue::Undefined);
-            }
-            let row = ctx.vm.xhr.get(id);
-            if matches!(row.machine.state(), State::Loading | State::Done) {
-                return Err(exception(ctx.vm, Error::InvalidState));
-            }
-            row.response_type = name;
+            let worker = !matches!(ctx.vm.global_scope_kind, GlobalScopeKind::Window);
+            ctx.vm
+                .xhr
+                .get(id)
+                .machine
+                .set_response_type(&name, worker)
+                .map_err(|e| exception(ctx.vm, e))?;
+            ctx.vm.xhr.get(id).text = None;
         }
     }
     Ok(JsValue::Undefined)

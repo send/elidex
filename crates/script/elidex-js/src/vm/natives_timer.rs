@@ -329,7 +329,13 @@ impl VmInner {
     pub(crate) fn next_timer_deadline(&self) -> Option<Instant> {
         self.timer_queue
             .iter()
-            .filter(|entry| !self.cancelled_timers.contains(&entry.id))
+            .filter(|entry| {
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                if self.xhr.cancelled.contains(&entry.order) {
+                    return false;
+                }
+                !self.cancelled_timers.contains(&entry.id)
+            })
             .map(|entry| entry.deadline)
             .min()
     }
@@ -402,6 +408,9 @@ impl VmInner {
             let (callback, args, repeat) = match &entry.operation {
                 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
                 TimerOperation::Xhr(route, timer) => {
+                    if self.xhr.cancelled.remove(&entry.order) {
+                        continue;
+                    }
                     self.fire_xhr_timer(*route, *timer);
                     self.drain_timer_fire_checkpoint();
                     continue;

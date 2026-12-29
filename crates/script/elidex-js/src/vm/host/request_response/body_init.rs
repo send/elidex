@@ -75,7 +75,7 @@ impl BodyInit {
                 offset: byte_offset as usize,
                 length: byte_length as usize,
             },
-            ObjectKind::Blob => Self::Blob(id),
+            ObjectKind::Blob | ObjectKind::File => Self::Blob(id),
             ObjectKind::URLSearchParams => Self::Params(id),
             ObjectKind::FormData => Self::Form(id),
             _ => text(ctx)?,

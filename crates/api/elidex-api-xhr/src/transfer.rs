@@ -59,6 +59,15 @@ impl Machine {
         }
     }
 
+    /// XHR §3.5.6 steps 11.10–12. The host reports the time after submission,
+    /// before any response, reader or timer task can run.
+    pub fn submitted(&mut self, id: u64, now: u64) -> Option<Timer> {
+        let index = self.index(id)?;
+        let flight = &mut self.flights[index];
+        flight.start = now;
+        flight.timer(self.timeout)
+    }
+
     pub fn timers(&self) -> impl Iterator<Item = Timer> + '_ {
         self.flights.iter().filter_map(|f| f.timer(self.timeout))
     }

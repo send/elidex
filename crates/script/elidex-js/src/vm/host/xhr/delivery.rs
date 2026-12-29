@@ -35,11 +35,36 @@ impl VmInner {
             .is_some_and(|row| row.serial == route.serial && row.routes.contains_key(&route.send))
     }
     fn cancel_xhr_timer(&mut self, id: ObjectId, send: Option<u64>) {
-        self.timer_queue.retain(|entry|!matches!(entry.operation,TimerOperation::Xhr(route,_) if route.target==id && send.is_none_or(|n|n==route.send)));
+        let registry = &mut self.xhr;
+        let row = registry.rows.get_mut(&id).expect("live XHR");
+        if let Some(send) = send {
+            let Some(order) = row.routes.get_mut(&send).and_then(|t| t.order.take()) else {
+                return;
+            };
+            registry.cancelled.insert(order);
+        } else {
+            registry
+                .cancelled
+                .extend(row.routes.values_mut().filter_map(|t| t.order.take()));
+        }
+        // Charge compaction to the cancelled entries. No heap walk per completion.
+        if !registry.cancelled.is_empty()
+            && registry.cancelled.len() >= self.timer_queue.len().div_ceil(2)
+        {
+            self.timer_queue
+                .retain(|entry| !registry.cancelled.contains(&entry.order));
+            registry.cancelled.clear();
+        }
     }
     fn schedule_xhr(&mut self, route: Route, timer: Timer) {
         let deadline = self.xhr.epoch.expect("start clock") + Duration::from_millis(timer.deadline);
         let order = self.timer_order();
+        self.xhr
+            .get(route.target)
+            .routes
+            .get_mut(&route.send)
+            .expect("scheduled flight")
+            .order = Some(order);
         // Public IDs are positive. Internal deadlines use only the sequence key.
         self.timer_queue.push(TimerEntry {
             id: 0,
@@ -50,7 +75,12 @@ impl VmInner {
     }
     pub(in crate::vm) fn fire_xhr_timer(&mut self, route: Route, timer: Timer) {
         if self.owns_xhr(route) {
-            let step = self.xhr.get(route.target).machine.fire_timer(timer);
+            let row = self.xhr.get(route.target);
+            if !row.machine.timers().any(|current| current == timer) {
+                return;
+            }
+            row.routes.get_mut(&route.send).expect("timer owner").order = None;
+            let step = row.machine.fire_timer(timer);
             let _ = self.drive_xhr(route.target, step, None);
         }
     }
@@ -73,21 +103,25 @@ impl VmInner {
         self.xhr.rows.remove(&id);
     }
     pub(in crate::vm::host) fn retire_xhr_transfers(&mut self) {
-        let targets: Vec<_> = self.xhr.keys().collect();
-        for id in targets {
-            let row = self.xhr.get(id);
-            for (send, _) in row.routes.drain() {
+        let mut scheduled = !self.xhr.cancelled.is_empty();
+        for row in self.xhr.rows.values_mut() {
+            for (send, transfer) in row.routes.drain() {
+                scheduled |= transfer.order.is_some();
                 row.machine.release(send);
             }
-            self.cancel_xhr_timer(id, None);
+        }
+        if scheduled {
+            self.timer_queue
+                .retain(|entry| !matches!(entry.operation, TimerOperation::Xhr(..)));
+            self.xhr.cancelled.clear();
         }
     }
     pub(in crate::vm::host) fn discard_xhr_route(&mut self, route: Route) {
         if self.owns_xhr(route) {
+            self.cancel_xhr_timer(route.target, Some(route.send));
             let row = self.xhr.get(route.target);
             row.machine.release(route.send);
             row.routes.remove(&route.send);
-            self.cancel_xhr_timer(route.target, Some(route.send));
         }
     }
     fn start_xhr(
@@ -95,7 +129,6 @@ impl VmInner {
         id: ObjectId,
         send: u64,
         request: elidex_api_xhr::Request,
-        timer: Option<Timer>,
     ) -> Result<(), VmError> {
         use elidex_net::{CredentialsMode, RedirectMode, RequestMode};
         let route = Route {
@@ -125,10 +158,13 @@ impl VmInner {
         };
         let (req, meta) = fetch::prepare_delivery(&NativeContext::new_call(self), net)?;
         let key = fetch::submit(self, req, meta, FetchDestination::Xhr(route));
+        let now = self.xhr.now();
+        let timer = self.xhr.get(id).machine.submitted(send, now);
         self.xhr.get(id).routes.insert(
             send,
             Transfer {
                 key,
+                order: None,
                 reading: false,
                 done: false,
             },
@@ -223,15 +259,15 @@ impl VmInner {
         mut step: Step,
         mut reply: Option<(Route, Option<bytes::Bytes>)>,
     ) -> Result<(), VmError> {
+        // Host input may change the bytes or response metadata without a state transition.
+        self.xhr.get(id).text = None;
         let mut vm = self.push_temp_root(JsValue::Object(id));
         while let Some((action, next)) = step.take() {
             match action {
                 Action::Dispatch(event, p) => fire(&mut vm, id, event, p)?,
                 Action::Start {
-                    id: send,
-                    request,
-                    timer,
-                } => vm.start_xhr(id, send, request, timer)?,
+                    id: send, request, ..
+                } => vm.start_xhr(id, send, request)?,
                 Action::Stop(send) => vm.stop_xhr(id, send),
                 Action::Terminate(send) => {
                     if let Some(&Transfer { key, .. }) = vm.xhr.rows[&id].routes.get(&send) {

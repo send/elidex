@@ -432,6 +432,8 @@ impl Vm {
         self.inner.discard_document_notifications();
         // The promises stay unsettled: no reaction runs in a document that ends.
         let _ = self.inner.take_and_cancel_pending_fetches();
+        #[cfg(feature = "compat-webapi")]
+        self.inner.xhr.clear_document();
 
         // D-12 `#11-net-ws-sse` (CRIT-A): snapshot the active
         // realtime conn_ids BEFORE clearing HostData side-tables
