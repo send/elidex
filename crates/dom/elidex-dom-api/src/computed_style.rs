@@ -2,7 +2,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, JsValue};
-use elidex_script_session::{DomApiError, DomApiErrorKind, DomApiHandler, SessionCore};
+use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
 #[cfg(test)]
 use elidex_style::serialize_resolved_value;
 
@@ -37,25 +37,24 @@ impl DomApiHandler for GetComputedStyle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
-        // The document base of a winning background can change within this task.
+        // CSSOM §7.2 steps 4–6: only connected flat-tree elements get declarations.
+        if !dom.in_document_flat_tree(this) {
+            return Ok(JsValue::String(String::new().into()));
+        }
+        // The background base URL can change within a task. A newly inserted
+        // element may also need its first style before the next rendering update.
         let applies = if matches!(property.as_str(), "background" | "background-image")
             || elidex_style::needs_screen_geometry(&property)
+            || !dom.world().satisfies::<&ComputedStyle>(this)
         {
             session.refresh_layout(dom, this, &property)
         } else {
             None
         };
-        // CSSOM §7.2 step 5 requires flat-tree participation at the time of the read.
-        if !dom.in_document_flat_tree(this) {
+        let Ok(style) = dom.world().get::<&ComputedStyle>(this) else {
+            // A session without a renderer may have no style to serialize.
             return Ok(JsValue::String(String::new().into()));
-        }
-        let style = dom
-            .world()
-            .get::<&ComputedStyle>(this)
-            .map_err(|_| DomApiError {
-                kind: DomApiErrorKind::NotFoundError,
-                message: "element has no computed style".into(),
-            })?;
+        };
 
         // Selectors 4 §8.2 (:link/:visited privacy): the restricted
         // color properties (color / background-color / border-*-color /
@@ -340,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn no_computed_style_errors() {
+    fn missing_style_without_a_renderer_returns_an_empty_value() {
         let mut dom = EcsDom::new();
         let elem = connected_element(&mut dom, "div");
         let mut session = SessionCore::new();
@@ -350,7 +349,7 @@ mod tests {
             &mut session,
             &mut dom,
         );
-        assert!(result.is_err());
+        assert_eq!(result.unwrap(), JsValue::String(String::new().into()));
     }
 
     #[test]
