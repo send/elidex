@@ -68,17 +68,21 @@ impl VmInner {
         }
     }
 
-    /// The number of elements in the synchronous queues. An operation reads it
-    /// before it can queue a reaction, and passes it to
-    /// [`Self::leave_element_queue`].
+    /// Current number of entries in the synchronous reaction queues.
     pub(crate) fn element_queue_length(&self) -> usize {
+        #[cfg(test)]
+        QUEUE_READS.with(|n| n.set(n.get() + 1));
         self.host_data
             .as_deref()
             .map_or(0, |h| h.ce_element_queues.length())
     }
 
+    /// Read the shared sequence at entry and exit. Only a changed sequence
+    /// requires resolving the two queues' individual boundaries.
     pub(crate) fn native_mark(&self) -> u64 {
         self.host_data.as_deref().map_or(0, |h| {
+            #[cfg(test)]
+            MARK_READS.with(|n| n.set(n.get() + 1));
             h.ce_element_queues
                 .sequence()
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -89,6 +93,8 @@ impl VmInner {
         let Some(host) = self.host_data.as_deref() else {
             return;
         };
+        #[cfg(test)]
+        QUEUE_READS.with(|n| n.set(n.get() + 1));
         if !host.insertions.pending_since(start) {
             return;
         }
@@ -123,6 +129,8 @@ impl VmInner {
         }
         let mut scope = self.push_stack_scope();
         scope.stack.extend_from_slice(kept);
+        #[cfg(test)]
+        QUEUE_READS.with(|n| n.set(n.get() + 1));
         let boundary = scope
             .host_data
             .as_deref()
@@ -170,12 +178,18 @@ impl VmInner {
 
 #[cfg(test)]
 thread_local! {
+    static MARK_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static QUEUE_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static INSERTION_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 impl VmInner {
+    pub(crate) fn take_native_reads() -> (u32, u32) {
+        (MARK_READS.take(), QUEUE_READS.take())
+    }
+
     pub(crate) fn insertion_reads() -> u32 {
         INSERTION_READS.with(std::cell::Cell::get)
     }

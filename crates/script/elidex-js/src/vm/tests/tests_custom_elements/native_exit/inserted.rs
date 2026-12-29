@@ -75,3 +75,59 @@ fn inserted_inline_script_does_not_cross_unbind() {
     );
     vm.unbind();
 }
+
+#[test]
+fn one_unchanged_native_reads_only_the_sequence_at_entry_and_exit() {
+    on_page(|vm| {
+        // Call directly to exclude the outer evaluation's checkpoint.
+        let JsValue::Object(native) = vm.eval("Math.abs").unwrap() else {
+            panic!("missing native")
+        };
+        let _ = VmInner::take_native_reads();
+        vm.inner.call(native, JsValue::Undefined, &[]).unwrap();
+        assert_eq!(VmInner::take_native_reads(), (2, 0));
+    });
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn inserted_inline_script_prepared_deep_in_an_inert_document_stays_inert() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = super::super::build_doc(&mut dom);
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    load_page(&mut vm);
+    let body = page_entity(
+        &mut vm,
+        "const d = new DOMParser().parseFromString('<body></body>', 'text/html'); d.body",
+    );
+    let leaf = page_entity(&mut vm, "const leaf = d.createElement('div'); leaf");
+    vm.unbind();
+
+    // Build the fixture leaf first without dispatching a mutation for every level.
+    let owner = dom.node_document_for_new_nodes(body);
+    let mut root = leaf;
+    for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+        let parent = dom.create_element_with_owner("div", elidex_ecs::Attributes::default(), owner);
+        assert!(dom.append_child(parent, root));
+        root = parent;
+    }
+    assert!(dom.append_child(body, root));
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert_eq!(
+        read(
+            &mut vm,
+            r#"
+        const s = d.createElement('script');
+        s.textContent = "say('unexpected')";
+        leaf.append(s);
+        document.body.append(s);
+        say('moved');
+        log.join()
+    "#
+        ),
+        "moved"
+    );
+    vm.unbind();
+}
