@@ -847,3 +847,58 @@ fn fragment_cursor_tracks_forced_then_soft_break() {
     }
     assert!(progress.is_none());
 }
+
+#[test]
+fn line_band_keeps_the_descent_only_in_the_fragment_that_used_it() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use std::cell::RefCell;
+    for fragmentation_type in [
+        crate::FragmentationType::Page,
+        crate::FragmentationType::Column,
+    ] {
+        let (mut dom, parent, key, mut style, fonts) = cursor_fixture("A\nB");
+        style.white_space = elidex_plugin::WhiteSpace::PreWrap;
+        dom.world_mut().insert_one(parent, style).unwrap();
+        let ctx = RefCell::new(FloatContext::default());
+        ctx.borrow_mut()
+            .place_float(elidex_plugin::Float::Left, 100., 32., 0., [0., 100.]);
+        let mut constraint = InlineFragConstraint {
+            available_block: 60.,
+            orphans: 1,
+            widows: 1,
+            progress: None,
+            fragmentation_type,
+        };
+        let first = crate::inline::layout_with_floats(
+            &mut dom,
+            &[key],
+            100.,
+            Some(100.),
+            parent,
+            None,
+            None,
+            Point::ZERO,
+            &env(&fonts),
+            Some(&constraint),
+            Some(FloatFrame::new(&ctx)),
+        );
+        assert_eq!(first.line_count, 1);
+        constraint.progress = Some(first.continuation.expect("second line moved"));
+        let last = layout_inline_context_fragmented(
+            &mut dom,
+            &[key],
+            120.,
+            Some(120.),
+            parent,
+            None,
+            None,
+            Point::ZERO,
+            &env(&fonts),
+            Some(&constraint),
+        );
+        assert_eq!(last.line_count, 1);
+        assert!(last.continuation.is_none());
+        assert!((first.height - last.height - 32.).abs() < 0.01);
+        assert!((first.first_baseline.unwrap() - last.first_baseline.unwrap() - 32.).abs() < 0.01);
+    }
+}

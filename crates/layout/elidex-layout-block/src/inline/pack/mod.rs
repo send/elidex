@@ -20,6 +20,7 @@ use elidex_text::{
 use super::measure::measure_segment_widths;
 use super::InlineItem;
 
+pub(super) mod beside;
 mod boxes;
 mod fit;
 mod fragment;
@@ -82,8 +83,8 @@ pub(super) struct FlowAlign {
 
 /// A positioned line box produced during inline layout.
 pub(super) struct LineBox {
-    /// Block-axis size (height for horizontal writing mode).
-    pub block_size: f32,
+    /// Block end from the start of the run, including any descent past floats.
+    pub end: f32,
 }
 
 // ---------------------------------------------------------------------------
@@ -105,6 +106,7 @@ pub(super) struct LinePacker {
     current_inline: f32,
     current_line_height: f32,
     current_block_offset: f32,
+    line_left: f32,
     on_line: bool,
     /// Whether the current line has emitted any rendered content — a non-collapsible
     /// character (a rendered glyph, including a zero-advance one such as U+200B or a
@@ -204,6 +206,7 @@ impl LinePacker {
             current_inline: 0.0,
             current_line_height: 0.0,
             current_block_offset: 0.0,
+            line_left: 0.,
             on_line: false,
             any_rendered_content: false,
             empty_box: None,
@@ -241,7 +244,7 @@ impl LinePacker {
         if self.any_rendered_content {
             let ordinal = self.line_boxes.len();
             self.line_boxes.push(LineBox {
-                block_size: self.current_line_height,
+                end: self.current_block_offset + self.current_line_height,
             });
             // Commit this line's inline-element rectangles into entity_bounds (→ each
             // inline element's LayoutBox / getClientRects geometry). The commit is done
@@ -324,7 +327,7 @@ impl LinePacker {
             } else {
                 fa.text_align.resolve_direction(fa.direction)
             };
-            let offset = align_offset(offset_align, free);
+            let offset = self.line_left + align_offset(offset_align, free);
             // Cross-flow justify coordination. When distributing, capture the
             // top-level group's (natural `inline_start`, opportunity count) pairs and
             // `extra = free / Σ opportunities`. `cum_at(pos)` is the cumulative
@@ -508,6 +511,7 @@ impl LinePacker {
     // the static-vs-positioned atomic routing inline — naturally long, like the
     // sibling `layout_inline_context_fragmented` / `layout_atomic_items`.
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     pub fn pack(
         &mut self,
         pieces: &[PackItem],
@@ -516,6 +520,7 @@ impl LinePacker {
         font_db: &FontDatabase,
         containing_inline_size: f32,
         is_vertical: bool,
+        selected: Option<fit::Fit>,
     ) -> usize {
         self.placed_line = self.line_boxes.len();
         // An item that cannot start a line starts on this one, whatever its size. Its later
@@ -543,14 +548,17 @@ impl LinePacker {
                 let measure = |s: &str| {
                     measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
                 };
-                let mut line = fit::fit(
-                    pieces,
-                    *item_index,
-                    containing_inline_size - self.current_inline,
-                    joined,
-                    &mut self.lookahead_bytes,
-                    measure,
-                );
+                let mut line = selected.unwrap_or_else(|| {
+                    fit::fit(
+                        pieces,
+                        *item_index,
+                        containing_inline_size - self.current_inline,
+                        joined,
+                        &mut self.lookahead_bytes,
+                        measure,
+                        None,
+                    )
+                });
                 // Do not wrap before a forced break or the spaces in front of it,
                 // even on an overflowing line (UAX #14 LB6, LB7). Nor before collapsible
                 // white space alone: at the end of a line it is removed (CSS Text 3 §4.1.2),
@@ -576,6 +584,7 @@ impl LinePacker {
                             joined,
                             &mut self.lookahead_bytes,
                             measure,
+                            None,
                         );
                     }
                 }
@@ -713,7 +722,10 @@ impl LinePacker {
                     *entity,
                     (
                         self.line_boxes.len(),
-                        Point::new(self.current_inline, self.current_block_offset),
+                        Point::new(
+                            self.line_left + self.current_inline,
+                            self.current_block_offset,
+                        ),
                     ),
                 );
             }

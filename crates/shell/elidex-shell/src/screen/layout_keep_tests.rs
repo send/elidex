@@ -765,3 +765,31 @@ fn a_checked_kept_layout_disturbs_nothing() {
     assert!(reusable(&p), "initial pass: the duties");
     runs(&mut p, [0, 0], "the first frame", re_render);
 }
+
+#[test]
+fn changing_only_a_float_width_reflows_the_next_blocks_line() {
+    const HTML: &str = "<body><div id=x></div><div id=next><span id=atom></span></div>";
+    const CSS: &str = "body{margin:0;width:100px;font-size:12px;line-height:16px}
+        #x{float:left;width:20px;height:32px} #x:hover{width:40px}
+        #atom{display:inline-block;width:70px;height:16px;vertical-align:top}";
+    fn geometry(p: &PipelineResult) -> [Rect; 2] {
+        let screen = p.dom.screen_geometry().unwrap();
+        ["atom", "next"].map(|id| screen.union_border_boxes(by_id(p, id)).unwrap())
+    }
+    check_off_and_on(|| {
+        let mut p = build_pipeline_interactive(HTML, CSS);
+        ready(&mut p, "initial");
+        let initial = geometry(&p);
+        assert_eq!(initial[0], Rect::new(20., 0., 70., 16.));
+        hover(&mut p);
+        lays_out(&mut p, "wider float");
+        let wide = geometry(&p);
+        assert_eq!(wide[0], Rect::new(0., 32., 70., 16.));
+        assert_eq!(wide[1].size.height, 48.);
+        let fresh = build_pipeline_interactive(HTML, &format!("{CSS} #x{{width:40px}}"));
+        assert_eq!(wide, geometry(&fresh));
+        set_state(&mut p, "x", 0);
+        lays_out(&mut p, "original float");
+        assert_eq!(initial, geometry(&p));
+    });
+}

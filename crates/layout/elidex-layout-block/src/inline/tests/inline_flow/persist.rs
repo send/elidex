@@ -327,3 +327,83 @@ fn long_line_shapes_linear_bytes() {
         }
     }
 }
+
+#[test]
+fn line_band_retries_share_text_budget_and_atomic_measurement() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use crate::inline::{atomic::ATOMIC_LAYOUTS, measure::PACK_BYTES, pack::beside::TRIALS};
+    use std::cell::{Cell, RefCell};
+    const STEPS: usize = 8;
+    let db = FontDatabase::from_fixture(include_bytes!(
+        "../../../../../../text/elidex-shaping/tests/fixtures/kana.ttf"
+    ));
+    let text = "あ".repeat(1000);
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+    let atom = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let key = dom.create_text_ownerless_fixture(&text);
+    dom.world_mut()
+        .insert_one(
+            parent,
+            ComputedStyle {
+                font_family: vec!["Kana".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    dom.world_mut()
+        .insert_one(
+            atom,
+            ComputedStyle {
+                display: Display::InlineBlock,
+                width: Dimension::Length(90.),
+                height: Dimension::Length(16.),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(dom.append_child(parent, atom));
+    assert!(dom.append_child(parent, key));
+    let ctx = RefCell::new(FloatContext::default());
+    let frame = FloatFrame::new(&ctx);
+    for stair in [false, true] {
+        if stair {
+            for y in 0..STEPS {
+                ctx.borrow_mut().place_float(
+                    elidex_plugin::Float::Left,
+                    70.,
+                    16.,
+                    f32::from(u16::try_from(y).unwrap()) * 16.,
+                    [0., 100.],
+                );
+            }
+        }
+        TRIALS.with(|n| n.set((0, 0, 0)));
+        PACK_BYTES.with(|n| n.set(0));
+        ATOMIC_LAYOUTS.with(|n| n.set(0));
+        let result = crate::inline::layout_with_floats(
+            &mut dom,
+            &[atom, key],
+            100.,
+            Some(100.),
+            parent,
+            None,
+            None,
+            Point::ZERO,
+            &env(&db),
+            None,
+            Some(frame),
+        );
+        let (lines, tries, bytes) = TRIALS.with(Cell::get);
+        assert_eq!(ATOMIC_LAYOUTS.with(Cell::get), 1);
+        if stair {
+            assert_eq!(lines, result.line_count);
+            assert!(tries >= lines + STEPS);
+            assert!(tries <= lines * (STEPS + 1).pow(2) * (text.chars().count() + 2));
+            assert!(bytes <= 8 * text.len());
+            assert!(PACK_BYTES.with(Cell::get) <= bytes + text.len());
+        } else {
+            assert_eq!((lines, tries, bytes), (0, 0, 0));
+        }
+    }
+}

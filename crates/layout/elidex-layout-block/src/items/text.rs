@@ -51,6 +51,7 @@ impl TextItem<'_> {
             &LayoutEnv::from_input(&input, dispatch),
             None,
             self.parent_style,
+            None,
         );
         let block = input
             .assigned
