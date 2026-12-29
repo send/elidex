@@ -322,7 +322,13 @@ pub(super) fn handle_key(
         focused,
         dispatched,
         default_prevented,
+        used,
     } = state.pipeline.dispatch_key_event(event_type, init);
+
+    if let Some(click) = used {
+        click_defaults(state, click.target, click.target, !click.default_prevented);
+        return;
+    }
 
     // Tab/Shift+Tab: move focus to next/previous focusable element.
     if event_type == "keydown" && !default_prevented && key == "Tab" {
@@ -949,6 +955,10 @@ pub(super) fn try_route_key_to_iframe(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "key_click_tests.rs"]
+mod key_click_tests;
 
 #[cfg(test)]
 #[path = "event_handlers_tests.rs"]
