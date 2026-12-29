@@ -17,11 +17,12 @@ fn open(x: &mut Machine, method: &str) -> Step {
 
 fn start(x: &mut Machine) -> (u64, Request, Option<Timer>) {
     let (first, c) = x.send::<Error>(|| Ok(None)).unwrap().take().unwrap();
-    assert!(matches!(first, Action::Dispatch(Event::LoadStart, _)));
-    let (Action::Start { id, request, timer }, end) = x.resume(c, 10).take().unwrap() else {
+    assert!(matches!(first, Action::Dispatch(Event::LoadStart, p) if p==Progress::default()));
+    assert_eq!(x.state(), State::Opened);
+    let (Action::Start { id, request, timer }, end) = x.inline(c, 10).take().unwrap() else {
         panic!()
     };
-    assert!(x.resume(end, 10).take().is_none());
+    assert!(x.inline(end, 10).take().is_none());
     (id, request, timer)
 }
 
@@ -43,7 +44,7 @@ fn events(x: &mut Machine, mut step: Step) -> Vec<(Event, State, u64, u64)> {
         };
         assert_eq!(p.length_computable(), p.total != 0);
         log.push((event, x.state(), p.loaded, p.total));
-        step = x.resume(c, 15);
+        step = x.inline(c, 15);
     }
     log
 }
@@ -90,7 +91,7 @@ fn open_order_and_rollback() {
         panic!()
     };
     assert_eq!(old, id);
-    assert!(x.resume(c, 11).take().is_none());
+    assert!(x.inline(c, 11).take().is_none());
     let (new, r, timer) = start(&mut x);
     assert_ne!(new, id);
     assert!(r.with_credentials);
@@ -187,7 +188,7 @@ fn body_extraction_and_loadstart_reentry() {
         let _ = open(&mut x, method);
         let (_, c) = x.send::<Error>(|| panic!()).unwrap().take().unwrap();
         let _ = open(&mut x, "post");
-        assert!(x.resume(c, 1).take().is_none());
+        assert!(x.inline(c, 1).take().is_none());
         assert_eq!(
             x.send::<Error>(|| Err(Error::Capacity)).unwrap_err(),
             Error::Capacity
@@ -197,7 +198,7 @@ fn body_extraction_and_loadstart_reentry() {
             .unwrap()
             .take()
             .unwrap();
-        let (Action::Start { request, .. }, _) = x.resume(c, 2).take().unwrap() else {
+        let (Action::Start { request, .. }, _) = x.inline(c, 2).take().unwrap() else {
             panic!()
         };
         assert_eq!(request.body, Some(vec![]));
@@ -205,6 +206,15 @@ fn body_extraction_and_loadstart_reentry() {
 }
 
 impl Machine {
+    // Default test schedule: run a queued body immediately after its response.
+    fn inline(&mut self, c: Continuation, at: u64) -> Step {
+        let step = self.resume(c, at);
+        match step.0 {
+            Some((Action::QueueBody, task)) => self.resume(task, at),
+            _ => step,
+        }
+    }
+
     fn complete(
         &mut self,
         id: u64,
@@ -236,7 +246,11 @@ fn failure(why: Failure) -> [(Event, State, u64, u64); 3] {
 
 fn transfer() -> (Machine, u64) {
     let mut x = Machine::default();
-    let _ = open(&mut x, "get");
+    let opened = open(&mut x, "get");
+    assert_eq!(
+        events(&mut x, opened),
+        [(Event::ReadyStateChange, State::Opened, 0, 0)]
+    );
     let (id, _, _) = start(&mut x);
     (x, id)
 }
@@ -301,12 +315,12 @@ fn reopen_during_callbacks() {
         let mut step = x.complete(id, 15, response(Some(1)), vec![1], true);
         for _ in 0..index {
             let (_, c) = step.take().unwrap();
-            step = x.resume(c, 15);
+            step = x.inline(c, 15);
         }
         let (_, c) = step.take().unwrap();
         let opened = open(&mut x, "post");
         assert_eq!(events(&mut x, opened), [(Change, Opened, 0, 0)]);
-        let next = x.resume(c, 15);
+        let next = x.inline(c, 15);
         assert_eq!(events(&mut x, next), remaining, "index {index}");
     }
 }
@@ -321,6 +335,16 @@ fn timeout_uses_done_flag_and_original_start() {
         let (mut x, id) = transfer();
         let _ = x.set_timeout(10, 11);
         let step = x.complete(id, done, response(None), vec![], false);
+        let step = if expired {
+            let (Action::Expire(target), c) = step.take().unwrap() else {
+                panic!()
+            };
+            assert_eq!(target, id);
+            assert!(x.resume(c, done).take().is_none());
+            x.fail(id, now(done), false)
+        } else {
+            step
+        };
         let log = events(&mut x, step);
         assert_eq!(
             log[log.len() - 2].0,
@@ -365,13 +389,13 @@ fn abort_and_reentry() {
         panic!()
     };
     assert_eq!(old, id);
-    let (_, c) = x.resume(c, 11).take().unwrap();
-    let (Action::Dispatch(Event::Failed(Failure::Abort), _), c) = x.resume(c, 11).take().unwrap()
+    let (_, c) = x.inline(c, 11).take().unwrap();
+    let (Action::Dispatch(Event::Failed(Failure::Abort), _), c) = x.inline(c, 11).take().unwrap()
     else {
         panic!()
     };
     let _ = open(&mut x, "get");
-    let end = x.resume(c, 11);
+    let end = x.inline(c, 11);
     assert_eq!(events(&mut x, end), [(Event::LoadEnd, State::Opened, 0, 0)]);
     assert!(x.fail(id, now(11), true).take().is_none());
     assert!(x.abort().take().is_none());
@@ -380,7 +404,7 @@ fn abort_and_reentry() {
     let step = x.abort();
     assert_eq!(events(&mut x, step), failure(Failure::Abort));
     assert_eq!(x.state(), State::Unsent);
-    assert!(x.resume(c, 11).take().is_none());
+    assert!(x.inline(c, 11).take().is_none());
 }
 
 #[test]
@@ -433,10 +457,10 @@ fn chunk_abort() {
         .complete(id, 12, response(Some(8)), vec![1], true)
         .take()
         .unwrap();
-    let (_, chunk) = x.resume(headers, 12).take().unwrap();
+    let (_, chunk) = x.inline(headers, 12).take().unwrap();
     let aborted = x.abort();
     assert_eq!(events(&mut x, aborted), failure(Failure::Abort));
-    let remaining = x.resume(chunk, 12);
+    let remaining = x.inline(chunk, 12);
     assert_eq!(
         events(&mut x, remaining),
         [(Event::Progress, State::Unsent, 1, 8)]
@@ -472,12 +496,12 @@ fn nested() -> (Machine, u64, u64) {
         .is_none());
     let (b, req, _) = start(&mut x);
     assert_eq!(req.url.path(), "/b");
-    let (Action::Start { id: a, request, .. }, end) = x.resume(outer, 12).take().unwrap() else {
+    let (Action::Start { id: a, request, .. }, end) = x.inline(outer, 12).take().unwrap() else {
         panic!()
     };
     assert_eq!(request.url.path(), "/a");
     assert_ne!(a, b);
-    assert!(x.resume(end, 12).take().is_none());
+    assert!(x.inline(end, 12).take().is_none());
     (x, a, b)
 }
 
@@ -519,7 +543,18 @@ fn loadstart_resend_keeps_both_fetches() {
     let step = x.fail(a, now(21), false);
     assert_eq!(events(&mut x, step), failure(Failure::Timeout));
     assert!(x.fail(a, now(22), false).take().is_none());
-    assert_eq!(x.retire().collect::<Vec<_>>(), [b]);
+    let step = x.complete(b, 23, response(Some(1)), vec![2], false);
+    assert_eq!(
+        events(&mut x, step),
+        [
+            (Change, Headers, 0, 0),
+            (Tick, Headers, 1, 1),
+            (Change, Done, 0, 0),
+            (Load, Done, 1, 1),
+            (LoadEnd, Done, 1, 1)
+        ]
+    );
+    assert_eq!(x.retire().count(), 0);
 }
 
 #[test]
@@ -529,19 +564,19 @@ fn final_progress_resend_retains_controller() {
         .complete(id, 14, response(None), vec![], false)
         .take()
         .unwrap();
-    let (Action::Dispatch(Event::Progress, _), progress) = x.resume(headers, 14).take().unwrap()
+    let (Action::Dispatch(Event::Progress, _), progress) = x.inline(headers, 14).take().unwrap()
     else {
         panic!()
     };
     let _ = open(&mut x, "GET");
     let (next, _, _) = start(&mut x);
-    let (_, done) = x.resume(progress, 15).take().unwrap();
+    let (_, done) = x.inline(progress, 15).take().unwrap();
     assert_eq!(x.state(), State::Done);
-    let (Action::Dispatch(Event::Load, _), load) = x.resume(done, 15).take().unwrap() else {
+    let (Action::Dispatch(Event::Load, _), load) = x.inline(done, 15).take().unwrap() else {
         panic!()
     };
     assert!(matches!(x.abort().take(),Some((Action::Stop(n),_)) if n==next));
-    let end = x.resume(load, 15);
+    let end = x.inline(load, 15);
     assert_eq!(events(&mut x, end), [(Event::LoadEnd, State::Unsent, 0, 0)]);
 }
 
@@ -554,7 +589,7 @@ fn headers_do_not_imply_fetch_done() {
         .unwrap();
     assert_eq!(x.state(), State::HeadersReceived);
     assert!(matches!(x.set_timeout(1,15).take(),Some((Action::Expire(n),_)) if n==id));
-    assert!(x.resume(c, 15).take().is_none());
+    assert!(x.inline(c, 15).take().is_none());
     assert!(x.fetch_done(id, 16).take().is_none());
     let step = x.fail(id, now(16), false);
     assert_eq!(events(&mut x, step), failure(Failure::Timeout));
@@ -566,7 +601,7 @@ fn headers_do_not_imply_fetch_done() {
             .receive(id, now(15), response(None), body, false)
             .take()
             .unwrap();
-        let step = x.resume(c, 15);
+        let step = x.inline(c, 15);
         let result = if is_null {
             step
         } else {
@@ -588,53 +623,193 @@ fn headers_do_not_imply_fetch_done() {
 #[test]
 fn stopped_fetch_errors_do_not_interrupt_resend() {
     for abort in [false, true] {
-        let (mut x, old) = transfer();
-        if abort {
-            let (Action::Stop(stopped), c) = x.abort().take().unwrap() else {
+        for injection in 1..=3 {
+            let (mut x, old) = transfer();
+            if abort {
+                let (Action::Stop(stopped), c) = x.abort().take().unwrap() else {
+                    panic!()
+                };
+                assert_eq!(old, stopped);
+                let step = x.inline(c, 10);
+                assert_eq!(events(&mut x, step), failure(Failure::Abort));
+            }
+            let step = open(&mut x, "GET");
+            if abort {
+                assert_eq!(
+                    events(&mut x, step),
+                    [(Event::ReadyStateChange, State::Opened, 0, 0)]
+                );
+            } else {
+                let (Action::Stop(stopped), c) = step.take().unwrap() else {
+                    panic!()
+                };
+                assert_eq!(stopped, old);
+                assert!(x.inline(c, 11).take().is_none());
+            }
+            let (id, _, _) = start(&mut x);
+            if injection == 1 {
+                assert!(x.fail(old, now(12), abort).take().is_none());
+            }
+            let (Action::Dispatch(Event::ReadyStateChange, p), headers) = x
+                .receive(id, now(13), response(Some(1)), Some(vec![7]), true)
+                .take()
+                .unwrap()
+            else {
                 panic!()
             };
-            assert_eq!(old, stopped);
-            let step = x.resume(c, 10);
-            assert_eq!(events(&mut x, step), failure(Failure::Abort));
-        }
-        let step = open(&mut x, "GET");
-        if abort {
+            assert_eq!(p, Progress::default());
+            assert_eq!(x.state(), State::HeadersReceived);
+            if injection == 2 {
+                assert!(x.fail(old, now(13), abort).take().is_none());
+            }
+            let (Action::Dispatch(Event::ReadyStateChange, p), chunk) =
+                x.inline(headers, 14).take().unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(p, Progress::default());
+            assert_eq!(x.state(), State::Loading);
+            if injection == 3 {
+                assert!(x.fail(old, now(14), abort).take().is_none());
+            }
+            let step = x.inline(chunk, 14);
             assert_eq!(
                 events(&mut x, step),
-                [(Event::ReadyStateChange, State::Opened, 0, 0)]
+                [(Event::Progress, State::Loading, 1, 1)]
             );
-        } else {
-            let (Action::Stop(stopped), c) = step.take().unwrap() else {
-                panic!()
-            };
-            assert_eq!(stopped, old);
-            assert!(x.resume(c, 11).take().is_none());
+            let step = x.fetch_done(id, 15);
+            assert_eq!(
+                events(&mut x, step),
+                [
+                    (Event::Progress, State::Loading, 1, 1),
+                    (Event::ReadyStateChange, State::Done, 0, 0),
+                    (Event::Load, State::Done, 1, 1),
+                    (Event::LoadEnd, State::Done, 1, 1)
+                ]
+            );
         }
-        let (id, _, _) = start(&mut x);
-        assert!(x.fail(old, now(12), abort).take().is_none());
-        let (_, headers) = x
-            .receive(id, now(13), response(Some(1)), Some(vec![7]), true)
-            .take()
-            .unwrap();
-        assert_eq!(x.state(), State::HeadersReceived);
-        assert!(x.fail(old, now(13), abort).take().is_none());
-        let (_, chunk) = x.resume(headers, 14).take().unwrap();
-        assert_eq!(x.state(), State::Loading);
-        assert!(x.fail(old, now(14), abort).take().is_none());
-        let step = x.resume(chunk, 14);
-        assert_eq!(
-            events(&mut x, step),
-            [(Event::Progress, State::Loading, 1, 1)]
-        );
-        let step = x.fetch_done(id, 15);
-        assert_eq!(
-            events(&mut x, step),
-            [
-                (Event::Progress, State::Loading, 1, 1),
-                (Event::ReadyStateChange, State::Done, 0, 0),
-                (Event::Load, State::Done, 1, 1),
-                (Event::LoadEnd, State::Done, 1, 1)
-            ]
-        );
     }
+}
+
+#[test]
+fn deadline_is_consumed_by_its_source_even_after_a_new_send() {
+    let (mut x, a, b) = nested();
+    let _ = x.set_timeout(10, 13);
+    let timer = x.timers().find(|t| t.deadline == 20).unwrap();
+    assert!(matches!(x.fire_timer(timer,20).take(),Some((Action::Expire(n),_)) if n==a));
+    let step = x.fail(a, now(20), false);
+    assert_eq!(events(&mut x, step), failure(Failure::Timeout));
+    let _ = open(&mut x, "GET");
+    let (_, load) = x.send::<Error>(|| panic!()).unwrap().take().unwrap();
+    let (Action::Start { id: c, .. }, _) = x.resume(load, 21).take().unwrap() else {
+        panic!()
+    };
+    assert!(matches!(
+        x.set_timeout(0, 22).take(),
+        Some((Action::Reschedule, _))
+    ));
+    assert!(x.fire_timer(timer, 23).take().is_none());
+    assert!(x.fetch_done(b, 24).take().is_none());
+    assert_eq!(x.retire().collect::<Vec<_>>(), [b, c]);
+}
+
+#[test]
+fn late_reply_expires_current_controller_before_processing() {
+    for success in [false, true] {
+        let (mut x, a, b) = nested();
+        let _ = x.set_timeout(10, 13);
+        let step = if success {
+            x.receive(b, now(21), response(None), None, false)
+        } else {
+            x.fail(b, now(21), false)
+        };
+        let (Action::Expire(target), c) = step.take().unwrap() else {
+            panic!()
+        };
+        assert_eq!(target, a);
+        let rest = x.resume(c, 21);
+        assert_eq!(events(&mut x, rest), failure(Failure::Timeout));
+        assert!(x.fail(a, now(22), false).take().is_none());
+        assert!(x.fetch_done(b, 23).take().is_none());
+        assert_eq!(x.retire().count(), 0);
+    }
+}
+
+#[test]
+fn notification_end_does_not_cancel_an_unfinished_fetch_deadline() {
+    for case in 0..3 {
+        let (mut x, a, b) = nested();
+        match case {
+            0 => {
+                let (_, c) = x
+                    .receive(b, now(20), response(None), Some(vec![1]), true)
+                    .take()
+                    .unwrap();
+                let (Action::Stop(stopped), opened) = open(&mut x, "GET").take().unwrap() else {
+                    panic!()
+                };
+                assert_eq!(a, stopped);
+                let _ = x.resume(opened, 20);
+                assert!(x.resume(c, 20).take().is_none());
+            }
+            1 => {
+                let step = x.receive(b, now(20), response(None), None, false);
+                assert_eq!(events(&mut x, step).last().unwrap().0, Event::LoadEnd);
+                let _ = open(&mut x, "GET");
+            }
+            _ => {
+                let step = x.fail(b, now(20), false);
+                assert_eq!(events(&mut x, step), failure(Failure::Network));
+                let _ = open(&mut x, "GET");
+            }
+        }
+        let (_, load) = x.send::<Error>(|| panic!()).unwrap().take().unwrap();
+        let (Action::Start { id: c, .. }, _) = x.resume(load, 20).take().unwrap() else {
+            panic!()
+        };
+        assert!(matches!(x.set_timeout(1,20).take(),Some((Action::Expire(target),_)) if target==c));
+        assert!(x.fetch_done(b, 21).take().is_none());
+        let step = x.fail(c, now(21), false);
+        assert_eq!(events(&mut x, step), failure(Failure::Timeout));
+        assert_eq!(x.retire().count(), 0);
+    }
+}
+
+#[test]
+fn both_header_tasks_can_run_before_either_chunk() {
+    let (mut x, a, b) = nested();
+    let mut queue = Vec::new();
+    let mut log = Vec::new();
+    for (id, byte, total) in [(b, 1, 8), (a, 2, 9)] {
+        let (Action::Dispatch(event, p), c) = x
+            .receive(id, now(13), response(Some(total)), Some(vec![byte]), true)
+            .take()
+            .unwrap()
+        else {
+            panic!()
+        };
+        log.push((event, x.state(), p.loaded, p.total));
+        let (Action::QueueBody, task) = x.resume(c, 13).take().unwrap() else {
+            panic!()
+        };
+        queue.push(task);
+    }
+    for task in queue {
+        let step = x.resume(task, 14);
+        log.extend(events(&mut x, step));
+    }
+    use Event::{Progress as Tick, ReadyStateChange as Change};
+    use State::{HeadersReceived as Headers, Loading};
+    assert_eq!(
+        log,
+        [
+            (Change, Headers, 0, 0),
+            (Change, Headers, 0, 0),
+            (Change, Loading, 0, 0),
+            (Tick, Loading, 1, 8),
+            (Change, Loading, 0, 0),
+            (Tick, Loading, 2, 9)
+        ]
+    );
+    assert_eq!(x.received(), [1, 2]);
 }

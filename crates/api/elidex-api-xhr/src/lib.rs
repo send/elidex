@@ -83,9 +83,13 @@ pub enum Action {
     },
     /// Cancel any timer together with its controller.
     Stop(u64),
-    /// Replace the previous reservation, including disarming it.
+    /// Queue the continuation as a separate task (Fetch §2.2.4).
+    QueueBody,
+    /// Allocation failed. Report capacity and resume to process the error.
+    Capacity,
+    /// Replace all reservations, including disarming them.
     Reschedule,
-    /// Terminate the controller and enqueue a separate timeout task.
+    /// Terminate the controller, refresh timers and enqueue its error task.
     Expire(u64),
 }
 
@@ -98,6 +102,10 @@ enum Next {
     Opened(u64, bool),
     Start(u64, Request),
     Body(u64, Option<Vec<u8>>, bool),
+    Chunk(u64, Vec<u8>, u64, bool),
+    Incoming(u64, Response, Option<Vec<u8>>, bool),
+    Failed(u64, bool),
+    StartFailed,
     ChunkProgress(u64, u64),
     Finish(u64),
     Done(Progress),

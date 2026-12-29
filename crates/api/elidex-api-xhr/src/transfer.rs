@@ -22,22 +22,26 @@ pub(super) struct Flight {
     revision: u64,
     phase: Phase,
     done: bool,
+    consumed: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Phase {
     Pending,
     Reading,
+    Finished,
     AwaitingDone,
     Expired,
 }
 
 impl Flight {
     fn timer(&self, timeout: u32) -> Option<Timer> {
-        (timeout != 0 && !self.done && self.phase != Phase::Expired).then(|| Timer {
-            id: self.id,
-            revision: self.revision,
-            deadline: self.start.saturating_add(u64::from(timeout)),
+        (timeout != 0 && !self.consumed && !self.done && self.phase != Phase::Expired).then(|| {
+            Timer {
+                id: self.id,
+                revision: self.revision,
+                deadline: self.start.saturating_add(u64::from(timeout)),
+            }
         })
     }
 
@@ -72,33 +76,56 @@ impl Machine {
 
     // XHR §3.5.6 step 11.12.2 targets the object's current controller,
     // even if the elapsed deadline belongs to a different send.
-    fn expire(&mut self) -> Step {
+    fn expire(&mut self) -> Option<u64> {
         self.timed_out = true;
-        if let Some(i) = self.controller.and_then(|id| self.index(id)) {
-            let f = &mut self.flights[i];
-            if f.phase != Phase::Expired && !f.done {
-                f.phase = Phase::Expired;
-                return Step::new(Action::Expire(f.id), Next::End);
+        let i = self.index(self.controller?)?;
+        let f = &mut self.flights[i];
+        if f.phase == Phase::Expired || f.done {
+            return None;
+        }
+        f.phase = Phase::Expired;
+        Some(f.id)
+    }
+
+    // A deadline belongs to its source even when it terminates another
+    // controller. Only a single expiry is possible per invocation of send.
+    fn consume_due(&mut self, now: u64) -> bool {
+        let mut elapsed = false;
+        for f in &mut self.flights {
+            if f.timer(self.timeout).is_some_and(|t| now >= t.deadline) {
+                f.consumed = true;
+                elapsed = true;
             }
         }
-        Step::idle()
+        elapsed
+    }
+
+    fn observe(&mut self, i: usize, clock: Clock) -> Option<u64> {
+        let expired = self.flights[i].overdue(self.timeout, clock);
+        let stop = if expired {
+            self.flights[i].consumed = true;
+            self.expire()
+        } else {
+            None
+        };
+        self.flights[i].done |= clock.done.is_some();
+        stop
     }
 
     /// XHR §3.5.3. Report Fetch done through fetch_done before calling this.
     pub fn set_timeout(&mut self, value: u32, now: u64) -> Step {
-        let elapsed = self.timers().any(|t| now >= t.deadline);
+        let had_timer = self.timers().next().is_some();
+        let elapsed = self.consume_due(now);
         self.timeout = value;
         for f in &mut self.flights {
             f.revision = f.revision.wrapping_add(1);
         }
-        if elapsed || self.timers().any(|t| now >= t.deadline) {
-            return self.expire();
+        if self.consume_due(now) || elapsed {
+            if let Some(target) = self.expire() {
+                return Step::new(Action::Expire(target), Next::End);
+            }
         }
-        if self
-            .flights
-            .iter()
-            .any(|f| !f.done && f.phase != Phase::Expired)
-        {
+        if had_timer || self.timers().next().is_some() {
             Step::new(Action::Reschedule, Next::End)
         } else {
             Step::idle()
@@ -106,10 +133,19 @@ impl Machine {
     }
 
     pub fn fire_timer(&mut self, timer: Timer, now: u64) -> Step {
-        if now >= timer.deadline && self.timers().any(|t| t == timer) {
-            self.expire()
+        if now >= timer.deadline && self.timers().any(|t| t == timer) && self.consume_due(now) {
+            if let Some(target) = self.expire() {
+                return Step::new(Action::Expire(target), Next::End);
+            }
+        }
+        Step::idle()
+    }
+
+    fn end_processing(&mut self, i: usize) {
+        if self.flights[i].done {
+            self.flights.swap_remove(i);
         } else {
-            Step::idle()
+            self.flights[i].phase = Phase::Finished;
         }
     }
 
@@ -118,12 +154,29 @@ impl Machine {
         let Some(i) = self.index(id) else {
             return Step::idle();
         };
-        let f = self.flights.swap_remove(i);
+        if let Some(target) = self.observe(i, clock) {
+            return Step::new(Action::Expire(target), Next::Failed(id, aborted));
+        }
+        self.network_error(id, aborted)
+    }
+
+    fn network_error(&mut self, id: u64, aborted: bool) -> Step {
+        let Some(i) = self.index(id) else {
+            return Step::idle();
+        };
+        if self.flights[i].phase == Phase::Finished {
+            return Step::idle();
+        }
+        if self.flights[i].phase == Phase::Expired {
+            self.flights.swap_remove(i);
+        } else {
+            self.end_processing(i);
+        }
         self.clear_response();
         if !self.sending {
             return Step::idle();
         }
-        let why = if self.timed_out || f.phase == Phase::Expired || f.overdue(self.timeout, clock) {
+        let why = if self.timed_out {
             Failure::Timeout
         } else if aborted {
             Failure::Abort
@@ -155,19 +208,33 @@ impl Machine {
         let Some(i) = self.index(id) else {
             return Step::idle();
         };
-        let f = &mut self.flights[i];
-        if f.phase == Phase::Expired
-            || f.overdue(self.timeout, clock)
-            || self.timed_out && self.sending
-        {
-            return self.fail(id, clock, false);
+        if let Some(target) = self.observe(i, clock) {
+            return Step::new(
+                Action::Expire(target),
+                Next::Incoming(id, response, bytes, report_chunk),
+            );
         }
-        if f.phase != Phase::Pending {
+        self.incoming(id, response, bytes, report_chunk)
+    }
+
+    fn incoming(
+        &mut self,
+        id: u64,
+        response: Response,
+        bytes: Option<Vec<u8>>,
+        report_chunk: bool,
+    ) -> Step {
+        let Some(i) = self.index(id) else {
+            return Step::idle();
+        };
+        if self.flights[i].phase != Phase::Pending {
             return Step::idle();
         }
-        f.done |= clock.done.is_some();
-        f.phase = Phase::Reading;
         self.response = Some(response);
+        if self.timed_out && self.sending {
+            return self.network_error(id, false);
+        }
+        self.flights[i].phase = Phase::Reading;
         self.state = State::HeadersReceived;
         Step::event(Event::ReadyStateChange, Next::Body(id, bytes, report_chunk))
     }
@@ -177,22 +244,27 @@ impl Machine {
         let Some(i) = self.index(id) else {
             return Step::idle();
         };
-        let f = &mut self.flights[i];
-        if f.done || f.phase == Phase::Expired {
+        if self.flights[i].done {
             return Step::idle();
         }
-        let late = f.overdue(
-            self.timeout,
+        let stop = self.observe(
+            i,
             Clock {
                 now: done,
                 done: Some(done),
             },
         );
-        if late {
-            return self.expire();
+        let finish = self.flights[i].phase == Phase::AwaitingDone;
+        if self.flights[i].phase == Phase::Finished {
+            self.flights.swap_remove(i);
         }
-        f.done = true;
-        if f.phase == Phase::AwaitingDone {
+        if let Some(target) = stop {
+            return Step::new(
+                Action::Expire(target),
+                if finish { Next::Finish(id) } else { Next::End },
+            );
+        }
+        if finish {
             self.finish(id)
         } else {
             Step::idle()
@@ -204,6 +276,10 @@ impl Machine {
     }
 
     fn finish(&mut self, id: u64) -> Step {
+        self.finish_response(id, false)
+    }
+
+    fn finish_response(&mut self, id: u64, null_body: bool) -> Step {
         let Some(i) = self.index(id) else {
             return Step::idle();
         };
@@ -211,14 +287,14 @@ impl Machine {
         if f.phase == Phase::Expired {
             return Step::idle();
         }
-        if !f.done {
+        if !f.done && !null_body {
             f.phase = Phase::AwaitingDone;
             return Step::idle();
         }
         if self.timed_out && self.sending {
-            return self.fail(id, Clock::default(), false);
+            return self.network_error(id, false);
         }
-        self.flights.swap_remove(i);
+        self.end_processing(i);
         if self.response.is_none() {
             return Step::idle();
         }
@@ -230,6 +306,32 @@ impl Machine {
             Action::Dispatch(Event::Progress, progress),
             Next::Done(progress),
         )
+    }
+
+    fn chunk(&mut self, id: u64, bytes: Vec<u8>, total: u64, report: bool) -> Step {
+        let Some(i) = self.index(id) else {
+            return Step::idle();
+        };
+        if self.flights[i].phase != Phase::Reading {
+            return Step::idle();
+        }
+        let nonempty = !bytes.is_empty();
+        if self.received.is_empty() {
+            self.received = bytes;
+        } else {
+            if self.received.try_reserve(bytes.len()).is_err() {
+                return Step::new(Action::Capacity, Next::Failed(id, false));
+            }
+            self.received.extend(bytes);
+        }
+        if report && nonempty {
+            if self.state == State::HeadersReceived {
+                self.state = State::Loading;
+            }
+            Step::event(Event::ReadyStateChange, Next::ChunkProgress(id, total))
+        } else {
+            self.finish(id)
+        }
     }
 
     /// Consume exactly one continuation after dispatch. End-of-body steps
@@ -247,44 +349,46 @@ impl Machine {
                     start: now,
                     revision: 0,
                     done: false,
+                    consumed: false,
                     phase: Phase::Pending,
                 };
                 let timer = f.timer(self.timeout);
+                if self.flights.try_reserve(1).is_err() {
+                    self.sending = false;
+                    self.clear_response();
+                    self.state = State::Done;
+                    return Step::new(Action::Capacity, Next::StartFailed);
+                }
                 self.controller = Some(id);
                 self.flights.push(f);
                 Step::new(Action::Start { id, request, timer }, Next::End)
             }
+            Next::Incoming(id, response, bytes, report) => {
+                self.incoming(id, response, bytes, report)
+            }
+            Next::Failed(id, aborted) => self.network_error(id, aborted),
+            Next::StartFailed => Self::error_events(Failure::Network, false),
             Next::Body(id, bytes, report) => {
                 let Some(i) = self.index(id) else {
                     return Step::idle();
                 };
-                if self.flights[i].phase == Phase::Expired {
+                if self.flights[i].phase != Phase::Reading {
                     return Step::idle();
                 }
                 if self.state != State::HeadersReceived {
-                    self.flights.swap_remove(i);
+                    self.end_processing(i);
                     return Step::idle();
                 }
-                let Some(bytes) = bytes else {
-                    self.flights[i].done = true;
-                    return self.finish(id);
-                };
-                let has_chunk = !bytes.is_empty();
-                if self.received.is_empty() {
-                    self.received = bytes;
-                } else {
-                    self.received.extend(bytes);
-                }
-                if report && has_chunk {
-                    self.state = State::Loading;
-                    Step::event(
-                        Event::ReadyStateChange,
-                        Next::ChunkProgress(id, self.total()),
+                if let Some(bytes) = bytes {
+                    Step::new(
+                        Action::QueueBody,
+                        Next::Chunk(id, bytes, self.total(), report),
                     )
                 } else {
-                    self.finish(id)
+                    self.finish_response(id, true)
                 }
             }
+            Next::Chunk(id, bytes, total, report) => self.chunk(id, bytes, total, report),
             Next::ChunkProgress(id, total) => {
                 let progress = Progress {
                     loaded: self.received.len() as u64,
