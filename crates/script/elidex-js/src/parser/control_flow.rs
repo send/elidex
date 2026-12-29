@@ -142,11 +142,7 @@ impl Parser<'_> {
             return self.parse_for_classic(start, Some(init));
         }
 
-        // A4: Expression init — suppress `in` operator for for-in disambiguation
-        let saved_no_in = self.context.no_in;
-        self.context.no_in = true;
-        let expr = self.parse_expression();
-        self.context.no_in = saved_no_in;
+        let expr = self.parse_expression_no_in();
 
         if self.at_keyword(Keyword::In) || self.at_contextual_atom(self.atoms.of) {
             self.accept_cover_pattern(expr);

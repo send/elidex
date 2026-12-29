@@ -118,6 +118,7 @@ impl Parser<'_> {
         let saved_in_constructor = self.context.in_constructor;
         let saved_in_static_block = self.context.in_static_block;
         let saved_in_derived_constructor = self.context.in_derived_constructor;
+        let saved_no_in = self.context.no_in;
 
         // Use with_function_context to also reset in_loop/in_switch (arrows create a new function
         // scope, so break/continue from an outer loop must not cross the arrow boundary).
@@ -130,7 +131,9 @@ impl Parser<'_> {
             if matches!(this.at(), TokenKind::LBrace) {
                 ArrowBody::Block(this.parse_function_body())
             } else {
-                ArrowBody::Expression(this.parse_assignment_expression())
+                // §15.3: `ConciseBody[?In]`.
+                this.context.no_in = saved_no_in;
+                ArrowBody::Expression(this.parse_assignment_expression_same_in())
             }
         });
 

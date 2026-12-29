@@ -202,6 +202,7 @@ impl Parser<'_> {
         })
     }
 
+    /// `VariableDeclarationList[?In]`.
     pub(crate) fn parse_declarators(&mut self) -> Vec<Declarator> {
         let mut declarators = Vec::new();
         loop {
@@ -212,7 +213,7 @@ impl Parser<'_> {
             let pattern = self.parse_binding_pattern_direct();
             let init = if matches!(self.at(), TokenKind::Eq) {
                 self.advance();
-                Some(self.parse_assignment_expression())
+                Some(self.parse_assignment_expression_same_in())
             } else {
                 None
             };
