@@ -88,6 +88,8 @@ impl Read for Input {
 enum Decoder {
     // RFC 1952 §2.3.1.2. A fresh reader for each member checks reserved
     // FLG bits, FHCRC (including optional fields), CRC32 and ISIZE.
+    // Elidex limits each optional header field to 65,535 bytes.
+    // GzDecoder enforces this for FNAME and FCOMMENT (excluding NUL).
     Gzip(Box<GzDecoder<Input>>),
     // RFC 9110 §8.4.1.2 requires the zlib wrapper.
     Deflate(Decompress),
@@ -163,6 +165,12 @@ impl Collector {
         }
     }
 
+    // A network suspension already yielded the task. Only consecutive
+    // ready frames share the work budget within a single poll.
+    pub(super) fn network_pending(&mut self) {
+        self.sink.work = 0;
+    }
+
     pub(super) async fn push(
         &mut self,
         headers: &[(String, String)],
@@ -221,6 +229,22 @@ fn invalid() -> NetError {
 }
 
 impl Sink {
+    fn append(&mut self, bytes: &[u8]) {
+        // Input and layer limits already bound the length. Cap geometric
+        // growth too, so the last allocation stays within the body limit.
+        let needed = self.data.len() + bytes.len();
+        if needed > self.data.capacity() {
+            let target = self
+                .data
+                .capacity()
+                .saturating_mul(2)
+                .min(self.max)
+                .max(needed);
+            self.data.reserve_exact(target - self.data.len());
+        }
+        self.data.extend_from_slice(bytes);
+    }
+
     async fn feed(
         &mut self,
         layers: &mut [Layer],
@@ -228,7 +252,7 @@ impl Sink {
         eof: bool,
     ) -> Result<(), NetError> {
         let Some((layer, rest)) = layers.split_first_mut() else {
-            self.data.extend_from_slice(&bytes);
+            self.append(&bytes);
             return Ok(());
         };
         while !bytes.is_empty() || (eof && !layer.done) {
@@ -264,7 +288,7 @@ impl Sink {
             self.work += consumed + n;
             if n > 0 {
                 if rest.is_empty() {
-                    self.data.extend_from_slice(&output[..n]);
+                    self.append(&output[..n]);
                 } else {
                     Box::pin(self.feed(rest, Bytes::copy_from_slice(&output[..n]), false)).await?;
                 }

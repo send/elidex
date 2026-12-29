@@ -113,9 +113,10 @@ async fn unsupported_list_is_opaque_and_known_layers_are_reversed() {
             GZIP
         );
     }
-    assert!(collect("gzip,gzip,gzip,gzip,gzip", GZIP, 1, 64)
-        .await
-        .is_err());
+    assert!(
+        matches!(collect("gzip,gzip,gzip,gzip,gzip", GZIP, 1, 64).await,
+        Err(e) if e.kind == NetErrorKind::ResponseTooLarge)
+    );
     assert_eq!(
         collect("gzip,gzip,gzip,gzip", FOUR, 1, 4096)
             .await
@@ -150,9 +151,9 @@ async fn each_layer_has_the_same_absolute_limit() {
         );
     }
     let many = EMPTY.repeat(1024);
-    assert!(collect("gzip", &many, many.len(), many.len())
-        .now_or_never()
-        .is_none());
+    let mut run = Box::pin(collect("gzip", &many, many.len(), many.len()));
+    assert!(run.as_mut().now_or_never().is_none());
+    assert!(run.await.unwrap().bytes.is_empty());
 }
 
 async fn wire(method: &str, status: u16, bytes: &[u8]) -> Result<Response, NetError> {
@@ -221,27 +222,20 @@ const BOMB: &[u8] = &[
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 106, 0, 15, 0, 1,
 ];
 
-#[tokio::test]
-async fn h2_gzip_trailers_and_incomplete_member() {
-    use std::sync::Arc;
-    for complete in [true, false] {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+#[tokio::test(start_paused = true)]
+async fn h2_gzip_requires_both_a_complete_member_and_end_stream() {
+    for (complete, end) in [(true, true), (false, true), (true, false)] {
         let request = Request {
             method: "GET".into(),
-            url: format!("http://{}/", listener.local_addr().unwrap())
-                .parse()
-                .unwrap(),
+            url: "http://coding.test/".parse().unwrap(),
             ..Default::default()
         };
-        let mut transport = HttpTransport::with_config(crate::TransportConfig {
-            allow_private_ips: true,
-            ..Default::default()
-        });
-        Arc::get_mut(&mut transport.pool).unwrap().loopback_h2 = true;
+        let transport = HttpTransport::default();
+        let (client, server) = tokio::io::duplex(4096);
+        transport.pool.seed_http2(&request.url, client).await;
+        let sent = std::cell::Cell::new(false);
         let peer = async {
-            let mut conn = h2::server::handshake(listener.accept().await.unwrap().0)
-                .await
-                .unwrap();
+            let mut conn = h2::server::handshake(server).await.unwrap();
             let (_, mut reply) = conn.accept().await.unwrap().unwrap();
             let head = http::Response::builder()
                 .header("content-encoding", "gzip")
@@ -256,16 +250,23 @@ async fn h2_gzip_trailers_and_incomplete_member() {
                     .send_data(Bytes::from_static(&GZIP[18..]), false)
                     .unwrap();
             }
-            let mut trailers = http::HeaderMap::new();
-            trailers.insert("x-end", http::HeaderValue::from_static("yes"));
-            stream.send_trailers(trailers).unwrap();
+            sent.set(true);
+            if end {
+                let mut trailers = http::HeaderMap::new();
+                trailers.insert("x-end", http::HeaderValue::from_static("yes"));
+                stream.send_trailers(trailers).unwrap();
+            }
             while let Some(Ok(_)) = conn.accept().await {}
             std::future::pending::<()>().await;
         };
         tokio::select! {
             () = peer => unreachable!(),
-            result = transport.send(&request, None) => {
-                if complete {
+            result = transport.send_with_credentials(&request, None, true) => {
+                assert!(sent.get());
+                if !end {
+                    assert_eq!(result.unwrap_err().kind, NetErrorKind::Timeout);
+                    assert!(transport.pool.is_empty());
+                } else if complete {
                     let response = result.unwrap();
                     assert_eq!(response.body, "hello");
                     assert_eq!(response.encoded_body_size(),GZIP.len());
@@ -286,6 +287,14 @@ const FOUR: &[u8] = &[
 
 #[tokio::test(start_paused = true)]
 async fn final_gzip_footer_byte_ready_at_deadline_completes_the_body() {
+    check_deadline(GZIP, b"hello").await;
+    // Exactly one full work quantum before the network wait.
+    let member = optional_field(EMPTY, 0x10, 16_364);
+    assert_eq!(member.len(), CHUNK + 1);
+    check_deadline(&member, b"").await;
+}
+
+async fn check_deadline(member: &[u8], expected: &[u8]) {
     use std::time::Duration;
     use tokio::time::{advance, sleep, Instant};
     let transport = HttpTransport::default();
@@ -294,7 +303,7 @@ async fn final_gzip_footer_byte_ready_at_deadline_completes_the_body() {
         url: "http://coding.test/".parse().unwrap(),
         ..Default::default()
     };
-    let (client, mut peer) = tokio::io::duplex(4096);
+    let (client, mut peer) = tokio::io::duplex(2 * CHUNK);
     transport.pool.seed_http1(&request.url, client).await;
     let mut budget = crate::pool::WaitBudget::image(Instant::now().into_std());
     let end = budget.transfer_end().unwrap();
@@ -308,18 +317,127 @@ async fn final_gzip_footer_byte_ready_at_deadline_completes_the_body() {
             }
         } => {}
     }
-    peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 25\r\nContent-Encoding: gzip\r\n\r\n")
-        .await
-        .unwrap();
-    peer.write_all(&GZIP[..24]).await.unwrap();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Encoding: gzip\r\n\r\n",
+        member.len()
+    );
+    peer.write_all(header.as_bytes()).await.unwrap();
+    peer.write_all(&member[..member.len() - 1]).await.unwrap();
     tokio::select! {
         result = &mut pending => panic!("{result:?}"),
         () = sleep(Duration::from_secs(1)) => {}
     }
-    peer.write_all(&GZIP[24..]).await.unwrap();
+    peer.write_all(&member[member.len() - 1..]).await.unwrap();
     sleep(Duration::from_secs(1)).await;
     advance(end - Instant::now()).await;
     assert_eq!(Instant::now(), end);
-    assert_eq!(pending.now_or_never().unwrap().unwrap().body, "hello");
+    assert_eq!(
+        pending.now_or_never().unwrap().unwrap().body.as_ref(),
+        expected
+    );
     assert!(transport.pool.is_empty());
+}
+
+fn optional_field(member: &[u8], flag: u8, len: usize) -> Vec<u8> {
+    let mut bytes = member[..10].to_vec();
+    bytes[3] = flag;
+    bytes.resize(10 + len, b'a');
+    bytes.push(0);
+    bytes.extend_from_slice(&member[10..]);
+    bytes
+}
+
+#[tokio::test]
+async fn gzip_name_and_comment_limits_exclude_the_terminator() {
+    for flag in [0x08, 0x10] {
+        let allowed = optional_field(GZIP, flag, 65_535);
+        assert_eq!(wire("GET", 200, &allowed).await.unwrap().body, "hello");
+        let rejected = optional_field(GZIP, flag, 65_536);
+        assert_eq!(
+            wire("GET", 200, &rejected).await.unwrap_err().kind,
+            NetErrorKind::Other
+        );
+    }
+}
+
+#[tokio::test]
+async fn reference_before_start_should_fail_but_currently_succeeds() {
+    // RFC 1951 §3.2.3 and Fetch §2.2.4 require failure for distance 1
+    // with no history. The inflater currently accepts three zero bytes.
+    // #11-inflate-accepts-reference-before-start
+    let invalid = [0x78, 0x9c, 3, 2, 0, 0, 3, 0, 1];
+    let body = collect("deflate", &invalid, invalid.len(), 64)
+        .await
+        .unwrap();
+    assert_eq!(body.bytes.as_ref(), &[0; 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_during_expansion_releases_the_connection() {
+    use tokio::time::{sleep, Duration};
+    let transport = HttpTransport::default();
+    let request = Request {
+        method: "GET".into(),
+        url: "http://coding.test/".parse().unwrap(),
+        ..Default::default()
+    };
+    let (client, mut peer) = tokio::io::duplex(4096);
+    transport.pool.seed_http1(&request.url, client).await;
+    let cancel = crate::CancelHandle::new();
+    let mut pending = Box::pin(transport.send_with_credentials(&request, Some(&cancel), true));
+    tokio::select! {
+        result = &mut pending => panic!("{result:?}"),
+        () = async {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(peer.read_u8().await.unwrap());
+            }
+            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Encoding: deflate\r\n\r\n", BOMB.len());
+            peer.write_all(header.as_bytes()).await.unwrap();
+            sleep(Duration::from_secs(1)).await;
+        } => {}
+    }
+    peer.write_all(BOMB).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    assert!(pending.as_mut().now_or_never().is_none());
+    assert!(!transport.pool.is_empty());
+    cancel.cancel();
+    assert_eq!(pending.await.unwrap_err().kind, NetErrorKind::Cancelled);
+    assert!(transport.pool.is_empty());
+}
+
+#[tokio::test]
+async fn ready_frames_share_work_until_the_network_suspends() {
+    let member = optional_field(EMPTY, 0x10, CHUNK - EMPTY.len());
+    let headers = [("content-encoding".into(), "gzip".into())];
+    for suspended in [false, true] {
+        let mut collector = Collector::new(member.len());
+        for part in member[..CHUNK].chunks(CHUNK / 2) {
+            collector
+                .push(&headers, Bytes::copy_from_slice(part))
+                .await
+                .unwrap();
+        }
+        if suspended {
+            collector.network_pending();
+        }
+        let mut last = Box::pin(collector.push(&headers, Bytes::copy_from_slice(&member[CHUNK..])));
+        if !suspended {
+            assert!(last.as_mut().now_or_never().is_none());
+        }
+        last.now_or_never().unwrap().unwrap();
+        assert!(collector.finish().await.unwrap().bytes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn final_allocation_respects_the_body_limit() {
+    let max = 2 * CHUNK + 1;
+    let mut collector = Collector::new(max);
+    collector
+        .push(&[], Bytes::from(vec![0; max]))
+        .await
+        .unwrap();
+    assert_eq!(collector.sink.data.len(), max);
+    assert!(collector.sink.data.capacity() <= max);
 }

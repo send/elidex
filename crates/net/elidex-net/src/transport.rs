@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use hyper::Request as HyperRequest;
 
 use crate::error::{NetError, NetErrorKind};
@@ -377,7 +377,15 @@ impl HttpTransport {
         let max = self.config.max_response_bytes;
         let mut limited = http_body_util::Limited::new(&mut body, max);
         let mut collector = coding::Collector::new(max);
-        while let Some(frame) = limited.frame().await {
+        while let Some(frame) = std::future::poll_fn(|cx| {
+            let next = std::pin::Pin::new(&mut limited).poll_frame(cx);
+            if next.is_pending() {
+                collector.network_pending();
+            }
+            next
+        })
+        .await
+        {
             let frame = frame.map_err(|e| {
                 if e.is::<http_body_util::LengthLimitError>() {
                     NetError::new(
