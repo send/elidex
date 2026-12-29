@@ -383,7 +383,7 @@ pub enum ObjectKind {
     ///
     /// GC contract: the trace step looks up the entry in
     /// `abort_signal_states` and marks `reason` (when aborted).  The
-    /// source / dependent signal sets are weak and not traced.  After
+    /// weak sets allow a live source to retain §3.2.1 candidates. After
     /// sweep, dead AbortSignal entries are removed from the HashMap and
     /// dead members from the surviving rows' sets, so the next allocation
     /// that recycles the `ObjectId` slot does not inherit stale state.
@@ -1526,7 +1526,7 @@ pub enum ObjectKind {
     /// gate / broker open all happen at construction time.  No
     /// "illegal constructor" stub (unlike `Crypto`).
     ///
-    /// The listener store roots the callbacks. The sweep prunes
+    /// The live socket retains its callbacks. The sweep prunes
     /// `websocket_states` + `ws_conn_to_object` for collected
     /// instances and emits a `RendererToNetwork::WebSocketClose` to
     /// the broker so the I/O thread terminates.  Side-tables are
@@ -1539,7 +1539,7 @@ pub enum ObjectKind {
     /// keyed by this ObjectId in `HostData::event_source_states`. The broker
     /// connection ID maps back to the instance through `sse_conn_to_object`.
     /// Event handlers and listener registrations live in `VmInner::vm_event_listeners`.
-    /// The shared listener store roots their callbacks.
+    /// The live EventSource retains its callbacks.
     #[cfg(feature = "engine")]
     EventSource,
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the

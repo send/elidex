@@ -1,12 +1,8 @@
 //! S5-3b — the keepalive-predicate seam's `WebSocket` / `EventSource` arms
 //! (`#11-eventtarget-keepalive-registrant-coverage`).
 //!
-//! A `WebSocket` / `EventSource` wrapper is a non-Node `EventTarget` anchored
-//! only by its listeners (callbacks rooted in `listener_store`, the wrapper
-//! itself NOT a GC root). Before this arm, the GC sweep
-//! (`gc/prune.rs`) pruned its state row AND emitted a broker
-//! `WebSocketCollected` / `EventSourceClose` — force-closing a connection a page
-//! was still listening on. The seam (`gc::keepalive::keepalive_survivors`)
+//! A live WebSocket or EventSource retains its callbacks.
+//! The seam (`gc::keepalive::keepalive_survivors`)
 //! marks a listener-held non-CLOSED WS (pure §7 tier), or a listener-held OR
 //! buffer-window (`has_queued_task`, §9.2.9) non-CLOSED ES, BEFORE the sweep, so
 //! it survives and keeps delivering; the genuine orphan / CLOSED wrapper is

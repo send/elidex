@@ -100,8 +100,8 @@ pub(super) struct GcRoots<'a> {
     /// signal object survives.  Out-of-band `HashMap` so
     /// `ObjectKind::AbortSignal` stays payload-free; tracing visits
     /// every entry whose key was marked, marking the `reason` JsValue
-    /// (the dependent-signal `links` are weak, not traced — see step (k) of
-    /// `mark_roots`).  Sweep tail prunes entries whose key was collected
+    /// and any §3.2.1 candidates linked from this live source (see
+    /// `mark_roots` (k)). Sweep tail prunes entries whose key was collected
     /// and dead handles from the surviving rows' link sets.
     #[cfg(feature = "engine")]
     pub(super) abort_signal_states:

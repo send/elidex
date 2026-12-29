@@ -1368,7 +1368,7 @@ pub(crate) struct VmInner {
     /// - Trace step (`trace_work_list`) marks the `reason` JsValue (when
     ///   aborted) of a reachable AbortSignal object.  The DOM §3.2
     ///   source / dependent signal sets (`AbortSignalState::links`) are
-    ///   weak and not traced.
+    ///   weak. A live source retains dependents that meet DOM §3.2.1.
     /// - Sweep tail (`collect_garbage`) prunes entries whose key
     ///   ObjectId was collected, so a recycled slot never inherits
     ///   stale state, and prunes dead members from the surviving rows'
