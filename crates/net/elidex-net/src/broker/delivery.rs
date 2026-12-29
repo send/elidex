@@ -441,15 +441,18 @@ mod tests {
         rx.reserve(second);
         tx.send(FetchEvent::Started(second, Instant::now()))
             .unwrap();
-        tx.send(FetchEvent::Response(second, Err("finished".into())))
-            .unwrap();
+        tx.send(FetchEvent::Response(
+            second,
+            Err(crate::broker::FetchFailure::Network("finished".into())),
+        ))
+        .unwrap();
         drop(tx);
         assert!(matches!(rx.try_recv(),Ok(FetchEvent::Started(id,_)) if id==second));
         assert!(
-            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==second && e=="finished")
+            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==second && e == crate::broker::FetchFailure::Network("finished".into()))
         );
         assert!(
-            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e == crate::broker::FetchFailure::Retired)
+            matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==first && e == crate::broker::FetchFailure::Network("aborted".into()))
         );
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
         assert!(rx.rows.lock().unwrap().rows.is_empty());

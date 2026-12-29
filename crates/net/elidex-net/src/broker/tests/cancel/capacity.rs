@@ -120,7 +120,7 @@ fn full_origin_waits_until_reuse_or_its_own_deadline() {
         );
         if expires {
             assert!(
-                matches!(b.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==id && matches!(e, crate::broker::FetchFailure::Network(msg) if msg.contains("timed out")))
+                matches!(b.recv_timeout(WAIT),Ok(FetchEvent::Response(key,Err(e))) if key==id && matches!(&e, crate::broker::FetchFailure::Network(msg) if msg.contains("timed out")))
             );
             assert_eq!(transport.waiting(), 0);
         }
@@ -213,7 +213,7 @@ fn another_origin_uses_the_last_start_or_the_one_returned_by_timeout() {
         let waiting = waiter.submit(idle, None).unwrap();
         if let Some(id) = expired {
             assert!(matches!(waiter.recv_timeout(WAIT),
-                Ok(FetchEvent::Response(key,Err(e))) if key == id && matches!(e, crate::broker::FetchFailure::Network(msg) if msg.contains("timed out"))));
+                Ok(FetchEvent::Response(key,Err(e))) if key == id && matches!(&e, crate::broker::FetchFailure::Network(msg) if msg.contains("timed out"))));
         }
         assert!(matches!(waiter.recv_timeout(WAIT),
             Ok(FetchEvent::Started(key,_)) if key == waiting));

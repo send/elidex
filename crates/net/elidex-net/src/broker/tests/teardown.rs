@@ -764,7 +764,7 @@ fn sibling_handles_have_independent_unregistered_state() {
         ..Default::default()
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let mut got: Option<Result<crate::Response, String>> = None;
+    let mut got: Option<Result<crate::Response, crate::broker::FetchFailure>> = None;
     while std::time::Instant::now() < deadline && got.is_none() {
         for ev in sibling.drain_events() {
             if let NetworkToRenderer::FetchResponse(rid, result) = ev {

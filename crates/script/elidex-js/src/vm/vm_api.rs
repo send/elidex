@@ -728,7 +728,8 @@ impl Vm {
     /// is closed. Their command and event routes belong to the original handle.
     /// Dropping the
     /// `Vm` (or calling this with a fresh handle) releases the
-    /// previous `Rc`.  Any in-flight async fetches against the
+    /// previous `Rc`. A retired client loses its pending routes without
+    /// running reactions. In-flight fetches against a live
     /// previous handle are rejected with `TypeError("Failed to
     /// fetch: NetworkHandle replaced while request in flight")`
     /// before the swap, since their broker-reply channel becomes

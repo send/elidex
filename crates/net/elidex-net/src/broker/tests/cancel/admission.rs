@@ -179,12 +179,12 @@ fn panic_after_assignment_finishes_once_and_releases_the_only_slot() {
     let id = sub.submit(request.clone(), None).unwrap();
     assert!(matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Started(actual,_)) if actual==id));
     assert!(
-        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Err(reason))) if actual==id && reason=="fetch worker stopped")
+        matches!(sub.recv_timeout(WAIT),Ok(FetchEvent::Response(actual,Err(reason))) if actual==id && reason == crate::broker::FetchFailure::Network("fetch worker stopped".into()))
     );
     assert!(sub.cancel(id));
     let ordinary = root.fetch_async(request);
     assert!(
-        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason=="fetch worker stopped")
+        matches!(root.recv_test(WAIT),Ok(NetworkToRenderer::FetchResponse(actual,Err(reason))) if actual==ordinary && reason == crate::broker::FetchFailure::Network("fetch worker stopped".into()))
     );
     assert!(root.cancel_fetch(ordinary));
     let barrier = root.fetch_async(Request::default());
@@ -268,7 +268,7 @@ fn subscribed_mock_shares_the_response_and_request_log() {
     ] {
         assert!(matches!(sub.try_recv(),Ok(FetchEvent::Started(id,_)) if id==wanted));
         assert!(
-            matches!(sub.try_recv(),Ok(FetchEvent::Response(id,Err(reason))) if id==wanted && reason==message)
+            matches!(sub.try_recv(),Ok(FetchEvent::Response(id,Err(reason))) if id==wanted && reason == crate::broker::FetchFailure::Network(message))
         );
     }
     assert_eq!(root.drain_recorded_requests().len(), 2);

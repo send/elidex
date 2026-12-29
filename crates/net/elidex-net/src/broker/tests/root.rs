@@ -196,7 +196,7 @@ fn blocking_success_is_committed_at_consumption() {
         }
         let value = renderer.wait_for_fetch(id, std::time::Instant::now() + LIMIT, rx);
         if retire {
-            assert_eq!(value.unwrap_err(), crate::broker::FetchFailure::Retired);
+            assert_eq!(value.unwrap_err(), "aborted");
         } else {
             assert_eq!(value.unwrap().status, 200);
         }
