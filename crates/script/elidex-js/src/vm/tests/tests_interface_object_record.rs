@@ -4,10 +4,20 @@
 //!
 //! - `<realm>.facts.txt` has a line for each own property of each object: its
 //!   attributes and what it holds. Before them stand the parent of the object,
-//!   its `length` and its class string. The lines are sorted.
+//!   its `length`, its class string and, for a function, its [`CallShape`]. The
+//!   lines are sorted.
 //! - `<realm>.order.txt` has a line for each object, with its own keys in the
 //!   order in which script sees them. The line of the global object shows the
 //!   order in which the globals are defined.
+//!
+//! A function that a property holds, or that gets or sets it, is shown with its
+//! `name`, its `length` and, unless it is `CallableOnly`, its shape. One that
+//! several properties have is described at the first of them and named after it
+//! at the others. What a function does when it is called is not in the record.
+//!
+//! The interface objects are found by themselves where a data property of the
+//! global object or of `WebAssembly` holds one. An interface prototype object that
+//! none of those leads to has to be in the list of [`unpublished`].
 //!
 //! The record is there while the interface objects move to one mechanism
 //! (`docs/plans/2026-12-vm-interface-object-installer.md` §6): a pull request that
@@ -26,7 +36,7 @@
 
 use std::collections::BTreeMap;
 
-use super::super::value::{JsValue, ObjectId};
+use super::super::value::{CallShape, JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 use super::super::Vm;
 use super::tests_platform_object_census::{ecmascript_names, in_realm, Realm};
 use super::tests_worker::eval_str_on;
@@ -36,7 +46,8 @@ const COMMAND: &str = "ELIDEX_RENEW_INTERFACE_RECORD=1 \
     cargo test -p elidex-js --all-features --lib interface_object_record";
 
 /// The interface prototype objects that no property of the global object leads to
-/// in one or more of the realms, by the name of the interface. `None` where the realm has not made one.
+/// in one or more of the realms, by the name of the interface. `None` where the
+/// realm has not made one.
 fn unpublished(vm: &Vm) -> Vec<(&'static str, Option<ObjectId>)> {
     macro_rules! read {
         ($($name:literal $field:ident,)*) => { vec![$(($name, vm.inner.$field)),*] };
@@ -130,10 +141,15 @@ fn unpublished(vm: &Vm) -> Vec<(&'static str, Option<ObjectId>)> {
 /// name: its own, or that of an ECMA-262 intrinsic; `record.name` throws for any
 /// other, so that no part of the chain is left out.
 ///
+/// `record.functions` has the first property, in the order of the text, that each
+/// function without a name of the record is found at. `record.shapeOf` is
+/// [`shape_of`].
+///
 /// The names are bindings of the script and not properties of the global object.
 const RECORD: &str = r"
 let record = {
-    objects: [], names: new Map(), facts: [], order: [],
+    objects: [], names: new Map(), functions: new Map(), symbols: new Map(), facts: [], order: [],
+    shapeOf: undefined,
     isObject: (v) => (typeof v === 'object' && v !== null) || typeof v === 'function',
     add: (name, object) => {
         const known = record.names.get(object);
@@ -148,39 +164,79 @@ let record = {
         if (name === undefined) throw new Error(from + ' is an object without a name');
         return name;
     },
-    keyText: (key) => typeof key === 'symbol' ? '@@' + key.description.replace('Symbol.', '') : key,
-    // A key can hold any character: one with a space or a quote would break a line.
-    checked: (key) => {
-        if (key === '' || /[\s']/.test(key)) throw new Error('the key ' + key);
+    // `@@` is for the well-known symbols, by identity. A key can hold any
+    // character: one with a space or a quote would break a line.
+    keyText: (key) => {
+        if (typeof key === 'symbol') {
+            if (!record.symbols.has(key)) throw new Error('the symbol ' + String(key));
+            return record.symbols.get(key);
+        }
+        if (key === '' || key.startsWith('@@') || /[\s']/.test(key)) throw new Error('the key ' + key);
         return key;
     },
-    held: (value) => {
-        if (!record.isObject(value)) return typeof value + ' ' + String(value);
+    keys: (object) => Object.getOwnPropertyNames(object).concat(Object.getOwnPropertySymbols(object)),
+    primitive: (value) => typeof value === 'string' ? JSON.stringify(value) : String(value),
+    // The functions of a property, each with its place.
+    functionsOf: (name, key, d) => {
+        const place = name + ' .' + record.keyText(key);
+        return [[place, d.value], [place + ' get', d.get], [place + ' set', d.set]]
+            .filter(([, f]) => typeof f === 'function' && !record.names.has(f));
+    },
+    findFunctions: (name, object) => {
+        for (const key of record.keys(object)) {
+            const d = Object.getOwnPropertyDescriptor(object, key);
+            for (const [place, f] of record.functionsOf(name, key, d)) {
+                const first = record.functions.get(f);
+                if (first === undefined || place < first) record.functions.set(f, place);
+            }
+        }
+    },
+    ownText: (object, key) => {
+        const d = Object.getOwnPropertyDescriptor(object, key);
+        return d === undefined ? 'absent' : 'value' in d ? record.primitive(d.value) : 'accessor';
+    },
+    functionText: (place, f) => {
+        const first = record.functions.get(f);
+        if (first !== place) return 'is ' + first;
+        const shape = record.shapeOf(f);
+        return record.ownText(f, 'name') + ' ' + record.ownText(f, 'length')
+            + (shape === 'CallableOnly' ? '' : ' ' + shape);
+    },
+    held: (value, place) => {
+        if (!record.isObject(value)) return typeof value + ' ' + record.primitive(value);
         if (record.names.has(value)) return record.names.get(value);
+        if (typeof value === 'function') return 'function ' + record.functionText(place, value);
         return typeof value;
     },
+    accessor: (kind, f, place) => {
+        if (f === undefined) return [];
+        return [kind + ' ' + (record.names.has(f) ? record.names.get(f) : record.functionText(place + ' ' + kind, f))];
+    },
     describe: (name, object) => {
-        const own = (key) => Object.getOwnPropertyDescriptor(object, key);
-        const text = (d) => d === undefined ? 'absent' : 'value' in d ? String(d.value) : 'accessor';
         const head = [
             'parent ' + record.name(Object.getPrototypeOf(object), 'the parent of ' + name),
-            'length ' + text(own('length')),
-            'class string ' + text(own(Symbol.toStringTag)),
+            'length ' + record.ownText(object, 'length'),
+            'class string ' + record.ownText(object, Symbol.toStringTag),
         ];
+        if (typeof object === 'function') head.push('shape ' + record.shapeOf(object));
         head.forEach((line, index) => record.facts.push(name + ' ' + index + ' ' + line));
         const keys = [];
-        for (const key of Object.getOwnPropertyNames(object).concat(Object.getOwnPropertySymbols(object))) {
-            const d = own(key), shown = record.checked(record.keyText(key));
+        for (const key of record.keys(object)) {
+            const d = Object.getOwnPropertyDescriptor(object, key), shown = record.keyText(key);
+            const place = name + ' .' + shown;
             keys.push(shown);
             const attributes = ('value' in d ? (d.writable ? 'W' : '-') : 'a')
                 + (d.enumerable ? 'E' : '-') + (d.configurable ? 'C' : '-');
-            const what = 'value' in d ? record.held(d.value)
-                : [d.get && 'get', d.set && 'set'].filter(Boolean).join(' ');
-            record.facts.push(name + ' .' + shown + ' ' + attributes + ' ' + what);
+            const what = 'value' in d ? record.held(d.value, place)
+                : record.accessor('get', d.get, place).concat(record.accessor('set', d.set, place)).join(', ');
+            record.facts.push(place + ' ' + attributes + ' ' + what);
         }
-        record.order.push(name + ': ' + keys.join(' '));
+        record.order.push([name + ':', ...keys].join(' '));
     },
     intrinsics: (names) => {
+        for (const key of Object.getOwnPropertyNames(Symbol)) {
+            if (typeof Symbol[key] === 'symbol') record.symbols.set(Symbol[key], '@@' + key);
+        }
         for (const name of names) {
             const f = name.split('.').reduce((o, key) => o === undefined ? o : o[key], globalThis);
             if (f === undefined) throw new Error('no ' + name);
@@ -205,10 +261,29 @@ let record = {
         if (typeof NodeFilter !== 'undefined') record.add('NodeFilter', NodeFilter);
     },
     describeAll: () => {
+        for (const [name, object] of record.objects) record.findFunctions(name, object);
         for (const [name, object] of record.objects) record.describe(name, object);
     },
 };
 ";
+
+/// The [`CallShape`] of a native function, as text.
+fn shape_of(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let shape: CallShape = match args {
+        [JsValue::Object(id)] => match &ctx.vm.get_object(*id).kind {
+            ObjectKind::NativeFunction(function) => function.shape,
+            other => panic!("not a native function: {other:?}"),
+        },
+        other => panic!("not one object: {other:?}"),
+    };
+    Ok(JsValue::String(
+        ctx.vm.strings.intern(&format!("{shape:?}")),
+    ))
+}
 
 /// The two texts of a realm: the facts and the order.
 fn record(vm: &mut Vm) -> (String, String) {
@@ -217,7 +292,14 @@ fn record(vm: &mut Vm) -> (String, String) {
             panic!("{source}: {}", vm.inner.exception_text(&error));
         }
     };
+    // Give `object` to an expression of the script, in which it is `recordObject`.
+    let hand_over = |vm: &mut Vm, object: ObjectId, source: &str| {
+        vm.set_global("recordObject", JsValue::Object(object));
+        run(vm, &format!("{source}; delete globalThis.recordObject;"));
+    };
     run(vm, RECORD);
+    let shape = vm.inner.create_native_function("shapeOf", shape_of);
+    hand_over(vm, shape, "record.shapeOf = recordObject");
     let names: Vec<String> = ecmascript_names().map(|name| format!("'{name}'")).collect();
     run(
         vm,
@@ -229,16 +311,11 @@ fn record(vm: &mut Vm) -> (String, String) {
     let mut not_made = Vec::new();
     for (name, prototype) in unpublished(vm) {
         match prototype {
-            Some(id) => {
-                vm.set_global("recordObject", JsValue::Object(id));
-                run(
-                    vm,
-                    &format!(
-                        "record.add('{name}.prototype', recordObject);
-                         delete globalThis.recordObject;"
-                    ),
-                );
-            }
+            Some(id) => hand_over(
+                vm,
+                id,
+                &format!("record.add('{name}.prototype', recordObject)"),
+            ),
             None => not_made.push(format!("{name}.prototype not made")),
         }
     }

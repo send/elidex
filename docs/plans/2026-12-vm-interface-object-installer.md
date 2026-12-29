@@ -857,7 +857,9 @@ proves that nothing changed but the order of keys. One commit per family keeps i
 object, `WebAssembly`, and the interface objects and prototypes.
 
 - `<realm>.facts.txt`: one line for each own key of each object, sorted, with attributes and, for a constant, the
-  value. Then the parent of the object, its `length` and its class string, each "absent" where it has none.
+  value. A function that a property holds, or that gets or sets it, is shown with its `name` and `length`; one that
+  several properties share is described once and named at the others, so a lost alias shows. Then the parent of the
+  object, its `length` and its class string, each "absent" where it has none, and the `CallShape` of a function.
 - `<realm>.order.txt`: one line for each object, with its own keys in the order in which script sees them. The line
   of the global object shows the order in which all globals are defined.
 
