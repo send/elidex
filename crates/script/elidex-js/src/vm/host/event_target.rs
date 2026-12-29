@@ -61,17 +61,11 @@ impl VmInner {
         self.event_target_prototype = Some(proto_id);
         #[cfg(feature = "engine")]
         {
-            use crate::vm::shape::PropertyAttrs;
-            use crate::vm::value::PropertyValue;
-
             // DOM §2.7 [Exposed=*], Web IDL §3.7.1: no required arguments.
-            let ctor = self
-                .create_constructor_only_function("EventTarget", native_event_target_constructor);
-            self.define_shaped_property(
-                ctor,
-                PropertyKey::String(self.well_known.length),
-                PropertyValue::Data(JsValue::Number(0.0)),
-                PropertyAttrs::READONLY_CONFIGURABLE,
+            let ctor = self.create_constructor_only_function_with_arity(
+                "EventTarget",
+                native_event_target_constructor,
+                0,
             );
             self.wire_constructor_global("EventTarget", ctor, proto_id);
         }
@@ -88,6 +82,11 @@ fn native_event_target_constructor(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let JsValue::Object(id) = this else {
+        // git grep -nE 'call_construct_native\(|construct_synchronous\(|take_super_receiver\(' -- crates/script/elidex-js/src/vm
+        // ConstructorOnly rejects calls in interpreter_call. For new, ops
+        // passes an Object. For super, frame hands out that receiver once
+        // or dispatch_class allocates a fresh one, as for other synchronous
+        // constructions. No script path supplies its own receiver.
         unreachable!("native construction supplies an object receiver")
     };
     ctx.vm.get_object_mut(id).kind = ObjectKind::EventTarget;

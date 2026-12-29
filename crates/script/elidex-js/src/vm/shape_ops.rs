@@ -515,6 +515,25 @@ impl VmInner {
         self.create_native_function_impl(name_id, func, super::value::CallShape::ConstructorOnly)
     }
 
+    /// Create a constructor with an own length before its name (ECMA-262
+    /// §10.3.4 CreateBuiltinFunction, steps 12–13).
+    #[cfg(feature = "engine")]
+    pub(in crate::vm) fn create_constructor_only_function_with_arity(
+        &mut self,
+        name: &str,
+        func: super::NativeFn,
+        arity: u8,
+    ) -> ObjectId {
+        let name_id = self.strings.intern(name);
+        self.create_native_function_keyed(
+            name_id,
+            func,
+            super::value::CallShape::ConstructorOnly,
+            None,
+            Some(arity),
+        )
+    }
+
     /// Helper: create a [`CallShape::IllegalConstructor`](value::CallShape::IllegalConstructor) native function
     /// object — BOTH `new Foo(...)` and bare `Foo(...)` throw the
     /// canonical `"Failed to construct '{name}': Illegal constructor"`
@@ -619,6 +638,7 @@ impl VmInner {
             func,
             super::value::CallShape::CallableOnly,
             Some(key_sid),
+            None,
         )
     }
 
@@ -703,7 +723,7 @@ impl VmInner {
         func: fn(&mut NativeContext<'_>, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
         shape: super::value::CallShape,
     ) -> ObjectId {
-        self.create_native_function_keyed(name_id, func, shape, None)
+        self.create_native_function_keyed(name_id, func, shape, None, None)
     }
 
     /// §10.3.4, §10.2.10. Opt in when the caller knows the builtin arity.
@@ -737,6 +757,7 @@ impl VmInner {
         func: fn(&mut NativeContext<'_>, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
         shape: super::value::CallShape,
         bound_key: Option<StringId>,
+        arity: Option<u8>,
     ) -> ObjectId {
         let obj = self.alloc_object(Object {
             kind: ObjectKind::NativeFunction(NativeFunction {
@@ -751,6 +772,14 @@ impl VmInner {
             prototype: self.function_prototype,
             extensible: true,
         });
+        if let Some(length) = arity {
+            self.define_shaped_property(
+                obj,
+                value::PropertyKey::String(self.well_known.length),
+                value::PropertyValue::Data(JsValue::Number(f64::from(length))),
+                shape::PropertyAttrs::READONLY_CONFIGURABLE,
+            );
+        }
         // §20.2.4.2: `name` is a non-enumerable, non-writable, configurable
         // data property on every built-in function.
         let name_key = value::PropertyKey::String(self.well_known.name);

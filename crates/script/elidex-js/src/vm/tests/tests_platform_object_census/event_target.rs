@@ -23,7 +23,9 @@ fn event_target_interface_object() {
                     while (!Object.getOwnPropertyDescriptor(o, 'constructor')) o = Object.getPrototypeOf(o);
                     return o;
                 }
-                return owner(globalThis) === p && C.name === 'EventTarget' && Object.getPrototypeOf(C) === Function.prototype &&
+                return owner(globalThis) === p && data(C, 'name', 'EventTarget', false, true) &&
+                    Object.getOwnPropertyNames(C).join() === 'length,name,prototype' &&
+                    Object.getPrototypeOf(C) === Function.prototype &&
                     Object.getPrototypeOf(p) === Object.prototype &&
                     data(globalThis, 'EventTarget', C, true, true) &&
                     data(C, 'length', 0, false, true) && data(C, 'prototype', p, false, false) &&
@@ -44,7 +46,7 @@ fn event_target_construction_and_brand() {
     for realm in REALMS {
         in_realm(realm, |vm| {
             // Instance private fields are pending for all classes
-            // (#11-vm-class-private-fields). Compare to a plain class.
+            // (#11-vm-class-private-fields). Pin the current result.
             assert!(
                 eval_bool_on(
                     vm,
@@ -54,7 +56,6 @@ fn event_target_construction_and_brand() {
                 const B = C.bind(fake);
                 const x = new B({get valueOf(){throw 1;}});
                 let seen, escaped;
-                class Plain { #id = 7; id() { return this.#id; } }
                 class A extends C {
                     #id = 7;
                     constructor() { super(); seen = new.target; escaped = this; }
@@ -62,7 +63,7 @@ fn event_target_construction_and_brand() {
                 }
                 class D extends A { field = 3; }
                 const y = new D();
-                if (seen !== D || escaped !== y || y.id() !== new Plain().id() || y.field !== 3 ||
+                if (seen !== D || escaped !== y || y.id() !== undefined || y.field !== 3 ||
                     !(y instanceof A && y instanceof D && y instanceof C)) return false;
                 class Replace extends A { constructor(){super(); return fake;} }
                 if (new Replace() !== fake || !(escaped instanceof Replace)) return false;
@@ -98,10 +99,11 @@ fn event_target_construction_errors() {
                 class Twice extends C { constructor(){ super(); super(); } }
                 return [error(() => new Early()), error(() => new Twice()),
                     error(() => C()), error(() => C.call(fake)), error(() => C.apply(new C(), [])),
-                    error(() => new MouseEvent('x', {relatedTarget:fake}))].join(' ');
+                    error(() => new MouseEvent('x', {relatedTarget:fake})),
+                    error(() => structuredClone(new C()))].join(' ');
             })()"
                 ),
-                "ReferenceError ReferenceError TypeError TypeError TypeError TypeError",
+                "ReferenceError ReferenceError TypeError TypeError TypeError TypeError DataCloneError",
                 "{realm:?}"
             );
         });
@@ -122,6 +124,24 @@ fn event_target_dispatch_and_collection() {
             let stored =
                 |vm: &crate::vm::Vm| vm.inner.host_data.as_ref().unwrap().listener_store.len();
             let before = stored(vm);
+            // Only the listener store retains the callbacks at collection.
+            // DOM §2.9: a throwing listener does not stop the next one.
+            assert!(
+                eval_bool_on(
+                    vm,
+                    r"(() => {
+                const t = new EventTarget();
+                let n = 0;
+                t.addEventListener('x', () => { throw 1; }, {once:true});
+                t.addEventListener('x', () => n++, {once:true});
+                collect();
+                t.dispatchEvent(new Event('x'));
+                return n === 1;
+            })()"
+                ),
+                "{realm:?}"
+            );
+            assert_eq!(stored(vm), before);
             let id = super::object(vm, "globalThis.a = new EventTarget()").unwrap();
             assert!(matches!(
                 vm.inner.get_object(id).kind,
