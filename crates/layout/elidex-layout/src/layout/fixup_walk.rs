@@ -8,7 +8,7 @@
 //! [`inline_child`], [`is_container_item`], [`split_segments`], [`fixup_table`],
 //! [`collect_positioned_descendants`], [`lays_out_fixed_descendants`], [`is_replaced`]).
 //! What the walk carries is what the layout input carries that changes the answer: the
-//! depth, against [`MAX_LAYOUT_DEPTH`], and whether the viewport is known.
+//! depth, against [`elidex_layout_block::MAX_LAYOUT_DEPTH`], and whether the viewport is known.
 //!
 //! After the walk, table layout only reads the rows and cells, except for the tables the
 //! walk returns as left out ([`elidex_layout_table::LayoutAfterWalk`]).
@@ -27,8 +27,8 @@ use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::{children_are_block, flow_child, FlowChild};
 use elidex_layout_block::inline::{inline_child, InlineChild};
+use elidex_layout_block::limit::depth_reached;
 use elidex_layout_block::positioned;
-use elidex_layout_block::MAX_LAYOUT_DEPTH;
 use elidex_plugin::ComputedStyle;
 use std::collections::BTreeSet;
 
@@ -138,7 +138,7 @@ fn dispatch_children(
         // `layout_flex`: nothing below an empty container or at the depth limit.
         FormattingContext::Flex => {
             let children = elidex_layout_block::composed_children_flat(dom, entity);
-            if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
+            if children.is_empty() || depth_reached(depth) {
                 return false;
             }
             next.extend(items(dom, &children).map(task(depth + 1, viewport)));
@@ -146,7 +146,7 @@ fn dispatch_children(
         }
         // `layout_grid`: grid items get no viewport.
         FormattingContext::Grid => {
-            if depth >= MAX_LAYOUT_DEPTH {
+            if depth_reached(depth) {
                 return false;
             }
             let children = elidex_layout_block::composed_children_flat(dom, entity);
@@ -158,7 +158,7 @@ fn dispatch_children(
         // with the table's own input. A table with a slot among its parts is left to
         // layout's own fixup calls, with everything below it (`in_left_out_table`).
         FormattingContext::Table => {
-            if depth >= MAX_LAYOUT_DEPTH {
+            if depth_reached(depth) {
                 return false;
             }
             let Some(dispatch) = elidex_layout_table::fixup_table(dom, entity) else {
@@ -199,7 +199,7 @@ fn dispatch_children(
             let document = root && dom.is_document_root(entity);
             let standalone = root && (!document || !viewport);
             let children = elidex_layout_block::composed_children_flat(dom, entity);
-            if !children.is_empty() && depth < MAX_LAYOUT_DEPTH {
+            if !children.is_empty() && !depth_reached(depth) {
                 if children_are_block(dom, &children) {
                     flow(dom, &children, depth + 1, viewport, next);
                 } else {
@@ -281,7 +281,7 @@ fn atomic_inlines(dom: &EcsDom, run: &[Entity], depth: u32, next: &mut Vec<Task>
                 depth,
                 viewport: false,
             })),
-            InlineChild::Inline if level + 1 < MAX_LAYOUT_DEPTH => {
+            InlineChild::Inline if !depth_reached(level + 1) => {
                 let children = dom.composed_children(node);
                 pending.extend(children.into_iter().rev().map(|child| (child, level + 1)));
             }
@@ -301,7 +301,7 @@ fn atomic_inlines(dom: &EcsDom, run: &[Entity], depth: u32, next: &mut Vec<Task>
 ///
 /// [`in_left_out_table`]: elidex_layout_table::in_left_out_table
 fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
-    if visit.depth >= MAX_LAYOUT_DEPTH {
+    if depth_reached(visit.depth) {
         return;
     }
     let (absolute, fixed) = positioned::collect_positioned_descendants(dom, visit.entity);

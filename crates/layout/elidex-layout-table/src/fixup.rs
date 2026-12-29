@@ -18,7 +18,7 @@ use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, TagType};
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
 };
-use elidex_layout_block::{get_style, try_get_style, MAX_LAYOUT_DEPTH};
+use elidex_layout_block::{get_style, try_get_style};
 use elidex_plugin::{ComputedStyle, Display};
 
 /// What the parent of the children is.
@@ -85,44 +85,42 @@ struct Source {
     kind: Kind,
 }
 
-fn collect(
-    dom: &EcsDom,
-    container: Container,
-    parent: Entity,
-    depth: u32,
-    sources: &mut Vec<Source>,
-) {
-    if depth >= MAX_LAYOUT_DEPTH {
-        return;
-    }
-    for node in dom.composed_children(parent) {
-        let display = try_get_style(dom, node).map(|style| style.display);
-        let kind = if is_wrapper(dom, node, container.wrapper().0) {
-            Kind::Wrapper
-        } else if display == Some(Display::None) {
-            Kind::Hidden
-        } else if display == Some(Display::Contents) && container.flattens_contents() {
-            Kind::Contents
-        } else {
-            Kind::Node
-        };
-        sources.push(Source {
-            node,
-            home: dom.get_parent(node),
-            kind,
-        });
-        if kind == Kind::Contents {
-            collect(dom, container, node, depth + 1, sources);
-        }
-    }
+fn collect(dom: &EcsDom, container: Container, parent: Entity) -> (Vec<Source>, bool) {
+    let children = dom.composed_children(parent);
+    let mut sources = Vec::with_capacity(children.len());
+    let complete = elidex_layout_block::helpers::visit_contents(
+        dom,
+        &children,
+        0,
+        EcsDom::composed_children,
+        |node| {
+            let display = try_get_style(dom, node).map(|style| style.display);
+            let kind = if is_wrapper(dom, node, container.wrapper().0) {
+                Kind::Wrapper
+            } else if display == Some(Display::None) {
+                Kind::Hidden
+            } else if display == Some(Display::Contents) && container.flattens_contents() {
+                Kind::Contents
+            } else {
+                Kind::Node
+            };
+            sources.push(Source {
+                node,
+                home: dom.get_parent(node),
+                kind,
+            });
+            kind == Kind::Contents
+        },
+    );
+    (sources, complete)
 }
 
 /// The children of `parent` as fixup of it as `container` reads them ([`collect`]):
 /// `contents` elements looked through where the readers of the container do so, each
 /// listed before its own children.
 pub(crate) fn sources_of(dom: &EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
-    let mut sources = Vec::new();
-    collect(dom, container, parent, 0, &mut sources);
+    // Slot detection still needs every visible sibling of a skipped branch.
+    let (sources, _) = collect(dom, container, parent);
     sources.into_iter().map(|source| source.node).collect()
 }
 
@@ -165,16 +163,18 @@ impl Run {
 
 /// Whether [`fixup`] of `parent` would move a child into a wrapper.
 pub(crate) fn has_loose_children(dom: &EcsDom, parent: Entity, container: Container) -> bool {
-    let mut sources = Vec::new();
-    collect(dom, container, parent, 0, &mut sources);
+    let (sources, true) = collect(dom, container, parent) else {
+        return false;
+    };
     !runs(container, &sources, &boxes(dom, container, &sources)).is_empty()
 }
 
 /// Give the children of `parent` the anonymous wrappers they need, and return all its
 /// wrappers.
 pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
-    let mut sources = Vec::new();
-    collect(dom, container, parent, 0, &mut sources);
+    let (sources, true) = collect(dom, container, parent) else {
+        return Vec::new();
+    };
     let (tag, display) = container.wrapper();
     let parent_style = get_style(dom, parent);
     let mut wrappers = Vec::new();

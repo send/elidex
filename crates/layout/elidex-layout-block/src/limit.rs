@@ -53,6 +53,21 @@ pub fn stop_if(by_depth: bool) -> bool {
     if !by_depth && elidex_stack::rendering_space() >= RESERVE {
         return false;
     }
+    record(by_depth);
+    true
+}
+
+/// Iterative walks have a fixed depth budget independent of stack space.
+#[must_use]
+pub fn depth_reached(depth: u32) -> bool {
+    if depth < crate::MAX_LAYOUT_DEPTH {
+        return false;
+    }
+    record(true);
+    true
+}
+
+fn record(by_depth: bool) {
     STOPS.with(|cell| {
         let mut stops = cell.get();
         stops.any = stops.any.wrapping_add(1);
@@ -61,5 +76,4 @@ pub fn stop_if(by_depth: bool) -> bool {
         }
         cell.set(stops);
     });
-    true
 }

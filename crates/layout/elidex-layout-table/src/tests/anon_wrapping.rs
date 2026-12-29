@@ -862,3 +862,77 @@ fn table_layout_wraps_without_a_walk_and_below_a_left_out_table() {
 fn table_that_the_walk_missed_is_reported() {
     wraps_loose_cell(Some(&[]));
 }
+
+fn contents_table(levels: u32) -> (EcsDom, elidex_ecs::Entity, [elidex_ecs::Entity; 3]) {
+    let mut dom = EcsDom::new();
+    let mut make = |display| {
+        let node = dom.create_element_ownerless_fixture("div", Attributes::default());
+        dom.world_mut()
+            .insert_one(
+                node,
+                ComputedStyle {
+                    display,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        node
+    };
+    let table = make(Display::Table);
+    let cells = std::array::from_fn(|_| make(Display::TableCell));
+    let wrappers: Vec<_> = (0..levels).map(|_| make(Display::Contents)).collect();
+    assert!(dom.append_child(table, cells[0]));
+    let mut parent = table;
+    for wrapper in wrappers {
+        assert!(dom.append_child(parent, wrapper));
+        parent = wrapper;
+    }
+    assert!(dom.append_child(parent, cells[1]));
+    assert!(dom.append_child(table, cells[2]));
+    (dom, table, cells)
+}
+
+#[test]
+fn nested_contents_keep_cell_order_through_fixup_and_layout() {
+    use elidex_layout_block::{composed_children_flat, limit::Stops, MAX_LAYOUT_DEPTH};
+    let (mut dom, table, cells) = contents_table(MAX_LAYOUT_DEPTH - 1);
+    let stops = Stops::now();
+    assert_eq!(composed_children_flat(&dom, table), cells);
+    let mut previous = None;
+    for _ in 0..2 {
+        let dispatch = crate::fixup_table(&mut dom, table).unwrap();
+        assert_eq!(dispatch.parts, cells);
+        let structure = crate::structure::table_structure(&mut dom, table, false);
+        assert_eq!(structure.rows.len(), 1);
+        let row = structure.rows[0].entity;
+        assert_eq!(dom.composed_children(row), cells);
+        assert_eq!(structure.children, [row]);
+        if let Some(old) = previous.replace(row) {
+            assert_eq!(row, old);
+        }
+    }
+    assert!(!stops.interrupted());
+}
+
+#[test]
+fn incomplete_contents_keep_siblings_without_moving_them() {
+    use elidex_layout_block::{composed_children_flat, limit::Stops, MAX_LAYOUT_DEPTH};
+    let (mut dom, table, cells) = contents_table(MAX_LAYOUT_DEPTH);
+    let before = dom.composed_children(table);
+    for _ in 0..2 {
+        let stops = Stops::now();
+        assert_eq!(composed_children_flat(&dom, table), [cells[0], cells[2]]);
+        assert!(stops.interrupted());
+        let fixup = Stops::now();
+        assert!(crate::fixup_table(&mut dom, table)
+            .unwrap()
+            .parts
+            .is_empty());
+        assert!(fixup.interrupted());
+        assert!(!stops.short_of_space());
+        let structure = crate::structure::table_structure(&mut dom, table, false);
+        assert_eq!(structure.children, [cells[0], cells[2]]);
+        assert!(structure.rows.is_empty());
+        assert_eq!(dom.composed_children(table), before);
+    }
+}
