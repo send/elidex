@@ -237,13 +237,14 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
 }
 
 /// DOM §4.5. Attributes are stored by the caller outside the tree.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportNode {
     Attribute,
     Tree(Entity),
 }
 
 /// Registry identity after Web IDL conversion.
+#[derive(Clone, Copy)]
 pub enum ImportRegistry {
     Omitted,
     Current,

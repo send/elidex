@@ -479,13 +479,13 @@ fn native_node_get_node_name(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if super::attr_proto::is_attr(ctx, this) {
-        return super::attr_proto::native_attr_get_name(ctx, this, &[]);
-    }
     enum NodeNameKind {
         Upper(String),
         Hash(StringId),
         Empty,
+    }
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_name(ctx, this, &[]);
     }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
@@ -531,18 +531,26 @@ fn native_node_get_node_value(
     super::dom_bridge::invoke_dom_api(ctx, "nodeValue.get", entity, &[])
 }
 
-/// `nodeValue` setter — spec-defined only for character-data (Text
-/// / Comment) nodes; no-op otherwise.
+// DOM §4.4. Both nullable Node setters replace null with the empty string.
+fn set_attribute_node_value(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+    let value =
+        super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
+    super::attr_proto::native_attr_set_value(ctx, this, &[JsValue::String(value)])
+}
+
+/// DOM §4.4. Set the value of an attribute or character data node.
 fn native_node_set_node_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     if super::attr_proto::is_attr(ctx, this) {
-        let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-        let value =
-            super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
-        return super::attr_proto::native_attr_set_value(ctx, this, &[JsValue::String(value)]);
+        return set_attribute_node_value(ctx, this, args);
     }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
@@ -578,10 +586,7 @@ fn native_node_set_text_content(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     if super::attr_proto::is_attr(ctx, this) {
-        let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-        let value =
-            super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
-        return super::attr_proto::native_attr_set_value(ctx, this, &[JsValue::String(value)]);
+        return set_attribute_node_value(ctx, this, args);
     }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
