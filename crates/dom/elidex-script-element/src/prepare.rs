@@ -144,7 +144,7 @@ fn prepare_state(
             schedule: ScriptSchedule::Immediately,
         });
     };
-    if src.is_empty() {
+    if src.is_empty() && dom.namespace_of(element) == Namespace::Svg {
         return None;
     }
     let schedule = if is_async || state.force_async {

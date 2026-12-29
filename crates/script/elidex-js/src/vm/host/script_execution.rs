@@ -1,0 +1,37 @@
+//! The VM side of HTML §4.12.1.1, execute the script element.
+use elidex_ecs::{EcsDom, Entity};
+use elidex_script_element::ScriptHost;
+
+use super::super::{value::NativeContext, VmInner};
+use super::pending_tasks::PendingTask;
+
+impl ScriptHost for VmInner {
+    fn dom(&mut self) -> &mut EcsDom {
+        self.host_data
+            .as_deref_mut()
+            .expect("bound script host")
+            .dom()
+    }
+
+    fn run_classic(&mut self, source: &str) {
+        // HTML §8.1.4.4, run a classic script and clean up after running script.
+        if let Err(error) = self.evaluate_classic_script(source, false) {
+            self.report_exception("JS Script Error", &error);
+        }
+        if self.execution_context_stack_is_empty() {
+            self.drain_microtasks();
+        }
+    }
+
+    fn queue_error(&mut self, element: Entity) {
+        self.queue_task(PendingTask::ScriptError(element));
+    }
+
+    fn fire(&mut self, element: Entity, event: &'static str) {
+        let name = self.strings.intern(event);
+        let mut ctx = NativeContext::new_call(self);
+        let _ = super::event_target_dispatch::dispatch_simple_event(
+            &mut ctx, element, name, false, false,
+        );
+    }
+}

@@ -3,8 +3,7 @@
 //!
 //! ## Layering
 //!
-//! Engine-bound only.  Script execution lifecycle is out of scope —
-//! the existing HTML parser already runs scripts at parse time.
+//! Engine-bound only. Script execution lives in `elidex-script-element`.
 //! Post-parse `async`/`defer`/`noModule` mutations have no observable
 //! effect (defer slot `#11-tags-T2a-script-load-lifecycle`).
 

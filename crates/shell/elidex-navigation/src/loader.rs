@@ -11,7 +11,9 @@ use std::fmt;
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
-use elidex_plugin::{DomString, SandboxingFlagSet};
+#[cfg(test)]
+use elidex_plugin::DomString;
+use elidex_plugin::SandboxingFlagSet;
 use elidex_script_element::{ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
@@ -37,36 +39,21 @@ pub struct LoadedDocument {
     pub manifest_url: Option<url::Url>,
 }
 
-/// A script ready for execution.
-#[derive(Debug)]
-pub struct ResolvedScript {
-    /// The JavaScript source code.
-    pub source: elidex_plugin::DomString,
-    /// The entity of the `<script>` element in the DOM.
-    pub entity: Entity,
-}
-
-impl ResolvedScript {
-    /// Source for the VM's scalar-only script input. This conversion is lossy for
-    /// isolated surrogates until VM P4 implements #11-vm-source-text-code-points.
-    #[must_use]
-    pub fn source_for_vm(&self) -> std::borrow::Cow<'_, str> {
-        self.source.to_scalar()
-    }
-}
+pub use elidex_script_element::ResolvedScript;
+use elidex_script_element::ScriptResult;
 
 /// Prepare the scripts a parser created, in its order, and return those that
 /// run, in the order they run: the deferred ones come last
 /// (HTML §13.2.7 The end, step 5).
 ///
-/// `fetch` returns the text at a `src`, or `None` if there is none to run.
+/// Without a loader, only inline scripts and preparation errors are available.
 /// A script with `async` runs in document order with the others.
 fn resolve_scripts(
     dom: &mut EcsDom,
     document: Entity,
     scripts: &[Entity],
     sandbox_flags: SandboxingFlagSet,
-    mut fetch: impl FnMut(&str) -> Option<DomString>,
+    mut fetch: impl FnMut(&str) -> Option<ScriptResult>,
 ) -> Vec<ResolvedScript> {
     let mut resolved = Vec::new();
     let mut deferred = Vec::new();
@@ -76,17 +63,28 @@ fn resolve_scripts(
         else {
             continue;
         };
-        let source = match script.source {
-            ScriptSource::Inline(text) => Some(text),
-            ScriptSource::External(src) => fetch(&src.to_scalar()),
+        let result = match script.source {
+            ScriptSource::Inline(text) => ScriptResult::Inline(text),
+            ScriptSource::External(src) if src.is_empty() => ScriptResult::PreparationError,
+            ScriptSource::External(src) => {
+                let Some(result) = fetch(&src.to_scalar()) else {
+                    continue;
+                };
+                result
+            }
         };
-        let Some(source) = source else { continue };
-        let list = if script.schedule == ScriptSchedule::AfterParsing {
+        let list = if script.schedule == ScriptSchedule::AfterParsing
+            && result != ScriptResult::PreparationError
+        {
             &mut deferred
         } else {
             &mut resolved
         };
-        list.push(ResolvedScript { source, entity });
+        list.push(ResolvedScript {
+            document,
+            result,
+            entity,
+        });
     }
     resolved.append(&mut deferred);
     resolved
@@ -356,13 +354,14 @@ pub fn publish_document(
         &parse_result.scripts,
         sandbox_flags,
         |src| match resolve_and_fetch_text(&response.url, src, network_handle) {
-            Ok((js_text, _)) => Some(js_text.into()),
+            Ok((js_text, _)) => Some(ScriptResult::External(js_text.into())),
+            Err(LoadError::InvalidUrl(_)) => Some(ScriptResult::PreparationError),
             Err(e) => {
                 tracing::warn!(
                     "Failed to fetch script {}: {e}",
                     display_reference(&response.url, src)
                 );
-                None
+                Some(ScriptResult::FetchError)
             }
         },
     );
@@ -529,7 +528,7 @@ mod tests {
         let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
         assert!(!doc.redirected);
         assert_eq!(doc.url, url);
-        assert_eq!(doc.scripts[0].source, "42");
+        assert_eq!(doc.scripts[0].result, ScriptResult::Inline("42".into()));
     }
 
     /// Parse `html` and resolve its scripts; `src` values stand for their text.
@@ -541,10 +540,19 @@ mod tests {
             parsed.document,
             &parsed.scripts,
             sandbox_flags,
-            |src| (src != "missing").then(|| src.into()),
+            |src| {
+                Some(if src == "missing" {
+                    ScriptResult::FetchError
+                } else {
+                    ScriptResult::External(src.into())
+                })
+            },
         )
         .into_iter()
-        .map(|script| script.source)
+        .filter_map(|script| match script.result {
+            ScriptResult::Inline(text) | ScriptResult::External(text) => Some(text),
+            ScriptResult::FetchError | ScriptResult::PreparationError => None,
+        })
         .collect()
     }
 
@@ -698,7 +706,25 @@ mod tests {
     }
 
     #[test]
-    fn scripts_that_do_not_run_are_left_out() {
+    fn parser_script_fetch_failure_keeps_its_place() {
+        let parsed = elidex_html_parser::parse_progressive_str(
+            "<script>a</script><script src=missing></script><script>b</script>",
+        );
+        let mut dom = parsed.dom;
+        let scripts = resolve_scripts(
+            &mut dom,
+            parsed.document,
+            &parsed.scripts,
+            SandboxingFlagSet::unsandboxed(),
+            |_| Some(ScriptResult::FetchError),
+        );
+        assert_eq!(scripts.len(), 3);
+        assert_eq!(scripts[1].entity, parsed.scripts[1]);
+        assert_eq!(scripts[1].result, ScriptResult::FetchError);
+    }
+
+    #[test]
+    fn only_successful_scripts_supply_source_text() {
         for html in both_tiers(
             "<template><script>a</script></template><script type=x>b</script>\
              <script src=missing></script><script></script><script>c</script>",
@@ -741,11 +767,14 @@ mod tests {
         }
         let scripts =
             prepare_inline_scripts(&mut dom, doc, &[script], SandboxingFlagSet::unsandboxed());
+        let ScriptResult::Inline(text) = &scripts[0].result else {
+            panic!()
+        };
         assert_eq!(
-            scripts[0].source.units().collect::<Vec<_>>(),
+            text.units().collect::<Vec<_>>(),
             [39, 0xd83d, 0xde00, 0xd800, 39]
         );
-        assert_eq!(scripts[0].source_for_vm(), "'😀�'");
+        assert_eq!(text.to_scalar(), "'😀�'");
     }
 
     fn mime_record_document(content_type: &str, body: &'static [u8]) {
@@ -768,7 +797,11 @@ mod tests {
             .unwrap()
             .unwrap();
         let doc = publish_document(accepted, &handle, SandboxingFlagSet::unsandboxed());
-        assert_eq!(doc.scripts[0].source, "あ", "{content_type}");
+        assert_eq!(
+            doc.scripts[0].result,
+            ScriptResult::Inline("あ".into()),
+            "{content_type}"
+        );
     }
 
     const UTF8_PAGE: &[u8] = "<!doctype html><meta charset=utf-8><script>あ</script>".as_bytes();

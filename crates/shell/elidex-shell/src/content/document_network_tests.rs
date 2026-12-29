@@ -318,3 +318,54 @@ fn a_retry_source_has_no_unread_document_replies() {
     assert!(!retained.has_events());
     assert!(retained.drain_events().is_empty());
 }
+
+// HTML §4.12.1.1, execute the script element, steps 4, 6 and 8.
+#[test]
+fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+            const note = x => document.body.setAttribute('data-log',
+                (document.body.getAttribute('data-log') || '') + x);
+            for (const id of ['ok','bad','empty','invalid']) {
+                const s = document.getElementById(id);
+                for (const type of ['load','error']) {
+                    s.addEventListener(type, () => note(id + type + ':' + (document.currentScript === null) + ';'));
+                }
+            }
+        </script>
+        <script id=ok src="/ok.js"></script>
+        <script id=bad src="/bad.js"></script>
+        <script id=empty src=""></script>
+        <script id=invalid src="http://["></script>
+        <script>note('end;')</script>"#;
+    let resource = |path: &str, status, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.status = status;
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        resource("/ok.js", 200, "note('ran;'); throw 1"),
+        resource("/bad.js", 404, "note('wrong;')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("ran;okload:true;baderror:true;end;emptyerror:true;invaliderror:true;")
+    );
+}
+
+#[test]
+fn parser_scripts_continue_after_a_navigation_request() {
+    use elidex_script_session::HostDriver;
+    let html = r"<!doctype html><body>
+        <script>location.assign('/next')</script>
+        <script>document.body.setAttribute('data-log', 'ran')</script>";
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert!(state.pipeline.runtime.take_pending_navigation().is_some());
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+}

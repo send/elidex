@@ -185,7 +185,10 @@ fn attributes_choose_when_an_external_script_runs() {
         parsed(&[("async", ""), ("defer", "")]),
         ScriptSchedule::AsSoonAsPossible
     );
-    assert_eq!(prepare_parsed(&[("src", "")], "x").0, None);
+    assert_eq!(
+        prepare_parsed(&[("src", "")], "x").0.unwrap().source,
+        ScriptSource::External("".into())
+    );
     // `defer` has no effect on an inline script.
     assert_eq!(
         prepare_parsed(&[("defer", "")], "x").0.unwrap().schedule,
@@ -235,4 +238,80 @@ fn script_made_by_a_script_is_async_unless_force_async_is_off() {
     };
     assert_eq!(schedule(true), ScriptSchedule::AsSoonAsPossible);
     assert_eq!(schedule(false), ScriptSchedule::InOrderAsSoonAsPossible);
+}
+
+#[test]
+fn current_script_restores_the_outer_element_after_a_nested_script() {
+    use crate::{current_script, ResolvedScript, ScriptHost, ScriptResult};
+
+    struct Host {
+        dom: EcsDom,
+        inner: ResolvedScript,
+        log: Vec<Option<Entity>>,
+    }
+    impl ScriptHost for Host {
+        fn dom(&mut self) -> &mut EcsDom {
+            &mut self.dom
+        }
+        fn run_classic(&mut self, source: &str) {
+            let document = self.inner.document;
+            self.log.push(current_script(&self.dom, document));
+            if source == "outer" {
+                ResolvedScript {
+                    result: ScriptResult::Inline("inner".into()),
+                    ..self.inner
+                }
+                .execute(self);
+                self.log.push(current_script(&self.dom, document));
+            }
+        }
+        fn queue_error(&mut self, _: Entity) {
+            panic!("inline script task")
+        }
+        fn fire(&mut self, _: Entity, _: &'static str) {
+            panic!("inline script event")
+        }
+    }
+    let (mut dom, document, outer) = script(&[], "outer");
+    let inner = detached(&mut dom, document, &[], "inner");
+    let other = dom.create_document_node();
+    let run = ResolvedScript {
+        document,
+        entity: outer,
+        result: ScriptResult::Inline("outer".into()),
+    };
+    let mut host = Host {
+        dom,
+        inner: ResolvedScript {
+            document,
+            entity: inner,
+            result: ScriptResult::Inline("inner".into()),
+        },
+        log: vec![],
+    };
+    run.execute(&mut host);
+    assert_eq!(host.log, [Some(outer), Some(inner), Some(outer)]);
+    assert_eq!(current_script(&host.dom, document), None);
+    let owner = host.dom.node_document_for_new_nodes(document);
+    let div = host
+        .dom
+        .create_element_with_owner("div", Attributes::default(), owner);
+    let root = host
+        .dom
+        .attach_shadow(div, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    assert!(host.dom.append_child(root, inner));
+    host.log.clear();
+    run.execute(&mut host);
+    assert_eq!(host.log, [Some(outer), None, Some(outer)]);
+    host.log.clear();
+    ResolvedScript {
+        document: other,
+        entity: outer,
+        result: ScriptResult::Inline("moved".into()),
+    }
+    .execute(&mut host);
+    host.dom.mark_destroyed(document);
+    run.execute(&mut host);
+    assert!(host.log.is_empty());
 }
