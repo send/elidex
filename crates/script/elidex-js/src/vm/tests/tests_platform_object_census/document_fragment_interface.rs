@@ -189,6 +189,15 @@ fn fragment_construction_registers_once_before_gc() {
             class D extends A { constructor(){ super(); } }",
         )
         .unwrap();
+        // Web IDL §3.7.1 step 1.2. A bound document rules out a binding error.
+        let before = counts(vm);
+        for expr in ["C()", "C.call({})", "C.apply(null, [])"] {
+            let check = format!(
+                "(() => {{try {{ {expr}; }} catch(e) {{ return e instanceof TypeError; }} return false; }})()"
+            );
+            assert!(eval_bool_on(vm, &check), "{expr}");
+            assert_eq!(counts(vm), before, "{expr}");
+        }
         for expr in ["new C(arm())", "new B(arm())", "new A()", "new D()"] {
             let (entities, refs, wrappers) = counts(vm);
             let value = vm.eval(expr).unwrap();
