@@ -1,10 +1,8 @@
 //! What each `display` value gives, with and without columns, on an ordinary box and on a
 //! replaced one: the layout of `dispatch_layout_child` and the size of the measure
 //! (`docs/plans/2026-12-intrinsic-entry-pr.md`, §4.2 and §6). The values are a record of what
-//! the engine does, taken before layout and the measure shared one classification. The rows
-//! where the two sides differ (`contents`, a replaced flex, grid or table) are
-//! defects or unreachable, as that section says; a change of one of them is a change of
-//! behaviour, not a repair of this file.
+//! the engine does. A replaced box has its natural size with every value (CSS Display 3 §2.2). The
+//! two sides differ for `contents`, which nothing asks, as that section says.
 
 use super::*;
 use elidex_ecs::{AnonymousTableMarker, ImageData};
@@ -107,68 +105,36 @@ const fn picture(outcome: Outcome) -> Outcome {
 /// Per value: plain, with columns, with a picture, with both.
 const EXPECTED: [(Display, [Outcome; 4]); 20] = [
     (Display::Inline, [BLOCK, BLOCK, PICTURE, PICTURE]),
-    (
-        Display::Block,
-        [BLOCK, MULTICOL, PICTURE, picture(MULTICOL)],
-    ),
+    (Display::Block, [BLOCK, MULTICOL, PICTURE, PICTURE]),
     (
         Display::InlineBlock,
         [
             fitted(BLOCK, 50.),
             stepped(fitted(MULTICOL, 107.), 57.),
             PICTURE,
-            stepped(fitted(picture(MULTICOL), 60.), 33.5),
+            PICTURE,
         ],
     ),
     (Display::None, [BLOCK, BLOCK, PICTURE, PICTURE]),
-    (Display::Flex, [FLEX, FLEX, picture(FLEX), picture(FLEX)]),
+    (Display::Flex, [FLEX, FLEX, PICTURE, PICTURE]),
     (
         Display::InlineFlex,
-        [
-            fitted(FLEX, 87.),
-            fitted(FLEX, 87.),
-            // The items shrink to 60.
-            stepped(fitted(picture(FLEX), 60.), 26.875),
-            // The items shrink to 60.
-            stepped(fitted(picture(FLEX), 60.), 26.875),
-        ],
+        [fitted(FLEX, 87.), fitted(FLEX, 87.), PICTURE, PICTURE],
     ),
-    (
-        Display::ListItem,
-        [BLOCK, MULTICOL, PICTURE, picture(MULTICOL)],
-    ),
-    (Display::Grid, [GRID, GRID, picture(GRID), picture(GRID)]),
+    (Display::ListItem, [BLOCK, MULTICOL, PICTURE, PICTURE]),
+    (Display::Grid, [GRID, GRID, PICTURE, PICTURE]),
     (
         Display::InlineGrid,
-        [
-            fitted(GRID, 31.),
-            fitted(GRID, 31.),
-            fitted(picture(GRID), 60.),
-            fitted(picture(GRID), 60.),
-        ],
+        [fitted(GRID, 31.), fitted(GRID, 31.), PICTURE, PICTURE],
     ),
-    (
-        Display::Table,
-        [TABLE, TABLE, picture(TABLE), picture(TABLE)],
-    ),
+    (Display::Table, [TABLE, TABLE, PICTURE, PICTURE]),
     (
         Display::InlineTable,
-        [
-            fitted(TABLE, 50.),
-            fitted(TABLE, 50.),
-            fitted(picture(TABLE), 60.),
-            fitted(picture(TABLE), 60.),
-        ],
+        [fitted(TABLE, 50.), fitted(TABLE, 50.), PICTURE, PICTURE],
     ),
-    (
-        Display::TableCaption,
-        [BLOCK, MULTICOL, PICTURE, picture(MULTICOL)],
-    ),
+    (Display::TableCaption, [BLOCK, MULTICOL, PICTURE, PICTURE]),
     (Display::TableRow, [BLOCK, BLOCK, PICTURE, PICTURE]),
-    (
-        Display::TableCell,
-        [BLOCK, MULTICOL, PICTURE, picture(MULTICOL)],
-    ),
+    (Display::TableCell, [BLOCK, MULTICOL, PICTURE, PICTURE]),
     (Display::TableRowGroup, [BLOCK, BLOCK, PICTURE, PICTURE]),
     (Display::TableHeaderGroup, [BLOCK, BLOCK, PICTURE, PICTURE]),
     (Display::TableFooterGroup, [BLOCK, BLOCK, PICTURE, PICTURE]),
