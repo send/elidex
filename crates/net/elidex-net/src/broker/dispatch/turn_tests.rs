@@ -108,7 +108,7 @@ fn turns_advance_fetch_with_ready_sockets() {
     replies.reserve(expire);
     state.waiting.push(Pending {
         blocking: None,
-        image: false,
+        image: None,
         charge: None,
         client: cid,
         id: expire,

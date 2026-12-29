@@ -440,3 +440,35 @@ fn live_child_background_offscreen_in_a_hidden_tab_wakes_among_idle_siblings() {
         matches!(&pictures[0].frames[..], [(id, elidex_render::FrameChange::Shows(_))] if *id == current)
     );
 }
+
+#[test]
+fn live_child_background_later_batches_keep_the_registration_lifetime() {
+    use crate::content::{iframe::IframeHandle, test_support::entity};
+    let _off = check_off();
+    let (mut state, _browser) = live_frames(
+        r#"<iframe id="frame" srcdoc="<div id='x' style='height:20px;background:url(https://example.test/a)'></div>"></iframe>"#,
+    );
+    let frame = entity(&state, "frame");
+    let IframeHandle::InProcess(ip) = &mut state.iframes.get_mut(frame).unwrap().handle else {
+        panic!("expected same-thread frame");
+    };
+    let child = &mut ip.pipeline;
+    let x = child.dom.find_by_id(child.document, "x").unwrap();
+    let requests = child.backgrounds.as_mut().unwrap();
+    let _ = child.network_handle.drain_recorded_requests();
+    requests.step(&mut child.dom, &child.network_handle);
+    assert_eq!(child.network_handle.drain_recorded_requests().len(), 1);
+    assert!(!requests.busy());
+
+    requests.update(child.dom.reconcile_backgrounds(child.document, []));
+    requests.update(child.dom.reconcile_backgrounds(child.document, [(x, 0)]));
+    assert!(requests.busy());
+    let dom = &mut state.pipeline.dom;
+    let parent = dom.get_parent(frame).unwrap();
+    assert!(dom.remove_child(parent, frame));
+    assert!(dom.append_child(parent, frame));
+    // Exercise admission directly, without the shell's own current-frame check.
+    requests.step(&mut child.dom, &child.network_handle);
+    assert!(child.network_handle.drain_recorded_requests().is_empty());
+    assert!(!requests.busy());
+}

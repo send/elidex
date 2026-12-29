@@ -635,7 +635,11 @@ fn register_iframe_entry(
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
         if state.pipeline.backgrounds.is_some() {
-            ip.pipeline.backgrounds = Some(Box::default());
+            let lifetime = state.pipeline.dom.iframe_connection_lifetime(entity);
+            let veto = elidex_net::broker::StartVeto::new(lifetime);
+            ip.pipeline.backgrounds = Some(Box::new(
+                elidex_navigation::BackgroundRequests::with_start_veto(veto),
+            ));
         }
         ip.pipeline.run_initial_scripts();
         ip.pipeline.select_backgrounds();

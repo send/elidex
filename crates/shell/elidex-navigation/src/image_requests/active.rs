@@ -48,16 +48,34 @@ impl InputRows for Selected {
     }
 }
 
+impl Driver {
+    fn for_backgrounds(main: &NetworkHandle, veto: Option<elidex_net::broker::StartVeto>) -> Self {
+        let mut driver = Self::new(main.retirement());
+        driver.transport.veto = veto;
+        driver
+    }
+}
+
 /// Image work owned by one live document. Dropping the owner revokes payloads
 /// and cancels outstanding requests through the same driver as parsed images.
 #[derive(Default)]
 pub struct BackgroundRequests {
+    veto: Option<elidex_net::broker::StartVeto>,
     driver: Option<Driver>,
     selected: Selected,
     runnable: bool,
 }
 
 impl BackgroundRequests {
+    /// Observe the same lifetime for every batch of this document's images.
+    #[must_use]
+    pub fn with_start_veto(veto: elidex_net::broker::StartVeto) -> Self {
+        Self {
+            veto: Some(veto),
+            ..Self::default()
+        }
+    }
+
     /// Withdraw obsolete work before admitting new attempts. No polling or decoding here.
     pub fn update(&mut self, changes: BackgroundChanges) {
         if !changes.released.is_empty() {
@@ -92,14 +110,15 @@ impl BackgroundRequests {
         }
         let driver = self
             .driver
-            .get_or_insert_with(|| Driver::new(main.retirement()));
+            .get_or_insert_with(|| Driver::for_backgrounds(main, self.veto.clone()));
         let progress = driver.step(dom, main, &mut self.selected, BUDGET);
         self.runnable = matches!(progress, Progress::Runnable);
         if matches!(progress, Progress::Done) {
             for (attempt, _) in self.selected.pending.drain(..) {
                 dom.complete_image(&attempt, None);
             }
-            *self = Self::default();
+            self.driver = None;
+            self.selected = Selected::default();
         }
     }
 

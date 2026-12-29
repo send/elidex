@@ -160,7 +160,7 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
         let (tx, rx) = crossbeam_channel::unbounded();
         let jobs = cpu::Jobs::new(NetworkHandle::disconnected().retirement(), tx);
         for (row, input) in [Input::Panic, Input::Body(png())].into_iter().enumerate() {
-            let task = Task::new(&jobs, input, row).unwrap();
+            let task = Task::new(&jobs, input, row, None).unwrap();
             if inline {
                 pool.install(|| {
                     cpu::available()

@@ -108,3 +108,41 @@ fn live_background_last_release_discards_finished_unread_pixels() {
     assert_eq!(dom.image_paint_revision(document), 0);
     assert!(dom.background_source(source).image(0).is_none());
 }
+
+#[test]
+fn queued_background_decode_observes_the_original_connection_before_rescan() {
+    let _serial = cpu::serial();
+    let main = NetworkHandle::mock_with_responses(vec![]);
+    let mut parent = EcsDom::new();
+    let page = parent.create_document_root();
+    parent.activate_iframe_containers(page);
+    let frame = parent.create_element_with_owner(
+        "iframe",
+        elidex_ecs::Attributes::default(),
+        parent.node_document_for_new_nodes(page),
+    );
+    assert!(parent.append_child(page, frame));
+    let veto = elidex_net::broker::StartVeto::new(parent.iframe_connection_lifetime(frame));
+    let mut requests = BackgroundRequests::with_start_veto(veto);
+    let (mut dom, document, source) = fixture();
+    let red="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    for connected in [true, false] {
+        let mut driver = Driver::for_backgrounds(&main, requests.veto.clone());
+        driver.manual = true;
+        requests.driver = Some(driver);
+        requests.update(select(&mut dom, document, source, red));
+        requests.step(&mut dom, &main);
+        if !connected {
+            assert!(parent.remove_child(page, frame));
+            assert!(parent.append_child(page, frame));
+        }
+        cpu::available()
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap();
+        requests.driver.as_ref().unwrap().tasks[0].run(cpu::Permit);
+        requests.step(&mut dom, &main);
+        assert!(!requests.busy());
+        assert_eq!(dom.background_source(source).image(0).is_some(), connected);
+        requests.update(dom.reconcile_backgrounds(document, []));
+    }
+}

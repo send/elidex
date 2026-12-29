@@ -300,7 +300,7 @@ fn running_timeout_has_no_second_terminal_event() {
             request,
             None,
             Some(tx),
-            false,
+            None,
         ))
         .unwrap();
     entered.recv_timeout(WAIT).unwrap();
@@ -661,4 +661,37 @@ fn residual_dns_counts_across_real_brokers() {
     b.shutdown();
     drop(held);
     assert_eq!(PROCESS.usage(), (0, 0));
+}
+
+#[test]
+fn queued_image_checks_lifetime_at_assignment() {
+    use crate::broker::StartVeto;
+    let (broker, _owner, root, _sub, _gate, release) = blocked();
+    let images = root.subscribe_fetches(WAIT).unwrap().into_images();
+    let next = || {
+        let mut select = crossbeam_channel::Select::new();
+        images.register(&mut select);
+        select.ready_timeout(WAIT).unwrap();
+        images.try_recv().unwrap().unwrap()
+    };
+    let submit = |owner: &std::sync::Arc<()>| {
+        let lifetime = std::sync::Arc::downgrade(owner);
+        let veto = StartVeto::new(lifetime);
+        images
+            .submit_with_veto(Request::default(), Instant::now() + WAIT, Some(veto))
+            .unwrap()
+    };
+    let old = std::sync::Arc::new(());
+    let current = std::sync::Arc::new(());
+    let stale = submit(&old);
+    let live = submit(&current);
+    // An expired request behind both is a FIFO barrier while the worker is busy.
+    let barrier = images.submit(Request::default(), Instant::now()).unwrap();
+    assert!(matches!(next(), FetchEvent::NotStarted(id) if id == barrier));
+    drop(old);
+    release.send(()).unwrap();
+    assert!(matches!(next(), FetchEvent::NotStarted(id) if id == stale));
+    assert!(matches!(next(), FetchEvent::Started(id, _) if id == live));
+    assert!(matches!(next(), FetchEvent::Response(id, _) if id == live));
+    broker.shutdown();
 }

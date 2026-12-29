@@ -55,6 +55,7 @@ impl Opening {
 
 #[derive(Default)]
 pub(super) struct Transport {
+    pub(super) veto: Option<elidex_net::broker::StartVeto>,
     pub(super) subscription: Option<ImageSubscription>,
     opening: Option<Opening>,
     waits: HashMap<FetchId, (usize, Deadline)>,
@@ -164,7 +165,8 @@ impl Transport {
             return false;
         }
         let sub = self.subscription.as_ref().expect("registered");
-        let Ok(id) = sub.submit(make_get_request(url), start_by) else {
+        let Ok(id) = sub.submit_with_veto(make_get_request(url), start_by, self.veto.clone())
+        else {
             return self.defer(row);
         };
         self.waits
