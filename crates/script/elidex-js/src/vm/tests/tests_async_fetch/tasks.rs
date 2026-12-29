@@ -160,11 +160,17 @@ fn replaced_handle_cannot_settle_new_request_with_reused_id() {
         "http://example.com/b",
     ]))));
     vm.eval("fetch('/b').then(r=>{log+=r.url;});").unwrap();
-    assert!(vm.inner.pending_fetches.contains_key(&id));
-    old.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
-        id,
-        Ok(ok_response("http://example.com/a", "old")),
-    )]);
+    // FetchId is process-wide. Also synthesize a collision on the retired
+    // channel to exercise the handle boundary independently of that counter.
+    let new_id = *vm.inner.pending_fetches.keys().next().unwrap();
+    assert_ne!(id, new_id);
+    old.rebuffer_events(vec![
+        NetworkToRenderer::FetchResponse(
+            new_id,
+            Ok(ok_response("http://example.com/collision", "collision")),
+        ),
+        NetworkToRenderer::FetchResponse(id, Ok(ok_response("http://example.com/a", "old"))),
+    ]);
     vm.tick_network();
     assert_eq!(
         eval_str_on(&mut vm, "log"),
