@@ -107,7 +107,12 @@ fn install_header_list<'a>(
 /// Build a `Response` wrapper from a stored [`CachedEntry`] (the
 /// `cache.match` / `matchAll` result).  The companion Headers is
 /// `Immutable` (a fetched/stored response surface, WHATWG Fetch §5.5).
-pub(super) fn build_response_from_entry(vm: &mut VmInner, entry: &CachedEntry) -> ObjectId {
+pub(super) fn build_response_from_entry(
+    vm: &mut VmInner,
+    entry: &CachedEntry,
+) -> Result<ObjectId, VmError> {
+    let units: Vec<_> = entry.response_status_text.encode_utf16().collect();
+    let status_text_sid = super::super::request_response::intern_status_text(vm, &units)?;
     let proto = vm.response_prototype;
     let id = vm.alloc_object(Object {
         kind: ObjectKind::Response,
@@ -132,7 +137,6 @@ pub(super) fn build_response_from_entry(vm: &mut VmInner, entry: &CachedEntry) -
         g.body_data.insert(id, entry.response_body.clone());
     }
 
-    let status_text_sid = g.strings.intern(&entry.response_status_text);
     // Fetch §2.2.6: `response.url` is the final URL after redirects (last in
     // the chain), or the **empty string** when the URL list is empty (a
     // synthetic `new Response(...)`).  Do NOT synthesize it from the request
@@ -152,7 +156,7 @@ pub(super) fn build_response_from_entry(vm: &mut VmInner, entry: &CachedEntry) -
             redirected: entry.response_url_list.len() > 1,
         },
     );
-    id
+    Ok(id)
 }
 
 /// Build a `Request` wrapper from a stored [`CachedEntry`] (the
@@ -421,7 +425,7 @@ pub(super) fn read_cache_name_option(
 #[test]
 fn basic_filtered_response_from_cache() {
     let mut vm = crate::vm::Vm::new();
-    let entry = CachedEntry {
+    let mut entry = CachedEntry {
         request_url: "https://example.com/data".into(),
         request_method: "GET".into(),
         request_headers: vec![],
@@ -438,10 +442,21 @@ fn basic_filtered_response_from_cache() {
         vary_headers: vec![],
         is_opaque: false,
     };
-    let id = build_response_from_entry(&mut vm.inner, &entry);
+    let id = build_response_from_entry(&mut vm.inner, &entry).unwrap();
     let headers = vm.inner.response_states[&id].headers_id;
     assert_eq!(
         headers_to_owned(&vm.inner, headers),
         [("x-test".into(), "yes".into())]
     );
+    vm.inner.strings.simulate_full_pool();
+    for phrase in ["OK", "", "Unseen status phrase"] {
+        entry.response_status_text = phrase.into();
+        let result = build_response_from_entry(&mut vm.inner, &entry);
+        if phrase == "Unseen status phrase" {
+            assert!(result.is_err());
+        } else {
+            let sid = vm.inner.response_states[&result.unwrap()].status_text_sid;
+            assert_eq!(vm.inner.strings.get_utf8(sid), phrase);
+        }
+    }
 }

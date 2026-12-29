@@ -172,14 +172,14 @@ fn match_status_and_headers_preserved() {
             r"
             caches.open('v1')
               .then(c => c.put('https://example.com/x',
-                  new Response('body', { status: 201, statusText: 'Created',
+                  new Response('body', { status: 201, statusText: 'Createdÿ',
                                          headers: { 'content-type': 'text/plain' } }))
                 .then(() => c.match('https://example.com/x')))
               .then(resp => { globalThis.__out = resp.status + '|' + resp.statusText + '|'
                             + resp.headers.get('content-type'); });
             ",
         );
-        assert_eq!(out, "201|Created|text/plain");
+        assert_eq!(out, "201|Createdÿ|text/plain");
     });
 }
 

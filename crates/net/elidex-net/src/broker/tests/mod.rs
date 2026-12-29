@@ -66,6 +66,7 @@ pub(super) fn ok_response() -> crate::Response {
         version: crate::HttpVersion::H1,
         url_list: vec![url],
         encoded_size: None,
+        status_message: bytes::Bytes::new(),
         is_redirect_tainted: false,
     }
 }

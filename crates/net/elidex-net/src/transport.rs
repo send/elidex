@@ -250,6 +250,29 @@ impl HttpTransport {
 
             // Collect response
             let status = hyper_resp.status().as_u16();
+            // Fetch §4.7 and §2.2.6. hyper 1.10.1 (proto/h1/role.rs)
+            // omits ReasonPhrase for a canonical match. An explicitly
+            // empty extension must therefore win over the canonical text.
+            // #11-h1-reason-phrase-obs-text-lost: httparse 1.10.1
+            // parse_reason discards the whole phrase on obs-text.
+            let status_message = match version {
+                HttpVersion::H1 => hyper_resp
+                    .extensions()
+                    .get::<hyper::ext::ReasonPhrase>()
+                    .map_or_else(
+                        || {
+                            bytes::Bytes::from_static(
+                                hyper_resp
+                                    .status()
+                                    .canonical_reason()
+                                    .unwrap_or_default()
+                                    .as_bytes(),
+                            )
+                        },
+                        |phrase| bytes::Bytes::copy_from_slice(phrase.as_bytes()),
+                    ),
+                HttpVersion::H2 => bytes::Bytes::new(),
+            };
             let headers: Vec<(String, String)> = hyper_resp
                 .headers()
                 .iter()
@@ -272,6 +295,7 @@ impl HttpTransport {
 
             Ok(Response {
                 status,
+                status_message,
                 headers,
                 encoded_size: Some(body.encoded),
                 body: body.bytes,

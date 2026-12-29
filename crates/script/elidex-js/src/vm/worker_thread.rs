@@ -376,6 +376,7 @@ fn fetch_redirect_steps_worker_status() {
         status: 302,
         body: bytes::Bytes::from_static(b"postMessage(1)"),
         encoded_size: None,
+        status_message: bytes::Bytes::new(),
         is_redirect_tainted: false,
     };
     let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);

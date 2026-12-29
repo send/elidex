@@ -419,6 +419,7 @@ fn cors_response(url: &str, allow_origin: Option<&str>) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         encoded_size: None,
+        status_message: bytes::Bytes::new(),
         is_redirect_tainted: false,
     }
 }
@@ -433,6 +434,7 @@ fn redirect_302_response(url: &str) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         encoded_size: None,
+        status_message: bytes::Bytes::new(),
         is_redirect_tainted: false,
     }
 }

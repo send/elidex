@@ -241,6 +241,8 @@ impl Default for Request {
 pub struct Response {
     /// HTTP status code.
     pub status: u16,
+    /// Fetch §2.2.6 status message, empty for HTTP/2.
+    pub status_message: bytes::Bytes,
     /// Header name-value pairs.
     pub headers: Vec<(String, String)>,
     /// Response body.
