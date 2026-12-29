@@ -415,6 +415,8 @@ fn perspective_of_a_positioned_grandchild() {
         let painted = page.paint();
         let x = painted.iter().find(|item| item.what == "X").unwrap();
         assert_eq!(rect(x.rect), format!("0,0 {width}x{width}"));
+        let scale = f64::from(width) / 20.;
+        assert_eq!(page.matrices("X"), [[scale, 0., 0., scale, 0., 0.]]);
         assert_eq!(page.hit(10., 10.), "X");
         assert_eq!(page.hit(30., 10.) == "X", width == 40);
     };
@@ -453,6 +455,7 @@ fn perspective_of_a_broken_parent_outside_the_containing_chain() {
         let painted = page.paint();
         let x = painted.iter().find(|item| item.what == "X").unwrap();
         assert_eq!(rect(x.rect), "-200,0 40x40", "{position}");
+        assert_eq!(page.matrices("X"), [[2., 0., 0., 2., -200., 0.]]);
         assert_eq!(page.hit(-170., 10.), "X", "{position}");
         assert_ne!(page.hit(10., 10.), "X", "{position}");
     }
