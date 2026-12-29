@@ -50,3 +50,32 @@ impl PipelineResult {
         moved
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use elidex_plugin::Vector;
+
+    /// Only a change of the committed offset is told, but the copy in the VM is right after
+    /// every commit.
+    #[test]
+    fn a_settling_tells_whether_the_offset_changed() {
+        let html = "<body style='margin:0'><div style='height:868px'></div>";
+        let mut p = crate::build_pipeline_interactive(html, "");
+        for (script, wanted, moved, expected) in [
+            ("", None, false, 0.),
+            ("scrollTo(0, 99999)", None, true, 100.),
+            ("scrollTo(0, 99999)", None, false, 100.),
+            ("", Some(40.), true, 40.),
+            ("", None, false, 40.),
+            ("scrollTo(0, 60)", Some(80.), true, 60.),
+            // The one that lost is gone.
+            ("", None, false, 60.),
+        ] {
+            assert!(p.eval_script(script).outcome.is_ok());
+            p.want_scroll(wanted.map(|y| Vector::new(0., y)));
+            assert_eq!(p.settle_scroll(), moved, "{script} {wanted:?}");
+            assert_eq!(p.scroll_offset(), Vector::new(0., expected));
+            assert_eq!(p.runtime.eval_f64("scrollY"), f64::from(expected));
+        }
+    }
+}

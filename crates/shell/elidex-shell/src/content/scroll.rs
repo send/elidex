@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_plugin::{LayoutBox, Overflow, Point, Vector};
+use elidex_plugin::{LayoutBox, Point, Vector};
 
 use super::ContentState;
 
@@ -35,16 +35,10 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
 
     let so = state.pipeline.scroll_offset();
     #[allow(clippy::cast_possible_truncation)] // render space is f32
-    let moved = |on: Overflow, at, by| {
-        at + if on.is_scroll_container() {
-            by as f32
-        } else {
-            0.
-        }
-    };
+    let moved = |at: f32, by: f64, can: bool| if can { at + by as f32 } else { at };
     let wanted = Vector::new(
-        moved(vp.overflow_x, so.x, delta.x),
-        moved(vp.overflow_y, so.y, delta.y),
+        moved(so.x, delta.x, vp.overflow_x.is_scroll_container()),
+        moved(so.y, delta.y, vp.overflow_y.is_scroll_container()),
     );
     let hit = state.pipeline.hit_test(point);
     let target = hit.map_or(ScrollTarget::Viewport, |h| {

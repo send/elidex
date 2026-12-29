@@ -720,6 +720,8 @@ mod top_level_framing_header_tests;
 #[cfg(test)]
 mod iframe_message_tests;
 #[cfg(test)]
+pub(crate) mod page_scroll_tests;
+#[cfg(test)]
 mod reuse_tests;
 
 #[cfg(test)]

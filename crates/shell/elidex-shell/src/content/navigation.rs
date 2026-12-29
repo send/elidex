@@ -136,13 +136,13 @@ pub(super) fn handle_navigate(
     request: Option<elidex_net::Request>,
 ) -> bool {
     // Capture the departing entry's scroll BEFORE any same-document gate or
-    // rebuild reset (WHATWG HTML §7.4.6.1 *activate history entry* step 1 "save
+    // rebuild (WHATWG HTML §7.4.6.1 *activate history entry* step 1 "save
     // persisted state to the navigable's active session history entry" is the
     // common chokepoint on leaving ANY entry — fresh nav, fragment, traversal, or
     // reload). The cursor has not moved yet (Commit/Push happen below), so this
-    // writes the entry being left; the document that a rebuild
-    // installs has its own offset (CR-6/DR-4). A step that applies nothing only writes the current scroll to
-    // the still-current entry.
+    // writes the entry being left; the document that a rebuild installs has its own
+    // offset (CR-6/DR-4). A step that applies nothing only writes the current scroll
+    // to the still-current entry.
     capture_scroll_on_leave(state);
 
     // The no-rebuild same-document path, split by `cursor_op`:
@@ -707,8 +707,8 @@ fn same_document_step(
 /// state at step 7.4.4 for an existing document or 7.5.2 for a new one. Called in
 /// `handle_history_action` BEFORE `handle_navigate` (DR-4), whose cross-document
 /// rebuild installs a document with its own offset — so a capture placed after it
-/// would persist the top of the page. `set_current_scroll` writes the CURRENT entry: the cursor has not
-/// moved (peek does not commit). Auto mode only (the `Manual`-mode suppression is
+/// would persist the wrong one. `set_current_scroll` writes the CURRENT entry: the
+/// cursor has not moved (peek does not commit). Auto mode only (the `Manual`-mode suppression is
 /// `#11-history-scroll-restoration-manual-mode`). An error document saves nothing
 /// (HTML §7.4.5 *attempt to populate the history entry's document*, step 5.4.3): its
 /// entry keeps the offset of the document that was there before.
