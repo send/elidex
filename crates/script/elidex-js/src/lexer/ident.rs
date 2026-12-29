@@ -44,7 +44,7 @@ impl Lexer<'_> {
     pub(super) fn skip_whitespace_and_comments(&mut self) -> bool {
         let at_start = self.pos == 0;
         // B5: Hashbang comment `#!` at position 0
-        if self.pos == 0 && self.peek() == Some(b'#') && self.peek_at(1) == Some(b'!') {
+        if at_start && self.peek() == Some(b'#') && self.peek_at(1) == Some(b'!') {
             self.pos += 2;
             self.skip_to_line_end();
         }

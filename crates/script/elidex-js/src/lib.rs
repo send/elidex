@@ -17,8 +17,9 @@
 //! legacy hoisting of function declarations in blocks belong to
 //! LegacySemantics; the Annex B features (HTML-like comments, the
 //! `Object.prototype.__proto__` accessor, relaxed `RegExp` syntax in non-unicode
-//! mode) belong to AnnexB. The comments are read in `lexer/annex_b.rs`. The lowering of LegacySemantics is in
-//! `compiler/legacy.rs` and the bodies of its instructions are in `vm/legacy/`.
+//! mode) belong to AnnexB. The comments are read in `lexer/annex_b.rs`. The
+//! lowering of LegacySemantics is in `compiler/legacy.rs` and the bodies of its
+//! instructions are in `vm/legacy/`.
 //! See `docs/design` for rationale.
 
 // Source positions are always < 4GB in a JS parser.

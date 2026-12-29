@@ -252,9 +252,8 @@ every cache on the global object misses once and looks again. §7 reports what t
 - **The path.** `CompileOptions` (NEW) carries whether LegacySemantics is installed. (It also carries whether AnnexB is,
   for the HTML-like comments of ECMA-262 §B.1.1; those do not depend on strictness, so the rest of this plan is not about
   them.) One function on the VM, `VmInner::compile_options` (NEW), is the only code that reads the policy for the
-  compiler; without the feature it
-  answers "not installed". The options are a required argument of `compile_script`, `compile` and
-  `compile_function_expression`, and no form without them stays. `VmInner::eval` and `importScripts` pass the answer of
+  compiler; without the feature it answers "not installed". The options are a required argument of `compile_script`,
+  `compile` and `compile_function_expression`, and no form without them stays. `VmInner::eval` and `importScripts` pass the answer of
   `compile_options`. Tests pass options explicitly (33 calls, §6).
 - **The check.** A tracked check (per-PR plan) covers the whole crate outside tests, `engine.rs` and the public
   functions included (`compile_script`, `compile` and `Vm::run_script` are public). It fails if options are made
