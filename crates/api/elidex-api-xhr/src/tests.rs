@@ -161,8 +161,7 @@ fn byte_headers_and_atomic_limits() {
     for invalid in [b"a\nb", b"a\rb", b"a\0b"] {
         assert_eq!(x.set_request_header("x", invalid, 5, 1), Err(Error::Syntax));
     }
-    x.set_request_header("X", b"\r\n\reservation\x80\xff ", 3, 1)
-        .unwrap();
+    x.set_request_header("X", b"\r\n\t\x80\xff ", 3, 1).unwrap();
     assert_eq!(x.set_request_header("x", b"z", 5, 1), Err(Error::Capacity));
     assert_eq!(x.set_request_header("y", b"", 5, 1), Err(Error::Capacity));
     x.set_request_header("x", b"", 5, 1).unwrap();
