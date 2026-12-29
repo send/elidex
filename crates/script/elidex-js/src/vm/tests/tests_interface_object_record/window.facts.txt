@@ -711,9 +711,11 @@ Element.prototype .getElementsByClassName W-C function "getElementsByClassName" 
 Element.prototype .getElementsByTagName W-C function "getElementsByTagName" absent
 Element.prototype .getHTML W-C function "getHTML" absent
 Element.prototype .hasAttribute W-C function "hasAttribute" absent
+Element.prototype .hasAttributes WEC function "hasAttributes" 0
 Element.prototype .id aEC get "get id" absent, set "set id" absent
 Element.prototype .innerHTML aEC get "get innerHTML" absent, set "set innerHTML" absent
 Element.prototype .insertAdjacentElement W-C function "insertAdjacentElement" absent
+Element.prototype .insertAdjacentHTML WEC function "insertAdjacentHTML" 2
 Element.prototype .insertAdjacentText W-C function "insertAdjacentText" absent
 Element.prototype .lastElementChild aEC get "get lastElementChild" absent
 Element.prototype .matches W-C function "matches" absent

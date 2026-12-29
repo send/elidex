@@ -112,6 +112,7 @@ impl VmInner {
         self.install_parent_node_mixin(proto_id);
         self.install_parent_node_readers(proto_id);
         self.install_element_matches(proto_id);
+        self.install_adjacent_html_and_has_attributes(proto_id);
         self.install_element_shadow_dom(proto_id);
         self.install_element_inner_html(proto_id);
         self.install_ro_accessors(

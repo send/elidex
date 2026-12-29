@@ -5,8 +5,8 @@ use elidex_ecs::{EcsDom, Entity, TextContent};
 use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{
     apply_append_child, apply_insert_before, apply_insertion, apply_remove_child,
-    apply_replace_child_checked, DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef,
-    MutationRecord, SessionCore,
+    apply_replace_child_checked, resolve_adjacent_site, AdjacentSite, DomApiError, DomApiErrorKind,
+    DomApiHandler, JsObjectRef, MutationRecord, SessionCore,
 };
 
 use crate::child_node::{ensure_pre_insertion_validity, ensure_replace_validity};
@@ -424,80 +424,6 @@ impl DomApiHandler for InsertAdjacentText {
             }
         }
     }
-}
-
-/// The resolved insertion site for the WHATWG DOM "insert adjacent" algorithm
-/// (`#insert-adjacent`), computed read-only (no tree mutation).
-enum AdjacentSite {
-    /// `beforebegin`/`afterend` on a parent-less element: the spec returns null
-    /// (a silent no-op), NOT an error.
-    NoOp,
-    /// Insert the node into `parent`, before `before` (`None` = append at end).
-    Into {
-        parent: Entity,
-        before: Option<Entity>,
-    },
-}
-
-/// Resolve `position` against `this` into an [`AdjacentSite`] per the four
-/// WHATWG "insert adjacent" cases (`#insert-adjacent`), read-only and
-/// ASCII-case-insensitive. The "Otherwise" branch is a SyntaxError. `this` must
-/// be an Element (an InvalidStateError otherwise — the VM/boa receiver
-/// brand-checks uphold this; the guard is defense-in-depth).
-fn resolve_adjacent_site(
-    this: Entity,
-    position: &str,
-    dom: &EcsDom,
-) -> Result<AdjacentSite, DomApiError> {
-    if !dom.is_element(this) {
-        return Err(DomApiError {
-            kind: DomApiErrorKind::InvalidStateError,
-            message: "insertAdjacent: context node must be an Element".into(),
-        });
-    }
-    // `afterbegin`/`afterend` resolve their reference child against the **exposed**
-    // (light-tree) chain — `children_iter().next()` / `next_exposed_sibling` skip an
-    // internal `ShadowRoot` (DOM §4.8: a shadow root is not a light-tree child of its
-    // host, so it is never the "first child" insertion reference). Raw
-    // `get_first_child`/`get_next_sibling` would point at the ShadowRoot for a host
-    // whose shadow root was attached before any light children, inserting the node
-    // before it and leaking the encapsulated entity into the childList record's
-    // `nextSibling`. (The deleted VM `perform_adjacent_insert` used the shadow-skipping
-    // walk; the prior dom-api helper used the raw accessors — this converges both onto
-    // the correct exposed reference.)
-    Ok(match position.to_ascii_lowercase().as_str() {
-        "beforebegin" => match dom.get_parent(this) {
-            Some(parent) => AdjacentSite::Into {
-                parent,
-                before: Some(this),
-            },
-            None => AdjacentSite::NoOp,
-        },
-        "afterbegin" => AdjacentSite::Into {
-            parent: this,
-            before: dom.children_iter(this).next(),
-        },
-        "beforeend" => AdjacentSite::Into {
-            parent: this,
-            before: None,
-        },
-        "afterend" => match dom.get_parent(this) {
-            Some(parent) => AdjacentSite::Into {
-                parent,
-                before: dom.next_exposed_sibling(this),
-            },
-            None => AdjacentSite::NoOp,
-        },
-        _ => {
-            return Err(DomApiError {
-                kind: DomApiErrorKind::SyntaxError,
-                message: format!(
-                    "insertAdjacent: invalid position '{position}' (expected beforebegin, \
-                     afterbegin, beforeend, afterend)"
-                ),
-            });
-        }
-    })
 }
 
 /// Apply a non-no-op [`AdjacentSite`] through the record-producing `apply_*`

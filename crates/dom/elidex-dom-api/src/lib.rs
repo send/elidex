@@ -106,7 +106,7 @@ pub use element::{
     DatasetKeys, DatasetSet, GetAttribute, GetAttributeNames, GetBoundingClientRect, GetClassName,
     GetClientHeight, GetClientLeft, GetClientRects, GetClientTop, GetClientWidth, GetId,
     GetInnerHtml, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth,
-    GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute,
+    GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute, HasAttributes,
     InsertAdjacentElement, InsertAdjacentHtml, InsertAdjacentText, InsertBefore, OptionsAdd,
     OptionsRemove, OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild, ReplaceChild,
     ScrollIntoView, SerializeOptions, SetAttribute, SetClassName, SetId, SetInnerHtml,

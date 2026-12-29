@@ -284,8 +284,9 @@ fn adjacent_markup_replays_once_at_requested_position() {
                 &mut dom,
             )
             .unwrap();
-        assert_eq!(dom.children(parent), [old]);
-        let records = session.flush(&mut dom);
+        let records = session.take_notify_records();
+        assert!(session.take_notify_records().is_empty());
+        assert!(session.flush(&mut dom).is_empty());
         assert_eq!(records.len(), 1);
         let children = dom.children(parent);
         assert_eq!(children.len(), 4);

@@ -11,7 +11,9 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
 use elidex_plugin::{DomString, JsValue};
-use elidex_script_session::{DomApiError, DomApiErrorKind, DomApiHandler, Mutation, SessionCore};
+use elidex_script_session::{
+    apply_insert_adjacent_html, DomApiError, DomApiHandler, Mutation, SessionCore,
+};
 
 // ---------------------------------------------------------------------------
 // innerHTML getter
@@ -93,11 +95,7 @@ impl DomApiHandler for SetInnerHtml {
 
 /// `element.insertAdjacentHTML(position, text)` — parses HTML and inserts at position.
 ///
-/// Position values: "beforebegin", "afterbegin", "beforeend", "afterend".
-/// Uses the same fragment parser as innerHTML setter. `invoke` validates the
-/// position and records a [`Mutation::InsertAdjacentHtml`]; the fragment parse
-/// and the insertion happen when the session flushes (`session.flush()`), which
-/// generates the `MutationRecord` for `MutationObserver`.
+/// Apply synchronously and queue the resulting child-list record.
 pub struct InsertAdjacentHtml;
 
 impl DomApiHandler for InsertAdjacentHtml {
@@ -112,47 +110,11 @@ impl DomApiHandler for InsertAdjacentHtml {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let position = match args.first() {
-            Some(JsValue::String(s)) => s.to_scalar().to_ascii_lowercase(),
-            _ => {
-                return Err(DomApiError::syntax_error(
-                    "insertAdjacentHTML requires a position string",
-                ));
-            }
-        };
-        let html = match args.get(1) {
-            Some(JsValue::String(s)) => s.clone(),
-            _ => DomString::default(),
-        };
-
-        // Validate position and parent requirement before recording.
-        match position.as_str() {
-            "beforebegin" | "afterend" => {
-                if dom.get_parent(this).is_none() {
-                    return Err(DomApiError {
-                        kind: DomApiErrorKind::HierarchyRequestError,
-                        message: format!(
-                            "insertAdjacentHTML: element has no parent for {position}"
-                        ),
-                    });
-                }
-            }
-            "afterbegin" | "beforeend" => {}
-            _ => {
-                return Err(DomApiError::syntax_error(
-                    "Invalid position for insertAdjacentHTML",
-                ));
-            }
+        let position = crate::util::require_string_arg(args, 0)?;
+        let html = crate::util::require_dom_string_arg(args, 1)?;
+        if let Some(record) = apply_insert_adjacent_html(dom, this, &position, &html)? {
+            session.push_notify_record(record);
         }
-
-        // Record mutation — applied during session.flush() with proper
-        // MutationRecord generation for MutationObserver support.
-        session.record_mutation(Mutation::InsertAdjacentHtml {
-            entity: this,
-            position,
-            html,
-        });
-
         Ok(JsValue::Undefined)
     }
 }

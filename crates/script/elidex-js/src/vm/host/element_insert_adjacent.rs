@@ -163,3 +163,69 @@ pub(super) fn native_element_insert_adjacent_text(
         &[JsValue::String(where_sid), JsValue::String(data_sid)],
     )
 }
+
+impl super::super::VmInner {
+    pub(super) fn install_adjacent_html_and_has_attributes(
+        &mut self,
+        proto: super::super::value::ObjectId,
+    ) {
+        use super::super::value::{PropertyKey, PropertyValue};
+        // Web IDL §3.7.7: regular operations are enumerable.
+        for (name, function, length) in [
+            (
+                "insertAdjacentHTML",
+                insert_adjacent_html as super::super::NativeFn,
+                2,
+            ),
+            ("hasAttributes", has_attributes, 0),
+        ] {
+            let id = self.create_native_with_arity(name, function, length);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                proto,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                super::super::shape::PropertyAttrs::DATA,
+            );
+        }
+    }
+}
+
+fn has_attributes(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(target) = super::dom_inner_html::require_element_receiver(ctx, this, "hasAttributes")?
+    else {
+        return Ok(JsValue::Undefined);
+    };
+    super::dom_bridge::invoke_dom_api(ctx, "hasAttributes", target, &[])
+}
+
+fn insert_adjacent_html(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(target) =
+        super::dom_inner_html::require_element_receiver(ctx, this, "insertAdjacentHTML")?
+    else {
+        return Ok(JsValue::Undefined);
+    };
+    // Web IDL §3.6: convert both required arguments before HTML §8.5.7.
+    let [position, html, ..] = args else {
+        return Err(VmError::type_error(
+            "insertAdjacentHTML requires two arguments",
+        ));
+    };
+    let position = ctx.to_string_val(*position)?;
+    // The DOMString branch until #11-trusted-types adds TrustedHTML.
+    let html = ctx.to_string_val(*html)?;
+    super::dom_bridge::invoke_dom_api(
+        ctx,
+        "insertAdjacentHTML",
+        target,
+        &[JsValue::String(position), JsValue::String(html)],
+    )
+}

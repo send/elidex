@@ -11,6 +11,30 @@ use elidex_script_session::{
 use super::tree::validate_attribute_name;
 use crate::util::{require_attrs, require_dom_string_arg, require_live_element};
 
+/// DOM §4.9: whether the attribute list is nonempty.
+pub struct HasAttributes;
+
+impl DomApiHandler for HasAttributes {
+    fn method_name(&self) -> &str {
+        "hasAttributes"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        _args: &[JsValue],
+        _session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        require_live_element(dom, this)?;
+        Ok(JsValue::Bool(
+            dom.world()
+                .get::<&Attributes>(this)
+                .is_ok_and(|attrs| !attrs.is_empty()),
+        ))
+    }
+}
+
 // hasAttribute (§7i)
 // ---------------------------------------------------------------------------
 
