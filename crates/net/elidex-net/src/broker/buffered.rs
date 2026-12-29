@@ -50,7 +50,9 @@ impl NetworkHandle {
     }
 
     /// Consume the current fetch snapshot, leaving realtime events in order.
-    pub fn drain_fetch_responses_only(&self) -> Vec<(FetchId, Result<Response, String>)> {
+    pub fn drain_fetch_responses_only(
+        &self,
+    ) -> Vec<(FetchId, Result<Response, super::FetchFailure>)> {
         let mut replies = Vec::new();
         self.visit_fetches(|id, value| {
             replies.push((id, value));
@@ -137,7 +139,10 @@ mod tests {
             NetworkToRenderer::WebSocketEvent(1, crate::ws::WsEvent::TextMessage("a".into())),
             NetworkToRenderer::FetchResponse(fetch_a, Ok(ok_response())),
             NetworkToRenderer::WebSocketEvent(1, crate::ws::WsEvent::TextMessage("b".into())),
-            NetworkToRenderer::FetchResponse(fetch_b, Err("boom".into())),
+            NetworkToRenderer::FetchResponse(
+                fetch_b,
+                Err(crate::broker::FetchFailure::Network("boom".into())),
+            ),
             NetworkToRenderer::EventSourceEvent(
                 2,
                 crate::sse::SseEvent::Connected {
@@ -628,8 +633,11 @@ mod snapshot_tests {
             handle.pending.reserve(id);
         }
         let reply = |id| {
-            tx.send(NetworkToRenderer::FetchResponse(id, Err("reply".into())))
-                .unwrap();
+            tx.send(NetworkToRenderer::FetchResponse(
+                id,
+                Err(crate::broker::FetchFailure::Network("reply".into())),
+            ))
+            .unwrap();
         };
         reply(first);
         reply(second);
@@ -648,6 +656,39 @@ mod snapshot_tests {
     }
 
     #[test]
+    fn retirement_overrides_an_unread_cancellation_but_never_parses_error_text() {
+        use crate::broker::FetchFailure;
+        let broker = crate::broker::spawn_network_process(crate::NetClient::default());
+        let (owner, handle) = broker.create_root();
+        let send = |failure| {
+            let id = FetchId::next();
+            handle.pending.reserve(id);
+            handle
+                .local_output
+                .as_ref()
+                .unwrap()
+                .send(NetworkToRenderer::FetchResponse(id, Err(failure)))
+                .unwrap();
+        };
+        send(FetchFailure::Network("aborted".into()));
+        send(FetchFailure::Cancelled);
+        let mut failures = Vec::new();
+        handle.visit_fetches(|_, result| {
+            failures.push(result.unwrap_err());
+            owner.end();
+            true
+        });
+        assert_eq!(
+            failures,
+            [
+                FetchFailure::Network("aborted".into()),
+                FetchFailure::Retired
+            ]
+        );
+        assert!(handle.drain_events().is_empty());
+    }
+
+    #[test]
     fn retirement_preserves_a_notice_collected_by_gc() {
         let broker = crate::broker::spawn_network_process(crate::NetClient::default());
         let (owner, handle) = broker.create_root();
@@ -656,15 +697,21 @@ mod snapshot_tests {
         let unread = FetchId::next();
         handle.pending.reserve(done);
         handle.pending.reserve(unread);
-        tx.send(NetworkToRenderer::FetchResponse(done, Err("done".into())))
-            .unwrap();
+        tx.send(NetworkToRenderer::FetchResponse(
+            done,
+            Err(crate::broker::FetchFailure::Network("done".into())),
+        ))
+        .unwrap();
         assert!(!handle.has_pending_event_for_conn(42));
         owner.end();
         assert!(
-            matches!(handle.drain_fetch_responses_only().as_slice(),[(a,Err(x)),(b,Err(y))] if *a==done && *b==unread && x=="done" && y=="aborted")
+            matches!(handle.drain_fetch_responses_only().as_slice(),[(a,Err(x)),(b,Err(y))] if *a==done && *b==unread && *x==crate::broker::FetchFailure::Retired && *y==crate::broker::FetchFailure::Retired)
         );
         assert!(tx
-            .send(NetworkToRenderer::FetchResponse(unread, Err("late".into())))
+            .send(NetworkToRenderer::FetchResponse(
+                unread,
+                Err(crate::broker::FetchFailure::Network("late".into()))
+            ))
             .is_err());
         assert!(handle.pending.is_empty());
         assert!(handle.drain_events().is_empty());

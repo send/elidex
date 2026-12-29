@@ -61,7 +61,7 @@ async fn receive(requester: &NetworkHandle, id: FetchId) -> Result<crate::Respon
         panic!("expected fetch response");
     };
     assert_eq!(received, id);
-    result
+    result.map_err(|failure| failure.to_string())
 }
 
 #[tokio::test]

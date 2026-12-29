@@ -367,7 +367,11 @@ impl VmInner {
     /// reverse signal-back-refs entry and the abort fan-out list
     /// so a subsequent `controller.abort()` does not send a
     /// redundant CancelFetch for an already-completed fetch.
-    fn settle_fetch(&mut self, fetch_id: FetchId, result: Result<elidex_net::Response, String>) {
+    fn settle_fetch(
+        &mut self,
+        fetch_id: FetchId,
+        result: Result<elidex_net::Response, elidex_net::broker::FetchFailure>,
+    ) {
         let Some(destination) = self.pending_fetches.remove(&fetch_id) else {
             // Late reply for a fetch already settled by abort —
             // the meta entry was already drained alongside the
@@ -388,7 +392,13 @@ impl VmInner {
         }
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
         // No VM allocation or reentry until the destination has a temporary root.
-        let reply = filter_reply(result, cors_meta.as_ref());
+        if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+            return;
+        }
+        let reply = result.and_then(|response| {
+            filter_reply(response, cors_meta.as_ref())
+                .map_err(elidex_net::broker::FetchFailure::Network)
+        });
         match destination {
             FetchDestination::Promise(promise) => {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
@@ -454,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn retired_root_rejects_a_buffered_success_and_a_late_fetch_once() {
+    fn retired_root_discards_buffered_and_late_replies_without_reactions() {
         use elidex_net::broker::spawn_network_process;
         use elidex_net::{NetClient, NetClientConfig, TransportConfig};
         use std::io::{BufRead, BufReader, Write};
@@ -477,7 +487,7 @@ mod tests {
             vm.install_network_handle(handle.clone());
             vm.eval(&format!(
                 "globalThis.ok=0; globalThis.failed=0;
-                 function sendOne() {{ fetch('{url}').then(()=>ok++,()=>failed++); }}
+                 function sendOne() {{ globalThis.last = fetch('{url}'); last.then(()=>ok++,()=>failed++); }}
                  sendOne();"
             ))
             .unwrap();
@@ -521,7 +531,7 @@ mod tests {
             root.end();
             vm.eval("sendOne()").unwrap();
             assert_eq!(vm.inner.pending_fetches.len(), 1);
-            // An in-progress flush can deliver the local rejection on
+            // An in-progress flush can deliver the local reply on
             // another thread. An unrelated notice need not settle this fetch.
             let deadline = Instant::now() + limit;
             while !vm.inner.pending_fetches.is_empty() {
@@ -533,6 +543,12 @@ mod tests {
                 vm.inner.tick_network();
                 std::thread::yield_now();
             }
+            let Some(JsValue::Object(last)) = vm.get_global("last") else {
+                panic!("expected promise")
+            };
+            assert!(
+                matches!(&vm.inner.get_object(last).kind, crate::vm::value::ObjectKind::Promise(state) if matches!(state.status, crate::vm::coroutine_types::PromiseStatus::Pending))
+            );
             // Check the aggregate callback counts after another checkpoint.
             vm.inner.tick_network();
             assert!(vm.inner.pending_fetches.is_empty());
@@ -540,10 +556,7 @@ mod tests {
                 vm.eval("ok").unwrap(),
                 JsValue::Number(if retire_first { 0.0 } else { 1.0 })
             );
-            assert_eq!(
-                vm.eval("failed").unwrap(),
-                JsValue::Number(if retire_first { 2.0 } else { 1.0 })
-            );
+            assert_eq!(vm.eval("failed").unwrap(), JsValue::Number(0.0));
         }
         broker.shutdown();
     }
@@ -610,5 +623,84 @@ mod tests {
             ),
             other => panic!("expected r == 200 (settled), got {other:?}"),
         }
+    }
+    #[test]
+    fn swapping_a_retired_handle_discards_unread_routes_without_reactions() {
+        use elidex_net::broker::{FetchId, NetworkRoot};
+        use std::cell::Cell;
+
+        thread_local! {
+            static ROOT: Cell<Option<NetworkRoot>> = const { Cell::new(None) };
+            static UNREAD: Cell<Option<FetchId>> = const { Cell::new(None) };
+        }
+        let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+        let (owner, client) = broker.create_root();
+        ROOT.set(Some(owner));
+        let old = Rc::new(client);
+        let mut vm = Vm::new();
+        vm.inner.navigation.current_url = url::Url::parse("http://127.0.0.1:1/").unwrap();
+        vm.install_network_handle(old.clone());
+        let swap = vm.inner.create_native_function("swap", |ctx, _, _| {
+            ROOT.take().unwrap().end();
+            ctx.vm
+                .install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
+            assert!(ctx.vm.pending_fetches.is_empty());
+            assert!(ctx.vm.pending_fetch_cors.is_empty());
+            assert!(ctx.vm.fetch_signal_back_refs.is_empty());
+            assert!(ctx.vm.fetch_abort_observers.is_empty());
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("swap", JsValue::Object(swap));
+        let collide = vm.inner.create_native_function("collide", |ctx, _, _| {
+            // Fetch IDs are process-wide. Re-key the new route so the second
+            // reply in the active batch would consume it without the Rc guard.
+            let id = *ctx.vm.pending_fetches.keys().next().unwrap();
+            let unread = UNREAD.take().unwrap();
+            let dest = ctx.vm.pending_fetches.remove(&id).unwrap();
+            let meta = ctx.vm.pending_fetch_cors.remove(&id).unwrap();
+            ctx.vm.pending_fetches.insert(unread, dest);
+            ctx.vm.pending_fetch_cors.insert(unread, meta);
+            ctx.vm
+                .network_handle
+                .as_ref()
+                .unwrap()
+                .rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+                    unread,
+                    Ok(ok_response("http://127.0.0.1:1/new")),
+                )]);
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("collide", JsValue::Object(collide));
+        vm.eval(
+            "globalThis.log = '';
+             const c = new AbortController();
+             fetch('/a').then(() => {
+                 log += 'a;';
+                 swap();
+                 fetch('/new').then(r => log += r.url);
+                 collide();
+             });
+             fetch('/b', {signal: c.signal}).then(() => log += 'b;', () => log += 'error;');",
+        )
+        .unwrap();
+        let first = *vm
+            .inner
+            .pending_fetches
+            .keys()
+            .find(|id| !vm.inner.fetch_signal_back_refs.contains_key(id))
+            .unwrap();
+        let second = *vm.inner.fetch_signal_back_refs.keys().next().unwrap();
+        UNREAD.set(Some(second));
+        old.rebuffer_events(vec![
+            NetworkToRenderer::FetchResponse(first, Ok(ok_response("http://127.0.0.1:1/a"))),
+            NetworkToRenderer::FetchResponse(second, Ok(ok_response("http://127.0.0.1:1/b"))),
+        ]);
+        vm.tick_network();
+        assert!(vm.inner.pending_fetches.contains_key(&second));
+        vm.tick_network();
+        assert_eq!(
+            vm.eval("log === 'a;http://127.0.0.1:1/new'").unwrap(),
+            JsValue::Boolean(true)
+        );
     }
 }

@@ -283,10 +283,10 @@ fn waiting_limits_are_per_client_and_release_on_removal() {
     rx.reserve(body_id);
     state.enqueue(excess, &client);
     assert!(
-        matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e=="too many concurrent fetches")
+        matches!(ordinary.try_recv(),Ok(NetworkToRenderer::FetchResponse(id,Err(e))) if id==count_id && e == crate::broker::FetchFailure::Network("too many concurrent fetches".into()))
     );
     assert!(
-        matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==body_id && e=="too many concurrent fetches")
+        matches!(rx.try_recv(),Ok(FetchEvent::Response(id,Err(e))) if id==body_id && e == crate::broker::FetchFailure::Network("too many concurrent fetches".into()))
     );
     state.waiting.remove(second, big_id).unwrap();
     state.waiting.pop().unwrap();
@@ -373,7 +373,7 @@ fn first_broker_action_settles_a_waiting_subscription() {
             state.handle_cancel_fetch(1, id);
             if cancel_first || retire {
                 assert!(
-                    matches!(rx.try_recv(), Ok(FetchEvent::Response(actual, Err(e))) if actual == id && e == "aborted")
+                    matches!(rx.try_recv(), Ok(FetchEvent::Response(actual, Err(e))) if actual == id && e == if cancel_first { crate::broker::FetchFailure::Cancelled } else { crate::broker::FetchFailure::Retired })
                 );
             } else {
                 assert!(
@@ -381,8 +381,10 @@ fn first_broker_action_settles_a_waiting_subscription() {
                 );
             }
             if retire {
+                // This raw receiver has no registry. Its unsubmitted row
+                // observes FIFO disconnection before the client-side check.
                 assert!(
-                    matches!(rx.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==unread && e=="aborted")
+                    matches!(rx.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==unread && e == crate::broker::FetchFailure::Network("aborted".into()))
                 );
                 assert!(matches!(
                     rx.try_recv(),

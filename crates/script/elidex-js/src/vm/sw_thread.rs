@@ -414,7 +414,7 @@ fn run_fetch(
 // ---------------------------------------------------------------------------
 
 /// Drain microtasks + timers + network until **all** `promises` are settled
-/// (returns `true`), any rejects (`false`), the realm closes (`false`), or
+/// (returns `true`), any rejects (`false`), the realm closes or loses its network client (`false`), or
 /// `deadline` passes (`false`; `None` = no deadline).
 /// An empty list (no `waitUntil`) settles immediately → `true`.
 pub(super) fn pump_lifetime(
@@ -423,7 +423,10 @@ pub(super) fn pump_lifetime(
     deadline: Option<Instant>,
 ) -> bool {
     loop {
-        vm.pump_once();
+        let retired = retire_wait(vm);
+        if !retired {
+            vm.pump_once();
+        }
         let mut all_settled = true;
         for &p in promises {
             match promise_status(vm, p) {
@@ -435,7 +438,7 @@ pub(super) fn pump_lifetime(
         if all_settled {
             return true;
         }
-        if vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now()) {
+        if retired || wait_ended(vm, deadline) {
             return false;
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -443,7 +446,7 @@ pub(super) fn pump_lifetime(
 }
 
 /// Drain microtasks + timers + network until `promise` settles, returning the
-/// fulfilled value (`Some`) or `None` on rejection / closing / timeout
+/// fulfilled value (`Some`) or `None` on rejection / closing / retirement / timeout
 /// (`deadline: None` = no deadline).
 pub(super) fn pump_response(
     vm: &mut VmInner,
@@ -451,17 +454,38 @@ pub(super) fn pump_response(
     deadline: Option<Instant>,
 ) -> Option<JsValue> {
     loop {
-        vm.pump_once();
+        let retired = retire_wait(vm);
+        if !retired {
+            vm.pump_once();
+        }
         match promise_status(vm, promise) {
             PromiseStatus::Fulfilled => return Some(promise_result(vm, promise)),
             PromiseStatus::Rejected => return None,
             PromiseStatus::Pending => {}
         }
-        if vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now()) {
+        if retired || wait_ended(vm, deadline) {
             return None;
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+// Losing this realm's client ends even waits unrelated to Fetch. The
+// coordinator alone sets closing and controls task and timer shutdown.
+fn retire_wait(vm: &mut VmInner) -> bool {
+    if vm
+        .network_handle
+        .as_ref()
+        .is_some_and(|client| client.retirement().retired())
+    {
+        vm.take_and_cancel_pending_fetches();
+        return true;
+    }
+    false
+}
+
+fn wait_ended(vm: &mut VmInner, deadline: Option<Instant>) -> bool {
+    retire_wait(vm) || vm.worker_closing.is_set() || deadline_passed(deadline, Instant::now())
 }
 
 /// Whether a drain `deadline` has passed at `now` (`None` = no deadline:

@@ -94,7 +94,12 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
     for row in 0..WINDOW {
         assert!(t.submit(&main, row, page()));
     }
-    let fail = |id| FetchEvent::Response(id, Err(String::new()));
+    let fail = |id| {
+        FetchEvent::Response(
+            id,
+            Err(elidex_net::broker::FetchFailure::Network(String::new())),
+        )
+    };
     for row in (1..WINDOW).rev() {
         let id = t.id_for(row);
         assert!(t.apply(fail(id)).is_none());
@@ -111,9 +116,7 @@ fn one_slot_with_delayed_refusals_still_delivers_all_six() {
         assert!(t.retry().is_none());
         let id = t.id_for(row);
         t.apply(FetchEvent::Started(id, Instant::now()));
-        let (delivered, reply) = t
-            .apply(FetchEvent::Response(id, response(page(), 200, png()).1))
-            .unwrap();
+        let (delivered, reply) = t.apply(FetchEvent::Response(id, image_reply(200))).unwrap();
         assert_eq!(delivered, row);
         assert_eq!(reply.unwrap().body, png());
     }
@@ -184,6 +187,12 @@ fn panicking_job_does_not_take_the_next_image_with_it() {
         }
         assert!(rx.is_empty());
     }
+}
+
+fn image_reply(status: u16) -> Result<elidex_net::Response, elidex_net::broker::FetchFailure> {
+    response(page(), status, png())
+        .1
+        .map_err(elidex_net::broker::FetchFailure::Network)
 }
 
 fn response(
@@ -297,8 +306,7 @@ fn disconnect_keeps_local_images_and_received_bodies() {
     }
     driver.positions = 2;
     let id = driver.transport.id_for(0);
-    tx.send(FetchEvent::Response(id, response(page(), 404, png()).1))
-        .unwrap();
+    tx.send(FetchEvent::Response(id, image_reply(404))).unwrap();
     drop(tx);
     let reply = driver.receive(true).unwrap();
     assert!(matches!(reply, Notice::Fetch(FetchEvent::Response(received, _)) if received == id));
@@ -412,7 +420,7 @@ fn a_wait_for_connection_preserves_time_for_the_sixth_image() {
     assert!(t.expire(start + seconds(16)).is_empty());
     for (i, &id) in ids[..5].iter().enumerate() {
         assert_eq!(
-            t.apply(FetchEvent::Response(id, response(page(), 200, png()).1))
+            t.apply(FetchEvent::Response(id, image_reply(200)))
                 .unwrap()
                 .0,
             i
@@ -425,10 +433,10 @@ fn a_wait_for_connection_preserves_time_for_the_sixth_image() {
     assert!(t.expire(start + seconds(30)).is_empty());
     assert!(t.expire(start + seconds(32)).is_empty());
     assert!(t
-        .apply(FetchEvent::Response(ids[5], response(page(), 200, png()).1))
+        .apply(FetchEvent::Response(ids[5], image_reply(200)))
         .is_some());
     assert_eq!(
-        t.apply(FetchEvent::Response(last, response(page(), 200, png()).1))
+        t.apply(FetchEvent::Response(last, image_reply(200)))
             .unwrap()
             .0,
         6
@@ -454,8 +462,7 @@ fn empty_poll_before_a_pause_cannot_expire_an_arriving_reply() {
         let snapshot = drain(&mut driver, &mut world);
         let deadline = driver.transport.deadline().unwrap();
         assert!(snapshot < deadline);
-        tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
-            .unwrap();
+        tx.send(FetchEvent::Response(id, image_reply(200))).unwrap();
         assert!(driver.transport.expire(snapshot).is_empty());
         driver.step(
             &mut world,
@@ -526,8 +533,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
         .unwrap();
     }
     let id = driver.transport.id_for(1);
-    tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
-        .unwrap();
+    tx.send(FetchEvent::Response(id, image_reply(200))).unwrap();
     for budget in [2, 1] {
         assert!(matches!(
             driver.step(&mut dom, &main, &mut parsed, budget),
@@ -539,7 +545,7 @@ fn budget_cut_after_start_preserves_the_queued_response() {
     let late = driver.transport.id_for(0);
     driver.step(&mut dom, &main, &mut parsed, 1);
     assert_eq!(driver.failures.len(), 1);
-    tx.send(FetchEvent::Response(late, response(page(), 200, png()).1))
+    tx.send(FetchEvent::Response(late, image_reply(200)))
         .unwrap();
     assert!(matches!(
         driver.step(&mut dom, &main, &mut parsed, BUDGET),
@@ -608,8 +614,11 @@ fn late_events_drain_before_a_deferred_retry() {
         driver.positions += 1;
     }
     let refused = driver.transport.id_for(1);
-    tx.send(FetchEvent::Response(refused, Err(String::new())))
-        .unwrap();
+    tx.send(FetchEvent::Response(
+        refused,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
     tx.send(FetchEvent::NotStarted(driver.transport.id_for(0)))
         .unwrap();
     for _ in 0..BUDGET {
@@ -642,8 +651,11 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     let first = driver.transport.id_for(0);
     // The owner already observed Empty. The refusal is waiting by
     // the time the second URL has been resolved.
-    tx.send(FetchEvent::Response(first, Err(String::new())))
-        .unwrap();
+    tx.send(FetchEvent::Response(
+        first,
+        Err(elidex_net::broker::FetchFailure::Network(String::new())),
+    ))
+    .unwrap();
     driver.inspect(&mut dom, &main, &mut parsed);
     driver.step(&mut dom, &main, &mut parsed, BUDGET);
     assert!(driver.rows[0].fetch_error.is_none());
@@ -651,8 +663,7 @@ fn refusal_during_resolution_retries_after_the_new_peer_succeeds() {
     for row in [1, 0] {
         let id = driver.transport.id_for(row);
         assert_ne!(id, first);
-        tx.send(FetchEvent::Response(id, response(page(), 200, png()).1))
-            .unwrap();
+        tx.send(FetchEvent::Response(id, image_reply(200))).unwrap();
         driver.step(&mut dom, &main, &mut parsed, BUDGET);
     }
     driver.drive(&mut dom, &main, parsed);
