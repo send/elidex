@@ -732,3 +732,21 @@ fn script_async_accessors_reject_foreign_and_non_element_receivers() {
         "TypeErrorTypeError,false,TypeErrorTypeError,TypeErrorTypeError"
     );
 }
+
+#[test]
+fn shared_script_accessors_check_the_installing_interface() {
+    let out = run("const box = document.createElement('div');
+         box.innerHTML = '<svg><script></script></svg>';
+         const v = box.firstChild.firstChild;
+         const s = document.createElement('script');
+         let errors = 0;
+         for (const [own, other] of [[v,s],[s,v]]) {
+             for (const name of ['type','crossOrigin','referrerPolicy']) {
+                 const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(own), name);
+                 try { d.get.call(other); } catch (e) { if (e.name === 'TypeError') errors++; }
+                 try { d.set.call(other,'x'); } catch (e) { if (e.name === 'TypeError') errors++; }
+             }
+         }
+         String(errors)");
+    assert_eq!(out, "12");
+}

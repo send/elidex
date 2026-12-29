@@ -33,13 +33,13 @@ impl VmInner {
         self.html_script_prototype = Some(proto_id);
 
         self.install_html_script_string_reflect(proto_id);
-        self.install_script_members(proto_id);
+        self.install_script_members::<false>(proto_id);
         let priority = self.strings.intern("fetchpriority");
         self.install_accessor_pair(
             proto_id,
             priority,
             script_get_fetch_priority,
-            Some(script_set_fetch_priority),
+            Some(script_set_fetch_priority::<false>),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         self.install_html_script_bool_reflect(proto_id);
@@ -62,23 +62,19 @@ impl VmInner {
         }
     }
 
-    pub(super) fn install_script_members(&mut self, proto_id: ObjectId) {
+    pub(super) fn install_script_members<const SVG: bool>(&mut self, proto_id: ObjectId) {
         for (idl_name, getter, setter) in [
             (
                 "crossOrigin",
-                script_get_cross_origin as NativeFn,
-                script_set_cross_origin as NativeFn,
+                script_get_cross_origin::<SVG> as NativeFn,
+                script_set_cross_origin::<SVG> as NativeFn,
             ),
             (
                 "referrerPolicy",
-                script_get_referrer_policy,
-                script_set_referrer_policy,
+                script_get_referrer_policy::<SVG>,
+                script_set_referrer_policy::<SVG>,
             ),
-            (
-                "type",
-                script_string_reflect_getter_for("type"),
-                script_string_reflect_setter_for("type"),
-            ),
+            ("type", script_get_type_::<SVG>, script_set_type_::<SVG>),
         ] {
             let sid = self.strings.intern(idl_name);
             self.install_accessor_pair(
@@ -131,20 +127,32 @@ fn require_script_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, super::super::value::VmError> {
-    // Web IDL §3.7.6, attribute getter and setter. An SVG script
-    // shares the local name but does not implement HTMLScriptElement.
-    let receiver =
-        super::event_target::require_receiver(ctx, this, "HTMLScriptElement", method, |k| {
-            k == NodeKind::Element
-        })?;
+    script_receiver::<false>(ctx, this, method)
+}
+
+// Web IDL §3.7.6. Shared implementations still check the interface
+// that installed the accessor, including when borrowed with call().
+fn script_receiver<const SVG: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &str,
+) -> Result<Option<Entity>, super::super::value::VmError> {
+    let (interface, namespace) = if SVG {
+        ("SVGScriptElement", elidex_ecs::Namespace::Svg)
+    } else {
+        ("HTMLScriptElement", elidex_ecs::Namespace::Html)
+    };
+    let receiver = super::event_target::require_receiver(ctx, this, interface, method, |k| {
+        k == NodeKind::Element
+    })?;
     if receiver.is_some_and(|entity| {
         ctx.host().tag_matches_ascii_case(entity, "script")
-            && ctx.host().dom_shared().is_html_namespace(entity)
+            && ctx.host().dom_shared().namespace_of(entity) == namespace
     }) {
         return Ok(receiver);
     }
     Err(super::super::value::VmError::type_error(format!(
-        "Failed to execute '{method}' on 'HTMLScriptElement': Illegal invocation"
+        "Failed to execute '{method}' on '{interface}': Illegal invocation"
     )))
 }
 
@@ -155,8 +163,7 @@ fn require_script_receiver(
 fn script_string_reflect_getter_for(attr: &'static str) -> NativeFn {
     match attr {
         "src" => script_get_src,
-        "type" => script_get_type_,
-        "integrity" => script_get_integrity,
+        "integrity" => script_get_integrity::<false>,
         _ => unreachable!("script_string_reflect_getter_for: {attr}"),
     }
 }
@@ -164,20 +171,19 @@ fn script_string_reflect_getter_for(attr: &'static str) -> NativeFn {
 fn script_string_reflect_setter_for(attr: &'static str) -> NativeFn {
     match attr {
         "src" => script_set_src,
-        "type" => script_set_type_,
-        "integrity" => script_set_integrity,
+        "integrity" => script_set_integrity::<false>,
         _ => unreachable!("script_string_reflect_setter_for: {attr}"),
     }
 }
 
 macro_rules! reflect_getter {
     ($name:ident, $attr:literal, $method:literal) => {
-        fn $name(
+        fn $name<const SVG: bool>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             _args: &[JsValue],
         ) -> Result<JsValue, super::super::value::VmError> {
-            let Some(entity) = require_script_receiver(ctx, this, $method)? else {
+            let Some(entity) = script_receiver::<SVG>(ctx, this, $method)? else {
                 return Ok(JsValue::String(ctx.vm.well_known.empty));
             };
             if ctx.host_if_bound().is_none() {
@@ -196,12 +202,12 @@ macro_rules! reflect_getter {
 
 macro_rules! reflect_setter {
     ($name:ident, $attr:literal, $method:literal) => {
-        fn $name(
+        fn $name<const SVG: bool>(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
             args: &[JsValue],
         ) -> Result<JsValue, super::super::value::VmError> {
-            let Some(entity) = require_script_receiver(ctx, this, $method)? else {
+            let Some(entity) = script_receiver::<SVG>(ctx, this, $method)? else {
                 return Ok(JsValue::Undefined);
             };
             let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
@@ -235,12 +241,12 @@ reflect_setter!(script_set_integrity, "integrity", "integrity");
 // Enumerated reflect
 // ---------------------------------------------------------------------------
 
-fn script_get_cross_origin(
+fn script_get_cross_origin<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_script_receiver(ctx, this, "crossOrigin")? else {
+    let Some(entity) = script_receiver::<SVG>(ctx, this, "crossOrigin")? else {
         return Ok(JsValue::Null);
     };
     if ctx.host_if_bound().is_none() {
@@ -254,23 +260,23 @@ fn script_get_cross_origin(
         CROSS_ORIGIN_INVALID_DEFAULT,
     )
 }
-fn script_set_cross_origin(
+fn script_set_cross_origin<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_script_receiver(ctx, this, "crossOrigin")? else {
+    let Some(entity) = script_receiver::<SVG>(ctx, this, "crossOrigin")? else {
         return Ok(JsValue::Undefined);
     };
     super::html_hyperlink_mixin::set_cross_origin(ctx, entity, args)
 }
 
-fn script_get_referrer_policy(
+fn script_get_referrer_policy<const SVG: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, super::super::value::VmError> {
-    let Some(entity) = require_script_receiver(ctx, this, "referrerPolicy")? else {
+    let Some(entity) = script_receiver::<SVG>(ctx, this, "referrerPolicy")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
     if ctx.host_if_bound().is_none() {
