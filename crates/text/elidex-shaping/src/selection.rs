@@ -23,7 +23,7 @@ fn private(c: char) -> bool {
 
 // CSS Fonts 4 §5.3. A cmap match for the components of an emoji ZWJ sequence
 // can still precede a font with a ligature for the complete sequence.
-fn coverage(face: &Face<'_>, cluster: &str) -> usize {
+fn coverage(face: &rustybuzz::ttf_parser::Face<'_>, cluster: &str) -> usize {
     let mut base = None;
     for (offset, c) in cluster.char_indices() {
         if CodePointSetData::new::<VariationSelector>().contains(c) {
@@ -237,18 +237,19 @@ impl Segment<'_> {
             if first.is_some() && !clusters.iter().any(|c| c.may_match(self.db, id, named)) {
                 return;
             }
-            let _ = self.db.probe_face_data(id, |data, index| {
-                let Some(face) = Face::from_slice(data, index) else {
+            if first.is_none() {
+                // The first available face supplies metrics even for empty text.
+                let Some(metrics) = self.db.font_metrics(id, self.size) else {
                     return;
                 };
-                if first.is_none() {
-                    *first = FontMetrics::from_face(&face, self.size).map(|metrics| (id, metrics));
-                }
+                *first = Some((id, metrics));
+            }
+            let _ = self.db.probe_face(id, |face| {
                 for c in clusters {
                     if c.complete() || (c.named_only && !named) {
                         continue;
                     }
-                    let n = coverage(&face, c.text);
+                    let n = coverage(face, c.text);
                     if n > c.covered {
                         c.best = Some(id);
                         c.covered = n;
@@ -305,30 +306,21 @@ impl Segment<'_> {
             });
             count += 1;
         }
-        Some((first, metrics, self.shape_selected(first, by_face, count)?))
+        Some((first, metrics, self.shape_selected(by_face, count)?))
     }
 
     fn shape_selected(
         &self,
-        first: FontId,
         by_face: HashMap<FontId, Vec<Span>>,
         count: usize,
     ) -> Option<Vec<ShapedRun>> {
-        // The first available face supplies metrics even if no span uses
-        // it (e.g. empty text). Only retain files that were selected.
-        if !by_face.contains_key(&first) {
-            self.db.font_file(first)?;
-        }
-        // Borrow file data once per selected face for all its final spans.
+        // Only the run-local copy gets a pixels-per-em setting.
         let mut runs: Vec<_> = (0..count).map(|_| None).collect();
         for (id, spans) in by_face {
-            self.db.with_face_data(id, |data, index| {
-                let mut face = Face::from_slice(data, index)?;
-                for span in spans {
-                    runs[span.order] = Some(self.shape(&mut face, id, span.range, span.missing)?);
-                }
-                Some(())
-            })??;
+            let mut face = self.db.face(id)?.clone();
+            for span in spans {
+                runs[span.order] = Some(self.shape(&mut face, id, span.range, span.missing)?);
+            }
         }
         if self.direction == Direction::RightToLeft {
             runs.reverse();
