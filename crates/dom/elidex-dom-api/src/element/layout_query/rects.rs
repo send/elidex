@@ -11,24 +11,18 @@ use elidex_plugin::{transform_math::apply_affine, Point};
 type ClientRect = [f64; 4];
 
 fn project(matrix: &[f64; 6], rect: Rect) -> ClientRect {
-    let Point { x, y } = rect.origin.to_f64();
-    let right = x + f64::from(rect.size.width);
-    let bottom = y + f64::from(rect.size.height);
-    let mut bounds = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    for (u, v) in [(x, y), (right, y), (x, bottom), (right, bottom)] {
-        let p = apply_affine(matrix, Point::new(u, v));
-        bounds[0] = bounds[0].min(p.x);
-        bounds[1] = bounds[1].min(p.y);
-        bounds[2] = bounds[2].max(p.x);
-        bounds[3] = bounds[3].max(p.y);
-    }
-    let [left, top, right, bottom] = bounds;
-    [left, top, right - left, bottom - top]
+    // Project the two edge vectors separately. Computing a span from
+    // translated endpoints loses small sizes at large viewport offsets.
+    let Point { x, y } = apply_affine(matrix, rect.origin.to_f64());
+    let [a, b, c, d, _, _] = *matrix;
+    let (w, h) = (f64::from(rect.size.width), f64::from(rect.size.height));
+    let span = |origin: f64, first: f64, second: f64| {
+        let low = first.min(0.) + second.min(0.);
+        (origin + low, first.abs() + second.abs())
+    };
+    let (left, width) = span(x, a * w, c * h);
+    let (top, height) = span(y, b * w, d * h);
+    [left, top, width, height]
 }
 
 fn client_rects(dom: &EcsDom, entity: Entity) -> Vec<ClientRect> {
@@ -58,21 +52,17 @@ pub fn bounding_client_rect(dom: &EcsDom, entity: Entity) -> [f64; 4] {
     if rects.iter().all(|r| r[2] == 0. || r[3] == 0.) {
         return rects.first().copied().unwrap_or_default();
     }
-    let [mut left, mut top, mut right, mut bottom] = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    for [x, y, w, h] in rects {
-        if w != 0. || h != 0. {
-            left = left.min(x);
-            top = top.min(y);
-            right = right.max(x + w);
-            bottom = bottom.max(y + h);
-        }
-    }
-    [left, top, right - left, bottom - top]
+    let boxes = rects.iter().filter(|r| r[2] != 0. || r[3] != 0.);
+    let (left, top) = boxes
+        .clone()
+        .fold((f64::INFINITY, f64::INFINITY), |(x, y), r| {
+            (x.min(r[0]), y.min(r[1]))
+        });
+    // Measure the union relative to its origin for the same reason.
+    let (width, height) = boxes.fold((0_f64, 0_f64), |(w, h), &[x, y, dx, dy]| {
+        (w.max((x - left) + dx), h.max((y - top) + dy))
+    });
+    [left, top, width, height]
 }
 
 pub(super) fn encode([x, y, w, h]: ClientRect) -> String {

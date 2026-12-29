@@ -644,3 +644,46 @@ fn each_fragment_is_transformed_before_the_union() {
         JsValue::String("-2,0,5,12".into())
     );
 }
+
+#[test]
+fn large_translation_preserves_single_and_multiline_widths() {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(parent, child));
+    let style = ComputedStyle {
+        display: Display::Block,
+        has_transform: true,
+        transform: vec![elidex_plugin::TransformFunction::Matrix([
+            1., 0., 0., 1., 1e20, 0.,
+        ])],
+        ..Default::default()
+    };
+    dom.world_mut().insert_one(parent, style).unwrap();
+    dom.screen_layout_pass(|d| {
+        let lb = LayoutBox {
+            content: Rect::new(0., 0., 10., 12.),
+            ..Default::default()
+        };
+        assert!(d.put_output(parent, lb, elidex_ecs::Placement::Definitive));
+        let lines = InlineClientRects(vec![Rect::new(0., 0., 4., 5.), Rect::new(0., 7., 8., 5.)]);
+        assert!(d.put_output(child, lines, elidex_ecs::Placement::Definitive));
+    });
+    let session = &mut SessionCore::new();
+    let x = "100000000000000000000";
+    for (node, fragments, width) in [
+        (parent, format!("{x},0,10,12"), 10),
+        (child, format!("{x},0,4,5\n{x},7,8,5"), 8),
+    ] {
+        assert_eq!(
+            GetClientRects.invoke(node, &[], session, &mut dom).unwrap(),
+            JsValue::String(fragments.into())
+        );
+        assert_eq!(
+            GetBoundingClientRect
+                .invoke(node, &[], session, &mut dom)
+                .unwrap(),
+            JsValue::String(format!("{x},0,{width},12").into())
+        );
+    }
+}

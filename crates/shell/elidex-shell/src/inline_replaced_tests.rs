@@ -414,3 +414,20 @@ fn bounding_rect_uses_the_css_boxes_available_for_svg_and_tables() {
         "25"
     );
 }
+
+#[test]
+fn large_translation_preserves_bounding_rect_sizes() {
+    let mut p = page(
+        "<div id=d></div><div id=p><span id=x>a<br>long</span></div><div><span id=y>a<br>long</span></div>",
+        "#d,#p{transform:matrix(1,0,0,1,1e20,0)}#d{width:10px;height:10px}",
+        &[],
+    );
+    assert_eq!(
+        read(
+            &mut p,
+            "document.getElementById('d').getBoundingClientRect().width"
+        ),
+        "10"
+    );
+    assert_eq!(read(&mut p, "((w)=>w('x')===w('y') && w('y')>0)(id=>document.getElementById(id).getBoundingClientRect().width)"),"true");
+}
