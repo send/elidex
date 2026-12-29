@@ -65,6 +65,12 @@ struct Demand {
 
 type Key = (Entity, Slot);
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Visited {
+    Source(Entity, Kind),
+    Layer(Entity, Slot),
+}
+
 // The last verified layer is local to this read of the computed styles.
 // Both allocations stay alive, including while a generated box is replaced.
 struct Verified {
@@ -122,25 +128,33 @@ impl EcsDom {
         document: Entity,
         sites: impl IntoIterator<Item = (Entity, usize)>,
     ) -> BackgroundChanges {
-        self.select_background_layers(document, sites, true)
+        self.select_background_layers(document, sites, None)
     }
 
-    /// Update only the slots actually visited by an incomplete screen pass.
+    /// Update the visited slots and all layers of each fully checked source.
     /// Absence from that list does not mean the last consumer left.
     #[must_use]
     pub fn reconcile_visited_backgrounds(
         &mut self,
         document: Entity,
         sites: impl IntoIterator<Item = (Entity, usize)>,
+        checked: &[Entity],
     ) -> BackgroundChanges {
-        self.select_background_layers(document, sites, false)
+        let visited = checked
+            .iter()
+            .map(|&source| {
+                let (origin, kind) = self.background_origin(source);
+                Visited::Source(origin, kind)
+            })
+            .collect();
+        self.select_background_layers(document, sites, Some(visited))
     }
 
     fn select_background_layers(
         &mut self,
         document: Entity,
         sites: impl IntoIterator<Item = (Entity, usize)>,
-        complete: bool,
+        mut visited: Option<super::HashSet<Visited>>,
     ) -> BackgroundChanges {
         let sites = sites.into_iter();
         if sites.size_hint().1 == Some(0) && self.world().get::<&DocumentImages>(document).is_err()
@@ -148,7 +162,6 @@ impl EcsDom {
             return BackgroundChanges::default();
         }
         let visit = Arc::new(());
-        let mut visited = (!complete).then(super::HashSet::new);
         let mut rebound = false;
         let mut demand = Vec::new();
         {
@@ -167,7 +180,7 @@ impl EcsDom {
                     continue;
                 }
                 if let Some(keys) = &mut visited {
-                    keys.insert((origin, slot));
+                    keys.insert(Visited::Layer(origin, slot));
                 }
                 let Some(style) = view.get(source) else {
                     continue;
@@ -308,7 +321,7 @@ impl EcsDom {
         demand: Vec<Demand>,
         only: Option<(Entity, Kind)>,
         visit: &Arc<()>,
-        visited: Option<&super::HashSet<Key>>,
+        visited: Option<&super::HashSet<Visited>>,
     ) -> BackgroundChanges {
         let mut changes = BackgroundChanges::default();
         // Exact matches are already marked. Pair the others one-to-one
@@ -319,7 +332,10 @@ impl EcsDom {
             for (&slot, binding) in &layers.0 {
                 if binding.attempt.document != document
                     || Arc::ptr_eq(&binding.visit, visit)
-                    || visited.is_some_and(|keys| !keys.contains(&(origin, slot)))
+                    || visited.is_some_and(|keys| {
+                        !keys.contains(&Visited::Source(origin, slot.0))
+                            && !keys.contains(&Visited::Layer(origin, slot))
+                    })
                     || only.is_some_and(|key| key != (origin, slot.0))
                 {
                     continue;

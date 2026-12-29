@@ -66,6 +66,7 @@ pub(crate) fn emit_background(
     }
 
     // CSS Backgrounds 3 §2.1: paint back to front without renumbering URL slots.
+    layers.checked_all();
     if style.background_lists.is_none() {
         return;
     }

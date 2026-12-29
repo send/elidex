@@ -55,6 +55,7 @@ pub(super) fn paint(
             color,
         });
     }
+    let mut checked_all = true;
     if images {
         // §2.11.1–2: keep the source's layer indices and resources, but
         // position on the root and paint across the entire visible canvas.
@@ -85,6 +86,7 @@ pub(super) fn paint(
             } else if let Some(area) = &root_box {
                 (area, canvas, scroll)
             } else {
+                checked_all = false;
                 continue;
             };
             layers.record(i, &layer);
@@ -108,6 +110,9 @@ pub(super) fn paint(
                 dl.push(DisplayItem::PopScrollOffset);
             }
         }
+    }
+    if checked_all {
+        layers.checked_all();
     }
     Some(source)
 }

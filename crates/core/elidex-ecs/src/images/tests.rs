@@ -604,12 +604,12 @@ fn visited_slots_replace_pixels_without_releasing_absent_slots() {
     let a = "https://example.test/a";
     let b = "https://example.test/b";
     background(&mut dom, row, &[a, b]);
-    let first = dom.reconcile_visited_backgrounds(doc, [(row, 0), (row, 1)]);
+    let first = dom.reconcile_visited_backgrounds(doc, [(row, 0), (row, 1)], &[row]);
     assert_eq!(first.pending.len(), 2);
     dom.complete_image(&first.pending[0].0, Some(picture(1)));
     assert!(dom.background_source(row).image(0).is_some());
     background(&mut dom, row, &["https://example.test/c", b]);
-    let changed = dom.reconcile_visited_backgrounds(doc, [(row, 0)]);
+    let changed = dom.reconcile_visited_backgrounds(doc, [(row, 0)], &[]);
     assert!(changed.repaint && changed.released.is_empty());
     assert_eq!(changed.pending.len(), 1);
     assert!(dom.background_source(row).image(0).is_none());

@@ -682,3 +682,56 @@ fn child_pixel_turn_selects_the_second_image() {
     assert_eq!(before, SCREEN_PASSES.get());
     assert_both_images(&in_process_entry(&state).pipeline);
 }
+
+fn requests_after_image_changes(values: &[&str]) -> Vec<usize> {
+    use elidex_render::DisplayItem;
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=x></div><div>next</div>",
+        "#x { height:20px; background-color:red }",
+    );
+    let p = &mut state.pipeline;
+    p.backgrounds = Some(Box::default());
+    let mut counts = Vec::new();
+    for value in values {
+        assert!(p
+            .eval_script(&format!(
+                "document.getElementById('x').style.setProperty('background-image','{value}')"
+            ))
+            .outcome
+            .is_ok());
+        p.refresh_background_layout();
+        for skip in 0..64 {
+            with_rendering_space(skip, 0, || p.rebuild_screen_list());
+            if p.display_list.iter().any(|item| matches!(item, DisplayItem::SolidRect { color, .. } if *color == elidex_plugin::CssColor::RED)) {
+                break;
+            }
+        }
+        assert!(!p.background_current());
+        p.select_backgrounds();
+        let requests = p.backgrounds.as_mut().unwrap();
+        counts.push(usize::from(requests.busy()));
+        requests.step(&mut p.dom, &p.network_handle);
+        assert!(!requests.busy());
+    }
+    counts
+}
+
+#[test]
+fn restoring_a_removed_background_retries_it() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(&[image, "none", image]),
+        [1, 0, 1]
+    );
+}
+
+#[test]
+fn moving_a_background_keeps_its_attempt() {
+    let image = "url(https://example.test/a)";
+    assert_eq!(
+        requests_after_image_changes(&[image, &format!("none,{image}")]),
+        [1, 0]
+    );
+}

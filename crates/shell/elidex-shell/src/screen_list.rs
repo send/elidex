@@ -75,7 +75,7 @@ impl PipelineResult {
         let Some(generation) = self.dom.published_screen_generation() else {
             return;
         };
-        let Some(sites) = frame.sites.visited_sites(generation) else {
+        let Some((sites, checked)) = frame.sites.visited_sites(generation) else {
             return;
         };
         let complete = frame.sites.sites(generation).is_some();
@@ -87,7 +87,8 @@ impl PipelineResult {
         let changes = if complete {
             self.dom.reconcile_backgrounds(self.document, slots)
         } else {
-            self.dom.reconcile_visited_backgrounds(self.document, slots)
+            self.dom
+                .reconcile_visited_backgrounds(self.document, slots, checked)
         };
         let repaint = changes.repaint;
         requests.update(changes);
