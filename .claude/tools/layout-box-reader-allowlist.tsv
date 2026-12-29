@@ -84,6 +84,7 @@ import	crates/dom/elidex-a11y/src/tree.rs	use elidex_plugin::LayoutBox;
 pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.get::<&LayoutBox>(entity)
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	LayoutBox {
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	let lb = LayoutBox {
+import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::BoxModel;
 import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
 producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};

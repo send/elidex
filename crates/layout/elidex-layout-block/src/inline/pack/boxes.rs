@@ -101,6 +101,7 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             layout_generation,
         };
         dom.put_output(*entity, lb, placement);
+        dom.put_output(*entity, elidex_ecs::NonAtomicInlineBox, placement);
         if let Some(laid_out) = &mut laid_out {
             laid_out.push(*entity);
         }

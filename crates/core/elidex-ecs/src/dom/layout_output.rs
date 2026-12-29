@@ -18,7 +18,7 @@ use hecs::Entity;
 
 use super::tree::CheckedPrefix;
 use super::EcsDom;
-use crate::components::{ColumnFlowSlice, InColumn, InlineFlow};
+use crate::components::{ColumnFlowSlice, InColumn, InlineFlow, NonAtomicInlineBox};
 
 /// What a write, a move or a removal of layout output is part of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +66,10 @@ impl LayoutOutput for MulticolInfo {
     const BIT: u8 = 1 << 5;
 }
 
+impl LayoutOutput for NonAtomicInlineBox {
+    const BIT: u8 = 1 << 6;
+}
+
 /// What the sweep and the list of component types need of one type of output.
 struct OutputType {
     id: fn() -> TypeId,
@@ -84,13 +88,14 @@ impl OutputType {
 /// Every type with an `impl LayoutOutput`. One that is missing here is not in
 /// [`layout_output_types`], where the test `layout_output_census` of `elidex-layout` looks for
 /// what layout leaves on nodes.
-const OUTPUT_TYPES: [OutputType; 6] = [
+const OUTPUT_TYPES: [OutputType; 7] = [
     OutputType::of::<LayoutBox>(),
     OutputType::of::<InlineClientRects>(),
     OutputType::of::<InlineFlow>(),
     OutputType::of::<ColumnFlowSlice>(),
     OutputType::of::<InColumn>(),
     OutputType::of::<MulticolInfo>(),
+    OutputType::of::<NonAtomicInlineBox>(),
 ];
 
 /// The component types that a layout pass may leave on a node: its output, the stamp, and the
@@ -457,8 +462,9 @@ mod tests {
             ColumnFlowSlice::BIT,
             InColumn::BIT,
             MulticolInfo::BIT,
+            NonAtomicInlineBox::BIT,
         ];
-        assert_eq!(bits.iter().fold(0, |all, bit| all | bit).count_ones(), 6);
+        assert_eq!(bits.iter().fold(0, |all, bit| all | bit).count_ones(), 7);
         assert!(bits.iter().all(|bit| bit.is_power_of_two()));
     }
 

@@ -119,23 +119,17 @@ read the same principal fragment after each screen layout. Both require an exist
 target, compare its untransformed border origin in document CSS pixels before and after movement,
 and keep only the coordinates for assertions. Neither test retains a fragment across layouts.
 
-### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (4 reader sites, one family)
+### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (2 remaining raw reads)
 
-All CSSOM-View handlers in `element/layout_query.rs` source their box geometry from **four**
-`LayoutBox` reads: two helpers (`get_border_box`, `get_padding_box`) and two direct field-reads
-(`clientTop`/`clientLeft`). The handler bodies (gBCR :26, getClientRects :237, offsetW/H :68/:75,
-offsetT/L via `offset_from_parent` :384, clientW/H :122/:129, scrollW/H :161/:168, scrollIntoView
-:276) compose frames **above** these reads.
-
-| file:line | reader-kind | feeds | CLASS | slice |
+| file | reader-kind | feeds | CLASS | slice |
 |---|---|---|---|---|
-| `element/layout_query.rs:338` `get_border_box` | get<&LayoutBox> → `.border_box()` | gBCR, getClientRects fallback, offsetW/H, offsetT/L, scrollIntoView | pending-migration | C-3b |
-| `element/layout_query.rs:348` `get_padding_box` | get<&LayoutBox> → `.padding_box()` | clientW/H, scrollW/H | pending-migration | C-3b |
-| `element/layout_query.rs:138` `clientTop` | get<&LayoutBox>, field-read `lb.border.top` | clientTop | pending-migration | C-3b |
-| `element/layout_query.rs:148` `clientLeft` | get<&LayoutBox>, field-read `lb.border.left` | clientLeft | pending-migration | C-3b |
+| `element/layout_query.rs` `get_border_box` | get<&LayoutBox> → `.border_box()` | gBCR, getClientRects fallback, scrollIntoView | pending-migration | C-3b |
+| `element/layout_query.rs` `get_padding_box` | get<&LayoutBox> → `.padding_box()` | scrollW/H | pending-migration | C-3b |
 
-(`getClientRects` also reads `InlineClientRects` at :219 — the *line* source — making it two-source,
-seed 3. `offsetParent` :108 and `scrollTop/Left` :175/:185 read no `LayoutBox`; not listed.)
+`client*` uses the principal screen fragment and the host viewport for the standards root.
+`offset*` uses screen fragments and the line rectangles, with the first border/padding edges for
+coordinates and the union for dimensions. The `BoxModel` import serves projected fragments.
+Split block descendants remain open (axis 6). `getClientRects` still has a line source (seed 3).
 
 ### `elidex-a11y` + `elidex-layout` (hit-test) + flex·grid·inline baseline → **C-3c** (3 store readers, 3 migrated)
 
@@ -283,9 +277,9 @@ writes; see plan §2 for what it does and does not bound.
 The eight axes (memo §4): 1 frame · 2 phase · 3 boxless · 4 source-vs-routing · 5 reduction ·
 6 home+shape · 7 identity/lifetime · 8 transform-basis.
 
-### C-3b — CSSOM-View family (`layout_query.rs` :338/:348/:138/:148)
+### C-3b — CSSOM-View family (`layout_query.rs`)
 
-1. **frame** — MIXED, composed *above* the four reads: gBCR/getClientRects = doc-space **−
+1. **frame** — MIXED, composed in the handlers: gBCR/getClientRects = doc-space **−
    `accumulated_scroll_offset`** (viewport, `:30`/`:215`); offsetT/L = **offsetParent-relative**, no
    scroll term (`:384`); client*/scroll*/clientTop/Left = frame-agnostic border-width / padding-size.
    The reads yield doc-space border/padding boxes; do **not** pin the whole family to "subtract
@@ -302,10 +296,10 @@ The eight axes (memo §4): 1 frame · 2 phase · 3 boxless · 4 source-vs-routin
 5. **reduction** — gBCR = **union** (spec 4-step get-the-bounding-box, built ON `union_border_boxes`,
    NOT reusing it); getClientRects = **per-fragment**; offsetW/H = **union + cross-entity** (cssom-view
    §7 also unions block-level *descendant* fragments — see axis 6); client*/clientTop/Left = **first**
-   (border widths of the principal box); scrollIntoView = **first** (target box).
+   (computed border widths when a principal box exists); scrollIntoView = **first** (target box).
 6. **home+shape** — `elidex-dom-api` (C-3b directly depends on it). Mostly **per-entity**; **`offsetWidth/Height`
    is CROSS-ENTITY** (aggregates descendant block-level boxes) — `union_border_boxes(entity)` alone
-   cannot express it; C-3b's offset algorithm aggregates over the low per-entity fold. scrollIntoView
+   cannot express it; the current offset algorithm lacks split block descendants. scrollIntoView
    shares its target-resolution with shell URL-fragment nav (seed 9).
 7. **identity/lifetime** — no retained store handle; each handler returns a scalar/string immediately.
 8. **transform-basis** — SPLIT: gBCR/getClientRects contract is **painted (post-transform)** (cssom-view
@@ -637,7 +631,7 @@ read-back here — it reports the write rather than inferring it, and it adds no
 account for. They are deliberately NOT counted in the consumer tally below, which counts
 consumer *reads*.
 
-**Pending-migration consumer readers: 43 non-test sites** → C-3b (4), C-3c (6), C-3d (7), C-3e (26).
+**Pending-migration consumer readers: 41 non-test sites** → C-3b (2), C-3c (6), C-3d (7), C-3e (26).
 (C-3e's 26 sites live in 18 table rows: `form.rs` is one row for 8 sites and `builder/mod.rs:482`+`:998`
 one row for 2 — the allowlist collapses each group to a single `(path, content)` key, so ROWS and SITES
 differ by construction. See "Counting basis".)
