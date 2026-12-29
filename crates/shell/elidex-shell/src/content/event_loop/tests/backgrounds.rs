@@ -286,3 +286,54 @@ fn live_background_reuses_selection_until_a_release() {
         .dom
         .has_background_releases(state.pipeline.document));
 }
+
+fn live_child_page() -> (ContentState, crate::content::test_support::Browser) {
+    use crate::content::test_support::{base, build_test_content_state_with_url, send, serve_page};
+    let (mut state, browser) = build_test_content_state_with_url("", base());
+    state.nav_controller.push(base());
+    let next = base().join("with-frame").unwrap();
+    serve_page(
+        &mut state,
+        &next,
+        r#"<iframe id="frame" srcdoc="<div style='height:20px;background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==)'></div>"></iframe>"#,
+    );
+    send(&mut state, BrowserToContent::Navigate(next));
+    crate::content::test_support::fire_frame_loads(&mut state);
+    state.update_documents();
+    state.send_picture();
+    drain_browser(&browser);
+    (state, browser)
+}
+
+#[test]
+fn live_child_background_wakes_and_ships_only_child_pixels() {
+    use crate::content::test_support::{in_process_entry, sent};
+    let _off = check_off();
+    let (mut state, browser) = live_child_page();
+    let busy = |s: &ContentState| {
+        in_process_entry(s)
+            .pipeline
+            .backgrounds
+            .as_ref()
+            .expect("registered child")
+            .busy()
+    };
+    assert!(busy(&state));
+    let start = Instant::now();
+    let mut last = start;
+    assert!(idle_wait_timeout(&mut state, last, start).is_zero());
+    let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
+    while busy(&state) {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue());
+    }
+    assert_eq!(last, start);
+    assert_eq!(before, (SCREEN_PASSES.get(), SNAPSHOTS.get()));
+    let pictures = sent(&browser);
+    assert_eq!(pictures.len(), 1);
+    assert!(pictures[0].page.is_none());
+    let [(_, elidex_render::FrameChange::Shows(list))] = &pictures[0].frames[..] else {
+        panic!("expected one frame")
+    };
+    assert!(list.iter().any(|item|matches!(item,elidex_render::DisplayItem::Image{pixels,..} if pixels.data()==[255,0,0,255])));
+}
