@@ -66,11 +66,11 @@ impl ContentState {
     /// The wait is *pause* (HTML §8.1.7.3): this thread runs no task and handles no message.
     /// Frame threads can be held meanwhile ([`FramesAsked`]), so there is no script here and
     /// no wait for a frame thread. The rendering that comes first (step 3) is therefore the
-    /// paint alone, and the next turn renders in full ([`ContentState::render_owed`]).
+    /// paint alone, and an update stays due: a paint is none.
     #[must_use]
     pub(super) fn ask_user(&mut self, purpose: UnloadPurpose) -> bool {
         self.paint();
-        self.render_owed = true;
+        self.pipeline.update_due = true;
         self.send_picture();
         let _reads_nothing = self.iframes.stop_reading();
         let (answer, answered) = crossbeam_channel::bounded(1);

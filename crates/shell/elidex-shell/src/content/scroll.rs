@@ -59,6 +59,7 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
         // without the echo `scrollX`/`scrollY` and `getBoundingClientRect`
         // would stay stale after user wheel scrolling until an unrelated render.
         state.echo_viewport_scroll();
+        state.wheel_scrolled = true;
         let new_offset = state.viewport_scroll.scroll_offset;
         state.pipeline.scroll_offset = new_offset;
         // `build_display_list_with_scroll` only emits the
@@ -418,7 +419,7 @@ mod tests {
     fn height_after(html: &str, script: &str) -> f32 {
         let (mut state, _browser) = build_test_content_state(html, PAGE_CSS);
         run(&mut state, script);
-        state.re_render();
+        state.page_changed();
         super::screen_content_extent(&state.pipeline.dom).height
     }
 
@@ -438,7 +439,7 @@ mod tests {
             "<html><body><div></div></body></html>",
             "html { height: 100px } body { margin: 0; background-image: linear-gradient(red,blue),linear-gradient(blue,red); background-size: 4px 4px; background-attachment: fixed, scroll } div { height: 5000px }",
         );
-        state.re_render();
+        state.page_changed();
         for delta in [13., 47., 10000.] {
             super::handle_wheel(&mut state, Vector::new(0., delta), Point::new(5., 5.));
             let offset = state.viewport_scroll.scroll_offset;
@@ -471,7 +472,7 @@ mod tests {
         let (mut state, _browser) =
             build_test_content_state("<div></div><div id=last></div>", PAGE_CSS);
         run(&mut state, "scrollTo(0, 10000)");
-        state.re_render();
+        state.page_changed();
         let max = 1200.0 - state.pipeline.viewport.height;
         assert!(max > 0.0);
         assert!((state.viewport_scroll.scroll_offset.y - max).abs() < f32::EPSILON);
@@ -479,7 +480,7 @@ mod tests {
             &mut state,
             "window.kept = document.getElementById('last'); kept.remove()",
         );
-        state.re_render();
+        state.page_changed();
         assert!(state.viewport_scroll.scroll_offset.y.abs() < f32::EPSILON);
         run(&mut state, "if (scrollY !== 0) throw Error(scrollY)");
     }

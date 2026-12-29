@@ -9,18 +9,21 @@ pub(crate) fn ticks(measure: bool) -> [(u64, u64, bool); 2] {
     let version = |p: &crate::PipelineResult| p.dom.inclusive_descendants_version(p.document);
     let readings = std::array::from_fn(|_| {
         let before = version(&state.pipeline);
-        state.re_render();
+        state.page_changed();
         if measure {
             crate::render_constructs_effects::produced(&state.pipeline, "p");
         }
         let after = version(&state.pipeline);
-        (before, after, after == state.last_render_dom_version)
+        (before, after, Some(after) == state.pipeline.listed_version)
     });
     eval(
         &mut state.pipeline,
         "document.body.appendChild(document.createTextNode('z'))",
     );
-    assert_ne!(version(&state.pipeline), state.last_render_dom_version);
+    assert_ne!(
+        Some(version(&state.pipeline)),
+        state.pipeline.listed_version
+    );
     readings
 }
 
@@ -29,7 +32,7 @@ pub(crate) fn input(click: bool) {
         "<main id='main'><p id='p' tabindex='0'></p></main>",
         &fixture_css("body,p{margin:0}p::before{content:'x';font-size:20px;line-height:24px}"),
     );
-    state.re_render();
+    state.page_changed();
     let point = Point::new(4., 10.);
     if click {
         event_handlers::handle_click(

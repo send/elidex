@@ -26,7 +26,7 @@ use elidex_script_session::HostDriver;
 
 use super::test_support::{
     base, build_test_content_state_with_url, count_pictures, drain_browser,
-    seed_same_document_pair, take_sends,
+    seed_same_document_pair, take_send_calls,
 };
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
@@ -221,7 +221,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
         state.traversal_queue().has_pending_traversal(),
         "Turn-1 back() left queued (no Phase-2 pump)"
     );
-    take_sends(&mut state);
+    take_send_calls(&mut state);
 
     // Turn 2: a link handler runs location.assign('/c') while the Turn-1 traversal
     // is still queued. Phase 1c drains-and-discards /c; the suppression predicate
@@ -236,7 +236,7 @@ fn cross_turn_pending_traversal_suppresses_turn2_default_and_nav() {
         "the still-pending cross-turn traversal suppresses the Turn-2 link default (E1)"
     );
     assert_eq!(
-        take_sends(&mut state),
+        take_send_calls(&mut state),
         0,
         "the Turn-2 /c nav was drain-and-discarded (no pre-send display list)"
     );
@@ -357,7 +357,7 @@ fn stacked_back_back_second_traversal_is_a_noop() {
         Some("https://example.com/a"),
         "Phase 1 only enqueued (cursor unmoved on /a)"
     );
-    take_sends(&mut state);
+    take_send_calls(&mut state);
 
     // Phase 2: the 1st back applies (same-document, /a → base, ships ONE frame); the
     // 2nd back re-peeks from base, finds no prior entry → a NO-OP that ships nothing.
@@ -372,7 +372,7 @@ fn stacked_back_back_second_traversal_is_a_noop() {
         "landed on base — the 1st back applied, the 2nd was absorbed as a no-op"
     );
     assert_eq!(
-        take_sends(&mut state),
+        take_send_calls(&mut state),
         1,
         "exactly ONE frame ships: the 1st same-document apply; the 2nd no-op ships nothing"
     );
@@ -404,7 +404,7 @@ fn click_ships_mutated_frame_when_default_suppressed_by_pending_traversal() {
         base(),
     );
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a → back() in-range
-    state.re_render();
+    state.page_changed();
     drain_browser(&browser);
 
     super::event_handlers::handle_click(&mut state, &click_at(50.0, 50.0));
@@ -442,7 +442,7 @@ fn pump_turn_applies_enqueued_traversal_on_a_later_turn() {
         base(),
     );
     seed_same_document_pair(&mut state); // [base, /a], cursor on /a → back() in-range
-    state.re_render();
+    state.page_changed();
     drain_browser(&browser);
     let mut last_frame = std::time::Instant::now();
 
