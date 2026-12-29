@@ -183,6 +183,9 @@ impl FontDatabase {
     /// font collection. Returns `None` for an invalid ID or unreadable file.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
+        // Tests also detect shaping paths that bypass the prepared face.
+        #[cfg(test)]
+        READS.with_borrow_mut(|ids| ids.push(id));
         let (data, index) = self.font_file(id)?;
         Some(f(data, index))
     }

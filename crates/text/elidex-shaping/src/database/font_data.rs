@@ -23,7 +23,7 @@ self_cell::self_cell! {
 
 #[cfg(test)]
 thread_local! {
-    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PARSES: std::cell::RefCell<Vec<fontdb::ID>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 struct Entry {
@@ -94,12 +94,23 @@ impl FontFiles {
 
     pub(super) fn selected(&self, id: fontdb::ID) -> Option<&Face<'_>> {
         let entry = self.slot_of.get(&id)?;
+        let slot = &self.slots[entry.file];
+        // A readable but malformed candidate was never selected. Check its
+        // tables before publishing the file. A concurrent reader of any
+        // collection index may have published another snapshot first.
+        if slot.blob.get().is_none() {
+            let candidate = slot.read(id);
+            if let Some(blob) = &candidate {
+                rustybuzz::ttf_parser::Face::parse(blob.data(), entry.index).ok()?;
+            }
+            let _ = slot.blob.set(candidate);
+        }
         let parsed = entry.face.get_or_init(|| {
-            let (blob, index) = self.get(id)?;
+            let blob = slot.blob.get()?.as_ref()?;
             #[cfg(test)]
-            PARSES.set(PARSES.get() + 1);
+            PARSES.with_borrow_mut(|ids| ids.push(id));
             ParsedFace::try_new(blob.clone(), |owner| {
-                Face::from_slice(owner.data(), index).ok_or(())
+                Face::from_slice(owner.data(), entry.index).ok_or(())
             })
             .ok()
         });
@@ -138,15 +149,23 @@ impl FontFiles {
     pub(super) fn get(&self, id: fontdb::ID) -> Option<(&Blob<u8>, u32)> {
         let entry = self.slot_of.get(&id)?;
         let slot = &self.slots[entry.file];
-        let blob = slot.blob.get_or_init(|| match &slot.origin {
+        let blob = slot.blob.get_or_init(|| slot.read(id));
+        Some((blob.as_ref()?, entry.index))
+    }
+}
+
+impl Slot {
+    fn read(&self, id: fontdb::ID) -> Option<Blob<u8>> {
+        #[cfg(not(test))]
+        let _ = id;
+        match &self.origin {
             Origin::Path(path) => {
                 #[cfg(test)]
                 super::READS.with_borrow_mut(|ids| ids.push(id));
                 std::fs::read(path).ok().map(Blob::from)
             }
             Origin::Binary(data) => Some(Blob::new(Arc::clone(data))),
-        });
-        Some((blob.as_ref()?, entry.index))
+        }
     }
 }
 
