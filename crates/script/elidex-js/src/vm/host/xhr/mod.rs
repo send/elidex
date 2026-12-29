@@ -32,7 +32,14 @@ struct Instance {
     serial: u64,
     machine: Machine,
     response_type: String,
-    routes: HashMap<u64, elidex_net::broker::FetchId>,
+    routes: HashMap<u64, Transfer>,
+}
+
+// Fetch completion and reader completion are independent (XHR §3.5.6).
+struct Transfer {
+    key: elidex_net::broker::FetchId,
+    reading: bool,
+    done: bool,
 }
 
 impl Registry {
@@ -177,7 +184,7 @@ impl VmInner {
                     PropertyValue::Data(JsValue::Number(f64::from(
                         u8::try_from(index).expect("five states"),
                     ))),
-                    PropertyAttrs::BUILTIN,
+                    PropertyAttrs::WEBIDL_RO_PERMANENT,
                 );
             }
         }
@@ -197,7 +204,7 @@ impl VmInner {
                 proto,
                 key,
                 PropertyValue::Data(JsValue::Object(method)),
-                PropertyAttrs::METHOD,
+                PropertyAttrs::DATA,
             );
         }
         for name in [

@@ -56,8 +56,17 @@ impl Request {
             if body.text {
                 let field: String = value.iter().copied().map(char::from).collect();
                 if let Some(mut mime) = elidex_plugin::MimeType::parse(&field) {
-                    if mime.ensure_utf8_charset() {
-                        *value = mime.serialize().bytes().collect();
+                    // XHR §3.5.6 step 4. Preserve an absent or already UTF-8 charset.
+                    if let Some(label) = mime
+                        .parameter_mut("charset")
+                        .filter(|s| !s.eq_ignore_ascii_case("UTF-8"))
+                    {
+                        *label = "UTF-8".into();
+                        *value = mime
+                            .serialize()
+                            .chars()
+                            .map(|ch| u8::try_from(ch).expect("isomorphic header"))
+                            .collect();
                     }
                 }
             }

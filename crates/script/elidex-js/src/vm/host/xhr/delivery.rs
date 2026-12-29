@@ -53,7 +53,7 @@ impl VmInner {
     }
     fn stop_xhr(&mut self, id: ObjectId, send: u64) {
         self.cancel_xhr_timer(id, Some(send));
-        if let Some(key) = self.xhr.get(id).routes.remove(&send) {
+        if let Some(Transfer { key, .. }) = self.xhr.get(id).routes.remove(&send) {
             if self.pending_fetches.remove(&key).is_some() {
                 self.pending_fetch_cors.remove(&key);
                 if let Some(client) = self.realtime_handle() {
@@ -122,7 +122,14 @@ impl VmInner {
         };
         let (req, meta) = fetch::prepare_delivery(&NativeContext::new_call(self), net)?;
         let key = fetch::submit(self, req, meta, FetchDestination::Xhr(route));
-        self.xhr.get(id).routes.insert(send, key);
+        self.xhr.get(id).routes.insert(
+            send,
+            Transfer {
+                key,
+                reading: false,
+                done: false,
+            },
+        );
         if let Some(timer) = timer {
             self.schedule_xhr(route, timer);
         }
@@ -177,11 +184,22 @@ impl VmInner {
             return;
         }
         let now = self.xhr.now();
-        let m = &mut self.xhr.get(route.target).machine;
+        let row = self.xhr.get(route.target);
+        let transfer = row.routes.get_mut(&route.send).expect("live transfer");
+        let m = &mut row.machine;
+        if matches!(task, Task::Close(_) | Task::BodyError(_)) {
+            transfer.reading = false;
+        }
+        let release = transfer.done && !transfer.reading;
         let step = match task {
             Task::Done(_) => {
                 m.fetch_done(route.send);
-                self.discard_xhr_route(route);
+                transfer.done = true;
+                let release = !transfer.reading;
+                self.cancel_xhr_timer(route.target, Some(route.send));
+                if release {
+                    self.discard_xhr_route(route);
+                }
                 return;
             }
             Task::Chunk(_, bytes) => m.chunk(route.send, bytes.to_vec(), now),
@@ -189,6 +207,9 @@ impl VmInner {
             Task::BodyError(_) => m.body_error(route.send),
         };
         let _ = self.drive_xhr(route.target, step, None);
+        if release {
+            self.discard_xhr_route(route);
+        }
     }
 
     /// Reentrant listeners can open or send before a continuation resumes.
@@ -210,7 +231,7 @@ impl VmInner {
                 } => vm.start_xhr(id, send, request, timer)?,
                 Action::Stop(send) => vm.stop_xhr(id, send),
                 Action::Terminate(send) => {
-                    if let Some(&key) = vm.xhr.rows[&id].routes.get(&send) {
+                    if let Some(&Transfer { key, .. }) = vm.xhr.rows[&id].routes.get(&send) {
                         if let Some(client) = vm.realtime_handle() {
                             let _ = client.cancel_fetch(key);
                         }
@@ -219,6 +240,12 @@ impl VmInner {
                 Action::ReadBody(send) => {
                     if let Some((route, body)) = reply.take() {
                         debug_assert_eq!(route.send, send);
+                        vm.xhr
+                            .get(id)
+                            .routes
+                            .get_mut(&send)
+                            .expect("live reader")
+                            .reading = true;
                         if let Some(bytes) = body {
                             if !bytes.is_empty() {
                                 vm.queue_task(PendingTask::Xhr(Task::Chunk(route, bytes)));

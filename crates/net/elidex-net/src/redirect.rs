@@ -140,7 +140,7 @@ pub(crate) async fn follow_timed(
             }
         }
         // Fetch §4.5 steps 3–8. Resolve and check the scheme before the limit.
-        let Some(next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
+        let Some(mut next_url) = resolve_next_url(&request, &response, skip_ssrf)? else {
             break response;
         };
         if redirects >= max_redirects {
@@ -155,6 +155,8 @@ pub(crate) async fn follow_timed(
         if let Some((origin, cors_tainted)) = cors {
             check_cors_location(origin, cors_tainted, &next_url)?;
         }
+        // Fetch §4.5 steps 9–10 inspect the original Location before sanitizing.
+        crate::strip_url_credentials(&mut next_url);
         let crosses = !is_same_origin(&request.url, &next_url);
         // Fetch §4.5 returns to main fetch (§4.1, same-origin mode).
         if crosses && request.mode == RequestMode::SameOrigin {
