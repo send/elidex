@@ -258,7 +258,6 @@ fn media_query_list_not_exposed_in_worker_scope() {
         elidex_net::CredentialsMode::SameOrigin,
         elidex_plugin::EngineMode::BrowserCompat,
     );
-    vm.install_host_data(super::super::host_data::HostData::new());
     assert!(eval_bool(
         &mut vm,
         "typeof MediaQueryList === 'undefined' && typeof matchMedia === 'undefined' \

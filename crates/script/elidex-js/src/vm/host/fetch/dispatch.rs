@@ -100,12 +100,6 @@ fn reject_same_origin_cross_origin(
 /// "HTTP-network-or-cache fetch" step 21.1, `Append a request Cookie
 /// header`) and the Stage-4 `response_type` CORS classifier.
 ///
-/// **Dedicated-worker exception**: `run_worker_with_source` never
-/// seeds `navigation.current_url` (unlike `sw_thread`), so a
-/// dedicated worker's fetch here carries the `about:blank` opaque
-/// `"null"` origin, not its script origin (pre-existing, deferred →
-/// slot `#11-dedicated-worker-settings-origin-seed`).
-///
 /// For a sandboxed iframe (or `data:` / `about:blank`) the
 /// document origin is opaque, so the request serialises `Origin:
 /// null`, runs the all-cross-origin CORS path, and strips

@@ -92,6 +92,16 @@ impl VmInner {
         source: &str,
         muted_errors: bool,
     ) -> Result<JsValue, VmError> {
+        self.evaluate_classic_script_if(source, muted_errors, |_| true)
+    }
+
+    /// HTML §8.1.4.3 separates creating a classic script from running it.
+    pub(super) fn evaluate_classic_script_if(
+        &mut self,
+        source: &str,
+        muted_errors: bool,
+        should_run: impl FnOnce(&Self) -> bool,
+    ) -> Result<JsValue, VmError> {
         let script = self.open_script(ScriptKind::Classic { muted_errors });
         // The compile channel's kind is kept: a resource limit is not a parse
         // error (HTML §8.1.4.3 *create a classic script* steps 10-11; ECMA-262
@@ -100,7 +110,11 @@ impl VmInner {
             .map_err(VmError::from)
             .and_then(|code| {
                 let top_level = self.register_code(code);
-                self.run_top_level(top_level)
+                if should_run(self) {
+                    self.run_top_level(top_level)
+                } else {
+                    Ok(JsValue::Undefined)
+                }
             })
             .map_err(|error| error.or_script(Some(script)))
     }

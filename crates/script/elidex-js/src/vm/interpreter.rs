@@ -46,6 +46,13 @@ impl VmInner {
         muted_errors: bool,
     ) -> Result<JsValue, VmError> {
         let result = self.evaluate_classic_script(source, muted_errors);
+        self.finish_classic_script(result)
+    }
+
+    pub(super) fn finish_classic_script(
+        &mut self,
+        result: Result<JsValue, VmError>,
+    ) -> Result<JsValue, VmError> {
         // The result value crosses the drains below, which run user JS (and
         // so may collect): the root keeps it (GC safety) — the `Ok` value and
         // a thrown value (`ThrowValue`, read later through `exception_text`)

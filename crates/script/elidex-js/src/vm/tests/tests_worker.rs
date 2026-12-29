@@ -22,7 +22,13 @@ use url::Url;
 
 use super::super::host_data::HostData;
 use super::super::value::JsValue;
-use super::super::worker_thread::{run_worker, run_worker_with_source};
+use super::super::worker_thread::{run_worker, run_worker_with_source, WorkerSettings};
+
+mod settings;
+
+fn outside_origin() -> elidex_plugin::SecurityOrigin {
+    elidex_plugin::SecurityOrigin::from_url(&Url::parse(WORKER_URL).unwrap())
+}
 use super::super::Vm;
 
 pub(super) const WORKER_URL: &str = "https://example.com/app/worker.js";
@@ -485,7 +491,7 @@ fn worker_thread_round_trip_echo() {
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = function(e) { postMessage(e.data + ' pong'); };",
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -517,7 +523,7 @@ fn worker_thread_drains_pending_tasks_without_timer() {
                  fr.onload = () => postMessage(fr.result);
                  fr.readAsText(new Blob(['x']));
              };",
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -561,7 +567,7 @@ fn check_close(actions: &'static str) {
                  {actions}
              }};"
             ),
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -593,7 +599,7 @@ fn worker_thread_discards_timer_set_before_close() {
                  setTimeout(() => postMessage('late'), 0);
                  close();
              };",
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -631,7 +637,7 @@ fn worker_thread_inbound_message_origin_is_empty() {
             "self.onmessage = function(e) {
                  postMessage(typeof e.origin + ':' + (e.origin === '' ? 'empty' : e.origin));
              };",
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -664,7 +670,7 @@ fn worker_thread_accepts_sibling_network_handle() {
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "self.onmessage = function(e) { postMessage(typeof fetch); };",
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -690,7 +696,8 @@ fn worker_data_url_skips_mime_check() {
     let url = Url::parse("data:text/plain,postMessage(42);close()").unwrap();
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker(
-            &url,
+            url,
+            outside_origin(),
             String::new(),
             true,
             CredentialsMode::SameOrigin,
@@ -712,7 +719,7 @@ fn worker_thread_close_sends_closed_and_exits() {
     let handle = spawn_worker(String::new(), move |ch, closing| {
         run_worker_with_source(
             "close();",
-            &url,
+            WorkerSettings::new(url, &outside_origin()),
             String::new(),
             true,
             CredentialsMode::SameOrigin,

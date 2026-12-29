@@ -136,7 +136,8 @@ impl HostData {
         elidex_plugin::sandbox::modals_allowed(self.sandbox_flags)
     }
 
-    /// Install the document's security origin (WHATWG HTML §7.1.1).  The
+    /// Install the settings origin for a dedicated worker (HTML §10.2.6.2)
+    /// or a document (WHATWG HTML §7.1.1). For a document the
     /// embedder's load path computes it (`SecurityOrigin::from_url`, or the
     /// opaque sandbox origin via the shell's `apply_sandbox_origin`)
     /// and installs it before scripts run; [`VmInner::document_origin`](crate::vm::VmInner::document_origin)
