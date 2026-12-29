@@ -139,3 +139,75 @@ fn input_set_range_text_no_args_uses_byte_fallback_selection() {
          i.value;");
     assert_eq!(out, "cZé");
 }
+
+/// Run `script`, which leaves a control in `f`, then type `X` into the control.
+fn type_after(script: &str) -> (String, usize) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(&format!(
+        "var f = document.createElement('input'); f.id = 'f'; \
+         document.body.appendChild(f); f.value = 'aéb'; {script}"
+    ))
+    .unwrap();
+    vm.unbind();
+    let control = dom.find_by_id(doc, "f").unwrap();
+    let typed = elidex_form::apply_user_edit(&mut dom, control, |state| {
+        elidex_form::form_control_key_input_action(state, "X", "")
+    });
+    assert!(typed.unwrap().changed);
+    let state = dom
+        .world()
+        .get::<&elidex_form::FormControlState>(control)
+        .unwrap();
+    (state.value().into_owned(), state.cursor_pos())
+}
+
+/// HTML §4.10.20, "set the selection range" step 3: an empty selection sets the cursor.
+#[test]
+fn input_types_where_script_put_the_cursor() {
+    for (script, expected) in [
+        ("f.setSelectionRange(1, 1)", ("aXéb", 2)),
+        ("f.setSelectionRange(2, 1)", ("aXéb", 2)),
+        ("f.setSelectionRange(1, 2)", ("aXb", 2)),
+        ("f.setSelectionRange(1, 2, 'backward')", ("aXb", 2)),
+        // The end is still that of the value.
+        ("f.selectionStart = 1", ("aX", 2)),
+        // The start is after the new end.
+        ("f.selectionEnd = 1", ("aXéb", 2)),
+        ("f.select()", ("X", 1)),
+    ] {
+        let (value, cursor) = type_after(script);
+        assert_eq!((value.as_str(), cursor), expected, "{script}");
+    }
+}
+
+#[test]
+fn input_selection_setters_keep_the_start_before_the_end() {
+    for (script, expected) in [
+        ("i.setSelectionRange(3, 1);", "1/1/none"),
+        (
+            "i.setSelectionRange(1, 2, 'backward'); i.selectionStart = 3;",
+            "3/3/backward",
+        ),
+        (
+            "i.setSelectionRange(2, 3, 'forward'); i.selectionEnd = 1;",
+            "1/1/forward",
+        ),
+        (
+            "i.setSelectionRange(1, 3, 'backward'); i.select();",
+            "0/4/none",
+        ),
+    ] {
+        let out = run(&format!(
+            "var i = document.createElement('input'); i.value = 'café'; {script} \
+             [i.selectionStart, i.selectionEnd, i.selectionDirection].join('/');"
+        ));
+        assert_eq!(out, expected, "{script}");
+    }
+}

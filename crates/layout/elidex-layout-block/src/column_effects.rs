@@ -44,18 +44,17 @@ impl<'a> InColumns<'a> {
     }
 }
 
-/// Whether an area that is drawn with this matrix covers a point. Nothing is drawn with one that
-/// has no inverse (CSS Transforms 1 §8).
+/// If an area that is drawn with this matrix covers a point: the point in the coordinates of
+/// the area. Nothing is drawn with a matrix that has no inverse (CSS Transforms 1 §8).
 #[must_use]
-pub fn is_drawn_over(area: &Rect, matrix: [f64; 6], point: Point) -> bool {
-    if is_affine_identity(&matrix) {
-        return area.contains(point);
-    }
-    let Some(inverse) = invert_affine(matrix) else {
-        return false;
+pub fn point_in_drawn(area: &Rect, matrix: [f64; 6], point: Point) -> Option<Point> {
+    let local = if is_affine_identity(&matrix) {
+        point
+    } else {
+        let local = apply_affine(&invert_affine(matrix)?, point.to_f64());
+        local.is_finite().then(|| local.to_f32())?
     };
-    let local = apply_affine(&inverse, point.to_f64());
-    local.is_finite() && area.contains(local.to_f32())
+    area.contains(local).then_some(local)
 }
 
 /// How far a clip goes along an axis that it does not cut: finite, for the matrices. Further out
@@ -80,7 +79,7 @@ pub fn overflow_clip(style: &ComputedStyle, padding_box: Rect) -> Option<Rect> {
 /// Whether an [`overflow_clip`] that is drawn with this matrix leaves a point out.
 #[must_use]
 pub fn is_clipped_away(clip: Option<Rect>, matrix: [f64; 6], point: Point) -> bool {
-    clip.is_some_and(|clip| !is_drawn_over(&clip, matrix, point))
+    clip.is_some_and(|clip| point_in_drawn(&clip, matrix, point).is_none())
 }
 
 /// The effects of one fragment.
@@ -199,17 +198,17 @@ impl BoxEffects {
         self.fragments[index].matrix
     }
 
-    /// Whether `point` is in the border box of one of these fragments, each under its matrix
-    /// and the clips in its column.
+    /// If `point` is in the border box of one of these fragments, each under its matrix and
+    /// the clips in its column: the point in the coordinates of that border box.
     /// `outer` are the effects around the box, and `outside` is the matrix around those.
     #[must_use]
-    pub fn is_hit(
+    pub fn hit_point(
         &self,
         fragments: &[&FragmentNode],
         outer: &ColumnEffects,
         outside: [f64; 6],
         point: Point,
-    ) -> bool {
+    ) -> Option<Point> {
         let matrix = |column, own| {
             let around = if outer.is_empty() {
                 outside
@@ -221,11 +220,11 @@ impl BoxEffects {
             Some(mul_affine(around, own))
         };
         let mut pairs = fragments.iter().zip(&self.fragments);
-        pairs.any(|(node, effects)| {
+        pairs.find_map(|(node, effects)| {
             let matrix = effects
                 .matrix
                 .and_then(|own| matrix(node.fragmentainer, own));
-            matrix.is_some_and(|matrix| is_drawn_over(&node.border_box(), matrix, point))
+            point_in_drawn(&node.border_box(), matrix?, point)
         })
     }
 

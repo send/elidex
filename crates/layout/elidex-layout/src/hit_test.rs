@@ -7,7 +7,7 @@
 use elidex_ecs::containing_box::containing_nodes;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::column_effects::{
-    is_clipped_away, is_drawn_over, overflow_clip, BoxEffects, ColumnEffects, InColumns,
+    is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
 };
 use elidex_layout_block::paint_order::{collect_sc_participants, is_positioned};
 use elidex_layout_block::table_parts::is_table_row_track;
@@ -17,10 +17,13 @@ use elidex_plugin::transform_math::{
 use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
 /// Result of a hit test.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HitTestResult {
     /// The entity at the hit point (front-most in painter's order).
     pub entity: Entity,
+    /// The hit point in the coordinates of the entity's `LayoutBox`: without the scroll
+    /// and the transforms under which it is drawn.
+    pub point: Point,
 }
 
 /// Immutable query parameters for a hit test.
@@ -199,14 +202,14 @@ fn hit_test_box(
     let mut child_cumulative = ctx.cumulative;
     let mut effects = None;
     let outside = in_columns.as_ref().map(|(_, outside)| *outside);
-    let is_hit = if let (Some((InColumns::Broken(fragments), (outside, _))), Some((_, style))) =
+    let local = if let (Some((InColumns::Broken(fragments), (outside, _))), Some((_, style))) =
         (in_columns, box_and_style)
     {
         // A box that is broken over columns is hit in each fragment (css-break-3 §5.5).
         let (outer, perspective) = (&pass.columns, &ctx.perspective);
         let broken = BoxEffects::broken(dom, entity, style, &fragments, outer, perspective);
         let broken = effects.insert(broken);
-        broken.is_hit(&fragments, outer, outside, point)
+        broken.hit_point(&fragments, outer, outside, point)
     } else {
         if let Some((area, style)) = box_and_style
             .filter(|(_, style)| style.has_transform || ctx.perspective.distance.is_some())
@@ -216,7 +219,7 @@ fn hit_test_box(
             let Some(affine) = affine else { return };
             child_cumulative = mul_affine(ctx.cumulative, affine);
         }
-        border_box.is_some_and(|area| is_drawn_over(&area, child_cumulative, point))
+        border_box.and_then(|area| point_in_drawn(&area, child_cumulative, point))
     };
     if let Some((matrix, _)) = outside {
         // Without fragments its content can be in other columns than the box.
@@ -224,12 +227,12 @@ fn hit_test_box(
         effects.get_or_insert_with(open);
         child_cumulative = matrix;
     }
-    if is_hit
-        && can_be_hit(style_opt.as_deref())
-        && !is_clipped(dom, entity, &pass.missed)
-        && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
-    {
-        pass.result = Some(HitTestResult { entity });
+    if let Some(point) = local.filter(|_| {
+        can_be_hit(style_opt.as_deref())
+            && !is_clipped(dom, entity, &pass.missed)
+            && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
+    }) {
+        pass.result = Some(HitTestResult { entity, point });
     }
     let around = outside.map_or(pass.missed.len(), |(_, missed)| missed);
     pass.missed.truncate(around);
@@ -379,6 +382,10 @@ fn is_block_or_float(dom: &EcsDom, entity: Entity) -> bool {
             || s.float != elidex_plugin::Float::None
     })
 }
+
+#[cfg(test)]
+#[path = "hit_test_point_tests.rs"]
+mod point_tests;
 
 #[cfg(test)]
 mod tests;

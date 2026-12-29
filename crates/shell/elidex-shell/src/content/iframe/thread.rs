@@ -266,12 +266,6 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
         return;
     };
     pipeline.notify_user_activation();
-    // Move focus to the clicked element before dispatching the mouse events,
-    // mirroring the parent `handle_click` order (a non-focusable target blurs the
-    // current focus inside `set_focus`). Without this an OOP iframe's
-    // `activeElement` / `:focus` never tracked clicks — focus routing was the
-    // parent's job, but the OOP iframe owns its own `EcsDom`.
-    crate::content::focus::set_focus(pipeline, hit.entity);
     let mouse_init = mouse_event_init_from_click(click);
     for &event_type in click_event_types(click.button) {
         let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, hit.entity);
@@ -279,7 +273,16 @@ pub(in crate::content) fn dispatch_click_in_pipeline(
             event.cancelable = false;
         }
         event.payload = elidex_plugin::EventPayload::Mouse(mouse_init.clone());
-        pipeline.dispatch_event(&mut event);
+        let prevented = pipeline.dispatch_event(&mut event);
+        if event_type == "mousedown"
+            && crate::content::caret::follows_mousedown(pipeline, hit.entity, prevented)
+        {
+            crate::content::caret::place_on_mousedown(pipeline, &hit, click);
+            // The frame owns its own `EcsDom`, so it moves its focus itself, in the
+            // order of the parent's `handle_click` (a non-focusable target blurs the
+            // current focus inside `set_focus`).
+            crate::content::focus::set_focus(pipeline, hit.entity);
+        }
     }
 }
 

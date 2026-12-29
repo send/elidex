@@ -22,6 +22,11 @@ fn set_style(dom: &mut EcsDom, entity: Entity, display: Display) {
     let _ = dom.world_mut().insert_one(entity, style);
 }
 
+/// The front-most entity at `point`, without scroll.
+fn entity_at(dom: &EcsDom, point: Point) -> Option<Entity> {
+    hit_test(dom, point).map(|hit| hit.entity)
+}
+
 #[test]
 fn empty_dom_returns_none() {
     let dom = EcsDom::new();
@@ -46,8 +51,8 @@ fn single_box_hit() {
     let e = elem(&mut dom, "div");
     let _ = dom.append_child(doc, e);
     set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
-    let result = hit_test(&dom, Point::new(50.0, 30.0));
-    assert_eq!(result, Some(HitTestResult { entity: e }));
+    let result = entity_at(&dom, Point::new(50.0, 30.0));
+    assert_eq!(result, Some(e));
 }
 
 #[test]
@@ -63,12 +68,12 @@ fn nested_returns_innermost() {
     set_layout(&mut dom, inner, 50.0, 50.0, 50.0, 50.0);
 
     // Click inside inner.
-    let result = hit_test(&dom, Point::new(60.0, 60.0));
-    assert_eq!(result, Some(HitTestResult { entity: inner }));
+    let result = entity_at(&dom, Point::new(60.0, 60.0));
+    assert_eq!(result, Some(inner));
 
     // Click outside inner but inside outer.
-    let result = hit_test(&dom, Point::new(10.0, 10.0));
-    assert_eq!(result, Some(HitTestResult { entity: outer }));
+    let result = entity_at(&dom, Point::new(10.0, 10.0));
+    assert_eq!(result, Some(outer));
 }
 
 #[test]
@@ -87,8 +92,8 @@ fn siblings_later_wins() {
     set_layout(&mut dom, a, 0.0, 0.0, 100.0, 100.0);
     set_layout(&mut dom, b, 50.0, 50.0, 100.0, 100.0);
 
-    let result = hit_test(&dom, Point::new(75.0, 75.0));
-    assert_eq!(result, Some(HitTestResult { entity: b }));
+    let result = entity_at(&dom, Point::new(75.0, 75.0));
+    assert_eq!(result, Some(b));
 }
 
 #[test]
@@ -105,8 +110,8 @@ fn display_none_skipped() {
     set_style(&mut dom, hidden, Display::None);
 
     // Hidden element should be skipped — parent wins.
-    let result = hit_test(&dom, Point::new(50.0, 50.0));
-    assert_eq!(result, Some(HitTestResult { entity: parent }));
+    let result = entity_at(&dom, Point::new(50.0, 50.0));
+    assert_eq!(result, Some(parent));
 }
 
 #[test]
@@ -118,17 +123,11 @@ fn edge_exact_hit() {
     set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
 
     // Exactly at top-left corner.
-    assert_eq!(
-        hit_test(&dom, Point::new(10.0, 10.0)),
-        Some(HitTestResult { entity: e })
-    );
+    assert_eq!(entity_at(&dom, Point::new(10.0, 10.0)), Some(e));
     // Exactly at bottom-right (exclusive) — miss.
     assert_eq!(hit_test(&dom, Point::new(110.0, 60.0)), None);
     // Just inside bottom-right.
-    assert_eq!(
-        hit_test(&dom, Point::new(109.99, 59.99)),
-        Some(HitTestResult { entity: e })
-    );
+    assert_eq!(entity_at(&dom, Point::new(109.99, 59.99)), Some(e));
 }
 
 #[test]
@@ -170,8 +169,8 @@ fn invisible_box_no_hit() {
         let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
         let behind = boxed(&mut dom, doc, rect, Visibility::Visible);
         let _invisible = boxed(&mut dom, doc, rect, visibility);
-        let hit = hit_test(&dom, Point::new(50.0, 50.0));
-        assert_eq!(hit, Some(HitTestResult { entity: behind }));
+        let hit = entity_at(&dom, Point::new(50.0, 50.0));
+        assert_eq!(hit, Some(behind));
     }
 }
 
@@ -184,7 +183,7 @@ fn visible_child_of_invisible_box_hit() {
     let behind = boxed(&mut dom, doc, outer, Visibility::Visible);
     let hidden = boxed(&mut dom, doc, outer, Visibility::Hidden);
     let child = boxed(&mut dom, hidden, inner, Visibility::Visible);
-    let hit = |x, y| hit_test(&dom, Point::new(x, y)).map(|hit| hit.entity);
+    let hit = |x, y| entity_at(&dom, Point::new(x, y));
     assert_eq!(hit(30.0, 30.0), Some(child));
     assert_eq!(hit(60.0, 60.0), Some(behind));
 }
@@ -197,8 +196,8 @@ fn invisible_child_of_visible_box_no_hit() {
     let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
     let parent = boxed(&mut dom, doc, rect, Visibility::Visible);
     let _child = boxed(&mut dom, parent, rect, Visibility::Hidden);
-    let hit = hit_test(&dom, Point::new(50.0, 50.0));
-    assert_eq!(hit, Some(HitTestResult { entity: parent }));
+    let hit = entity_at(&dom, Point::new(50.0, 50.0));
+    assert_eq!(hit, Some(parent));
 }
 
 /// An inline box with text, and a replaced box, in a line of a visible block.
@@ -249,8 +248,8 @@ fn invisible_inline_and_replaced_box_no_hit() {
         } else {
             block
         };
-        let hit = hit_test(&dom, bb.center());
-        assert_eq!(hit, Some(HitTestResult { entity }), "{tag} {visibility:?}");
+        let hit = entity_at(&dom, bb.center());
+        assert_eq!(hit, Some(entity), "{tag} {visibility:?}");
     }
 }
 
@@ -283,8 +282,8 @@ fn deep_nesting() {
     }
     let _ = root;
 
-    let result = hit_test(&dom, Point::new(250.0, 250.0));
-    assert_eq!(result, Some(HitTestResult { entity: deepest }));
+    let result = entity_at(&dom, Point::new(250.0, 250.0));
+    assert_eq!(result, Some(deepest));
 }
 
 #[test]
@@ -302,10 +301,7 @@ fn with_padding_and_border() {
     let _ = dom.world_mut().insert_one(e, lb);
 
     // Border box: x=10, y=10, w=80, h=80 → [10,90) × [10,90).
-    assert_eq!(
-        hit_test(&dom, Point::new(10.0, 10.0)),
-        Some(HitTestResult { entity: e })
-    );
+    assert_eq!(entity_at(&dom, Point::new(10.0, 10.0)), Some(e));
     assert_eq!(hit_test(&dom, Point::new(9.0, 9.0)), None);
 }
 
@@ -353,8 +349,9 @@ fn scroll_offset_shifts_hit() {
                 point: Point::new(110.0, 20.0),
                 scroll: Vector::new(0.0, 80.0)
             }
-        ),
-        Some(HitTestResult { entity: e })
+        )
+        .map(|hit| hit.entity),
+        Some(e)
     );
 }
 
@@ -417,8 +414,9 @@ fn fixed_ignores_scroll() {
                 point: Point::new(50.0, 25.0),
                 scroll: Vector::new(0.0, 500.0)
             }
-        ),
-        Some(HitTestResult { entity: fixed })
+        )
+        .map(|hit| hit.entity),
+        Some(fixed)
     );
 }
 
@@ -460,7 +458,7 @@ fn fixed_inside_transform_scrolls() {
             scroll: Vector::new(0.0, 200.0),
         },
     );
-    assert_eq!(result, Some(HitTestResult { entity: parent }));
+    assert_eq!(result.map(|hit| hit.entity), Some(parent));
 
     // Without scroll, (50, 25) hits the fixed child (front-most).
     let result = hit_test_with_scroll(
@@ -470,7 +468,7 @@ fn fixed_inside_transform_scrolls() {
             scroll: Vector::<f32>::ZERO,
         },
     );
-    assert_eq!(result, Some(HitTestResult { entity: fixed }));
+    assert_eq!(result.map(|hit| hit.entity), Some(fixed));
 }
 
 #[test]
@@ -512,8 +510,9 @@ fn negative_scroll_offset_clamps_hit() {
                 point: Point::new(50.0, 25.0),
                 scroll: Vector::new(-10.0, -10.0),
             }
-        ),
-        Some(HitTestResult { entity: e })
+        )
+        .map(|hit| hit.entity),
+        Some(e)
     );
 }
 
@@ -586,7 +585,7 @@ fn multiple_fixed_elements_z_order_with_scroll() {
             scroll: Vector::new(0.0, 800.0),
         },
     );
-    assert_eq!(result, Some(HitTestResult { entity: high_z }));
+    assert_eq!(result.map(|hit| hit.entity), Some(high_z));
 }
 
 #[test]
@@ -635,6 +634,6 @@ fn z_hit_test_respects_order() {
     );
 
     // high-z should win
-    let result = hit_test(&dom, Point::new(50.0, 50.0));
-    assert_eq!(result, Some(HitTestResult { entity: high }));
+    let result = entity_at(&dom, Point::new(50.0, 50.0));
+    assert_eq!(result, Some(high));
 }

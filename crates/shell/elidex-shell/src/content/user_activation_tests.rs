@@ -76,7 +76,7 @@ fn activate_all(state: &mut ContentState) {
 }
 
 /// Put the frame `#id` behind a channel whose other end the test holds.
-fn move_to_thread(
+pub(super) fn move_to_thread(
     state: &mut ContentState,
     id: &str,
 ) -> LocalChannel<IframeToBrowser, BrowserToIframe> {

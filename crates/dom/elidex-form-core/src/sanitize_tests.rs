@@ -3,6 +3,7 @@
 //! initial-parse chokepoints.
 
 use super::*;
+use crate::SelectionDirection;
 use elidex_ecs::Attributes;
 
 /// Construct a state with a raw value via direct field literal (bypassing
@@ -376,13 +377,13 @@ fn textarea_replace_selection_normalizes_newlines() {
     // (Paste / IME insertion is the carved follow-up
     // `#11-textarea-edit-path-newline-normalization`.)
     let mut s = raw_state(FormControlKind::TextArea, "ab");
-    s.set_selection(1, 1);
+    s.set_selection_range(1, 1, SelectionDirection::None);
     s.replace_selection("x\r\ny");
     assert_eq!(s.value(), "ax\nyb");
 
     // Non-textarea kinds insert verbatim (the kind gate holds).
     let mut s = raw_state(FormControlKind::TextInput, "ab");
-    s.set_selection(1, 1);
+    s.set_selection_range(1, 1, SelectionDirection::None);
     s.replace_selection("p\rq");
     assert_eq!(s.value(), "ap\rqb");
 }

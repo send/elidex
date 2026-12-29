@@ -75,7 +75,7 @@ pub fn apply_user_edit<R>(
 mod tests {
     use super::*;
     use crate::test_support::{control, snap, Snap};
-    use crate::{clipboard_cut, clipboard_paste, FormControlKind};
+    use crate::{clipboard_cut, clipboard_paste, FormControlKind, SelectionDirection};
     use elidex_ecs::Attributes;
 
     fn focused_control(dom: &mut EcsDom, value: &str) -> Entity {
@@ -136,7 +136,7 @@ mod tests {
         dom.world_mut()
             .get::<&mut FormControlState>(e)
             .unwrap()
-            .set_selection(0, 1);
+            .set_selection_range(0, 1, SelectionDirection::None);
         let edit = apply_user_edit(&mut dom, e, clipboard_cut).unwrap();
         assert!(edit.changed);
         assert_eq!(edit.result, "a");
@@ -178,7 +178,7 @@ mod tests {
                         assert_eq!(state.dirty_value, dirty);
                     }
                     let edit = apply_user_edit(&mut dom, e, |s| {
-                        s.set_selection(1, 2);
+                        s.set_selection_range(1, 2, SelectionDirection::None);
                         crate::form_control_key_input_action(s, "b", "KeyB")
                     })
                     .unwrap();
@@ -188,7 +188,7 @@ mod tests {
                     if readonly {
                         assert_eq!(edit.result, crate::KeyAction::None);
                         assert_eq!(state.safe_selection_range(), (1, 2));
-                        assert_eq!(state.cursor_pos(), 4);
+                        assert_eq!(state.cursor_pos(), 2);
                     } else {
                         assert_eq!(edit.result, crate::KeyAction::Consumed);
                         assert_eq!(state.selection_start(), state.selection_end());
@@ -215,8 +215,7 @@ mod tests {
             let e = crate::test_support::attached_element(&mut dom, "input", &[("value", "abcd")]);
             let edit = apply_user_edit(&mut dom, e, |s| {
                 assert!(!s.dirty_value);
-                s.set_cursor(1);
-                s.set_selection(1, 3);
+                s.set_selection_range(1, 3, SelectionDirection::Backward);
                 match key {
                     "paste" => clipboard_paste(s, "x"),
                     "insert" => s.insert_at_cursor("x"),
