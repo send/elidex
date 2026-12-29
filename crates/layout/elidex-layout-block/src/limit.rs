@@ -41,8 +41,15 @@ pub fn available() -> usize {
 #[inline]
 #[must_use]
 pub fn reached(depth: u32) -> bool {
+    stop_if(depth >= crate::MAX_LAYOUT_DEPTH)
+}
+
+/// Check remaining space and record either reason for stopping. Each walk
+/// keeps its own depth convention.
+#[inline]
+#[must_use]
+pub fn stop_if(by_depth: bool) -> bool {
     const RESERVE: usize = 256 * 1024;
-    let by_depth = depth >= crate::MAX_LAYOUT_DEPTH;
     if !by_depth && elidex_stack::rendering_space() >= RESERVE {
         return false;
     }

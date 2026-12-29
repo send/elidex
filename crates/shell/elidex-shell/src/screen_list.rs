@@ -105,7 +105,15 @@ impl PipelineResult {
         );
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
-            if self.background_current() && !elidex_layout::partial_layout(&self.dom, self.document)
+            // Keep the input snapshot even for an incomplete list, but
+            // never pair that list with a previous walk's selection.
+            if self
+                .dom
+                .published_screen_generation()
+                .and_then(|g| sites.sites(g))
+                .is_some()
+                && self.background_current()
+                && !elidex_layout::partial_layout(&self.dom, self.document)
             {
                 return;
             }

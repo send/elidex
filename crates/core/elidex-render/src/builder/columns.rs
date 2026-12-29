@@ -221,6 +221,11 @@ impl PaintContext<'_> {
         perspective: &Perspective,
         paint: impl FnOnce(&mut Self, &Perspective, Option<InColumns>),
     ) {
+        // Check before changing column, clip or scroll state. The walk
+        // checks again inside the callback, after entering its own frame.
+        if elidex_layout_block::limit::stop_if(false) {
+            return;
+        }
         let Some((part, in_columns)) = self.columns.effects.of_child(self.dom, child) else {
             return;
         };

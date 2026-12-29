@@ -553,3 +553,58 @@ fn live_child_background_reply_is_in_the_browser_wait_set() {
     }
     process.shutdown();
 }
+
+#[test]
+fn incomplete_list_reselects_backgrounds_on_the_same_publication() {
+    use elidex_render::DisplayItem;
+    use elidex_stack::test_seam::with_rendering_space;
+
+    let _off = check_off();
+    let (mut state, _browser) = build_test_content_state(
+        "<div id=x></div><div><span><b>text</b></span></div>",
+        &format!("#x{{height:20px;background:url({RED})}} div{{opacity:.5;overflow:hidden}} span{{display:inline-block}}"),
+    );
+    state.pipeline.backgrounds = Some(Box::default());
+    state.page_changed();
+    finish(&mut state);
+    let p = &mut state.pipeline;
+    let generation = p.dom.published_screen_generation().unwrap();
+    let x = p.dom.find_by_id(p.document, "x").unwrap();
+    let mut saw_first_sibling = false;
+    // Try each check in turn, including those inside an open group.
+    for skip in 0..128 {
+        assert!(p.background_frame.as_ref().unwrap().selected);
+        with_rendering_space(skip, 0, || p.rebuild_screen_list());
+        let mut groups = Vec::new();
+        let mut painted = false;
+        for item in p.display_list.iter() {
+            match item {
+                DisplayItem::PushOpacity { .. } => groups.push("opacity"),
+                DisplayItem::PopOpacity => assert_eq!(groups.pop(), Some("opacity")),
+                DisplayItem::PushClip { .. } => groups.push("clip"),
+                DisplayItem::PopClip => assert_eq!(groups.pop(), Some("clip")),
+                DisplayItem::Image { .. } => painted = true,
+                _ => {}
+            }
+        }
+        assert!(groups.is_empty());
+        if p.background_current() {
+            assert!(skip > 0 && saw_first_sibling && painted);
+            return;
+        }
+        saw_first_sibling |= painted;
+        p.select_backgrounds();
+        assert!(!p.background_frame.as_ref().unwrap().selected);
+        assert!(p.dom.background_source(x).image(0).is_some());
+        p.rebuild_screen_list();
+        assert_eq!(p.dom.published_screen_generation(), Some(generation));
+        assert!(p.background_current());
+        assert!(!p.background_frame.as_ref().unwrap().selected);
+        p.select_backgrounds();
+        assert!(p
+            .display_list
+            .iter()
+            .any(|item| matches!(item, DisplayItem::Image { .. })));
+    }
+    panic!("no complete list");
+}
