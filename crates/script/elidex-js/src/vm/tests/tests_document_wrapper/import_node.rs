@@ -229,3 +229,28 @@ fn import_node_attr_inherits_node_accessors() {
         assert_eq!(got, "true|true|second|true");
     });
 }
+
+#[test]
+fn import_node_owner_document_checks_receiver_before_unbound_fallback() {
+    with_page(|vm| {
+        vm.eval(r#"
+            var e=document.createElement("div");
+            e.setAttribute("x","1");
+            var a=document.importNode(e.getAttributeNode("x"));
+            var getOwner=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(a)), "ownerDocument").get;
+            var owners=()=>L(()=>Object.create(a).ownerDocument,()=>getOwner.call({}),()=>getOwner.call(window),()=>a.ownerDocument===document,()=>e.ownerDocument===document);
+        "#).unwrap();
+        assert_eq!(
+            eval_str(vm, "owners()"),
+            "throws:TypeError|throws:TypeError|throws:TypeError|true|true"
+        );
+        vm.unbind();
+        assert_eq!(
+            eval_str(
+                vm,
+                "L(()=>Object.create(a).ownerDocument,()=>a.ownerDocument,()=>e.ownerDocument)"
+            ),
+            "throws:TypeError|null|null"
+        );
+    });
+}
