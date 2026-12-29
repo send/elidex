@@ -27,9 +27,10 @@ cargo fmt --all
 ### Stage 2 — Verify
 ```sh
 cargo test -p <crate> --all-features   # each changed crate
+cargo clippy -p <crate> --all-targets --all-features -- -D warnings   # each changed crate
 mise run trip-wires
 ```
-The list and its exceptions (tools-only and docs-only changes) are CLAUDE.md "Push 前"; this block only spells the commands. The whole verification, clippy and rustdoc included, is GitHub's CI, and nothing merges before it is green.
+The list and its exceptions (tools-only and docs-only changes) are CLAUDE.md "Push 前"; this block only spells the commands. The whole verification, rustdoc included, is GitHub's CI, and nothing merges before it is green.
 
 To run everything locally, use `mise run ci`. It takes a machine-wide exclusive lock itself and waits its turn, printing the holder (`/drive` §8). It prints `ci-scope:` lines saying which gated tasks run and why; a `ci-scope: skipping` line is not a failure. `mise run ci-full` runs every task whatever changed. Do not run `mise run ci-run`, `ci-gated` or `ci-rust` (the unlocked graph) directly.
 
