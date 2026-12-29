@@ -130,7 +130,9 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         div.setAttribute('id','x');
         const attr = div.getAttributeNode('id');
         const nodes = [attr,document,document.createTextNode(''),document.createComment(''),
-            document.createDocumentFragment(),shadow,cdata,pi,doctype];
+            cdata,pi,doctype];
+        if (![document.createDocumentFragment(),shadow].every(n =>
+            n instanceof Node && !(n instanceof Element) && n.constructor === DocumentFragment)) return false;
         return attr.ATTRIBUTE_NODE === 2 && !Object.getOwnPropertyDescriptor(attr,'ATTRIBUTE_NODE') &&
             div instanceof Element && div instanceof Node && nodes.every(n => {
             let owner = n;
