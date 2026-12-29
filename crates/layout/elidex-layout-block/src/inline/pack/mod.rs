@@ -485,23 +485,11 @@ impl LinePacker {
                 block_start,
                 block_size: line_height,
             };
-            let line_block_end = painted.block_start + painted.block_size;
             self.entity_bounds
                 .entry(entity)
-                .and_modify(|b| {
-                    b.inline_start = b.inline_start.min(painted.inline_start);
-                    b.inline_end = b.inline_end.max(painted.inline_end);
-                    b.block_start = b.block_start.min(painted.block_start);
-                    b.block_end = b.block_end.max(line_block_end);
-                    b.line_rects.push(painted.clone());
-                })
-                .or_insert(EntityBounds {
-                    inline_start: painted.inline_start,
-                    inline_end: painted.inline_end,
-                    block_start: painted.block_start,
-                    block_end: line_block_end,
-                    line_rects: vec![painted],
-                });
+                .or_default()
+                .line_rects
+                .push(painted);
         }
     }
 
