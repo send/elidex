@@ -516,3 +516,16 @@ fn direct_text_inherits_the_contents_ancestors_font() {
         assert_near(big, measure("div {font-size:32px}"));
     }
 }
+
+#[test]
+fn direct_text_inherits_collapse_without_leaving_a_gap() {
+    let position = |content: &str, visibility: &str| {
+        let p=page(&format!("<div>{content}<i id='next'></i></div>"),
+        &format!("div {{display:flex;visibility:{visibility};gap:18px;font-size:20px}} i {{visibility:visible;width:30px;height:20px}}"));
+        rect(&p, "next").origin.x
+    };
+    let wrapped = position("<span>ABC</span>", "collapse");
+    assert_near(wrapped, position("", "collapse"));
+    assert_near(position("ABC", "collapse"), wrapped);
+    assert!(position("ABC", "hidden") > wrapped + 18.);
+}

@@ -14,15 +14,11 @@ pub struct TextItem<'a> {
 }
 
 impl TextItem<'_> {
-    /// CSS Display 3 §1 (anonymous boxes): initial box properties, inherited writing direction.
+    /// In particular, visibility:collapse removes the item from
+    /// main-axis layout in the second flex round (Flexbox 1 §4.4).
     #[must_use]
     pub fn style(&self) -> ComputedStyle {
-        ComputedStyle {
-            display: Display::Block,
-            writing_mode: self.parent_style.writing_mode,
-            direction: self.parent_style.direction,
-            ..Default::default()
-        }
+        crate::helpers::inherit_for_anonymous(self.parent_style, Display::Block)
     }
 
     fn layout(
