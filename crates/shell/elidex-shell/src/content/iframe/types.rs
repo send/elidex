@@ -121,8 +121,6 @@ pub struct InProcessIframe {
     pub nav_controller: NavigationController,
     /// Independent scroll state for this iframe's viewport.
     pub scroll_state: ScrollState,
-    /// Whether this iframe needs a re-render on the next frame.
-    pub needs_render: bool,
 }
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.

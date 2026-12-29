@@ -212,6 +212,14 @@ pub enum Embedding<'a> {
 /// [`DocumentResponse::accept`] makes one.
 pub struct AcceptedResponse(DocumentResponse);
 
+impl AcceptedResponse {
+    /// The final URL determines where to install the document before publication.
+    #[must_use]
+    pub fn url(&self) -> &url::Url {
+        &self.0.url
+    }
+}
+
 /// Fetch the document at `url`, following redirects. No other resource is requested.
 ///
 /// When `request` is `Some`, that request is sent instead of a default GET.

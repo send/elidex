@@ -884,7 +884,7 @@ fn iframe_inherits_parent_device_facts_at_build() {
 fn initial_scripts_observe_real_viewport() {
     let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
     let jar = std::sync::Arc::new(elidex_net::CookieJar::new());
-    let pipeline = crate::build_pipeline_interactive_with_network(
+    let mut pipeline = crate::build_pipeline_interactive_with_network(
         "<div id=\"probe\"></div>\
          <script>\
            var p = document.getElementById('probe');\
@@ -898,6 +898,7 @@ fn initial_scripts_observe_real_viewport() {
         elidex_plugin::Size::new(640.0, 480.0),
         crate::ipc::DeviceFacts::default(),
     );
+    pipeline.run_initial_scripts();
 
     // Construction input reached the cascade/layout SoT.
     assert_eq!(pipeline.viewport, elidex_plugin::Size::new(640.0, 480.0));
@@ -924,7 +925,7 @@ fn initial_scripts_observe_real_viewport() {
 fn default_viewport_unifies_bridge_and_cascade() {
     let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
     let jar = std::sync::Arc::new(elidex_net::CookieJar::new());
-    let pipeline = crate::build_pipeline_interactive_with_network(
+    let mut pipeline = crate::build_pipeline_interactive_with_network(
         "<div></div>",
         "",
         nh,
@@ -936,6 +937,7 @@ fn default_viewport_unifies_bridge_and_cascade() {
         ),
         crate::ipc::DeviceFacts::default(),
     );
+    pipeline.run_initial_scripts();
     assert_eq!(pipeline.viewport.width, crate::DEFAULT_VIEWPORT_WIDTH);
 }
 

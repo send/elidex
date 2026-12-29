@@ -38,10 +38,12 @@ fn document(state: &mut ContentState, of: Of) -> &mut PipelineResult {
 /// One turn of the document, as the loop runs it.
 fn run_turn(state: &mut ContentState, of: Of) {
     let pipeline = document(state, of);
-    let _ = match of {
-        Of::Parent => pipeline.pump_host_turn().unwrap_or(false),
+    match of {
+        Of::Parent => {
+            pipeline.pump_host_turn();
+        }
         Of::Frame => run_frame_turn(pipeline),
-    };
+    }
 }
 
 fn log(state: &mut ContentState, of: Of) -> Option<String> {
@@ -108,7 +110,7 @@ fn the_parent_and_a_frame_each_get_the_answer_to_their_own_fetch() {
             fetching("parent"),
             fetching("frame")
         );
-        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), network);
+        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), &network);
 
         let mut got = Vec::new();
         for of in order {
@@ -132,7 +134,8 @@ fn the_parent_and_a_frame_each_get_the_answer_to_their_own_fetch() {
 fn the_parent_and_a_frame_each_get_the_messages_of_their_own_socket() {
     for order in ORDERS {
         let html = format!("{SOCKET}<iframe srcdoc=\"{SOCKET}\"></iframe>");
-        let (mut state, _browser) = build_test_content_state_with_network(&html, base(), mock(&[]));
+        let (mut state, _browser) =
+            build_test_content_state_with_network(&html, base(), &mock(&[]));
         arrive(&document(&mut state, Of::Parent).network_handle, "parent");
         arrive(&document(&mut state, Of::Frame).network_handle, "frame");
 
@@ -152,7 +155,7 @@ fn a_navigation_ends_the_requests_of_the_old_document() {
     const NEXT: &str = "https://example.com/next";
     let old_page = format!("{SOCKET}<script>fetch('/slow');</script>");
     let (mut state, _browser) =
-        build_test_content_state_with_network(&old_page, base(), mock(&[(NEXT, SOCKET)]));
+        build_test_content_state_with_network(&old_page, base(), &mock(&[(NEXT, SOCKET)]));
     state.nav_controller.push(base());
     let old = Rc::clone(&state.pipeline.network_handle);
     let _ = old.drain_recorded_outgoing();
@@ -175,4 +178,139 @@ fn a_navigation_ends_the_requests_of_the_old_document() {
     arrive(&state.pipeline.network_handle, "new");
     run_turn(&mut state, Of::Parent);
     assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("new;"));
+}
+
+#[test]
+fn a_failed_registration_publishes_nothing_and_the_next_navigation_can_retry() {
+    use crate::document_activation::REJECT_NEXT;
+    use crate::net_test_support::sent_requests;
+    use elidex_net::broker::RegistrationError;
+    use elidex_script_session::HostDriver;
+    const FIRST: &str = "https://example.com/first";
+    const NEXT: &str = "https://example.com/next";
+    for failure in [RegistrationError::Timeout, RegistrationError::Disconnected] {
+        let source = mock(&[
+            (
+                FIRST,
+                "<link rel=stylesheet href='/first.css'><script>fetch('/first.js')</script>",
+            ),
+            (
+                NEXT,
+                "<body><script>document.body.setAttribute('data-log','ran')</script>",
+            ),
+        ]);
+        let (mut state, _browser) =
+            build_test_content_state_with_network("<body>", base(), &source);
+        state.nav_controller.push(base());
+        let first = state.pipeline.generation;
+        REJECT_NEXT.set(Some(failure));
+        send(&mut state, BrowserToContent::Navigate(url(FIRST)));
+        assert_eq!(sent_requests(&source), [format!("GET {FIRST}")]);
+        let failed = state.pipeline.generation;
+        assert_ne!(failed, first);
+        assert!(state.pipeline.is_error_document());
+        assert!(matches!(
+            state.pipeline.runtime.origin(),
+            elidex_plugin::SecurityOrigin::Opaque(_)
+        ));
+        assert!(state
+            .pipeline
+            .network_handle
+            .try_create_sibling_handle()
+            .unwrap()
+            .is_none());
+        send(&mut state, BrowserToContent::Navigate(url(NEXT)));
+        assert_eq!(sent_requests(&source), [format!("GET {NEXT}")]);
+        assert_ne!(state.pipeline.generation, failed);
+        assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+        assert!(state.pipeline.retry_source.is_none());
+    }
+}
+
+#[test]
+fn initial_html_runs_once_when_the_owner_installs_the_document() {
+    use super::test_support::test_web_storage;
+    let source = mock(&[]);
+    let viewport = elidex_plugin::Size::new(640., 480.);
+    let storage = test_web_storage();
+    let pipeline = crate::build_pipeline_interactive_with_network(
+        "<body><script>document.body.setAttribute('data-log', (document.body.getAttribute('data-log') || '') + 'ran');</script>",
+        "", source.clone(), std::sync::Arc::default(), storage.clone(), viewport, crate::ipc::DeviceFacts::default(),
+    );
+    let generation = pipeline.generation;
+    assert_ne!(pipeline.network_handle.client_id(), source.client_id());
+    assert_eq!(probe_body_attr(&pipeline, "data-log"), None);
+    let (_browser, content) = crate::ipc::channel_pair();
+    let mut state = ContentState::new(
+        super::BrowserChannel::new(content, Box::new(|| {})),
+        elidex_navigation::NavigationController::new(),
+        pipeline,
+        storage,
+        crate::ipc::ViewportCell::new(viewport),
+        0,
+        0,
+    );
+    assert_eq!(state.pipeline.generation, generation);
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+    state.pipeline.run_initial_scripts();
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+}
+
+#[test]
+fn a_failure_follows_the_navigation_once() {
+    use crate::document_activation::REJECT_NEXT;
+    use crate::ipc::ContentToBrowser;
+    use elidex_net::broker::RegistrationError;
+    const NEXT: &str = "https://example.com/next";
+    for failure in [
+        None,
+        Some(RegistrationError::Timeout),
+        Some(RegistrationError::Disconnected),
+    ] {
+        let source = if failure.is_some() {
+            mock(&[(NEXT, "<body>")])
+        } else {
+            mock(&[])
+        };
+        let (mut state, browser) = build_test_content_state_with_network("<body>", base(), &source);
+        state.nav_controller.push(base());
+        super::test_support::drain_browser(&browser);
+        REJECT_NEXT.set(failure);
+        send(&mut state, BrowserToContent::Navigate(url(NEXT)));
+        let mut notices = Vec::new();
+        while let Ok(message) = browser.try_recv() {
+            match message {
+                ContentToBrowser::NavigationState { .. } => notices.push("navigation"),
+                ContentToBrowser::NavigationFailed { url: failed, .. } => {
+                    assert_eq!(failed, url(NEXT));
+                    notices.push("failure");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(notices, ["navigation", "failure"]);
+    }
+}
+
+#[test]
+fn a_retry_source_has_no_unread_document_replies() {
+    use crate::document_activation::{publish_top_level, REJECT_NEXT};
+    let source = mock(&[("https://example.com/old", "old"), (base().as_str(), "new")]);
+    let _ = source.fetch_async(elidex_net::Request {
+        url: url("https://example.com/old"),
+        ..Default::default()
+    });
+    assert!(source.has_events());
+    arrive(&source, "old");
+    let accepted = elidex_navigation::receive_document(&base(), None, &source)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
+        .transpose()
+        .unwrap();
+    assert!(accepted.is_ok());
+    REJECT_NEXT.set(Some(elidex_net::broker::RegistrationError::Timeout));
+    let published = publish_top_level(&source, accepted).unwrap();
+    let retained = published.retry_source.unwrap();
+    assert!(Rc::ptr_eq(&source, &retained));
+    assert!(!retained.has_events());
+    assert!(retained.drain_events().is_empty());
 }

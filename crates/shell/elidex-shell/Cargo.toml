@@ -15,6 +15,7 @@ categories = ["web-programming"]
 arboard.workspace = true
 bytes.workspace = true
 elidex-api-fetch.workspace = true
+elidex-api-observers.workspace = true
 elidex-api-sw.workspace = true
 elidex-ecs.workspace = true
 elidex-storage-core.workspace = true
@@ -53,6 +54,7 @@ egui-winit.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+static_assertions.workspace = true
 elidex-render = { workspace = true, features = ["fixtures"] }
 elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }
 image.workspace = true

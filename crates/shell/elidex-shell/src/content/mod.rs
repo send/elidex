@@ -23,6 +23,7 @@ mod place_alignment_tests;
 mod pointer_events_tests;
 pub(crate) mod scroll;
 mod unload_prompt;
+mod update;
 pub(crate) mod user_activation;
 #[cfg(test)]
 mod user_activation_tests;
@@ -86,7 +87,8 @@ struct ContentState {
     /// Phase 2 (`run_deferred_traversals`). CLAUDE.md side-store exception (b)
     /// (browsing-context/session-level state, not a per-entity ECS component).
     traversal_queue: TraversalQueue,
-    /// **Interim reentrancy guard buffer** (Codex PR#469 R4). The SW-fetch wait
+    /// Messages deferred by navigation lookahead and the
+    /// **interim reentrancy guard buffer** (Codex PR#469 R4). The SW-fetch wait
     /// loop in `content/navigation.rs` synchronously re-dispatches non-matching
     /// `BrowserToContent` messages while blocked. If that re-dispatch fires DURING
     /// a Phase-2 traversal apply (the §7.3.1.1 "running nested apply history step"
@@ -101,7 +103,10 @@ struct ContentState {
     /// inherits that turn's Phase-2 apply and R9 bottom drain. This is the bounded
     /// interim guard; the FULL canonical serialization (routing every nav-mutating
     /// step through the traversal queue) is Slice 4.
-    deferred_reentrant_messages: Vec<BrowserToContent>,
+    deferred_reentrant_messages: std::collections::VecDeque<BrowserToContent>,
+    // We read ahead on the channel only after exhausting the deferred queue,
+    // so this message precedes anything deferred subsequently.
+    looked_ahead: Option<BrowserToContent>,
     /// Number of the navigation or traversal that started last
     /// ([`navigation::OngoingNavigation`]).
     last_navigation: u64,
@@ -141,19 +146,17 @@ struct ContentState {
     /// so a navigation racing rapid DPI/theme changes or window moves does not
     /// replay an obsolete fact backward.
     applied_facts_seq: u64,
-    /// The document-root `inclusive_descendants_version` as of the last completed
-    /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
-    /// flush-record stream + `needs_render` bool.
-    last_render_dom_version: u64,
-    /// The page was painted for a prompt, without the parts of a render that run script. The
-    /// next turn renders in full, also if the tree did not change. [`Self::re_render`] clears
-    /// it.
-    render_owed: bool,
+    /// The wheel scrolled the page since [`Self::after_list`] ran last. The list is patched
+    /// for the new offset, so this is no reason for an update.
+    wheel_scrolled: bool,
     /// The page's display list sent last, an empty one before the first send. Holding it
     /// keeps its address from being used again, and makes `Arc::make_mut` patch a copy.
     sent_list: Arc<elidex_render::DisplayList>,
     /// Calls of [`Self::send_picture`] for a document that is not destroyed, with or
     /// without a message.
+    #[cfg(test)]
+    picture_send_calls: usize,
+    /// The messages of [`Self::send_picture`].
     #[cfg(test)]
     picture_sends: usize,
 }
@@ -176,7 +179,7 @@ impl ContentState {
         }
         #[cfg(test)]
         {
-            self.picture_sends += 1;
+            self.picture_send_calls += 1;
         }
         let list = &self.pipeline.display_list;
         let page = if Arc::ptr_eq(&self.sent_list, list) {
@@ -188,6 +191,10 @@ impl ContentState {
         let frames = self.iframes.take_changes();
         let update = PictureUpdate { page, frames };
         if !update.is_empty() {
+            #[cfg(test)]
+            {
+                self.picture_sends += 1;
+            }
             self.notify_browser(ContentToBrowser::Picture(update));
         }
     }
@@ -259,12 +266,13 @@ impl ContentState {
         applied_viewport_seq: u64,
         applied_facts_seq: u64,
     ) -> Self {
-        Self {
+        let mut state = Self {
             channel,
             web_storage,
             nav_controller,
             traversal_queue: TraversalQueue::new(),
-            deferred_reentrant_messages: Vec::new(),
+            deferred_reentrant_messages: std::collections::VecDeque::new(),
+            looked_ahead: None,
             last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
@@ -282,15 +290,15 @@ impl ContentState {
             viewport_cell,
             applied_viewport_seq,
             applied_facts_seq,
-            // §4.3.8: 0 → the first `re_render` sees a delta and harmlessly
-            // invalidates the fresh (`None`) focusable cache + walks iframes
-            // (`scan_initial_iframes` still owns the initial load).
-            last_render_dom_version: 0,
-            render_owed: false,
+            wheel_scrolled: false,
             sent_list: Arc::default(),
             #[cfg(test)]
+            picture_send_calls: 0,
+            #[cfg(test)]
             picture_sends: 0,
-        }
+        };
+        state.pipeline.run_initial_scripts();
+        state
     }
 
     /// Echo the committed viewport scroll offset to the two JS-observable
@@ -321,184 +329,6 @@ impl ContentState {
             self.viewport_scroll.scroll_offset.x.into(),
             self.viewport_scroll.scroll_offset.y.into(),
         );
-    }
-
-    /// Bring the page up to date and build its display list: script gets what is due
-    /// before and after the paint, and the frames follow the tree.
-    ///
-    /// Canvas `ImageData` sync is deferred to this point (once per frame)
-    /// instead of per-draw-call for efficiency.
-    ///
-    /// After re-render, delivers observer callbacks (`MutationObserver`,
-    /// `ResizeObserver`, `IntersectionObserver`) per WHATWG spec ordering:
-    /// mutations first, then resize, then intersection.
-    ///
-    /// Invalidates `focusable_cache` on any document-tree version change.
-    fn re_render(&mut self) {
-        // First, because a prompt inside this render (a frame that the rescan below
-        // navigates) owes the next one.
-        self.render_owed = false;
-        self.pipeline.sync_dirty_canvases();
-
-        // Drain any pending JS scroll (scrollTo/scrollBy) and apply the requested
-        // offset so the display list builds toward it. The CLAMP is deferred to
-        // AFTER [`Self::paint`] recomputes layout: a script that
-        // mutated layout and scrolled in the same turn — e.g. appended tall
-        // content then `scrollTo` its bottom — must clamp against the NEW content
-        // size, not the stale pre-layout one (Codex R6 "clamp script scrolls
-        // after layout is refreshed").
-        let pending_scroll = self.pipeline.runtime.take_pending_scroll();
-        if let Some((x, y)) = pending_scroll {
-            // f64 (DOM coordinates) → f32 (render-space `Vector`) at the seam.
-            #[allow(clippy::cast_possible_truncation)]
-            // render coords are f32; the f64→f32 narrowing is intentional
-            let offset = elidex_plugin::Vector::new(x as f32, y as f32);
-            self.viewport_scroll.scroll_offset = offset;
-        }
-
-        // Echo to the JS-observable consumers (scrollX/scrollY + the document-root
-        // ScrollState for getBoundingClientRect) through the shared chokepoint.
-        self.echo_viewport_scroll();
-        // Reconcile the focused-iframe side field against the parent's canonical
-        // FOCUS bit — pass 1 of 2, the SYNCHRONOUS case, BEFORE the iframe render
-        // pass below. A parent-side script `focus()` this turn may have moved the
-        // FOCUS bit off the `<iframe>` element without `handle_click`'s blur path,
-        // leaving a STILL-VISIBLE in-process child painting `:focus` / caret with
-        // a stale `activeElement`. `current_focus` reads the canonical bit the
-        // script already moved, so `reconcile_focused_iframe` blurs the child and
-        // flags it `needs_render` here, before `re_render_all_iframes` rebuilds
-        // the child display list — otherwise the visible iframe's blur lands a
-        // frame late (Codex S2 R5). The complementary ASYNCHRONOUS case (the
-        // iframe element made non-focusable by any mutation, VM-native included,
-        // e.g. `iframe.hidden = true`) is reconciled only by the ungated step-17
-        // focus fixup inside `crate::settle_before_paint` — see pass 2 below.
-        event_handlers::reconcile_focused_iframe(self);
-
-        // The update of a frame in this thread runs in the page's. Its new list is
-        // recorded for the message that also carries the page's.
-        iframe::re_render_all_iframes(self);
-
-        crate::settle_before_paint(&mut self.pipeline);
-        let clamped = self.paint();
-        if pending_scroll.is_some() && !clamped {
-            // The echo above had the content size from before this layout.
-            self.echo_viewport_scroll();
-        }
-
-        // §4.3.8 version-delta — the ONE "did the DOM tree change this turn?"
-        // signal replacing the boa flush-record stream. Snapshot AFTER
-        // `crate::settle_before_paint` so any external-record flush mutations are folded in.
-        // Every DOM-mutation class (childList / attribute / characterData) bumps
-        // the document root's `inclusive_descendants_version` via `rev_version`'s
-        // ancestor propagation; a detached-subtree mutation does NOT move the root
-        // version, which is correct — rendering / in-document iframes / focusables
-        // are document-tree facts.
-        let current_dom_version = self
-            .pipeline
-            .dom
-            .inclusive_descendants_version(self.pipeline.document);
-        let dom_changed = current_dom_version != self.last_render_dom_version;
-        self.last_render_dom_version = current_dom_version;
-
-        // Invalidate the focusable cache on any document-tree change. The
-        // §4.3.8 version-delta replaces the record-fed
-        // `should_invalidate_focusable_cache`: under the VM flip the flush record
-        // stream starves, so the coarser "tree changed at all" signal is used —
-        // a superset of the old childList/focusability-attribute triggers (a
-        // stale Tab order is never worse than an occasional harmless rebuild).
-        if dom_changed {
-            self.focusable_cache = None;
-        }
-
-        // Reconcile the focused-iframe side field — pass 2 of 2, the ASYNCHRONOUS
-        // case, AFTER the step-17 focus fixup of `crate::settle_before_paint`. When a parent
-        // mutation makes the focused `<iframe>` non-focusable (e.g.
-        // `iframe.hidden = true`), the fixup (WHATWG HTML "update the rendering"
-        // step 17) runs INSIDE `crate::settle_before_paint` above — after pass 1 ran with the
-        // bit still set — and moves the parent's focus to the viewport through the
-        // canonical transition, which also fired `blur` at the `<iframe>` element.
-        // By now the bit is cleared, so `current_focus` no longer points at the
-        // `<iframe>` and this pass blurs the child, clearing
-        // its JS-observable `activeElement` and dropping `focused_iframe` so key
-        // routing stops. A non-focusable iframe is not composited, so its display
-        // list staleness is moot — `blur_iframe_focus` flags `needs_render`, which the
-        // next turn consumes (`any_iframe_needs_render`; Codex S2 R8). (The parent / in-process / OOP step-17
-        // fixup itself shares the one `crate::settle_before_paint` chokepoint — see there.)
-        event_handlers::reconcile_focused_iframe(self);
-
-        // `MutationObserver` + CE delivery for the flushed records is now internal
-        // to `crate::settle_before_paint` (via `deliver_records_and_drain`); re-delivering
-        // here would DOUBLE-FIRE observers, so this stage no longer delivers the
-        // records after layout — only the layout-derived observers below.
-
-        // Deliver the queued ResizeObserver + IntersectionObserver callbacks
-        // (spec order: resize before intersection) after layout is complete. The
-        // VM reads the viewport from bound state, so no `Rect` is passed.
-        self.pipeline.deliver_layout_observations();
-
-        // Detect iframe additions/removals/re-navigations via the §4.3.8
-        // version-delta: when the document tree changed this turn, a full-document
-        // diff-scan reconciles the registry (the record-fed `detect_iframe_mutations`
-        // starved under the VM flush). Gated on `dom_changed` so the full walk runs
-        // only when something actually moved.
-        let iframes_changed = if dom_changed {
-            iframe::rescan_iframes_by_diff(self)
-        } else {
-            false
-        };
-
-        // Check lazy iframes: load those that have entered the viewport.
-        let lazy_loaded = iframe::check_lazy_iframes(self);
-
-        // A second list, of what script changed after the first one was built: the
-        // observer callbacks above, and a frame's `load` listener that ran in the rescan.
-        // The message that has a frame's end must show the page as that script left it.
-        // `docs/plans/2026-12-frame-display-lists.md` §6.2 removes this build.
-        if !self.refresh_backgrounds() {
-            if iframes_changed || lazy_loaded {
-                self.pipeline.rebuild_screen_list();
-            }
-            self.pipeline.select_backgrounds();
-        }
-    }
-
-    // A callback or synchronous read can invalidate the list without changing frames.
-    // Refresh at most once, even when the new pass cannot be retained.
-    fn refresh_backgrounds(&mut self) -> bool {
-        if self.pipeline.backgrounds.is_none() || self.pipeline.background_current() {
-            return false;
-        }
-        self.render_owed |= self.pipeline.background_inputs_changed();
-        self.pipeline.refresh_background_layout();
-        scroll::update_viewport_scroll_dimensions(self);
-        self.pipeline.scroll_offset = self.viewport_scroll.scroll_offset;
-        self.echo_viewport_scroll();
-        self.pipeline.rebuild_screen_list();
-        self.pipeline.select_backgrounds();
-        true
-    }
-
-    /// Style, layout and display list of the page as it is now, with this thread's scroll
-    /// offset and caret. It runs no script and waits for no frame thread. Returns whether the
-    /// offset was clamped; then it has been echoed.
-    fn paint(&mut self) -> bool {
-        self.pipeline.caret_visible = self.caret_visible;
-        let offset = self.viewport_scroll.scroll_offset;
-        self.pipeline.scroll_offset = offset;
-        crate::paint(&mut self.pipeline);
-
-        // Clamp to the new layout: a script that added content and scrolled to its end
-        // means the new end, and content that shrank can leave the offset past it. The
-        // clamp only shrinks the offset, so the list has a `PushScrollOffset` to patch.
-        scroll::update_viewport_scroll_dimensions(self);
-        let clamped = self.viewport_scroll.scroll_offset;
-        if clamped == offset {
-            return false;
-        }
-        self.pipeline.scroll_offset = clamped;
-        Arc::make_mut(&mut self.pipeline.display_list).update_scroll_offset(clamped);
-        self.echo_viewport_scroll();
-        true
     }
 
     /// Reset caret blink timer (call on key input to keep caret visible).
@@ -642,15 +472,22 @@ fn content_thread_main(
     let snapshot = viewport_cell.read();
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     let nh = std::rc::Rc::new(network_handle);
+    let retirement = nh.retirement();
+    if retirement.retired() {
+        return;
+    }
     let pipeline = crate::build_pipeline_interactive_with_network(
         html,
         css,
-        nh,
+        std::rc::Rc::clone(&nh),
         cookie_jar,
         std::sync::Arc::clone(&web_storage),
         viewport,
         snapshot.facts,
     );
+    if retirement.retired() {
+        return;
+    }
     let mut state = ContentState::new(
         channel,
         NavigationController::new(),
@@ -665,9 +502,9 @@ fn content_thread_main(
     // Mutation-based detection only catches dynamically added iframes;
     // statically parsed iframes need an explicit initial scan.
     iframe::scan_initial_iframes(&mut state);
-    // Render after the initial scan, so that the frames have run their first update
-    // before the first send.
-    state.re_render();
+    // After the initial scan, so that the frames have run their first update before the
+    // first send.
+    state.update_documents();
     state.send_picture();
     event_loop::run_event_loop(&mut state);
 }
@@ -687,7 +524,7 @@ fn content_thread_main_url(
 
     let Some(mut state) = load_initial_document(
         channel,
-        std::rc::Rc::new(network_handle),
+        &std::rc::Rc::new(network_handle),
         cookie_jar,
         web_storage,
         url,
@@ -708,7 +545,7 @@ fn content_thread_main_url(
 /// `LoadedDocument::url`), and `url` for an error document.
 fn load_initial_document(
     channel: BrowserChannel,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &std::rc::Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: &url::Url,
@@ -717,16 +554,14 @@ fn load_initial_document(
     if elidex_navigation::document_scheme(url) == elidex_navigation::DocumentScheme::NoDocument {
         return None;
     }
-    let loaded = elidex_navigation::receive_document(url, None, &nh)
+    let accepted = elidex_navigation::receive_document(url, None, nh)
         .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel))
-        .transpose()?
-        .map(|accepted| {
-            elidex_navigation::publish_document(
-                accepted,
-                &nh,
-                elidex_plugin::SandboxingFlagSet::unsandboxed(),
-            )
-        });
+        .transpose()?;
+    let crate::document_activation::PublishedDocument {
+        input,
+        loaded,
+        retry_source,
+    } = crate::document_activation::publish_top_level(nh, accepted)?;
     let failed = loaded.as_ref().err().map(ToString::to_string);
     // Read the cell **after** the blocking load returns, so a resize that landed
     // during the load is observed by construction (the build's `innerWidth`/`@media`
@@ -738,17 +573,18 @@ fn load_initial_document(
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     let font_db = std::sync::Arc::clone(elidex_text::FontDatabase::system());
     // The manifest URL and the entry's URL are read before the builder consumes `loaded`.
-    let (pipeline, entry_url, manifest_url) = match loaded {
+    let (mut pipeline, entry_url, manifest_url) = match loaded {
         Ok(loaded) => {
             let (entry_url, manifest_url) = (loaded.url.clone(), loaded.manifest_url.clone());
-            let mut pipeline = crate::build_pipeline_from_loaded(
+            let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
-                nh,
+                input,
                 font_db,
                 Some(cookie_jar),
                 Some(std::sync::Arc::clone(&web_storage)),
                 viewport,
                 snapshot.facts,
+                crate::DocumentActivation::new(true).after_publication(),
                 // Top-level document: no frame security (URL-derived origin).
                 None,
                 // Initial document load (not a traversal) → no `history.state` seed.
@@ -763,20 +599,26 @@ fn load_initial_document(
                 LoadFailure::from(&e),
                 url.host_str(),
                 font_db,
-                nh,
+                input,
                 std::sync::Arc::new(crate::create_css_property_registry()),
                 Some(cookie_jar),
                 viewport,
                 snapshot.facts,
-                crate::DocumentActivation::new(true),
+                crate::DocumentActivation::new(true).after_publication(),
             );
             (pipeline, url.clone(), None)
         }
     };
 
+    pipeline.retry_source = retry_source;
     let mut nav_controller = NavigationController::new();
     nav_controller.push(entry_url);
 
+    #[cfg(test)]
+    drop(error_document_tests::RETIRE_BEFORE_INSTALL.take());
+    if nh.retirement().retired() {
+        return None;
+    }
     let mut state = ContentState::new(
         channel,
         nav_controller,
@@ -797,7 +639,7 @@ fn load_initial_document(
 
     // Scan for <iframe> elements present in the initial parsed DOM.
     iframe::scan_initial_iframes(&mut state);
-    state.re_render();
+    state.update_documents();
     state.notify_navigation();
     if let Some(error) = failed {
         eprintln!(
@@ -845,7 +687,9 @@ fn dispatch_storage_event(
         new_value,
         url,
     };
-    state.pipeline.dispatch_event(&mut event);
+    state
+        .pipeline
+        .with_baseline(|page| page.dispatch_event(&mut event));
 }
 
 #[cfg(test)]
@@ -880,6 +724,8 @@ mod error_document_tests;
 mod document_network_tests;
 #[cfg(test)]
 mod document_turn_tests;
+#[cfg(test)]
+mod document_update_tests;
 #[cfg(test)]
 mod idb_document_end_tests;
 #[cfg(test)]

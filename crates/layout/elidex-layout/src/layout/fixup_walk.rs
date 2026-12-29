@@ -133,7 +133,7 @@ fn dispatch_children(
     } = visit;
     let owns = dom.get_parent(entity).is_none()
         || elidex_ecs::containing_box::owns_positioned_descendants(style);
-    match formatting_context(style) {
+    match formatting_context(style, super::is_replaced_element(dom, entity)) {
         FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
         FormattingContext::Flex => {

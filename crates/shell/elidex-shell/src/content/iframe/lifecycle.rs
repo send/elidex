@@ -16,7 +16,7 @@ use crate::ipc::UnloadPurpose;
 /// VM flip: VM-native DOM mutations write the `EcsDom` immediately and never enter
 /// `SessionCore::pending`, so `crate::re_render`'s flush produces an empty record
 /// stream and the record-fed add/remove/re-nav detection never fires. Instead the
-/// shell's version-delta (`ContentState::last_render_dom_version`) gates ONE full
+/// shell's version-delta (`PipelineResult::listed_version`) gates ONE full
 /// document walk that diffs the connected `<iframe>` set against the registry,
 /// idempotently reproducing all three behaviors of the old record scan:
 ///
@@ -30,9 +30,9 @@ use crate::ipc::UnloadPurpose;
 ///   attributes"; both `src` and `srcdoc` trigger, `srcdoc` taking precedence in
 ///   `load_iframe`).
 ///
-/// Returns `true` iff a load/unload/re-nav happened (the caller then builds the page's
-/// list again). Only runs when the caller has already observed a document-tree
-/// change this turn, so a full walk is acceptable. `connected_iframes` walks
+/// Returns `true` iff a load/unload/re-nav happened. Only runs when the caller has
+/// already observed a document-tree change this turn, so a full walk is acceptable.
+/// `connected_iframes` walks
 /// from the document root, so it yields exactly the CONNECTED iframe entities —
 /// connectedness (the old `is_connected` gate) is structural here: a detached
 /// iframe simply is not in the set, so it neither loads (ADD) nor survives
@@ -177,8 +177,6 @@ fn ask_frames_to_unload(
         }) = iframes.current_mut(dom, entity)
         {
             wants_prompt |= ip.pipeline.fire_beforeunload();
-            // The document may stay, as its listener left it.
-            ip.needs_render = true;
         }
     }
     let mut held = Vec::new();
@@ -282,6 +280,9 @@ fn try_load_iframe_entity(
     entity: Entity,
     request: FrameLoad<'_>,
 ) {
+    if state.pipeline.network_handle.retirement().retired() {
+        return;
+    }
     let Some(navigable) = state.pipeline.dom.iframe_navigable(entity) else {
         return;
     };
@@ -316,8 +317,8 @@ fn try_load_iframe_entity(
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
         let ctx = build_load_context(state, entity, &parent_origin, creator_base_url.clone());
         if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
-            if let Some(initial) = load_iframe(source, &data, &ctx) {
-                register_iframe_entry(state, entity, &data, initial(), FrameLoadEvent::Now);
+            if let Some(initial) = load_iframe(source, &data, &ctx).and_then(|publish| publish()) {
+                register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Now);
             }
             return;
         }
@@ -326,8 +327,8 @@ fn try_load_iframe_entity(
             &data,
             &ctx,
         );
-        if let Some(initial) = initial {
-            register_iframe_entry(state, entity, &data, initial(), FrameLoadEvent::Never);
+        if let Some(initial) = initial.and_then(|publish| publish()) {
+            register_iframe_entry(state, entity, &data, initial, FrameLoadEvent::Never);
         }
     }
     if matches!(request, FrameLoad::Attributes)
@@ -351,29 +352,49 @@ fn try_load_iframe_entity(
         return;
     }
     let ctx = build_load_context(state, entity, &parent_origin, creator_base_url);
-    let from_url = matches!(source, IframeSource::Url(_));
-    let Some(publish) = load_iframe(source, &data, &ctx) else {
-        keep_document(state, entity, &data);
-        return;
-    };
-    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable) {
+    let publish = load_iframe(source, &data, &ctx);
+    finish_load(state, entity, navigable, &data, publish);
+}
+
+/// A response belongs to the connection that started the load. Reattaching
+/// the element can give the same entity a different document.
+pub(super) fn finish_load(
+    state: &mut crate::content::ContentState,
+    entity: Entity,
+    navigable: elidex_ecs::NavigableId,
+    data: &elidex_ecs::IframeData,
+    publish: Option<impl FnOnce() -> Option<IframeEntry>>,
+) {
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable)
+        || state.pipeline.network_handle.retirement().retired()
+    {
         return;
     }
+    let Some(publish) = publish else {
+        keep_document(state, entity, data);
+        return;
+    };
     // Keep the navigable while this connection changes documents.
     if let Some(previous) = state.iframes.remove(entity) {
         unload_entries(vec![previous]);
         release_frame_focus(state, entity);
     }
-    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable) {
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable)
+        || state.pipeline.network_handle.retirement().retired()
+    {
         return;
     }
-    let mut entry = publish();
-    if from_url && state.pipeline.network_handle.retirement().retired() {
+    let Some(mut entry) = publish() else {
+        return;
+    };
+    if state.pipeline.dom.iframe_navigable(entity).as_ref() != Some(&navigable)
+        || state.pipeline.network_handle.retirement().retired()
+    {
         destroy_iframe_handle(entry.handle);
         return;
     }
     entry.navigable = Some(navigable);
-    register_iframe_entry(state, entity, &data, entry, FrameLoadEvent::AfterLoading);
+    register_iframe_entry(state, entity, data, entry, FrameLoadEvent::AfterLoading);
 }
 
 /// The frame at `entity` keeps its document, because the answer to the request makes none or
@@ -579,8 +600,7 @@ fn register_iframe_entry(
         .navigable
         .as_ref()
         .is_some_and(|expected| expected != &id)
-        || (matches!(entry.handle, IframeHandle::OutOfProcess(_))
-            && state.pipeline.network_handle.retirement().retired())
+        || state.pipeline.network_handle.retirement().retired()
     {
         destroy_iframe_handle(entry.handle);
         return;
@@ -628,7 +648,10 @@ fn register_iframe_entry(
         state.iframes.finished_documents.push((entity, generation));
     }
     if matches!(load_event, FrameLoadEvent::Now) {
-        dispatch_iframe_load_event(state, entity);
+        // Outside a turn, or in an update of the page after its settling.
+        state
+            .pipeline
+            .with_baseline(|page| dispatch_iframe_load_event(page, entity));
     }
 }
 
@@ -649,17 +672,17 @@ pub(in crate::content) fn fire_finished_frame_loads(
         });
         if shown {
             render.before_script(&state.pipeline);
-            dispatch_iframe_load_event(state, entity);
+            dispatch_iframe_load_event(&mut state.pipeline, entity);
         }
     }
 }
 
 /// Dispatch a "load" event on an iframe element entity in the parent document.
-fn dispatch_iframe_load_event(state: &mut crate::content::ContentState, iframe_entity: Entity) {
+fn dispatch_iframe_load_event(page: &mut crate::PipelineResult, iframe_entity: Entity) {
     let mut event = elidex_script_session::DispatchEvent::new("load", iframe_entity);
     event.bubbles = false;
     event.cancelable = false;
-    state.pipeline.dispatch_event(&mut event);
+    page.dispatch_event(&mut event);
 }
 
 /// Walk connected iframe containers, including those in shadow trees.

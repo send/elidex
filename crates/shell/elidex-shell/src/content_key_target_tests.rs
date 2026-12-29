@@ -8,7 +8,8 @@ use super::event_handlers::{handle_key, try_route_click_to_iframe};
 use super::focus::set_focus;
 use super::test_support::{
     base, build_test_content_state, build_test_content_state_with_url, drain_browser, entity, eval,
-    event_log, fire_frame_loads, iframe_entity, log_listener_js, take_sends, user_key, Browser,
+    event_log, fire_frame_loads, forget_sends, iframe_entity, log_listener_js, take_sends,
+    take_updates, user_key, Browser,
 };
 use super::{iframe, ContentState};
 use crate::ipc::ModifierState;
@@ -25,7 +26,7 @@ const BOTH: &str = "keydown@body,keydown@body,keyup@body,keyup@body";
 fn setup(body: &str) -> (ContentState, Browser) {
     let html = format!("<!DOCTYPE html><html><body>{body}</body></html>");
     let (mut state, browser) = build_test_content_state(&html, "");
-    state.re_render();
+    state.page_changed();
     drain_browser(&browser);
     (state, browser)
 }
@@ -45,7 +46,7 @@ fn setup_frame(body: &str) -> (ContentState, Browser, Entity) {
         .set_attribute(frame, "srcdoc", format!("<body>{body}</body>"));
     iframe::rescan_iframes_by_diff(&mut state);
     fire_frame_loads(&mut state);
-    state.re_render();
+    state.page_changed();
     let click = crate::ipc::MouseClickEvent {
         point: elidex_plugin::Point::new(5.0, 5.0),
         client_point: elidex_plugin::Point::new(5.0, 5.0),
@@ -54,7 +55,7 @@ fn setup_frame(body: &str) -> (ContentState, Browser, Entity) {
         placement_seq: 0,
     };
     assert!(try_route_click_to_iframe(&mut state, frame, &click));
-    state.re_render();
+    state.page_changed();
     drain_browser(&browser);
     (state, browser, frame)
 }
@@ -67,15 +68,12 @@ fn frame_pipeline(state: &mut ContentState, frame: Entity) -> &mut crate::Pipeli
     &mut ip.pipeline
 }
 
-/// Render passes and sends of `run`.
-fn cost(state: &mut ContentState, run: impl FnOnce(&mut ContentState)) -> (u32, usize) {
-    crate::RENDER_PASSES.with(|n| n.set(0));
-    take_sends(state);
+/// The updates of the page and of its frame, and the messages, that `run` causes.
+fn cost(state: &mut ContentState, run: impl FnOnce(&mut ContentState)) -> ((u32, u32), usize) {
+    take_updates(state);
+    forget_sends(state);
     run(state);
-    (
-        crate::RENDER_PASSES.with(std::cell::Cell::get),
-        take_sends(state),
-    )
+    (take_updates(state), take_sends(state))
 }
 
 #[test]
@@ -132,10 +130,10 @@ fn event_handlers_are_listeners() {
 #[test]
 fn a_key_that_nothing_hears_costs_nothing() {
     let (mut state, _browser) = setup("<input>");
-    assert_eq!(cost(&mut state, |state| user_key(state, "a")), (0, 0));
+    assert_eq!(cost(&mut state, |state| user_key(state, "a")), ((0, 0), 0));
 
     let (mut state, _browser, _) = setup_frame("<input>");
-    assert_eq!(cost(&mut state, |state| user_key(state, "a")), (0, 0));
+    assert_eq!(cost(&mut state, |state| user_key(state, "a")), ((0, 0), 0));
 }
 
 #[test]

@@ -88,9 +88,7 @@ pub(super) fn iframe_thread_main(
                 } => {
                     if generation == pipeline.generation {
                         system_visible = visible;
-                        pipeline
-                            .dom
-                            .set_document_visibility(pipeline.document, visible);
+                        pipeline.set_visible(visible);
                     }
                 }
                 BrowserToIframe::FrameAdmission {
@@ -155,7 +153,7 @@ pub(super) fn iframe_thread_main(
         // Frame tick: one turn of the document. Whether it needs a render is not
         // asked: the block below renders at every frame interval.
         let now = Instant::now();
-        let _ = super::turn::run_frame_turn(&mut pipeline);
+        super::turn::run_frame_turn(&mut pipeline);
 
         // Re-render and send updated display list.
         if now.duration_since(last_frame) >= frame_interval {
@@ -208,7 +206,7 @@ fn render_and_send(
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
     parent_waits: &mut Option<Receiver<Infallible>>,
 ) {
-    pipeline.render_after_tasks();
+    pipeline.update_frame();
     parent_waits.take_if(|end| end.try_recv() != Err(TryRecvError::Empty));
     if parent_waits.is_none() {
         send_list(pipeline, channel);
@@ -313,7 +311,7 @@ pub(in crate::content) fn dispatch_key_in_pipeline(
 ///
 /// If the build fails, or the response refuses framing by a document of
 /// `parent_origin`, the frame shows an [`error_document`] (HTML §7.4.5). Either
-/// way the new document replaces the old one and has `activation`'s generation. If the
+/// way the new document replaces the old one and has a new generation. If the
 /// answer makes no document, the old one stays and nothing is reported. Returns whether
 /// the document was replaced.
 pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
@@ -403,6 +401,11 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 "OOP iframe navigate to {} failed: {e}",
                 elidex_net::display_url(url)
             );
+            let (input, failure) =
+                crate::DocumentInput::issue(pipeline.navigation_source(), LoadFailure::from(&e));
+            let retry = failure
+                .is_err()
+                .then(|| pipeline.navigation_source().clone());
             let mut document = error_document(
                 NavigableFacts {
                     sandbox_flags: inputs.sandbox_flags,
@@ -411,10 +414,10 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                     referrer: inputs.referrer,
                     top_level_creation_url: inputs.top_level_creation_url,
                 },
-                LoadFailure::from(&e),
+                failure.unwrap_or(LoadFailure::NoResponse),
                 url.host_str(),
                 pipeline.font_db.clone(),
-                pipeline.network_handle.clone(),
+                input,
                 pipeline.registry.clone(),
                 pipeline.cookie_jar.clone(),
                 viewport,
@@ -422,6 +425,7 @@ pub(in crate::content) fn handle_navigate<P: FnOnce() -> crate::PipelineResult>(
                 activation,
             );
             // The broker behind its handle, a sibling of the old document's.
+            document.retry_source = retry;
             document.broker_keepalive = pipeline.broker_keepalive.take();
             document
         }

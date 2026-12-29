@@ -83,7 +83,7 @@ fn deliver(state: &mut ContentState) -> usize {
 
 /// What the page recorded under `attr`.
 fn recorded(state: &mut ContentState, attr: &str) -> Option<String> {
-    state.re_render();
+    state.page_changed();
     probe_attr(&state.pipeline, "x", attr)
 }
 

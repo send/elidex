@@ -26,7 +26,7 @@ const PAGE: &str = r"<script>
 
 /// An `App` at [`base`] whose document is `html`, over `network`, with a storage
 /// manager on a directory of its own.
-fn app_on(html: &str, network: Rc<NetworkHandle>) -> (App, Arc<WebStorageManager>, PathBuf) {
+fn app_on(html: &str, network: &NetworkHandle) -> (App, Arc<WebStorageManager>, PathBuf) {
     let profile = std::env::temp_dir().join(format!("elidex-unload-{}", uuid::Uuid::new_v4()));
     let owner = elidex_storage_core::OriginStorageManager::new(profile.clone());
     let storage = Arc::clone(owner.web_storage());
@@ -34,7 +34,7 @@ fn app_on(html: &str, network: Rc<NetworkHandle>) -> (App, Arc<WebStorageManager
         html,
         Some(base()),
         Arc::clone(elidex_text::FontDatabase::system()),
-        network,
+        crate::DocumentInput::for_test(network),
         Arc::new(crate::create_css_property_registry()),
         None,
         Some(Arc::clone(&storage)),
@@ -58,7 +58,7 @@ fn item(storage: &WebStorageManager, key: &str) -> Option<String> {
 /// A navigation, a traversal and a failed navigation each ask and unload once.
 #[test]
 fn each_app_navigation_fires_each_event_once() {
-    let (mut app, storage, _profile) = app_on(PAGE, silent());
+    let (mut app, storage, _profile) = app_on(PAGE, &silent());
     let next = url("https://example.com/next");
 
     serve_page(&mut app, &next, PAGE);
@@ -82,7 +82,7 @@ fn a_navigation_leaves_no_global() {
         pipeline.eval_script("document.body.setAttribute('mark', typeof mark);");
         attr_value(app, "body", "mark")
     }
-    let (mut app, _storage, _profile) = app_on("<script>globalThis.mark = 1;</script>", silent());
+    let (mut app, _storage, _profile) = app_on("<script>globalThis.mark = 1;</script>", &silent());
     assert_eq!(mark(&mut app).as_deref(), Some("number"), "control");
 
     let next = url("https://example.com/next");
@@ -94,7 +94,7 @@ fn a_navigation_leaves_no_global() {
 /// The close of the window asks and unloads, and what `unload` stored is on the disk.
 #[test]
 fn a_close_of_the_window_unloads_and_writes_the_storage() {
-    let (mut app, storage, profile) = app_on(PAGE, silent());
+    let (mut app, storage, profile) = app_on(PAGE, &silent());
 
     app.close_documents();
 
@@ -111,7 +111,7 @@ fn a_close_of_the_window_unloads_and_writes_the_storage() {
 fn a_drop_destroys_the_document_without_events() {
     let network = silent();
     let socket = "<script>new WebSocket('wss://example.com/socket');</script>";
-    let (app, storage, _profile) = app_on(&format!("{PAGE}{socket}"), Rc::clone(&network));
+    let (app, storage, _profile) = app_on(&format!("{PAGE}{socket}"), &network);
     let _ = network.drain_recorded_outgoing();
 
     drop(app);

@@ -159,6 +159,7 @@ const CORE: &[(&str, u8)] = &[
     ("FreshLocal", 149),
     ("Wide", 150),
     ("ToNumeric", 151),
+    ("HoldException", 152),
 ];
 
 #[test]
@@ -178,7 +179,7 @@ fn core_instructions_keep_their_numbers() {
 /// The instructions of LegacySemantics, which follow `CORE` in a build that has
 /// them.
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 152)];
+const LEGACY: &[(&str, u8)] = &[("LegacySetGlobalRef", 153)];
 #[cfg(not(all(feature = "engine", feature = "compat-webapi")))]
 const LEGACY: &[(&str, u8)] = &[];
 

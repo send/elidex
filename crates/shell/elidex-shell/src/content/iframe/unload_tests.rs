@@ -55,7 +55,7 @@ pub(super) fn page(html: &str) -> (ContentState, Browser, Rc<NetworkHandle>) {
     let (mut state, browser) = build_test_content_state_with_network(
         &format!("{}{html}", logging("top")),
         base(),
-        Rc::clone(&network),
+        &network,
     );
     state.nav_controller.push(base());
     (state, browser, network)
@@ -77,7 +77,7 @@ pub(super) fn stub_frame(
     let (parent, child) = crate::ipc::channel_pair();
     let entry = IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
-            generation: crate::DocumentActivation::new(true).generation,
+            generation: crate::DocumentGeneration::fresh(),
             needs_animation_frame: false,
             channel: parent,
             thread: Some(std::thread::spawn(move || run(child))),
@@ -280,11 +280,8 @@ fn serve(log: &Log) -> url::Url {
 /// A page with `html` at `at`, over a network process that may reach local addresses.
 fn page_on_the_network(html: &str, at: &url::Url) -> (ContentState, Browser, NetworkProcessHandle) {
     let process = spawn_network_process(client(true));
-    let (mut state, browser) = build_test_content_state_with_network(
-        html,
-        at.clone(),
-        Rc::new(process.create_renderer_handle()),
-    );
+    let (mut state, browser) =
+        build_test_content_state_with_network(html, at.clone(), &process.create_renderer_handle());
     state.nav_controller.push(at.clone());
     (state, browser, process)
 }
@@ -421,7 +418,6 @@ fn posting_thread(script: &str) -> IframeEntry {
         },
         crate::ipc::DeviceFacts::default(),
         Arc::default(),
-        crate::DocumentActivation::new(true),
         SecurityOrigin::from_url(&base()),
     )
 }
@@ -836,7 +832,12 @@ fn the_answers_of_the_frames_hold_their_threads() {
         else {
             panic!("expected an in-process frame");
         };
-        frame.needs_render = false;
+        eval(
+            &mut frame.pipeline,
+            "const i = document.createElement('input'); document.body.append(i);
+             window.addEventListener('beforeunload', () => { i.value = 'changed'; });",
+        );
+        frame.pipeline.update_due = false;
         if in_process {
             eval(&mut frame.pipeline, ASKS);
             frame.pipeline.notify_user_activation();
@@ -845,11 +846,11 @@ fn the_answers_of_the_frames_hold_their_threads() {
         let asked = ask_documents_to_unload(&mut state.iframes, &state.pipeline);
 
         assert_eq!(asked.wants_prompt, in_process || in_a_thread);
-        // The listener can have changed the frame, whose document may stay.
+        // The listener changed the frame, whose document may stay.
         let IframeHandle::InProcess(frame) = &state.iframes.get(element).unwrap().handle else {
             panic!("expected an in-process frame");
         };
-        assert!(frame.needs_render);
+        assert!(frame.pipeline.update_due);
         if in_a_thread {
             std::thread::sleep(Duration::from_millis(50));
             assert_eq!(*log.lock().unwrap(), ["BeforeUnload"]);

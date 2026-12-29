@@ -1,5 +1,5 @@
 //! What a content state still does in a frame that reuses the published style and layout.
-use super::iframe::{re_render_all_iframes, IframeHandle};
+use super::iframe::{render_frames, IframeHandle};
 use super::test_support::{
     build_test_content_state, eval, iframe_entity, in_process_entry, sent, Browser,
 };
@@ -11,7 +11,7 @@ use elidex_render::{DisplayItem, Picture};
 /// One frame, after which the next would reuse the pass.
 #[track_caller]
 fn ready(state: &mut ContentState) {
-    state.re_render();
+    state.page_changed();
     let p = &state.pipeline;
     assert!(
         Screen::from(p).current(&p.dom, FrameDuties::Done),
@@ -23,7 +23,7 @@ fn ready(state: &mut ContentState) {
 #[track_caller]
 fn reused_frame(state: &mut ContentState) {
     let passes = SCREEN_PASSES.get();
-    state.re_render();
+    state.page_changed();
     assert_eq!(SCREEN_PASSES.get(), passes, "a reused frame");
 }
 
@@ -63,9 +63,8 @@ fn a_parent_reuses_its_pass_when_a_child_repaints() {
             &mut child.pipeline,
             "document.getElementById('c').setAttribute('style','height:20px;background:red')",
         );
-        child.needs_render = true;
         // The child's own pass, before the parent's frame is counted.
-        re_render_all_iframes(&mut state);
+        assert!(render_frames(&mut state));
 
         reused_frame(&mut state);
         let after = child_lists(&mut state, &browser, &mut shown);

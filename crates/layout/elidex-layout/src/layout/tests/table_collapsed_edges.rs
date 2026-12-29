@@ -178,9 +178,9 @@ fn the_boxes_in_a_collapsed_table_keep_their_edges() {
     assert_eq!(got, [92., 92., 92., 66., 66.]);
 }
 
-/// Layout chooses the table formatter by `display` alone, so an image with `display: table` and
-/// collapsed borders has no edges, and its parent counts none: 60, its natural width. The box
-/// itself waits for `#11-replaced-element-with-table-display`: it should be no table.
+/// An image with `display: table` and collapsed borders is as wide as its natural width, 60, and
+/// so is its parent. It is no table and should keep its edges, but `resolve_padding` sees the style
+/// only (`#11-collapsed-border-half-used-inconsistently`).
 #[test]
 fn a_parent_is_as_wide_as_an_image_laid_out_as_a_collapsed_table() {
     let mut wrong = Wrong::default();

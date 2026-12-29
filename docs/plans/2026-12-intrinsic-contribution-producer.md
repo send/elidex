@@ -397,8 +397,8 @@ balancing. Each unit's plan lists the remaining call sites and says which of the
 
 **Rows taken ahead of their unit** (PM 4029, 4033, 4039, 4040). docs/plans/2026-12-flex-items-measured.md puts the measure right before PR 5 makes flex
 items as wide as it says. Its PR 5-0a takes from PR 2 the rows 11 and T2 and, of row T, the column widths by content: the measures of §3.8.2 and §3.8.3, and the
-distribution of §3.9.3, percentage columns included; of a cell's own percentage, where the cell spans one column. Its PR 5-0b takes from PR 3 floats side by side in a block. Left for PR 2: row 6; the used width of an `auto` table
-(§3.9.1) and its centring; the steps of §3.8.3 for a cell that spans several columns, and its percentage; percentage columns in the measure, where they count as none; collapsed borders in the measure; and the minimum of a cell with a stated width, which is
+distribution of §3.9.3, percentage columns included; of a cell's own percentage, where the cell spans one column. Its PR 5-0b takes from PR 3 floats side by side in a block. The used width of a table
+(§3.9.1) and its centring have a PR of their own (`#11-auto-width-table-fills-container`). Left for PR 2: row 6; the steps of §3.8.3 for a cell that spans several columns, and its percentage; percentage columns in the measure, where they count as none; collapsed borders in the measure; and the minimum of a cell with a stated width, which is
 main's until then. Where the text below says that rows 11 and T2 are "still wrong" for PR 5, this paragraph replaces it.
 
 **What PR 5 and PR 4 get from their predecessors, and what they do without PR 2.** They run before the

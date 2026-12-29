@@ -39,6 +39,7 @@ mod output_census;
 mod positioned_root;
 mod provenance;
 mod references;
+mod replaced_display;
 mod row_flex_height;
 mod shadow_positioned;
 mod styles_unchanged;
@@ -49,6 +50,7 @@ mod table_fixup;
 mod table_fixup_once;
 mod table_measure;
 mod table_row_heights;
+mod table_used_width;
 mod wide_children;
 
 pub(super) use containing_flow::record as record_given_flow;

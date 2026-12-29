@@ -267,7 +267,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
 
             state.pipeline.deliver_media_query_changes();
 
-            state.re_render();
+            state.page_changed();
             state.send_picture();
         }
 
@@ -297,7 +297,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                     state.pipeline.device_facts.reduced_motion,
                 );
                 state.pipeline.deliver_media_query_changes();
-                state.re_render();
+                state.page_changed();
                 state.send_picture();
             }
         }
@@ -312,19 +312,14 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             event.bubbles = true;
             event.cancelable = false;
             state.system_visible = visible;
-            let changed = state
-                .pipeline
-                .dom
-                .set_document_visibility(state.pipeline.document, visible);
+            let changed = state.pipeline.set_visible(visible);
             for (&entity, child) in state.iframes.iter_mut() {
                 if !child.is_current(&state.pipeline.dom, entity) {
                     continue;
                 }
                 match &mut child.handle {
                     super::iframe::IframeHandle::InProcess(ip) => {
-                        ip.pipeline
-                            .dom
-                            .set_document_visibility(ip.pipeline.document, visible);
+                        ip.pipeline.set_visible(visible);
                     }
                     super::iframe::IframeHandle::OutOfProcess(child) => {
                         let _ =
@@ -340,7 +335,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             if changed {
                 state.pipeline.dispatch_event(&mut event);
             }
-            state.re_render();
+            state.page_changed();
             state.send_picture();
         }
 
@@ -396,9 +391,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             new_version,
         } => {
             if state.iframes.inbox.is_for(&state.pipeline, &target) {
-                state
-                    .pipeline
-                    .deliver_idb_versionchange(&db_name, old_version, new_version);
+                state.pipeline.with_baseline(|page| {
+                    page.deliver_idb_versionchange(&db_name, old_version, new_version);
+                });
             }
             // Also from a document of another origin: it has no connection to the database.
             let _ = state.channel.send(ContentToBrowser::IdbConnectionsClosed {
@@ -410,36 +405,30 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         // Settle SW client promises / fire client events via ONE self-bracketed
         // deliver (§6.2 — `handle_message` is NOT inside an open bracket).
         BrowserToContent::SwRegistered(data) => {
-            state
-                .pipeline
-                .deliver_sw_client_update(SwClientUpdate::Registered {
-                    scope: data.scope,
-                    success: data.success,
-                    error: data.error,
-                    worker: data.worker,
-                    update_via_cache: data.update_via_cache,
-                });
+            let update = SwClientUpdate::Registered {
+                scope: data.scope,
+                success: data.success,
+                error: data.error,
+                worker: data.worker,
+                update_via_cache: data.update_via_cache,
+            };
+            deliver_sw_client_update(state, update);
         }
         BrowserToContent::SwUnregistered { scope, success } => {
-            state
-                .pipeline
-                .deliver_sw_client_update(SwClientUpdate::Unregistered { scope, success });
+            deliver_sw_client_update(state, SwClientUpdate::Unregistered { scope, success });
         }
         BrowserToContent::SwStateChanged {
             scope,
             state: sw_state,
         } => {
-            state
-                .pipeline
-                .deliver_sw_client_update(SwClientUpdate::StateChanged {
-                    scope,
-                    state: sw_state,
-                });
+            let update = SwClientUpdate::StateChanged {
+                scope,
+                state: sw_state,
+            };
+            deliver_sw_client_update(state, update);
         }
         BrowserToContent::SwControllerSet { scope } => {
-            state
-                .pipeline
-                .deliver_sw_client_update(SwClientUpdate::ControllerSet { scope: Some(scope) });
+            deliver_sw_client_update(state, SwClientUpdate::ControllerSet { scope: Some(scope) });
         }
 
         BrowserToContent::IdbUpgradeReady { .. }
@@ -451,6 +440,13 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         | BrowserToContent::SwFetchResponse { .. } => {}
     }
     true
+}
+
+/// Deliver a Service Worker client update to the page, whose listeners can change it.
+fn deliver_sw_client_update(state: &mut ContentState, update: SwClientUpdate) {
+    state
+        .pipeline
+        .with_baseline(|page| page.deliver_sw_client_update(update));
 }
 
 /// Direction of a chrome Back/Forward-button traversal.

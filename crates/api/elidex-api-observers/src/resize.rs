@@ -287,6 +287,15 @@ impl ResizeObserverRegistry {
     }
 }
 
+/// Whether `wanted` holds for one of the observed targets. It is given whether the size of
+/// the target was reported.
+pub(crate) fn any_target(dom: &EcsDom, wanted: impl Fn(bool) -> bool) -> bool {
+    dom.world()
+        .query::<&ResizeObservedBy>()
+        .iter()
+        .any(|by| by.0.iter().any(|o| wanted(o.last_size.is_some())))
+}
+
 /// The raw ids of the resize observers that currently have ≥1 active
 /// observation — Resize Observer §3.5 "Lifetime" ("the observer is not
 /// observing any targets" ⇒ collectible) mechanised by the `[[observationTargets]]`

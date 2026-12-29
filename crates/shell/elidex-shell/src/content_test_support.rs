@@ -149,8 +149,8 @@ pub(super) fn build_test_content_state_with_url(
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
-    let nh = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
-    build_test_content_state_with_network(html, url, nh)
+    let nh = elidex_net::broker::NetworkHandle::disconnected();
+    build_test_content_state_with_network(html, url, &nh)
 }
 
 /// Like [`build_test_content_state_with_url`], with `nh` as the network of the shell
@@ -158,7 +158,7 @@ pub(super) fn build_test_content_state_with_url(
 pub(super) fn build_test_content_state_with_network(
     html: &str,
     url: url::Url,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &elidex_net::broker::NetworkHandle,
 ) -> (
     ContentState,
     LocalChannel<BrowserToContent, ContentToBrowser>,
@@ -171,7 +171,7 @@ pub(super) fn build_test_content_state_with_network(
 pub(super) fn build_test_content_state_with_storage(
     html: &str,
     url: url::Url,
-    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    nh: &elidex_net::broker::NetworkHandle,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
 ) -> (
     ContentState,
@@ -182,7 +182,7 @@ pub(super) fn build_test_content_state_with_storage(
         html,
         Some(url),
         std::sync::Arc::clone(elidex_text::FontDatabase::system()),
-        nh,
+        crate::DocumentInput::for_test(nh),
         std::sync::Arc::new(crate::create_css_property_registry()),
         None,
         Some(std::sync::Arc::clone(&web_storage)),
@@ -224,7 +224,7 @@ fn finalize_test_content_state(
     );
     super::scroll::update_viewport_scroll_dimensions(&mut state);
     super::iframe::scan_initial_iframes(&mut state);
-    state.re_render();
+    state.page_changed();
     state
 }
 
@@ -269,7 +269,7 @@ pub(super) fn drain_browser(browser: &LocalChannel<BrowserToContent, ContentToBr
 
 /// The picture messages queued on the browser channel. A send with nothing new makes
 /// none, so where the page's list was sent before the measured step, this cannot tell a
-/// redundant send from none: [`take_sends`] can.
+/// redundant send from none: [`take_send_calls`] can.
 pub(super) fn count_pictures(browser: &LocalChannel<BrowserToContent, ContentToBrowser>) -> usize {
     sent(browser).len()
 }
@@ -294,10 +294,37 @@ pub(crate) fn glyphs(list: &elidex_render::DisplayList) -> usize {
         .sum()
 }
 
-/// The calls of `send_picture` since the last take, with or without a message. A call for
-/// a destroyed document does not count.
+/// Send what waits, as the start of a page does after its first update, and forget the
+/// messages so far. A later turn then sends only what it changed.
+pub(super) fn forget_sends(state: &mut ContentState) {
+    state.send_picture();
+    take_sends(state);
+}
+
+/// The messages of `send_picture` since the last take.
 pub(super) fn take_sends(state: &mut ContentState) -> usize {
     std::mem::take(&mut state.picture_sends)
+}
+
+/// The calls of `send_picture` since the last take, with or without a message. A call for
+/// a destroyed document does not count.
+pub(super) fn take_send_calls(state: &mut ContentState) -> usize {
+    std::mem::take(&mut state.picture_send_calls)
+}
+
+/// The updates of the page and of all its frames in this thread since the last take.
+pub(super) fn take_updates(state: &mut ContentState) -> (u32, u32) {
+    let frames = state
+        .iframes
+        .iter_mut()
+        .map(|(_, entry)| match &mut entry.handle {
+            super::iframe::IframeHandle::InProcess(ip) => {
+                std::mem::take(&mut ip.pipeline.render_passes)
+            }
+            super::iframe::IframeHandle::OutOfProcess(_) => 0,
+        })
+        .sum();
+    (std::mem::take(&mut state.pipeline.render_passes), frames)
 }
 
 /// The page's list in the next message, which must be a picture that has one.

@@ -131,7 +131,14 @@ fn comparison_of_percentages_sizes_the_first_fixed_column() {
 
 #[test]
 fn table_basic_two_columns() {
-    let (mut dom, table, cells) = create_simple_table(1, 2, default_table_style());
+    let (mut dom, table, cells) = create_simple_table(
+        1,
+        2,
+        ComputedStyle {
+            width: Dimension::Length(400.0),
+            ..default_table_style()
+        },
+    );
     let font_db = FontDatabase::new();
     do_layout_table(
         &mut dom,
@@ -217,21 +224,22 @@ fn table_auto_width() {
         BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
-    assert!(approx_eq(lb.content.size.width, 600.0));
+    // CSS Tables 3 §3.9.1: as wide as its columns, and the cells are empty.
+    assert_eq!(lb.content.size.width, 0.0);
 }
 
-/// CSS 2 §17.5.2.2: the `auto` inline size of a table is that of its content, in a vertical mode
-/// on the vertical axis (CSS Writing Modes 4 §7.1): 20 with the two cells, 0 without a cell. An
-/// `auto` size fills the space instead (`#11-auto-width-table-fills-container`), except that of
-/// an empty vertical table, which is 0 already.
+/// CSS Tables 3 §3.9.1: the `auto` inline size of a table is that of its content, in a vertical
+/// mode on the vertical axis (CSS Writing Modes 4 §7.1). A cell holds a block of 10 by 10 and is
+/// `height: 20px`, which is its inline size in the vertical table: 2 * 10, 2 * 20, and 0 without
+/// a cell.
 #[test]
 fn auto_inline_size_with_and_without_cells() {
     use elidex_plugin::WritingMode::{HorizontalTb, VerticalLr};
     let fonts = FontDatabase::new();
     for (writing_mode, columns, expected) in [
-        (HorizontalTb, 2, 600.0),
-        (HorizontalTb, 0, 600.0),
-        (VerticalLr, 2, 300.0),
+        (HorizontalTb, 2, 20.0),
+        (HorizontalTb, 0, 0.0),
+        (VerticalLr, 2, 40.0),
         (VerticalLr, 0, 0.0),
     ] {
         let style = ComputedStyle {
@@ -296,7 +304,8 @@ fn table_border_spacing() {
         BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
-    assert!(approx_eq(lb.content.size.width, 400.0));
+    // CSS Tables 3 §3.8.2: the spacing counts "one plus the number of columns" times.
+    assert_eq!(lb.content.size.width, 30.0);
 }
 
 #[test]
