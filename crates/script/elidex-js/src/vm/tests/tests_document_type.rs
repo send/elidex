@@ -246,3 +246,14 @@ fn doctype_child_node_checks_document_validity_and_removes() {
     );
     assert_eq!(out, "true");
 }
+
+#[test]
+fn import_node_copies_document_type_identifiers() {
+    let out = run_with(
+        "const d = document.cloneNode(false); const dt = d.importNode(document.doctype); \
+        [dt !== document.doctype, dt.ownerDocument === d, dt.parentNode === null, \
+        dt.name, dt.publicId, dt.systemId].join('|')",
+        |dom| build_doctype_fixture(dom, "public", "system"),
+    );
+    assert_eq!(out, "true|true|true|html|public|system");
+}

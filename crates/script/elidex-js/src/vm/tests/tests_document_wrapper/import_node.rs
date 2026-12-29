@@ -153,3 +153,29 @@ fn import_node_is_a_window_document_operation() {
         },
     );
 }
+
+#[test]
+fn import_node_uses_the_tree_after_conversion_and_keeps_temporary_wrappers() {
+    with_page(|vm| {
+        super::super::tests_eval_result_root_gc::install_arm_gc(vm);
+        let got = eval_str(
+            vm,
+            r#"
+            let tree = document.createElement('p');
+            tree.appendChild(document.createTextNode('moved'));
+            let moved;
+            const copy = document.cloneNode(false).importNode(tree, {
+                get selfOnly() {
+                    moved = tree.removeChild(tree.firstChild);
+                    tree = null;
+                    __armGc(); const junk = [];
+                    return false;
+                }
+            });
+            [copy.firstChild===null,copy.ownerDocument!==document,copy.ownerDocument.nodeType,
+             moved.data,moved.parentNode===null].join('|')
+        "#,
+        );
+        assert_eq!(got, "true|true|9|moved|true");
+    });
+}

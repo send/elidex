@@ -93,10 +93,6 @@ impl VmInner {
         for (name_sid, getter) in [
             (self.well_known.name, native_attr_get_name as NativeFn),
             (self.well_known.owner_element, native_attr_get_owner_element),
-            (
-                self.well_known.owner_document,
-                native_attr_get_owner_document,
-            ),
             (self.well_known.namespace_uri, native_attr_get_namespace_uri),
             (self.well_known.prefix, native_attr_get_prefix),
             (self.well_known.local_name, native_attr_get_local_name),
@@ -106,6 +102,18 @@ impl VmInner {
                 proto_id,
                 name_sid,
                 getter,
+                None,
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+        }
+        if matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            self.install_accessor_pair(
+                proto_id,
+                self.well_known.owner_document,
+                native_attr_get_owner_document,
                 None,
                 shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
             );
