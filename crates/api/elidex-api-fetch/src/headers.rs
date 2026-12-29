@@ -28,6 +28,15 @@ pub const FORBIDDEN_REQUEST_HEADERS: &[&str] = &[
     "via",
 ];
 
+/// Fetch §2.2.1, normalize a method. Other methods are case-sensitive.
+#[must_use]
+pub fn normalize_method(method: &str) -> &str {
+    ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]
+        .into_iter()
+        .find(|token| method.eq_ignore_ascii_case(token))
+        .unwrap_or(method)
+}
+
 /// Fetch §2.2.1, forbidden method.
 #[must_use]
 pub fn is_forbidden_method(method: &str) -> bool {
@@ -147,6 +156,18 @@ pub fn is_valid_header_value(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_method_only_uppercases_the_six_fetch_methods() {
+        for method in ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"] {
+            assert_eq!(normalize_method(&method.to_ascii_lowercase()), method);
+            assert_eq!(normalize_method(method), method);
+        }
+        assert_eq!(normalize_method("pOsT"), "POST");
+        for method in ["patch", "Patch", "PATCH", "MkCol", "trace"] {
+            assert_eq!(normalize_method(method), method);
+        }
+    }
 
     #[test]
     fn script_mime_record() {

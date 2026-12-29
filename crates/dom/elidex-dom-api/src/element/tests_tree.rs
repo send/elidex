@@ -856,3 +856,15 @@ fn text_content_descends_twenty_thousand_levels_without_recursion() {
         .unwrap();
     assert_eq!(result, JsValue::String("leaf".into()));
 }
+
+#[test]
+fn has_attributes_without_an_attribute_component() {
+    let (mut dom, element, _, mut session) = setup();
+    dom.world_mut().remove_one::<Attributes>(element).unwrap();
+    assert_eq!(
+        HasAttributes
+            .invoke(element, &[], &mut session, &mut dom)
+            .unwrap(),
+        JsValue::Bool(false)
+    );
+}

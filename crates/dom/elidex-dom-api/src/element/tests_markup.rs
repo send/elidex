@@ -264,8 +264,98 @@ fn markup_ingress_preserves_isolated_unit() {
     assert_eq!(text.units().collect::<Vec<_>>(), [0xd800, 0xd83d, 0xde00]);
 }
 
+fn styled_insertion(position: &str, with_child: bool, text: bool) -> String {
+    use elidex_css::{parse_stylesheet, Origin};
+    use elidex_plugin::Size;
+    use elidex_script_session::ComponentKind;
+
+    let (mut dom, host, old, mut session) = setup();
+    let doc = dom.create_document_root();
+    assert!(dom.append_child(doc, host));
+    if with_child {
+        assert!(dom.append_child(host, old));
+    }
+    let css = parse_stylesheet(
+        "div::before {content:'L'} div::after {content:'R'}",
+        Origin::Author,
+    );
+    let resolve = |dom: &mut EcsDom| {
+        elidex_style::resolve_styles(dom, &[&css], Size::new(800.0, 600.0));
+    };
+    let order = |dom: &EcsDom| -> String {
+        dom.children(host)
+            .into_iter()
+            .map(|node| {
+                if node == old {
+                    return 'o';
+                }
+                let data = dom.world().get::<&elidex_ecs::TextContent>(node).unwrap();
+                let unit = data.0.units().next().unwrap();
+                char::from_u32(u32::from(unit)).unwrap()
+            })
+            .collect()
+    };
+    resolve(&mut dom);
+    assert_eq!(order(&dom), if with_child { "LoR" } else { "LR" });
+    if position == "appendChild" {
+        let node = dom.create_text_ownerless_fixture("x");
+        let wrapper = session.get_or_create_wrapper(node, ComponentKind::TextNode);
+        AppendChild
+            .invoke(
+                host,
+                &[JsValue::ObjectRef(wrapper.to_raw())],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+    } else {
+        let handler: &dyn DomApiHandler = if text {
+            &InsertAdjacentText
+        } else {
+            &InsertAdjacentHtml
+        };
+        let outer = matches!(position, "beforebegin" | "afterend");
+        handler
+            .invoke(
+                if outer { old } else { host },
+                &[
+                    JsValue::String(position.into()),
+                    JsValue::String("x".into()),
+                ],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+    }
+    let immediate = order(&dom);
+    resolve(&mut dom);
+    let expected = match (with_child, position) {
+        (false, _) => "LxR",
+        (true, "afterbegin" | "beforebegin") => "LxoR",
+        _ => "LoxR",
+    };
+    assert_eq!(order(&dom), expected, "{position}");
+    immediate
+}
+
 #[test]
-fn adjacent_markup_replays_once_at_requested_position() {
+fn adjacent_positions_after_style_resolution() {
+    for text in [false, true] {
+        assert_eq!(styled_insertion("afterbegin", true, text), "LxoR");
+    }
+    assert_eq!(styled_insertion("beforebegin", true, false), "LxoR");
+    let appended = styled_insertion("appendChild", true, false);
+    for position in ["beforeend", "afterend"] {
+        assert_eq!(styled_insertion(position, true, false), appended);
+    }
+    let empty = styled_insertion("appendChild", false, false);
+    for position in ["afterbegin", "beforeend"] {
+        assert_eq!(styled_insertion(position, false, false), empty);
+    }
+}
+
+#[test]
+fn adjacent_markup_inserts_synchronously_at_requested_position() {
     for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
         let (mut dom, parent, old, mut session) = setup();
         assert!(dom.append_child(parent, old));
@@ -284,8 +374,8 @@ fn adjacent_markup_replays_once_at_requested_position() {
                 &mut dom,
             )
             .unwrap();
-        assert_eq!(dom.children(parent), [old]);
-        let records = session.flush(&mut dom);
+        let records = session.take_notify_records();
+        assert!(session.take_notify_records().is_empty());
         assert_eq!(records.len(), 1);
         let children = dom.children(parent);
         assert_eq!(children.len(), 4);

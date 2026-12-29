@@ -685,7 +685,6 @@ fn dom_parser_xml_serializer_not_exposed_in_worker_scope() {
         elidex_net::CredentialsMode::SameOrigin,
         elidex_plugin::EngineMode::BrowserCompat,
     );
-    vm.install_host_data(super::super::host_data::HostData::new());
     assert_true(
         &mut vm,
         "typeof DOMParser === 'undefined' && typeof XMLSerializer === 'undefined';",

@@ -141,7 +141,8 @@ fn is_same_origin(request: &Request) -> bool {
 
 /// CORS-safelisted method check (§2.2.1): `GET`, `HEAD`, `POST`
 /// (case-sensitive per spec — methods are normalised earlier).
-pub(super) fn is_cors_safelisted_method(method: &str) -> bool {
+#[must_use]
+pub fn is_cors_safelisted_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "POST")
 }
 

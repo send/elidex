@@ -190,6 +190,14 @@ pub(in crate::vm::host) fn prepare_request(
         Some(sid) => normalise_method(ctx, sid, prefix)?,
         None => method,
     };
+    // Fetch §5.4 step 32.1.
+    if mode == RequestMode::NoCors
+        && !elidex_net::preflight::is_cors_safelisted_method(&ctx.vm.strings.get_utf8(method))
+    {
+        return Err(VmError::type_error(format!(
+            "{prefix}: invalid method for no-cors mode"
+        )));
+    }
     let mut headers = if let Some(h) = init.headers {
         let mut entries = h.into_entries(ctx, prefix)?;
         entries.retain(|&(n, v)| {
@@ -223,9 +231,10 @@ fn normalise_method(
     sid: StringId,
     prefix: &str,
 ) -> Result<StringId, VmError> {
-    let canonical = validate_http_method(&ctx.vm.strings.get_utf8(sid), prefix)?;
+    let raw = ctx.vm.strings.get_utf8(sid);
+    let canonical = validate_http_method(&raw, prefix)?;
     let wk = &ctx.vm.well_known;
-    Ok(match canonical.as_str() {
+    Ok(match canonical {
         "GET" => wk.http_get,
         "HEAD" => wk.http_head,
         "POST" => wk.http_post,

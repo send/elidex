@@ -355,8 +355,13 @@ impl super::super::VmInner {
     ///
     /// In a Window with a bound Document it is the engine-independent
     /// [`elidex_dom_api::api_base_url`] of that Document (HTML §7.2.2.6);
-    /// in a worker, or with no Document bound, it is the current URL.
+    /// a dedicated worker uses its script URL (HTML §10.2.6.2).
     pub(crate) fn api_base_url(&self) -> Url {
+        if let super::super::GlobalScopeKind::DedicatedWorker { script_url, .. } =
+            &self.global_scope_kind
+        {
+            return script_url.clone();
+        }
         let document_url = &self.navigation.current_url;
         let bound = self.host_data.as_deref().and_then(|hd| {
             hd.document_entity_opt()

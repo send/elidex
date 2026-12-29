@@ -2701,7 +2701,7 @@ pub(crate) struct VmInner {
     /// constructed under — the authority [`spec_level_policy`] is derived from.
     /// Retained (alongside the derived policy) so a realm this VM spawns inherits
     /// the *same* mode: `vm/host/worker.rs` reads it to propagate to
-    /// `Vm::new_worker`, keeping a `BrowserCore`/`App` session's worker realms in
+    /// `Vm::new_worker_with_origin`, keeping a `BrowserCore`/`App` session's worker realms in
     /// the same mode rather than silently resetting them to the default.
     ///
     /// [`spec_level_policy`]: VmInner::spec_level_policy

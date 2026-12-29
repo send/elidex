@@ -30,6 +30,7 @@
 #![cfg(feature = "engine")]
 
 mod abort;
+mod basic;
 mod cors;
 mod lifecycle;
 mod tasks;
