@@ -98,7 +98,7 @@ impl Machine {
         let notify = self.state != State::Opened;
         self.state = State::Opened;
         Ok(if let Some(id) = stop {
-            Step::new(Action::Stop(id), Next::Opened(generation, notify))
+            Step::new(Action::Stop(id), Next::Opened(notify))
         } else if notify {
             Step::event(Event::ReadyStateChange, Next::End)
         } else {

@@ -99,7 +99,7 @@ pub struct Continuation(Next);
 #[derive(Debug)]
 enum Next {
     End,
-    Opened(u64, bool),
+    Opened(bool),
     Start(u64, Request),
     Body(u64, bool),
     CapacityFailure,

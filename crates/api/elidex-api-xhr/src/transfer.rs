@@ -213,9 +213,7 @@ impl Machine {
     /// 7–11 do not retest the generation after the final progress event.
     pub fn resume(&mut self, continuation: Continuation, now: u64) -> Step {
         match continuation.0 {
-            Next::Opened(id, true) if id == self.generation => {
-                Step::event(Event::ReadyStateChange, Next::End)
-            }
+            Next::Opened(true) => Step::event(Event::ReadyStateChange, Next::End),
             // XHR §3.5.6 step 11.6 checks state and send only. A nested
             // send may already have started its own independent request.
             Next::Start(id, request) if self.state == State::Opened && self.sending => {
