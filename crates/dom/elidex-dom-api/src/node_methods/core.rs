@@ -409,7 +409,8 @@ pub enum NodeInput {
         key: u32,
         owner: Option<Entity>,
         name: DomString,
-        value: DomString,
+        /// Only equality requires the attribute value.
+        value: Option<DomString>,
     },
 }
 
@@ -449,8 +450,8 @@ impl IsEqualNode {
     #[must_use]
     pub fn with_attributes(this: &NodeInput, other: Option<&NodeInput>) -> bool {
         matches!((this, other), (
-            NodeInput::Attribute {name: a, value: x, ..},
-            Some(NodeInput::Attribute {name: b, value: y, ..})
+            NodeInput::Attribute {name: a, value: Some(x), ..},
+            Some(NodeInput::Attribute {name: b, value: Some(y), ..})
         ) if a == b && x == y)
     }
 }

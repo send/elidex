@@ -433,6 +433,7 @@ fn node_input(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
     method: &'static str,
+    relation: Relation,
 ) -> Result<NodeInput, VmError> {
     let JsValue::Object(id) = value else {
         return Err(VmError::type_error("Expected Node"));
@@ -441,14 +442,19 @@ fn node_input(
         let state = require_attr_receiver(ctx, value, method)?.1;
         let owner = state.owner();
         let name = ctx.vm.strings.dom_string(state.qualified_name);
-        let JsValue::String(text) = native_attr_get_value(ctx, value, &[])? else {
-            unreachable!()
+        let value = if matches!(relation, Relation::Equal) {
+            let JsValue::String(text) = native_attr_get_value(ctx, value, &[])? else {
+                unreachable!()
+            };
+            Some(ctx.vm.strings.dom_string(text))
+        } else {
+            None
         };
         return Ok(NodeInput::Attribute {
             key: id.0,
             owner,
             name,
-            value: ctx.vm.strings.dom_string(text),
+            value,
         });
     }
     Ok(NodeInput::Tree {
@@ -481,9 +487,9 @@ pub(super) fn attribute_relation(
         Relation::Contains => "contains",
         Relation::Position => "compareDocumentPosition",
     };
-    let a = node_input(ctx, this, method)?;
+    let a = node_input(ctx, this, method, relation)?;
     if matches!(relation, Relation::Position) {
-        let b = node_input(ctx, other, method)?;
+        let b = node_input(ctx, other, method, relation)?;
         let position = CompareDocumentPosition::with_attributes(
             ctx.host_if_bound().map(|host| &*host.dom()),
             &a,
@@ -493,7 +499,7 @@ pub(super) fn attribute_relation(
     }
     let b = match other {
         JsValue::Null | JsValue::Undefined => None,
-        _ => Some(node_input(ctx, other, method)?),
+        _ => Some(node_input(ctx, other, method, relation)?),
     };
     Ok(Some(JsValue::Boolean(match relation {
         Relation::Same => IsSameNode::with_attributes(&a, b.as_ref()),
