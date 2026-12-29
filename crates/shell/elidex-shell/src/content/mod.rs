@@ -764,6 +764,8 @@ mod iframe_message_tests;
 mod reuse_tests;
 
 #[cfg(test)]
+mod frame_opportunity_tests;
+#[cfg(test)]
 mod frame_render_timing_tests;
 
 #[cfg(test)]
