@@ -458,7 +458,11 @@ impl NetworkProcessState {
         blocking: Option<&Blocking>,
     ) {
         if let Some(tx) = blocking {
-            let _ = tx.try_send(Err(reason.to_string()));
+            let message = match reason {
+                super::FetchFailure::Retired => "renderer unregistered".into(),
+                other => other.to_string(),
+            };
+            let _ = tx.try_send(Err(message));
             return;
         }
         if let Some(events) = self.subscribers.get(&cid) {

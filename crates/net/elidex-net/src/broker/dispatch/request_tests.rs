@@ -381,8 +381,10 @@ fn first_broker_action_settles_a_waiting_subscription() {
                 );
             }
             if retire {
+                // This raw receiver has no registry. Its unsubmitted row
+                // observes FIFO disconnection before the client-side check.
                 assert!(
-                    matches!(rx.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==unread && e == crate::broker::FetchFailure::Retired)
+                    matches!(rx.try_recv(),Ok(FetchEvent::Response(actual,Err(e))) if actual==unread && e == crate::broker::FetchFailure::Network("aborted".into()))
                 );
                 assert!(matches!(
                     rx.try_recv(),

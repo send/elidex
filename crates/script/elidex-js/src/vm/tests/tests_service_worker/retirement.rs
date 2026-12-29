@@ -13,9 +13,9 @@ fn service_worker_waits_end_only_for_their_own_retired_client() {
             vm.install_network_handle(std::rc::Rc::new(handle));
             other.end();
             assert!(!wait_ended(&vm.inner, None));
-            owner.end();
-            vm.eval("globalThis.calls = 0; globalThis.request = fetch('/missing'); request.then(() => calls++, () => calls++); globalThis.unrelated = new Promise(() => {});").unwrap();
+            vm.eval("globalThis.calls = 0; globalThis.request = fetch('https://example.com/missing'); request.then(() => calls++, () => calls++); globalThis.unrelated = new Promise(() => {});").unwrap();
             assert_eq!(vm.inner.pending_fetches.len(), 1);
+            owner.end();
             let limit = std::time::Instant::now() + Duration::from_secs(20);
             let deadline = bounded.then_some(limit);
             for name in ["request", "unrelated"] {

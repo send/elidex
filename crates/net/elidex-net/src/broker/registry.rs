@@ -586,6 +586,7 @@ mod retirement_tests {
 
     #[test]
     fn failed_registration_observes_the_tab_until_it_ends() {
+        use crate::broker::FetchFailure;
         let scope = Scope::new(ClientRegistry::default());
         let (tx, rx) = crossbeam_channel::unbounded();
         drop(rx);
@@ -598,7 +599,6 @@ mod retirement_tests {
         assert_eq!(result, Err(RegistrationError::Disconnected));
         let owner = failed.retirement();
         assert!(!owner.retired());
-        use crate::broker::FetchFailure;
         let send = |handle: &NetworkHandle| handle.fetch_async(crate::Request::default());
         let read = |handle: &NetworkHandle| {
             handle
