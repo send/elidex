@@ -69,6 +69,21 @@ impl Answers {
         self.used += bytes;
         true
     }
+
+    fn grow_pages(&mut self, remaining: &AtomicUsize) -> bool {
+        // A reallocation can keep the old buffer alive while copying.
+        // Charge the entire new buffer against both budgets before growing.
+        let old = self.pages.capacity();
+        let new = (old * 2).max(1);
+        if !self.reserve(remaining, new * size_of::<Page>()) {
+            return false;
+        }
+        self.pages.reserve_exact(new - self.pages.len());
+        let released = old * size_of::<Page>();
+        self.used -= released;
+        remaining.fetch_add(released, Ordering::Relaxed);
+        true
+    }
 }
 
 pub(crate) struct Probe<'a, 'data> {
@@ -125,12 +140,9 @@ impl Probe<'_, '_> {
             }
             Err(at) => {
                 let face = self.face?;
-                if cache.pages.len() == cache.pages.capacity() {
-                    let extra = cache.pages.len().max(1);
-                    if !cache.reserve(self.remaining, extra * size_of::<Page>()) {
-                        return Some(query(face));
-                    }
-                    cache.pages.reserve_exact(extra);
+                if cache.pages.len() == cache.pages.capacity() && !cache.grow_pages(self.remaining)
+                {
+                    return Some(query(face));
                 }
                 cache.pages.insert(
                     at,
@@ -173,6 +185,30 @@ mod tests {
             assert_ne!(reserve(), other.join().unwrap());
         });
         assert_eq!(remaining.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn growing_pages_charges_both_buffers_until_the_old_one_is_freed() {
+        let face = Face::parse(include_bytes!("../../tests/fixtures/latin.ttf"), 0).unwrap();
+        let bytes = size_of::<Page>();
+        for budget in [3 * bytes - 1, 3 * bytes] {
+            let remaining = AtomicUsize::new(budget);
+            let mut answers = Answers::default();
+            let mut probe = Probe {
+                face: Some(&face),
+                cache: Some(&mut answers),
+                remaining: &remaining,
+            };
+            assert_eq!(probe.has('A', None), Some(true));
+            assert_eq!(probe.has('あ', None), Some(false));
+            probe.face = None;
+            let grew = budget == 3 * bytes;
+            assert_eq!(probe.has('あ', None), grew.then_some(false));
+            assert_eq!(probe.has('A', None), Some(true));
+            let live = if grew { 2 * bytes } else { bytes };
+            assert_eq!(answers.used, live);
+            assert_eq!(remaining.load(Ordering::Relaxed), budget - live);
+        }
     }
 
     #[test]

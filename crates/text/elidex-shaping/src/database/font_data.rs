@@ -123,10 +123,7 @@ impl FontFiles {
         let entry = self.slot_of.get(&id)?;
         let slot = &self.slots[entry.file];
         if slot.blob.get().is_none() {
-            let mut stamp = slot
-                .cold
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut stamp = slot.lock_cold();
             if slot.blob.get().is_none() {
                 if entry.verified.get().is_none() {
                     slot.inspect(db, id, entry, &mut stamp, |_| ())?;
@@ -172,10 +169,7 @@ impl FontFiles {
         }
         // Always Slot before answers. No cmap OnceLock initializer can
         // wait on this Slot while another thread waits for the initializer.
-        let mut stamp = slot
-            .cold
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stamp = slot.lock_cold();
         let mut answers = entry
             .answers
             .lock()
@@ -232,6 +226,16 @@ impl Stamp {
     }
 }
 impl Slot {
+    fn lock_cold(&self) -> std::sync::MutexGuard<'_, Option<Stamp>> {
+        self.cold.lock().unwrap_or_else(|poisoned| {
+            // An interrupted inspection may have written answers before
+            // validating the stamp. Disable the whole collection unless
+            // an immutable file was already published.
+            let _ = self.blob.set(None);
+            poisoned.into_inner()
+        })
+    }
+
     fn stamp(&self) -> std::io::Result<Option<Stamp>> {
         match &self.origin {
             Origin::Path(path) => Stamp::new(&path.metadata()?).map(Some),

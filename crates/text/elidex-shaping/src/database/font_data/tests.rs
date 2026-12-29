@@ -383,7 +383,7 @@ fn changed_collection_is_excluded_for_all_indices_even_after_restoration() {
                 .unwrap();
             #[cfg(not(unix))]
             std::fs::OpenOptions::new()
-                .append(true)
+                .write(true)
                 .open(&replacement.0)
                 .unwrap()
                 .set_len(changed.len() as u64 + 1)
@@ -507,7 +507,11 @@ fn a_cached_candidate_cannot_be_adopted_after_replacement() {
     let id = ids(&db)[1];
     assert!(db.may_cover(id, 'あ'));
     assert!(db.has_glyph(id, 'あ'));
-    std::fs::write(&next.0, LATIN).unwrap();
+    let mut replacement = KANA.to_vec();
+    replacement.push(0);
+    std::fs::write(&next.0, replacement).unwrap();
+    let fresh = file_database(&next.0);
+    assert!(fresh.has_glyph(ids(&fresh)[0], 'あ'));
     for _ in 0..2 {
         let actual = shape(&db, &["Straße Å", "Kana"], "あ");
         assert_eq!(actual.runs[0].font_id, actual.first_face);
@@ -553,4 +557,31 @@ fn selectors_do_not_alias_ordinary_answers() {
         assert!(db.has_glyph(id, '❤'));
     }
     assert_eq!(slot(&db, id).maps.load(Relaxed), 4);
+}
+
+#[test]
+fn interrupted_probe_cannot_mix_unpublished_answers_with_another_file() {
+    for select_first in [false, true] {
+        let file = TempFont::new("interrupted", &collection(LATIN));
+        let db = file_database(&file.0);
+        let list = ids(&db);
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            db.probe_face::<()>(list[0], |face| {
+                assert!(face.has('A', None)?);
+                panic!("interrupt before checking the stamp");
+            })
+        }));
+        assert!(interrupted.is_err());
+        let remaining = db.files.remaining.load(Relaxed);
+        assert!(remaining < super::DATABASE_LIMIT);
+        std::fs::write(&file.0, collection(KANA)).unwrap();
+        if select_first {
+            assert!(db.font_file(list[1]).is_none());
+        }
+        assert!(!db.has_glyph(list[0], 'A'));
+        assert!(!db.has_glyph(list[1], 'あ'));
+        assert!(db.font_file(list[1]).is_none());
+        assert_eq!(db.files.remaining.load(Relaxed), remaining);
+        assert_eq!(slot(&db, list[0]).reads.load(Relaxed), 0);
+    }
 }
