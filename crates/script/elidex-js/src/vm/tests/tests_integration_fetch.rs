@@ -617,7 +617,7 @@ fn fetch_rejects_null_headers() {
 #[test]
 fn fetch_method_selection_for_request_mode() {
     let mut vm = mock_vm(vec![]);
-    vm.eval(r#"
+    vm.eval(r"
         const url = 'http://example.com/';
         const init = {mode:'no-cors'};
         const base = new Request(url,{method:'PUT'});
@@ -625,7 +625,7 @@ fn fetch_method_selection_for_request_mode() {
         globalThis.valid = methods.join(',') === 'GET,HEAD,POST';
         try { new Request(base,init); } catch (e) { globalThis.inherited = e instanceof TypeError; }
         fetch(url,{mode:'no-cors',method:'patch'}).catch(e=>{globalThis.rejected=e instanceof TypeError;});
-    "#).unwrap();
+    ").unwrap();
     drain_fetch_replies(&mut vm);
     for key in ["valid", "inherited", "rejected"] {
         assert_eq!(vm.get_global(key), Some(JsValue::Boolean(true)), "{key}");
