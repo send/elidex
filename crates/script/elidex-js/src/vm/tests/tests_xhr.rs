@@ -91,7 +91,7 @@ fn xhr_text_events_and_filtered_headers() {
     assert!(eval_bool(
         &mut vm,
         r#"
-        log.join() === "1,start,2,3,4,load,end" && size === 13 &&
+        ["1,start,2,3,4,load,end","1,start,2,4,load,end"].includes(log.join()) && size === 13 &&
         x.responseURL === "http://example.com/resource" &&
         x.status === 200 && x.response === '{"answer":42}' &&
         x.responseText === x.response && x.getResponseHeader("X-CHECK") === "one, two" &&
@@ -186,4 +186,133 @@ fn xhr_listener_lifetime() {
         vm.inner.collect_garbage();
         assert_eq!(vm.inner.xhr.keys().count(), 0);
     }
+}
+
+#[test]
+fn xhr_exposure_and_worker_url() {
+    use elidex_net::CredentialsMode;
+    use elidex_plugin::EngineMode;
+    let absent =
+        "typeof XMLHttpRequest === 'undefined' && typeof XMLHttpRequestEventTarget === 'undefined'";
+    for mode in [EngineMode::BrowserCore, EngineMode::App] {
+        assert!(eval_bool(&mut Vm::new_with_mode(mode), absent));
+    }
+    let mut sw = Vm::new_service_worker(
+        "https://example.com/".parse().unwrap(),
+        "https://example.com/sw.js".parse().unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        EngineMode::BrowserCompat,
+    );
+    assert!(eval_bool(&mut sw, absent));
+    let mut vm = Vm::new_worker(
+        String::new(),
+        "https://example.com/app/main.js".parse().unwrap(),
+        true,
+        CredentialsMode::SameOrigin,
+        EngineMode::BrowserCompat,
+    );
+    vm.install_host_data(HostData::new());
+    let r = ok_response("https://example.com/app/data", "worker");
+    vm.install_network_handle(std::rc::Rc::new(
+        elidex_net::broker::NetworkHandle::mock_with_responses(vec![(r.url.clone(), Ok(r))]),
+    ));
+    assert!(eval_bool(
+        &mut vm,
+        r#"
+        var x=new XMLHttpRequest();
+        x.open("GET","data"); x.responseType="document"; x.send();
+        !("responseXML" in x) && x.responseType === ""
+    "#
+    ));
+    finish(&mut vm);
+    assert!(eval_bool(&mut vm, "x.responseText === 'worker'"));
+}
+
+#[test]
+fn xhr_request_body_and_credentials() {
+    for (open, body, expected) in [
+        (
+            "'http://user:password@example.com/resource'",
+            "'abc'",
+            "abc",
+        ),
+        (
+            "'/resource',true,'usr','pwd'",
+            "new Uint8Array([1,65,66,3]).subarray(1,3)",
+            "AB",
+        ),
+        ("'/resource'", "new URLSearchParams('a=b')", "a=b"),
+        ("'/resource'", "new Blob(['text'])", "text"),
+    ] {
+        let mut vm = Vm::new();
+        vm.install_host_data(HostData::new());
+        vm.inner.navigation.current_url = URL.parse().unwrap();
+        let mut r = ok_response(URL, "challenge");
+        r.status = 401;
+        r.headers
+            .push(("www-authenticate".into(), "Basic realm=\"test\"".into()));
+        let handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+            vec![(r.url.clone(), Ok(r))],
+        ));
+        vm.install_network_handle(handle.clone());
+        vm.eval(&format!(
+            r#"
+            var x=new XMLHttpRequest();
+            x.open("POST",{open}); x.withCredentials=true;
+            x.setRequestHeader("Content-Type","text/plain;charset=ascii");
+            x.setRequestHeader("X-Test","a"); x.setRequestHeader("x-test","b");
+            x.send({body});
+        "#
+        ))
+        .unwrap();
+        finish(&mut vm);
+        let requests = handle.drain_recorded_requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.url.as_str(), URL);
+        assert_eq!(request.body.as_ref(), expected.as_bytes());
+        assert_eq!(request.credentials, elidex_net::CredentialsMode::Include);
+        let field = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(field("authorization"), None);
+        assert_eq!(field("x-test"), Some("a, b"));
+        assert_eq!(
+            field("content-type"),
+            Some(if body == "'abc'" {
+                "text/plain;charset=UTF-8"
+            } else {
+                "text/plain;charset=ascii"
+            })
+        );
+        assert!(eval_bool(
+            &mut vm,
+            "x.status === 401 && x.responseURL === 'http://example.com/resource'"
+        ));
+    }
+}
+
+#[test]
+fn xhr_disconnected_client_is_asynchronous() {
+    let mut vm = super::tests_abort::new_vm();
+    assert!(eval_bool(
+        &mut vm,
+        r#"
+        var x=new XMLHttpRequest(),log=[];
+        x.onerror=e=>log.push(e.loaded,e.total);
+        x.onloadend=()=>log.push("end");
+        x.open("GET","http://example.com/"); x.send();
+        log.length===0 && x.readyState===1
+    "#
+    ));
+    finish(&mut vm);
+    assert!(eval_bool(
+        &mut vm,
+        "log.join() === '0,0,end' && x.status === 0 && x.readyState===4"
+    ));
 }

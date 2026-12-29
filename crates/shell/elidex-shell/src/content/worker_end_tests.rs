@@ -22,8 +22,8 @@ fn turns(state: &mut ContentState, count: usize) {
     }
 }
 
-/// A server on a local port that logs each request line and answers with an empty page.
-fn serve(log: &Log) -> url::Url {
+/// Log each request and optionally serve a test resource by request line.
+fn serve(log: &Log, resource: fn(&str) -> (&'static str, &'static str)) -> url::Url {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/", listener.local_addr().unwrap());
     let log = Arc::clone(log);
@@ -38,11 +38,13 @@ fn serve(log: &Log) -> url::Url {
                 .next()
                 .is_some_and(|line| line.is_ok_and(|line| !line.is_empty()))
             {}
+            let (mime, body) = resource(&request);
             log.lock().unwrap().push(request);
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 0\r\n\
-                 access-control-allow-origin: *\r\nconnection: close\r\n\r\n"
+                "HTTP/1.1 200 OK\r\ncontent-type: {mime}\r\ncontent-length: {}\r\n\
+                 access-control-allow-origin: *\r\nconnection: close\r\n\r\n{body}",
+                body.len()
             );
         }
     });
@@ -75,7 +77,7 @@ const BUSY_WORKER: &str = "const s = t.objectStore('s');
 /// `t`, ends it by `terminate()` or a navigation, and returns whether its pings stopped.
 fn end_worker(body: &str, navigation: bool) -> bool {
     let log = Log::default();
-    let server = serve(&log);
+    let server = serve(&log, |_| ("text/html", ""));
     let process: NetworkProcessHandle = spawn_network_process(client(true));
     let (mut state, _browser) = build_test_content_state_with_network(
         "<body></body>",
@@ -153,4 +155,56 @@ fn terminate_ends_a_worker_with_an_open_transaction() {
 #[test]
 fn navigation_ends_a_worker_with_an_open_transaction() {
     assert!(end_worker(BUSY_WORKER, true));
+}
+
+/// Both event loops must deliver a relative request against their own base URL.
+#[test]
+fn xhr_in_a_page_and_its_dedicated_worker() {
+    use super::test_support::probe_body_attr;
+    let log = Log::default();
+    let server = serve(&log, |line| match line.split_ascii_whitespace().nth(1) {
+        Some("/scripts/main.js") => (
+            "text/javascript",
+            r#"
+            const xhr = new XMLHttpRequest();
+            xhr.onload = () => postMessage(xhr.responseText);
+            xhr.open("GET","value");
+            xhr.send();
+        "#,
+        ),
+        Some("/scripts/value") => ("text/plain", "worker"),
+        Some("/page/value") => ("text/plain", "window"),
+        _ => ("text/plain", "unexpected"),
+    });
+    let process = spawn_network_process(client(true));
+    let (mut state, _browser) = build_test_content_state_with_network(
+        "<body></body>",
+        server.join("page/index.html").unwrap(),
+        &process.create_renderer_handle(),
+    );
+    eval(
+        &mut state.pipeline,
+        r#"
+        globalThis.worker = new Worker("../scripts/main.js");
+        worker.onmessage = e => document.body.setAttribute("data-worker",e.data);
+        globalThis.xhr = new XMLHttpRequest();
+        xhr.onload = () => document.body.setAttribute("data-page",xhr.responseText);
+        xhr.open("GET","value");
+        xhr.send();
+    "#,
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while probe_body_attr(&state.pipeline, "data-worker").as_deref() != Some("worker")
+        || probe_body_attr(&state.pipeline, "data-page").as_deref() != Some("window")
+    {
+        turns(&mut state, 1);
+        assert!(
+            Instant::now() < deadline,
+            "requests: {:?}",
+            log.lock().unwrap()
+        );
+    }
+    eval(&mut state.pipeline, "worker.terminate()");
+    assert_eq!(requests(&log, "scripts/value"), 1);
+    assert_eq!(requests(&log, "page/value"), 1);
 }

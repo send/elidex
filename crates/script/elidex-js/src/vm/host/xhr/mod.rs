@@ -3,6 +3,8 @@
 mod bindings;
 mod delivery;
 mod response;
+#[cfg(test)]
+mod tests;
 
 use crate::vm::{
     coerce,
