@@ -754,15 +754,10 @@ pub enum ObjectKind {
     /// name — XML namespace support lands in Phase 3 alongside
     /// full XML document handling (plan §Deferred #21).
     ///
-    /// Identity is **not** preserved across calls: repeated
-    /// `getAttributeNode('id')` allocates a fresh wrapper.  This
-    /// mirrors HTMLCollection / NodeList's per-access allocation
-    /// and avoids the GC root machinery that a cache would demand.
-    ///
-    /// GC contract: `AttrState` holds an `Entity` and a `StringId`
-    /// — no `ObjectId` references — so no trace fan-out.  Sweep
-    /// tail prunes `attr_states` entries whose key `ObjectId` was
-    /// collected.
+    /// `cached_or_alloc_attr_live` in `host/attr_proto.rs` reuses the
+    /// wrapper while the attribute stays attached. The Attr branch in
+    /// `gc/trace.rs` marks its cached childNodes list. Sweep prunes
+    /// the state when its wrapper is collected.
     #[cfg(feature = "engine")]
     Attr,
     /// `TypedArray` instance view over an `ArrayBuffer` (ECMA-262 §23.2) —

@@ -115,6 +115,9 @@ pub(super) struct GcRoots<'a> {
     pub(super) request_states:
         &'a std::collections::HashMap<ObjectId, super::super::host::request_response::RequestState>,
     #[cfg(feature = "engine")]
+    pub(super) attr_states:
+        &'a std::collections::HashMap<ObjectId, super::super::host::attr_proto::AttrState>,
+    #[cfg(feature = "engine")]
     pub(super) response_states: &'a std::collections::HashMap<
         ObjectId,
         super::super::host::request_response::ResponseState,
@@ -223,7 +226,8 @@ pub(super) struct GcRoots<'a> {
     /// fetch(url)` whose `p` is never stored elsewhere would let
     /// the Promise be collected before its settlement target lands.
     #[cfg(feature = "engine")]
-    pub(super) pending_fetches: &'a HashMap<elidex_net::broker::FetchId, ObjectId>,
+    pub(super) pending_fetches:
+        &'a HashMap<elidex_net::broker::FetchId, super::super::host::fetch::FetchDestination>,
     /// Which rows of the two tables below can be roots.
     #[cfg(feature = "engine")]
     pub(super) idb_unfinished: &'a super::super::host::indexeddb::schedule::IdbUnfinished,
@@ -599,7 +603,9 @@ pub(super) fn mark_roots(
     // its own reaction queue) could be collected mid-flight.  The
     // Fetch back-references do not root signals. See (k).
     #[cfg(feature = "engine")]
-    for &promise_id in roots.pending_fetches.values() {
+    for &super::super::host::fetch::FetchDestination::Promise(promise_id) in
+        roots.pending_fetches.values()
+    {
         mark_object(promise_id, obj_marks, work);
     }
 

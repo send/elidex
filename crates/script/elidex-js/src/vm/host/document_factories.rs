@@ -148,3 +148,76 @@ pub(super) fn native_document_create_document_fragment(
     };
     invoke_dom_api(ctx, "createDocumentFragment", doc_entity, &[])
 }
+
+/// Web IDL §3.2.25 and §3.2.17. Finish conversion before DOM §4.5 step 1.
+fn import_options(
+    ctx: &mut NativeContext<'_>,
+    raw: JsValue,
+) -> Result<(bool, Option<super::custom_elements::RegistryMember>), VmError> {
+    use super::super::value::PropertyKey;
+    use super::custom_elements::{convert_custom_element_registry_member, RegistryMember};
+    let id = match raw {
+        JsValue::Null => return Ok((true, None)),
+        JsValue::Object(id) => id,
+        other => return Ok((super::super::coerce::to_boolean(ctx.vm, other), None)),
+    };
+    let key = PropertyKey::String(ctx.vm.strings.intern("customElementRegistry"));
+    let member = match ctx.vm.get_property_value(id, key)? {
+        JsValue::Undefined => None,
+        value => match convert_custom_element_registry_member(ctx, value, "importNode")? {
+            RegistryMember::Null => {
+                return Err(VmError::type_error(
+                    "importNode: customElementRegistry is not nullable".to_owned(),
+                ))
+            }
+            member => Some(member),
+        },
+    };
+    let key = PropertyKey::String(ctx.vm.strings.intern("selfOnly"));
+    let self_only = ctx.vm.get_property_value(id, key)?;
+    Ok((!super::super::coerce::to_boolean(ctx.vm, self_only), member))
+}
+
+/// DOM §4.5, Document.importNode. Attr has its own wrapper representation.
+pub(super) fn native_document_import_node(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    use super::custom_elements::RegistryMember;
+
+    let Some(doc) = document_receiver(ctx, this, "importNode")? else {
+        return Err(VmError::type_error(
+            "importNode: unbound document".to_owned(),
+        ));
+    };
+    let arg = args.first().copied();
+    let attr = arg.is_some_and(|value| super::attr_proto::is_attr(ctx, value));
+    if !attr {
+        super::node_proto::require_node_arg_required(ctx, arg, "Document", "importNode")?;
+    }
+    let (deep, member) = import_options(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
+    let current = match member {
+        None => None,
+        Some(RegistryMember::Document) => Some(true),
+        Some(RegistryMember::Foreign) => Some(false),
+        Some(RegistryMember::Null) => unreachable!("conversion rejects null"),
+    };
+    let active = super::document_accessors::document_has_browsing_context(ctx, doc);
+    if attr {
+        elidex_dom_api::node_methods::check_import_registry(active, current)
+            .map_err(|e| super::dom_bridge::dom_api_error_to_vm_error(ctx.vm, e))?;
+        return super::attr_proto::copy_attr(ctx, args[0], Some(doc));
+    }
+    super::dom_bridge::invoke_dom_api(
+        ctx,
+        "importNode",
+        doc,
+        &[
+            args[0],
+            JsValue::Boolean(deep),
+            current.map_or(JsValue::Undefined, JsValue::Boolean),
+            JsValue::Boolean(active),
+        ],
+    )
+}

@@ -14,7 +14,7 @@
 //! steps, `<template>` content-fragment replication, and
 //! clonable-shadow-root replication.
 
-use elidex_custom_elements::CustomElementState;
+use elidex_custom_elements::{CustomElementState, RegistryAssociation};
 use elidex_ecs::{
     CloneScope, CreationCause, EcsDom, Entity, NewNodeOwner, NodeKind, ShadowInit, ShadowRoot,
 };
@@ -233,12 +233,112 @@ impl DomApiHandler for CloneNode {
 /// so the caller can map that to `NotFoundError` once at the boundary.
 #[must_use = "returns None when src does not exist or is not a node (no NodeKind)"]
 pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -> Option<Entity> {
-    let mut pairs: Vec<(Entity, Entity)> = Vec::new();
-    // DOM §4.4 *clone a node*'s document (default: node's node document,
-    // `#concept-node-clone`). A Document source ignores it (its copy is its
-    // own node document).
-    let document = dom.node_document_for_new_nodes(src);
+    clone_into(dom, src, deep, dom.node_document_for_new_nodes(src), None)
+}
+
+/// DOM §4.5. The binding supplies registry identity after Web IDL conversion.
+/// Attributes have no tree entity and use the same check before wrapper copy.
+///
+/// # Errors
+/// A supplied global registry must belong to the destination document.
+pub fn check_import_registry(active: bool, current: Option<bool>) -> Result<(), DomApiError> {
+    if current.is_some_and(|same| !same || !active) {
+        return Err(DomApiError {
+            kind: DomApiErrorKind::NotSupportedError,
+            message:
+                "importNode: the provided registry is not the document's custom element registry"
+                    .into(),
+        });
+    }
+    Ok(())
+}
+
+/// DOM §4.5 Document.importNode. Arguments are a node reference, deep,
+/// optional registry identity and the binding's browsing-context flag.
+/// Without a binding override the ECS document root owns the global registry.
+pub struct ImportNode;
+
+impl DomApiHandler for ImportNode {
+    fn method_name(&self) -> &str {
+        "importNode"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        use crate::util::{not_found_error, require_object_ref_arg};
+        use elidex_script_session::JsObjectRef;
+        let invalid = || DomApiError {
+            kind: DomApiErrorKind::TypeError,
+            message: "importNode: invalid document or source".into(),
+        };
+        if dom.node_kind(this) != Some(NodeKind::Document) {
+            return Err(invalid());
+        }
+        let reference = require_object_ref_arg(args, 0)?;
+        let (entity, kind) = session
+            .identity_map()
+            .get(JsObjectRef::from_raw(reference))
+            .ok_or_else(|| not_found_error("importNode: node not found"))?;
+        let node = dom.node_kind(entity).ok_or_else(invalid)?;
+        if !node.is_node()
+            || kind != ComponentKind::from_node_kind(node)
+            || node == NodeKind::Attribute
+        {
+            return Err(invalid());
+        }
+        if node == NodeKind::Document || dom.is_shadow_root(entity) {
+            return Err(DomApiError {
+                kind: DomApiErrorKind::NotSupportedError,
+                message: "importNode: cannot import a document or shadow root".into(),
+            });
+        }
+        let deep = matches!(args.get(1), Some(JsValue::Bool(true)));
+        let registry = match args.get(2) {
+            None | Some(JsValue::Undefined) => None,
+            Some(JsValue::Bool(current)) => Some(*current),
+            _ => return Err(invalid()),
+        };
+        let active = match args.get(3) {
+            Some(JsValue::Bool(value)) => *value,
+            None => dom.is_document_root(this),
+            _ => return Err(invalid()),
+        };
+        check_import_registry(active, registry)?;
+        let fallback = if active {
+            RegistryAssociation::Document
+        } else {
+            RegistryAssociation::Null
+        };
+        let cloned = clone_into(
+            dom,
+            entity,
+            deep,
+            dom.node_document_for_new_nodes(this),
+            Some(fallback),
+        )
+        .ok_or_else(invalid)?;
+        let wrapper = session.get_or_create_wrapper(cloned, kind);
+        Ok(JsValue::ObjectRef(wrapper.to_raw()))
+    }
+}
+
+fn clone_into(
+    dom: &mut EcsDom,
+    src: Entity,
+    deep: bool,
+    document: NewNodeOwner,
+    destination_registry: Option<RegistryAssociation>,
+) -> Option<Entity> {
+    let mut pairs = Vec::new();
     let cloned = clone_recording(dom, src, deep, document, &mut pairs)?;
+    // DOM §4.4 steps 5 and 6.7. Only the initial light tree inherits
+    // fallbackRegistry. Shadow and template children join the list later.
+    let light_end = pairs.len();
     // Index-based worklist: passes 3 and 4 append pairs while we iterate
     // (`replicate_template_contents` pushes the content fragment's deep-clone
     // pairs; the shadow-replication block pushes the shadow children's).
@@ -256,7 +356,19 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
         // in that document, so nothing is created in one document and adopted
         // into another at its link.
         let pair_owner = dom.node_document_for_new_nodes(d);
-        propagate_ce_identity(s, d, dom);
+        let effective = destination_registry.map(|registry| {
+            if pair_owner.document() == document.document() {
+                registry
+            } else {
+                RegistryAssociation::Null
+            }
+        });
+        let fallback = if idx <= light_end {
+            effective.unwrap_or(RegistryAssociation::Null)
+        } else {
+            RegistryAssociation::Null
+        };
+        propagate_ce_identity(s, d, dom, effective, fallback, false);
         // Form-control cloning steps (HTML §4.10.5 / §4.10.11): record the
         // src→dst link on `<input>` / `<textarea>` clones so the engine-indep
         // `elidex-form` `SubtreeCreated` consumer can copy the live form
@@ -352,7 +464,14 @@ fn clone_recording(
 /// no `CustomElementState` — non-elements, ordinary built-ins, and
 /// elements whose `is` attribute appeared only after creation (null is
 /// value per spec).
-fn propagate_ce_identity(src: Entity, dst: Entity, dom: &mut EcsDom) {
+fn propagate_ce_identity(
+    src: Entity,
+    dst: Entity,
+    dom: &mut EcsDom,
+    effective: Option<RegistryAssociation>,
+    fallback: RegistryAssociation,
+    keep_null: bool,
+) {
     let (name, is_value, registry) = match dom.world().get::<&CustomElementState>(src) {
         Ok(state) => (
             state.definition_name.clone(),
@@ -367,11 +486,13 @@ fn propagate_ce_identity(src: Entity, dst: Entity, dom: &mut EcsDom) {
             state: elidex_custom_elements::CEState::Undefined,
             definition_name: name,
             is_value,
-            // DOM §4.4 "clone a single node" passes the source's
-            // custom element registry through *create an element* —
-            // a null-registry source yields a null-registry clone
-            // (still never upgraded).
-            registry,
+            // DOM §4.4 clone a single node, steps 2.2–3. The scoped
+            // registry keep-null flag is not yet stored by the parser.
+            registry: match registry {
+                RegistryAssociation::Null if !keep_null => fallback,
+                RegistryAssociation::Document => effective.unwrap_or(registry),
+                RegistryAssociation::Null => RegistryAssociation::Null,
+            },
             reactions: std::collections::VecDeque::new(),
         },
     );

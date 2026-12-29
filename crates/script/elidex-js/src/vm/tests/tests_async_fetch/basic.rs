@@ -8,6 +8,7 @@ fn fetch_basic(vm: &mut Vm) {
     let url = url::Url::parse("https://example.com/data").unwrap();
     vm.inner.navigation.current_url = url.clone();
     let mut response = ok_response(url.as_str(), "ok");
+    response.status_message = std::borrow::Cow::Borrowed(b"\x80\xff");
     response.headers.extend([
         ("Set-Cookie".into(), "a=b".into()),
         ("X-Test".into(), "yes".into()),
@@ -22,7 +23,8 @@ fn fetch_basic(vm: &mut Vm) {
         function basic(r) {
             let names = [];
             r.headers.forEach((_, key) => names.push(key));
-            return r.type === 'basic' && r.headers.get('x-test') === 'yes' &&
+            return r.statusText.length === 2 && r.statusText.charCodeAt(0) === 128 &&
+                r.statusText.charCodeAt(1) === 255 && r.type === 'basic' && r.headers.get('x-test') === 'yes' &&
                 r.headers.get('set-cookie') === null && !r.headers.has('Set-Cookie2') &&
                 names.join(',') === 'content-type,x-test';
         }
@@ -62,4 +64,36 @@ fn basic_filtered_response_in_window_and_workers() {
             ("x-test".into(), "yes".into())
         ]
     );
+}
+
+#[test]
+fn status_message_with_full_string_pool() {
+    for phrase in ["Already known", "", "Unseen status phrase"] {
+        let url = url::Url::parse("http://example.com/data").unwrap();
+        let mut raw = ok_response(url.as_str(), "");
+        raw.status_message = std::borrow::Cow::Borrowed(phrase.as_bytes());
+        let mut vm = super::mock_vm(vec![(url, Ok(raw))]);
+        vm.eval(
+            r"
+            var success = null, rejected = false;
+            fetch('http://example.com/data').then(
+                r => { success = r.statusText; },
+                e => { rejected = e instanceof RangeError; });
+        ",
+        )
+        .unwrap();
+        vm.inner.strings.intern("Already known");
+        vm.inner.strings.simulate_full_pool();
+        drain(&mut vm);
+        let fails = phrase == "Unseen status phrase";
+        if fails {
+            assert_eq!(vm.get_global("success"), Some(JsValue::Null));
+        } else {
+            assert_eq!(
+                vm.get_global("success"),
+                Some(JsValue::String(vm.inner.strings.lookup(phrase).unwrap()))
+            );
+        }
+        assert_eq!(vm.get_global("rejected"), Some(JsValue::Boolean(fails)));
+    }
 }

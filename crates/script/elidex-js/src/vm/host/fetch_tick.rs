@@ -37,8 +37,7 @@ use super::super::natives_promise::reject_with_error;
 use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::VmInner;
 use super::blob::resolve_promise_sync;
-use super::cors::{classify_response_type, CorsOutcome};
-use super::fetch::create_response_from_net;
+use super::fetch::{create_response_from_net, filter_reply, FetchDestination};
 
 impl VmInner {
     pub(in crate::vm) fn realtime_handle(
@@ -332,7 +331,7 @@ impl VmInner {
         self.fetch_signal_back_refs.clear();
         self.fetch_abort_observers.clear();
         let mut promises = Vec::with_capacity(self.pending_fetches.len());
-        for (fetch_id, promise) in self.pending_fetches.drain() {
+        for (fetch_id, FetchDestination::Promise(promise)) in self.pending_fetches.drain() {
             // Best effort: `false` from a handle without a broker.
             if let Some(handle) = &self.network_handle {
                 let _ = handle.cancel_fetch(fetch_id);
@@ -369,7 +368,7 @@ impl VmInner {
     /// so a subsequent `controller.abort()` does not send a
     /// redundant CancelFetch for an already-completed fetch.
     fn settle_fetch(&mut self, fetch_id: FetchId, result: Result<elidex_net::Response, String>) {
-        let Some(promise) = self.pending_fetches.remove(&fetch_id) else {
+        let Some(destination) = self.pending_fetches.remove(&fetch_id) else {
             // Late reply for a fetch already settled by abort —
             // the meta entry was already drained alongside the
             // Promise, but a defensive `remove` keeps the map
@@ -388,81 +387,22 @@ impl VmInner {
             }
         }
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
-        // GC root the Promise across the settlement work (R2.2):
-        // `pending_fetches` was its only root for the
-        // user-discarded case
-        // (`promise_survives_user_dropping_reference`), and the
-        // success branch's `create_response_from_net` allocates an
-        // Object + Headers + body inserts that could trigger GC
-        // under a future runtime that relaxes the
-        // `gc_enabled = false` invariant inside native calls.  The
-        // Err branch's `vm_error_to_thrown` also allocates an
-        // Error object.  Match the rest of the codebase
-        // (`wrap_in_array_iterator` / `native_fetch` / etc.) by
-        // routing the post-remove work through a `push_temp_root`
-        // guard.
-        let mut g = self.push_temp_root(JsValue::Object(promise));
-        match result {
-            Ok(response) => {
-                // PR5-cors Stage 4: classify the response per
-                // request mode + redirect mode.  Returns either a
-                // `CorsClassification` (response_type + opaque-
-                // shape flag) or `NetworkError` (cors-mode failure
-                // → reject with TypeError).
-                //
-                // **Fail closed on missing meta** (Copilot R2):
-                // every successful broker reply for an in-flight
-                // fetch must have a `pending_fetch_cors` entry
-                // because `native_fetch` inserts both maps
-                // atomically.  An absent entry signals an
-                // internal bookkeeping bug — fall through to a
-                // permissive `Basic` default would silently
-                // disable CORS enforcement, so reject the Promise
-                // instead.  The success path therefore demands
-                // `cors_meta = Some(...)`; the abort/handle-swap
-                // paths drain both maps together, so this branch
-                // never fires for those.
-                let Some(cors_meta) = cors_meta.as_ref() else {
-                    let err = VmError::type_error(
-                        "Failed to fetch: missing CORS metadata for pending fetch (internal invariant)"
-                            .to_string(),
-                    );
-                    let _ = reject_with_error(&mut g, promise, &err);
-                    return;
-                };
-                let outcome = classify_response_type(
-                    cors_meta.request_origin.as_ref(),
-                    &cors_meta.request_url,
-                    cors_meta.request_mode,
-                    cors_meta.redirect_mode,
-                    &response.url,
-                    response.status,
-                    &response.headers,
-                    response.is_redirect_tainted,
-                    cors_meta.credentials == super::request_response::RequestCredentials::Include,
-                );
-                match outcome {
-                    CorsOutcome::Ok(classification) => {
-                        let resp_id = create_response_from_net(
-                            &mut g,
-                            response,
-                            classification,
-                            cors_meta.credentials,
-                        );
+        // No VM allocation or reentry until the destination has a temporary root.
+        let reply = filter_reply(result, cors_meta.as_ref());
+        match destination {
+            FetchDestination::Promise(promise) => {
+                let mut g = self.push_temp_root(JsValue::Object(promise));
+                match reply
+                    .map_err(|msg| VmError::type_error(format!("Failed to fetch: {msg}")))
+                    .and_then(|response| create_response_from_net(&mut g, response))
+                {
+                    Ok(resp_id) => {
                         resolve_promise_sync(&mut g, promise, JsValue::Object(resp_id));
                     }
-                    CorsOutcome::NetworkError => {
-                        let err = VmError::type_error(
-                            "Failed to fetch: CORS check failed (no matching Access-Control-Allow-Origin)"
-                                .to_string(),
-                        );
+                    Err(err) => {
                         let _ = reject_with_error(&mut g, promise, &err);
                     }
                 }
-            }
-            Err(msg) => {
-                let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-                let _ = reject_with_error(&mut g, promise, &err);
             }
         }
     }
@@ -508,6 +448,7 @@ mod tests {
             version: HttpVersion::H1,
             url_list: vec![parsed],
             encoded_size: None,
+            status_message: std::borrow::Cow::Borrowed(&[]),
             is_redirect_tainted: false,
         }
     }

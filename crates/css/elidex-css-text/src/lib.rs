@@ -60,10 +60,7 @@ impl CssPropertyHandler for TextHandler {
             "font-style" => parse_keyword(input, &["normal", "italic", "oblique"])?,
             "font-family" => parse_font_family(input)?,
             "line-height" => parse_line_height(input)?,
-            "text-align" => parse_keyword(
-                input,
-                &["left", "right", "center", "justify", "start", "end"],
-            )?,
+            "text-align" => elidex_plugin::parse_text_align(input)?,
             "text-transform" => {
                 parse_keyword(input, &["none", "uppercase", "lowercase", "capitalize"])?
             }
@@ -119,7 +116,11 @@ impl CssPropertyHandler for TextHandler {
                 resolve_line_height(value, style, ctx);
             }
             "text-align" => {
-                elidex_plugin::resolve_keyword!(value, style.text_align, TextAlign);
+                if let CssValue::Keyword(keyword) = value {
+                    if let Some(align) = TextAlign::from_specified(keyword, Some(style)) {
+                        style.text_align = align;
+                    }
+                }
             }
             "text-transform" => {
                 elidex_plugin::resolve_keyword!(value, style.text_transform, TextTransform);

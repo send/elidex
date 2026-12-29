@@ -46,7 +46,7 @@ Attr.prototype .ownerElement aEC get "get ownerElement" absent
 Attr.prototype .prefix aEC get "get prefix" absent
 Attr.prototype .specified aEC get "get specified" absent
 Attr.prototype .value aEC get "get value" absent, set "set value" absent
-Attr.prototype 0 parent Object.prototype
+Attr.prototype 0 parent Node.prototype
 Attr.prototype 1 length absent
 Attr.prototype 2 class string absent
 BeforeUnloadEvent .name --C string "BeforeUnloadEvent"
@@ -553,6 +553,7 @@ Document.prototype .hasFocus W-C function "hasFocus" absent
 Document.prototype .head aEC get "get head" absent
 Document.prototype .hidden aEC get "get hidden" absent
 Document.prototype .images aEC get "get images" absent
+Document.prototype .importNode WEC function "importNode" 1
 Document.prototype .lastElementChild aEC get "get lastElementChild" absent
 Document.prototype .links aEC get "get links" absent
 Document.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent

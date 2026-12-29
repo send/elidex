@@ -41,8 +41,6 @@ ul, ol {
     padding-left: 40px;
 }
 
-li { display: list-item; }
-
 ol { list-style-type: decimal; }
 
 dl { margin-top: 1em; margin-bottom: 1em; }
@@ -181,6 +179,9 @@ legend {
 /// pipeline supplies the setting before the first style resolution.
 pub struct ScriptingDisabled;
 
+/// HTML §15.3.7 Lists.
+const LISTS: &str = "li { display: list-item; text-align: match-parent; }";
+
 /// HTML §15.3.1. The default namespace applies to every subject, including
 /// the implicit universal selector of `[hidden]`. CV-core owns the
 /// content-visibility property for until-found (2026-10-content-visibility).
@@ -270,7 +271,7 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
             &mut next_rule_id,
         );
         let html = parse_stylesheet_with_registry(
-            &format!("{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
+            &format!("{LISTS}{HIDDEN_ELEMENTS}{noscript}{DIALOG}{TABLES}"),
             Origin::UserAgent,
             crate::default_css_property_registry(),
         );

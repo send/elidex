@@ -134,7 +134,7 @@ fn w2_only_the_unforgeable_document_member_is_an_own_property() {
 const PINNED_TEMPLATE: &str = "\
     getElementById,querySelector,querySelectorAll,getElementsByTagName,getElementsByClassName,\
     getElementsByName,createElement,createTextNode,createComment,createDocumentFragment,\
-    hasFocus,getSelection,adoptNode,createRange,createTreeWalker,createNodeIterator,\
+    hasFocus,getSelection,importNode,adoptNode,createRange,createTreeWalker,createNodeIterator,\
     documentElement,head,body,firstElementChild,lastElementChild,children,childElementCount,\
     URL,documentURI,baseURI,readyState,compatMode,defaultView,doctype,referrer,forms,images,\
     links,activeElement,hidden,visibilityState,styleSheets,title,@COOKIE@prepend,append,\
@@ -359,7 +359,7 @@ const W25_MEMBERS: &str = "\
 globalThis.P = Object.getPrototypeOf(document); \
 globalThis.M = {}; \
 ['getElementById', 'querySelector', 'querySelectorAll', 'getElementsByTagName', \
- 'getElementsByClassName', 'getElementsByName', 'adoptNode', 'createElement', \
+ 'getElementsByClassName', 'getElementsByName', 'adoptNode', 'importNode', 'createElement', \
  'createTextNode', 'createComment', 'createDocumentFragment', \
  'createTreeWalker'].forEach(function (k) { M[k] = P[k]; }); \
 ['hidden', 'compatMode', 'readyState', 'URL', 'documentURI'].forEach(function (k) { \
@@ -369,7 +369,7 @@ globalThis.ALL = function (recv) { \
     return k + '=' + E(function () { return M[k].call(recv, 'x'); }); }).join(' ; '); };";
 
 /// Number of members in [`W25_MEMBERS`].
-const W25_COUNT: usize = 17;
+const W25_COUNT: usize = 18;
 
 /// W25 (PM 556 D1): every Document member throws `TypeError` "Illegal
 /// invocation" on a failed brand check, bound or not; the fix is in
@@ -416,7 +416,7 @@ fn w25_every_document_member_brand_checks_its_receiver() {
             "getElementById=returned:null ; querySelector=returned:null ; \
              querySelectorAll=returned:null ; getElementsByTagName=returned:null ; \
              getElementsByClassName=returned:null ; getElementsByName=returned:null ; \
-             adoptNode=returned:null ; createElement=returned:null ; \
+             adoptNode=returned:null ; importNode=TypeError: importNode: unbound document ; createElement=returned:null ; \
              createTextNode=returned:null ; createComment=returned:null ; \
              createDocumentFragment=returned:null ; createTreeWalker=returned:null ; \
              hidden=returned:false ; compatMode=returned:\"\" ; readyState=returned:\"complete\" ; \
@@ -551,3 +551,5 @@ fn w22_adopted_reaction_flush_wraps_a_document() {
         assert_eq!(got, "\"function\"|true|true|\"hidden\"|null");
     });
 }
+
+mod import_node;

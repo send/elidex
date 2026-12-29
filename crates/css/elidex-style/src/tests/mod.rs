@@ -60,6 +60,7 @@ fn registered_sheet_preserves_builtin_admission() {
     }
 }
 
+mod alignment;
 mod background;
 mod cascade;
 mod document_root;
