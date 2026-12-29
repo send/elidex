@@ -20,6 +20,7 @@ use super::VmInner;
 /// A pending timer entry.  Stored in `VmInner::timer_queue` as a min-heap
 /// keyed by deadline — the earliest fires first.
 pub(crate) struct TimerEntry {
+    #[cfg(any(test, feature = "engine"))]
     pub id: u32,
     pub order: u64,
     pub deadline: Instant,
@@ -199,6 +200,7 @@ fn schedule_timer(
     let order = ctx.vm.timer_order();
     ctx.vm.timer_queue.push(TimerEntry {
         order,
+        #[cfg(any(test, feature = "engine"))]
         id,
         deadline: Instant::now() + delay,
         operation: TimerOperation::Callback {

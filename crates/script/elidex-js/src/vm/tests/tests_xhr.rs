@@ -506,7 +506,7 @@ fn xhr_pumps_deliver_checkpoints_and_release_routes() {
                     Promise.resolve().then(()=>events.push("micro"));
                 }};
                 y.open("HEAD","/second");
-                y.onload=()=>events.push("b");
+                y.onload=()=>{events.push("b");globalThis.checkpoint=events.join()};
                 x.onerror=()=>events.push("error");
                 x.ontimeout=()=>events.push("timeout");
                 x.onload=()=>events.push(x.response instanceof ArrayBuffer && x.response.byteLength===4?"load":"bad");
@@ -515,6 +515,14 @@ fn xhr_pumps_deliver_checkpoints_and_release_routes() {
             std::thread::sleep(std::time::Duration::from_millis(3));
             pump(&mut vm, worker);
             if worker {
+                let checkpoint = vm.inner.strings.intern("a,micro,b");
+                assert_eq!(
+                    vm.get_global("checkpoint"),
+                    Some(super::super::value::JsValue::String(checkpoint))
+                );
+                assert!(!vm.inner.pending_tasks.is_empty());
+                assert!(!vm.inner.xhr.routes_empty());
+                assert!(vm.inner.next_timer_deadline().unwrap() <= std::time::Instant::now());
                 pump(&mut vm, true);
             }
             let expected = if failure { "error" } else { "load" };
@@ -713,11 +721,45 @@ fn xhr_interface_member_order() {
         assert!(eval_bool(
             &mut vm,
             r#"
-            var ctor=Reflect.ownKeys(XMLHttpRequest),proto=Reflect.ownKeys(XMLHttpRequest.prototype);
+            var ctor=Object.getOwnPropertyNames(XMLHttpRequest),proto=Object.getOwnPropertyNames(XMLHttpRequest.prototype);
             ctor.indexOf("prototype")<ctor.indexOf("UNSENT") &&
             proto.slice(proto.indexOf("open"),proto.indexOf("abort")+1).join()==="open,setRequestHeader,send,abort" &&
             proto.indexOf("DONE")<proto.indexOf("constructor")
         "#
         ));
     }
+}
+
+#[test]
+fn xhr_collection_during_conversion_and_notification() {
+    let mut vm = super::tests_read_cache::vm();
+    vm.install_host_data(HostData::new());
+    vm.inner.navigation.current_url = URL.parse().unwrap();
+    let r = ok_response(URL, "response");
+    vm.install_network_handle(std::rc::Rc::new(
+        elidex_net::broker::NetworkHandle::mock_with_responses(vec![(r.url.clone(), Ok(r))]),
+    ));
+    vm.eval(
+        r#"
+        var result="";
+        (function(){
+            let x=new XMLHttpRequest();
+            x.open("GET","/resource");
+            x.onload=()=>{collect();result=x.responseText};
+            x.send({toString(){collect();return "ignored"}});
+        })();
+    "#,
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.xhr.keys().count(), 1);
+    finish(&mut vm);
+    assert!(eval_bool(&mut vm, "result==='response'"));
+    vm.inner.collect_garbage();
+    assert_eq!(vm.inner.xhr.keys().count(), 0);
+    vm.eval("globalThis.live=new XMLHttpRequest();live.open('GET','/');live.send()")
+        .unwrap();
+    assert_eq!(vm.inner.xhr.keys().count(), 1);
+    vm.teardown_document();
+    assert_eq!(vm.inner.xhr.keys().count(), 0);
 }

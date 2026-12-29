@@ -202,24 +202,33 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
     eval(
         &mut state.pipeline,
         r#"
+        const post=new XMLHttpRequest();
+        let starts=0;
+        post.onloadstart=()=>starts++;
+        post.onload=()=>document.body.setAttribute("data-post",String(starts));
+        post.open("POST","retry");
+        post.setRequestHeader("X-Retry","kept");
+        try { post.send(document); }
+        catch(e) {
+            if(e.name==="NotSupportedError" && e.message.includes("Elidex") &&
+               e.message.includes('#11-xhr-document-and-upload-missing') &&
+               post.readyState===1 && starts===0)
+                document.body.setAttribute("data-unsupported","yes");
+        }
+        post.send("ordinary");
         globalThis.xhr = new XMLHttpRequest();
         xhr.onload = () => {
             document.body.setAttribute("data-page",xhr.responseText);
             globalThis.worker = new Worker("../scripts/main.js");
             worker.onmessage = e => document.body.setAttribute("data-worker",e.data);
         };
-        xhr.open("POST","value");
-        try { xhr.send(document); }
-        catch(e) {
-            if(e.name==="NotSupportedError" && e.message.includes("Document serialization"))
-                document.body.setAttribute("data-unsupported","yes");
-        }
         xhr.open("GET","value");
         xhr.send(document);
     "#,
     );
     let deadline = Instant::now() + Duration::from_secs(20);
     while probe_body_attr(&state.pipeline, "data-worker").as_deref() != Some("worker")
+        || probe_body_attr(&state.pipeline, "data-post").is_none()
         || probe_body_attr(&state.pipeline, "data-page").as_deref() != Some("window")
     {
         turns(&mut state, 1);
@@ -234,7 +243,17 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
         probe_body_attr(&state.pipeline, "data-unsupported").as_deref(),
         Some("yes")
     );
-    assert!(!log.lock().unwrap().iter().any(|s| s.starts_with("POST ")));
+    assert_eq!(
+        probe_body_attr(&state.pipeline, "data-post").as_deref(),
+        Some("1")
+    );
+    {
+        let records = log.lock().unwrap();
+        let posts: Vec<_> = records.iter().filter(|s| s.starts_with("POST ")).collect();
+        assert_eq!(posts.len(), 1);
+        assert!(posts[0].starts_with("POST /page/retry "));
+        assert!(posts[0].lines().any(|s| s == "x-retry: kept"));
+    }
     assert_eq!(requests(&log, "scripts/value"), 1);
     assert_eq!(requests(&log, "page/value"), 1);
     let records = log.lock().unwrap();

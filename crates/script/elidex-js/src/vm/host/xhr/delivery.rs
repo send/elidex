@@ -271,9 +271,7 @@ impl VmInner {
         while let Some((action, next)) = step.take() {
             match action {
                 Action::Dispatch(event, p) => fire(&mut vm, id, event, p)?,
-                Action::Start {
-                    id: send, request, ..
-                } => vm.start_xhr(id, send, request)?,
+                Action::Start { id: send, request } => vm.start_xhr(id, send, request)?,
                 Action::Stop(send) => vm.stop_xhr(id, send),
                 Action::Terminate(send) => {
                     if let Some(&Transfer { key, .. }) = vm.xhr.rows[&id].routes.get(&send) {
@@ -322,8 +320,7 @@ impl VmInner {
                 }
                 Action::Capacity => vm.write_to_console("XMLHttpRequest capacity exceeded"),
             }
-            let now = vm.xhr.now();
-            step = vm.xhr.get(id).machine.resume(next, now);
+            step = vm.xhr.get(id).machine.resume(next);
         }
         Ok(())
     }

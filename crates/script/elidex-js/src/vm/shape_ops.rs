@@ -591,6 +591,7 @@ impl VmInner {
         self.bound_accessor(name, func, key_sid, 0)
     }
 
+    #[cfg(feature = "engine")]
     pub(in crate::vm) fn bound_accessor(
         &mut self,
         name: &str,

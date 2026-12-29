@@ -24,13 +24,12 @@ pub fn extract_length(headers: &[(String, String)]) -> Result<Option<u64>, Lengt
     // Fetch §2.2.2 gets a combined value before splitting quoted strings.
     let combined;
     let value = if let Some(second) = fields.next() {
-        let mut list = String::from(first);
-        for field in std::iter::once(second).chain(fields) {
-            list.push_str(", ");
-            list.push_str(field);
-        }
-        combined = list;
-        &combined
+        let bytes = crate::combine_header_values(
+            [first, second].into_iter().chain(fields).map(str::as_bytes),
+        )
+        .expect("two fields");
+        combined = String::from_utf8(bytes).expect("UTF-8 values joined with ASCII");
+        combined.as_str()
     } else {
         first
     };

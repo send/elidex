@@ -218,9 +218,9 @@ impl VmInner {
         }
         let methods: [(&str, NativeFn, u8); 7] = [
             ("open", bindings::open, 2),
+            ("setRequestHeader", bindings::header, 2),
             ("send", bindings::send, 0),
             ("abort", bindings::abort, 0),
-            ("setRequestHeader", bindings::header, 2),
             ("getResponseHeader", response::header, 1),
             ("getAllResponseHeaders", response::headers, 0),
             ("overrideMimeType", bindings::override_mime, 1),
@@ -235,23 +235,26 @@ impl VmInner {
                 PropertyAttrs::DATA,
             );
         }
+        self.install_xhr_constants(proto);
+        self.wire_constructor_global("XMLHttpRequestEventTarget", base_ctor, base);
+        self.wire_constructor_global("XMLHttpRequest", ctor, proto);
+        self.install_xhr_constants(ctor);
+    }
+    fn install_xhr_constants(&mut self, owner: ObjectId) {
         for (index, name) in ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"]
             .iter()
             .enumerate()
         {
             let key = PropertyKey::String(self.strings.intern(name));
-            for owner in [proto, ctor] {
-                self.define_shaped_property(
-                    owner,
-                    key,
-                    PropertyValue::Data(JsValue::Number(f64::from(
-                        u8::try_from(index).expect("five states"),
-                    ))),
-                    PropertyAttrs::WEBIDL_RO_PERMANENT,
-                );
-            }
+
+            self.define_shaped_property(
+                owner,
+                key,
+                PropertyValue::Data(JsValue::Number(f64::from(
+                    u8::try_from(index).expect("five states"),
+                ))),
+                PropertyAttrs::WEBIDL_RO_PERMANENT,
+            );
         }
-        self.wire_constructor_global("XMLHttpRequestEventTarget", base_ctor, base);
-        self.wire_constructor_global("XMLHttpRequest", ctor, proto);
     }
 }

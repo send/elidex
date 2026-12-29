@@ -89,7 +89,7 @@ impl Machine {
             };
         }
         if matches!(kind, "" | "text") {
-            return Ok(ResponseValue::Text(self.text_response(kind.is_empty())));
+            return Ok(ResponseValue::Text(self.text_response()));
         }
         if attribute == "responseText" {
             return Err(Error::InvalidState);
@@ -148,10 +148,8 @@ impl Machine {
         (!self.response.as_ref()?.null_body).then_some(self.received())
     }
 
-    /// XHR §3.6, get a text response and get a final encoding. The binding
-    /// checks responseType and passes true for the empty string only.
-    #[must_use]
-    pub fn text_response(&self, empty_type: bool) -> std::borrow::Cow<'_, str> {
+    /// XHR §3.6, get a text response and get a final encoding.
+    fn text_response(&self) -> std::borrow::Cow<'_, str> {
         let Some(bytes) = self.response_bytes() else {
             return "".into();
         };
@@ -168,7 +166,7 @@ impl Machine {
         let encoding = label
             .and_then(|name| Encoding::for_label(name.as_bytes()))
             .or_else(|| {
-                if empty_type && xml {
+                if self.response_type.is_empty() && xml {
                     xml_encoding(bytes)
                 } else {
                     None

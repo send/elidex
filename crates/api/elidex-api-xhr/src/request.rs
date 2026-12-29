@@ -85,7 +85,6 @@ impl Machine {
         method: &str,
         parse: impl FnOnce() -> Option<Url>,
         options: Open<'_>,
-        response_type_empty: bool,
     ) -> Result<Step, Error> {
         if global == Global::InactiveWindow {
             return Err(Error::InvalidState);
@@ -113,7 +112,9 @@ impl Machine {
                 }
             }
             if !asynchronous {
-                if global == Global::ActiveWindow && (self.timeout != 0 || !response_type_empty) {
+                if global == Global::ActiveWindow
+                    && (self.timeout != 0 || !self.response_type.is_empty())
+                {
                     return Err(Error::InvalidAccess);
                 }
                 // Product policy, including workers (#11-xhr-synchronous-open-refused).

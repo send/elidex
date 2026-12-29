@@ -82,7 +82,6 @@ pub enum Action {
     Start {
         id: u64,
         request: Request,
-        timer: Option<Timer>,
     },
     /// Cancel any timer together with its controller.
     Stop(u64),

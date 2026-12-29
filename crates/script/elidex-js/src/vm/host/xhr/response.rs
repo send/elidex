@@ -118,13 +118,8 @@ pub(super) fn get(
                     ))
                 }
                 ResponseValue::Json(text) => {
-                    let units: Vec<_> = text.encode_utf16().collect();
-                    let sid = intern_response_string(ctx.vm, &units, CAPACITY)?;
-                    let Ok(json) = crate::vm::natives_json::native_json_parse(
-                        ctx,
-                        JsValue::Undefined,
-                        &[JsValue::String(sid)],
-                    ) else {
+                    let text = text.into_owned();
+                    let Ok(json) = crate::vm::natives_json::parse_json_str(ctx.vm, &text) else {
                         return Ok(JsValue::Null);
                     };
                     if matches!(json, JsValue::Null) {

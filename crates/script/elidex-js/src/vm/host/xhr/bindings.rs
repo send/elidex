@@ -56,13 +56,7 @@ pub(super) fn open(
     let row = ctx.vm.xhr.get(id);
     let step = row
         .machine
-        .open(
-            global,
-            &method,
-            || base.join(&url).ok(),
-            options,
-            row.machine.response_type().is_empty(),
-        )
+        .open(global, &method, || base.join(&url).ok(), options)
         .map_err(|err| exception(ctx.vm, err))?;
     ctx.vm.get_object_mut(id).kind = ObjectKind::Xhr(None);
     ctx.vm.drive_xhr(id, step, None)?;
