@@ -431,3 +431,13 @@ fn large_translation_preserves_bounding_rect_sizes() {
     );
     assert_eq!(read(&mut p, "((w)=>w('x')===w('y') && w('y')>0)(id=>document.getElementById(id).getBoundingClientRect().width)"),"true");
 }
+
+#[test]
+fn large_vertical_translation_preserves_multiline_height() {
+    let mut p = page(
+        "<div id=p><span id=x>a<br>a</span></div><div><span id=y>a<br>a</span></div>",
+        "div{line-height:20px}#p{transform:matrix(1,0,0,1,0,1e20)}",
+        &[],
+    );
+    assert_eq!(read(&mut p,"((h)=>h('x')===h('y') && h('y')>20)(id=>document.getElementById(id).getBoundingClientRect().height)"),"true");
+}

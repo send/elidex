@@ -645,8 +645,7 @@ fn each_fragment_is_transformed_before_the_union() {
     );
 }
 
-#[test]
-fn large_translation_preserves_single_and_multiline_widths() {
+fn translated_lines(tx: f64, ty: f64) -> (EcsDom, Entity, Entity) {
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
     let child = dom.create_element_ownerless_fixture("span", Attributes::default());
@@ -655,7 +654,7 @@ fn large_translation_preserves_single_and_multiline_widths() {
         display: Display::Block,
         has_transform: true,
         transform: vec![elidex_plugin::TransformFunction::Matrix([
-            1., 0., 0., 1., 1e20, 0.,
+            1., 0., 0., 1., tx, ty,
         ])],
         ..Default::default()
     };
@@ -669,6 +668,12 @@ fn large_translation_preserves_single_and_multiline_widths() {
         let lines = InlineClientRects(vec![Rect::new(0., 0., 4., 5.), Rect::new(0., 7., 8., 5.)]);
         assert!(d.put_output(child, lines, elidex_ecs::Placement::Definitive));
     });
+    (dom, parent, child)
+}
+
+#[test]
+fn large_translation_preserves_single_and_multiline_widths() {
+    let (mut dom, parent, child) = translated_lines(1e20, 0.);
     let session = &mut SessionCore::new();
     let x = "100000000000000000000";
     for (node, fragments, width) in [
@@ -686,4 +691,16 @@ fn large_translation_preserves_single_and_multiline_widths() {
             JsValue::String(format!("{x},0,{width},12").into())
         );
     }
+}
+
+#[test]
+fn large_vertical_translation_preserves_line_separation() {
+    let (dom, _, child) = translated_lines(0., 1e20);
+    assert_eq!(bounding_client_rect(&dom, child), [0., 1e20, 8., 12.]);
+}
+
+#[test]
+fn infinite_origin_does_not_erase_finite_spans() {
+    let rect = [f64::INFINITY, f64::NEG_INFINITY, 1e304, 1.];
+    assert_eq!(rects::union(&[(rect, [0., 0.])]), rect);
 }
