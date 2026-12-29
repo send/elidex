@@ -304,3 +304,5 @@ fn reattaching_during_a_load_preserves_the_new_connection_and_its_picture() {
     assert!(Arc::ptr_eq(&picture, &frame(&mut state).display_list));
     assert!(state.iframes.take_changes().is_empty());
 }
+
+mod encoding;

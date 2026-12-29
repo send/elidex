@@ -982,3 +982,5 @@ fn reentrant_respond_with_keeps_the_inner_response() {
     }
     h.shutdown();
 }
+
+mod encoding;

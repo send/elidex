@@ -21,6 +21,8 @@
 
 pub mod broker;
 pub mod cancel;
+#[cfg(feature = "test-hooks")]
+pub mod coding_fixture;
 pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
