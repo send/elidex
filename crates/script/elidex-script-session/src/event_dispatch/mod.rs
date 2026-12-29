@@ -352,9 +352,9 @@ pub fn build_propagation_path(
     'path: loop {
         let (invocation_in_shadow, boundary) = path_boundary(dom, root, invocation, via_slot);
         path.push(EventPathItem {
-            invocation,
             invocation_in_shadow,
             boundary,
+            invocation,
             at_target,
             target,
             related_target,
