@@ -318,3 +318,112 @@ fn a_retry_source_has_no_unread_document_replies() {
     assert!(!retained.has_events());
     assert!(retained.drain_events().is_empty());
 }
+
+// HTML §4.12.1.1, execute the script element, steps 4, 6 and 8.
+#[test]
+fn parser_script_events_distinguish_a_throw_from_a_failed_fetch() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+            const note = x => document.body.setAttribute('data-log',
+                (document.body.getAttribute('data-log') || '') + x);
+            for (const id of ['ok','bad','empty','invalid']) {
+                const s = document.getElementById(id);
+                for (const type of ['load','error']) {
+                    s.addEventListener(type, () => note(id + type + ':' + (document.currentScript === null) + ';'));
+                }
+            }
+        </script>
+        <script id=ok src="/ok.js"></script>
+        <script id=bad src="/bad.js"></script>
+        <script id=empty src=""></script>
+        <script id=invalid src="http://["></script>
+        <script>note('end;')</script>"#;
+    let resource = |path: &str, status, source| {
+        let at = page.join(path).unwrap();
+        let mut response = text_response(&at, source);
+        response.status = status;
+        response.headers[0].1 = "text/javascript".into();
+        (at, Ok(response))
+    };
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        resource("/ok.js", 200, "note('ran;'); throw 1"),
+        resource("/bad.js", 404, "note('wrong;')"),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("ran;okload:true;baderror:true;end;emptyerror:true;invaliderror:true;")
+    );
+}
+
+#[test]
+fn parser_scripts_continue_after_a_navigation_request() {
+    use elidex_script_session::HostDriver;
+    let html = r"<!doctype html><body>
+        <script>location.assign('/next')</script>
+        <script>document.body.setAttribute('data-log', 'ran')</script>";
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert!(state.pipeline.runtime.take_pending_navigation().is_some());
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("ran"));
+}
+
+#[test]
+fn parser_script_srcdoc_preparation_errors_follow_scripts_but_messages_still_settle() {
+    let html = r#"<!doctype html><iframe srcdoc="<!doctype html><body>
+        <script>
+          const note = x => document.body.setAttribute('data-log',
+              (document.body.getAttribute('data-log') || '') + x);
+          const listen = () => note('message;');
+          window.addEventListener('message', listen);
+          window.postMessage(1, '*');
+          for (const id of ['bad', 'empty', 'valid', 'relative']) {
+            document.getElementById(id).addEventListener('error', () => note(id + ';'));
+          }
+        </script>
+        <script id=bad src='http://['></script>
+        <script id=empty src=''></script>
+        <script id=relative src='a.js'></script>
+        <script id=valid src='https://example.com/valid.js'></script>
+        <script>window.removeEventListener('message', listen); note('last;')</script>
+        "></iframe>"#;
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(
+        log(&mut state, Of::Frame).as_deref(),
+        Some("message;last;bad;empty;")
+    );
+}
+
+#[test]
+fn parser_script_fetch_failure_fires_error_without_an_extra_message_turn() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<!doctype html><body>
+        <script>
+          const note = x => document.body.setAttribute('data-log',
+              (document.body.getAttribute('data-log') || '') + x);
+          const listen = e => {
+            note(e.data + ';');
+            if (e.data === 1) window.postMessage(2, '*');
+          };
+          window.addEventListener('message', listen);
+          window.postMessage(1, '*');
+          document.getElementById('bad').addEventListener('error', () => note('error;'));
+        </script>
+        <script id=bad src="/bad.js"></script>
+        <script>window.removeEventListener('message', listen); note('last;')</script>"#;
+    let bad = page.join("/bad.js").unwrap();
+    let mut response = text_response(&bad, "");
+    response.status = 404;
+    state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
+        (page.clone(), Ok(text_response(&page, html))),
+        (bad, Ok(response)),
+    ]));
+    send(&mut state, BrowserToContent::Navigate(page));
+    assert_eq!(
+        log(&mut state, Of::Parent).as_deref(),
+        Some("1;error;last;")
+    );
+}

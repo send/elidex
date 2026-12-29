@@ -5,9 +5,11 @@
 //! [`ScriptState`](elidex_ecs::ScriptState) on the element; it neither
 //! fetches nor runs anything. The caller does both.
 
+mod execute;
 mod prepare;
 mod script_type;
 
+pub use execute::{current_script, ResolvedScript, ScriptHost, ScriptResult};
 pub use prepare::{prepare, PreparedScript, ScriptSchedule, ScriptSource};
 
 #[cfg(test)]

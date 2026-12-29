@@ -70,7 +70,7 @@ pub use dom::{
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 /// The shared bytes of [`ImageData`], not the `Blob` of the File API.
 pub use linebender_resource_handle::Blob;
-pub use script_state::ScriptState;
+pub use script_state::{ScriptLists, ScriptState};
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;

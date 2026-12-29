@@ -39,6 +39,17 @@ pub struct ElidexJsEngine {
 }
 
 impl ElidexJsEngine {
+    /// Run one prepared parser script inside the existing document binding.
+    pub fn execute_script_element(&mut self, script: &elidex_script_element::ResolvedScript) {
+        let host = self.vm.inner.host_data.as_deref();
+        if self.scripts_allowed()
+            && host.and_then(HostData::document_entity_opt) == Some(script.document)
+            && script.execute(&mut self.vm.inner)
+        {
+            self.settle_tasks_and_reactions();
+        }
+    }
+
     /// Create a new engine with a fresh VM under [`EngineMode::BrowserCompat`]
     /// (the full compat surface — zero behavior change).
     ///
