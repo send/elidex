@@ -73,6 +73,17 @@ fn service_worker_uses_navigation_base() {
     });
 }
 
+fn test_network() -> elidex_net::broker::NetworkProcessHandle {
+    use elidex_net::{NetClient, NetClientConfig, TransportConfig};
+    spawn_network_process(NetClient::with_config(NetClientConfig {
+        transport: TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }))
+}
+
 fn server() -> (TcpListener, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -111,7 +122,7 @@ fn respond(mut stream: TcpStream, body: &str) {
 fn dedicated_worker_fetch_uses_script_directory_and_settings_origin() {
     let (local, origin) = server();
     let (remote, other) = server();
-    let np = spawn_network_process(elidex_net::NetClient::new());
+    let np = test_network();
     let page = Url::parse(&format!("{origin}/page/index.html")).unwrap();
     np.cookie_jar()
         .set_cookie_from_script(&page, "worker=yes; Path=/");
@@ -177,7 +188,7 @@ fn termination_during_script_fetch_precedes_first_evaluation() {
         let (listener, origin) = server();
         let script = Url::parse(&format!("{origin}/main.js")).unwrap();
         let outside = SecurityOrigin::from_url(&script);
-        let np = spawn_network_process(elidex_net::NetClient::new());
+        let np = test_network();
         let network = np.create_renderer_handle().create_sibling_handle();
         let (done, finished) = std::sync::mpsc::channel();
         let mut worker = spawn_worker(String::new(), move |ch, closing| {
