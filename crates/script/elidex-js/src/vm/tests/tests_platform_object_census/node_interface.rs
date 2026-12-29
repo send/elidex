@@ -232,3 +232,40 @@ fn element_interface_and_its_children() {
         });
     }
 }
+
+#[test]
+fn element_descendants_have_own_lengths() {
+    in_realm(Realm::Window, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            r"(() => {
+                Object.defineProperty(Element, 'length', {value:7});
+                return [HTMLElement, SVGElement, MathMLElement, SVGGraphicsElement,
+                    SVGSVGElement, SVGAElement, SVGStyleElement, SVGScriptElement].every(C => {
+                    const d = Object.getOwnPropertyDescriptor(C, 'length');
+                    return C.length === 0 && d && d.value === 0 && d.configurable &&
+                        !d.writable && !d.enumerable;
+                });
+            })()"
+        ));
+    });
+}
+
+#[test]
+fn element_prototype_lookup_tracks_shadowing() {
+    in_realm(Realm::Window, |vm| {
+        assert!(eval_bool_on(
+            vm,
+            r"(() => {
+                const e = document.createElement('div'), read = () => e.x;
+                if (read() !== undefined) return false;
+                Element.prototype.x = 1;
+                if (read() !== 1) return false;
+                HTMLElement.prototype.x = 2;
+                if (read() !== 2) return false;
+                delete HTMLElement.prototype.x;
+                return read() === 1;
+            })()"
+        ));
+    });
+}

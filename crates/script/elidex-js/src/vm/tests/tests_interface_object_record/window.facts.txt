@@ -1063,10 +1063,11 @@ HTMLDialogElement.prototype 2 class string absent
 HTMLDivElement.prototype 0 parent HTMLElement.prototype
 HTMLDivElement.prototype 1 length absent
 HTMLDivElement.prototype 2 class string absent
+HTMLElement .length --C number 0
 HTMLElement .name --C string "HTMLElement"
 HTMLElement .prototype --- HTMLElement.prototype
 HTMLElement 0 parent Element
-HTMLElement 1 length absent
+HTMLElement 1 length 0
 HTMLElement 2 class string absent
 HTMLElement 3 shape ConstructorOnly
 HTMLElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
@@ -1907,10 +1908,11 @@ KeyboardEvent.prototype .shiftKey aEC get "get shiftKey" absent
 KeyboardEvent.prototype 0 parent UIEvent.prototype
 KeyboardEvent.prototype 1 length absent
 KeyboardEvent.prototype 2 class string absent
+MathMLElement .length --C number 0
 MathMLElement .name --C string "MathMLElement"
 MathMLElement .prototype --- MathMLElement.prototype
 MathMLElement 0 parent Element
-MathMLElement 1 length absent
+MathMLElement 1 length 0
 MathMLElement 2 class string absent
 MathMLElement 3 shape IllegalConstructor
 MathMLElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
@@ -2501,10 +2503,11 @@ Response.prototype .url aEC get "get url" absent
 Response.prototype 0 parent Object.prototype
 Response.prototype 1 length absent
 Response.prototype 2 class string absent
+SVGAElement .length --C number 0
 SVGAElement .name --C string "SVGAElement"
 SVGAElement .prototype --- SVGAElement.prototype
 SVGAElement 0 parent SVGGraphicsElement
-SVGAElement 1 length absent
+SVGAElement 1 length 0
 SVGAElement 2 class string absent
 SVGAElement 3 shape IllegalConstructor
 SVGAElement.prototype .constructor W-C SVGAElement
@@ -2542,10 +2545,11 @@ SVGAnimatedString.prototype .constructor W-C SVGAnimatedString
 SVGAnimatedString.prototype 0 parent Object.prototype
 SVGAnimatedString.prototype 1 length absent
 SVGAnimatedString.prototype 2 class string absent
+SVGElement .length --C number 0
 SVGElement .name --C string "SVGElement"
 SVGElement .prototype --- SVGElement.prototype
 SVGElement 0 parent Element
-SVGElement 1 length absent
+SVGElement 1 length 0
 SVGElement 2 class string absent
 SVGElement 3 shape IllegalConstructor
 SVGElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
@@ -2646,20 +2650,22 @@ SVGElement.prototype .tabIndex aEC get "get tabIndex" absent, set "set tabIndex"
 SVGElement.prototype 0 parent Element.prototype
 SVGElement.prototype 1 length absent
 SVGElement.prototype 2 class string absent
+SVGGraphicsElement .length --C number 0
 SVGGraphicsElement .name --C string "SVGGraphicsElement"
 SVGGraphicsElement .prototype --- SVGGraphicsElement.prototype
 SVGGraphicsElement 0 parent SVGElement
-SVGGraphicsElement 1 length absent
+SVGGraphicsElement 1 length 0
 SVGGraphicsElement 2 class string absent
 SVGGraphicsElement 3 shape IllegalConstructor
 SVGGraphicsElement.prototype .constructor W-C SVGGraphicsElement
 SVGGraphicsElement.prototype 0 parent SVGElement.prototype
 SVGGraphicsElement.prototype 1 length absent
 SVGGraphicsElement.prototype 2 class string absent
+SVGSVGElement .length --C number 0
 SVGSVGElement .name --C string "SVGSVGElement"
 SVGSVGElement .prototype --- SVGSVGElement.prototype
 SVGSVGElement 0 parent SVGGraphicsElement
-SVGSVGElement 1 length absent
+SVGSVGElement 1 length 0
 SVGSVGElement 2 class string absent
 SVGSVGElement 3 shape IllegalConstructor
 SVGSVGElement.prototype .__a1LegacyHandlerProbe aEC get "get __a1LegacyHandlerProbe" absent, set "set __a1LegacyHandlerProbe" absent
@@ -2685,10 +2691,11 @@ SVGSVGElement.prototype .onunload aEC get "get onunload" absent, set "set onunlo
 SVGSVGElement.prototype 0 parent SVGGraphicsElement.prototype
 SVGSVGElement.prototype 1 length absent
 SVGSVGElement.prototype 2 class string absent
+SVGScriptElement .length --C number 0
 SVGScriptElement .name --C string "SVGScriptElement"
 SVGScriptElement .prototype --- SVGScriptElement.prototype
 SVGScriptElement 0 parent SVGElement
-SVGScriptElement 1 length absent
+SVGScriptElement 1 length 0
 SVGScriptElement 2 class string absent
 SVGScriptElement 3 shape IllegalConstructor
 SVGScriptElement.prototype .constructor W-C SVGScriptElement
@@ -2699,10 +2706,11 @@ SVGScriptElement.prototype .type aEC get "get type" absent, set "set type" absen
 SVGScriptElement.prototype 0 parent SVGElement.prototype
 SVGScriptElement.prototype 1 length absent
 SVGScriptElement.prototype 2 class string absent
+SVGStyleElement .length --C number 0
 SVGStyleElement .name --C string "SVGStyleElement"
 SVGStyleElement .prototype --- SVGStyleElement.prototype
 SVGStyleElement 0 parent SVGElement
-SVGStyleElement 1 length absent
+SVGStyleElement 1 length 0
 SVGStyleElement 2 class string absent
 SVGStyleElement 3 shape IllegalConstructor
 SVGStyleElement.prototype .constructor W-C SVGStyleElement
