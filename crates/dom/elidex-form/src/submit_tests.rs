@@ -3,6 +3,7 @@
 //! under the 1000-line review threshold (sibling-module pattern, cf. `lib_tests.rs`).
 
 use super::*;
+use crate::resolve_form_owner;
 use elidex_ecs::{Attributes, EcsDom};
 
 /// Unwrap a [`FormSubmission::Navigate`] (the common case in these tests),
@@ -789,9 +790,11 @@ fn is_form_owner_wrong_form_false() {
 fn is_form_owner_cross_tree_via_form_attr() {
     // <form id=login> ... </form>  <button type=submit form="login">
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let mut form_attrs = Attributes::default();
     form_attrs.set("id", "login");
     let form = dom.create_element_ownerless_fixture("form", form_attrs);
+    assert!(dom.append_child(doc, form));
     // Submit button OUTSIDE the form, with form="login" attribute.
     let mut btn_attrs = Attributes::default();
     btn_attrs.set("type", "submit");
@@ -800,7 +803,7 @@ fn is_form_owner_cross_tree_via_form_attr() {
     let mut fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
     fcs.form_owner = Some("login".into());
     let _ = dom.world_mut().insert_one(btn, fcs);
-    // Note: btn NOT appended to form.
+    assert!(dom.append_child(doc, btn));
     assert!(is_form_owner(&dom, btn, form));
 }
 
@@ -835,6 +838,46 @@ fn is_form_owner_cross_tree_empty_id_false() {
     fcs.form_owner = Some("".into());
     let _ = dom.world_mut().insert_one(btn, fcs);
     assert!(!is_form_owner(&dom, btn, form));
+}
+
+/// HTML §4.10.18.3 *reset the form owner* step 3: the `form` attribute names the
+/// first element with that ID in the control's own tree, and only for a connected
+/// control. Forms with the same ID in other trees are not candidates.
+#[test]
+fn form_attribute_names_the_first_element_with_the_id_in_the_same_tree() {
+    let mut dom = EcsDom::new();
+    let element = |dom: &mut EcsDom, tag: &str, attr: (&str, &str)| {
+        let mut attrs = Attributes::default();
+        attrs.set(attr.0, attr.1);
+        let element = dom.create_element_ownerless_fixture(tag, attrs.clone());
+        if let Some(state) = FormControlState::from_element(tag, &attrs) {
+            dom.world_mut().insert_one(element, state).unwrap();
+        }
+        element
+    };
+    let detached = element(&mut dom, "form", ("id", "f"));
+    let doc = dom.create_document_root();
+    let around = element(&mut dom, "form", ("id", "around"));
+    let button = element(&mut dom, "button", ("form", "f"));
+    assert!(dom.append_child(around, button));
+
+    // Not connected: the attribute has no effect.
+    assert_eq!(resolve_form_owner(&dom, button), Some(around));
+
+    // Connected: the attribute wins over the ancestor, and `detached` is in
+    // another tree.
+    assert!(dom.append_child(doc, around));
+    assert_eq!(resolve_form_owner(&dom, button), None);
+
+    let form = element(&mut dom, "form", ("id", "f"));
+    assert!(dom.append_child(doc, form));
+    assert_eq!(resolve_form_owner(&dom, button), Some(form));
+
+    // An earlier element with the ID that is not a form leaves no owner.
+    let div = element(&mut dom, "div", ("id", "f"));
+    assert!(dom.insert_before(doc, div, around));
+    assert_eq!(resolve_form_owner(&dom, button), None);
+    assert_ne!(detached, form);
 }
 
 fn append_auto_button(dom: &mut EcsDom, form: Entity, mut attrs: Attributes) -> Entity {

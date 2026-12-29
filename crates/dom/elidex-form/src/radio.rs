@@ -1,53 +1,40 @@
 //! Radio button group management.
 
-use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
+use elidex_ecs::{EcsDom, ElementState, Entity};
+use elidex_plugin::DomString;
 
 use crate::{FormControlKind, FormControlState};
 
-/// Resolve the effective form owner for an entity.
+/// Resolve the form owner of a form control.
 ///
-/// Per HTML §4.10.18.3, the form owner is determined by:
-/// 1. If the control has a `form` attribute, find the form element with that ID.
-/// 2. Otherwise, the nearest ancestor `<form>` element.
+/// HTML §4.10.18.3 *reset the form owner* steps 3–4: a connected control with a
+/// `form` attribute is owned by the first element in its tree with that ID, if
+/// that element is a form, and has no owner otherwise. Any other control is owned
+/// by its nearest ancestor form.
 ///
-/// Returns `None` if the control has no form owner. Used by `submit.rs`'s
-/// form-owner lookup.
-pub(crate) fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    // Check for explicit `form` attribute (cross-tree association).
+/// The owner is recomputed at each call (`#11-form-owner-ecs-component`).
+#[must_use]
+pub fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let form_attr = dom
         .world()
         .get::<&FormControlState>(entity)
         .ok()
         .and_then(|fcs| fcs.form_owner.clone());
 
-    if let Some(form_id) = form_attr {
-        // Find the form element with the matching ID.
-        return find_form_by_id(dom, &form_id);
+    match form_attr {
+        Some(form_id) if dom.is_connected(entity) => find_form_by_id(dom, entity, form_id),
+        _ => crate::find_form_ancestor(dom, entity),
     }
-
-    // Fall back to ancestor form.
-    crate::find_form_ancestor(dom, entity)
 }
 
-/// Find a `<form>` element by its `id` attribute.
-///
-/// Per WHATWG DOM §4.2.5 `getElementById` returns `null` for the
-/// empty string (and HTML §3.2.5 "The id attribute" specifies that
-/// id="" is treated as if absent); treat an empty `form="..."`
-/// IDREF symmetrically by short-circuiting to `None` here rather
-/// than matching forms that happen to carry an empty `id=""`
-/// content attribute.
-///
-/// Tree order / same-tree scoping → `#11-form-owner-ecs-component`.
-fn find_form_by_id(dom: &EcsDom, id: &elidex_plugin::DomString) -> Option<Entity> {
+/// The first element in tree order with ID `id` in `control`'s tree, if it is a
+/// `<form>`. The empty string is never an ID.
+fn find_form_by_id(dom: &EcsDom, control: Entity, id: DomString) -> Option<Entity> {
     if id.is_empty() {
         return None;
     }
-    dom.world()
-        .query::<(Entity, &elidex_ecs::TagType, &Attributes)>()
-        .iter()
-        .find(|(_, tag, attrs)| tag.0 == "form" && attrs.get("id") == Some(id))
-        .map(|(e, _, _)| e)
+    dom.find_by_id(dom.find_tree_root(control), id)
+        .filter(|&first| dom.is_html_namespace(first) && dom.has_tag(first, "form"))
 }
 
 /// Toggle a radio button: uncheck all others in the same name group, check this one.
