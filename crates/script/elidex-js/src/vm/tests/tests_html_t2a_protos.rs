@@ -750,3 +750,26 @@ fn shared_script_accessors_check_the_installing_interface() {
          String(errors)");
     assert_eq!(out, "12");
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn script_accessors_keep_their_fallbacks_between_bindings() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_empty_doc(&mut dom);
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("const s = document.createElement('script'); const box = document.createElement('div'); box.innerHTML = '<svg><script></script></svg>'; const svg = box.firstChild.firstChild; svg.type = 'old';").unwrap();
+    vm.unbind();
+    assert_eq!(
+        vm.eval("s.async = false; svg.type = 'new'; s.async === false && svg.type === ''")
+            .unwrap(),
+        JsValue::Boolean(true)
+    );
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert_eq!(
+        vm.eval("s.async && svg.type === 'old'").unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
+}

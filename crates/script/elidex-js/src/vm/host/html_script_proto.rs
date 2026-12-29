@@ -145,6 +145,9 @@ fn script_receiver<const SVG: bool>(
     let receiver = super::event_target::require_receiver(ctx, this, interface, method, |k| {
         k == NodeKind::Element
     })?;
+    if !ctx.vm.is_bound() {
+        return Ok(None);
+    }
     if receiver.is_some_and(|entity| {
         ctx.host().tag_matches_ascii_case(entity, "script")
             && ctx.host().dom_shared().namespace_of(entity) == namespace
@@ -354,7 +357,7 @@ macro_rules! bool_getter {
 }
 
 macro_rules! bool_setter {
-    ($name:ident, $attr:literal, $method:literal $(, $before:path)?) => {
+    ($name:ident, $attr:literal, $method:literal) => {
         fn $name(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
@@ -368,7 +371,6 @@ macro_rules! bool_setter {
             if ctx.host_if_bound().is_none() {
                 return Ok(JsValue::Undefined);
             }
-            $($before(ctx.host().dom(), entity);)?
             let attr_sid = ctx.vm.strings.intern($attr);
             if truthy {
                 let empty_sid = ctx.vm.well_known.empty;
@@ -400,12 +402,31 @@ fn script_get_async(
     )))
 }
 
-bool_setter!(
-    script_set_async,
-    "async",
-    "async",
-    elidex_script_element::clear_force_async
-);
+fn script_set_async(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, super::super::value::VmError> {
+    let Some(entity) = require_script_receiver(ctx, this, "async")? else {
+        return Ok(JsValue::Undefined);
+    };
+    let value = super::super::coerce::to_boolean(
+        ctx.vm,
+        args.first().copied().unwrap_or(JsValue::Undefined),
+    );
+    let snapshot = (!value).then(|| {
+        let name = ctx.vm.strings.intern("async");
+        super::element_attrs::snapshot_attr_wrapper(ctx, entity, "async", name)
+    });
+    let record =
+        elidex_script_session::scripting::apply_script_async(ctx.host().dom(), entity, value);
+    if let Some(snapshot) = snapshot {
+        super::element_attrs::freeze_detached_attr_wrapper(ctx, entity, &snapshot);
+    }
+    ctx.vm.commit_notify_records(record.into_iter().collect());
+    Ok(JsValue::Undefined)
+}
+
 bool_getter!(script_get_defer, "defer", "defer");
 bool_setter!(script_set_defer, "defer", "defer");
 bool_getter!(script_get_no_module, "nomodule", "noModule");
