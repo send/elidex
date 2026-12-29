@@ -54,10 +54,18 @@ impl Publisher {
     }
 
     pub(super) fn stage(&self, event: FetchEvent) -> Result<Option<Batch>, ()> {
+        self.stage_pending(&mut Some(event))
+    }
+
+    /// Take ownership only after the row accepts the event.
+    pub(super) fn stage_pending(
+        &self,
+        pending: &mut Option<FetchEvent>,
+    ) -> Result<Option<Batch>, ()> {
         #[cfg(feature = "test-hooks")]
         let mut hold = None;
         let batch = outbox::stage(&self.rows, &self.notices, |rows, queue| {
-            let id = match &event {
+            let id = match pending.as_ref().ok_or(())? {
                 FetchEvent::Started(id, _)
                 | FetchEvent::Response(id, _)
                 | FetchEvent::NotStarted(id) => *id,
@@ -66,7 +74,7 @@ impl Publisher {
             if row.claimed || row.terminal.is_some() {
                 return Err(());
             }
-            let notice = match event {
+            let notice = match pending.take().ok_or(())? {
                 FetchEvent::Started(_, at) => {
                     row.started = Some(at);
                     Notice::Start(id)
@@ -369,6 +377,20 @@ mod tests {
         assert!(body.is_unique());
         assert!(paused.lock().unwrap().rows.is_empty());
         assert!(publisher.send(FetchEvent::NotStarted(second)).is_err());
+    }
+
+    #[test]
+    fn late_success_stays_with_the_sender_after_retirement() {
+        let id = FetchId::next();
+        let (publisher, receiver) = channel();
+        receiver.reserve(id);
+        outbox::flush(publisher.retire(&mut Vec::new())).unwrap();
+        let mut late = Some(FetchEvent::Response(
+            id,
+            Ok(super::super::tests::ok_response()),
+        ));
+        assert!(publisher.stage_pending(&mut late).is_err());
+        assert!(matches!(late, Some(FetchEvent::Response(_, Ok(_)))));
     }
 
     #[test]

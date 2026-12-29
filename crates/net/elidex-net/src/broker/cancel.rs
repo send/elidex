@@ -55,6 +55,8 @@ impl Drop for CancelMapEntryGuard {
         let mut subscriber = None;
         let mut renderer = None;
         let mut blocking = None;
+        let mut pending_subscriber = None;
+        let mut pending_renderer = None;
         let mut entries = self
             .map
             .lock()
@@ -77,23 +79,23 @@ impl Drop for CancelMapEntryGuard {
                 let result = result.map_err(super::FetchFailure::Network);
                 match &self.reply {
                     Reply::Subscriber(weak) => {
+                        pending_subscriber = Some(super::FetchEvent::Response(id, result));
                         if let Some(events) = weak.upgrade() {
-                            subscriber = events
-                                .stage(super::FetchEvent::Response(id, result))
-                                .ok()
-                                .flatten();
+                            subscriber =
+                                events.stage_pending(&mut pending_subscriber).ok().flatten();
                         }
                     }
                     Reply::Renderer(tx) => {
-                        renderer = tx
-                            .stage(super::NetworkToRenderer::FetchResponse(id, result))
-                            .ok()
-                            .flatten();
+                        pending_renderer =
+                            Some(super::NetworkToRenderer::FetchResponse(id, result));
+                        renderer = tx.stage_pending(&mut pending_renderer).ok().flatten();
                     }
                 }
             }
         }
         drop(entries);
+        // A late body may own a release callback. Run it outside both locks.
+        drop((pending_subscriber, pending_renderer));
         if let Some((tx, result)) = blocking {
             let _ = tx.try_send(result);
         }

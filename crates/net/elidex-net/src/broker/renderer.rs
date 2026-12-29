@@ -46,21 +46,39 @@ impl Output {
     }
 
     pub(super) fn stage(&self, event: NetworkToRenderer) -> Result<Option<Batch>, ()> {
+        self.stage_pending(&mut Some(event))
+    }
+
+    /// On refusal the caller owns the event until it releases the cancellation map.
+    pub(super) fn stage_pending(
+        &self,
+        pending: &mut Option<NetworkToRenderer>,
+    ) -> Result<Option<Batch>, ()> {
         match self {
             #[cfg(test)]
-            Self::Probe(tx) => tx.send(event).map(|()| None).map_err(|_| ()),
+            Self::Probe(tx) => match tx.send(pending.take().ok_or(())?) {
+                Ok(()) => Ok(None),
+                Err(error) => {
+                    *pending = Some(error.0);
+                    Err(())
+                }
+            },
             Self::Renderer { tx, rows } => outbox::stage(rows, tx, |slots, queue| {
-                queue.push_back(match event {
-                    NetworkToRenderer::FetchResponse(id, result) => {
-                        let slot = slots.fetch.get_mut(&id.0).ok_or(())?;
-                        if slot.is_some() {
-                            return Err(());
-                        }
-                        *slot = Some(result);
-                        Notice::Fetch(id)
+                let notice = if let Some(NetworkToRenderer::FetchResponse(id, _)) = pending.as_ref()
+                {
+                    let slot = slots.fetch.get_mut(&id.0).ok_or(())?;
+                    if slot.is_some() {
+                        return Err(());
                     }
-                    other => Notice::Event(other),
-                });
+                    let Some(NetworkToRenderer::FetchResponse(id, result)) = pending.take() else {
+                        unreachable!("checked fetch reply");
+                    };
+                    *slot = Some(result);
+                    Notice::Fetch(id)
+                } else {
+                    Notice::Event(pending.take().ok_or(())?)
+                };
+                queue.push_back(notice);
                 Ok(())
             }),
         }
@@ -287,6 +305,24 @@ impl NetworkHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_success_stays_with_the_sender_after_retirement() {
+        let id = FetchId::next();
+        let pending = Pending::default();
+        let (output, _rx) = pending.channel();
+        pending.reserve(id);
+        outbox::flush(output.retire(&mut Vec::new(), &mut Vec::new())).unwrap();
+        let mut late = Some(NetworkToRenderer::FetchResponse(
+            id,
+            Ok(super::super::tests::ok_response()),
+        ));
+        assert!(output.stage_pending(&mut late).is_err());
+        assert!(matches!(
+            late,
+            Some(NetworkToRenderer::FetchResponse(_, Ok(_)))
+        ));
+    }
 
     #[test]
     fn a_panic_preserves_unvisited_replies_in_order() {

@@ -626,17 +626,61 @@ mod tests {
     }
     #[test]
     fn swapping_a_retired_handle_discards_unread_routes_without_reactions() {
+        use elidex_net::broker::{FetchId, NetworkRoot};
+        use std::cell::Cell;
+
+        thread_local! {
+            static ROOT: Cell<Option<NetworkRoot>> = const { Cell::new(None) };
+            static UNREAD: Cell<Option<FetchId>> = const { Cell::new(None) };
+        }
         let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
         let (owner, client) = broker.create_root();
+        ROOT.set(Some(owner));
         let old = Rc::new(client);
         let mut vm = Vm::new();
         vm.inner.navigation.current_url = url::Url::parse("http://127.0.0.1:1/").unwrap();
         vm.install_network_handle(old.clone());
+        let swap = vm.inner.create_native_function("swap", |ctx, _, _| {
+            ROOT.take().unwrap().end();
+            ctx.vm
+                .install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
+            assert!(ctx.vm.pending_fetches.is_empty());
+            assert!(ctx.vm.pending_fetch_cors.is_empty());
+            assert!(ctx.vm.fetch_signal_back_refs.is_empty());
+            assert!(ctx.vm.fetch_abort_observers.is_empty());
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("swap", JsValue::Object(swap));
+        let collide = vm.inner.create_native_function("collide", |ctx, _, _| {
+            // Fetch IDs are process-wide. Re-key the new route so the second
+            // reply in the active batch would consume it without the Rc guard.
+            let id = *ctx.vm.pending_fetches.keys().next().unwrap();
+            let unread = UNREAD.take().unwrap();
+            let dest = ctx.vm.pending_fetches.remove(&id).unwrap();
+            let meta = ctx.vm.pending_fetch_cors.remove(&id).unwrap();
+            ctx.vm.pending_fetches.insert(unread, dest);
+            ctx.vm.pending_fetch_cors.insert(unread, meta);
+            ctx.vm
+                .network_handle
+                .as_ref()
+                .unwrap()
+                .rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+                    unread,
+                    Ok(ok_response("http://127.0.0.1:1/new")),
+                )]);
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("collide", JsValue::Object(collide));
         vm.eval(
             "globalThis.log = '';
-         const c = new AbortController();
-         fetch('/a').then(() => { log += 'a;'; });
-         fetch('/b', {signal: c.signal}).then(() => log += 'b;', () => log += 'error;');",
+             const c = new AbortController();
+             fetch('/a').then(() => {
+                 log += 'a;';
+                 swap();
+                 fetch('/new').then(r => log += r.url);
+                 collide();
+             });
+             fetch('/b', {signal: c.signal}).then(() => log += 'b;', () => log += 'error;');",
         )
         .unwrap();
         let first = *vm
@@ -645,33 +689,14 @@ mod tests {
             .keys()
             .find(|id| !vm.inner.fetch_signal_back_refs.contains_key(id))
             .unwrap();
-        old.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
-            first,
-            Ok(ok_response("http://127.0.0.1:1/a")),
-        )]);
-        // Stop at the first reaction checkpoint, before the next reply is read.
-        old.visit_fetches(|id, reply| {
-            assert_eq!(id, first);
-            vm.inner
-                .dispatch_realtime_event(NetworkToRenderer::FetchResponse(id, reply));
-            vm.inner.drain_microtasks();
-            owner.end();
-            vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
-                url::Url::parse("http://127.0.0.1:1/new").unwrap(),
-                Ok(ok_response("http://127.0.0.1:1/new")),
-            )])));
-            assert!(vm.inner.pending_fetches.is_empty());
-            assert!(vm.inner.pending_fetch_cors.is_empty());
-            assert!(vm.inner.fetch_signal_back_refs.is_empty());
-            assert!(vm.inner.fetch_abort_observers.is_empty());
-            false
-        });
-        vm.eval("fetch('/new').then(r => log += r.url);").unwrap();
-        let new_id = *vm.inner.pending_fetches.keys().next().unwrap();
-        old.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
-            new_id,
-            Ok(ok_response("http://127.0.0.1:1/collision")),
-        )]);
+        let second = *vm.inner.fetch_signal_back_refs.keys().next().unwrap();
+        UNREAD.set(Some(second));
+        old.rebuffer_events(vec![
+            NetworkToRenderer::FetchResponse(first, Ok(ok_response("http://127.0.0.1:1/a"))),
+            NetworkToRenderer::FetchResponse(second, Ok(ok_response("http://127.0.0.1:1/b"))),
+        ]);
+        vm.tick_network();
+        assert!(vm.inner.pending_fetches.contains_key(&second));
         vm.tick_network();
         assert_eq!(
             vm.eval("log === 'a;http://127.0.0.1:1/new'").unwrap(),
