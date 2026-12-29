@@ -440,8 +440,8 @@ fn press_on_every_path(script: &str, check: impl Fn(&mut PipelineResult)) {
     eval(&mut thread.pipeline, &script);
     let point = after(field(&thread.pipeline));
     iframe::dispatch_click_in_pipeline(&mut thread.pipeline, &event(point, 0, false));
-    // The thread updates its document at the end of the turn.
-    crate::re_render(&mut thread.pipeline);
+    // The thread does this before it sends the list.
+    thread.pipeline.update_frame();
     check(&mut thread.pipeline);
 }
 
@@ -601,4 +601,61 @@ fn a_control_without_a_box_is_not_scrolled_later() {
             },
         );
     }
+}
+
+/// A field that is scrolled to the end of its text, without the focus. Returns its scroll.
+fn setup_scrolled_field(script: &str) -> (ContentState, Browser, f32) {
+    let long = "i".repeat(200);
+    let (mut state, browser) = setup(&format!("<input id=f value='{long}'><input id=g>"));
+    let field = field(&state.pipeline);
+    press(&mut state, before(field));
+    user_key(&mut state, "End");
+    let scroll = read(&state.pipeline, |control| control.scroll_offset_x);
+    assert!(scroll > 0.);
+    let script = format!(
+        "const f = document.getElementById('f'); document.getElementById('g').focus(); {script}"
+    );
+    eval(&mut state.pipeline, &script);
+    (state, browser, scroll)
+}
+
+#[test]
+fn a_scrolled_control_goes_back_to_a_cursor_that_a_listener_moved() {
+    let (mut state, _browser, _) =
+        setup_scrolled_field("f.addEventListener('focus', () => f.setSelectionRange(0, 0));");
+    let field = field(&state.pipeline);
+    press(&mut state, after(field));
+    assert_eq!(cursor(&state.pipeline), 0);
+    let scroll = read(&state.pipeline, |control| control.scroll_offset_x);
+    assert_eq!(scroll, 0.);
+}
+
+#[test]
+fn a_scrolled_control_without_a_box_keeps_its_scroll() {
+    let (mut state, _browser, scroll) = setup_scrolled_field(
+        "f.addEventListener('focus', () => { \
+           f.setSelectionRange(0, 0); f.setAttribute('style', 'display: none') });",
+    );
+    let field = field(&state.pipeline);
+    press(&mut state, after(field));
+    let world = state.pipeline.dom.world();
+    assert_eq!(world.query::<&ShowCursor>().iter().count(), 0);
+    let kept = read(&state.pipeline, |control| control.scroll_offset_x);
+    assert_eq!(kept, scroll);
+}
+
+#[test]
+fn a_key_scrolls_to_the_cursor_in_the_width_that_the_listeners_left() {
+    let (mut state, _browser) = setup(INPUT);
+    let field = field(&state.pipeline);
+    press(&mut state, after(field));
+    assert_eq!(read(&state.pipeline, |control| control.scroll_offset_x), 0.);
+    eval(
+        &mut state.pipeline,
+        "const f = document.getElementById('f'); \
+         f.addEventListener('input', () => f.setAttribute('style', 'width: 40px'));",
+    );
+    user_key(&mut state, "a");
+    assert_eq!(cursor(&state.pipeline), 10);
+    assert!(read(&state.pipeline, |control| control.scroll_offset_x) > 0.);
 }
