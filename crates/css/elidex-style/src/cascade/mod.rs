@@ -236,7 +236,6 @@ pub(crate) struct SlotRuleScope<'a> {
     pub host: Entity,
     pub depth: usize,
     pub sheet: &'a Stylesheet,
-    pub previous: Option<&'a Self>,
 }
 
 /// Shadow cascade context for `:host` and `::slotted()` rule participation.
@@ -245,7 +244,7 @@ pub(crate) struct SlotRuleScope<'a> {
 /// for a given element (CSS Scoping Module §3).
 #[derive(Default)]
 pub(crate) struct ShadowCascade<'a> {
-    pub(crate) slot: Option<&'a SlotRuleScope<'a>>,
+    pub(crate) slots: &'a [SlotRuleScope<'a>],
     pub(crate) host: Option<&'a Stylesheet>,
 }
 
@@ -441,23 +440,21 @@ fn collect_shadow_contexts<'a>(
     pseudo: Option<&PseudoElement>,
     env: &MediaEnvironment,
 ) {
-    let mut next = shadow.slot;
-    while let Some(first) = next {
-        next = first.previous;
-        while let Some(peer) = next.filter(|peer| peer.host == first.host) {
-            next = peer.previous;
-        }
+    for group in shadow.slots.chunk_by(|a, b| a.host == b.host) {
+        let first = &group[0];
         collect_shadow_rules(entries, first.sheet, first.depth, pseudo, env, |sel| {
             sel.has_slotted()
-                && std::iter::successors(Some(first), |scope| scope.previous)
-                    .take_while(|scope| scope.host == first.host)
+                && group
+                    .iter()
                     .any(|scope| sel.matches_slot_leaf(entity, dom, scope.host, scope.slot))
         });
     }
     if let Some(sheet) = shadow.host {
         // In shadow-including tree order the subject's own root follows the
         // exposing hosts' roots, even when their physical depths coincide.
-        let host_rank = std::iter::successors(shadow.slot, |scope| scope.previous)
+        let host_rank = shadow
+            .slots
+            .iter()
             .fold(depth, |rank, scope| rank.max(scope.depth))
             + 1;
         collect_shadow_rules(entries, sheet, host_rank, pseudo, env, |sel| {

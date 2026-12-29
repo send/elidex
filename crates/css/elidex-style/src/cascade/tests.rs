@@ -449,7 +449,7 @@ fn shadow_cascade_host_participates() {
         &[],
         &ShadowCascade {
             host: Some(&shadow_sheet),
-            slot: None,
+            slots: &[],
         },
         &test_env(),
     );
@@ -484,13 +484,12 @@ fn shadow_cascade_slotted_participates() {
         &[],
         &[],
         &ShadowCascade {
-            slot: Some(&SlotRuleScope {
+            slots: &[SlotRuleScope {
                 slot,
                 host,
                 depth: 1,
                 sheet: &shadow_sheet,
-                previous: None,
-            }),
+            }],
             host: None,
         },
         &test_env(),
@@ -531,13 +530,12 @@ fn outer_rule_beats_slotted_rule() {
         &[],
         &[],
         &ShadowCascade {
-            slot: Some(&SlotRuleScope {
+            slots: &[SlotRuleScope {
                 slot,
                 host,
                 depth: 1,
                 sheet: &shadow_sheet,
-                previous: None,
-            }),
+            }],
             host: None,
         },
         &test_env(),
@@ -594,7 +592,7 @@ fn important_inner_beats_normal_outer() {
         &[],
         &ShadowCascade {
             host: Some(&shadow_sheet),
-            slot: None,
+            slots: &[],
         },
         &test_env(),
     );
@@ -620,7 +618,7 @@ fn important_inner_beats_important_outer() {
         &[],
         &ShadowCascade {
             host: Some(&shadow_sheet),
-            slot: None,
+            slots: &[],
         },
         &test_env(),
     );
@@ -662,13 +660,12 @@ fn important_slotted_beats_normal_outer() {
         &[],
         &[],
         &ShadowCascade {
-            slot: Some(&SlotRuleScope {
+            slots: &[SlotRuleScope {
                 slot,
                 host,
                 depth: 1,
                 sheet: &shadow_sheet,
-                previous: None,
-            }),
+            }],
             host: None,
         },
         &test_env(),
