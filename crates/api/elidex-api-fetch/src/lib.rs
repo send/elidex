@@ -5,7 +5,9 @@
 //! It does NOT depend on any JS engine crate.
 
 mod cors;
+mod header_list;
 mod headers;
+pub use header_list::{combine_header_values, header_groups};
 mod length;
 mod response;
 

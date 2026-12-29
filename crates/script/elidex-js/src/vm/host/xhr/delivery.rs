@@ -16,7 +16,7 @@ pub(crate) struct Route {
     pub(super) target: ObjectId,
     serial: u64,
     pub(super) send: u64,
-    head: bool,
+    pub(super) head: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -211,6 +211,12 @@ impl VmInner {
         } else {
             machine.fail(route.send, false)
         };
+        #[cfg(test)]
+        if self.xhr.done_first {
+            self.queue_task(PendingTask::Xhr(Task::Done(route)));
+            let _ = self.drive_xhr(id, step, Some((route, body)));
+            return;
+        }
         let _ = self.drive_xhr(id, step, Some((route, body)));
         self.queue_task(PendingTask::Xhr(Task::Done(route)));
     }
@@ -285,6 +291,8 @@ impl VmInner {
                             .get_mut(&send)
                             .expect("live reader")
                             .reading = true;
+                        #[cfg(test)]
+                        let body = body.filter(|_| !vm.xhr.reader_failure);
                         if let Some(bytes) = body {
                             if !bytes.is_empty() {
                                 vm.queue_task(PendingTask::Xhr(Task::Chunk(route, bytes)));

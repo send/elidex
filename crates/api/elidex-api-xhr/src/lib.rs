@@ -147,6 +147,7 @@ pub struct Machine {
     generation: u64,
     request: Option<Request>,
     header_bytes: usize,
+    header_index: std::collections::HashMap<String, usize>,
     credentials: bool,
     timeout: u32,
     controller: Option<u64>,
@@ -247,6 +248,7 @@ impl Machine {
         request.with_credentials = credentials;
         // XHR §3.5.6 step 6 fixes req before loadstart can reenter.
         let request = self.request.take().ok_or(Error::InvalidState)?;
+        self.header_index.clear();
         self.timed_out = false;
         self.sending = true;
         Ok(Step::event(

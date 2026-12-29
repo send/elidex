@@ -703,3 +703,13 @@ fn null_body_hides_bytes_from_another_transfer() {
     assert_eq!(x.text_response(true), "");
     assert_eq!(x.response().unwrap().length, Some(42));
 }
+
+#[test]
+fn submission_starts_the_timeout_and_first_progress_interval() {
+    let (mut x, id) = transfer();
+    let _ = x.set_timeout(20);
+    assert_eq!(x.submitted(id, 100).unwrap().deadline, 120);
+    read(&mut x, id, None);
+    assert!(x.chunk(id, vec![1], 149).take().is_none());
+    assert!(x.chunk(id, vec![2], 150).take().is_some());
+}

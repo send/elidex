@@ -1,45 +1,38 @@
 //! XHR §3.6.4–5. Fetch has already filtered the exposed field list.
 use crate::Response;
-use std::collections::BTreeMap;
+use elidex_api_fetch::{combine_header_values, header_groups};
 
 impl Response {
     /// XHR §3.6.4 and Fetch §2.2.2, get a header by name.
     #[must_use]
     pub fn header(&self, name: &[u8]) -> Option<Vec<u8>> {
-        let mut result = None;
-        for (field, value) in &self.headers {
-            if field.as_bytes().eq_ignore_ascii_case(name) {
-                append(&mut result, value);
-            }
-        }
-        result
+        combine_header_values(
+            self.headers
+                .iter()
+                .filter(|(field, _)| field.as_bytes().eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_slice()),
+        )
     }
 
     /// XHR §3.6.5. Group by the uppercase sort key, preserving field
     /// order within a group. Set-Cookie is absent after Fetch filtering.
     #[must_use]
     pub fn all_headers(&self) -> Vec<u8> {
-        let mut groups = BTreeMap::new();
-        for (name, value) in &self.headers {
-            append(groups.entry(name.to_ascii_uppercase()).or_default(), value);
-        }
+        let mut fields: Vec<_> = self
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_ascii_uppercase(), v.as_slice()))
+            .collect();
         let mut output = Vec::new();
-        for (name, value) in groups {
+        for group in header_groups(&mut fields, Ord::cmp, |_| false) {
+            let name = &group[0].0;
+            let value = combine_header_values(group.iter().map(|(_, v)| *v));
             output.extend_from_slice(name.to_ascii_lowercase().as_bytes());
             output.extend_from_slice(b": ");
             output.extend(value.unwrap_or_default());
             output.extend_from_slice(b"\r\n");
         }
         output
-    }
-}
-
-fn append(result: &mut Option<Vec<u8>>, value: &[u8]) {
-    if let Some(bytes) = result {
-        bytes.extend_from_slice(b", ");
-        bytes.extend_from_slice(value);
-    } else {
-        *result = Some(value.to_vec());
     }
 }
 

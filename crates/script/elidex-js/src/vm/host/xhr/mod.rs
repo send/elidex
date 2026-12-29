@@ -24,6 +24,10 @@ pub(crate) use delivery::{Route, Task};
 
 #[derive(Default)]
 pub(crate) struct Registry {
+    #[cfg(test)]
+    pub(crate) done_first: bool,
+    #[cfg(test)]
+    pub(crate) reader_failure: bool,
     rows: HashMap<ObjectId, Instance>,
     serial: u64,
     epoch: Option<Instant>,

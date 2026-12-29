@@ -34,16 +34,33 @@ fn serve(log: &Log, resource: fn(&str) -> (&'static str, &'static str)) -> url::
             let Some(Ok(request)) = lines.next() else {
                 continue;
             };
-            while lines
-                .next()
-                .is_some_and(|line| line.is_ok_and(|line| !line.is_empty()))
-            {}
+            let mut record = request.clone();
+            for line in lines.map_while(Result::ok).take_while(|s| !s.is_empty()) {
+                record.push('\n');
+                record.push_str(&line.to_ascii_lowercase());
+            }
             let (mime, body) = resource(&request);
-            log.lock().unwrap().push(request);
+            let (status, extra) = match request.split_ascii_whitespace().nth(1) {
+                Some("/page/value") => ("200 OK", "set-cookie: cs=present; Path=/\r\n".to_owned()),
+                Some("/scripts/value" | "/scripts/main.js") => ("200 OK", String::new()),
+                Some("/direct" | "/final") => (
+                    "401 Unauthorized",
+                    "www-authenticate: Basic realm=\"test\"\r\n".to_owned(),
+                ),
+                Some("/redirect") => (
+                    "302 Found",
+                    format!(
+                        "location: http://hidden:secret@{}/final#fragment\r\n",
+                        stream.local_addr().unwrap()
+                    ),
+                ),
+                _ => ("200 OK", "access-control-allow-origin: *\r\n".to_owned()),
+            };
+            log.lock().unwrap().push(record);
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: {mime}\r\ncontent-length: {}\r\n\
-                 access-control-allow-origin: *\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\n{extra}content-type: {mime}\r\ncontent-length: {}\r\n\
+                 connection: close\r\n\r\n{body}",
                 body.len()
             );
         }
@@ -185,10 +202,12 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
     eval(
         &mut state.pipeline,
         r#"
-        globalThis.worker = new Worker("../scripts/main.js");
-        worker.onmessage = e => document.body.setAttribute("data-worker",e.data);
         globalThis.xhr = new XMLHttpRequest();
-        xhr.onload = () => document.body.setAttribute("data-page",xhr.responseText);
+        xhr.onload = () => {
+            document.body.setAttribute("data-page",xhr.responseText);
+            globalThis.worker = new Worker("../scripts/main.js");
+            worker.onmessage = e => document.body.setAttribute("data-worker",e.data);
+        };
         xhr.open("GET","value");
         xhr.send();
     "#,
@@ -207,4 +226,60 @@ fn xhr_in_a_page_and_its_dedicated_worker() {
     eval(&mut state.pipeline, "worker.terminate()");
     assert_eq!(requests(&log, "scripts/value"), 1);
     assert_eq!(requests(&log, "page/value"), 1);
+    let records = log.lock().unwrap();
+    let wire = records
+        .iter()
+        .find(|s| s.starts_with("GET /scripts/value "))
+        .unwrap();
+    assert!(wire.lines().any(|s| s == "cookie: cs=present"), "{wire}");
+}
+
+#[test]
+fn xhr_challenge_after_direct_and_redirected_requests() {
+    use super::test_support::probe_body_attr;
+    let log = Log::default();
+    let server = serve(&log, |_| ("text/plain", "challenge"));
+    let process = spawn_network_process(client(true));
+    let (mut state, _browser) = build_test_content_state_with_network(
+        "<body></body>",
+        server.clone(),
+        &process.create_renderer_handle(),
+    );
+    eval(
+        &mut state.pipeline,
+        &format!(
+            r#"
+        function probe(path,expected){{
+            const x=new XMLHttpRequest();
+            x.onload=()=>document.body.setAttribute("data-"+path,x.status+" "+x.responseURL);
+            if(path==="direct") x.open("GET","{server}direct#fragment",true,"hidden","secret");
+            else x.open("GET","{credentialed}redirect");
+            x.send();
+        }}
+        probe("direct");probe("redirect");
+    "#,
+            credentialed = server.as_str().replace("http://", "http://hidden:secret@")
+        ),
+    );
+    let end = Instant::now() + Duration::from_secs(20);
+    for (name, path) in [("data-direct", "direct"), ("data-redirect", "final")] {
+        while probe_body_attr(&state.pipeline, name).is_none() {
+            turns(&mut state, 1);
+            assert!(Instant::now() < end, "{name}: {:?}", log.lock().unwrap());
+        }
+        assert_eq!(
+            probe_body_attr(&state.pipeline, name).unwrap(),
+            format!("401 {server}{path}")
+        );
+    }
+    for path in ["direct", "redirect", "final"] {
+        assert_eq!(requests(&log, path), 1);
+    }
+    let records = log.lock().unwrap();
+    assert_eq!(records.len(), 3);
+    for record in records.iter() {
+        for sensitive in ["authorization:", "hidden", "secret", "fragment"] {
+            assert!(!record.contains(sensitive), "{record}");
+        }
+    }
 }

@@ -138,6 +138,7 @@ impl Machine {
             with_credentials: self.credentials,
         });
         self.header_bytes = 0;
+        self.header_index.clear();
         self.response = None;
         self.received.clear();
         let notify = self.state != State::Opened;
@@ -160,7 +161,7 @@ impl Machine {
         max_count: usize,
     ) -> Result<(), Error> {
         let used = self.header_bytes;
-        let request = self.editable()?;
+        self.editable()?;
         let bytes = &value[elidex_api_fetch::normalized_header_range(value)];
         // The Fetch predicates inspect ASCII delimiters. Keep the original bytes for delivery.
         let mut view = String::new();
@@ -179,15 +180,25 @@ impl Machine {
         if is_forbidden_request_header(&lower, || &view) {
             return Ok(());
         }
+        let index = self.header_index.get(&lower).copied();
+        if index.is_none() {
+            self.header_index
+                .try_reserve(1)
+                .map_err(|_| Error::Capacity)?;
+        }
+        let request = self.request.as_mut().ok_or(Error::InvalidState)?;
         let total = append(
             &mut request.headers,
-            name,
+            (name, index),
             bytes,
             used,
             max_bytes,
             max_count,
             |data, size| data.try_reserve(size).map_err(|_| Error::Capacity),
         )?;
+        if index.is_none() {
+            self.header_index.insert(lower, request.headers.len() - 1);
+        }
         self.header_bytes = total;
         Ok(())
     }
@@ -195,16 +206,14 @@ impl Machine {
 
 fn append(
     headers: &mut Headers,
-    name: &str,
+    (name, index): (&str, Option<usize>),
     value: &[u8],
     used: usize,
     limit: usize,
     count: usize,
     reserve: impl FnOnce(&mut Vec<u8>, usize) -> Result<(), Error>,
 ) -> Result<usize, Error> {
-    let existing = headers
-        .iter_mut()
-        .find(|(key, _)| name.eq_ignore_ascii_case(key));
+    let existing = index.map(|i| &mut headers[i]);
     let overhead = if existing.is_some() { 2 } else { name.len() };
     let extra = overhead.checked_add(value.len()).ok_or(Error::Capacity)?;
     let total = used
@@ -241,7 +250,7 @@ mod tests {
         assert_eq!(
             append(
                 &mut headers,
-                "x",
+                ("x", Some(0)),
                 b"",
                 usize::MAX,
                 usize::MAX,
@@ -258,10 +267,18 @@ mod tests {
         let mut headers = vec![("X".to_owned(), vec![255])];
         for (name, expected) in [("x", 3), ("Y", 1)] {
             assert_eq!(
-                append(&mut headers, name, b"a", 2, 8, 2, |_, amount| {
-                    assert_eq!(amount, expected);
-                    Err(Error::Capacity)
-                }),
+                append(
+                    &mut headers,
+                    (name, (name == "x").then_some(0)),
+                    b"a",
+                    2,
+                    8,
+                    2,
+                    |_, amount| {
+                        assert_eq!(amount, expected);
+                        Err(Error::Capacity)
+                    }
+                ),
                 Err(Error::Capacity)
             );
             assert_eq!(headers, [("X".to_owned(), vec![255])]);

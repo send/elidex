@@ -225,7 +225,10 @@ fn xhr_exposure_and_worker_url() {
     "#
     ));
     finish(&mut vm);
-    assert!(eval_bool(&mut vm, "x.responseText === 'worker'"));
+    assert!(eval_bool(
+        &mut vm,
+        "x.responseType='document'; x.responseType='unknown'; x.responseText === 'worker'"
+    ));
 }
 
 #[test]
@@ -243,6 +246,7 @@ fn xhr_request_body_and_credentials() {
         ),
         ("'/resource'", "new URLSearchParams('a=é')", "a=%C3%A9"),
         ("'/resource'", "new Blob(['text'])", "text"),
+        ("'/resource'", "new Uint8Array([65,66]).buffer", "AB"),
     ] {
         let mut vm = Vm::new();
         vm.install_host_data(HostData::new());
@@ -446,4 +450,167 @@ fn xhr_response_checkpoint_precedes_reader() {
     .unwrap();
     finish(&mut vm);
     assert!(eval_bool(&mut vm, "log.join()==='2,4'"));
+}
+
+fn pump(vm: &mut Vm, worker: bool) {
+    if worker {
+        vm.inner.pump_once()
+    } else {
+        vm.inner.deliver_arrivals()
+    }
+}
+
+fn realm(worker: bool) -> Vm {
+    if worker {
+        Vm::new_worker(
+            String::new(),
+            URL.parse().unwrap(),
+            true,
+            elidex_net::CredentialsMode::SameOrigin,
+            elidex_plugin::EngineMode::BrowserCompat,
+        )
+    } else {
+        let mut vm = Vm::new();
+        vm.install_host_data(HostData::new());
+        vm.inner.navigation.current_url = URL.parse().unwrap();
+        vm
+    }
+}
+
+#[test]
+fn xhr_pumps_deliver_checkpoints_and_release_routes() {
+    for worker in [false, true] {
+        for failure in [false, true] {
+            let mut vm = realm(worker);
+            vm.inner.xhr.done_first = true;
+            vm.inner.xhr.reader_failure = failure;
+            let a = ok_response(URL, "data");
+            let b = ok_response("http://example.com/second", "second");
+            vm.install_network_handle(std::rc::Rc::new(
+                elidex_net::broker::NetworkHandle::mock_with_responses(vec![
+                    (a.url.clone(), Ok(a)),
+                    (b.url.clone(), Ok(b)),
+                ]),
+            ));
+            vm.eval(r#"
+                var events=[],x=new XMLHttpRequest(),y=new XMLHttpRequest();
+                x.open("GET","/resource"); x.responseType="arraybuffer"; x.timeout=10000;
+                x.onreadystatechange=()=>{if(x.readyState===2){
+                    events.push("a");
+                    x.timeout=1;
+                    Promise.resolve().then(()=>events.push("micro"));
+                }};
+                y.open("HEAD","/second");
+                y.onload=()=>events.push("b");
+                x.onerror=()=>events.push("error");
+                x.ontimeout=()=>events.push("timeout");
+                x.onload=()=>events.push(x.response instanceof ArrayBuffer && x.response.byteLength===4?"load":"bad");
+                x.send();y.send();
+            "#).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            pump(&mut vm, worker);
+            if worker {
+                pump(&mut vm, true);
+            }
+            let expected = if failure { "error" } else { "load" };
+            assert!(eval_bool(&mut vm,&format!("events.join()==='a,micro,b,{expected}' && x.readyState===4 && y.readyState===4")), "worker={worker} failure={failure} {:?}",vm.eval("events.join()"));
+            assert!(vm.inner.pending_fetches.is_empty());
+            assert!(vm.inner.pending_fetch_cors.is_empty());
+            assert!(vm.inner.next_timer_deadline().is_none());
+            assert_eq!(vm.inner.xhr.survivors(&vm.inner).count(), 0);
+        }
+    }
+}
+
+#[test]
+fn xhr_pumps_wake_for_disconnect_without_other_work() {
+    for worker in [false, true] {
+        let mut vm = realm(worker);
+        assert!(!vm.has_deliveries());
+        vm.eval("var x=new XMLHttpRequest(),errors=0;x.onerror=()=>errors++;x.open('GET','/resource');x.send()").unwrap();
+        assert!(vm.has_deliveries());
+        assert!(vm.inner.next_timer_deadline().is_none());
+        pump(&mut vm, worker);
+        if worker {
+            pump(&mut vm, true);
+        }
+        assert!(!vm.has_deliveries());
+        assert!(eval_bool(
+            &mut vm,
+            "errors===1 && x.status===0 && x.readyState===4"
+        ));
+        assert_eq!(vm.inner.xhr.survivors(&vm.inner).count(), 0);
+    }
+}
+
+#[test]
+fn xhr_missing_setter_arguments_and_header_groups() {
+    let mut vm = fixture();
+    assert!(eval_bool(
+        &mut vm,
+        r#"
+        var x=new XMLHttpRequest();
+        x.timeout=42;x.withCredentials=true;x.responseType="blob";
+        for(const key of ["timeout","withCredentials","responseType"]){
+            const d=Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype,key);
+            if(d.get.length!==0||d.set.length!==1) throw Error(key);
+            d.set.call(x);
+        }
+        var h=new Headers([["Z",""],["_","a"],["z","b"],["Set-Cookie","one"],["set-cookie","two"]]);
+        var entries=[]; h.forEach((v,k)=>entries.push(k+":"+v));
+        x.timeout===0 && !x.withCredentials && x.responseType==="blob" &&
+        h.get("z")===", b" && h.get("set-cookie")==="one, two" &&
+        entries.join("|")==="_:a|set-cookie:one|set-cookie:two|z:, b"
+    "#
+    ));
+}
+
+#[test]
+fn xhr_and_fetch_share_file_body() {
+    for call in [
+        "x.send(file)",
+        "fetch('/resource',{method:'POST',body:file})",
+    ] {
+        let mut vm = realm(false);
+        let r = ok_response(URL, "ok");
+        let handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+            vec![(r.url.clone(), Ok(r))],
+        ));
+        vm.install_network_handle(handle.clone());
+        vm.eval(
+            r#"
+            var file=new File(["payload"],"name",{type:"text/custom"});
+            file.toString=()=>{throw Error("File conversion")};
+            var x=new XMLHttpRequest();
+            x.open("POST","/resource");
+        "#,
+        )
+        .unwrap();
+        vm.eval(call).unwrap();
+        finish(&mut vm);
+        let requests = handle.drain_recorded_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].body.as_ref(), b"payload");
+        assert!(requests[0]
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v == "text/custom"));
+    }
+    for method in ["HEAD", "GET"] {
+        let mut vm = fixture();
+        vm.eval(&format!(
+            "var x=new XMLHttpRequest(); x.open('{method}','/resource')"
+        ))
+        .unwrap();
+        assert!(eval_bool(
+            &mut vm,
+            r#"
+            var thrown=false;
+            try{x.send({toString(){throw 42}})}catch(e){thrown=e===42}
+            var file=new File(["abc"],"test");
+            file.toString=()=>{throw 43};x.send(file);thrown
+        "#
+        ));
+        finish(&mut vm);
+    }
 }

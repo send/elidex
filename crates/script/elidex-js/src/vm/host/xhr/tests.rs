@@ -185,3 +185,79 @@ fn nested_sends_keep_one_response_object_until_open() {
         }
     }
 }
+
+#[test]
+fn null_body_uses_received_bytes_for_binary_values() {
+    for (method, status) in [("HEAD", 200), ("GET", 204)] {
+        for (kind, check_value) in [
+            (
+                "arraybuffer",
+                "x.response instanceof ArrayBuffer && x.response.byteLength===0",
+            ),
+            ("blob", "x.response instanceof Blob && x.response.size===0"),
+        ] {
+            let (mut vm, route) = started(method);
+            vm.eval(&format!("x.responseType='{kind}'")).unwrap();
+            let mut response = reply(None);
+            response.status = status;
+            vm.inner.receive_xhr(route, Some(response));
+            vm.inner.settle_tasks_and_reactions();
+            check(&mut vm, check_value);
+            check(
+                &mut vm,
+                "var saved=x.response;try{x.open('TRACE','/')}catch(e){} saved===x.response",
+            );
+        }
+    }
+}
+
+#[test]
+fn valid_json_null_does_not_pin_the_response() {
+    let mut vm = Vm::new();
+    vm.install_host_data(HostData::new());
+    vm.inner.navigation.current_url = "http://example.com/".parse().unwrap();
+    vm.eval(
+        r#"
+        var x=new XMLHttpRequest(),values=[];
+        x.responseType="json";
+        x.onload=()=>values.push(x.response);
+        x.onreadystatechange=()=>{if(values.length && x.readyState===2)x.responseType="blob"};
+        x.onloadstart=()=>{x.onloadstart=null;x.open("HEAD","/inner");x.send()};
+        x.open("GET","/outer");x.send()
+    "#,
+    )
+    .unwrap();
+    let routes: Vec<_> = vm
+        .inner
+        .pending_fetches
+        .drain()
+        .map(|(_, d)| {
+            let FetchDestination::Xhr(r) = d else {
+                panic!()
+            };
+            r
+        })
+        .collect();
+    vm.inner.pending_fetch_cors.clear();
+    for head in [false, true] {
+        let route = *routes.iter().find(|r| r.head == head).unwrap();
+        vm.inner.receive_xhr(route, Some(reply(Some(b"null"))));
+        vm.inner.settle_tasks_and_reactions();
+    }
+    check(
+        &mut vm,
+        "values.length===2 && values[0]===null && values[1] instanceof Blob && values[1].size===4",
+    );
+}
+
+#[test]
+fn response_pool_exhaustion_distinguishes_empty() {
+    let mut vm = Vm::new();
+    vm.inner.strings.simulate_full_pool();
+    let intern = super::super::request_response::intern_response_string;
+    assert!(intern(&mut vm.inner, &[1234, 2345, 3456], "capacity").is_err());
+    assert_eq!(
+        intern(&mut vm.inner, &[], "capacity").unwrap(),
+        vm.inner.well_known.empty
+    );
+}
