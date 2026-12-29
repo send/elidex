@@ -45,7 +45,7 @@ DOMRectReadOnly.prototype: x y width height top right bottom left toJSON constru
 DOMRectReadOnly: name prototype fromRect
 DOMStringList.prototype: length item contains constructor @@iterator
 DOMStringList: name prototype
-DOMStringMap.prototype: 
+DOMStringMap.prototype:
 DOMTokenList.prototype: length value item contains add remove toggle replace supports toString @@iterator
 DataTransfer.prototype: constructor dropEffect effectAllowed items files types getData setData clearData setDragImage
 DataTransfer: name prototype
@@ -83,25 +83,25 @@ FormDataEvent.prototype: formData constructor
 FormDataEvent: name prototype
 HTMLAnchorElement.prototype: origin protocol username password host hostname port pathname search hash rel download ping hreflang type referrerPolicy relList href toString target text
 HTMLAreaElement.prototype: rel origin protocol username password host hostname port pathname search hash href toString alt coords target download ping shape referrerPolicy relList
-HTMLBRElement.prototype: 
+HTMLBRElement.prototype:
 HTMLBaseElement.prototype: href target
 HTMLBodyElement.prototype: onafterprint onbeforeprint onbeforeunload onhashchange onlanguagechange onmessage onmessageerror onoffline ononline onpagehide onpagereveal onpageshow onpageswap onpopstate onrejectionhandled onstorage onunhandledrejection onunload __a1LegacyHandlerProbe
 HTMLButtonElement.prototype: name value type formAction formEnctype formMethod formTarget disabled formNoValidate autofocus form labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity
 HTMLCanvasElement.prototype: getContext transferControlToOffscreen width height
 HTMLCollection.prototype: length item namedItem @@iterator
-HTMLDListElement.prototype: 
+HTMLDListElement.prototype:
 HTMLDataElement.prototype: value
 HTMLDataListElement.prototype: options
 HTMLDetailsElement.prototype: open name
 HTMLDialogElement.prototype: open returnValue show showModal close
-HTMLDivElement.prototype: 
+HTMLDivElement.prototype:
 HTMLElement.prototype: accessKey lang innerText outerText title dir autocapitalize inputMode enterKeyHint contentEditable hidden draggable translate spellcheck isContentEditable offsetParent offsetTop offsetLeft offsetWidth offsetHeight focus blur nonce autofocus tabIndex dataset style onabort onauxclick onbeforeinput onbeforematch onbeforetoggle onblur oncancel oncanplay oncanplaythrough onchange onclick onclose oncontextlost oncontextmenu oncontextrestored oncuechange ondblclick ondrag ondragend ondragenter ondragleave ondragover ondragstart ondrop ondurationchange onemptied onended onerror onfocus onformdata ongotpointercapture oninput oninvalid onkeydown onkeypress onkeyup onload onloadeddata onloadedmetadata onloadstart onlostpointercapture onmousedown onmouseenter onmouseleave onmousemove onmouseout onmouseover onmouseup onpause onplay onplaying onpointercancel onpointerdown onpointerenter onpointerleave onpointermove onpointerout onpointerover onpointerup onprogress onratechange onreset onresize onscroll onscrollend onsecuritypolicyviolation onseeked onseeking onselect onslotchange onstalled onsubmit onsuspend ontimeupdate ontoggle ontransitioncancel ontransitionend ontransitionrun ontransitionstart onvolumechange onwaiting onwheel oncopy oncut onpaste __a1LegacyHandlerProbe
 HTMLFieldSetElement.prototype: disabled name type form elements validity validationMessage willValidate checkValidity reportValidity setCustomValidity
 HTMLFormElement.prototype: action method enctype target name acceptCharset autocomplete rel encoding noValidate length elements submit requestSubmit reset checkValidity reportValidity
-HTMLHRElement.prototype: 
-HTMLHeadElement.prototype: 
-HTMLHeadingElement.prototype: 
-HTMLHtmlElement.prototype: 
+HTMLHRElement.prototype:
+HTMLHeadElement.prototype:
+HTMLHeadingElement.prototype:
+HTMLHtmlElement.prototype:
 HTMLIFrameElement.prototype: src srcdoc name referrerPolicy allow width height loading sandbox allowFullscreen contentDocument contentWindow
 HTMLImageElement.prototype: alt src srcset sizes useMap crossOrigin referrerPolicy decoding loading fetchpriority isMap width height naturalWidth naturalHeight complete decode
 HTMLInputElement.prototype: name accept alt autocomplete dirName formAction formEnctype formMethod formTarget max min pattern placeholder step src disabled multiple readOnly required autofocus formNoValidate maxLength minLength size width height type value defaultValue checked defaultChecked indeterminate valueAsNumber valueAsDate form labels files list selectionStart selectionEnd selectionDirection select setSelectionRange setRangeText stepUp stepDown showPicker validity validationMessage willValidate checkValidity reportValidity setCustomValidity
@@ -110,7 +110,7 @@ HTMLLabelElement.prototype: htmlFor control form
 HTMLLegendElement.prototype: form
 HTMLLinkElement.prototype: rel href media hreflang type integrity imageSrcset imageSizes as crossOrigin referrerPolicy fetchpriority disabled relList sizes sheet
 HTMLMapElement.prototype: name areas
-HTMLMenuElement.prototype: 
+HTMLMenuElement.prototype:
 HTMLMetaElement.prototype: name httpEquiv content charset media scheme
 HTMLMeterElement.prototype: value min max low high optimum labels
 HTMLOListElement.prototype: reversed start type
@@ -118,17 +118,17 @@ HTMLOptGroupElement.prototype: disabled label
 HTMLOptionElement.prototype: disabled label value text defaultSelected selected index form
 HTMLOptionsCollection.prototype: add remove length selectedIndex
 HTMLOutputElement.prototype: htmlFor form name type defaultValue value labels validity validationMessage willValidate checkValidity reportValidity setCustomValidity
-HTMLParagraphElement.prototype: 
-HTMLPictureElement.prototype: 
-HTMLPreElement.prototype: 
+HTMLParagraphElement.prototype:
+HTMLPictureElement.prototype:
+HTMLPreElement.prototype:
 HTMLProgressElement.prototype: value max position labels
 HTMLQuoteElement.prototype: cite
 HTMLScriptElement.prototype: src integrity crossOrigin referrerPolicy type fetchpriority async defer noModule text
 HTMLSelectElement.prototype: name autocomplete disabled multiple required autofocus size type form labels options length selectedOptions selectedIndex value item namedItem add remove validity validationMessage willValidate checkValidity reportValidity setCustomValidity
 HTMLSlotElement.prototype: name assign assignedNodes assignedElements
-HTMLSpanElement.prototype: 
+HTMLSpanElement.prototype:
 HTMLStyleElement.prototype: media type sheet
-HTMLTableCaptionElement.prototype: 
+HTMLTableCaptionElement.prototype:
 HTMLTableCellElement.prototype: cellIndex colSpan rowSpan headers abbr scope
 HTMLTableColElement.prototype: span
 HTMLTableElement.prototype: caption tHead tFoot tBodies rows createTHead createTFoot createCaption createTBody deleteTHead deleteTFoot deleteCaption insertRow deleteRow
@@ -138,7 +138,7 @@ HTMLTemplateElement.prototype: content
 HTMLTextAreaElement.prototype: name placeholder wrap dirName autocomplete disabled readOnly required autofocus cols rows maxLength minLength type form labels textLength defaultValue value selectionStart selectionEnd selectionDirection select setSelectionRange setRangeText validity validationMessage willValidate checkValidity reportValidity setCustomValidity
 HTMLTimeElement.prototype: dateTime
 HTMLTitleElement.prototype: text
-HTMLUListElement.prototype: 
+HTMLUListElement.prototype:
 HashChangeEvent.prototype: oldURL newURL constructor
 HashChangeEvent: name prototype
 Headers.prototype: append set delete get has getSetCookie forEach keys values entries constructor @@iterator
