@@ -737,7 +737,7 @@ fn moving_a_background_keeps_its_attempt() {
 }
 
 #[test]
-fn repeated_scroll_keeps_a_settled_selection() {
+fn repeated_background_checks_keep_a_settled_selection() {
     use elidex_ecs::Attributes;
     use elidex_plugin::{ComputedStyle, Display};
     use std::sync::Arc;

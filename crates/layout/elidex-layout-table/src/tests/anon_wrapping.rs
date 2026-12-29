@@ -989,6 +989,10 @@ fn rows_on_either_side_of_omitted_contents_stay_in_order() {
         0,
         BLOCK_ONLY,
     );
-    assert!(dom.world().satisfies::<&LayoutBox>(middle));
+    // Check the cells, not the number of anonymous rows. Joining adjacent
+    // anonymous rows belongs to BX-4 (#11-render-constructs-in-dom-tree).
+    for cell in [first, middle, last] {
+        assert!(dom.world().satisfies::<&LayoutBox>(cell));
+    }
     assert!(!recovered.interrupted());
 }

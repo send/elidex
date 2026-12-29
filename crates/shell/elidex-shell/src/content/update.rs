@@ -105,7 +105,7 @@ impl ContentState {
 
     /// Lay out the page as script left it, build the list again and choose its background
     /// images, for a caller outside an update that needs the new boxes at once. Returns
-    /// whether the list was not current.
+    /// whether this call rebuilt the list.
     pub(super) fn refresh_backgrounds(&mut self) -> bool {
         if self.pipeline.backgrounds.is_none() || self.pipeline.background_settled() {
             return false;
