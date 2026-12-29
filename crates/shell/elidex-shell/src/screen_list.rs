@@ -13,7 +13,7 @@ use crate::PipelineResult;
 pub(super) struct BackgroundFrame {
     sites: elidex_render::BackgroundUses,
     states: screen::Snapshot<elidex_ecs::ElementState, elidex_ecs::ElementState>,
-    selected: bool,
+    pub(super) selected: bool,
     authored: u64,
     generated: u64,
     base: Option<url::Url>,
