@@ -427,3 +427,142 @@ fn parser_script_fetch_failure_fires_error_without_an_extra_message_turn() {
         Some("1;error;last;")
     );
 }
+
+// HTML §4.12.1.1. The parser script records the value before it returns,
+// so executing the inserted source at the next checkpoint is too late.
+#[test]
+fn inserted_inline_script_runs_before_append_returns() {
+    let html = r#"<body><script>
+        const s=document.createElement('script');
+        s.textContent="globalThis.ran=1";
+        document.body.appendChild(s);
+        document.body.setAttribute('data-log',s.isConnected+':'+String(globalThis.ran));
+    </script>"#;
+    let (mut state, _browser) = build_test_content_state_with_network(html, base(), &mock(&[]));
+    assert_eq!(log(&mut state, Of::Parent).as_deref(), Some("true:1"));
+}
+
+fn check_inserted_inline_script(before: &str, body: &str, expected: &str) {
+    let html = format!(
+        r"<!doctype html><body id=page>{before}<script>
+        globalThis.note = x => document.body.setAttribute('data-log',
+            (document.body.getAttribute('data-log') || '') + x + ';');
+        globalThis.make = text => {{
+            const s = document.createElement('script');
+            s.textContent = text;
+            return s;
+        }};
+        {body}
+    </script>"
+    );
+    let (state, _browser) = build_test_content_state_with_network(&html, base(), &mock(&[]));
+    // DOMParser creates another body in the same World.
+    let dom = &state.pipeline.dom;
+    let body = dom.find_by_id(state.pipeline.document, "page").unwrap();
+    let attrs = dom.world().get::<&elidex_ecs::Attributes>(body).unwrap();
+    assert_eq!(
+        attrs.get("data-log").and_then(|v| v.as_scalar()),
+        Some(expected)
+    );
+}
+
+#[test]
+fn inserted_inline_script_keeps_the_outer_stack_and_rechecks_connection() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        const outer = document.currentScript;
+        globalThis.two = make("note('wrong')");
+        globalThis.one = make("note(two.isConnected); two.remove(); note(document.currentScript === one)");
+        document.body.append(one,two);
+        note(document.currentScript === outer);
+        one.remove();
+        document.body.append(one);
+        queueMicrotask(() => note('first'));
+        document.body.append(make("note('a'); document.body.append(make('note(3)')); queueMicrotask(() => note(4))"), make("note('b')"));
+        note('outer');
+    "#,
+        "true;true;true;a;3;b;outer;first;4;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_throws_after_removal_and_restores_the_outer_element() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        const outer = document.currentScript;
+        const s = make("document.currentScript.remove(); note('ran'); throw 1");
+        note(document.body.appendChild(s) === s);
+        note(document.currentScript === outer);
+        const host = document.createElement('div');
+        const shadow = host.attachShadow({mode:'open'});
+        shadow.append(make("note(document.currentScript === null)"));
+        document.body.append(host);
+        shadow.append(make("note(document.currentScript === null)"));
+    "#,
+        "ran;true;true;true;true;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_runs_parent_once_before_descendants() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        const p = make('');
+        document.body.append(p);
+        p.append("note('parent')", make("note('child')"));
+        globalThis.t = make('');
+        t.type = 'x';
+        document.body.append(t);
+        t.append("note('wrong')",make("t.removeAttribute('type'); note('inner')"),document.createComment(''));
+        note('last');
+    "#,
+        "parent;child;inner;last;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_distinguishes_templates_and_inert_fragments() {
+    check_inserted_inline_script(
+        "<template id=t><script>note('clone')</script></template>",
+        r"
+        const t = document.getElementById('t');
+        document.body.append(t.content.cloneNode(true));
+        document.body.append(document.importNode(t.content,true));
+        document.body.append(t.content.firstChild);
+        const div = document.createElement('div');
+        document.body.append(div);
+        div.innerHTML = '<script>note(0)<\/script>';
+        document.body.append(div.firstChild.cloneNode(true),div.firstChild);
+        const d = new DOMParser().parseFromString('<body><script>note(1)<\/script><script><\/script><script type=x>note(3)<\/script>', 'text/html');
+        const [a,b,c] = d.body.childNodes;
+        b.textContent = 'note(2)';
+        c.removeAttribute('type');
+        document.body.append(a,b,c);
+    ",
+        "clone;clone;clone;2;3;",
+    );
+}
+
+#[test]
+fn inserted_inline_script_runs_before_outer_reactions() {
+    check_inserted_inline_script(
+        "",
+        r#"
+        customElements.define('x-test',class extends HTMLElement {
+            static get observedAttributes() { return ['a'] }
+            connectedCallback() { note(this.id) }
+            attributeChangedCallback() { note('attr') }
+        });
+        globalThis.x = document.createElement('x-test');
+        x.id='x';
+        globalThis.y = document.createElement('x-test');
+        y.id='y';
+        document.body.append(x,make("document.body.append(y);note('after-y')"),make("x.setAttribute('a','1');note('after-x')"));
+        note('outer');
+    "#,
+        "y;after-y;x;attr;after-x;outer;",
+    );
+}

@@ -442,6 +442,7 @@ mod engine_feature {
         /// shared with the `CustomElementReactionConsumer`. The reactions
         /// themselves are in each element's `CustomElementState`.
         pub(crate) ce_element_queues: std::sync::Arc<elidex_custom_elements::ElementQueues>,
+        pub(crate) insertions: std::sync::Arc<elidex_script_element::Insertions>,
         /// VM-monotonic constructor ID counter — assigned in `define()`
         /// and stored on the `CustomElementDefinition::constructor_id`.
         /// **Document-lifetime**: reset to 0 ONLY at `Vm::teardown_document`,
@@ -560,6 +561,7 @@ mod engine_feature {
                     elidex_custom_elements::CustomElementRegistry::new(),
                 )),
                 ce_element_queues: std::sync::Arc::default(),
+                insertions: std::sync::Arc::default(),
                 ce_next_constructor_id: 0,
                 ce_definition_is_running: false,
                 ce_constructors: HashMap::new(),

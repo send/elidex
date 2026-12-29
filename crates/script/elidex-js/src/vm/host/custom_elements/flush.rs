@@ -33,6 +33,7 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
+        self.run_pending_scripts(0);
         self.defer_ce_reactions(0);
         if self
             .host_data
@@ -76,6 +77,30 @@ impl VmInner {
             .map_or(0, |h| h.ce_element_queues.length())
     }
 
+    pub(crate) fn native_mark(&self) -> (usize, usize) {
+        (
+            self.element_queue_length(),
+            self.host_data.as_deref().map_or(0, |h| h.insertions.mark()),
+        )
+    }
+
+    pub(crate) fn run_pending_scripts(&mut self, start: usize) {
+        let Some(host) = self.host_data.as_deref() else {
+            return;
+        };
+        if host.insertions.mark() <= start {
+            return;
+        }
+        let Some(document) = host.document_entity_opt() else {
+            return;
+        };
+        #[cfg(test)]
+        INSERTION_READS.with(|n| n.set(n.get() + 1));
+        let changes = host.insertions.take(host.dom_shared(), document, start);
+        let flags = host.sandbox_flags();
+        elidex_script_element::run_insertions(self, document, flags, changes);
+    }
+
     /// The end of an operation with `[CEReactions]` (HTML §4.13.7): run the
     /// reactions that it queued above `mark`, before its caller goes on. `kept`
     /// is rooted meanwhile: the operation's result or thrown value, and what
@@ -90,14 +115,17 @@ impl VmInner {
     /// in its IDL (such as `attachShadow()`) transfers its entries to the backup
     /// queue before reaching this point.
     /// Also schedule pending observer and slot notifications here, even without reactions.
-    pub(crate) fn leave_element_queue(&mut self, mark: usize, kept: &[JsValue]) {
+    pub(crate) fn leave_element_queue(&mut self, mark: (usize, usize), kept: &[JsValue]) {
         self.schedule_pending_notifications();
-        if self.element_queue_length() <= mark {
+        if self.native_mark() == mark {
             return;
         }
         let mut scope = self.push_stack_scope();
         scope.stack.extend_from_slice(kept);
-        scope.invoke_reactions_above(mark);
+        scope.run_pending_scripts(mark.1);
+        if scope.element_queue_length() > mark.0 {
+            scope.invoke_reactions_above(mark.0);
+        }
     }
 
     /// Run the reactions of the elements above `mark`, one element's queue to
@@ -137,11 +165,16 @@ impl VmInner {
 
 #[cfg(test)]
 thread_local! {
+    static INSERTION_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 impl VmInner {
+    pub(crate) fn insertion_reads() -> u32 {
+        INSERTION_READS.with(std::cell::Cell::get)
+    }
+
     /// How often this thread has taken elements off the element queues.
     pub(crate) fn reaction_runs() -> u32 {
         RUNS.with(std::cell::Cell::get)

@@ -438,6 +438,7 @@ impl VmInner {
             return;
         }
         // Reactions that are pending already keep their place before the new ones.
+        self.run_pending_scripts(0);
         self.defer_ce_reactions(0);
         for record in records {
             if record.kind == MutationKind::Attribute {
