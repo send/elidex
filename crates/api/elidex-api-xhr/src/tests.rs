@@ -302,10 +302,11 @@ fn dispatched(step: Step, event: Event) -> Continuation {
 }
 
 fn read(x: &mut Machine, id: u64, length: Option<u64>) {
-    let c = dispatched(
-        x.receive(id, response(length), false),
-        Event::ReadyStateChange,
-    );
+    read_response(x, id, response(length));
+}
+
+fn read_response(x: &mut Machine, id: u64, reply: Response) {
+    let c = dispatched(x.receive(id, reply, false), Event::ReadyStateChange);
     assert_eq!(x.state(), State::HeadersReceived);
     let (Action::ReadBody(actual), end) = x.resume(c, 15).take().unwrap() else {
         panic!()
@@ -648,7 +649,7 @@ fn xml_declaration_only_applies_to_empty_response_type() {
     let mut x = Machine::default();
     open(&mut x, "GET");
     let (id, _, _) = start(&mut x);
-    let _ = x.receive(id, response(None), false);
+    read(&mut x, id, None);
     let xml = b"<?xml version='1.0' encoding='windows-1252'?><r>\xe9";
     let _ = x.chunk(id, xml.to_vec(), 100);
     assert_eq!(x.state(), State::Loading);
@@ -679,7 +680,7 @@ fn override_label_precedes_lookup_and_bom_precedes_fallback() {
             "Content-Type".into(),
             b"text/xml;charset=windows-1252".to_vec(),
         ));
-        let _ = x.receive(id, r, false);
+        read_response(&mut x, id, r);
         if mime == "invalid" {
             assert_eq!(x.final_mime().essence(), "application/octet-stream");
         }
