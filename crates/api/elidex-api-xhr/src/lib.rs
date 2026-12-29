@@ -1,0 +1,231 @@
+//! Engine-independent asynchronous XMLHttpRequest (XHR §3.4–3.5).
+//! Run one action, drop all borrows during dispatch, then resume its owned
+//! continuation on the same machine. Retire a realm by dropping its machine
+//! and continuations after cancelling the active transfer.
+
+mod request;
+mod transfer;
+pub use request::{Global, Headers, Open, Request};
+use transfer::Flight;
+pub use transfer::{Clock, Timer};
+use url::Url;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum State {
+    #[default]
+    Unsent,
+    Opened,
+    HeadersReceived,
+    Loading,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    InvalidState,
+    Syntax,
+    Security,
+    InvalidAccess,
+    /// InvalidAccessError with "Synchronous XMLHttpRequest is not supported."
+    SynchronousUnsupported,
+    Capacity,
+}
+
+#[derive(Debug)]
+pub struct Response {
+    pub status: u16,
+    pub reason: Vec<u8>,
+    pub url: Url,
+    pub headers: Headers,
+    /// Already extracted by Fetch, independent of decoded body size.
+    pub length: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    Network,
+    Abort,
+    Timeout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    ReadyStateChange,
+    LoadStart,
+    Progress,
+    Load,
+    Failed(Failure),
+    LoadEnd,
+}
+
+/// XHR §5.1. Only positive totals are computable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Progress {
+    pub loaded: u64,
+    pub total: u64,
+}
+
+impl Progress {
+    #[must_use]
+    pub fn length_computable(self) -> bool {
+        self.total > 0
+    }
+}
+
+#[derive(Debug)]
+pub enum Action {
+    Dispatch(Event, Progress),
+    Start {
+        id: u64,
+        request: Request,
+        timer: Option<Timer>,
+    },
+    /// Cancel any timer together with its controller.
+    Stop(u64),
+    /// Replace the previous reservation, including disarming it.
+    Schedule(Option<Timer>),
+    /// Terminate the controller and enqueue a separate timeout task.
+    Expire(u64),
+}
+
+#[derive(Debug)]
+pub struct Continuation(Next);
+
+#[derive(Debug)]
+enum Next {
+    End,
+    Opened(u64, bool),
+    Start(u64),
+    Body(u64, Vec<u8>, bool),
+    ChunkProgress(u64, u64),
+    Finish(u64),
+    Done(Progress),
+    Result(Event, Progress, bool),
+    LoadEnd(Progress, bool),
+    AbortEvents,
+    Reset,
+}
+
+#[must_use]
+#[derive(Debug, Default)]
+pub struct Step(Option<(Action, Continuation)>);
+
+impl Step {
+    fn new(action: Action, next: Next) -> Self {
+        Self(Some((action, Continuation(next))))
+    }
+    fn event(event: Event, next: Next) -> Self {
+        Self::new(Action::Dispatch(event, Progress::default()), next)
+    }
+    fn idle() -> Self {
+        Self(None)
+    }
+    #[must_use]
+    pub fn take(self) -> Option<(Action, Continuation)> {
+        self.0
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Machine {
+    state: State,
+    generation: u64,
+    request: Option<Request>,
+    header_bytes: usize,
+    credentials: bool,
+    timeout: u32,
+    flight: Option<Flight>,
+    response: Option<Response>,
+    received: Vec<u8>,
+}
+
+impl Machine {
+    #[must_use]
+    pub fn state(&self) -> State {
+        self.state
+    }
+    #[must_use]
+    pub fn timeout(&self) -> u32 {
+        self.timeout
+    }
+    #[must_use]
+    pub fn with_credentials(&self) -> bool {
+        self.credentials
+    }
+    #[must_use]
+    pub fn response(&self) -> Option<&Response> {
+        self.response.as_ref()
+    }
+    #[must_use]
+    pub fn received(&self) -> &[u8] {
+        &self.received
+    }
+
+    /// XHR §3.5.4.
+    pub fn set_with_credentials(&mut self, value: bool) -> Result<(), Error> {
+        if !matches!(self.state, State::Unsent | State::Opened) || self.flight.is_some() {
+            return Err(Error::InvalidState);
+        }
+        self.credentials = value;
+        Ok(())
+    }
+
+    fn editable(&mut self) -> Result<&mut Request, Error> {
+        if self.state != State::Opened || self.flight.is_some() {
+            return Err(Error::InvalidState);
+        }
+        self.request.as_mut().ok_or(Error::InvalidState)
+    }
+
+    /// XHR §3.5.6 steps 1–11. The binding extracts a body only when requested.
+    pub fn send<E: From<Error>>(
+        &mut self,
+        extract: impl FnOnce() -> Result<Option<Vec<u8>>, E>,
+    ) -> Result<Step, E> {
+        let credentials = self.credentials;
+        let request = self.editable()?;
+        if !matches!(request.method.as_str(), "GET" | "HEAD") {
+            request.body = extract()?;
+        }
+        request.with_credentials = credentials;
+        self.flight = Some(Flight::default());
+        Ok(Step::event(Event::LoadStart, Next::Start(self.generation)))
+    }
+
+    /// XHR §3.5.7. The final DONE check follows the synchronous error events.
+    pub fn abort(&mut self) -> Step {
+        if self.flight.is_some() {
+            let stop = self.stop();
+            self.clear_response();
+            self.state = State::Done;
+            if let Some(id) = stop {
+                return Step::new(Action::Stop(id), Next::AbortEvents);
+            }
+            return Self::error_events(Failure::Abort, true);
+        }
+        self.reset_done();
+        Step::idle()
+    }
+
+    fn reset_done(&mut self) {
+        if self.state == State::Done {
+            self.state = State::Unsent;
+            self.clear_response();
+        }
+    }
+
+    fn clear_response(&mut self) {
+        self.received.clear();
+        self.response = None;
+    }
+
+    /// Tear down without dispatching script.
+    pub fn retire(self) -> Option<u64> {
+        self.flight
+            .and_then(|flight| flight.running().then_some(self.generation))
+    }
+}
+
+#[cfg(test)]
+mod tests;

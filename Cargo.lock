@@ -1610,6 +1610,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "elidex-api-xhr"
+version = "0.1.0"
+dependencies = [
+ "elidex-api-fetch",
+ "elidex-plugin",
+ "url",
+]
+
+[[package]]
 name = "elidex-bidi"
 version = "0.1.0"
 dependencies = [
