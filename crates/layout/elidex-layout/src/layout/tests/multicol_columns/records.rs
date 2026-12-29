@@ -3,8 +3,9 @@
 
 use super::atomics::run;
 use super::*;
+use elidex_ecs::containing_box::containing_box_of;
 use elidex_ecs::InColumn;
-use elidex_layout_block::positioned::{column_of, containing_box_of, ColumnPart};
+use elidex_layout_block::positioned::{column_of, ColumnPart};
 use ColumnPart::Node as At;
 
 fn laid_out(css: &str, content: Tree) -> Page {

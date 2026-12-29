@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 
-use elidex_ecs::{EcsDom, Entity, InColumn, MAX_ANCESTOR_DEPTH};
-use elidex_plugin::{ComputedStyle, Display};
+use elidex_ecs::containing_box::containing_box_of;
+use elidex_ecs::{EcsDom, Entity, FragmentNode, InColumn, MAX_ANCESTOR_DEPTH};
+use elidex_plugin::{ComputedStyle, Display, MulticolInfo, WritingMode};
 
-use super::{containing_box_of, is_absolutely_positioned};
+use super::is_absolutely_positioned;
 use crate::block::is_block_level;
 use crate::inline::{inline_child, InlineChild};
 
@@ -65,6 +66,17 @@ pub fn column_of(dom: &EcsDom, mut part: ColumnPart, container: Entity) -> Optio
         way.push(parent);
     }
     None
+}
+
+/// The axis along which `slice` cuts is the block-flow direction of the columns, which
+/// is that of the container that made the fragments (css-break-3 §2), also if this box
+/// has another writing mode. One box is not cut, so there the axis does not matter.
+/// For readers after layout.
+#[must_use]
+pub fn fragment_flow(dom: &EcsDom, style: &ComputedStyle, nodes: &[&FragmentNode]) -> WritingMode {
+    let container = nodes.first().map(|node| node.container);
+    let info = container.and_then(|node| dom.world().get::<&MulticolInfo>(node).ok());
+    info.map_or(style.writing_mode, |info| info.writing_mode)
 }
 
 /// Prepare the checked child lists of all parents in the boxes that are broken over columns.
