@@ -679,3 +679,36 @@ fn nullable_dom_string_cross_origin_removes_attribute_and_detaches_attr() {
         assert_eq!(result, "ok", "{tag}");
     }
 }
+
+// HTML §4.12.1, async IDL attribute, and §4.12.1.1, attribute change steps.
+#[test]
+fn script_async_without_an_attribute_distinguishes_a_new_element_from_a_write() {
+    let out = run("const s = document.createElement('script');
+         const before = s.async;
+         s.async = false;
+         const copy = s.cloneNode(false);
+         const t = document.createElement('script');
+         t.setAttribute('async', '');
+         t.removeAttribute('async');
+         [before, s.async, s.hasAttribute('async'), copy.async, t.async].join(',')");
+    assert_eq!(out, "true,false,false,true,false");
+}
+
+#[test]
+fn script_async_on_clones_includes_template_contents_and_shadow_trees() {
+    let out = run("const host = document.createElement('div');
+         const t = document.createElement('template');
+         const s = document.createElement('script');
+         s.setAttribute('async', '');
+         t.content.append(s);
+         host.append(t);
+         host.attachShadow({mode:'open', clonable:true}).append(s.cloneNode(true));
+         const copy = host.cloneNode(true);
+         function read(node) {
+             const present = node.async;
+             node.removeAttribute('async');
+             return present + ':' + node.async;
+         }
+         [read(copy.firstChild.content.firstChild), read(copy.shadowRoot.firstChild)].join(',')");
+    assert_eq!(out, "true:false,true:false");
+}

@@ -4,8 +4,7 @@
 //! ## Layering
 //!
 //! Engine-bound only. Script execution lives in `elidex-script-element`.
-//! Post-parse `async`/`defer`/`noModule` mutations have no observable
-//! effect (defer slot `#11-tags-T2a-script-load-lifecycle`).
+//! The async IDL attribute also consults the script element’s force async flag.
 
 #![cfg(feature = "engine")]
 
@@ -347,7 +346,7 @@ macro_rules! bool_getter {
 }
 
 macro_rules! bool_setter {
-    ($name:ident, $attr:literal, $method:literal) => {
+    ($name:ident, $attr:literal, $method:literal $(, $before:path)?) => {
         fn $name(
             ctx: &mut NativeContext<'_>,
             this: JsValue,
@@ -361,6 +360,7 @@ macro_rules! bool_setter {
             if ctx.host_if_bound().is_none() {
                 return Ok(JsValue::Undefined);
             }
+            $($before(ctx.host().dom(), entity);)?
             let attr_sid = ctx.vm.strings.intern($attr);
             if truthy {
                 let empty_sid = ctx.vm.well_known.empty;
@@ -378,8 +378,26 @@ macro_rules! bool_setter {
     };
 }
 
-bool_getter!(script_get_async, "async", "async");
-bool_setter!(script_set_async, "async", "async");
+fn script_get_async(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, super::super::value::VmError> {
+    let Some(entity) = require_script_receiver(ctx, this, "async")? else {
+        return Ok(JsValue::Boolean(false));
+    };
+    Ok(JsValue::Boolean(elidex_script_element::is_async(
+        ctx.host().dom(),
+        entity,
+    )))
+}
+
+bool_setter!(
+    script_set_async,
+    "async",
+    "async",
+    elidex_script_element::clear_force_async
+);
 bool_getter!(script_get_defer, "defer", "defer");
 bool_setter!(script_set_defer, "defer", "defer");
 bool_getter!(script_get_no_module, "nomodule", "noModule");

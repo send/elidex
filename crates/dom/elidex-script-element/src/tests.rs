@@ -325,3 +325,22 @@ fn current_script_restores_the_outer_element_after_a_nested_script() {
     run.execute(&mut host);
     assert_eq!(host.log, [Some(outer)]);
 }
+
+#[test]
+fn clone_attribute_steps_preserve_already_started() {
+    use elidex_ecs::{CloneScope, CreationCause, MutationEvent};
+    let (mut dom, _, node) = script(&[("async", "")], "x");
+    dom.world_mut()
+        .insert_one(node, ScriptState::started())
+        .unwrap();
+    crate::handle_mutation(
+        &MutationEvent::SubtreeCreated {
+            root: node,
+            cause: CreationCause::Clone(CloneScope::SelfOnly),
+        },
+        &mut dom,
+    );
+    let state = dom.world().get::<&ScriptState>(node).unwrap();
+    assert!(state.already_started);
+    assert!(!state.force_async);
+}
