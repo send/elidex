@@ -32,68 +32,16 @@ async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
     bytes
 }
 
-async fn disconnect(method: &str, after_read: bool, partial: bool) {
-    let (transport, peer, mut request) = setup().await;
-    let retry = !partial && method == "GET";
-    let case = format!("{method} after_read={after_read} partial={partial}");
-    let ((), _peer) = tokio::time::timeout(Duration::from_secs(8), async {
-        // Keep the first socket alive until the sender is back in the pool.
-        let (response, first) = tokio::join!(transport.send(&request, None), async {
-            let (mut first, _) = peer.accept().await.unwrap();
-            head(&mut first).await;
-            first.write_all(OK).await.unwrap();
-            first
-        });
-        assert_eq!(response.unwrap().status, 200);
-        assert!(!transport.pool.is_empty(), "{case}");
-        request.method = method.into();
-        let socket = after_read.then_some(first);
-        let client = async {
-            // Fail here before join! can hide a client error behind accept().
-            let result = transport.send(&request, None).await;
-            if retry {
-                assert_eq!(
-                    result.unwrap_or_else(|e| panic!("{case}: {e:?}")).status,
-                    200
-                );
-            } else {
-                assert_eq!(result.unwrap_err().kind, NetErrorKind::Other, "{case}");
-            }
-        };
-        let server = async {
-            if let Some(mut first) = socket {
-                assert!(head(&mut first).await.starts_with(method.as_bytes()));
-                if partial {
-                    first.write_all(b"HTTP/1.1 ").await.unwrap();
-                }
-            }
-            if retry {
-                let (mut next, _) = peer.accept().await.unwrap();
-                assert!(head(&mut next).await.starts_with(b"GET "));
-                next.write_all(OK).await.unwrap();
-                return Some(next);
-            }
-            None
-        };
-        tokio::join!(client, server)
-    })
-    .await
-    .unwrap_or_else(|_| panic!("disconnect timed out: {case}"));
-    if !retry {
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), peer.accept())
-                .await
-                .is_err()
-        );
-    }
-}
+mod disconnect;
 
 #[tokio::test]
 async fn stale_keep_alive_retries_only_before_a_response() {
-    disconnect("GET", false, false).await;
-    disconnect("GET", true, false).await;
-    disconnect("GET", true, true).await;
-    disconnect("POST", true, false).await;
+    use disconnect::{run, Close};
+    run("GET", Close::AfterResponse).await;
+    run("GET", Close::AfterCheckin).await;
+    run("GET", Close::AfterRequest).await;
+    run("GET", Close::DuringResponse).await;
+    run("POST", Close::AfterRequest).await;
 }
 
 #[tokio::test]
