@@ -336,11 +336,17 @@ fn fetch_redirect_classic_worker_request_shape() {
     let url = url::Url::parse("https://example.test/worker.js").unwrap();
     let handle =
         NetworkHandle::mock_with_responses(vec![(url.clone(), Err("network error".into()))]);
-    assert!(
-        obtain_worker_source(&url, elidex_net::CredentialsMode::SameOrigin, Some(&handle)).is_err()
-    );
+    let outside = SecurityOrigin::from_url(&url::Url::parse("https://outside.test/").unwrap());
+    assert!(obtain_worker_source(
+        &url,
+        outside.clone(),
+        elidex_net::CredentialsMode::SameOrigin,
+        Some(&handle)
+    )
+    .is_err());
     let requests = handle.drain_recorded_requests();
     assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].origin, Some(outside));
     assert_eq!(requests[0].mode, elidex_net::RequestMode::SameOrigin);
     assert_eq!(requests[0].redirect, elidex_net::RedirectMode::Follow);
 }
@@ -359,8 +365,12 @@ fn fetch_redirect_steps_worker_status() {
         is_redirect_tainted: false,
     };
     let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
-    assert!(
-        obtain_worker_source(&url, elidex_net::CredentialsMode::SameOrigin, Some(&handle)).is_err()
-    );
+    assert!(obtain_worker_source(
+        &url,
+        SecurityOrigin::from_url(&url),
+        elidex_net::CredentialsMode::SameOrigin,
+        Some(&handle)
+    )
+    .is_err());
     assert_eq!(handle.drain_recorded_requests().len(), 1);
 }
