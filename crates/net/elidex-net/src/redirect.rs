@@ -17,13 +17,12 @@ async fn send_hop(
     tainted: bool,
     allow_credentials: bool,
     cancel: Option<&crate::CancelHandle>,
+    image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<Response, NetError> {
     // Fetch §4.6 steps 8.3–4. Select the connection for this hop.
     let include = allow_credentials
         && crate::include_credentials(original, request.origin.as_ref(), &request.url, tainted);
-    transport
-        .send_with_credentials(request, cancel, include)
-        .await
+    transport.send_timed(request, cancel, include, image).await
 }
 
 /// Follow redirects for a request, returning the final response.
@@ -55,11 +54,32 @@ async fn send_hop(
 ///   so that a return to the initiator retains CORS response tainting.
 pub async fn follow_redirects(
     transport: &HttpTransport,
+    request: Request,
+    max_redirects: u32,
+    preflight_cache: Option<&PreflightCache>,
+    cancel: Option<&crate::CancelHandle>,
+    allow_credentials: bool,
+) -> Result<(Response, CredentialsMode), NetError> {
+    follow_timed(
+        transport,
+        request,
+        max_redirects,
+        preflight_cache,
+        cancel,
+        allow_credentials,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn follow_timed(
+    transport: &HttpTransport,
     mut request: Request,
     max_redirects: u32,
     preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
     allow_credentials: bool,
+    mut image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(Response, CredentialsMode), NetError> {
     let skip_ssrf = transport.config().allow_private_ips;
     let mut redirects = 0u32;
@@ -80,6 +100,7 @@ pub async fn follow_redirects(
             tainted,
             allow_credentials,
             cancel,
+            image.as_deref_mut(),
         )
         .await?;
 
@@ -163,6 +184,7 @@ pub async fn follow_redirects(
             check_credentials,
             preflight_cache,
             cancel,
+            image.as_deref_mut(),
         )
         .await?;
     };
@@ -177,6 +199,7 @@ async fn preflight_hop(
     check_credentials: CredentialsMode,
     preflight_cache: Option<&PreflightCache>,
     cancel: Option<&crate::CancelHandle>,
+    image: Option<&mut crate::pool::WaitBudget>,
 ) -> Result<(), NetError> {
     if requires_preflight(request) {
         let cache = preflight_cache.ok_or_else(|| {
@@ -189,7 +212,8 @@ async fn preflight_hop(
             credentials: check_credentials,
             ..request.clone()
         };
-        run_preflight_with_wire_mode(transport, cache, &probe, request.credentials, cancel).await?;
+        run_preflight_with_wire_mode(transport, cache, &probe, request.credentials, cancel, image)
+            .await?;
     }
     Ok(())
 }

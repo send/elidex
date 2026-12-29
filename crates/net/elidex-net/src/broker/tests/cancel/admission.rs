@@ -300,6 +300,7 @@ fn running_timeout_has_no_second_terminal_event() {
             request,
             None,
             Some(tx),
+            false,
         ))
         .unwrap();
     entered.recv_timeout(WAIT).unwrap();

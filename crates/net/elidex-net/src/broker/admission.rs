@@ -141,6 +141,49 @@ impl PendingSubscription {
     }
 }
 
+/// One image driver owns both the FIFO and the deadline snapshot.
+pub struct ImageSubscription(FetchSubscription);
+
+impl ImageSubscription {
+    /// Stop after staging a successful response. Return its body and the FIFO release action.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn hold_response(&self, id: FetchId) -> impl FnOnce() -> (bytes::Bytes, Box<dyn FnOnce()>) {
+        self.0.events.hold(id)
+    }
+
+    /// Allow 30 seconds each for pool waits and transfer after assignment.
+    pub fn submit(&self, request: Request, start_by: Instant) -> Result<FetchId, SendFailed> {
+        self.0.enqueue(request, Some(start_by), true)
+    }
+
+    /// Cancel an outstanding submission.
+    pub fn cancel(&self, id: FetchId) -> bool {
+        self.0.cancel(id)
+    }
+
+    /// Register for non-consuming readiness.
+    pub fn register<'a>(&'a self, select: &mut crossbeam_channel::Select<'a>) -> usize {
+        self.0.register(select)
+    }
+
+    /// Consume one notice. A previously claimed result costs one turn and returns no event.
+    pub fn try_recv(&self) -> Result<Option<FetchEvent>, crossbeam_channel::TryRecvError> {
+        Ok(self.0.events.poll_image()?.map(|e| self.0.checked_event(e)))
+    }
+
+    /// Claim terminal events for assigned IDs after the FIFO was observed empty.
+    #[must_use]
+    pub fn take_finished(&mut self, ids: &[FetchId]) -> Vec<FetchEvent> {
+        self.0
+            .events
+            .claim(ids)
+            .into_iter()
+            .map(|e| self.0.checked_event(e))
+            .collect()
+    }
+}
+
 impl FetchSubscription {
     fn install(handle: NetworkHandle) -> Result<Self, RegistrationError> {
         let (tx, events) = super::delivery::channel();
@@ -165,6 +208,21 @@ impl FetchSubscription {
         &self,
         request: Request,
         start_by: Option<Instant>,
+    ) -> Result<FetchId, SendFailed> {
+        self.enqueue(request, start_by, false)
+    }
+
+    /// Transfer exclusive receipt and deadline reconciliation to the image driver.
+    #[must_use]
+    pub fn into_images(self) -> ImageSubscription {
+        ImageSubscription(self)
+    }
+
+    fn enqueue(
+        &self,
+        request: Request,
+        start_by: Option<Instant>,
+        image: bool,
     ) -> Result<FetchId, SendFailed> {
         let id = FetchId::next();
         let registry = self.handle.scope.registry();
@@ -196,7 +254,7 @@ impl FetchSubscription {
                 self.events.reserve(id);
                 self.handle
                     .request_tx
-                    .send(BrokerRequest::Scheduled(id, request, start_by, None))
+                    .send(BrokerRequest::Scheduled(id, request, start_by, None, image))
                     .inspect_err(|_| self.events.withdraw(id))
             })
             .ok_or(SendFailed(id))?
