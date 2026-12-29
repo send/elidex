@@ -8,9 +8,10 @@ use std::collections::{HashMap, HashSet};
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::{flow_child, is_block_level};
-use elidex_layout_block::helpers::{is_replaced, text_sequence_has_content};
+use elidex_layout_block::helpers::is_replaced;
 use elidex_layout_block::inline::rendered_text::{rendered_inline_items, RenderedInline};
 use elidex_layout_block::inline::{inline_child, InlineChild};
+use elidex_layout_block::items::{next_item, Item};
 use elidex_layout_block::{flatten_contents, try_get_style};
 use elidex_plugin::{ComputedStyle, Display, Visibility};
 
@@ -278,28 +279,30 @@ impl Contributions {
         includes: impl Fn(Entity) -> bool,
         mut emit: impl FnMut(Entity, String),
     ) {
-        let items = matches!(
+        let mut visit = |sequence: &[Entity]| {
+            for item in rendered_inline_items(dom, parent, sequence, &includes) {
+                // The box walk handles br and separate boxes at their source positions.
+                if let RenderedInline::Text(source, value) = item {
+                    emit(source, value);
+                }
+            }
+        };
+        let ends_run = |child| flow_child(try_get_style(dom, child).as_ref()).ends_inline_run();
+        if matches!(
             display,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-        );
-        // Use the block stack's boundaries. The inline collector skips
-        // hidden nodes and keeps absolute placeholders out of collapsing.
-        for run in children
-            .split(|&child| flow_child(try_get_style(dom, child).as_ref()).ends_inline_run())
-        {
-            // Every styled child starts a separate item, even an inline.
-            let unstyled = |node| try_get_style(dom, node).is_none();
-            for sequence in run.chunk_by(|&a, &b| !items || (unstyled(a) && unstyled(b))) {
-                if items && unstyled(sequence[0]) && !text_sequence_has_content(dom, sequence) {
-                    continue;
+        ) {
+            let mut remaining = children;
+            while let Some(item) = next_item(dom, &mut remaining) {
+                match item {
+                    Item::Text(text) => visit(&text),
+                    Item::Element(child) if !ends_run(child) => visit(&[child]),
+                    Item::Element(_) => {}
                 }
-                for item in rendered_inline_items(dom, parent, sequence, &includes) {
-                    // The box walk handles br and separate boxes at their
-                    // source positions, including a br styled as a block.
-                    if let RenderedInline::Text(source, value) = item {
-                        emit(source, value);
-                    }
-                }
+            }
+        } else {
+            for run in children.split(|&child| ends_run(child)) {
+                visit(run);
             }
         }
     }

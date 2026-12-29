@@ -628,3 +628,33 @@ fn intrinsic_flex_gap_keeps_the_fixed_term() {
     let sizes = compute_intrinsic_sizes(&mut dom, d, &env(&fonts));
     assert_eq!((sizes.min_content, sizes.max_content), (50., 50.));
 }
+
+#[test]
+fn adjacent_text_contributes_one_flex_item_gap_on_each_side() {
+    let fonts = FontDatabase::new();
+    let mut dom = EcsDom::new();
+    let flex = el(
+        &mut dom,
+        None,
+        "div",
+        with(Display::Flex, |s| {
+            s.column_gap = elidex_plugin::Gap::Value(px(10.));
+        }),
+    );
+    ib(&mut dom, flex, 20.);
+    let a = dom.create_text_ownerless_fixture("A");
+    let comment = dom.create_comment_ownerless_fixture("ignored");
+    let b = dom.create_text_ownerless_fixture("B");
+    for node in [a, comment, b] {
+        assert!(dom.append_child(flex, node));
+    }
+    ib(&mut dom, flex, 20.);
+    let with_gap = compute_intrinsic_sizes(&mut dom, flex, &env(&fonts));
+    dom.world_mut()
+        .get::<&mut ComputedStyle>(flex)
+        .unwrap()
+        .column_gap = elidex_plugin::Gap::Value(px(0.));
+    let without_gap = compute_intrinsic_sizes(&mut dom, flex, &env(&fonts));
+    assert_eq!(with_gap.min_content, without_gap.min_content + 20.);
+    assert_eq!(with_gap.max_content, without_gap.max_content + 20.);
+}
