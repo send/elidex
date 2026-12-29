@@ -360,3 +360,33 @@ fn inherited_margin_box_padding_uses_computed_page_length() {
         CssValue::Length(24., LengthUnit::Px)
     );
 }
+
+fn assert_margin_box_alignment(css: &str, expected: &str) {
+    let s = sheet(css, Origin::Author);
+    let pages = prepare(&[&s]);
+    let props = &pages.select(1, false).boxes[0].1.properties;
+    assert_eq!(
+        props
+            .iter()
+            .find(|d| d.property == "text-align")
+            .unwrap()
+            .value,
+        CssValue::Keyword(expected.into())
+    );
+}
+
+#[test]
+fn margin_box_match_parent_keeps_the_page_alignment() {
+    assert_margin_box_alignment(
+        "@page{margin:40px;text-align:left;@top-center{content:'X';text-align:left;text-align:match-parent}}",
+        "left",
+    );
+}
+
+#[test]
+fn margin_box_match_parent_uses_the_page_direction() {
+    assert_margin_box_alignment(
+        "@page{direction:rtl;text-align:start;@top-center{content:'X';direction:ltr;text-align:match-parent}}",
+        "right",
+    );
+}

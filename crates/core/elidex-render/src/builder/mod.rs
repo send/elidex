@@ -52,7 +52,7 @@ pub use paged::{build_paged_display_lists, build_paged_display_lists_interleaved
 pub(super) use paint::{
     emit_background, emit_borders, emit_list_marker_with_counter, find_nearest_layout_box,
 };
-pub(super) use text::{compute_text_align_offset, resolve_text_align};
+pub(super) use text::compute_text_align_offset;
 pub(super) use walk::{walk, PaintContext};
 pub(super) use whitespace::collapse_segments;
 

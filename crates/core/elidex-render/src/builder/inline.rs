@@ -16,7 +16,7 @@ use super::inline_flow::{emit_inline_flow, fragment_matches_page};
 use super::text::shape_segment;
 use super::{
     bidi_visual_order, collapse_segments, compute_text_align_offset, find_nearest_layout_box,
-    place_glyphs_vertical, resolve_text_align, PaintContext, DECORATION_THICKNESS_DIVISOR,
+    place_glyphs_vertical, PaintContext, DECORATION_THICKNESS_DIVISOR,
     LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
 };
 use elidex_text::ShapeAxis;
@@ -639,7 +639,7 @@ fn compute_vertical_text_align_offset(
 ) -> f32 {
     // Resolve start/end using the same direction logic as horizontal.
     // In vertical modes, Left maps to top-aligned, Right to bottom-aligned.
-    let resolved = resolve_text_align(align, direction);
+    let resolved = align.resolve_direction(direction);
     match resolved {
         TextAlign::Left | TextAlign::Start => 0.0,
         _ => {

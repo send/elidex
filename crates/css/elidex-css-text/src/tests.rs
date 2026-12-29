@@ -630,3 +630,25 @@ fn blink_registered_line_grammar() {
     );
     assert_eq!(TextHandler.get_computed(name, &style), value);
 }
+
+#[test]
+fn match_parent_is_only_a_specified_value() {
+    let value = parse_value("text-align", "MaTcH-PaReNt");
+    assert_eq!(value, CssValue::Keyword("match-parent".into()));
+    let mut style = ComputedStyle {
+        direction: elidex_plugin::Direction::Rtl,
+        ..ComputedStyle::default()
+    };
+    TextHandler.resolve("text-align", &value, &ResolveContext::default(), &mut style);
+    assert_eq!(
+        TextHandler.get_computed("text-align", &style),
+        CssValue::Keyword("right".into())
+    );
+    let mut input = cssparser::ParserInput::new("match-parent left");
+    let mut parser = cssparser::Parser::new(&mut input);
+    assert!(parser
+        .parse_entirely(|i| TextHandler
+            .parse("text-align", i)
+            .map_err(|_| i.new_custom_error::<(), ()>(())))
+        .is_err());
+}
