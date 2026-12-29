@@ -34,13 +34,13 @@ use crate::GridItem;
 // ---------------------------------------------------------------------------
 
 /// Collect in-flow grid items, including anonymous runs of text.
-pub(crate) fn collect_grid_items(
+pub(crate) fn collect_grid_items<'a>(
     dom: &mut EcsDom,
     parent: Entity,
     children: &[Entity],
-    container_style: &ComputedStyle,
+    container_style: &'a ComputedStyle,
     env: &LayoutEnv<'_>,
-) -> Vec<GridItem> {
+) -> Vec<GridItem<'a>> {
     let mut items = Vec::new();
     let mut remaining = children;
     while let Some((child, child_style, text)) =

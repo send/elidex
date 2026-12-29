@@ -166,6 +166,8 @@ pub(super) fn emit_persisted_run(
 }
 
 fn emit_legacy_run(ctx: &mut PaintContext, parent: Entity, run: &[Entity]) {
+    #[cfg(test)]
+    LEGACY_CALLS.set(LEGACY_CALLS.get() + 1);
     let fonts = ctx.output.font_db;
     // Legacy path: needs the full parent style for collect/collapse/measure.
     let parent_style = match ctx.dom.world().get::<&ComputedStyle>(parent) {
@@ -906,4 +908,9 @@ impl InlineGroups {
             emit(DisplayItem::PopOpacity);
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LEGACY_CALLS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
 }

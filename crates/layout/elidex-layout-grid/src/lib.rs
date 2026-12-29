@@ -50,8 +50,8 @@ use helpers::{
 
 /// A grid item with resolved placement and sizing metrics.
 #[allow(clippy::struct_excessive_bools)]
-struct GridItem {
-    text: Option<Box<elidex_layout_block::items::TextItem>>,
+struct GridItem<'a> {
+    text: Option<Box<elidex_layout_block::items::TextItem<'a>>>,
     entity: Entity,
     source_order: usize,
     order: i32,
@@ -93,7 +93,7 @@ struct GridItem {
     is_subgrid_rows: bool,
 }
 
-impl GridItem {
+impl GridItem<'_> {
     fn style(&self, dom: &EcsDom) -> elidex_plugin::ComputedStyle {
         self.text.as_ref().map_or_else(
             || elidex_layout_block::get_style(dom, self.entity),

@@ -453,3 +453,66 @@ fn direct_text_link_size_and_hit_area() {
         }
     }
 }
+
+#[test]
+fn direct_text_vertical_column_reserves_all_wrapped_lines() {
+    let p = page(
+        "<div id='box'>A A A A A A A A A A<i id='next'></i></div>",
+        "div { display:flex; writing-mode:vertical-lr; flex-direction:column;
+               width:300px; height:50px; line-height:24px; align-items:stretch }
+         i { width:20px }",
+    );
+    let used = rect(&p, "next").origin.x - rect(&p, "box").origin.x;
+    assert!(used >= 48., "reserved {used}px");
+}
+
+#[test]
+fn direct_text_wraps_as_an_item() {
+    for (wrap, y) in [("nowrap", 0.), ("wrap", 24.)] {
+        let p=page("<div id='box'>A<i id='next'></i></div>",
+            &format!("div {{display:flex;width:80px;line-height:24px;flex-wrap:{wrap}}} i {{flex:none;width:80px;height:10px}}"));
+        assert_near(rect(&p, "next").origin.y - rect(&p, "box").origin.y, y);
+    }
+}
+
+#[test]
+fn direct_text_keeps_its_paint_layer_among_overlapping_boxes() {
+    for display in ["flex", "grid"] {
+        for float in ["none", "left"] {
+            for (stacking, expected) in [("", "RTR"), ("opacity:0.8", "RRT")] {
+                let p = page("<div><i></i>A<i></i></div>", &format!(
+                    "div {{display:{display};grid-auto-flow:column;justify-content:start;{stacking}}}
+                    i {{width:30px;height:20px;background:red;float:{float}}}
+                    i:first-child {{margin-right:-10px}} i:last-child {{margin-left:-10px}}"));
+                let order: String = p
+                    .display_list
+                    .grouped_items()
+                    .filter_map(|(item, _)| match item {
+                        DisplayItem::SolidRect { color, .. }
+                            if *color == elidex_plugin::CssColor::RED =>
+                        {
+                            Some('R')
+                        }
+                        DisplayItem::Text { .. } => Some('T'),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(order, expected, "{display} {float} {stacking}");
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_text_inherits_the_contents_ancestors_font() {
+    for display in ["flex", "grid"] {
+        let measure = |css: &str| {
+            let p=page("<div><b>AAAA</b><i id='next'></i></div>", &format!(
+                "div {{display:{display};grid-auto-flow:column;justify-content:start;font-size:12px}} b {{display:contents;font-weight:normal}} i {{width:10px}} {css}"));
+            rect(&p, "next").origin.x - text_start(&p, 4).x
+        };
+        let big = measure("b {font-size:32px}");
+        assert!(big > measure(""));
+        assert_near(big, measure("div {font-size:32px}"));
+    }
+}

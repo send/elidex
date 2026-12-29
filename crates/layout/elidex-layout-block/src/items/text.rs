@@ -1,26 +1,26 @@
 //! Anonymous flex and grid items have lines, but no element or persistent box.
 use elidex_ecs::{EcsDom, Entity, InlineFlow, Placement};
-use elidex_plugin::{ComputedStyle, Display, LayoutBox, Rect, Size, WritingModeContext};
+use elidex_plugin::{ComputedStyle, Display, LayoutBox, Rect, Size};
 
 use super::{is_text_node, next_item, Item};
 use crate::{FormattingDispatch, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
 
 /// The key of a text item is its first Text node. Only its lines live on the key.
-pub struct TextItem {
+pub struct TextItem<'a> {
+    parent_style: &'a ComputedStyle,
     parent: Entity,
     nodes: Box<[Entity]>,
-    flow: WritingModeContext,
     pub sizes: IntrinsicSizes,
 }
 
-impl TextItem {
+impl TextItem<'_> {
     /// CSS Display 3 §1 (anonymous boxes): initial box properties, inherited writing direction.
     #[must_use]
     pub fn style(&self) -> ComputedStyle {
         ComputedStyle {
             display: Display::Block,
-            writing_mode: self.flow.writing_mode,
-            direction: self.flow.direction,
+            writing_mode: self.parent_style.writing_mode,
+            direction: self.parent_style.direction,
             ..Default::default()
         }
     }
@@ -32,24 +32,29 @@ impl TextItem {
         dispatch: FormattingDispatch,
     ) -> LayoutOutcome {
         let input = input.resolve_item(&self.style());
-        let horizontal = self.flow.is_horizontal();
+        let horizontal = self.parent_style.writing_mode.is_horizontal();
         let available = if horizontal {
             input.containing.width
         } else {
-            input.containing.height.unwrap_or(self.sizes.max_content)
+            input.available_height().unwrap_or(self.sizes.max_content)
         };
         let inline = input
             .assigned
             .axis(horizontal)
             .used
             .unwrap_or_else(|| crate::intrinsic::shrink_to_fit_width(&self.sizes, available));
-        let lines = crate::inline::layout_inline_context(
+        let lines = crate::inline::layout_styled_context(
             dom,
             &self.nodes,
             inline,
+            Some(inline),
             self.parent,
+            None,
+            None,
             input.offset,
             &LayoutEnv::from_input(&input, dispatch),
+            None,
+            self.parent_style,
         );
         let block = input
             .assigned
@@ -90,13 +95,13 @@ pub fn layout_children(dom: &mut EcsDom, parent: Entity, placement: Placement) -
 
 /// CSS Flexbox 1 §4 / Grid 2 §6. Only filter out-of-flow elements once
 /// they have separated the text on either side.
-pub fn next_in_flow(
+pub fn next_in_flow<'a>(
     dom: &mut EcsDom,
     parent: Entity,
-    style: &ComputedStyle,
+    style: &'a ComputedStyle,
     children: &mut &[Entity],
     env: &LayoutEnv<'_>,
-) -> Option<(Entity, ComputedStyle, Option<Box<TextItem>>)> {
+) -> Option<(Entity, ComputedStyle, Option<Box<TextItem<'a>>>)> {
     while let Some(item) = next_item(dom, children) {
         match item {
             Item::Element(child) => {
@@ -110,10 +115,10 @@ pub fn next_in_flow(
                 let key = nodes[0];
                 let sizes = crate::intrinsic::text_sizes(dom, &nodes, style, parent, env);
                 let text = Box::new(TextItem {
+                    parent_style: style,
                     parent,
                     nodes: nodes.into_owned().into_boxed_slice(),
                     sizes,
-                    flow: WritingModeContext::new(style.writing_mode, style.direction),
                 });
                 return Some((key, text.style(), Some(text)));
             }

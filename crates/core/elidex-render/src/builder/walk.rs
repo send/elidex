@@ -929,24 +929,12 @@ fn paint_items(
                 );
             }
             Item::Element(child) => {
-                if is_positioned(ctx.dom, child) {
-                    continue;
-                }
-                if is_block_child(ctx.dom, child) {
-                    if !is_sc {
-                        ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
-                            walk(ctx, child, depth + 1, perspective, in_transform, columns);
-                        });
-                    }
-                } else if !is_sc || !is_float_entity(ctx.dom, child) {
-                    emit_inline_run(
-                        ctx,
-                        entity,
-                        &[child],
-                        depth,
-                        child_perspective,
-                        in_transform,
-                    );
+                // The stacking context already walked boxes in their layer.
+                // Boxless children still split runs but have nothing to paint.
+                if !is_sc && !is_positioned(ctx.dom, child) && is_block_child(ctx.dom, child) {
+                    ctx.paint_child(child, child_perspective, |ctx, perspective, columns| {
+                        walk(ctx, child, depth + 1, perspective, in_transform, columns);
+                    });
                 }
             }
         }

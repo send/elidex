@@ -139,7 +139,7 @@ fn resolve_flex_basis(
 /// to fragmentation functions. This struct avoids passing them as separate
 /// parameters.
 struct FlexLineInfo<'a> {
-    items: &'a [FlexItem],
+    items: &'a [FlexItem<'a>],
     line_ranges: &'a [(usize, usize)],
     line_cross_sizes: &'a [f32],
 }
@@ -150,8 +150,8 @@ struct FlexLineInfo<'a> {
 
 /// A flex item with resolved metrics.
 #[allow(clippy::struct_excessive_bools)] // auto margin + collapsed flags are spec-mandated
-pub(crate) struct FlexItem {
-    text: Option<Box<elidex_layout_block::items::TextItem>>,
+pub(crate) struct FlexItem<'a> {
+    text: Option<Box<elidex_layout_block::items::TextItem<'a>>>,
     pub(crate) entity: Entity,
     pub(crate) source_order: usize,
     pub(crate) order: i32,
@@ -214,7 +214,7 @@ pub(crate) struct FlexItem {
     pub(crate) margin_cross_start: f32,
 }
 
-impl FlexItem {
+impl FlexItem<'_> {
     fn stretches(&self) -> bool {
         matches!(self.align, AlignItems::Normal | AlignItems::Stretch)
             && self.cross_size_auto

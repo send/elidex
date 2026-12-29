@@ -37,14 +37,14 @@ pub(crate) fn limit_base_size(size: f32) -> f32 {
 
 /// Collect flex items from children, resolving styles and computing metrics.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn collect_flex_items(
+pub(crate) fn collect_flex_items<'a>(
     dom: &mut EcsDom,
     parent: Entity,
-    container_style: &ComputedStyle,
+    container_style: &'a ComputedStyle,
     children: &[Entity],
     ctx: &FlexContext,
     env: &super::algo::LayoutEnv<'_>,
-) -> Vec<FlexItem> {
+) -> Vec<FlexItem<'a>> {
     let mut items = Vec::new();
     let mut remaining = children;
     while let Some((child, child_style, text)) =
@@ -129,7 +129,13 @@ pub(crate) fn collect_flex_items(
             if child_style.writing_mode.is_horizontal() == ctx.horizontal {
                 run.sizes.max_content
             } else {
-                let probe = LayoutInput::probe(env, ctx.item_basis(), ctx.content_width);
+                let mut probe = LayoutInput::probe(env, ctx.item_basis(), ctx.content_width);
+                // Flexbox §9.2 step 3: a vertical text run wraps at the
+                // same available cross size as in final placement.
+                probe.containing.height = ctx.resolved_height;
+                probe.available_height_if_indefinite = ctx
+                    .known_height
+                    .map(|h| (h, elidex_layout_block::SizeOrigin::Set));
                 let height = elidex_layout_block::items::layout_item(
                     dom,
                     child,

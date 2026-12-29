@@ -102,7 +102,7 @@ import	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	use elidex_plugi
 producer	crates/layout/elidex-layout-block/src/lib.rs	) -> LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/lib.rs	fn from(lb: LayoutBox) -> Self {
 producer	crates/layout/elidex-layout-block/src/items/text.rs	let layout_box = LayoutBox {
-import	crates/layout/elidex-layout-block/src/items/text.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Rect, Size, WritingModeContext};
+import	crates/layout/elidex-layout-block/src/items/text.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Rect, Size};
 type-def	crates/layout/elidex-layout-block/src/lib.rs	impl From<LayoutBox> for LayoutOutcome {
 producer	crates/layout/elidex-layout-block/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-block/src/lib.rs	let lb = LayoutBox::default();
