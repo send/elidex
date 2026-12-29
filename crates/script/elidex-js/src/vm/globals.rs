@@ -117,8 +117,6 @@ impl VmInner {
         self.register_global_function("decodeURI", native_decode_uri, method);
         self.register_global_function("encodeURIComponent", native_encode_uri_component, method);
         self.register_global_function("decodeURIComponent", native_decode_uri_component, method);
-        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-        self.install_annex_b_escape();
         // queueMicrotask (HTML §8.8).  Registered early so later built-in
         // setup that wants to defer work can rely on it if needed.
         self.register_scope_function("queueMicrotask", native_queue_microtask, operation);
@@ -140,6 +138,8 @@ impl VmInner {
 
         // Object.prototype and Array.prototype
         self.register_prototypes();
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        self.install_annex_b_escape();
 
         // Error constructors
         self.register_error_constructors();

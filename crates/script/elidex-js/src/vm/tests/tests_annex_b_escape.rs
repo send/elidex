@@ -12,6 +12,7 @@ fn check(vm: &mut Vm, installed: bool) {
             try { new f(''); return false; }
             catch (e) { if (!(e instanceof TypeError)) return false; }
             return d.writable && !d.enumerable && d.configurable &&
+                Object.getPrototypeOf(f) === Function.prototype &&
                 typeof f === 'function' && f.name === name && f.length === 1 &&
                 ['name', 'length'].every(key => {
                     const p = Object.getOwnPropertyDescriptor(f, key);
