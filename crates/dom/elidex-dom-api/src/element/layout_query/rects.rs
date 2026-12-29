@@ -3,12 +3,11 @@
 //! fragments: #11-split-inline-block-range-not-in-union,
 //! #11-nested-inline-has-no-fragment, #11-inline-fragments-stop-at-first-column,
 //! #11-table-caption-inside-grid-box and #11-svg-layout-model still limit them.
-use super::{
-    BoxModel, DomApiError, DomApiHandler, EcsDom, Entity, InlineClientRects, JsValue, Rect,
-    SessionCore,
-};
+use elidex_ecs::{EcsDom, Entity};
 use elidex_form_core::BoxTree;
-use elidex_plugin::{transform_math::apply_affine, Point};
+use elidex_plugin::transform_math::apply_affine;
+use elidex_plugin::{BoxModel, InlineClientRects, JsValue, Point, Rect};
+use elidex_script_session::{DomApiError, DomApiHandler, SessionCore};
 
 /// A viewport rectangle in CSS pixels: x, y, width, height.
 type ClientRect = [f64; 4];
