@@ -70,6 +70,9 @@ impl MeasureLine {
 /// result's max is floored by its min, and both by zero, at the end and not per item, so a
 /// negative margin takes from its line as it does in layout.
 ///
+/// A run ends a line. Only the collected line-making items decide whether
+/// that line exists (CSS 2 §9.4.2), including a decorated empty inline.
+/// Forced breaks close lines within a run. A soft break closes only a piece.
 /// [`Wanted::Max`] skips word measurement unless wrapping can increase indentation.
 pub(crate) fn inline_content_sizes(
     items: &[InlineItem],
@@ -93,6 +96,15 @@ pub(crate) fn inline_content_sizes(
     let want_min = wanted == Wanted::Both || continuation > first;
     let mut piece = MeasureLine::new(*start);
     let mut line = MeasureLine::new(*start);
+    // A decorated empty box alone counts in both measures, but never
+    // consumes the first piece before a word on the same forced line.
+    let mut empty_box = false;
+    let finish_line = |line: &mut MeasureLine, piece: &mut MeasureLine, empty: bool, forced| {
+        piece.occupied |= empty && !line.occupied;
+        line.occupied |= empty;
+        line.finish(indents, forced);
+        piece.finish(indents, forced);
+    };
     for (index, item) in items.iter().enumerate() {
         if item.can_start_line() {
             piece.finish(indents, false);
@@ -138,8 +150,7 @@ pub(crate) fn inline_content_sizes(
                     }
                     // A forced line ends here: only now is its sum final.
                     if shown.len() < text.len() {
-                        line.finish(indents, true);
-                        piece.finish(indents, true);
+                        finish_line(&mut line, &mut piece, std::mem::take(&mut empty_box), true);
                     }
                 };
                 let mut start = 0;
@@ -150,9 +161,7 @@ pub(crate) fn inline_content_sizes(
                     }
                 }
                 measure(&run.text[start..]);
-                // CSS 2 §9.4.2: an empty decorated inline can make a line.
-                // It never starts a new min-content piece before a word.
-                line.occupied |= run.empty_box.is_some();
+                empty_box |= run.empty_box.is_some();
             }
             InlineItem::Atomic { entity, .. } => {
                 let sizes = atomic(*entity);
@@ -165,8 +174,7 @@ pub(crate) fn inline_content_sizes(
         }
     }
     // The end of content ends the last forced line.
-    line.finish(indents, false);
-    piece.finish(indents, false);
+    finish_line(&mut line, &mut piece, empty_box, false);
     *start = line.kind;
     IntrinsicSizes {
         min_content: piece.widest,

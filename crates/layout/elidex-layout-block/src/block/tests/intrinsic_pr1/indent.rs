@@ -272,3 +272,75 @@ fn indent_current_inline_edge_floor_beside_blocks() {
         assert_eq!(fx.measure(d), (50., 50.), "indent={amount}");
     }
 }
+
+#[test]
+fn indent_empty_box_alone_counts_for_both_widths() {
+    for forced in [false, true] {
+        let mut fx = fixture();
+        let d = fx.d_with(digits);
+        let mut style = st(Display::Inline);
+        style.padding.top = px(1.);
+        fx.el(Some(d), "span", style);
+        if forced {
+            fx.el(Some(d), "br", st(Display::Inline));
+        }
+        assert_eq!(fx.measure(d), (10., 10.));
+    }
+}
+
+#[test]
+fn indent_empty_box_before_out_of_flow_current_auto_width() {
+    // Intrinsic contribution PR 3 replaces the old walk, which ends a
+    // run before the out-of-flow child. Then both widths should be 50.
+    for absolute in [false, true] {
+        let mut fx = fixture();
+        let parent = fx.d_with(|s| s.position = Position::Relative);
+        let d = fx.block(parent, |s| {
+            digits(s);
+            if absolute {
+                s.position = Position::Absolute;
+            } else {
+                s.float = Float::Left;
+            }
+        });
+        let mut style = st(Display::Inline);
+        style.padding.top = px(1.);
+        fx.el(Some(d), "span", style);
+        fx.block(d, |s| {
+            s.position = Position::Absolute;
+            s.width = px(0.);
+        });
+        fx.text(d, "1234");
+        assert_eq!(fx.measure(d), (50., 50.));
+        fx.layout(parent, 100.);
+        assert_eq!(fx.width_of(d), 40.);
+    }
+}
+
+#[test]
+fn indent_cyclic_percentage_padding_does_not_make_an_intrinsic_line() {
+    // CSS Sizing 3 §5.2.1 rule 4: the cyclic percentage is zero for
+    // contributions. Layout resolves it against the final width instead.
+    let mut fx = fixture();
+    let parent = fx.d();
+    let d = fx.block(parent, |s| {
+        digits(s);
+        s.float = Float::Left;
+        s.text_indent.hanging = true;
+    });
+    let mut style = st(Display::Inline);
+    style.padding.top = pct(10.);
+    fx.el(Some(d), "span", style);
+    fx.block(d, |s| {
+        s.float = Float::Left;
+        s.width = px(0.);
+    });
+    let key = fx.text(d, "1234");
+    assert_eq!(fx.measure(d), (40., 40.));
+    fx.layout(parent, 100.);
+    assert_eq!(fx.width_of(d), 40.);
+    assert_eq!(
+        fx.dom.output::<InlineFlow>(key).unwrap().fragments[0].lines[0].runs[0].inline_start(),
+        10.
+    );
+}
