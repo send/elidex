@@ -24,7 +24,6 @@ use std::fmt::Write as _;
 
 use elidex_ecs::{
     Attributes, EcsDom, Entity, ListItemMarker, PseudoElementMarker, TagType, TextContent,
-    MAX_ANCESTOR_DEPTH,
 };
 use elidex_plugin::{ComputedStyle, ContentItem, ContentValue, Display, ListStyleType};
 
@@ -47,19 +46,45 @@ pub fn resolve_generated_content(dom: &mut EcsDom) {
 /// [`resolve_generated_content`] for the Document that the caller already has.
 pub(crate) fn resolve_document(dom: &mut EcsDom, document: Entity) {
     dom.prepare_slot_projections();
-    resolve_tree(dom, document, &mut CounterState::new(), 0);
+    let mut state = CounterState::new();
+    let mut remaining = dom.world().len();
+    let mut stack = vec![Frame {
+        children: vec![document].into_iter(),
+        scope: Scope::Inherited,
+    }];
+    while let Some(frame) = stack.last_mut() {
+        if remaining != 0 {
+            if let Some(entity) = frame.children.next() {
+                remaining -= 1;
+                if let Some(scope) = enter(dom, entity, &mut state) {
+                    // Composed order includes ::before first and ::after last.
+                    stack.push(Frame {
+                        children: dom.checked_composed_children(entity).0.into_iter(),
+                        scope,
+                    });
+                }
+                continue;
+            }
+        }
+        if matches!(frame.scope, Scope::New) {
+            state.pop_scope();
+        }
+        stack.pop();
+    }
 }
 
-/// Document-order recursion: drive the counter machine and resolve generated
-/// content for `entity`, then recurse into composed children.
-fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, depth: usize) {
-    // Match the cap convention of the other document-order walks (render's `walk`,
-    // layout) — `> MAX` with an initial depth of 0 — so generated-content
-    // resolution covers exactly the depths layout/render process (not one shallower).
-    if depth > MAX_ANCESTOR_DEPTH {
-        return;
-    }
+struct Frame {
+    children: std::vec::IntoIter<Entity>,
+    scope: Scope,
+}
 
+enum Scope {
+    Inherited,
+    New,
+}
+
+/// Resolve this node and choose the scope of its children. None skips the branch.
+fn enter(dom: &mut EcsDom, entity: Entity, state: &mut CounterState) -> Option<Scope> {
     // Cheap probe: extract only the Copy marker fields + whether this element
     // carries any explicit counter property, releasing the `ComputedStyle` borrow
     // before any `&mut`. The common (non-counter, non-list) element never clones
@@ -68,7 +93,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     // Style-less entities — the document root (no `TagType`), text nodes — carry
     // no counters or generated content of their own, but their children must
     // still be visited in document order (the root is style-less yet contains the
-    // whole tree). Recurse without opening a scope; text nodes simply have no
+    // whole tree). Visit them without opening a scope; text nodes simply have no
     // children. (Mirrors render's walk, which recurses style-less nodes.)
     let Some((display, list_style_type, has_counter_props)) =
         dom.world().get::<&ComputedStyle>(entity).ok().map(|s| {
@@ -81,10 +106,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
             )
         })
     else {
-        for child in dom.checked_composed_children(entity).0 {
-            resolve_tree(dom, child, state, depth + 1);
-        }
-        return;
+        return Some(Scope::Inherited);
     };
 
     // RECONCILE the list-item marker (CSS Lists 3 §4.6/§4.7): a marker is written
@@ -104,19 +126,16 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     // element with `display: none` cannot set, reset, or increment a counter —
     // and it generates no subtree to render. Skip it entirely.
     if display == Display::None {
-        return;
+        return None;
     }
 
     // CSS Display 3 §2.5 + §4.5: a `display: contents` element generates no box
     // of its own, so its own counter properties have no effect, but its children
-    // participate in the parent's formatting context. Recurse children in the
+    // participate in the parent's formatting context. Visit children in the
     // current scope without pushing one or processing this element's counters
     // (matches layout/render `composed_children_flat` contents-flattening).
     if display == Display::Contents {
-        for child in dom.checked_composed_children(entity).0 {
-            resolve_tree(dom, child, state, depth + 1);
-        }
-        return;
+        return Some(Scope::Inherited);
     }
 
     // CSS Lists 3 §4.3 (Nested Counters and Scope): each box opens a scope.
@@ -161,13 +180,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
         dom.put_style_output(entity, TextContent(text.into()));
     }
 
-    // Recurse children in composed document order (::before is the first child,
-    // ::after the last — so each resolves with the right counter state).
-    for child in dom.checked_composed_children(entity).0 {
-        resolve_tree(dom, child, state, depth + 1);
-    }
-
-    state.pop_scope();
+    Some(Scope::New)
 }
 
 /// Resolve a pseudo-element's `content` value (CSS Content 3 §2).
@@ -339,8 +352,8 @@ mod tests {
 
     #[test]
     fn nested_ol_resets_inner_counter() {
-        // <ol><li/><li><ol><li/></ol></li></ol> — inner li restarts at 1.
-        let (mut dom, _ol, lis) = ol_with_items(2);
+        // The inner list restarts at 1. The outer list resumes at 3.
+        let (mut dom, _ol, lis) = ol_with_items(3);
         let inner_ol = dom.create_element_ownerless_fixture("ol", Attributes::default());
         let _ = dom.world_mut().insert_one(
             inner_ol,
@@ -368,6 +381,42 @@ mod tests {
             Some("1"),
             "nested <ol> resets the list-item counter (§4.3 scope)"
         );
+        assert_eq!(marker(&dom, lis[2]).as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn nested_list_items_update_both_pseudos_with_the_marker() {
+        let (mut dom, ol, items) = ol_with_items(1);
+        let leaf = items[0];
+        let [before, after] =
+            [PseudoElementMarker::Before, PseudoElementMarker::After].map(|side| {
+                let pseudo = dom.create_text_ownerless_fixture("");
+                let style = ComputedStyle {
+                    display: Display::Inline,
+                    content: ContentValue::Items(vec![ContentItem::Counter {
+                        name: "list-item".into(),
+                        style: ListStyleType::Decimal,
+                    }]),
+                    ..Default::default()
+                };
+                dom.world_mut().insert(pseudo, (style, side)).unwrap();
+                assert!(dom.append_child(leaf, pseudo));
+                pseudo
+            });
+        let mut nested = leaf;
+        for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let next = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(next, nested));
+            nested = next;
+        }
+        assert!(dom.append_child(ol, nested));
+        for (start, expected) in [("2", "2"), ("5", "5")] {
+            dom.set_attribute(ol, "start", start);
+            resolve_generated_content(&mut dom);
+            assert_eq!(marker(&dom, leaf).as_deref(), Some(expected));
+            assert_eq!(pseudo_text(&dom, before), expected);
+            assert_eq!(pseudo_text(&dom, after), expected);
+        }
     }
 
     /// Build `<p>` with a `::before` pseudo whose `content` is `items`. Returns
