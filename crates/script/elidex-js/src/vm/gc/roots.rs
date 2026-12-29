@@ -454,9 +454,16 @@ pub(super) fn mark_roots(
     let mark_timer_entry = |entry: &super::super::natives_timer::TimerEntry,
                             obj_marks: &mut [u64],
                             work: &mut Vec<u32>| {
-        mark_object(entry.callback, obj_marks, work);
-        for &v in &entry.args {
-            mark_value(v, obj_marks, work);
+        use super::super::natives_timer::TimerOperation;
+        match &entry.operation {
+            TimerOperation::Callback { function, args, .. } => {
+                mark_object(*function, obj_marks, work);
+                for &v in args {
+                    mark_value(v, obj_marks, work);
+                }
+            }
+            #[cfg(feature = "engine")]
+            TimerOperation::AbortSignal => {} // Rooted via keepalive (j).
         }
     };
     for entry in roots.timer_queue {

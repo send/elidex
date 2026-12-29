@@ -23,13 +23,22 @@ use super::VmInner;
 pub(crate) struct TimerEntry {
     pub id: u32,
     pub deadline: Instant,
-    pub callback: ObjectId,
-    /// `Some(d)` for `setInterval` — on fire, re-queued with
-    /// `deadline + d`.  `None` for `setTimeout` (one-shot).
-    #[cfg(any(test, feature = "engine"))]
-    pub repeat: Option<Duration>,
-    /// Positional args passed to the callback (WHATWG §8.7 step 13.2).
-    pub args: Vec<JsValue>,
+    pub operation: TimerOperation,
+}
+
+pub(crate) enum TimerOperation {
+    Callback {
+        function: ObjectId,
+        /// Positional args captured at scheduling time (WHATWG §8.7 step 13.2).
+        args: Vec<JsValue>,
+        /// Intervals re-arm at the previous deadline plus this duration.
+        #[cfg(any(test, feature = "engine"))]
+        repeat: Option<Duration>,
+    },
+    /// The registration owns the signal so clearTimeout can release
+    /// it immediately even while the cancelled entry stays in the heap.
+    #[cfg(feature = "engine")]
+    AbortSignal,
 }
 
 // BinaryHeap is a max-heap; we want earliest deadline first, so flip the
@@ -159,10 +168,12 @@ fn schedule_timer(
     ctx.vm.timer_queue.push(TimerEntry {
         id,
         deadline: Instant::now() + delay,
-        callback: func,
-        #[cfg(any(test, feature = "engine"))]
-        repeat: interval_repeat,
-        args: positional,
+        operation: TimerOperation::Callback {
+            function: func,
+            args: positional,
+            #[cfg(any(test, feature = "engine"))]
+            repeat: interval_repeat,
+        },
     });
     Ok(JsValue::Number(f64::from(id)))
 }
@@ -327,8 +338,7 @@ impl VmInner {
     /// Processing model, step 2.8).
     ///
     /// Not re-entrant (the `current_timer` slot is single-occupancy): nothing
-    /// the per-fire checkpoint runs calls back into `drain_timers`; both
-    /// install sites `debug_assert!` it.
+    /// the per-fire checkpoint runs calls back into `drain_timers`.
     pub(crate) fn drain_timers(&mut self, now: Instant) -> Vec<Result<(), String>> {
         let mut results: Vec<Result<(), String>> = Vec::new();
         loop {
@@ -354,81 +364,39 @@ impl VmInner {
                 .expect("head_ready implies non-empty");
             if self.cancelled_timers.remove(&entry.id) {
                 self.active_timer_ids.remove(&entry.id);
-                // `AbortSignal.timeout(ms)` entries are one-shot;
-                // a cancellation drops the pending-signal map entry
-                // so the signal can be collected.  Gated on
-                // `!is_empty()` so the hot setTimeout path doesn't
-                // pay a hash computation when no timeouts are in
-                // flight.
+                continue;
+            }
+            let (callback, args, repeat) = match &entry.operation {
+                TimerOperation::Callback {
+                    function,
+                    args,
+                    repeat,
+                } => (*function, args.clone(), *repeat),
                 #[cfg(feature = "engine")]
-                if !self.pending_timeout_signals.is_empty() {
-                    self.pending_timeout_signals.remove(&entry.id);
+                TimerOperation::AbortSignal => {
+                    self.active_timer_ids.remove(&entry.id);
+                    self.fire_timeout_signal(entry.id);
+                    continue;
                 }
-                continue;
-            }
-            // AbortSignal.timeout(ms) timer fired — route through the
-            // internal abort path (DOM §3.2 static timeout(milliseconds)
-            // method steps step 3.1: "Queue a global task on the timer task
-            // source given global to signal abort given signal and a new
-            // "TimeoutError" DOMException.") instead of
-            // dispatching the placeholder callback.  The signal's
-            // `reason` becomes `DOMException("TimeoutError")`.  The entry is
-            // installed as `current_timer` for the dispatch (lifetime: the
-            // canonical statement at the user-callback install below).  The `is_empty` guard
-            // skips the hash computation on the common case (every
-            // setTimeout fire).
-            #[cfg(feature = "engine")]
-            if let Some(signal_id) = (!self.pending_timeout_signals.is_empty())
-                .then(|| self.pending_timeout_signals.remove(&entry.id))
-                .flatten()
-            {
-                self.active_timer_ids.remove(&entry.id);
-                debug_assert!(
-                    self.current_timer.is_none(),
-                    "drain_timers is not re-entrant: current_timer already occupied"
-                );
-                self.current_timer = Some(entry);
-                let timeout_name = self.well_known.dom_exc_timeout_error;
-                let reason = self.build_dom_exception(timeout_name, "signal timed out");
-                let fire_result =
-                    super::host::abort::internal_abort_signal(self, signal_id, reason);
-                let _ = self.current_timer.take();
-                if let Err(e) = fire_result {
-                    self.write_to_console(&format!(
-                        "timeout signal abort {} threw: {e}",
-                        signal_id.0
-                    ));
-                }
-                // Same per-fire checkpoint as a user callback: the abort
-                // dispatch ran JS (the signal's `abort` listeners), so settle
-                // their queued tasks / reactions before the next ready timer —
-                // otherwise a same-tick `setTimeout` would run before an abort
-                // listener's `postMessage` is delivered.
-                self.drain_timer_fire_checkpoint();
-                // `AbortSignal.timeout` is an internal fire, not a user
-                // setTimeout callback — excluded from the returned results.
-                // One-shot — no re-arm; jump to the top of the loop.
-                continue;
-            }
+            };
             // Canonical statement of the `current_timer` lifetime.  Install
             // the popped entry as a GC root before invoking user code — the
             // callback can allocate arbitrarily and trigger a collection,
-            // and without this slot `entry.callback` + `entry.args` would
+            // and without this slot `function` + `args` would
             // only be held in a Rust local (the heap copy was removed by
             // `pop`).  On this user-callback path the entry is held from
             // before the call, through the per-fire checkpoint (which runs
             // JS — microtasks / tasks / CE reactions — and may collect while
             // an interval's callback / args are reachable only through this
             // entry), until the re-arm / active-set decision below takes
-            // it.  The `AbortSignal.timeout` path above takes it before its
-            // checkpoint instead (one-shot, unused afterwards).
+            // it.
             let timer_id = entry.id;
             debug_assert!(
                 self.current_timer.is_none(),
                 "drain_timers is not re-entrant: current_timer already occupied"
             );
             self.current_timer = Some(entry);
-            let fire_result = self.fire_current_timer().map_err(|e| {
+            let fire_result = self.fire_current_timer(callback, &args).map_err(|e| {
                 let text = self.exception_text(&e);
                 self.write_to_console(&format!("timer callback {timer_id} threw: {text}"));
                 text
@@ -452,16 +420,13 @@ impl VmInner {
             // this one re-check — same observable result, no further fire.  We keep the
             // monotonic `deadline + repeat` cadence so callbacks don't
             // drift with their own duration.
-            if let Some(repeat) = entry.repeat {
+            if let Some(repeat) = repeat {
                 if self.cancelled_timers.remove(&entry.id) {
                     self.active_timer_ids.remove(&entry.id);
                 } else {
                     self.timer_queue.push(TimerEntry {
-                        id: entry.id,
                         deadline: entry.deadline + repeat,
-                        callback: entry.callback,
-                        repeat: Some(repeat),
-                        args: entry.args,
+                        ..entry
                     });
                 }
             } else {
@@ -476,20 +441,32 @@ impl VmInner {
         results
     }
 
+    /// DOM §3.2 static timeout(milliseconds), step 3.1. Keep the
+    /// registration rooted across exception allocation and listener dispatch.
+    #[cfg(feature = "engine")]
+    fn fire_timeout_signal(&mut self, id: u32) {
+        let Some(&signal_id) = self.pending_timeout_signals.get(&id) else {
+            debug_assert!(false, "missing timeout signal registration");
+            return;
+        };
+        let reason =
+            self.build_dom_exception(self.well_known.dom_exc_timeout_error, "signal timed out");
+        let result = super::host::abort::internal_abort_signal(self, signal_id, reason);
+        self.pending_timeout_signals.remove(&id);
+        if let Err(e) = result {
+            self.write_to_console(&format!("timeout signal abort {} threw: {e}", signal_id.0));
+        }
+        // Settle listener tasks before the next ready timer. Internal
+        // operations contribute no user callback result.
+        self.drain_timer_fire_checkpoint();
+    }
+
     /// Invoke the callback of `self.current_timer` with the caller-stored
     /// args, through [`Self::invoke_callback`], so its microtasks have run when
     /// this returns; the callee's `this` is `globalThis`
-    /// per WHATWG §8.7 step 13.1.  Reads the callback/args out of the
-    /// GC-rooted `current_timer` slot; the `Vec<JsValue>` is cloned because
-    /// the call borrows `self` mutably and the slot must remain populated
-    /// so a GC triggered by the user callback or its microtasks still sees the
-    /// args as live.
-    fn fire_current_timer(&mut self) -> Result<(), VmError> {
-        let Some(entry) = self.current_timer.as_ref() else {
-            return Ok(());
-        };
-        let callback = entry.callback;
-        let args = entry.args.clone();
+    /// per WHATWG §8.7 step 13.1. The caller clones the arguments
+    /// so the original vector stays in the GC-rooted slot during JS.
+    fn fire_current_timer(&mut self, callback: ObjectId, args: &[JsValue]) -> Result<(), VmError> {
         // Sanity: if the callback object was GC'd (shouldn't happen —
         // `current_timer` keeps it marked), bail quietly.
         let still_callable = {
@@ -503,7 +480,7 @@ impl VmInner {
             return Ok(());
         }
         let this = JsValue::Object(self.global_object);
-        self.invoke_callback(callback, this, &args, |_, v| Ok(v))
+        self.invoke_callback(callback, this, args, |_, v| Ok(v))
             .map(|_| ())
     }
 }
