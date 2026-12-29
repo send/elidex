@@ -350,39 +350,24 @@ pub(crate) fn layout_styled_context(
         !skipped
     });
     if items.iter().any(InlineItem::joins_line) {
-        packer.joined = pack::joined_widths(&pack_items, &items, font_db, flow_align.axis);
+        packer.joined =
+            pack::joined_widths(&pack_items, &items, font_db, flow_align.axis, is_vertical);
     }
     let mut remaining = pack_items.as_slice();
     packer.reserve_lookahead(remaining);
-    if let Some(frame) = floats.filter(|frame| frame.active(containing_inline_size)) {
-        packer.pack_beside_floats(
-            remaining,
-            &items,
-            dom,
-            font_db,
-            frame,
-            is_vertical,
-            frag_constraint.is_some().then_some(&mut placements),
-        );
-    } else {
-        while let Some(pi) = remaining.first() {
-            let (index, start) = pi.source();
-            let consumed = packer.pack(
-                remaining,
-                &items,
-                dom,
-                font_db,
-                containing_inline_size,
-                is_vertical,
-                None,
-            );
-            remaining = &remaining[consumed..];
-            if frag_constraint.is_some() {
-                placements.push((packer.placed_line, index, start));
-            }
+    let space = pack::beside::Space {
+        width: containing_inline_size,
+        frame: floats.filter(|frame| frame.active(containing_inline_size)),
+    };
+    while let Some(pi) = remaining.first() {
+        let (index, start) = pi.source();
+        let consumed = packer.pack(remaining, &items, dom, font_db, space, is_vertical);
+        remaining = &remaining[consumed..];
+        if frag_constraint.is_some() {
+            placements.push((packer.placed_line, index, start));
         }
-        packer.finish();
     }
+    packer.finish(space);
 
     let line_count = packer.line_boxes.len();
 

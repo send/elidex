@@ -949,6 +949,8 @@ fn line_band_empty_fragment_replays_then_consumes_each_run_once() {
             Some(&frag),
             (i != 2).then(|| FloatFrame::new(&ctx)),
         );
+        let atoms=dom.output::<InlineFlow>(key).map_or(0,|flow|flow.fragments.iter().flat_map(|f|&f.lines).flat_map(|l|&l.runs).filter(|r|matches!(r,elidex_ecs::InlineFlowRun::AtomicBox{entity,..} if *entity==atom)).count());
+        assert_eq!(atoms, usize::from(i == 2));
         progress = run.continuation;
         if i == 0 {
             assert_eq!(

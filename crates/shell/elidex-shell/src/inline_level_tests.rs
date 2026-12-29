@@ -688,3 +688,37 @@ fn float_beside_lines_reports_the_same_end_in_a_normal_child() {
         assert_near(rect(&p, "box").size.height, 48.);
     }
 }
+
+#[test]
+fn float_beside_lines_measures_only_the_available_width_from_the_first_word() {
+    use std::fmt::Write;
+    let mut words = String::new();
+    for n in 0..40 {
+        write!(words, "{n:09} ").unwrap();
+    }
+    let render = |width: usize, float: usize| {
+        let p=page(&format!("<div><i></i><section id='box'>{words}</section></div>"),
+            &format!("div {{width:{width}px;font-family:monospace,Arial,Liberation Sans,DejaVu Sans,Noto Sans;font-size:16px;line-height:20px}}
+             i {{float:left;width:{float}px;height:200px}}"));
+        let lengths: Vec<_> = p
+            .display_list
+            .ungrouped_items()
+            .filter_map(|item| match item {
+                DisplayItem::Text { glyphs, .. } => Some(glyphs.len()),
+                _ => None,
+            })
+            .collect();
+        assert!(lengths[0] > 80);
+        (lengths, rect(&p, "box").size.height)
+    };
+    assert_eq!(render(3840, 2880), render(960, 0));
+}
+
+#[test]
+fn float_beside_lines_includes_the_height_of_a_joined_atomic() {
+    let p=page("<div><header></header><i></i><section><span id='small'></span><span id='tall'></span></section></div>",
+        "div {width:100px} header {height:20px} section {margin-top:-20px;white-space:nowrap}
+        i {float:left;width:70px;height:32px} span {width:25px;height:16px} #tall {height:32px}");
+    assert_eq!(rect(&p, "small").origin, Point::new(0., 52.));
+    assert_eq!(rect(&p, "tall").origin, Point::new(25., 52.));
+}

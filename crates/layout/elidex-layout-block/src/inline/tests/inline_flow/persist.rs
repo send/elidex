@@ -329,9 +329,9 @@ fn long_line_shapes_linear_bytes() {
 }
 
 #[test]
-fn line_band_retries_share_text_budget_and_atomic_measurement() {
+fn line_band_descent_never_repeats_a_step_or_measurement() {
     use crate::block::float::{FloatContext, FloatFrame};
-    use crate::inline::{atomic::ATOMIC_LAYOUTS, measure::PACK_BYTES, pack::beside::TRIALS};
+    use crate::inline::{atomic::ATOMIC_LAYOUTS, measure::PACK_BYTES, pack::beside::TOTALS};
     use std::cell::{Cell, RefCell};
     const STEPS: usize = 8;
     let db = FontDatabase::from_fixture(include_bytes!(
@@ -366,6 +366,7 @@ fn line_band_retries_share_text_budget_and_atomic_measurement() {
     assert!(dom.append_child(parent, key));
     let ctx = RefCell::new(FloatContext::default());
     let frame = FloatFrame::new(&ctx);
+    let mut ordinary = None;
     for stair in [false, true] {
         if stair {
             for y in 0..STEPS {
@@ -378,7 +379,7 @@ fn line_band_retries_share_text_budget_and_atomic_measurement() {
                 );
             }
         }
-        TRIALS.with(|n| n.set((0, 0, 0)));
+        TOTALS.with(|n| n.set((0, 0, 0)));
         PACK_BYTES.with(|n| n.set(0));
         ATOMIC_LAYOUTS.with(|n| n.set(0));
         let result = crate::inline::layout_with_floats(
@@ -394,16 +395,69 @@ fn line_band_retries_share_text_budget_and_atomic_measurement() {
             None,
             Some(frame),
         );
-        let (lines, tries, bytes) = TRIALS.with(Cell::get);
+        let (lines, steps, drops) = TOTALS.with(Cell::get);
         assert_eq!(ATOMIC_LAYOUTS.with(Cell::get), 1);
-        if stair {
-            assert_eq!(lines, result.line_count);
-            assert!(tries >= lines + STEPS);
-            assert!(tries <= lines * (STEPS + 1).pow(2) * (text.chars().count() + 2));
-            assert!(bytes <= 8 * text.len());
-            assert!(PACK_BYTES.with(Cell::get) <= bytes + text.len());
-        } else {
-            assert_eq!((lines, tries, bytes), (0, 0, 0));
-        }
+        assert_eq!(lines, result.line_count);
+        assert_eq!(drops, if stair { STEPS } else { 0 });
+        let observed = (lines, steps, PACK_BYTES.with(Cell::get));
+        assert_eq!(observed, *ordinary.get_or_insert(observed));
     }
+}
+
+#[test]
+fn line_band_staircase_takes_at_most_two_steps_per_box() {
+    use crate::block::float::{FloatContext, FloatFrame};
+    use crate::inline::pack::beside::TOTALS;
+    use std::cell::RefCell;
+    const W: u16 = 64;
+    let width = f32::from(W);
+    let db = FontDatabase::from_fixtures(&[], "");
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+    dom.world_mut()
+        .insert_one(parent, ComputedStyle::default())
+        .unwrap();
+    let mut children = Vec::new();
+    for i in 0..W {
+        let atom = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.world_mut()
+            .insert_one(
+                atom,
+                ComputedStyle {
+                    display: Display::InlineBlock,
+                    width: Dimension::Length(1.),
+                    height: Dimension::Length(if i == 0 { 16. } else { 20. + f64::from(i) }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(dom.append_child(parent, atom));
+        children.push(atom);
+    }
+    let ctx = RefCell::new(FloatContext::default());
+    ctx.borrow_mut().place_float(
+        elidex_plugin::Float::Left,
+        width - 1.,
+        10000.,
+        20.,
+        [0., width],
+    );
+    TOTALS.set((0, 0, 0));
+    let result = crate::inline::layout_with_floats(
+        &mut dom,
+        &children,
+        width,
+        Some(width),
+        parent,
+        None,
+        None,
+        Point::ZERO,
+        &env(&db),
+        None,
+        Some(FloatFrame::new(&ctx)),
+    );
+    assert_eq!(result.line_count, usize::from(W));
+    let (lines, steps, drops) = TOTALS.get();
+    assert_eq!((lines, drops), (usize::from(W), 0));
+    assert!(steps <= 2 * usize::from(W));
 }

@@ -56,6 +56,12 @@ impl PackItem {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::inline) struct Joined {
+    pub width: Option<f32>,
+    pub height: f32,
+}
+
 /// For each item, the width that must fit after it because no line can start there: up to the
 /// next place where one can, without the white space that the end of the line removes (CSS
 /// Text 3 §4.1.2). `None` if a line can end after the item.
@@ -64,9 +70,10 @@ pub(in crate::inline) fn joined_widths(
     items: &[InlineItem],
     font_db: &FontDatabase,
     axis: ShapeAxis,
-) -> Vec<Option<f32>> {
+    vertical: bool,
+) -> Vec<Option<Joined>> {
     let mut joined = vec![None; items.len()];
-    let mut next: Option<f32> = None;
+    let mut next: Option<Joined> = None;
     for chunk in pieces.chunk_by(|a, b| a.source().0 == b.source().0).rev() {
         let index = chunk[0].source().0;
         let forced = Some(BreakOpportunity::Mandatory);
@@ -80,19 +87,36 @@ pub(in crate::inline) fn joined_widths(
         if items[index].can_start_line() || index == pieces[0].source().0 {
             continue;
         }
-        let (full, trimmed) = match (&items[index], &chunk[0]) {
+        let ((full, trimmed), height) = match (&items[index], &chunk[0]) {
             (InlineItem::Text(run), PackItem::Text { text, .. }) => {
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
-                measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis)
+                (
+                    measure_segment_widths(font_db, &params, trim_mandatory_break(text), axis),
+                    if vertical {
+                        run.font_size
+                    } else {
+                        run.line_height
+                    },
+                )
             }
-            (InlineItem::Atomic { inline_size, .. }, _) => (*inline_size, *inline_size),
+            (
+                InlineItem::Atomic {
+                    inline_size,
+                    block_size,
+                    ..
+                },
+                _,
+            ) => ((*inline_size, *inline_size), *block_size),
             _ => continue,
         };
         // Only the first piece joins. White space alone at the end adds nothing.
         let rest = joined[index].filter(|_| chunk.len() == 1);
         let last = (trimmed != 0.0).then_some(trimmed);
-        next = rest.map(|rest| full + rest).or(last);
+        next = Some(Joined {
+            width: rest.and_then(|r| r.width).map(|w| full + w).or(last),
+            height: height.max(rest.map_or(0., |r| r.height)),
+        });
     }
     joined
 }
