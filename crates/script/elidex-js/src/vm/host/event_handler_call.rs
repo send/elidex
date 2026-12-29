@@ -17,7 +17,7 @@ impl VmInner {
     ) -> Result<(), VmError> {
         let this = JsValue::Object(current);
         if !is_handler {
-            // DOM §2.9 inner invoke 2.13, Web IDL §3.12 call a user
+            // DOM §2.9 inner invoke 2.13, Web IDL §3.11 call a user
             // object's operation steps 8–12. A callable wins even if it
             // also defines handleEvent. Otherwise Get runs on every delivery.
             return self

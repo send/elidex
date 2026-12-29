@@ -108,7 +108,7 @@ impl VmInner {
     }
 
     /// Web IDL "invoke a callback function" / "call a user object's operation"
-    /// as far as running it goes (§3.12): the call, `convert`, then "clean up
+    /// as far as running it goes (§§3.12 and 3.11 respectively): the call, `convert`, then "clean up
     /// after running script" (HTML §8.1.4.4), which performs a microtask
     /// checkpoint if the JavaScript execution context stack is empty.
     ///
@@ -137,7 +137,7 @@ impl VmInner {
         })
     }
 
-    /// Web IDL §3.12: the cleanup covers abrupt completion during operation
+    /// Web IDL §3.11 step 14 and §3.12: the cleanup covers abrupt completion during operation
     /// lookup as well as during the call and return conversion.
     #[cfg(any(test, feature = "engine"))]
     pub(crate) fn with_callback_cleanup(

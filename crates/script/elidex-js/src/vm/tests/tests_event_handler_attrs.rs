@@ -671,3 +671,27 @@ fn object_listener_removal_and_callable_precedence() {
         );
     });
 }
+
+#[test]
+fn object_listener_abort_removes_only_the_capture_registration() {
+    with_el(|vm| {
+        assert_eq!(
+            eval_str(
+                vm,
+                r"
+            let n = 0;
+            const c = new AbortController();
+            const obj = {handleEvent() { n++; }};
+            window.addEventListener('x', obj);
+            window.addEventListener('x', obj, {capture:true, signal:c.signal});
+            window.dispatchEvent(new Event('x'));
+            const before = n;
+            c.abort();
+            window.dispatchEvent(new Event('x'));
+            [before,n].join(',')
+        "
+            ),
+            "2,3"
+        );
+    });
+}

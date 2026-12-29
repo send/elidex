@@ -118,6 +118,7 @@ pub(super) fn native_event_target_add_event_listener(
         return Ok(JsValue::Undefined);
     };
 
+    // Web IDL §3.2.16 (#js-callback-interface): any object can implement EventListener.
     // Null returns before converting type or reading options (#11-eventtarget-listener-argument-conversion-order).
     let callback_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let listener_obj_id = match callback_arg {
