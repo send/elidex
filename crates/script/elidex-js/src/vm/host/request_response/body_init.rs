@@ -131,3 +131,23 @@ impl BodyInit {
         }
     }
 }
+
+#[test]
+fn non_fetch_body_init_converts_a_stream_to_text_once() {
+    let mut vm = crate::vm::Vm::new();
+    vm.eval(
+        r"
+        globalThis.stream = new ReadableStream();
+        globalThis.reads = 0;
+        stream.toString = () => { reads++; return 'stream body'; };
+        ",
+    )
+    .unwrap();
+    let stream = vm.get_global("stream").unwrap();
+    let mut ctx = NativeContext::new_call(&mut vm.inner);
+    let Some(BodyInit::Text(text)) = BodyInit::convert(&mut ctx, stream).unwrap() else {
+        panic!("expected the USVString arm");
+    };
+    assert_eq!(ctx.vm.strings.get_utf8(text), "stream body");
+    assert_eq!(vm.get_global("reads"), Some(JsValue::Number(1.0)));
+}
