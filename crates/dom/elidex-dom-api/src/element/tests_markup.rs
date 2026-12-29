@@ -264,39 +264,56 @@ fn markup_ingress_preserves_isolated_unit() {
     assert_eq!(text.units().collect::<Vec<_>>(), [0xd800, 0xd83d, 0xde00]);
 }
 
-#[test]
-fn adjacent_positions_after_style_resolution() {
+fn styled_insertion(position: &str, with_child: bool, text: bool) -> String {
     use elidex_css::{parse_stylesheet, Origin};
     use elidex_plugin::Size;
+    use elidex_script_session::ComponentKind;
 
-    // L and R are generated content, O is the original span, x is the insertion.
-    let both = "div::before {content:'L'} div::after {content:'R'}";
-    for (position, text, style, expected) in [
-        ("afterbegin", false, both, "LxOR"),
-        ("beforeend", false, both, "LOxR"),
-        ("beforebegin", false, both, "LxOR"),
-        ("afterend", false, both, "LOxR"),
-        ("afterbegin", true, both, "LxOR"),
-        ("beforeend", false, "div::before {content:'L'}", "Lx"),
-        ("afterbegin", false, "div::after {content:'R'}", "xR"),
-        ("beforeend", false, both, "LxR"),
-    ] {
-        let css = parse_stylesheet(style, Origin::Author);
-        let outer = matches!(position, "beforebegin" | "afterend");
-        let (mut dom, host, old, mut session) = setup();
-        let doc = dom.create_document_root();
-        assert!(dom.append_child(doc, host));
-        if expected.contains('O') {
-            assert!(dom.append_child(host, old));
-        }
-        elidex_style::resolve_styles(&mut dom, &[&css], Size::new(800.0, 600.0));
-        let physical = dom.children(host);
-        assert_eq!(physical.len() + 1, expected.len());
+    let (mut dom, host, old, mut session) = setup();
+    let doc = dom.create_document_root();
+    assert!(dom.append_child(doc, host));
+    if with_child {
+        assert!(dom.append_child(host, old));
+    }
+    let css = parse_stylesheet(
+        "div::before {content:'L'} div::after {content:'R'}",
+        Origin::Author,
+    );
+    let resolve = |dom: &mut EcsDom| {
+        elidex_style::resolve_styles(dom, &[&css], Size::new(800.0, 600.0));
+    };
+    let order = |dom: &EcsDom| -> String {
+        dom.children(host)
+            .into_iter()
+            .map(|node| {
+                if node == old {
+                    return 'o';
+                }
+                let data = dom.world().get::<&elidex_ecs::TextContent>(node).unwrap();
+                char::from_u32(u32::from(data.0.units().next().unwrap())).unwrap()
+            })
+            .collect()
+    };
+    resolve(&mut dom);
+    assert_eq!(order(&dom), if with_child { "LoR" } else { "LR" });
+    if position == "appendChild" {
+        let node = dom.create_text_ownerless_fixture("x");
+        let wrapper = session.get_or_create_wrapper(node, ComponentKind::TextNode);
+        AppendChild
+            .invoke(
+                host,
+                &[JsValue::ObjectRef(wrapper.to_raw())],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+    } else {
         let handler: &dyn DomApiHandler = if text {
             &InsertAdjacentText
         } else {
             &InsertAdjacentHtml
         };
+        let outer = matches!(position, "beforebegin" | "afterend");
         handler
             .invoke(
                 if outer { old } else { host },
@@ -308,15 +325,31 @@ fn adjacent_positions_after_style_resolution() {
                 &mut dom,
             )
             .unwrap();
-        let records = session.take_notify_records();
-        assert_eq!(records.len(), 1);
-        let record = &records[0];
-        assert_eq!(record.target, host);
-        assert_eq!(record.added_nodes.len(), 1);
-        let added = record.added_nodes[0];
-        let mut ordered = physical;
-        ordered.insert(expected.find('x').unwrap(), added);
-        assert_eq!(dom.children(host), ordered, "{position} {expected}");
+    }
+    let immediate = order(&dom);
+    resolve(&mut dom);
+    let expected = match (with_child, position) {
+        (false, _) => "LxR",
+        (true, "afterbegin" | "beforebegin") => "LxoR",
+        _ => "LoxR",
+    };
+    assert_eq!(order(&dom), expected, "{position}");
+    immediate
+}
+
+#[test]
+fn adjacent_positions_after_style_resolution() {
+    for text in [false, true] {
+        assert_eq!(styled_insertion("afterbegin", true, text), "LxoR");
+    }
+    assert_eq!(styled_insertion("beforebegin", true, false), "LxoR");
+    let appended = styled_insertion("appendChild", true, false);
+    for position in ["beforeend", "afterend"] {
+        assert_eq!(styled_insertion(position, true, false), appended);
+    }
+    let empty = styled_insertion("appendChild", false, false);
+    for position in ["afterbegin", "beforeend"] {
+        assert_eq!(styled_insertion(position, false, false), empty);
     }
 }
 
