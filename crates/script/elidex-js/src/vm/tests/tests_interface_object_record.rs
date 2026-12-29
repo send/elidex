@@ -317,6 +317,8 @@ fn check(realm: Realm, files: [(&str, &str); 2]) {
     let renew = std::env::var(RENEW).is_ok_and(|value| value == "1");
     let mut failures = Vec::new();
     for ((file, pinned), actual) in files.into_iter().zip([facts, order]) {
+        // A checkout on Windows can turn the line ends into CRLF.
+        let pinned = pinned.replace("\r\n", "\n");
         if pinned == actual {
             continue;
         }
@@ -329,7 +331,7 @@ fn check(realm: Realm, files: [(&str, &str); 2]) {
             std::fs::write(&path, &actual).expect("write the record");
             failures.push(format!("{file}: written, run again without {RENEW}"));
         } else {
-            failures.push(format!("{file}:\n{}", difference(pinned, &actual)));
+            failures.push(format!("{file}:\n{}", difference(&pinned, &actual)));
         }
     }
     assert!(
