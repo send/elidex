@@ -27,7 +27,7 @@ fn header<'a>(request: &'a str, name: &str) -> Vec<&'a str> {
 async fn range_overrides_internal_encoding_on_each_redirect_hop() {
     for (range, explicit, expected) in [
         (false, false, "gzip, deflate"),
-        (false, true, "deflate"),
+        (false, true, "deflate, gzip"),
         (true, false, "identity"),
         (true, true, "identity"),
     ] {
@@ -44,11 +44,11 @@ async fn range_overrides_internal_encoding_on_each_redirect_hop() {
         }
         if range {
             request.headers.push(("RaNgE".into(), "bytes=0-".into()));
-            if explicit {
-                request
-                    .headers
-                    .push(("accept-encoding".into(), "gzip".into()));
-            }
+        }
+        if explicit {
+            request
+                .headers
+                .push(("accept-encoding".into(), "gzip".into()));
         }
         let result = test_client().send(request).await.unwrap();
         assert_eq!(result.body, "hello");
@@ -129,5 +129,22 @@ async fn broken_gzip_prevents_redirect_and_preflight_follow_up() {
                 assert_eq!(header(&requests[1], "accept-encoding"), ["identity"]);
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn invalid_gzip_prefix_prevents_redirect_and_preflight_follow_up() {
+    for (method, status, first) in [("GET", "302 Found", "GET "), ("PUT", "200 OK", "OPTIONS ")] {
+        let head = format!("HTTP/1.1 {status}\r\nLocation: /next\r\nAccess-Control-Allow-Origin: http://example.com\r\nAccess-Control-Allow-Methods: PUT\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad");
+        let (port, recorded) = spawn_scripted_server(vec![
+            head.into_bytes(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        ])
+        .await;
+        let response = test_client().send(cors_request(method, port, vec![])).await;
+        assert!(matches!(response, Err(e) if e.kind == NetErrorKind::Other));
+        let requests = recorded.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with(first));
     }
 }

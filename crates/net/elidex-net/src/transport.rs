@@ -349,8 +349,19 @@ impl HttpTransport {
         let range = has_header("range");
         if range {
             builder = builder.header(http::header::ACCEPT_ENCODING, "identity");
-        } else if !has_header("accept-encoding") {
-            builder = builder.header(http::header::ACCEPT_ENCODING, coding::accept_encoding());
+        } else {
+            // RFC 9110 §5.2: combine repeated list fields in received order.
+            let explicit = request
+                .headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>();
+            if explicit.is_empty() {
+                builder = builder.header(http::header::ACCEPT_ENCODING, coding::accept_encoding());
+            } else {
+                builder = builder.header(http::header::ACCEPT_ENCODING, explicit.join(", "));
+            }
         }
 
         // Set User-Agent if not already present
@@ -364,7 +375,7 @@ impl HttpTransport {
             builder = builder.header(http::header::CONTENT_LENGTH, request.body.len());
         }
         for (name, value) in &request.headers {
-            if range && name.eq_ignore_ascii_case("accept-encoding") {
+            if name.eq_ignore_ascii_case("accept-encoding") {
                 continue;
             }
             if !name.eq_ignore_ascii_case("content-length")

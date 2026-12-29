@@ -19,7 +19,7 @@ const SCRIPT: &[u8] = b"self.onfetch=e=>e.respondWith(fetch(e.request.url).catch
 }));";
 const JSON: &[u8] = br#"{"n":7}"#;
 
-fn serve(paths: &[&'static str]) -> (url::Url, JoinHandle<()>) {
+fn serve(paths: &[&'static str]) -> (url::Url, elidex_net::coding_fixture::Peer) {
     serve_gzip(
         paths
             .iter()
