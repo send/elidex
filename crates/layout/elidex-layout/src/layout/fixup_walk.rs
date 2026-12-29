@@ -326,7 +326,7 @@ fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
 
 #[cfg(test)]
 mod item_tests {
-    use super::items;
+    use super::{dispatch_children, Task, Visit};
     use elidex_ecs::{Attributes, EcsDom, PseudoElementMarker, ShadowRootMode};
     use elidex_layout_block::items::item_children;
     use elidex_plugin::{ComputedStyle, Display, Position};
@@ -373,7 +373,24 @@ mod item_tests {
             let children = item_children(&dom, host);
             assert_eq!(children, [a, before, b]);
             let expected = (position != Position::Absolute).then_some(before);
-            assert!(items(&dom, &children).eq(expected));
+            let visit = Visit {
+                entity: host,
+                depth: 1,
+                viewport: true,
+            };
+            for display in [Display::Flex, Display::Grid] {
+                let style = ComputedStyle {
+                    display,
+                    ..Default::default()
+                };
+                let mut next = Vec::new();
+                dispatch_children(&mut dom, visit, &style, &mut next);
+                let dispatched = next.iter().map(|task| match task {
+                    Task::Dispatch(child) => child.entity,
+                    _ => panic!("unexpected task for {display:?}"),
+                });
+                assert!(dispatched.eq(expected), "{display:?}, {position:?}");
+            }
         }
     }
 }
