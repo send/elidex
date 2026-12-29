@@ -32,6 +32,7 @@ members = [
     "crates/api/elidex-api-sw",
     "crates/api/elidex-api-fetch",
     "crates/api/elidex-api-ws",
+    "crates/api/elidex-api-xhr",
     "crates/api/elidex-api-canvas",
     "crates/dom/elidex-custom-elements",
     "crates/dom/elidex-indexeddb",
