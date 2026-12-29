@@ -220,7 +220,7 @@ pub(super) fn native_document_import_node(
             VmError::dom_exception(ctx.vm.well_known.dom_exc_not_supported_error, message.to_owned())
         })?;
     match result {
-        ImportNode::Attribute => super::attr_proto::import_attr(ctx, args[0], doc),
+        ImportNode::Attribute => super::attr_proto::copy_attr(ctx, args[0], Some(doc)),
         ImportNode::Tree(cloned) => {
             ctx.vm.drain_notify_records();
             Ok(JsValue::Object(ctx.vm.create_element_wrapper(cloned)))

@@ -66,6 +66,10 @@ pub(super) fn native_node_is_same_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Same)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
@@ -87,9 +91,6 @@ pub(super) fn native_node_get_root_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Null);
-    };
     // WebIDL treats a non-object argument as a zero-filled
     // dictionary — primitive / null / undefined all yield defaults.
     // Extract `options.composed` at the boundary so the handler sees a
@@ -102,6 +103,12 @@ pub(super) fn native_node_get_root_node(
             super::super::coerce::to_boolean(ctx.vm, v)
         }
         _ => false,
+    };
+    if super::attr_proto::is_attr(ctx, this) {
+        return Ok(this);
+    }
+    let Some(entity) = entity_from_this(ctx, this) else {
+        return Ok(JsValue::Null);
     };
     super::dom_bridge::invoke_dom_api(ctx, "getRootNode", entity, &[JsValue::Boolean(composed)])
 }
@@ -129,6 +136,10 @@ pub(super) fn native_node_compare_document_position(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Position)? {
+        return Ok(value);
+    }
     use elidex_ecs::{
         DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC,
         DOCUMENT_POSITION_PRECEDING,
@@ -160,6 +171,10 @@ pub(super) fn native_node_is_equal_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Equal)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
@@ -213,6 +228,9 @@ pub(super) fn native_node_clone_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::copy_attr(ctx, this, None);
+    }
     let Some(src) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };

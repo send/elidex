@@ -254,3 +254,42 @@ fn import_node_owner_document_checks_receiver_before_unbound_fallback() {
         );
     });
 }
+
+#[test]
+fn import_node_attribute_relations_and_cloning() {
+    with_page(|vm| {
+        let result = eval_str(
+            vm,
+            r"
+            const e=document.createElement('div'), child=document.createElement('i');
+            e.appendChild(child);
+            e.setAttribute('x','a'); e.setAttribute('y','a');
+            const a=e.getAttributeNode('x'), b=e.getAttributeNode('y');
+            const c=a.cloneNode(true), d=document.cloneNode(false), f=d.importNode(a);
+            const g=f.cloneNode();
+            const check=[
+                a.getRootNode({composed:true})===a, c.getRootNode()===c,
+                a.isSameNode(a),a.isEqualNode(a),a.contains(a),
+                !a.contains(null), !a.contains(e),!e.contains(a),
+                !a.isSameNode(c),!a.isEqualNode(b),!a.isEqualNode(e),!e.isEqualNode(a),!e.isSameNode(a),
+                c.ownerDocument===document,c.ownerElement===null,c.isEqualNode(a),
+                g.ownerDocument===d,g.ownerElement===null,g.isEqualNode(a),g!==f
+            ];
+            c.value='changed';
+            check.push(!a.isEqualNode(c),a.value==='a');
+            [check.every(Boolean),a.compareDocumentPosition(a),
+             a.compareDocumentPosition(b),b.compareDocumentPosition(a),
+             e.compareDocumentPosition(a),a.compareDocumentPosition(e),
+             child.compareDocumentPosition(a),a.compareDocumentPosition(child),
+             (c.compareDocumentPosition(g)&33)===33,
+             (c.compareDocumentPosition(g)^g.compareDocumentPosition(c))===6,
+             T(()=>a.contains({})),T(()=>a.compareDocumentPosition(null)),
+             T(()=>a.getRootNode({get composed(){throw new RangeError();}}))].join('|')
+        ",
+        );
+        assert_eq!(
+            result,
+            "true|0|36|34|20|10|2|4|true|true|throws:TypeError|throws:TypeError|throws:RangeError"
+        );
+    });
+}

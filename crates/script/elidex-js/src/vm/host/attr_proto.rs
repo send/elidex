@@ -275,33 +275,35 @@ pub(super) fn native_attr_get_owner_document(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let binding = require_attr_receiver(ctx, this, "ownerDocument")?.1.binding;
-    let document = ctx.host_if_bound().and_then(|host| match binding {
+    let document = attr_document(ctx, binding);
+    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, document))
+}
+
+fn attr_document(ctx: &mut NativeContext<'_>, binding: AttrBinding) -> Option<Entity> {
+    ctx.host_if_bound().and_then(|host| match binding {
         AttrBinding::Live(owner) => host.dom().node_document(owner),
         AttrBinding::Detached { document, .. } => {
             document.and_then(|doc| host.dom().node_document(doc))
         }
-    });
-    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, document))
+    })
 }
 
 /// DOM §4.4, clone a single node, attribute branch. Read after conversion.
-pub(super) fn import_attr(
+pub(super) fn copy_attr(
     ctx: &mut NativeContext<'_>,
     source: JsValue,
-    document: Entity,
+    destination: Option<Entity>,
 ) -> Result<JsValue, VmError> {
-    let qualified_name = require_attr_receiver(ctx, source, "importNode")?
-        .1
-        .qualified_name;
+    let state = require_attr_receiver(ctx, source, "clone")?.1;
+    let qualified_name = state.qualified_name;
+    let binding = state.binding;
+    let document = destination.or_else(|| attr_document(ctx, binding));
     let JsValue::String(value) = native_attr_get_value(ctx, source, &[])? else {
         unreachable!()
     };
     Ok(JsValue::Object(ctx.vm.alloc_attr(AttrState {
         qualified_name,
-        binding: AttrBinding::Detached {
-            document: Some(document),
-            value,
-        },
+        binding: AttrBinding::Detached { document, value },
     })))
 }
 
@@ -415,4 +417,108 @@ pub(super) fn native_attr_set_value(
         super::element_attrs::attr_set(ctx, owner, &name_str, new_value);
     }
     Ok(JsValue::Undefined)
+}
+
+/// DOM §4.4. Tree wrappers and attributes can occupy either argument.
+#[derive(Clone, Copy)]
+pub(super) enum Relation {
+    Same,
+    Equal,
+    Contains,
+    Position,
+}
+
+struct NodeInput {
+    id: ObjectId,
+    entity: Option<Entity>,
+    name: Option<StringId>,
+}
+
+impl NodeInput {
+    fn read(ctx: &mut NativeContext<'_>, value: JsValue, method: &str) -> Result<Self, VmError> {
+        let JsValue::Object(id) = value else {
+            return Err(VmError::type_error("Expected Node"));
+        };
+        if let Some(attr) = ctx.vm.attr_states.get(&id) {
+            return Ok(Self {
+                id,
+                entity: attr.owner(),
+                name: Some(attr.qualified_name),
+            });
+        }
+        let node = super::node_proto::require_node_arg(ctx, value, method)?;
+        Ok(Self {
+            id,
+            entity: Some(node),
+            name: None,
+        })
+    }
+
+    fn position(&self, ctx: &mut NativeContext<'_>, other: &Self) -> u32 {
+        use elidex_ecs::{
+            DOCUMENT_POSITION_DISCONNECTED, DOCUMENT_POSITION_FOLLOWING,
+            DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC, DOCUMENT_POSITION_PRECEDING,
+        };
+        if self.id == other.id {
+            return 0;
+        }
+        if let (Some(a), Some(b)) = (self.entity, other.entity) {
+            let left = self.name.map(|name| ctx.vm.strings.dom_string(name));
+            let right = other.name.map(|name| ctx.vm.strings.dom_string(name));
+            if let Some(order) = ctx.host_if_bound().and_then(|host| {
+                elidex_dom_api::node_methods::compare_with_attributes(
+                    host.dom(),
+                    a,
+                    left.as_ref(),
+                    b,
+                    right.as_ref(),
+                )
+            }) {
+                return order;
+            }
+        }
+        DOCUMENT_POSITION_DISCONNECTED
+            | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC
+            | if self.id.0 < other.id.0 {
+                DOCUMENT_POSITION_FOLLOWING
+            } else {
+                DOCUMENT_POSITION_PRECEDING
+            }
+    }
+}
+
+/// Tree-only calls keep their existing handler and unbound behavior.
+pub(super) fn attribute_relation(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    relation: Relation,
+) -> Result<Option<JsValue>, VmError> {
+    let other = args.first().copied().unwrap_or(JsValue::Undefined);
+    if !is_attr(ctx, this) && !is_attr(ctx, other) {
+        return Ok(None);
+    }
+    let method = match relation {
+        Relation::Same => "isSameNode",
+        Relation::Equal => "isEqualNode",
+        Relation::Contains => "contains",
+        Relation::Position => "compareDocumentPosition",
+    };
+    let a = NodeInput::read(ctx, this, method)?;
+    if !matches!(relation, Relation::Position)
+        && matches!(other, JsValue::Null | JsValue::Undefined)
+    {
+        return Ok(Some(JsValue::Boolean(false)));
+    }
+    let b = NodeInput::read(ctx, other, method)?;
+    let result = match relation {
+        Relation::Position => JsValue::Number(f64::from(a.position(ctx, &b))),
+        Relation::Equal if a.name.is_some() && a.name == b.name => {
+            let left = native_attr_get_value(ctx, this, &[])?;
+            let right = native_attr_get_value(ctx, other, &[])?;
+            JsValue::Boolean(left == right)
+        }
+        Relation::Equal | Relation::Same | Relation::Contains => JsValue::Boolean(a.id == b.id),
+    };
+    Ok(Some(result))
 }

@@ -418,3 +418,51 @@ mod normalize_failure {
         assert!(session.take_notify_records().is_empty());
     }
 }
+
+/// DOM §4.4 compareDocumentPosition steps 4–10 for distinct nodes.
+/// An attribute uses its owner for tree order. The caller orders detached
+/// nodes by stable wrapper identity when there is no owner.
+#[must_use]
+pub fn compare_with_attributes(
+    dom: &EcsDom,
+    this: Entity,
+    this_attr: Option<&elidex_plugin::DomString>,
+    other: Entity,
+    other_attr: Option<&elidex_plugin::DomString>,
+) -> Option<u32> {
+    use elidex_ecs::{
+        Attributes, DOCUMENT_POSITION_CONTAINED_BY as BY, DOCUMENT_POSITION_CONTAINS as HAS,
+        DOCUMENT_POSITION_FOLLOWING as AFTER, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC as IMPL,
+        DOCUMENT_POSITION_PRECEDING as BEFORE,
+    };
+    if this == other {
+        return match (this_attr, other_attr) {
+            (Some(a), Some(b)) => {
+                dom.world()
+                    .get::<&Attributes>(this)
+                    .ok()?
+                    .iter()
+                    .find_map(|(name, _)| {
+                        if name == b {
+                            Some(IMPL | BEFORE)
+                        } else if name == a {
+                            Some(IMPL | AFTER)
+                        } else {
+                            None
+                        }
+                    })
+            }
+            (Some(_), None) => Some(HAS | BEFORE),
+            (None, Some(_)) => Some(BY | AFTER),
+            (None, None) => Some(0),
+        };
+    }
+    let mut position = dom.compare_document_position(this, other);
+    if this_attr.is_some() {
+        position &= !BY;
+    }
+    if other_attr.is_some() {
+        position &= !HAS;
+    }
+    Some(position)
+}

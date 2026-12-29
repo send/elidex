@@ -623,6 +623,10 @@ fn native_node_contains(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    use super::attr_proto::{attribute_relation, Relation};
+    if let Some(value) = attribute_relation(ctx, this, args, Relation::Contains)? {
+        return Ok(value);
+    }
     let Some(self_entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
