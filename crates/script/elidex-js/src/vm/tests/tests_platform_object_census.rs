@@ -435,3 +435,4 @@ fn a_platform_object_enumerates_as_an_ordinary_object() {
 mod document_fragment_interface;
 mod event_target;
 mod node_interface;
+mod shadow_root_interface;
