@@ -15,9 +15,13 @@ fn set_current(dom: &mut EcsDom, document: Entity, current: Option<Entity>) -> O
     if let Ok(mut lists) = dom.world().get::<&mut ScriptLists>(document) {
         return std::mem::replace(&mut lists.current, current);
     }
-    let _ = dom
-        .world_mut()
-        .insert_one(document, ScriptLists { current });
+    let _ = dom.world_mut().insert_one(
+        document,
+        ScriptLists {
+            current,
+            ..ScriptLists::default()
+        },
+    );
     None
 }
 

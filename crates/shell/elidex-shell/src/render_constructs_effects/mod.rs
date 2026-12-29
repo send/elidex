@@ -35,9 +35,9 @@ impl Regime {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Entries(Arc<[AtomicUsize; 9]>);
+pub(super) struct Entries(Arc<[AtomicUsize; 10]>);
 impl Entries {
-    fn snapshot(&self) -> [usize; 9] {
+    fn snapshot(&self) -> [usize; 10] {
         std::array::from_fn(|i| self.0[i].load(Ordering::Relaxed))
     }
     pub(super) fn total(&self) -> usize {
@@ -66,6 +66,7 @@ impl MutationDispatcher for EntryCounter {
             MutationEvent::AttributeChange { .. } => 6,
             MutationEvent::SubtreeCreated { .. } => 7,
             MutationEvent::Adopt { .. } => 8,
+            MutationEvent::InsertionFinished { .. } => 9,
         };
         self.counts.0[i].fetch_add(1, Ordering::Relaxed);
         self.inner
