@@ -17,7 +17,7 @@ use std::cell::Cell;
 
 /// Not enough Rust stack is left for the requested work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StackExhausted;
+pub struct StackExhausted;
 
 /// The bytes an entry into the interpreter asks for.  It covers what runs
 /// before the next check, building the error and unwinding to the handler
@@ -33,27 +33,40 @@ const FALLBACK_SPAN: usize = 512 * 1024;
 thread_local! {
     /// The lowest address of this thread's stack; 0 until the first check.
     static LOW: Cell<usize> = const { Cell::new(0) };
+    static OS_LOW: Cell<Option<usize>> = const { Cell::new(None) };
+    static RENDER_LOW: Cell<usize> = const { Cell::new(0) };
 }
 
 /// `Ok` if this thread's stack has room for one more entry into the
 /// interpreter.
+///
+/// # Errors
+/// Returns `StackExhausted` when the interpreter reserve is unavailable.
 #[inline]
-pub(crate) fn ensure_stack() -> Result<(), StackExhausted> {
+pub fn ensure_stack() -> Result<(), StackExhausted> {
     ensure_stack_with_extra(0)
 }
 
 /// Require additional space for work that cannot probe again while recursing.
+///
+/// # Errors
+/// Returns `StackExhausted` when the combined reserve is unavailable.
 #[inline]
-pub(crate) fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
+pub fn ensure_stack_with_extra(extra: usize) -> Result<(), StackExhausted> {
     let low = match LOW.with(Cell::get) {
         0 => init_low(),
         low => low,
     };
-    if stack_pointer().saturating_sub(low) < reserve().saturating_add(extra) {
+    if !fits(stack_pointer(), low, extra) {
         Err(StackExhausted)
     } else {
         Ok(())
     }
+}
+
+#[inline]
+fn fits(pointer: usize, low: usize, extra: usize) -> bool {
+    pointer.saturating_sub(low) >= reserve().saturating_add(extra)
 }
 
 /// An address in the current stack frame.
@@ -77,13 +90,48 @@ fn reserve() -> usize {
     RESERVE
 }
 
-#[cfg(not(test))]
+// A fallback is relative to the first caller. Only an actual OS bound
+// can be shared between script and rendering.
 fn known_low() -> Option<usize> {
-    os_low()
+    #[cfg(any(test, feature = "fixtures"))]
+    if test_seam::unknown() {
+        return None;
+    }
+    OS_LOW.with(|low| {
+        if let Some(address) = low.get() {
+            return Some(address);
+        }
+        let address = os_low()?;
+        low.set(Some(address));
+        Some(address)
+    })
 }
 
-#[cfg(test)]
-use test_seam::known_low;
+/// Available space on the rendering thread, in bytes. On platforms without
+/// a reported bound this is an estimate relative to the first rendering call.
+#[inline]
+#[must_use]
+pub fn rendering_space() -> usize {
+    #[cfg(any(test, feature = "fixtures"))]
+    if let Some(space) = test_seam::rendering_limit() {
+        return space;
+    }
+    let low = match RENDER_LOW.with(Cell::get) {
+        0 => init_render_low(),
+        low => low,
+    };
+    stack_pointer().saturating_sub(low)
+}
+
+#[cold]
+fn init_render_low() -> usize {
+    const RENDER_SPAN: usize = 512 * 1024;
+    let low = known_low()
+        .unwrap_or_else(|| stack_pointer().saturating_sub(RENDER_SPAN))
+        .max(1);
+    RENDER_LOW.with(|cell| cell.set(low));
+    low
+}
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -153,43 +201,72 @@ fn os_low() -> Option<usize> {
 }
 
 /// Overrides for one test thread.
-#[cfg(test)]
-pub(crate) mod test_seam {
+#[cfg(any(test, feature = "fixtures"))]
+pub mod test_seam {
     use std::cell::Cell;
 
     thread_local! {
         static BOUND_UNKNOWN: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub(super) fn known_low() -> Option<usize> {
-        if BOUND_UNKNOWN.with(Cell::get) {
+    pub(super) fn unknown() -> bool {
+        BOUND_UNKNOWN.with(Cell::get)
+    }
+
+    thread_local! {
+        static RENDER:Cell<Option<(usize,usize)>>=const {Cell::new(None)};
+    }
+
+    pub(super) fn rendering_limit() -> Option<usize> {
+        RENDER.with(|cell| {
+            let (left, space) = cell.get()?;
+            if left == 0 {
+                return Some(space);
+            }
+            cell.set(Some((left - 1, space)));
             None
-        } else {
-            super::os_low()
+        })
+    }
+
+    /// Report a fixed remaining space after the first `skip` rendering queries.
+    pub fn with_rendering_space<T>(skip: usize, bytes: usize, f: impl FnOnce() -> T) -> T {
+        struct Restore(Option<(usize, usize)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                RENDER.with(|cell| cell.set(self.0));
+            }
         }
+        let _restore = Restore(RENDER.with(|cell| cell.replace(Some((skip, bytes)))));
+        f()
     }
 
     /// Act as if the OS did not report this thread's stack.  Call it before the
     /// thread's first check.
-    pub(crate) fn forget_bound() {
+    ///
+    /// # Panics
+    /// Panics if the interpreter has already checked the bound.
+    pub fn forget_bound() {
         assert_eq!(super::LOW.with(Cell::get), 0, "the bound is already read");
         BOUND_UNKNOWN.with(|cell| cell.set(true));
     }
 
     /// The address below which this thread's checks fail: the bound plus the
     /// reserve.
-    pub(crate) fn check_line() -> usize {
+    #[must_use]
+    pub fn check_line() -> usize {
         bound() + super::reserve()
     }
 
     /// The bound this thread's checks use.
-    pub(crate) fn bound() -> usize {
+    #[must_use]
+    pub fn bound() -> usize {
         let _ = super::ensure_stack();
         super::LOW.with(Cell::get)
     }
 
     /// The bound the OS reports for this thread.
-    pub(crate) fn os_bound() -> Option<usize> {
+    #[must_use]
+    pub fn os_bound() -> Option<usize> {
         super::os_low()
     }
 }
@@ -204,5 +281,46 @@ mod extra_tests {
             Err(super::StackExhausted)
         );
         assert!(super::ensure_stack().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_consumer_keeps_its_own_estimate() {
+        for script_first in [true, false] {
+            std::thread::spawn(move || {
+                test_seam::forget_bound();
+                if script_first {
+                    assert!(ensure_stack().is_ok());
+                    assert_eq!(RENDER_LOW.with(Cell::get), 0);
+                } else {
+                    assert!(rendering_space() > 0);
+                    assert_eq!(LOW.with(Cell::get), 0);
+                }
+                let script = test_seam::bound();
+                assert!(rendering_space() > 0);
+                assert_eq!(script, test_seam::bound());
+                assert_eq!(test_seam::check_line(), script + 256 * 1024);
+                assert_eq!(OS_LOW.with(Cell::get), None);
+            })
+            .join()
+            .unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    #[test]
+    fn the_last_byte_of_the_reserve_is_available() {
+        let low = 100;
+        let needed = super::reserve();
+        assert!(super::fits(low + needed, low, 0));
+        assert!(!super::fits(low + needed - 1, low, 0));
+        assert!(!super::fits(low + needed, low, 1));
+        assert!(!super::fits(low + needed, low, usize::MAX));
     }
 }

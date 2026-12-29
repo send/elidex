@@ -932,3 +932,31 @@ fn a_frame_after_a_checked_read_hit_is_reused() {
     frame(&mut p, 0, "the frame after the read hit");
     assert!(reusable(&p), "the check keeps the duties of the pass");
 }
+
+#[test]
+fn a_later_pass_with_more_room_revisits_the_layout() {
+    use elidex_stack::test_seam::with_rendering_space;
+    let _off = check_off();
+    let mut p = build_pipeline_interactive("<div id=x>one</div>", "");
+    ready(&mut p, "initial");
+    eval(&mut p, "document.getElementById('x').style.width='47px'");
+    with_rendering_space(0, 0, || {
+        frame(&mut p, 1, "changed");
+        assert!(elidex_layout::partial_layout(&p.dom, p.document));
+        assert!(p.dom.published_screen_generation().is_some());
+        frame(&mut p, 0, "same entry");
+    });
+    frame(&mut p, 1, "more room");
+    assert!(!elidex_layout::partial_layout(&p.dom, p.document));
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_plugin::LayoutBox>(x(&p))
+            .unwrap()
+            .content
+            .size
+            .width,
+        47.
+    );
+    with_rendering_space(0, 0, || frame(&mut p, 0, "keep complete layout"));
+}

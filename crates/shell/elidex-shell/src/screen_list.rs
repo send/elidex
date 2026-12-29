@@ -40,7 +40,8 @@ impl PipelineResult {
 
     pub(super) fn background_current(&self) -> bool {
         self.background_frame.as_ref().is_some_and(|frame| {
-            frame.generated == self.dom.generated_revision()
+            !(frame.selected && elidex_layout::can_extend_layout(&self.dom, self.document))
+                && frame.generated == self.dom.generated_revision()
                 && self
                     .dom
                     .published_screen_generation()
@@ -104,7 +105,8 @@ impl PipelineResult {
         );
         self.display_list = Arc::new(list);
         if self.backgrounds.is_some() {
-            if self.background_current() {
+            if self.background_current() && !elidex_layout::partial_layout(&self.dom, self.document)
+            {
                 return;
             }
             self.background_frame = Some(Box::new(BackgroundFrame {

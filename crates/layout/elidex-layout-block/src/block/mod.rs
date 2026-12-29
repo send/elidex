@@ -25,7 +25,7 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
-use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
+use crate::{sanitize_border, LayoutInput};
 
 pub use children::{flow_child, shift_descendants, stack_block_children, FlowChild, StackResult};
 pub use inline_geometry::{inline_geometry, InlineGeometry};
@@ -328,7 +328,7 @@ pub fn layout_block_inner(
     });
     let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
         size
-    } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
+    } else if children.is_empty() || crate::limit::reached(depth) {
         0.0
     } else if children_are_block(dom, &children) {
         let child_bt_for_stack = input.break_token;

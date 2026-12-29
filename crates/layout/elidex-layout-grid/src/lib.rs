@@ -31,7 +31,7 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
     block::{inline_geometry, AxisSizing, InlineGeometry},
     block_pb, inline_pb, BreakTokenData, EmptyContainerParams, FitTarget, FormattingDispatch,
-    LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
+    LayoutInput, SubgridContext,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyContent,
@@ -190,7 +190,7 @@ pub fn layout_grid(
 
     // Explicit tracks can size a grid even when it has no children.
     let children = elidex_layout_block::items::layout_children(dom, entity, input.placement());
-    if depth >= MAX_LAYOUT_DEPTH {
+    if elidex_layout_block::limit::reached(depth) {
         let block_size = used_block.unwrap_or_else(|| limited(0.0));
         let (content_width, content_height) = if is_horizontal_wm {
             (container_inline_size, block_size)

@@ -621,6 +621,8 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         dom.screen_layout_pass(|_| ());
         return;
     };
+    let entry = elidex_layout_block::limit::available();
+    let stops = elidex_layout_block::limit::Stops::now();
     dom.screen_layout_pass(|dom| {
         let _ = dom
             .world_mut()
@@ -633,11 +635,34 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         layout_document(dom, document, viewport, font_db, flow);
         positioned::prepare_parents_in_columns(dom);
     });
+    if stops.short_of_space() {
+        let _ = dom.world_mut().insert_one(document, PartialLayout(entry));
+    } else {
+        let _ = dom.world_mut().remove_one::<PartialLayout>(document);
+    }
     // After the pass, when only the boxes it placed are left.
     let extent = content_extent(dom);
     let _ = dom
         .world_mut()
         .insert_one(document, ScreenContentExtent(extent));
+}
+
+// A partial pass still publishes its boxes. Only a later entry with more
+// room can extend the result without a change to the layout inputs.
+struct PartialLayout(usize);
+
+/// Whether an otherwise current screen needs another layout for this entry.
+#[must_use]
+pub fn can_extend_layout(dom: &EcsDom, document: Entity) -> bool {
+    dom.world()
+        .get::<&PartialLayout>(document)
+        .is_ok_and(|last| elidex_layout_block::limit::available() > last.0)
+}
+
+/// Whether the current list must replace the previous background references.
+#[must_use]
+pub fn partial_layout(dom: &EcsDom, document: Entity) -> bool {
+    dom.world().satisfies::<&PartialLayout>(document)
 }
 
 /// Lay out the children of the Document as block-level boxes in the initial BFC.

@@ -9,7 +9,7 @@ use super::super::error::STACK_EXHAUSTED_MSG;
 use super::super::resource_limit::MAX_JS_FRAMES;
 use super::super::value::JsValue;
 use super::super::Vm;
-use crate::stack_guard::test_seam;
+use elidex_stack::test_seam;
 
 const PAGE_THREAD: usize = 2 * 1024 * 1024;
 

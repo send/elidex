@@ -6,7 +6,7 @@
 //! ([`EntryKind`]): each entry calls it as its first statement (CP-3a after
 //! its argument coercions) and propagates its error.  There is no wrapper and
 //! no rewrite of the entry's result.  For the entries into the interpreter it
-//! asks [`crate::stack_guard`] for room on the Rust stack.  The wasm entries
+//! asks [`elidex_stack`] for room on the Rust stack.  The wasm entries
 //! need a larger reserve, which depends on wasmtime's own limit; that check is
 //! not there yet (`#11-vm-call-depth-guard`, plan PR-1b).
 //!
@@ -75,7 +75,7 @@ pub(crate) fn check_entry(kind: EntryKind) -> Result<(), VmError> {
     hook(CheckKind::Entry(kind))?;
     match kind {
         EntryKind::Call | EntryKind::Resume => {
-            crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())
+            elidex_stack::ensure_stack().map_err(|_| VmError::resource_limit())
         }
         EntryKind::WasmCall | EntryKind::WasmInstantiate => Ok(()),
     }

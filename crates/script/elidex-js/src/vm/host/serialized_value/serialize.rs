@@ -22,7 +22,7 @@ use elidex_serialized_value::{
 };
 use hashbrown::HashMap;
 
-use crate::stack_guard::ensure_stack;
+use elidex_stack::ensure_stack;
 
 use super::super::super::array_index::{own_property, OwnKey, OwnSnapshot};
 use super::super::super::coerce;
