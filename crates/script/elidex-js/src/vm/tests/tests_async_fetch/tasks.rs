@@ -10,6 +10,7 @@ use elidex_net::ws::WsEvent;
 use elidex_script_session::SessionCore;
 
 use super::super::super::test_helpers::bind_vm;
+use super::super::super::value::JsValue;
 use super::super::super::Vm;
 use super::super::tests_worker::{eval_str_on, with_worker_vm};
 use super::{mock_vm, ok_response};
@@ -194,17 +195,28 @@ fn network_tick_preserves_answers_while_the_window_is_unbound() {
         two_reactions("b", "/b")
     ))
     .unwrap();
+    let JsValue::Object(queue) = vm
+        .eval("globalThis.count = 0; () => { Promise.resolve().then(() => { count++; }); }")
+        .unwrap()
+    else {
+        panic!("missing function")
+    };
+    vm.inner.call(queue, JsValue::Undefined, &[]).unwrap();
     vm.unbind();
     vm.inner.collect_garbage();
     assert!(vm.has_deliveries());
     vm.tick_network();
     assert!(vm.has_deliveries());
+    // Read data directly: eval would perform a checkpoint of its own.
+    assert!(matches!(vm.get_global("count"), Some(JsValue::Number(0.0))));
     unsafe { bind_vm(&mut vm, &mut session, &mut dom, document) };
-    assert_eq!(eval_str_on(&mut vm, "log"), "");
+    assert!(matches!(vm.get_global("count"), Some(JsValue::Number(0.0))));
     vm.tick_network();
-    assert_eq!(eval_str_on(&mut vm, "log"), "a1;a2;b1;b2;");
+    assert!(matches!(vm.get_global("count"), Some(JsValue::Number(1.0))));
     assert!(!vm.has_deliveries());
+    assert_eq!(eval_str_on(&mut vm, "log"), "a1;a2;b1;b2;");
     vm.tick_network();
+    assert!(matches!(vm.get_global("count"), Some(JsValue::Number(1.0))));
     assert_eq!(eval_str_on(&mut vm, "log"), "a1;a2;b1;b2;");
     vm.unbind();
 }
