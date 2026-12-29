@@ -110,13 +110,13 @@ enum Phase1Outcome {
 /// The state machine itself (resolve definition → enqueue
 /// AttributeChanged/Connected → mark Custom/Failed) lives in
 /// the engine-indep crate; this function only sequences the
-/// engine-bound steps (constructor.prototype Object validation,
-/// element-wrapper allocation, `ctx.vm.call`) between
+/// engine-bound steps (element-wrapper allocation, the construction)
+/// between
 /// [`elidex_custom_elements::prepare_upgrade`] /
 /// [`begin_upgrade`](elidex_custom_elements::begin_upgrade) /
 /// [`finalize_success`](elidex_custom_elements::finalize_success) /
 /// [`finalize_failure`](elidex_custom_elements::finalize_failure).
-#[allow(clippy::too_many_lines)] // 5-phase orchestration (resolve / validate / pre-publish / construct / finalize)
+#[allow(clippy::too_many_lines)] // resolve / wrapper / construct / finalize
 pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Result<(), VmError> {
     let Some(host) = ctx.host_if_bound() else {
         return Ok(());
@@ -144,7 +144,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
                 observed_attributes,
             } => {
                 // Definition name needed for the construction-stack
-                // push/peek/replace plumbing (D-17b §6 + \[C4\] step 6).
+                // push/peek/replace plumbing (\[C4\] step 6).
                 // Resolve via reverse lookup so we don't grow
                 // `UpgradeResolution` with this engine-bound detail.
                 match registry.lookup_by_constructor(constructor_id) {
@@ -207,46 +207,11 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
         &observed_attributes,
     );
 
-    // Phase 2: the VM checks `constructor.prototype` before construction
-    // for the early wrapper update in Phase 3 (D-17b §6). HTML §4.13.5
-    // has no such preliminary check. The HTML element constructor reads
-    // `NewTarget.prototype` during construction (HTML §3.2.3 step 10).
-    let proto_key = super::super::super::value::PropertyKey::String(ctx.vm.well_known.prototype);
-    let proto_id = match ctx.vm.get_property_value(constructor, proto_key) {
-        Ok(JsValue::Object(id)) => id,
-        Ok(_) => {
-            finalize_failure_shim(ctx, entity);
-            return Err(VmError::type_error(
-                "Custom element upgrade failed: constructor.prototype must be an object.",
-            ));
-        }
-        Err(err) => {
-            finalize_failure_shim(ctx, entity);
-            return Err(err);
-        }
-    };
+    // Phase 2: the element, whose prototype the HTML element constructor sets
+    // (HTML §3.2.3 step 14).
+    let wrapper_id = ctx.vm.create_element_wrapper(entity);
 
-    // Phase 3: resolve / pre-publish the element wrapper.
-    //
-    // (\[C1\] §3.2.3 step 14 + D-17b §6 pre-publication invariant) —
-    // splice the wrapper's `[[Prototype]]` to `constructor.prototype`
-    // BEFORE pushing the construction stack so any synchronous
-    // observer between this point and the HTMLElement ctor's
-    // matching write inside the user-ctor body (cached-wrapper
-    // lookup, document.querySelector, construction-stack peek) sees
-    // the prototype selected by the Phase 2 read. The constructor can
-    // observe a different value when it reads the property again.
-    //
-    // A `prototype` getter can return an object that nothing else holds, and
-    // creating the wrapper can collect.
-    let wrapper_id = {
-        let mut rooted = ctx.vm.push_temp_root(JsValue::Object(proto_id));
-        let wrapper_id = rooted.create_element_wrapper(entity);
-        super::html_element::set_wrapper_prototype(&mut rooted, wrapper_id, proto_id);
-        wrapper_id
-    };
-
-    // Phase 4: push the construction-stack entry (\[C2\] field + \[C4\] §4.13.5
+    // Phase 3: push the construction-stack entry (\[C2\] field + \[C4\] §4.13.5
     // step 6) inside an RAII guard so the matching pop fires on
     // Drop regardless of how this scope exits — `Ok(())`, early
     // `Err`, or a downstream panic. Without the guard, a panic
@@ -274,32 +239,29 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     // the `New` entry: "upgrade an element" (HTML §4.13.5) step 11.3
     // "constructing C" is WebIDL "construct a callback function"
     // (§3.12), whose step 3 is IsConstructor(F).
+    // No receiver: the constructor gets the element from the construction stack,
+    // and a constructor that is not an HTML element constructor gets an object
+    // of its own.
     let result = ctx.vm.construct_synchronous(
         JsValue::Object(constructor),
         super::super::super::construct_admission::ConstructEntry::New,
-        JsValue::Object(wrapper_id),
+        JsValue::Undefined,
         &[],
         super::super::super::value::CallMode::Construct {
             new_target: constructor,
         },
-        Some(wrapper_id),
+        None,
     );
     // The guard stays in scope through result handling. Its Drop pops
     // the entry on scope exit, including early returns. HTML §4.13.5
     // step 11 specifies an unconditional pop before exception cleanup.
     match result {
         Ok(value) => {
-            // HTML §4.13.5 step 11.4 throws TypeError if the construction
-            // result fails SameValue with the element. Step 11 exception
-            // cleanup leaves the state precustomized (step 11.2). The VM
-            // marks it Failed (`#11-ce-upgrade-returned-object-typeerror`)
-            // and returns NotSupportedError (R-JS). Compare the result after
-            // `construct_synchronous` applies constructor return substitution.
-            if matches!(value, JsValue::Object(id) if id != wrapper_id) {
+            // HTML §4.13.5 step 11.4. The state after the failure is
+            // `#11-ce-upgrade-returned-object-typeerror`'s.
+            if value != JsValue::Object(wrapper_id) {
                 finalize_failure_shim(ctx, entity);
-                let not_supported = ctx.vm.well_known.dom_exc_not_supported_error;
-                return Err(VmError::dom_exception(
-                    not_supported,
+                return Err(VmError::type_error(
                     "Failed to upgrade custom element: constructor returned a \
                      different object than the element being upgraded.",
                 ));

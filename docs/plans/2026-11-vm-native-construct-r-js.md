@@ -402,7 +402,7 @@ child (the #650 practice).
 | E-3 four regressions + base controls | C3-1, C3-2, C3-3 (regressions 1-3), C2-1 (4th), C2-2 / C3-4 (base controls), C2-3 / C2-4 (`undefined` / Object return) | R-JS-2, R-JS-3 |
 | E-4 arrow before `super()` | C1-1 (`HTMLElement`), C1-2 (`DataTransfer`, `native_data_transfer_constructor`), C1-3 (`Touch`), C1-10 (pure JS: parent returns another object); C3-5 (arrow called before `super()` throws ReferenceError, after it returns the bound value) | R-JS-1, R-JS-3 |
 | E-5 GC | C1-7 (arrow's cell after the constructor returns), C1-8 (box allocation under GC), C1-9 (a suspended generator frame's `Cell` as the record's sole root) | R-JS-1 |
-| E-6 upgrade | C3-11 (`setPrototypeOf(C, Blob)`: TypeError at 11.4, wrapper kind/brand untouched), C3-11b (the same with `TypeError`: E1's T-PROMO-UPGRADE flips, its mutant M18 is retired), A-1 green; L3's A-2 … A-8 re-expected | R-JS-3 |
+| E-6 upgrade | C3-11 (`setPrototypeOf(C, Blob)`: TypeError at 11.4, wrapper kind/brand untouched), C3-11b (the same with `TypeError`: E1's T-PROMO-UPGRADE flips, its mutant M18 is retired), A-1 green; L3's A-2 … A-8 re-expected | the upgrade PR (§4.3.4) |
 | E-8 step position | stated: the native arm's pre-allocation stays before argument conversion (umbrella E-8); no cell | R-JS-3 |
 | E-9 CP-1 | C3-18 (P0a-1's `rl_cp1_entry_failure_no_callee_effect` through the entry: no callee effect, no allocation) | R-JS-3 |
 | E-10 instance fields | no code here: `Op::InitializeFields` runs in the constructor's frame (base: its first instruction; derived: right after `super()`, so after BindThisValue). Acceptance: the tests of `2026-12-vm-class-instance-fields.md` stay green, and a second `super()` runs no initializer (its D11, a recorded wrong value until this child) | R-JS-3 |
@@ -411,7 +411,7 @@ child (the #650 practice).
 | R-3 `[[ConstructorKind]]` for `extends null` (C-3) | C2-8 (red: instance → green: TypeError), C2-9 (literal / parenthesised parity), C3-3b (`extends null` with an empty user constructor: ReferenceError after R-JS-3) | R-JS-2, R-JS-3 |
 | R-4 §10.4.1.2 newTarget remap (C-2) | C3-21 (`new BF()` keeps today's target, control), C3-7b (Rust `Construct(BF, [], X)` keeps X; `Construct(BF, [], BF)` gives the target) | R-JS-3 |
 | R-5 return-step errors are the caller's (§10.2.2 step 9 before 14 / 15) | C2-5 (a `try` inside the constructor does not catch step 14's TypeError) | R-JS-2 |
-| R-6 upgrade under GC (the slot's second item) | C3-17 | R-JS-3 |
+| R-6 upgrade under GC (the slot's second item) | C3-17 | the upgrade PR (§4.3.4) |
 | R-7 frame-first push | C3-22 (ordinary rest call under GC; guard, green both) | R-JS-3 |
 | R-8 record sharing | C1-11 (two arrows share one cell after `super()`) | R-JS-1 |
 | R-9 observation at emission (§1.3.3) | C1-12 (computed member key), C1-13 (static computed key), C1-14 (field initializers), C1-15 (controls: no mark through a static block or a method; raw-byte default constructors) | R-JS-1 |
@@ -672,6 +672,8 @@ array while the instance is only in Rust locals (`this`, `new_instance`).
   then push `result`. Step 12 is the next instruction, `Op::InitializeFields` (E-10). Nothing before `construct` mutates state (keeps P0a-1's reading, umbrella §8.1).
 
 #### §4.3.4 The upgrade (`vm/host/custom_elements/upgrade.rs` `invoke_upgrade`)
+- **This part lands first**, in a PR of its own (2026-12-29), through `construct_synchronous` without a receiver;
+  R-JS-3 only replaces that call by the entry. Cells C3-11 to C3-17 go with it.
 - Phase 2's `prototype` `Get` with its two failure exits and Phase 3's `set_wrapper_prototype` call go (S-2);
   `create_element_wrapper` stays (umbrella §5.3).
 - Phase 4 calls `ctx.vm.construct(JsValue::Object(constructor), &[], None)` (Web IDL §3.12 step 10).
@@ -719,9 +721,8 @@ in the 1321-line `tests_custom_elements.rs`):
 - C3-11 E-6: `Object.setPrototypeOf(C, Blob)` then upgrade → TypeError at 11.4, the element's wrapper keeps its kind
   and prototype — green after (today the wrapper is promoted, umbrella §0); cell A-1 green.
 - C3-11b E-6 with an error constructor: E1's T-PROMO-UPGRADE (`vm/tests/tests_error_data.rs`,
-  `a_native_constructor_leaves_an_element_receiver_an_element`), `Object.setPrototypeOf(X, TypeError)` then upgrade.
-  It pins today's deviation (the upgrade does not throw, `el.name === 'TypeError'`); R-JS-3 turns it to the spec
-  outcome: TypeError at 11.4, `el.name === undefined`, `el.tagName` still works. The test's DOMException, DOMRect,
+  now `a_native_constructor_reached_by_an_upgrade_does_not_get_the_element`), `Object.setPrototypeOf(X, TypeError)`
+  then upgrade. The upgrade PR (§4.3.4) turns it to the spec outcome: TypeError at 11.4, `el.name === undefined`, `el.tagName` still works. The test's DOMException, DOMRect,
   ImageData and CountQueuingStrategy rows need the TypeError at 11.4 as well. E1's mutant M18 (`promote_to_error`
   promotes every receiver kind), which that cell kills, is retired in the same commit: every receiver is then a fresh
   `Ordinary`, so the mutant is equivalent.
@@ -823,7 +824,7 @@ caller). The `ObjectKind::HostObject` definition is untouched by all three.
 ### §7.2 Edges changed
 | Slot | Change |
 |---|---|
-| `#11-ce-upgrade-returned-object-typeerror` | R-JS-3 takes the error type and its test (C3-13), per PM 805; the two facets stay L3's (PM 808) |
+| `#11-ce-upgrade-returned-object-typeerror` | the upgrade PR (§4.3.4) takes the error type and its test (C3-13), per PM 805; the two facets stay L3's (PM 808) |
 | `#11-vm-native-ctor-receiver-promotion-admission` | both vectors removed by R-JS-3 (umbrella §4.2); the class closes with R-NAT |
 | `#11-vm-get-prototype-from-constructor-fallback` | R-JS-3 discharges the reachable facet (C3-6); R-NAT the rest |
 | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N) | the `[[ThisBindingStatus]]` mint S waits on is R-JS-1's record; S / N add fields, not a capture route (§1.3.2) |
