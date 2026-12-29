@@ -3,6 +3,7 @@
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{ComputedStyle, Display, Position};
 
+use crate::column::{BoxTree, InlineControl};
 use crate::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 
 /// The parent of a node reached through composed children, after flattening
@@ -55,51 +56,6 @@ pub fn is_transformable(display: Display, atomic_inline: impl FnOnce() -> bool) 
     }
 }
 
-/// Whether this box owns the positioned descendants collected below it.
-/// Replaced boxes have no participating descendants. Layout currently
-/// skips positioned ordinary inline boxes (#11-relative-inline-absolute-containing-block).
-#[must_use]
-pub fn owns_positioned_descendants(style: &ComputedStyle) -> bool {
-    (style.position != Position::Static || style.has_transform)
-        && is_transformable(style.display, || false)
-}
-
-/// Whether an owner of positioned descendants with this style contains a box with this
-/// `position`: a fixed one only if the owner is transformed (CSS Transforms 1 §2).
-#[must_use]
-pub fn contains_position(owner: &ComputedStyle, position: Position) -> bool {
-    position != Position::Fixed
-        || (owner.has_transform && is_transformable(owner.display, || false))
-}
-
-/// The box that contains this absolutely positioned box; `None` for the viewport and the
-/// initial containing block. It is for readers after layout. It goes up the flat tree: an
-/// absolute box is in the first owner of positioned descendants, a fixed one in the first that
-/// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
-/// without a transform: layout places that one against the viewport, also if a box further out
-/// is transformed (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).
-#[must_use]
-pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
-    let position = dom.world().get::<&ComputedStyle>(entity).ok()?.position;
-    containing_box_around(dom, entity, position)
-}
-
-/// The nodes around `entity`, inside out, that are inside the box of [`containing_box_of`], if
-/// `entity` has this `position`. It goes up only as far as it is read.
-pub fn nodes_inside_containing_box(
-    dom: &EcsDom,
-    entity: Entity,
-    position: Position,
-) -> impl Iterator<Item = Entity> + '_ {
-    nodes_around(dom, entity).take_while(move |&node| !contains_box(dom, node, position))
-}
-
-/// The nearest box around `entity`, not itself, that contains a box with this `position`.
-#[must_use]
-pub fn containing_box_around(dom: &EcsDom, entity: Entity, position: Position) -> Option<Entity> {
-    nodes_around(dom, entity).find(|&node| contains_box(dom, node, position))
-}
-
 /// Inverse of `positioned_children` of elidex-layout-block up to the document (CSS Shadow 1 §4.1).
 /// Only generated siblings stop using their physical parent in BX-3.
 /// Not `box_parent_of_reached_child`: that assumes a node that a walk has reached, and a later
@@ -119,41 +75,112 @@ fn parents(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
     std::iter::successors(parent(entity), move |&node| parent(node)).take(MAX_ANCESTOR_DEPTH)
 }
 
-/// What contains the box of `entity`, inside out: the clips and scroll offsets of these nodes,
-/// and of no others, apply to it (CSS 2 §11.1.1). An absolute or fixed box goes on at its
-/// containing box, every other one at the node around it; `display: contents` has no box that a
-/// `position` could move. The last is the document, but not for a box that is fixed to the
-/// viewport, or in one.
-pub fn containing_nodes(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
-    let outward = move |node| {
-        let style = dom.world().get::<&ComputedStyle>(node).ok();
-        let style = style.filter(|style| style.display != Display::Contents);
-        let position = style.map_or(Position::Static, |style| style.position);
-        match position {
-            Position::Fixed => containing_box_around(dom, node, position),
-            Position::Absolute => containing_box_around(dom, node, position)
-                .or_else(|| parents(dom, node).find(|&node| dom.is_document_root(node))),
-            _ => parents(dom, node).next(),
-        }
-    };
-    std::iter::successors(outward(entity), move |&node| outward(node)).take(MAX_ANCESTOR_DEPTH)
-}
+impl<C: InlineControl> BoxTree<C> {
+    /// CSS Transforms 1 #transformable-element, including atomic inline controls.
+    #[must_use]
+    pub fn transformable_box(dom: &EcsDom, node: Entity, style: &ComputedStyle) -> bool {
+        is_transformable(style.display, || Self::is_atomic_inline_element(dom, node))
+    }
 
-/// Whether the box of `node` contains a box with this `position` further in.
-fn contains_box(dom: &EcsDom, node: Entity, position: Position) -> bool {
-    let style = dom.world().get::<&ComputedStyle>(node);
-    style.is_ok_and(|style| {
-        contains_position(&style, position)
-            && (owns_positioned_descendants(&style) || dom.get_parent(node).is_none())
-    })
+    /// Layout still skips positioned inline boxes without a transform
+    /// (#11-relative-inline-absolute-containing-block). A transformed inline
+    /// button contains both absolute and fixed children (HTML §15.5.3).
+    #[must_use]
+    pub fn owns_positioned_descendants(dom: &EcsDom, node: Entity, style: &ComputedStyle) -> bool {
+        (style.has_transform
+            || (style.position != Position::Static && style.display != Display::Inline))
+            && Self::transformable_box(dom, node, style)
+    }
+
+    /// Whether this owner contains a box with this position (CSS Transforms 1 §2).
+    #[must_use]
+    pub fn contains_position(
+        dom: &EcsDom,
+        node: Entity,
+        owner: &ComputedStyle,
+        position: Position,
+    ) -> bool {
+        position != Position::Fixed
+            || (owner.has_transform && Self::transformable_box(dom, node, owner))
+    }
+
+    /// The box that contains this absolutely positioned box; `None` for the viewport and the
+    /// initial containing block. It is for readers after layout. It goes up the flat tree: an
+    /// absolute box is in the first owner of positioned descendants, a fixed one in the first that
+    /// is also transformed. Layout uses the same box, but for a fixed box in a positioned box
+    /// without a transform: layout places that one against the viewport, also if a box further out
+    /// is transformed (`#11-fixed-box-in-positioned-box-ignores-outer-transform`).
+    #[must_use]
+    pub fn containing_box_of(dom: &EcsDom, entity: Entity) -> Option<Entity> {
+        let position = dom.world().get::<&ComputedStyle>(entity).ok()?.position;
+        Self::containing_box_around(dom, entity, position)
+    }
+
+    /// The nodes around `entity`, inside out, that are inside the box of [`Self::containing_box_of`], if
+    /// `entity` has this `position`. It goes up only as far as it is read.
+    pub fn nodes_inside_containing_box(
+        dom: &EcsDom,
+        entity: Entity,
+        position: Position,
+    ) -> impl Iterator<Item = Entity> + '_ {
+        nodes_around(dom, entity).take_while(move |&node| !Self::contains_box(dom, node, position))
+    }
+
+    /// The nearest box around `entity`, not itself, that contains a box with this `position`.
+    #[must_use]
+    pub fn containing_box_around(
+        dom: &EcsDom,
+        entity: Entity,
+        position: Position,
+    ) -> Option<Entity> {
+        nodes_around(dom, entity).find(|&node| Self::contains_box(dom, node, position))
+    }
+
+    /// What contains the box of `entity`, inside out: the clips and scroll offsets of these nodes,
+    /// and of no others, apply to it (CSS 2 §11.1.1). An absolute or fixed box goes on at its
+    /// containing box, every other one at the node around it; `display: contents` has no box that a
+    /// `position` could move. The last is the document, but not for a box that is fixed to the
+    /// viewport, or in one.
+    pub fn containing_nodes(dom: &EcsDom, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+        let outward = move |node| {
+            let style = dom.world().get::<&ComputedStyle>(node).ok();
+            let style = style.filter(|style| style.display != Display::Contents);
+            let position = style.map_or(Position::Static, |style| style.position);
+            match position {
+                Position::Fixed => Self::containing_box_around(dom, node, position),
+                Position::Absolute => Self::containing_box_around(dom, node, position)
+                    .or_else(|| parents(dom, node).find(|&node| dom.is_document_root(node))),
+                _ => parents(dom, node).next(),
+            }
+        };
+        std::iter::successors(outward(entity), move |&node| outward(node)).take(MAX_ANCESTOR_DEPTH)
+    }
+
+    /// Whether the box of `node` contains a box with this `position` further in.
+    fn contains_box(dom: &EcsDom, node: Entity, position: Position) -> bool {
+        let style = dom.world().get::<&ComputedStyle>(node);
+        style.is_ok_and(|style| {
+            Self::contains_position(dom, node, &style, position)
+                && (Self::owns_positioned_descendants(dom, node, &style)
+                    || dom.get_parent(node).is_none())
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    struct Control;
+    impl InlineControl for Control {
+        fn is_atomic_inline(&self) -> bool {
+            true
+        }
+    }
     #[test]
     fn table_columns_never_apply_transforms_or_contain_fixed_boxes() {
+        let mut dom = EcsDom::new();
+        let node = dom.create_document_root();
         for display in [Display::TableColumn, Display::TableColumnGroup] {
             let style = ComputedStyle {
                 display,
@@ -161,8 +188,15 @@ mod tests {
                 ..Default::default()
             };
             assert!(!is_transformable(display, || true));
-            assert!(!owns_positioned_descendants(&style));
-            assert!(!contains_position(&style, Position::Fixed));
+            assert!(!BoxTree::<Control>::owns_positioned_descendants(
+                &dom, node, &style
+            ));
+            assert!(!BoxTree::<Control>::contains_position(
+                &dom,
+                node,
+                &style,
+                Position::Fixed
+            ));
         }
         assert!(is_transformable(Display::TableCell, || false));
     }

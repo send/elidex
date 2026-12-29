@@ -274,8 +274,9 @@ const WILL_CHANGE_STACKING_PROPS: &[&str] = &[
 
 /// Check if a `will-change` property list creates a stacking context.
 #[must_use]
-pub fn will_change_creates_stacking(props: &[String]) -> bool {
-    props
-        .iter()
-        .any(|p| WILL_CHANGE_STACKING_PROPS.contains(&p.as_str()))
+pub fn will_change_creates_stacking(props: &[String], transformable: bool) -> bool {
+    props.iter().any(|p| {
+        WILL_CHANGE_STACKING_PROPS.contains(&p.as_str())
+            && (transformable || !matches!(p.as_str(), "transform" | "perspective"))
+    })
 }

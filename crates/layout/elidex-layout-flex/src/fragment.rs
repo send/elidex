@@ -191,7 +191,11 @@ fn fragment_row_flex(
             let line_monolithic = items[start..end].iter().all(|item| {
                 let s = elidex_layout_block::try_get_style(dom, item.entity);
                 s.is_some_and(|st| {
-                    is_monolithic(&st, get_intrinsic_size(dom, item.entity).is_some())
+                    is_monolithic(
+                        &st,
+                        get_intrinsic_size(dom, item.entity).is_some(),
+                        elidex_layout_block::helpers::transformable_box(dom, item.entity, &st),
+                    )
                 })
             });
             if line_monolithic {
@@ -345,7 +349,11 @@ fn fragment_column_flex(
                 // Check if item is monolithic.
                 let item_monolithic = elidex_layout_block::try_get_style(dom, item.entity)
                     .is_some_and(|st| {
-                        is_monolithic(&st, get_intrinsic_size(dom, item.entity).is_some())
+                        is_monolithic(
+                            &st,
+                            get_intrinsic_size(dom, item.entity).is_some(),
+                            elidex_layout_block::helpers::transformable_box(dom, item.entity, &st),
+                        )
                     });
                 if item_monolithic {
                     continue;

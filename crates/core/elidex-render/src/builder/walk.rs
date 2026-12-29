@@ -1,6 +1,6 @@
 //! Pre-order tree walk for display list building.
 
-use elidex_ecs::containing_box::{owns_positioned_descendants, perspective_for_child};
+use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity, FragmentContent, ListItemMarker, MAX_ANCESTOR_DEPTH};
 use elidex_form::FormControlState;
 use elidex_layout_block::column_effects::{
@@ -204,9 +204,12 @@ pub(crate) fn walk(
     // `style` in scope, the no-box arm reads it via `style_ref` — same predicate), so
     // compute them once here. Only `child_perspective` differs (a box anchors it to its
     // border box; a box-less element has none), so it stays per-arm.
+    let transformable = style_ref
+        .as_ref()
+        .is_some_and(|style| transformable_box(ctx.dom, entity, style));
     let is_sc = style_ref
         .as_ref()
-        .is_some_and(|s| s.creates_stacking_context())
+        .is_some_and(|s| s.creates_stacking_context(transformable))
         || ctx.dom.get_parent(entity).is_none(); // root is always a SC
     let children = if is_sc
         || style_ref
@@ -254,7 +257,6 @@ pub(crate) fn walk(
     // The box paint runs only with BOTH a LayoutBox and a ComputedStyle (a LayoutBox
     // without style emitted no chrome/transform/clip pre-C-1 — preserved).
     if let (Some(lb), Some(style)) = (lb_owned.as_ref(), style_ref.as_deref()) {
-        let transformable = transformable_box(ctx.dom, entity, style);
         let border_box = lb.border_box();
         let clip = overflow_clip(style, lb.padding_box());
         let effects = if fragments.is_empty() {
@@ -304,9 +306,9 @@ pub(crate) fn walk(
         let child_in_transform = in_transform
             || has_transform_push
             // Also with a matrix that does nothing (CSS Transforms 1 §2).
-            || (style.has_transform && owns_positioned_descendants(style))
+            || (style.has_transform && transformable)
             || (!single_box && transformable
-                && (style.has_transform || effects.as_ref().is_some_and(BoxEffects::transforms)));
+                && effects.as_ref().is_some_and(BoxEffects::transforms));
         let bg_images = ctx.dom.background_source(entity);
 
         let mut has_children = true;

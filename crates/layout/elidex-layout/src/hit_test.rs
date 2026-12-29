@@ -4,7 +4,7 @@
 //! higher z-index elements are hit first. Within each layer,
 //! later DOM-order entities win (painter's order = front-most).
 
-use elidex_ecs::containing_box::{containing_nodes, perspective_for_child};
+use elidex_ecs::containing_box::perspective_for_child;
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::column_effects::{
     is_clipped_away, overflow_clip, point_in_drawn, BoxEffects, ColumnEffects, InColumns,
@@ -264,7 +264,7 @@ fn hit_test_box(
     // Determine if this element is a stacking context.
     let is_sc = style_opt
         .as_ref()
-        .is_some_and(|s| s.creates_stacking_context())
+        .is_some_and(|s| s.creates_stacking_context(transformable))
         || dom.get_parent(entity).is_none();
 
     let pushed = effects.is_some_and(|effects| pass.columns.push(effects));
@@ -281,7 +281,9 @@ fn hit_test_box(
 
 /// Whether one of the boxes that clip the point away contains `entity`.
 fn is_clipped(dom: &EcsDom, entity: Entity, missed: &[Entity]) -> bool {
-    !missed.is_empty() && containing_nodes(dom, entity).any(|node| missed.contains(&node))
+    !missed.is_empty()
+        && elidex_layout_block::helpers::BoxTree::containing_nodes(dom, entity)
+            .any(|node| missed.contains(&node))
 }
 
 /// Whether a box with this style takes hits. An invisible one does not (CSS Display 4 §6),
