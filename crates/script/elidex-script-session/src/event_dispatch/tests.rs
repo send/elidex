@@ -524,10 +524,13 @@ fn fallback_and_slot_itself_do_not_enter_by_assignment() {
     let slot = elem(&mut dom, "slot");
     assert!(dom.append_child(root, slot));
     assert!(dom.append_child(slot, inner));
-    for start in [inner, slot] {
+    for (start, expected) in [(inner, vec![root, slot, inner]), (slot, vec![root, slot])] {
         let event = DispatchEvent::new_composed("check", start);
         let path = build_propagation_path(&dom, &event, None, Some(RelatedEndpoint::Node(host)));
-        assert_eq!(path[0].invocation, root);
+        assert_eq!(
+            path.iter().map(|item| item.invocation).collect::<Vec<_>>(),
+            expected
+        );
         assert_eq!(path[0].boundary, ClosedBoundary::Root);
         assert!(path[1..].iter().all(|i| i.boundary == ClosedBoundary::None));
         assert!(final_targets(&dom, &path, true).unwrap().clear_targets);

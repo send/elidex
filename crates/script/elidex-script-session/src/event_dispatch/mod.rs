@@ -297,6 +297,30 @@ pub fn final_targets(dom: &EcsDom, path: &[EventPathItem], bubbles: bool) -> Opt
     })
 }
 
+/// DOM §2.9 append steps 1–5, before the first listener runs.
+fn path_boundary(
+    dom: &EcsDom,
+    root: Entity,
+    invocation: Entity,
+    via_slot: bool,
+) -> (bool, ClosedBoundary) {
+    let shadow = dom.world().get::<&ShadowRoot>(root).ok();
+    let closed = shadow
+        .as_ref()
+        .is_some_and(|sr| sr.mode == elidex_ecs::ShadowRootMode::Closed);
+    // A historical edge may even re-enter the same closed tree.
+    // §2.2 still counts the slot, so an outside listener can see
+    // the preceding node after it moved inside (assign step 4).
+    let boundary = if closed && via_slot {
+        ClosedBoundary::Slot
+    } else if closed && invocation == root {
+        ClosedBoundary::Root
+    } else {
+        ClosedBoundary::None
+    };
+    (shadow.is_some(), boundary)
+}
+
 /// DOM §2.9 dispatch steps 2 and 4–6.9, stored in capture order. The tree
 /// cannot change until all target adjustments have been computed.
 #[must_use]
@@ -324,24 +348,12 @@ pub fn build_propagation_path(
     let mut root = origin;
     let mut target_root = root;
     let mut via_slot = false;
+    let mut returns: Vec<(Entity, Entity, Option<RelatedEndpoint>)> = Vec::new();
     'path: loop {
-        let shadow = dom.world().get::<&ShadowRoot>(root).ok();
-        let closed = shadow
-            .as_ref()
-            .is_some_and(|sr| sr.mode == elidex_ecs::ShadowRootMode::Closed);
-        // A historical edge may even re-enter the same closed tree.
-        // §2.2 still counts the slot, so an outside listener can see
-        // the preceding node after it moved inside (assign step 4).
-        let boundary = if closed && via_slot {
-            ClosedBoundary::Slot
-        } else if closed && invocation == root {
-            ClosedBoundary::Root
-        } else {
-            ClosedBoundary::None
-        };
+        let (invocation_in_shadow, boundary) = path_boundary(dom, root, invocation, via_slot);
         path.push(EventPathItem {
             invocation,
-            invocation_in_shadow: shadow.is_some(),
+            invocation_in_shadow,
             boundary,
             at_target,
             target,
@@ -378,22 +390,36 @@ pub fn build_propagation_path(
         // roots' relationship and the retargeted related endpoint.
         if edge != Edge::Tree || skipped != 0 {
             let previous = root;
-            root = dom.find_tree_root(parent);
-            related_target = related.map(|r| r.adjusted(dom, parent));
-            // The current tree is inside target_root. Entering an attached
-            // slot descends one tree and leaving a nested root ascends one.
-            // Only stale assignments and skipped nodes need a full walk.
-            let keep = match edge {
-                Edge::Window => true,
-                Edge::Host if skipped == 0 => previous != target_root,
-                Edge::Slot
-                    if dom
-                        .shadow_host(root)
-                        .is_some_and(|host| dom.get_parent(invocation) == Some(host)) =>
-                {
-                    true
+            let previous_related = related_target;
+            // A direct assignment returns to the same tree at its host.
+            // Nested hosts in one light tree would otherwise each walk
+            // the rest of that tree again. Stale edges can skip a return.
+            if let Some((_, saved_root, saved_related)) =
+                returns.pop_if(|(host, _, _)| edge == Edge::Host && *host == parent)
+            {
+                root = saved_root;
+                related_target = saved_related;
+            } else {
+                root = dom.find_tree_root(parent);
+                related_target = related.map(|r| r.adjusted(dom, parent));
+            }
+            let direct_host = if via_slot {
+                dom.shadow_host(root)
+                    .filter(|&host| dom.get_parent(invocation) == Some(host))
+            } else {
+                None
+            };
+            // The current tree is inside target_root. Only a historical
+            // jump or skipped node can break that chain of nested trees.
+            let keep = if let Some(host) = direct_host {
+                returns.push((host, previous, previous_related));
+                true
+            } else {
+                match edge {
+                    Edge::Window => true,
+                    Edge::Host if skipped == 0 => previous != target_root,
+                    _ => root == target_root || dom.is_ancestor_or_self(target_root, root),
                 }
-                _ => root == target_root || dom.is_ancestor_or_self(target_root, root),
             };
             if !keep {
                 if related_target == Some(RelatedEndpoint::Node(parent)) {
