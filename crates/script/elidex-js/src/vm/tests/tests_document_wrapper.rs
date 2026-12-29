@@ -134,7 +134,7 @@ fn w2_only_the_unforgeable_document_member_is_an_own_property() {
 const PINNED_TEMPLATE: &str = "\
     getElementById,querySelector,querySelectorAll,getElementsByTagName,getElementsByClassName,\
     getElementsByName,createElement,createTextNode,createComment,createDocumentFragment,\
-    hasFocus,getSelection,adoptNode,importNode,createRange,createTreeWalker,createNodeIterator,\
+    hasFocus,getSelection,importNode,adoptNode,createRange,createTreeWalker,createNodeIterator,\
     documentElement,head,body,firstElementChild,lastElementChild,children,childElementCount,\
     URL,documentURI,baseURI,readyState,compatMode,defaultView,doctype,referrer,forms,images,\
     links,activeElement,hidden,visibilityState,styleSheets,title,@COOKIE@prepend,append,\

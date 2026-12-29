@@ -236,23 +236,70 @@ pub fn clone_node_with_shadow_honor(src: Entity, dom: &mut EcsDom, deep: bool) -
     clone_into(dom, src, deep, dom.node_document_for_new_nodes(src), None)
 }
 
-/// DOM §4.5 importNode steps 6–7. The caller validates the source and
-/// resolves the receiver's registry before any nodes are allocated.
-#[must_use]
+/// DOM §4.5. Attributes are stored by the caller outside the tree.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportNode {
+    Attribute,
+    Tree(Entity),
+}
+
+/// Registry identity after Web IDL conversion.
+pub enum ImportRegistry {
+    Omitted,
+    Current,
+    Foreign,
+}
+
+/// Failures of the DOM §4.5 import steps.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportError {
+    UnsupportedNode,
+    ForeignRegistry,
+    InvalidNode,
+}
+
+/// DOM §4.5 importNode. Validate both representations before copying.
+/// The caller snapshots an attribute only on a successful Attribute result.
+///
+/// # Errors
+/// Reject documents, shadow roots, mismatched global registries and invalid nodes.
 pub fn import_node(
     dom: &mut EcsDom,
-    src: Entity,
+    src: ImportNode,
     deep: bool,
     destination: Entity,
-    registry: RegistryAssociation,
-) -> Option<Entity> {
+    has_browsing_context: bool,
+    registry: ImportRegistry,
+) -> Result<ImportNode, ImportError> {
+    if let ImportNode::Tree(entity) = src {
+        if dom.node_kind(entity) == Some(NodeKind::Document)
+            || dom.world().get::<&ShadowRoot>(entity).is_ok()
+        {
+            return Err(ImportError::UnsupportedNode);
+        }
+    }
+    if matches!(registry, ImportRegistry::Foreign)
+        || (!has_browsing_context && matches!(registry, ImportRegistry::Current))
+    {
+        return Err(ImportError::ForeignRegistry);
+    }
+    let ImportNode::Tree(entity) = src else {
+        return Ok(ImportNode::Attribute);
+    };
+    let fallback = if has_browsing_context {
+        RegistryAssociation::Document
+    } else {
+        RegistryAssociation::Null
+    };
     clone_into(
         dom,
-        src,
+        entity,
         deep,
         dom.node_document_for_new_nodes(destination),
-        Some(registry),
+        Some(fallback),
     )
+    .map(ImportNode::Tree)
+    .ok_or(ImportError::InvalidNode)
 }
 
 fn clone_into(

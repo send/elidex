@@ -106,14 +106,18 @@ fn import_node_constructs_in_the_destination_without_adoption() {
     assert!(dom.append_child(contents, child));
     let old = dom.node_document(child);
     let walks = dom.adopt_walk_count();
-    let copy = crate::node_methods::import_node(
+    use crate::node_methods::{ImportNode, ImportRegistry};
+    let ImportNode::Tree(copy) = crate::node_methods::import_node(
         &mut dom,
-        template,
+        ImportNode::Tree(template),
         true,
         destination,
-        elidex_custom_elements::RegistryAssociation::Null,
+        false,
+        ImportRegistry::Omitted,
     )
-    .unwrap();
+    .unwrap() else {
+        panic!("expected tree")
+    };
     let fragment = dom.template_contents_fragment(copy).unwrap();
     assert_eq!(dom.node_document(copy), Some(destination));
     assert_ne!(dom.node_document(fragment), old);
@@ -124,4 +128,41 @@ fn import_node_constructs_in_the_destination_without_adoption() {
     assert_eq!(dom.node_document(child), old);
     assert_eq!(dom.get_parent(child), Some(contents));
     assert_eq!(dom.adopt_walk_count(), walks);
+}
+
+#[test]
+fn import_node_rejects_unsupported_sources_before_registry_checks() {
+    use crate::node_methods::{import_node, ImportError, ImportNode, ImportRegistry};
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let host = el_in(&mut dom, "div", doc);
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    for entity in [doc, shadow] {
+        for registry in [ImportRegistry::Omitted, ImportRegistry::Foreign] {
+            assert_eq!(
+                import_node(
+                    &mut dom,
+                    ImportNode::Tree(entity),
+                    true,
+                    doc,
+                    true,
+                    registry
+                ),
+                Err(ImportError::UnsupportedNode)
+            );
+        }
+    }
+    assert_eq!(
+        import_node(
+            &mut dom,
+            ImportNode::Attribute,
+            false,
+            doc,
+            false,
+            ImportRegistry::Current
+        ),
+        Err(ImportError::ForeignRegistry)
+    );
 }

@@ -42,12 +42,11 @@ AnimationEvent.prototype 2 class string absent
 Attr.prototype .localName aEC get "get localName" absent
 Attr.prototype .name aEC get "get name" absent
 Attr.prototype .namespaceURI aEC get "get namespaceURI" absent
-Attr.prototype .ownerDocument aEC get "get ownerDocument" absent
 Attr.prototype .ownerElement aEC get "get ownerElement" absent
 Attr.prototype .prefix aEC get "get prefix" absent
 Attr.prototype .specified aEC get "get specified" absent
 Attr.prototype .value aEC get "get value" absent, set "set value" absent
-Attr.prototype 0 parent Object.prototype
+Attr.prototype 0 parent Node.prototype
 Attr.prototype 1 length absent
 Attr.prototype 2 class string absent
 BeforeUnloadEvent .name --C string "BeforeUnloadEvent"

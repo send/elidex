@@ -179,3 +179,53 @@ fn import_node_uses_the_tree_after_conversion_and_keeps_temporary_wrappers() {
         assert_eq!(got, "true|true|9|moved|true");
     });
 }
+
+#[test]
+fn import_node_template_upgrades_parent_before_child_before_insertion() {
+    with_page(|vm| {
+        let got = eval_str(
+            vm,
+            r#"
+            const t=document.createElement("template");
+            let order="";
+            t.innerHTML='<x-a id="a"><x-a id="b"></x-a></x-a>';
+            customElements.define("x-a",class extends HTMLElement {
+                constructor(){super();order+=this.id;}
+            });
+            order="";
+            document.importNode(t.content,true);
+            order
+        "#,
+        );
+        assert_eq!(got, "ab");
+    });
+}
+
+#[test]
+fn import_node_attr_inherits_node_accessors() {
+    with_page(|vm| {
+        let got = eval_str(
+            vm,
+            r#"
+            const e=document.createElement("div");
+            e.setAttribute("x","first");
+            const a=e.getAttributeNode("x"), b=document.importNode(a);
+            const p=Object.getPrototypeOf, node=p(p(document));
+            const get=Object.getOwnPropertyDescriptor(node,"ownerDocument").get;
+            function check(x) {
+                return p(p(x))===node && !Object.prototype.hasOwnProperty.call(p(x),"ownerDocument")
+                  && get.call(x)===document && x.nodeType===2 && x.nodeName==="x"
+                  && x.parentNode===null && x.parentElement===null && !x.isConnected
+                  && x.firstChild===null && x.lastChild===null && x.nextSibling===null
+                  && x.previousSibling===null && x.childNodes.length===0 && x.baseURI===document.baseURI
+                  && x.nodeValue==="first" && x.textContent==="first";
+            }
+            const ok=[check(a),check(b)];
+            a.nodeValue="second";
+            b.textContent=null;
+            ok.concat([e.getAttribute("x"),b.nodeValue===""]).join("|")
+        "#,
+        );
+        assert_eq!(got, "true|true|second|true");
+    });
+}

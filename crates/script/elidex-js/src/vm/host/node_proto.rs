@@ -396,6 +396,15 @@ fn native_node_get_child_nodes(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        // DOM §4.2. An attribute can never gain children.
+        return Ok(JsValue::Object(ctx.vm.alloc_collection(
+            elidex_dom_api::LiveCollection::new_snapshot(
+                Vec::new(),
+                elidex_dom_api::CollectionKind::NodeList,
+            ),
+        )));
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
@@ -422,6 +431,10 @@ fn native_node_get_base_uri(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        let document = super::attr_proto::native_attr_get_owner_document(ctx, this, &[])?;
+        return native_node_get_base_uri(ctx, document, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
@@ -450,6 +463,9 @@ fn native_node_get_node_type(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return Ok(JsValue::Number(2.0));
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Number(0.0));
     };
@@ -463,6 +479,9 @@ fn native_node_get_node_name(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_name(ctx, this, &[]);
+    }
     enum NodeNameKind {
         Upper(String),
         Hash(StringId),
@@ -503,6 +522,9 @@ fn native_node_get_node_value(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_value(ctx, this, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
@@ -516,6 +538,12 @@ fn native_node_set_node_value(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+        let value =
+            super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
+        return super::attr_proto::native_attr_set_value(ctx, this, &[JsValue::String(value)]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
@@ -535,6 +563,9 @@ fn native_node_get_text_content(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_value(ctx, this, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };
@@ -546,6 +577,12 @@ fn native_node_set_text_content(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+        let value =
+            super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
+        return super::attr_proto::native_attr_set_value(ctx, this, &[JsValue::String(value)]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };

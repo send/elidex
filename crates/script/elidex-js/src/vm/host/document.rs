@@ -360,6 +360,7 @@ impl super::super::VmInner {
             PropertyValue::Data(JsValue::Object(import)),
             shape::PropertyAttrs::DATA,
         );
+        self.install_methods(proto_id, &[("adoptNode", native_document_adopt_node)]);
         // WHATWG DOM §4.5 Interface Document factories (createRange /
         // createNodeIterator / createTreeWalker).  Slot
         // `#11-traversal-and-range-pr-a2-bindings`.  Installed
@@ -476,9 +477,6 @@ const DOCUMENT_METHODS_POST_LIVE_COLLECTION: &[(&str, super::super::NativeFn)] =
     // receiver; the Window's selection singleton (`HostData::selection_instance`)
     // only when the Document has a browsing context, else `null`.
     ("getSelection", native_document_get_selection),
-    // DOM §4.5 `adoptNode(node)`; appended so the existing names keep
-    // their enumeration order.
-    ("adoptNode", native_document_adopt_node),
 ];
 
 /// Seam-1c of the A1 Web-API core/compat gate: the `Document` live-collection

@@ -41,6 +41,9 @@ pub(super) fn native_node_get_owner_document(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    if super::attr_proto::is_attr(ctx, this) {
+        return super::attr_proto::native_attr_get_owner_document(ctx, this, &[]);
+    }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
     };

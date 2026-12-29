@@ -75,16 +75,23 @@ impl AttrState {
 }
 
 impl VmInner {
-    /// Allocate `Attr.prototype` with `Object.prototype` as parent
+    /// Allocate `Attr.prototype` with `Node.prototype` as parent
     /// and install the `name` / `value` / `ownerElement` /
     /// `namespaceURI` / `prefix` / `localName` / `specified`
     /// accessor suite (WHATWG §4.9.2).
     pub(in crate::vm) fn register_attr_prototype(&mut self) {
-        let obj_proto = self.object_prototype;
+        let parent = if matches!(
+            self.global_scope_kind,
+            super::super::GlobalScopeKind::Window
+        ) {
+            self.node_prototype
+        } else {
+            self.object_prototype
+        };
         let proto_id = self.alloc_object(Object {
             kind: ObjectKind::Ordinary,
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: obj_proto,
+            prototype: parent,
             extensible: true,
         });
         self.attr_prototype = Some(proto_id);
@@ -102,18 +109,6 @@ impl VmInner {
                 proto_id,
                 name_sid,
                 getter,
-                None,
-                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
-            );
-        }
-        if matches!(
-            self.global_scope_kind,
-            super::super::GlobalScopeKind::Window
-        ) {
-            self.install_accessor_pair(
-                proto_id,
-                self.well_known.owner_document,
-                native_attr_get_owner_document,
                 None,
                 shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
             );
@@ -220,7 +215,7 @@ fn require_attr_receiver<'a>(
 // Accessors
 // -------------------------------------------------------------------------
 
-fn native_attr_get_name(
+pub(super) fn native_attr_get_name(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -270,7 +265,11 @@ fn native_attr_get_specified(
     Ok(JsValue::Boolean(true))
 }
 
-fn native_attr_get_owner_document(
+pub(super) fn is_attr(ctx: &NativeContext<'_>, this: JsValue) -> bool {
+    matches!(this, JsValue::Object(id) if ctx.vm.attr_states.contains_key(&id))
+}
+
+pub(super) fn native_attr_get_owner_document(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -333,7 +332,7 @@ fn native_attr_get_owner_element(
     }
 }
 
-fn native_attr_get_value(
+pub(super) fn native_attr_get_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
@@ -366,7 +365,7 @@ fn native_attr_get_value(
     Ok(JsValue::String(sid))
 }
 
-fn native_attr_set_value(
+pub(super) fn native_attr_set_value(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],

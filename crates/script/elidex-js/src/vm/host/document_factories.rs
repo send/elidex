@@ -184,62 +184,46 @@ pub(super) fn native_document_import_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    use super::super::value::ObjectKind;
-    use super::custom_elements::{reject_foreign_registry_member, RegistryMember};
-    use elidex_custom_elements::RegistryAssociation;
-    use elidex_ecs::{NodeKind, ShadowRoot};
+    use super::custom_elements::RegistryMember;
+    use elidex_dom_api::node_methods::{import_node, ImportError, ImportNode, ImportRegistry};
     let Some(doc) = document_receiver(ctx, this, "importNode")? else {
         return Err(VmError::type_error(
             "importNode: unbound document".to_owned(),
         ));
     };
     let arg = args.first().copied();
-    let source = match arg {
-        Some(JsValue::Object(id))
-            if matches!(ctx.vm.get_object(id).kind, ObjectKind::Attr)
-                && ctx.vm.attr_states.contains_key(&id) =>
-        {
-            None
-        }
-        _ => Some(super::node_proto::require_node_arg_required(
+    let source = if arg.is_some_and(|value| super::attr_proto::is_attr(ctx, value)) {
+        ImportNode::Attribute
+    } else {
+        ImportNode::Tree(super::node_proto::require_node_arg_required(
             ctx,
             arg,
             "Document",
             "importNode",
-        )?),
+        )?)
     };
     let (deep, member) = import_options(ctx, args.get(1).copied().unwrap_or(JsValue::Undefined))?;
-    if let Some(entity) = source {
-        let dom = ctx.host().dom();
-        if dom.node_kind(entity) == Some(NodeKind::Document)
-            || dom.world().get::<&ShadowRoot>(entity).is_ok()
-        {
-            return Err(VmError::dom_exception(
-                ctx.vm.well_known.dom_exc_not_supported_error,
-                "importNode: cannot import a document or shadow root".to_owned(),
-            ));
+    let registry = match member {
+        None => ImportRegistry::Omitted,
+        Some(RegistryMember::Document) => ImportRegistry::Current,
+        Some(RegistryMember::Foreign) => ImportRegistry::Foreign,
+        Some(RegistryMember::Null) => unreachable!("conversion rejects null"),
+    };
+    let active = super::document_accessors::document_has_browsing_context(ctx, doc);
+    let result = import_node(ctx.host().dom(), source, deep, doc, active, registry)
+        .map_err(|error| {
+            let message = match error {
+                ImportError::UnsupportedNode => "importNode: cannot import a document or shadow root",
+                ImportError::ForeignRegistry => "importNode: the provided registry is not the document's custom element registry",
+                ImportError::InvalidNode => return VmError::type_error("importNode: invalid source".to_owned()),
+            };
+            VmError::dom_exception(ctx.vm.well_known.dom_exc_not_supported_error, message.to_owned())
+        })?;
+    match result {
+        ImportNode::Attribute => super::attr_proto::import_attr(ctx, args[0], doc),
+        ImportNode::Tree(cloned) => {
+            ctx.vm.drain_notify_records();
+            Ok(JsValue::Object(ctx.vm.create_element_wrapper(cloned)))
         }
     }
-    let active = super::document_accessors::document_has_browsing_context(ctx, doc);
-    if let Some(member) = member {
-        let member = if active {
-            member
-        } else {
-            RegistryMember::Foreign
-        };
-        reject_foreign_registry_member(ctx, &member, "importNode")?;
-    }
-    let Some(entity) = source else {
-        return super::attr_proto::import_attr(ctx, args[0], doc);
-    };
-    let registry = if active {
-        RegistryAssociation::Document
-    } else {
-        RegistryAssociation::Null
-    };
-    let cloned =
-        elidex_dom_api::node_methods::import_node(ctx.host().dom(), entity, deep, doc, registry)
-            .ok_or_else(|| VmError::type_error("importNode: invalid source".to_owned()))?;
-    ctx.vm.drain_notify_records();
-    Ok(JsValue::Object(ctx.vm.create_element_wrapper(cloned)))
 }
