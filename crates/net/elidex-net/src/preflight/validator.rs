@@ -164,7 +164,7 @@ fn method_must_be_allowed(
     if is_cors_safelisted_method(method)
         || allowed_methods
             .iter()
-            .any(|m| m.eq_ignore_ascii_case(method) || (expand && m == "*"))
+            .any(|m| m == method || (expand && m == "*"))
     {
         return Ok(());
     }
@@ -791,6 +791,43 @@ mod tests {
             max_age: Duration::from_mins(1),
         };
         assert!(validate_actual_against_allowance(&r, &allowance).is_err());
+    }
+
+    #[test]
+    fn fetch_method_matching_in_response_and_cache() {
+        let request = |method| {
+            req_with(
+                method,
+                "https://api.other.com/",
+                "https://example.com/",
+                vec![],
+            )
+        };
+        for method in ["PATCH", "patch"] {
+            let response = resp(
+                204,
+                vec![
+                    ("Access-Control-Allow-Origin", "*"),
+                    ("Access-Control-Allow-Methods", method),
+                ],
+            );
+            let expected = request(method);
+            let allowance = validate_preflight_response(&expected, &response).unwrap();
+            assert!(validate_actual_against_allowance(&expected, &allowance).is_ok());
+            let other = request(if method == "PATCH" { "patch" } else { "PATCH" });
+            assert_eq!(
+                validate_preflight_response(&other, &response)
+                    .unwrap_err()
+                    .kind,
+                NetErrorKind::CorsBlocked
+            );
+            assert_eq!(
+                validate_actual_against_allowance(&other, &allowance)
+                    .unwrap_err()
+                    .kind,
+                NetErrorKind::CorsBlocked
+            );
+        }
     }
 
     #[test]

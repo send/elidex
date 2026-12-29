@@ -529,42 +529,21 @@ impl VmInner {
 // Shared HTTP / URL helpers
 // ---------------------------------------------------------------------------
 
-/// Apply Fetch "normalize a method" + the §4.6 forbidden-method
-/// filter, with one deviation.  Returns the canonical form:
-/// - the uppercase token for the six normalized methods (`GET` /
-///   `HEAD` / `POST` / `PUT` / `DELETE` / `OPTIONS`) and also for
-///   `PATCH`, which the spec leaves as written (deviation),
-/// - the original case otherwise (unknown extensions like
-///   `CustomOperation` or `MKCOL` pass through verbatim —
-///   matches Chromium / Firefox).
-///
-/// Fetch §2.2.1 forbids three methods regardless of ASCII case.
-/// `connect` / `Trace` / `track` all reject.
+/// Fetch §2.2.1. Reject forbidden methods before normalization.
 /// Error messages are prefixed with `error_prefix` (e.g.
 /// `"Failed to construct 'Request'"` or
 /// `"Failed to execute 'fetch'"`) so the caller's reporting
 /// context is preserved.
-pub(in crate::vm::host) fn validate_http_method(
-    raw: &str,
+pub(in crate::vm::host) fn validate_http_method<'a>(
+    raw: &'a str,
     error_prefix: &str,
-) -> Result<String, VmError> {
+) -> Result<&'a str, VmError> {
     if elidex_api_fetch::is_forbidden_method(raw) {
         return Err(VmError::type_error(format!(
             "{error_prefix}: '{raw}' HTTP method is unsupported."
         )));
     }
-    let upper = raw.to_ascii_uppercase();
-    if matches!(
-        upper.as_str(),
-        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "OPTIONS" | "PATCH"
-    ) {
-        Ok(upper)
-    } else {
-        // Non-canonical extension — preserve the original casing
-        // (spec §5.3 step 24 only canonicalises the seven known
-        // methods; unknown tokens bypass the uppercase step).
-        Ok(raw.to_string())
-    }
+    Ok(elidex_api_fetch::normalize_method(raw))
 }
 
 /// Parse `url` (relative or absolute) against the API base URL (WHATWG
