@@ -109,7 +109,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             let queued = state
                 .pipeline
                 .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
-            super::event_loop::send_queued_for_others(state, queued);
+            super::queued_for_others::send_queued_for_others(state, queued);
             // No turn follows that would write `localStorage` to disk.
             state.web_storage.flush_dirty();
             return false;

@@ -46,8 +46,8 @@ pub(super) use lifecycle::{
 #[cfg(test)]
 pub(super) use frame_network_tests::make_out_of_process_entry;
 pub(super) use render::{
-    advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_update,
-    next_iframe_timer_deadline, render_frames,
+    any_iframe_needs_animation_frame, any_iframe_needs_update, next_iframe_timer_deadline,
+    render_frames, run_document_frames,
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 #[cfg(test)]
@@ -202,8 +202,7 @@ impl IframeRegistry {
     }
 
     /// Drain the display channels. Window tasks have a document-owned queue.
-    pub fn drain_frames(&mut self, dom: &elidex_ecs::EcsDom, system_visible: bool) -> bool {
-        let mut frame_admitted = false;
+    pub fn drain_frames(&mut self, dom: &elidex_ecs::EcsDom, system_visible: bool) {
         for (&entity, entry) in &mut self.entries {
             let current = entry.is_current(dom, entity);
             match &mut entry.handle {
@@ -222,16 +221,10 @@ impl IframeRegistry {
                             IframeToBrowser::RequestFrame(generation) => {
                                 let admitted =
                                     system_visible && oop.generation == generation && current;
-                                if oop
-                                    .channel
-                                    .send(BrowserToIframe::FrameAdmission {
-                                        generation,
-                                        admitted,
-                                    })
-                                    .is_ok()
-                                {
-                                    frame_admitted |= admitted;
-                                }
+                                let _ = oop.channel.send(BrowserToIframe::FrameAdmission {
+                                    generation,
+                                    admitted,
+                                });
                             }
                             // The page does not paint a frame that has its own thread, and
                             // does not render for it
@@ -249,7 +242,6 @@ impl IframeRegistry {
                 IframeHandle::InProcess(_) => {}
             }
         }
-        frame_admitted
     }
 
     /// Take every entry out. The parent document accepts no more messages from the frames,
@@ -377,7 +369,7 @@ mod tests {
     #[test]
     fn iframe_registry_drain_empty() {
         let mut registry = IframeRegistry::new();
-        assert!(!registry.drain_frames(&elidex_ecs::EcsDom::new(), true));
+        registry.drain_frames(&elidex_ecs::EcsDom::new(), true);
         assert!(registry.inbox.take().is_empty());
     }
 

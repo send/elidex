@@ -10,19 +10,17 @@ use crossbeam_channel::{Select, TryRecvError};
 
 use elidex_script_session::HostDriver;
 
-use crate::ipc::{BrowserToContent, ContentToBrowser};
-use crate::pipeline::QueuedForOthers;
+use crate::ipc::BrowserToContent;
 
 use super::message_dispatch::handle_message;
-use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
+use super::{frame_clock, iframe, ContentState, DEFAULT_POLL_INTERVAL};
 
 pub(super) fn run_event_loop(state: &mut ContentState) {
-    let mut last_frame = Instant::now();
     // One `pump_turn` per event-loop turn; `Break` stops the loop (the document has
     // ended / channel disconnect). Extracted so a test can drive turns one at a time and
     // observe the Phase-1-enqueue / Phase-2-apply task boundary across turns
     // (`pump_turn_applies_enqueued_traversal_on_a_later_turn`).
-    while pump_turn(state, &mut last_frame).is_continue() {}
+    while pump_turn(state).is_continue() {}
     // The loop also ends when the browser's end of the channel closes. The
     // document then ends without events, by HTML §7.3.1.6 *Navigable destruction*:
     // the user agent may destroy a top-level traversable at any time.
@@ -38,21 +36,22 @@ pub(super) fn run_event_loop(state: &mut ContentState) {
 /// a poll-interval delay (plan §4.1 Liveness). Same category as the existing
 /// animation/timer timeout inputs. An in-process child's earliest timer deadline folds
 /// in, so step 5 ticks it without a poll-interval delay. A frame element's `load` event
-/// that is still to fire folds in as `0`. Timer deadlines only shorten the wait: the poll
-/// interval is an upper bound because periodic work (caret blink) runs on poll turns.
+/// that is still to fire folds in as `0`, and so does a message in the mailbox of the page:
+/// script of an update can post one after the turn has delivered. Timer deadlines only
+/// shorten the wait: the poll interval is an upper bound because periodic work (caret blink)
+/// runs on poll turns. `now` is the wall clock, which the timers read.
 ///
-/// While the page is visible, a reason for an update that the last turn left, of the page
-/// or of a frame in its thread, ends the wait at the next frame, as an animation frame
-/// does. Not at once: a layout observer that always changes its document would run without
-/// a pause. What a resize observer changed would not be left at all if its update laid out
+/// While the page is visible, a wanted opportunity ([`frame_clock::frame_wanted`]) ends the
+/// wait when it is due. A reason for an update that the last turn left does not end it at
+/// once: a layout observer that always changes its document would run without a pause. What
+/// a resize observer changed would not be left at all if its update laid out
 /// again, as HTML §8.1.7.3 "update the rendering" step 16.2 does
 /// (`#11-resize-observer-no-loop-back`).
-pub(super) fn idle_wait_timeout(
-    state: &mut ContentState,
-    last_frame: Instant,
-    now: Instant,
-) -> Duration {
-    if state.traversal_queue.is_empty() && !state.iframes.has_finished_documents() {
+pub(super) fn idle_wait_timeout(state: &mut ContentState, now: Instant) -> Duration {
+    if state.traversal_queue.is_empty()
+        && !state.iframes.has_finished_documents()
+        && !state.iframes.inbox.has_mail()
+    {
         // Parent and in-process child timers share one earliest deadline.
         let timer_timeout = [
             state.pipeline.runtime.next_timer_deadline(),
@@ -67,15 +66,13 @@ pub(super) fn idle_wait_timeout(
         .flatten()
         .min()
         .map(|d| d.saturating_duration_since(now));
-        if state.system_visible
-            && (state.pipeline.needs_animation_frame()
-                || iframe::any_iframe_needs_animation_frame(state)
-                || state.pipeline.needs_update()
-                || iframe::any_iframe_needs_update(state))
-        {
-            let next_frame = last_frame + FRAME_INTERVAL;
-            let frame_remaining = next_frame
-                .saturating_duration_since(now)
+        if state.system_visible && frame_clock::frame_wanted(state) {
+            let frame_remaining = state
+                .frame_clock
+                .next_due()
+                .map_or(Duration::ZERO, |due| {
+                    due.saturating_duration_since(frame_clock::now())
+                })
                 .max(Duration::from_millis(1));
             timer_timeout.map_or(frame_remaining, |t| frame_remaining.min(t))
         } else {
@@ -125,7 +122,6 @@ fn wait_for_browser(
 /// let a close preempt deferred work, bounding the scan to this turn.
 fn intake(
     state: &mut ContentState,
-    last_frame: Instant,
     max_wait: Duration,
 ) -> ControlFlow<(), Option<BrowserToContent>> {
     if let Some(message) = state.looked_ahead.take() {
@@ -134,7 +130,7 @@ fn intake(
     let queue = &mut state.deferred_reentrant_messages;
     if queue.is_empty() {
         let now = Instant::now();
-        let timeout = idle_wait_timeout(state, last_frame, now).min(max_wait);
+        let timeout = idle_wait_timeout(state, now).min(max_wait);
         return wait_for_browser(state, now + timeout);
     }
     if queue.front().is_some_and(BrowserToContent::is_close) {
@@ -202,19 +198,15 @@ fn latest_navigation(state: &mut ContentState, mut held: BrowserToContent) -> Br
 /// replay channel. Returns
 /// [`ControlFlow::Break`] to stop the loop (the document has ended / channel disconnect),
 /// [`ControlFlow::Continue`] otherwise.
-pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> ControlFlow<()> {
+pub(super) fn pump_turn(state: &mut ContentState) -> ControlFlow<()> {
     // `idle_wait_timeout` never exceeds the poll interval, so this caps nothing.
-    pump_turn_within(state, last_frame, DEFAULT_POLL_INTERVAL)
+    pump_turn_within(state, DEFAULT_POLL_INTERVAL)
 }
 
 /// [`pump_turn`] that waits at most `max_wait` for a message. A test that sends no
 /// message passes zero, so that its turns do not each wait out the poll interval.
 #[allow(clippy::too_many_lines)] // Event loop with iframe integration.
-fn pump_turn_within(
-    state: &mut ContentState,
-    last_frame: &mut Instant,
-    max_wait: Duration,
-) -> ControlFlow<()> {
+pub(super) fn pump_turn_within(state: &mut ContentState, max_wait: Duration) -> ControlFlow<()> {
     {
         // === Step 0: entry invariant (DOCUMENTED, not a live guard) ===
         // Teardown safety is enforced at the SEAM BOUNDARY, not by the post-drain checks
@@ -246,7 +238,7 @@ fn pump_turn_within(
              mid-drain teardown Breaks same-turn (steps 3/4/6), so Continue ⟹ document alive"
         );
 
-        let msg = intake(state, *last_frame, max_wait)?;
+        let msg = intake(state, max_wait)?;
 
         // === Step 2: teardown-priority (plan §4 :49) ===
         // A `Close` or `Shutdown` already in hand is handled BEFORE any Phase-2 work — no
@@ -328,12 +320,6 @@ fn pump_turn_within(
         // Because step 3 did NOT run Phase 1c, a popstate-staged CROSS-document
         // navigation is still pending here, so a held input hits the pre-nav document;
         // that nav applies below at step 6.
-        let image_wake = msg.is_none()
-            && state
-                .pipeline
-                .backgrounds
-                .as_ref()
-                .is_some_and(|b| b.busy());
         if let Some(msg) = msg {
             let msg = latest_navigation(state, msg);
             // `handle_message` returns `false` on `Close` / `Shutdown` (already excluded) — the
@@ -354,29 +340,17 @@ fn pump_turn_within(
             state.pipeline.prune_unused_keyframes();
         }
 
-        // === Step 5: frame tick (animations / timers / iframe / network / render) ===
+        // === Step 5: tasks, then the updates (timers / network / iframe / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
         // drain): `run_turn` (tasks, timers, network events, worker messages) and
-        // `WindowInbox::deliver`, plus the updates of the documents.
-        let now = Instant::now();
+        // `WindowInbox::deliver`, plus the updates of the documents, whose head runs the
+        // animation events of a rendering opportunity.
         let mut render = crate::task_turn::TurnRender::default();
-        // An image that arrived does not move the clock of the animations before its frame.
-        if !image_wake
-            || (now >= *last_frame + FRAME_INTERVAL
-                && (state.pipeline.needs_animation_frame()
-                    || iframe::any_iframe_needs_animation_frame(state)))
-        {
-            iframe::advance_document_animation_frames(state, now);
-        }
-
         state.pipeline.run_turn(&mut render);
 
-        if state
+        state
             .iframes
-            .drain_frames(&state.pipeline.dom, state.system_visible)
-        {
-            *last_frame = now;
-        }
+            .drain_frames(&state.pipeline.dom, state.system_visible);
         state
             .iframes
             .inbox
@@ -385,38 +359,12 @@ fn pump_turn_within(
         // before its element's `load`.
         iframe::fire_finished_frame_loads(state, &mut render);
 
-        let queued = state.pipeline.take_queued_for_others();
-        send_queued_for_others(state, queued);
-
-        // Persist any `localStorage` origins this turn's scripts dirtied to disk.
-        // The VM-native Storage natives write through the shell-owned
-        // `WebStorageManager` (installed at the pipeline construction seam); this
-        // per-turn flush is the disk-persistence half (F14 / §4.3.3). Replaced the
-        // pre-flip boa `flush_dirty_stores()` (which flushed the boa registry the VM
-        // never writes to); the boa bridge was removed in D-26 PR7.
-        state.web_storage.flush_dirty();
-
-        // window.open — route the ordered tab-creation / named-navigation
-        // queue (a user-visible chrome action, so we wake: a pure-async
-        // window.open with no DOM change would otherwise stall under Wait).
-        // Drained via the engine-agnostic session trait surface, not the boa
-        // bridge — the S5-6 flip swaps the runtime type here too (memo §4.3.2 /
-        // edge E4). Same ordered routing as the Phase-1a `route_window_opens` seam
-        // (driven by `drain_synchronous_phase` on an input turn): a named-target
-        // open from a pure-async turn (timer / postMessage) MUST drain here too,
-        // not only `_blank`, or it would strand forever. A frame that a routed named
-        // HIT navigated has a new document, which was never listed and so is updated below.
-        let window_opens = state.pipeline.runtime.take_pending_window_opens();
-        super::navigation::route_window_opens(state, window_opens);
+        state.collect_for_others();
 
         // NOTE: Phase 2 (§7.4.6.1 *apply the history step*) is applied at step 3 of
         // the turn, NOT here — so a traversal enqueued by THIS turn's input handler
         // (`handle_message` → `drain_synchronous_phase`) applies on the NEXT pump
         // turn, a genuine later task (plan §4.5 I1). See the step-3 apply.
-
-        if state.pipeline.runtime.take_pending_focus() {
-            state.notify_browser(ContentToBrowser::FocusWindow);
-        }
 
         let pixels = matches!(render, crate::task_turn::TurnRender::Pixels(_));
         state.pipeline.update_due |= !pixels && render.needs_render(&state.pipeline);
@@ -432,14 +380,15 @@ fn pump_turn_within(
         #[cfg(test)]
         tests::UPDATE_DUE.with(|sample| sample.set(Some(state.pipeline.update_due)));
         if pixels && !state.pipeline.needs_update() {
-            // Only pixels of the page changed: its boxes and the animation clock stay.
+            // Only pixels of the page changed: its boxes stay.
             state.pipeline.rebuild_screen_list();
         }
-        if state.update_documents() {
-            *last_frame = now;
-        }
+        state.update_documents();
         // Also without an update: a frame that ended is a change of the picture.
         state.send_picture();
+        // After the picture: the document of a frame that is navigated here is in the next
+        // update, and until then the tab shows the one before.
+        state.collect_for_others();
 
         // === Step 6: R9 bottom drain (FULL Phase 1, incl. 1c cross-document nav) ===
         // Phase 1 (§7.4.2 last-wins navigation / §7.4.4 synchronous history
@@ -475,15 +424,15 @@ fn pump_turn_within(
         // only enqueues traversals, never applies them; the apply is Phase 2, at step
         // 3 of a later turn), preserving the §4.5 I1 task boundary.
         //
-        // Window-open routing stays EXACTLY-ONCE across THREE drain points this turn,
+        // Window-open routing stays EXACTLY-ONCE across the drain points of this turn,
         // each consuming via `take_pending_window_opens` (a take, not a peek), so an
         // open is routed by whichever point first observes it and never twice: (1) the
         // step-3 TOP `drain_synchronous_updates` Phase-1a seam (opens staged by the
-        // Phase-2 popstate apply); (2) the frame-tick `route_window_opens` above (opens
+        // Phase-2 popstate apply); (2) the two calls of `collect_for_others` above (opens
         // staged by the held message, `run_turn` — timers, network and worker
-        // callbacks — and the postMessage phase); (3) this bottom drain's Phase-1a seam
-        // (`DrainHost::route_window_opens`), taking only the opens staged by the steps
-        // that follow point 2. A temporal partition of one take-consumed queue, never the same intent
+        // callbacks — the postMessage phase, and the updates); (3) this bottom drain's
+        // Phase-1a seam (`DrainHost::route_window_opens`), taking only the opens staged
+        // after point 2. A temporal partition of one take-consumed queue, never the same intent
         // twice. The returned `DrainOutcome` is ignored: a pump turn has no `<a href>`
         // default to suppress, and the drain ships its own frames (`ship_if_needed` /
         // `handle_navigate`).
@@ -506,92 +455,6 @@ fn pump_turn_within(
     }
 
     ControlFlow::Continue(())
-}
-
-/// Send the browser what the document queued for others: storage changes, `IndexedDB`
-/// version changes and service-worker messages. Each turn does this, and so do the commit
-/// of the next document and the close, with what [`crate::PipelineResult::unload`]
-/// returned.
-pub(super) fn send_queued_for_others(state: &ContentState, queued: QueuedForOthers) {
-    for change in queued.storage_changes {
-        let _ = state.channel.send(ContentToBrowser::StorageChanged {
-            origin: change.origin,
-            key: change.key,
-            old_value: change.old_value,
-            new_value: change.new_value,
-            url: change.url,
-        });
-    }
-
-    for req in queued.idb_versionchange_requests {
-        let _ = state
-            .channel
-            .send(ContentToBrowser::IdbVersionChangeRequest {
-                request_id: req.request_id,
-                origin: req.origin,
-                db_name: req.db_name,
-                old_version: req.old_version,
-                new_version: req.new_version,
-            });
-    }
-
-    // Drain all four `ServiceWorkerContainer`/`ServiceWorkerRegistration`/
-    // `ServiceWorker` client requests and route each onto its browser IPC.
-    // The VM queues all four arms and settles their promises via
-    // `deliver_sw_client_update`, so dropping any arm would HANG its
-    // promise (§8). A page with no current_url cannot own SW requests.
-    if let Some(current_url) = queued.url {
-        for req in queued.sw_client_requests {
-            match req {
-                elidex_api_sw::SwClientRequest::Register {
-                    script_url,
-                    scope,
-                    update_via_cache,
-                } => {
-                    // URLs are already resolved against the doc base
-                    // (canonical) — parse verbatim, no join/default_scope.
-                    let (Ok(script_url), Ok(scope)) =
-                        (url::Url::parse(&script_url), url::Url::parse(&scope))
-                    else {
-                        continue;
-                    };
-                    let origin = current_url.origin().unicode_serialization();
-                    let _ = state.channel.send(ContentToBrowser::SwRegister {
-                        script_url,
-                        scope,
-                        origin,
-                        page_url: current_url.clone(),
-                        update_via_cache,
-                    });
-                }
-                elidex_api_sw::SwClientRequest::Update { scope } => {
-                    let Ok(scope) = url::Url::parse(&scope) else {
-                        continue;
-                    };
-                    let _ = state.channel.send(ContentToBrowser::SwUpdate { scope });
-                }
-                elidex_api_sw::SwClientRequest::Unregister { scope } => {
-                    let Ok(scope) = url::Url::parse(&scope) else {
-                        continue;
-                    };
-                    let _ = state.channel.send(ContentToBrowser::SwUnregister { scope });
-                }
-                elidex_api_sw::SwClientRequest::PostMessage { scope, data } => {
-                    let Ok(scope) = url::Url::parse(&scope) else {
-                        continue;
-                    };
-                    let origin = current_url.origin().unicode_serialization();
-                    let client_id = state.client_id.clone();
-                    let _ = state.channel.send(ContentToBrowser::SwPostMessage {
-                        scope,
-                        data,
-                        origin,
-                        client_id,
-                    });
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -670,7 +533,7 @@ mod tests {
             .pipeline
             .eval_script("document.getElementById('a').removeAttribute('hidden')");
         assert!(result.error.is_none(), "{:?}", result.error);
-        assert!(super::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue());
+        assert!(super::pump_turn(&mut state).is_continue());
         assert_eq!(take_sends(&mut state), 1);
         let geometry = state.pipeline.dom.screen_geometry().unwrap();
         let fragment = geometry.principal_fragment(divs[0]).unwrap();
@@ -726,7 +589,6 @@ mod tests {
                 })
         };
         let initial_y = red_top(&state).expect("the initial frame paints the assigned child");
-        let mut frame = std::time::Instant::now();
         for (script, changed, expected_y) in [
             (
                 "window.aSlots[1].assign(window.x)",
@@ -758,7 +620,7 @@ mod tests {
             assert!(!state.pipeline.runtime.has_pending_scroll());
             assert!(!state.pipeline.has_dirty_canvas());
             UPDATE_DUE.with(|sample| sample.set(None));
-            assert!(super::pump_turn(&mut state, &mut frame).is_continue());
+            assert!(super::pump_turn(&mut state).is_continue());
             assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), usize::from(changed[2]));
             assert_eq!(red_top(&state), expected_y);
@@ -791,9 +653,8 @@ mod tests {
             });
             let after = dom.inclusive_descendants_version(document);
             assert!(after > before);
-            let mut frame = std::time::Instant::now();
             UPDATE_DUE.with(|sample| sample.set(None));
-            assert!(super::pump_turn(&mut state, &mut frame).is_continue());
+            assert!(super::pump_turn(&mut state).is_continue());
             assert_eq!(UPDATE_DUE.with(std::cell::Cell::get), Some(false));
             assert_eq!(take_sends(&mut state), 1);
             assert_eq!(state.pipeline.listed_version, Some(after));
@@ -886,12 +747,11 @@ fn duplicate_visibility_input_fires_only_on_change() {
         super::test_support::build_test_content_state("<div id='log'></div>", "");
     let result = state.pipeline.eval_script("let log = document.getElementById('log'); document.addEventListener('visibilitychange', () => log.setAttribute('events', (log.getAttribute('events') || '') + document.visibilityState));");
     assert!(result.error.is_none(), "{:?}", result.error);
-    let mut frame = Instant::now();
     for visible in [true, false, false, true] {
         browser
             .send(BrowserToContent::VisibilityChanged { visible })
             .unwrap();
-        assert!(pump_turn(&mut state, &mut frame).is_continue());
+        assert!(pump_turn(&mut state).is_continue());
     }
     let dom = &state.pipeline.dom;
     let log = dom.find_by_id(state.pipeline.document, "log").unwrap();
@@ -914,15 +774,14 @@ fn hidden_document_does_not_drain_events() {
     browser
         .send(BrowserToContent::VisibilityChanged { visible: false })
         .unwrap();
-    let mut frame = Instant::now();
-    assert!(pump_turn(&mut state, &mut frame).is_continue());
+    assert!(pump_turn(&mut state).is_continue());
     let dom = &state.pipeline.dom;
     let x = dom.find_by_id(state.pipeline.document, "x").unwrap();
     assert_eq!(dom.get_attribute(x, "delivery"), None);
     browser
         .send(BrowserToContent::VisibilityChanged { visible: true })
         .unwrap();
-    assert!(pump_turn(&mut state, &mut frame).is_continue());
+    assert!(pump_turn(&mut state).is_continue());
     assert_eq!(
         state.pipeline.dom.get_attribute(x, "delivery"),
         Some("visible".into())

@@ -225,7 +225,7 @@ fn sibling_documents_enter_the_animation_phase_in_live_container_order() {
     let parent = state.pipeline.dom.get_parent(first).unwrap();
     for expected in [["a", "b"], ["b", "a"]] {
         record_child_animation_phases(&mut state);
-        super::super::advance_document_animation_frames(&mut state, std::time::Instant::now());
+        super::super::run_document_frames(&mut state, std::time::Instant::now());
         assert_eq!(ANIMATION_VISITS.take(), expected);
         assert!(state.pipeline.dom.append_child(parent, first));
         rescan_iframes_by_diff(&mut state);
@@ -252,10 +252,12 @@ fn parent_animation_listener_reorder_takes_effect_next_frame() {
     assert!(install.error.is_none(), "{:?}", install.error);
     crate::re_render(&mut state.pipeline);
     let target = state.pipeline.dom.query_by_tag("div")[0];
-    let mut last_frame = std::time::Instant::now();
+    let clock = crate::content::frame_clock::test_clock::TestClock::start();
     for expected in [["a", "b"], ["b", "a"]] {
         record_child_animation_phases(&mut state);
-        assert!(crate::content::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        // Past the start of the document that the reordered frame gets in the first round.
+        clock.advance(std::time::Duration::from_secs(1));
+        assert!(crate::content::event_loop::pump_turn(&mut state).is_continue());
         assert_eq!(
             state.pipeline.dom.get_attribute(target, "moved"),
             Some("yes".into())

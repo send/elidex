@@ -158,10 +158,8 @@ fn t1_held_context_draws_in_a_timer_task() {
         &format!("{CANVAS_SETUP} setTimeout(() => {{ globalThis.rows = {rows}; }}, 0);"),
     );
     for _ in 0..50 {
-        let mut frame = Instant::now()
-            .checked_sub(Duration::from_secs(1))
-            .expect("setup: a clock over a second old");
-        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+        state.frame_clock.last_opportunity = None;
+        assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
         if state.pipeline.runtime.next_timer_deadline().is_none() {
             break;
         }
@@ -579,10 +577,8 @@ fn t12_held_objects_work_after_many_turns_of_lists() {
     let deadline = Instant::now() + Duration::from_secs(60);
     while state.pipeline.runtime.next_timer_deadline().is_some() {
         assert!(Instant::now() < deadline, "setup: the interval did not end");
-        let mut frame = Instant::now()
-            .checked_sub(Duration::from_secs(1))
-            .expect("setup: a clock over a second old");
-        assert!(pump_turn_within(&mut state, &mut frame, Duration::ZERO).is_continue());
+        state.frame_clock.last_opportunity = None;
+        assert!(pump_turn_within(&mut state, Duration::ZERO).is_continue());
         std::thread::sleep(Duration::from_millis(1));
     }
     check(

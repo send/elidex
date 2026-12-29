@@ -22,13 +22,13 @@ fn start(state: &mut ContentState) {
 }
 
 fn finish(state: &mut ContentState) {
-    let frame = Instant::now();
-    let mut last = frame;
+    let start = Instant::now();
+    let opportunity = state.frame_clock.last_opportunity;
     while state.pipeline.backgrounds.as_ref().unwrap().busy() {
-        assert!(frame.elapsed() < Duration::from_secs(10));
-        assert!(pump_turn_within(state, &mut last, Duration::from_millis(100)).is_continue());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(pump_turn_within(state, Duration::from_millis(100)).is_continue());
     }
-    assert_eq!(last, frame);
+    assert_eq!(state.frame_clock.last_opportunity, opportunity);
 }
 
 #[test]
@@ -39,8 +39,7 @@ fn background_turn_only_paints_new_pixels() {
         &format!("#x{{height:20px;background:url({RED})}}"),
     );
     start(&mut state);
-    let now = Instant::now();
-    assert!(idle_wait_timeout(&mut state, now, now).is_zero());
+    assert!(idle_wait_timeout(&mut state, Instant::now()).is_zero());
     forget_sends(&mut state);
     drain_browser(&browser);
     let before = (SCREEN_PASSES.get(), SNAPSHOTS.get());
@@ -229,7 +228,8 @@ fn live_background_focus_from_resize_changes_selection() {
         Some(x)
     );
     assert!(state.pipeline.update_due);
-    assert!(state.update_documents());
+    state.update_documents();
+    assert!(!state.pipeline.update_due);
     assert!(state.pipeline.backgrounds.as_ref().unwrap().busy());
 }
 
@@ -248,15 +248,12 @@ fn live_background_wakes_after_deadline_leave_idle_timeline_alone() {
             .current_time()
     };
     let before = clock(&state.pipeline);
-    let mut last = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     for _ in 0..3 {
         start(&mut state);
         let deadline = Instant::now() + Duration::from_secs(10);
         while state.pipeline.backgrounds.as_ref().unwrap().busy() {
             assert!(Instant::now() < deadline);
-            assert!(
-                pump_turn_within(&mut state, &mut last, Duration::from_millis(100)).is_continue()
-            );
+            assert!(pump_turn_within(&mut state, Duration::from_millis(100)).is_continue());
             assert_eq!(clock(&state.pipeline), before);
         }
         let p = &mut state.pipeline;

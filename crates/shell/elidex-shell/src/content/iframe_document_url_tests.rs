@@ -243,14 +243,13 @@ fn frame_thread_keeps_initial_storage_in_its_vm() {
     let entry = state.iframes.get(iframe_entity(state)).unwrap();
     assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
 
-    let mut last_frame = Instant::now();
-    let deadline = last_frame + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while probe_attr(&state.pipeline, "log", "data-seen").as_deref() != Some("written") {
         assert!(
             Instant::now() < deadline,
             "the child did not read its write"
         );
-        assert!(event_loop::pump_turn(state, &mut last_frame).is_continue());
+        assert!(event_loop::pump_turn(state).is_continue());
     }
     state.iframes.destroy_all();
     assert_eq!(
@@ -319,11 +318,10 @@ fn a_frame_in_a_thread_takes_the_secure_context_of_the_top_level() {
     let entry = state.iframes.get(iframe_entity(&state)).unwrap();
     assert!(matches!(entry.handle, IframeHandle::OutOfProcess(_)));
 
-    let mut last_frame = Instant::now();
-    let deadline = last_frame + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     let mut seen = String::new();
     while seen.is_empty() && Instant::now() < deadline {
-        assert!(event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        assert!(event_loop::pump_turn(&mut state).is_continue());
         seen = probe_attr(&state.pipeline, "log", "data-seen").unwrap();
     }
     state.iframes.destroy_all();

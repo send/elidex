@@ -10,6 +10,7 @@ mod event_handlers;
 mod event_loop;
 pub(crate) mod focus;
 mod form_input;
+pub(crate) mod frame_clock;
 pub(crate) mod iframe;
 mod ime;
 mod link_nav;
@@ -21,6 +22,7 @@ mod picture_tests;
 mod place_alignment_tests;
 #[cfg(test)]
 mod pointer_events_tests;
+mod queued_for_others;
 pub(crate) mod scroll;
 mod unload_prompt;
 mod update;
@@ -146,6 +148,9 @@ struct ContentState {
     /// so a navigation racing rapid DPI/theme changes or window moves does not
     /// replay an obsolete fact backward.
     applied_facts_seq: u64,
+    /// The rendering opportunities of this thread. It belongs to the tab, so it goes on when
+    /// the document is replaced.
+    frame_clock: frame_clock::FrameClock,
     /// The wheel scrolled the page since [`Self::after_list`] ran last. The list is patched
     /// for the new offset, so this is no reason for an update.
     wheel_scrolled: bool,
@@ -283,6 +288,7 @@ impl ContentState {
             system_visible: pipeline.is_visible(),
             #[cfg(test)]
             on_top_publication: None,
+            frame_clock: frame_clock::FrameClock::new(pipeline.viewport),
             pipeline,
             client_id: uuid::Uuid::new_v4().to_string(),
             iframes: iframe::IframeRegistry::new(),

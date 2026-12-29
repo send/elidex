@@ -379,7 +379,7 @@ fn replace_document(
         .pipeline
         .unload_with_frames(|page| super::iframe::unload_frames(&mut state.iframes, page));
     state.focused_iframe = None;
-    super::event_loop::send_queued_for_others(state, queued);
+    super::queued_for_others::send_queued_for_others(state, queued);
     let Some(crate::document_activation::PublishedDocument {
         input,
         loaded,

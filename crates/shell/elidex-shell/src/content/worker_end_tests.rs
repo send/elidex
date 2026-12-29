@@ -18,7 +18,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 fn turns(state: &mut ContentState, count: usize) {
     for _ in 0..count {
-        assert!(pump_turn(state, &mut Instant::now()).is_continue());
+        assert!(pump_turn(state).is_continue());
     }
 }
 
