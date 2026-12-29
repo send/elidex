@@ -9,6 +9,28 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use linebender_resource_handle::Blob;
+use rustybuzz::Face;
+
+self_cell::self_cell! {
+    // A Blob clone shares painting's allocation. Each collection index
+    // has its own layout tables, even when the file is shared.
+    struct ParsedFace {
+        owner: Blob<u8>,
+        #[covariant]
+        dependent: Face,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PARSES: std::cell::RefCell<Vec<fontdb::ID>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct Entry {
+    file: usize,
+    index: u32,
+    face: OnceLock<Option<ParsedFace>>,
+}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum FileKey {
@@ -31,7 +53,7 @@ struct Slot {
 }
 
 pub(super) struct FontFiles {
-    slot_of: HashMap<fontdb::ID, usize>,
+    slot_of: HashMap<fontdb::ID, Entry>,
     slots: Vec<Slot>,
 }
 
@@ -58,39 +80,92 @@ impl FontFiles {
                 });
                 slots.len() - 1
             });
-            slot_of.insert(face.id, slot);
+            slot_of.insert(
+                face.id,
+                Entry {
+                    file: slot,
+                    index: face.index,
+                    face: OnceLock::new(),
+                },
+            );
         }
         Self { slot_of, slots }
     }
 
-    fn slot(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<(&Slot, u32)> {
-        Some((&self.slots[*self.slot_of.get(&id)?], db.face(id)?.index))
+    pub(super) fn selected(&self, id: fontdb::ID) -> Option<&Face<'_>> {
+        let entry = self.slot_of.get(&id)?;
+        let slot = &self.slots[entry.file];
+        // A readable but malformed candidate was never selected. Check its
+        // tables before publishing the file. A concurrent reader of any
+        // collection index may have published another snapshot first.
+        if slot.blob.get().is_none() {
+            let candidate = slot.read(id);
+            if let Some(blob) = &candidate {
+                rustybuzz::ttf_parser::Face::parse(blob.data(), entry.index).ok()?;
+            }
+            let _ = slot.blob.set(candidate);
+        }
+        let parsed = entry.face.get_or_init(|| {
+            let blob = slot.blob.get()?.as_ref()?;
+            #[cfg(test)]
+            PARSES.with_borrow_mut(|ids| ids.push(id));
+            ParsedFace::try_new(blob.clone(), |owner| {
+                Face::from_slice(owner.data(), entry.index).ok_or(())
+            })
+            .ok()
+        });
+        Some(parsed.as_ref()?.borrow_dependent())
     }
 
+    // An unselected candidate only needs the font tables, without
+    // rustybuzz's GSUB and GPOS preprocessing or a retained file.
     pub(super) fn probe<R>(
         &self,
         db: &fontdb::Database,
         id: fontdb::ID,
-        f: impl FnOnce(&[u8], u32) -> R,
+        f: impl FnOnce(&rustybuzz::ttf_parser::Face<'_>) -> R,
     ) -> Option<R> {
-        let (slot, index) = self.slot(db, id)?;
-        if let Some(blob) = slot.blob.get() {
-            return Some(f(blob.as_ref()?.data(), index));
+        let entry = self.slot_of.get(&id)?;
+        if let Some(parsed) = entry.face.get() {
+            return Some(f(parsed.as_ref()?.borrow_dependent()));
         }
-        let read = db.with_face_data(id, f);
+        let slot = &self.slots[entry.file];
+        let inspect = |bytes: &[u8], index| {
+            let face = rustybuzz::ttf_parser::Face::parse(bytes, index).ok()?;
+            Some(f(&face))
+        };
+        if let Some(blob) = slot.blob.get() {
+            return inspect(blob.as_ref()?.data(), entry.index);
+        }
+        #[cfg(test)]
+        super::READS.with_borrow_mut(|ids| ids.push(id));
+        let read = db.with_face_data(id, inspect);
         if read.is_none() {
             let _ = slot.blob.set(None);
         }
-        read
+        read?
     }
 
-    pub(super) fn get(&self, db: &fontdb::Database, id: fontdb::ID) -> Option<(&Blob<u8>, u32)> {
-        let (slot, index) = self.slot(db, id)?;
-        let blob = slot.blob.get_or_init(|| match &slot.origin {
-            Origin::Path(path) => std::fs::read(path).ok().map(Blob::from),
+    pub(super) fn get(&self, id: fontdb::ID) -> Option<(&Blob<u8>, u32)> {
+        let entry = self.slot_of.get(&id)?;
+        let slot = &self.slots[entry.file];
+        let blob = slot.blob.get_or_init(|| slot.read(id));
+        Some((blob.as_ref()?, entry.index))
+    }
+}
+
+impl Slot {
+    fn read(&self, id: fontdb::ID) -> Option<Blob<u8>> {
+        #[cfg(not(test))]
+        let _ = id;
+        match &self.origin {
+            Origin::Path(path) => {
+                #[cfg(test)]
+                super::READS.with_borrow_mut(|ids| ids.push(id));
+                std::fs::read(path).ok().map(Blob::from)
+            }
             Origin::Binary(data) => Some(Blob::new(Arc::clone(data))),
-        });
-        Some((blob.as_ref()?, index))
+        }
     }
 }
 

@@ -196,3 +196,68 @@ fn missing_character_retains_only_the_selected_file() {
     assert!(db.font_file(unused).is_none());
     assert_eq!(db.font_file(shaped.first_face), Some((KANA, 0)));
 }
+
+#[test]
+fn selected_faces_are_shared_across_sizes_and_repeated_shaping() {
+    use crate::database::READS;
+    use crate::{shape_runs, FontStyle, ShapeAxis, TextMeasureParams};
+    fn shared<T: Send + Sync>() {}
+    shared::<super::ParsedFace>();
+    shared::<FontDatabase>();
+    let latin = TempFont::new("warm-latin", LATIN);
+    let kana = TempFont::new("warm-kana", KANA);
+    let mut fonts = fontdb::Database::new();
+    fonts.load_font_file(&latin.0).unwrap();
+    fonts.load_font_file(&kana.0).unwrap();
+    let db = FontDatabase::from_db(fonts);
+    let params = TextMeasureParams {
+        families: &["Straße Å", "Kana"],
+        font_size: 16.,
+        weight: 400,
+        style: FontStyle::Normal,
+        letter_spacing: 0.,
+        word_spacing: 0.,
+    };
+    let shape = || shape_runs(&db, &params, "Aあ", ShapeAxis::Horizontal).unwrap();
+    super::PARSES.with_borrow_mut(Vec::clear);
+    let first = shape();
+    assert_eq!(first.runs.len(), 2);
+    super::PARSES.with_borrow(|parsed| {
+        assert_eq!(parsed, &[first.runs[0].font_id, first.runs[1].font_id]);
+    });
+    READS.with_borrow_mut(Vec::clear);
+    for (run, ch) in first.runs.iter().zip(['A', 'あ']) {
+        assert!(db.has_glyph(run.font_id, ch));
+        assert!(db.font_metrics(run.font_id, 20.).is_some());
+        assert!(crate::shape_text(&db, run.font_id, 32., &ch.to_string()).is_some());
+    }
+    let second = shape();
+    assert_eq!(first.total_advance, second.total_advance);
+    assert_eq!(first.runs[0].glyphs, second.runs[0].glyphs);
+    super::PARSES.with_borrow(|parsed| {
+        assert_eq!(parsed, &[first.runs[0].font_id, first.runs[1].font_id]);
+    });
+    assert!(READS.with_borrow(Vec::is_empty));
+}
+
+#[test]
+fn a_malformed_candidate_does_not_pin_the_broken_file() {
+    use crate::{shape_runs, FontStyle, ShapeAxis, TextMeasureParams};
+    let file = TempFont::new("malformed", LATIN);
+    let db = file_database(&file.0);
+    let params = TextMeasureParams {
+        families: &["Straße Å"],
+        font_size: 16.,
+        weight: 400,
+        style: FontStyle::Normal,
+        letter_spacing: 0.,
+        word_spacing: 0.,
+    };
+    let shape = || shape_runs(&db, &params, "A", ShapeAxis::Horizontal);
+    std::fs::write(&file.0, b"not a font").unwrap();
+    assert!(shape().is_none());
+    std::fs::write(&file.0, LATIN).unwrap();
+    let result = shape().unwrap();
+    assert_ne!(result.runs[0].glyphs[0].glyph_id, 0);
+    assert_eq!(db.font_file(result.first_face), Some((LATIN, 0)));
+}
