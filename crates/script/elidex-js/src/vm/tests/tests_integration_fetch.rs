@@ -44,7 +44,7 @@ fn json_response(url: &str, body: &'static str) -> NetResponse {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         encoded_size: None,
-        status_message: bytes::Bytes::new(),
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     }
 }
@@ -425,7 +425,7 @@ fn fetch_response_headers_go_through_normalisation() {
         version: HttpVersion::H1,
         url_list: vec![parsed],
         encoded_size: None,
-        status_message: bytes::Bytes::new(),
+        status_message: std::borrow::Cow::Borrowed(&[]),
         is_redirect_tainted: false,
     };
     let mut vm = mock_vm(vec![(url, Ok(response))]);

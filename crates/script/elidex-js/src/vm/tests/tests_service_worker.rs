@@ -259,7 +259,7 @@ fn net_ok(url: &str, body: &'static str) -> (url::Url, Result<NetResponse, Strin
             version: HttpVersion::H1,
             url_list: vec![parsed],
             encoded_size: None,
-            status_message: bytes::Bytes::from_static(b"From network"),
+            status_message: std::borrow::Cow::Borrowed(b"From network"),
             is_redirect_tainted: false,
         }),
     )

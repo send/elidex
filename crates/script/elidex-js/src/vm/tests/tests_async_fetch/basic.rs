@@ -8,7 +8,7 @@ fn fetch_basic(vm: &mut Vm) {
     let url = url::Url::parse("https://example.com/data").unwrap();
     vm.inner.navigation.current_url = url.clone();
     let mut response = ok_response(url.as_str(), "ok");
-    response.status_message = bytes::Bytes::from_static(b"\x80\xff");
+    response.status_message = std::borrow::Cow::Borrowed(b"\x80\xff");
     response.headers.extend([
         ("Set-Cookie".into(), "a=b".into()),
         ("X-Test".into(), "yes".into()),
@@ -71,7 +71,7 @@ fn status_message_with_full_string_pool() {
     for phrase in ["Already known", "", "Unseen status phrase"] {
         let url = url::Url::parse("http://example.com/data").unwrap();
         let mut raw = ok_response(url.as_str(), "");
-        raw.status_message = bytes::Bytes::from_static(phrase.as_bytes());
+        raw.status_message = std::borrow::Cow::Borrowed(phrase.as_bytes());
         let mut vm = super::mock_vm(vec![(url, Ok(raw))]);
         vm.eval(
             r"

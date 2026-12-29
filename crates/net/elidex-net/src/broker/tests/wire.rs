@@ -88,7 +88,7 @@ async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_c
         .any(|line| line.eq_ignore_ascii_case("host: first.example.test:8443")));
     let response = receive(&requester, id).await.unwrap();
     assert_eq!(response.status, 200);
-    assert_eq!(response.status_message, "Via broker");
+    assert_eq!(response.status_message.as_ref(), b"Via broker");
     assert_eq!(response.body.as_ref(), b"ok");
     broker.shutdown();
     for handle in [requester, other] {

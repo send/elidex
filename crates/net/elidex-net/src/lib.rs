@@ -242,7 +242,7 @@ pub struct Response {
     /// HTTP status code.
     pub status: u16,
     /// Fetch §2.2.6 status message, empty for HTTP/2.
-    pub status_message: bytes::Bytes,
+    pub status_message: std::borrow::Cow<'static, [u8]>,
     /// Header name-value pairs.
     pub headers: Vec<(String, String)>,
     /// Response body.

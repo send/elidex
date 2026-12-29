@@ -4,7 +4,7 @@ use super::super::request_response::{RequestCredentials, ResponseType};
 
 pub(in crate::vm::host) struct FilteredResponse {
     pub(super) status: u16,
-    pub(super) status_message: bytes::Bytes,
+    pub(super) status_message: std::borrow::Cow<'static, [u8]>,
     pub(super) headers: Vec<(String, String)>,
     pub(super) body: Option<bytes::Bytes>,
     pub(super) url: Option<String>,
@@ -38,7 +38,7 @@ pub(in crate::vm::host) fn filter_reply(
     if classification.opaque_shape {
         return Ok(FilteredResponse {
             status: 0,
-            status_message: bytes::Bytes::new(),
+            status_message: std::borrow::Cow::Borrowed(&[]),
             headers: Vec::new(),
             body: None,
             url: None,
@@ -100,7 +100,7 @@ mod tests {
                 url_list: vec![origin, url],
                 version: HttpVersion::H1,
                 encoded_size: None,
-                status_message: bytes::Bytes::from_static(b"Custom"),
+                status_message: std::borrow::Cow::Borrowed(b"Custom"),
                 is_redirect_tainted: false,
             },
         )
@@ -112,7 +112,7 @@ mod tests {
             let (meta, mut raw) = pair("https://a.test/f?q#frag");
             raw.status = status;
             let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
-            assert_eq!(reply.status_message, "Custom");
+            assert_eq!(reply.status_message.as_ref(), b"Custom");
             assert_eq!(
                 reply.headers,
                 [("X".into(), "one".into()), ("X".into(), "two".into())]
@@ -141,7 +141,7 @@ mod tests {
                 ("Access-Control-Expose-Headers".into(), expose.into()),
             ]);
             let reply = filter_reply(Ok(raw), Some(&meta)).unwrap();
-            assert_eq!(reply.status_message, "Custom");
+            assert_eq!(reply.status_message.as_ref(), b"Custom");
             assert_eq!(
                 reply.headers.iter().filter(|(n, _)| n == "X").count(),
                 if visible { 2 } else { 0 }
@@ -164,7 +164,7 @@ mod tests {
                 assert!(reply.status_message.is_empty(), "{status}");
                 assert_eq!(reply.status, 0);
             } else {
-                assert_eq!(reply.status_message, "Custom", "{status}");
+                assert_eq!(reply.status_message.as_ref(), b"Custom", "{status}");
                 assert_eq!(reply.status, status);
             }
         }
