@@ -72,7 +72,7 @@ fn sort_and_combine(vm: &mut VmInner, mut list: Vec<Entry>) -> Vec<Entry> {
     let cookie = vm.well_known.set_cookie_header;
     for group in elidex_api_fetch::header_groups(
         &mut list,
-        |a, b| vm.strings.get(*a).cmp(vm.strings.get(*b)),
+        &|a, b| vm.strings.get(*a).cmp(vm.strings.get(*b)),
         move |name| *name == cookie,
     ) {
         let name = group[0].0;

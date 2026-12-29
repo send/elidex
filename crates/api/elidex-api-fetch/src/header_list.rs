@@ -16,7 +16,7 @@ pub fn combine_header_values<'a, T: Copy + From<u8> + 'a>(
 /// Group normalized names in stable order, allowing uncombined entries.
 pub fn header_groups<'a, K: Eq, V, S: Fn(&K) -> bool + 'a>(
     fields: &'a mut [(K, V)],
-    compare: impl Fn(&K, &K) -> std::cmp::Ordering,
+    compare: &dyn Fn(&K, &K) -> std::cmp::Ordering,
     separate: S,
 ) -> impl Iterator<Item = &'a [(K, V)]> + use<'a, K, V, S> {
     fields.sort_by(|a, b| compare(&a.0, &b.0));

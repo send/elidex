@@ -24,7 +24,7 @@ impl Response {
             .map(|(k, v)| (k.to_ascii_uppercase(), v.as_slice()))
             .collect();
         let mut output = Vec::new();
-        for group in header_groups(&mut fields, Ord::cmp, |_| false) {
+        for group in header_groups(&mut fields, &Ord::cmp, |_| false) {
             let name = &group[0].0;
             let value = combine_header_values(group.iter().map(|(_, v)| *v));
             output.extend_from_slice(name.to_ascii_lowercase().as_bytes());
