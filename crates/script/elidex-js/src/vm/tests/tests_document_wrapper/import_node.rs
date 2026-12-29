@@ -64,7 +64,7 @@ fn import_node_template_content_and_document_ownership() {
             obs.observe(f,{childList:true,subtree:true});
             obs.observe(document,{childList:true,subtree:true});
             const x = document.importNode(f,true), y = document.importNode(f,true);
-            const nested = x.lastChild.content;
+            const last = x.lastChild, nested = last.content;
             const d = document.cloneNode(false), other = d.importNode(t,true);
             const checks = [x!==y,x!==f,x.firstChild!==old,x.parentNode===null,
               x.ownerDocument===document,x.firstChild.ownerDocument===document,
@@ -73,11 +73,11 @@ fn import_node_template_content_and_document_ownership() {
               other.content.firstChild.ownerDocument===other.content.ownerDocument,
               obs.takeRecords().length];
             document.body.appendChild(x);
-            checks.concat([x.firstChild===null,document.body.lastChild.localName,
+            checks.concat([x.firstChild===null,document.body.lastChild===last,last.tagName,nested.firstChild.textContent,
               old.parentNode===f,old.ownerDocument===inert,old.textContent]).join('|')
         "#,
         );
-        assert_eq!(got,"true|true|true|true|true|true|true|true|true|true|true|0|true|template|true|true|first");
+        assert_eq!(got,"true|true|true|true|true|true|true|true|true|true|true|0|true|true|TEMPLATE|nested|true|true|first");
     });
 }
 
