@@ -120,6 +120,17 @@ impl VmInner {
         }
         self.install_element_shadow_dom(proto_id);
         self.install_element_inner_html(proto_id);
+        // CSSOM View §6, Web IDL #es-operations.
+        let sid = self.strings.intern("getBoundingClientRect");
+        let method =
+            self.create_native_with_arity("getBoundingClientRect", bounding_client_rect, 0);
+        self.define_shaped_property(
+            proto_id,
+            super::super::value::PropertyKey::String(sid),
+            super::super::value::PropertyValue::Data(JsValue::Object(method)),
+            shape::PropertyAttrs::DATA,
+        );
+
         self.install_ro_accessors(
             proto_id,
             &[
@@ -490,4 +501,21 @@ fn client_metric(
     })?
     .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
     invoke_dom_api(ctx, name, entity, args)
+}
+
+fn bounding_client_rect(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let entity = super::event_target::require_receiver(
+        ctx,
+        this,
+        "Element",
+        "getBoundingClientRect",
+        |kind| kind == NodeKind::Element,
+    )?
+    .ok_or_else(|| VmError::type_error("Illegal invocation"))?;
+    let coords = elidex_dom_api::element::bounding_client_rect(ctx.host().dom(), entity);
+    Ok(ctx.vm.build_dom_rect(coords))
 }

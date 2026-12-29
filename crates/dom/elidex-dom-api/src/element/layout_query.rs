@@ -7,35 +7,8 @@ use elidex_plugin::{InlineClientRects, Rect};
 
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
-// ---------------------------------------------------------------------------
-// getBoundingClientRect
-// ---------------------------------------------------------------------------
-
-/// `element.getBoundingClientRect()` — returns a `DOMRect` with viewport-relative coordinates.
-pub struct GetBoundingClientRect;
-
-impl DomApiHandler for GetBoundingClientRect {
-    fn method_name(&self) -> &str {
-        "getBoundingClientRect"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        _args: &[JsValue],
-        _session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let Some(bb) = border_box(dom, this) else {
-            return Ok(dom_rect_value(0.0, 0.0, 0.0, 0.0));
-        };
-        // Subtract accumulated scroll offsets from ancestor scroll containers
-        // to convert document coordinates to viewport-relative coordinates
-        // (CSSOM View §5 getBoundingClientRect).
-        let (scroll_x, scroll_y) = accumulated_scroll_offset(dom, this);
-        Ok(dom_rect_value(bb.0 - scroll_x, bb.1 - scroll_y, bb.2, bb.3))
-    }
-}
+mod rects;
+pub use rects::{bounding_client_rect, GetBoundingClientRect, GetClientRects};
 
 // ---------------------------------------------------------------------------
 // Macro for simple layout property handlers
@@ -258,58 +231,6 @@ impl_layout_handler!(GetScrollLeft, "scrollLeft.get", |dom, entity| {
 });
 
 // ---------------------------------------------------------------------------
-// getClientRects
-// ---------------------------------------------------------------------------
-
-/// `element.getClientRects()` — returns a list of `DOMRect` values.
-///
-/// For inline elements spanning multiple lines, returns one rect per line
-/// via the `InlineClientRects` ECS component (populated during inline layout).
-/// For block elements or single-line inlines, returns one rect (border box).
-pub struct GetClientRects;
-
-impl DomApiHandler for GetClientRects {
-    fn method_name(&self) -> &str {
-        "getClientRects"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        _args: &[JsValue],
-        _session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        let (scroll_x, scroll_y) = accumulated_scroll_offset(dom, this);
-
-        // Check for per-line rects (inline elements spanning multiple lines).
-        // InlineClientRects is stored as Vec<Rect> in the ECS by inline layout.
-        if let Ok(line_rects) = dom.world().get::<&elidex_plugin::InlineClientRects>(this) {
-            let entries: Vec<String> = line_rects
-                .0
-                .iter()
-                .map(|r| {
-                    format!(
-                        "{},{},{},{}",
-                        r.origin.x - scroll_x,
-                        r.origin.y - scroll_y,
-                        r.size.width,
-                        r.size.height
-                    )
-                })
-                .collect();
-            return Ok(JsValue::String(entries.join("\n").into()));
-        }
-
-        // Fallback: single rect from border box. Without a box the list is empty (CSSOM View §6).
-        let Some(bb) = border_box(dom, this) else {
-            return Ok(JsValue::String(String::new().into()));
-        };
-        Ok(dom_rect_value(bb.0 - scroll_x, bb.1 - scroll_y, bb.2, bb.3))
-    }
-}
-
-// ---------------------------------------------------------------------------
 // scrollIntoView
 // ---------------------------------------------------------------------------
 
@@ -519,27 +440,6 @@ fn offset_from_parent(dom: &mut EcsDom, entity: Entity) -> (f32, f32) {
         first.origin.x - origin.x - left,
         first.origin.y - origin.y - top,
     )
-}
-
-/// The scroll offsets that move the box of `entity`: those of what contains it, so not that of
-/// the document for a box that is fixed to the viewport. The layout boxes do not have them, and
-/// the rectangles of CSSOM View §6 are relative to the viewport.
-fn accumulated_scroll_offset(dom: &EcsDom, entity: Entity) -> (f32, f32) {
-    let world = dom.world();
-    elidex_form_core::BoxTree::containing_nodes(dom, entity)
-        .filter_map(|node| world.get::<&elidex_ecs::ScrollState>(node).ok())
-        .fold((0.0, 0.0), |(x, y), scroll| {
-            (x + scroll.scroll_offset.x, y + scroll.scroll_offset.y)
-        })
-}
-
-/// Create a `JsValue` representing a `DOMRect`.
-///
-/// Returns coordinates as a comma-separated string `"x,y,width,height"`.
-/// The JS bridge parses this and constructs a proper `DOMRect` object with
-/// all 8 properties (`x`, `y`, `width`, `height`, `top`, `right`, `bottom`, `left`).
-fn dom_rect_value(x: f32, y: f32, w: f32, h: f32) -> JsValue {
-    JsValue::String(format!("{x},{y},{w},{h}").into())
 }
 
 #[cfg(test)]

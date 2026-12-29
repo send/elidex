@@ -471,6 +471,7 @@ Element.prototype .firstElementChild aEC get "get firstElementChild" absent
 Element.prototype .getAttribute W-C function "getAttribute" absent
 Element.prototype .getAttributeNames W-C function "getAttributeNames" absent
 Element.prototype .getAttributeNode W-C function "getAttributeNode" absent
+Element.prototype .getBoundingClientRect WEC function "getBoundingClientRect" 0
 Element.prototype .getElementsByClassName W-C function "getElementsByClassName" absent
 Element.prototype .getElementsByTagName W-C function "getElementsByTagName" absent
 Element.prototype .getHTML W-C function "getHTML" absent

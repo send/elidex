@@ -306,7 +306,7 @@ impl ContentState {
 
     /// Echo the committed viewport scroll offset to the two JS-observable
     /// consumers: the document-root `ScrollState` component (read by
-    /// `getBoundingClientRect` via `accumulated_scroll_offset`, CSSOM View §5)
+    /// `getBoundingClientRect` via the viewport transform, CSSOM View §6)
     /// and the script bridge (`window.scrollX` / `scrollY`).
     ///
     /// Both viewport-scroll commit paths route through this single sink so they
@@ -318,7 +318,7 @@ impl ContentState {
     /// unrelated render happened.
     fn echo_viewport_scroll(&mut self) {
         // Store viewport scroll on the document root so getBoundingClientRect
-        // includes it via accumulated_scroll_offset (CSSOM View §5).
+        // includes it via the viewport transform (CSSOM View §6).
         let _ = self
             .pipeline
             .dom

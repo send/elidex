@@ -814,8 +814,8 @@ fn r3_a_hidden_lazy_iframe_loads_when_shown() {
     assert_eq!(loads(""), never_shown);
 }
 
-/// R4: the bounding rectangle of an element in a hidden subtree. The engine gives page scripts
-/// no `getBoundingClientRect`, so the cell calls its handler.
+/// R4: the bounding rectangle of an element in a hidden subtree. This cell exercises
+/// the string-valued handler.
 #[test]
 fn r4_bounding_rect_in_a_hidden_subtree() {
     let rect = |p: &mut PipelineResult| {
