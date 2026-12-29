@@ -6,7 +6,7 @@ fn import_node_operation_and_argument_order() {
     with_page(|vm| {
         let got = eval_str(
             vm,
-            r#"
+            r"
             const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document), 'importNode');
             const op = desc.value, t = document.createTextNode('hello');
             const ok = op.call(document,t);
@@ -17,7 +17,7 @@ fn import_node_operation_and_argument_order() {
              T(()=>document.importNode(document,opts)),T(()=>document.importNode(document)),
              T(()=>document.importNode(t,{customElementRegistry:null,get selfOnly(){throw new RangeError();}}))
             ].join('|')
-        "#,
+        ",
         );
         assert_eq!(got, "true|true|true|1|true|hello|throws:TypeError|throws:TypeError|throws:TypeError|throws:TypeError|throws:TypeError|throws:RangeError|throws:NotSupportedError|throws:TypeError");
     });
@@ -28,7 +28,7 @@ fn import_node_union_and_reentrant_conversion() {
     with_page(|vm| {
         let got = eval_str(
             vm,
-            r#"
+            r"
             const a = document.createElement('a');
             a.appendChild(document.createComment('child'));
             const deep = o => document.importNode(a,o).firstChild !== null;
@@ -42,7 +42,7 @@ fn import_node_union_and_reentrant_conversion() {
              document.importNode(a).firstChild===null,
              [undefined,false,true,{},null,new Boolean(false),{selfOnly:1},0,1,'','false'].map(deep).join(','),
              document.importNode(a,true).firstChild.data].join('|')
-        "#,
+        ",
         );
         assert_eq!(
             got,
@@ -56,7 +56,7 @@ fn import_node_template_content_and_document_ownership() {
     with_page(|vm| {
         let got = eval_str(
             vm,
-            r#"
+            r"
             const t = document.createElement('template');
             t.innerHTML = '<b>first</b><template><i>nested</i></template>';
             const f = t.content, old = f.firstChild, inert = f.ownerDocument;
@@ -75,7 +75,7 @@ fn import_node_template_content_and_document_ownership() {
             document.body.appendChild(x);
             checks.concat([x.firstChild===null,document.body.lastChild===last,last.tagName,nested.firstChild.textContent,
               old.parentNode===f,old.ownerDocument===inert,old.textContent]).join('|')
-        "#,
+        ",
         );
         assert_eq!(got,"true|true|true|true|true|true|true|true|true|true|true|0|true|true|TEMPLATE|nested|true|true|first");
     });
@@ -86,7 +86,7 @@ fn import_node_attribute_snapshot_and_document_after_reattach() {
     with_page(|vm| {
         let got = eval_str(
             vm,
-            r#"
+            r"
             const d = document.cloneNode(false);
             const a = document.createElement('div'), b = document.createElement('span');
             a.setAttribute('key','old');
@@ -99,7 +99,7 @@ fn import_node_attribute_snapshot_and_document_after_reattach() {
             b.removeAttributeNode(copy); d.adoptNode(b);
             before.concat([copy.ownerDocument===document,copy.ownerElement===null,
                 src.ownerElement===a,src.value,detached.ownerDocument===document,detached.value]).join('|')
-        "#,
+        ",
         );
         assert_eq!(
             got,
@@ -113,7 +113,7 @@ fn import_node_shadow_and_registry_selection() {
     with_page(|vm| {
         let got = eval_str(
             vm,
-            r#"
+            r"
             const text = document.importNode(document.createTextNode('ok'));
             const host = document.createElement('div');
             const sr = host.attachShadow({mode:'open',clonable:true});
@@ -133,7 +133,7 @@ fn import_node_shadow_and_registry_selection() {
               T(()=>d.importNode(src,{customElementRegistry:customElements,get selfOnly(){throw new RangeError();}}))];
             const copy = document.importNode(src,{customElementRegistry:customElements});
             results.concat([copy!==src,calls]).join('|')
-        "#,
+        ",
         );
         assert_eq!(got,"ok|true|ok|throws:NotSupportedError|true|0|throws:NotSupportedError|throws:RangeError|true|1");
     });
@@ -160,7 +160,7 @@ fn import_node_uses_the_tree_after_conversion_and_keeps_temporary_wrappers() {
         super::super::tests_eval_result_root_gc::install_arm_gc(vm);
         let got = eval_str(
             vm,
-            r#"
+            r"
             let tree = document.createElement('p');
             tree.appendChild(document.createTextNode('moved'));
             let moved;
@@ -174,7 +174,7 @@ fn import_node_uses_the_tree_after_conversion_and_keeps_temporary_wrappers() {
             });
             [copy.firstChild===null,copy.ownerDocument!==document,copy.ownerDocument.nodeType,
              moved.data,moved.parentNode===null].join('|')
-        "#,
+        ",
         );
         assert_eq!(got, "true|true|9|moved|true");
     });
