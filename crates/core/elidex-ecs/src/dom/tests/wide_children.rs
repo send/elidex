@@ -194,3 +194,28 @@ fn c10_html_after_comments() {
     assert!(dom.append_child(doc, html));
     assert_eq!(dom.first_child_with_tag(doc, "html"), Some(html));
 }
+
+#[test]
+fn authored_neighbors_along_a_wide_list() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let nodes = populate(&mut dom, parent, WIDE);
+    assert_eq!(
+        dom.authored_child_after(parent, None),
+        nodes.first().copied()
+    );
+    assert_eq!(
+        dom.authored_child_before(parent, None),
+        nodes.last().copied()
+    );
+    for (i, &node) in nodes.iter().enumerate() {
+        assert_eq!(
+            dom.authored_child_after(parent, Some(node)),
+            nodes.get(i + 1).copied()
+        );
+        assert_eq!(
+            dom.authored_child_before(parent, Some(node)),
+            nodes[..i].last().copied()
+        );
+    }
+}

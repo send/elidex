@@ -197,95 +197,8 @@ pub fn apply_set_outer_html<'a>(
     })
 }
 
-/// Apply `insertAdjacentHTML`: parse HTML fragment and insert at position.
-#[allow(clippy::unnecessary_wraps)]
-pub(super) fn apply_insert_adjacent_html(
-    dom: &mut EcsDom,
-    entity: Entity,
-    position: &str,
-    html: &elidex_plugin::DomString,
-) -> Option<MutationRecord> {
-    // insertAdjacentHTML does not honour declarative shadow root markup
-    // per HTML §8.5.6 — only setHTMLUnsafe / innerHTML w/ that opt-in do.
-    // §11.3 strict-first parse returns detached nodes; the context element
-    // (parent for before/afterend, the element itself for after/beforeend)
-    // is read by `parse_fragment_progressive` to derive the parsing rules.
-    let parse_opts = elidex_html_parser::ParseFragmentOptions::default();
-    let added = match position {
-        "beforebegin" => {
-            let parent = dom.get_parent(entity)?;
-            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
-                html, parent, dom, parse_opts,
-            )?;
-            for &node in &nodes {
-                let _ = dom.insert_before(parent, node, entity);
-            }
-            nodes
-        }
-        "afterbegin" => {
-            let first_child = dom.get_first_child(entity);
-            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
-                html, entity, dom, parse_opts,
-            )?;
-            match first_child {
-                Some(ref_child) => {
-                    for &node in &nodes {
-                        let _ = dom.insert_before(entity, node, ref_child);
-                    }
-                }
-                None => {
-                    for &node in &nodes {
-                        let _ = dom.append_child(entity, node);
-                    }
-                }
-            }
-            nodes
-        }
-        "beforeend" => {
-            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
-                html, entity, dom, parse_opts,
-            )?;
-            for &node in &nodes {
-                let _ = dom.append_child(entity, node);
-            }
-            nodes
-        }
-        "afterend" => {
-            let parent = dom.get_parent(entity)?;
-            let next = dom.get_next_sibling(entity);
-            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
-                html, parent, dom, parse_opts,
-            )?;
-            match next {
-                // Constant ref_child preserves document order: insert A before
-                // ref → [... A ref], insert B before ref → [... A B ref].
-                Some(ref_child) => {
-                    for &node in &nodes {
-                        let _ = dom.insert_before(parent, node, ref_child);
-                    }
-                }
-                // `entity` is the last child, so afterend == append to parent.
-                None => {
-                    for &node in &nodes {
-                        let _ = dom.append_child(parent, node);
-                    }
-                }
-            }
-            nodes
-        }
-        _ => return None,
-    };
-
-    let target = match position {
-        "beforebegin" | "afterend" => dom.get_parent(entity).unwrap_or(entity),
-        _ => entity,
-    };
-
-    Some(MutationRecord {
-        added_nodes: added,
-        ..empty_record(MutationKind::ChildList, target)
-    })
-}
+mod adjacent;
+pub use adjacent::{apply_insert_adjacent_html, resolve_adjacent_site, AdjacentSite};
 
 #[cfg(test)]
 mod tests_context;
@@ -320,7 +233,9 @@ mod tests {
                     .map(|u| if u == 64 { unit } else { u })
                     .collect(),
             );
-            let record = apply_insert_adjacent_html(&mut dom, anchor, "afterend", &input).unwrap();
+            let record = apply_insert_adjacent_html(&mut dom, anchor, "afterend", &input)
+                .unwrap()
+                .unwrap();
             assert_eq!(record.target, parent);
             assert_eq!(record.added_nodes.len(), 2);
             assert_eq!(dom.children(parent)[1..3], record.added_nodes);

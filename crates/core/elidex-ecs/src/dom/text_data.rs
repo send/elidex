@@ -27,11 +27,44 @@ impl EcsDom {
     /// nodes out of the tree, this becomes an ordinary child traversal.
     pub fn visit_authored_children(&self, parent: Entity, mut visit: impl FnMut(Entity)) {
         for child in self.children(parent) {
-            if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
-                continue;
+            if let Some(node) = self.authored_child(child) {
+                visit(node);
             }
-            visit(child);
         }
+    }
+
+    fn authored_child(&self, child: Entity) -> Option<Entity> {
+        if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
+            None
+        } else {
+            Some(child)
+        }
+    }
+
+    /// First authored child after the anchor, starting at the front for None.
+    #[must_use]
+    pub fn authored_child_after(&self, parent: Entity, anchor: Option<Entity>) -> Option<Entity> {
+        let mut children = self.children_iter(parent);
+        if let Some(node) = anchor {
+            if self.get_parent(node) != Some(parent) {
+                return None;
+            }
+            children.next = self.get_next_sibling(node);
+        }
+        children.find_map(|child| self.authored_child(child))
+    }
+
+    /// Last authored child before the anchor, starting at the back for None.
+    #[must_use]
+    pub fn authored_child_before(&self, parent: Entity, anchor: Option<Entity>) -> Option<Entity> {
+        let mut children = self.children_iter_rev(parent);
+        if let Some(node) = anchor {
+            if self.get_parent(node) != Some(parent) {
+                return None;
+            }
+            children.next = self.get_prev_sibling(node);
+        }
+        children.find_map(|child| self.authored_child(child))
     }
 
     /// Replace an entire Text payload and notify live ranges of its new length.

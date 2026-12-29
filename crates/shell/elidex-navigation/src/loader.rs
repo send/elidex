@@ -612,6 +612,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn adjacent_html_prepares_only_the_document_script() {
+        for markup in ["<script>b</script>", "<script>b</script></stray>"] {
+            let parsed = elidex_html_parser::parse_progressive_str(
+                "<!DOCTYPE html><html><head></head><body><script>a</script></body></html>",
+            );
+            let (mut dom, document) = (parsed.dom, parsed.document);
+            let original = parsed.scripts[0];
+            let body = dom.query_by_tag("body")[0];
+            let record = elidex_script_session::apply_insert_adjacent_html(
+                &mut dom,
+                body,
+                "beforeend",
+                &markup.into(),
+            )
+            .unwrap()
+            .unwrap();
+            let [inserted] = record.added_nodes[..] else {
+                panic!("expected one script");
+            };
+            assert!(dom.is_connected(inserted));
+            assert_eq!(
+                *dom.world().get::<&ScriptState>(inserted).unwrap(),
+                ScriptState::parsed_in_fragment()
+            );
+            let scripts = prepare_inline_scripts(
+                &mut dom,
+                document,
+                &[original, inserted],
+                SandboxingFlagSet::unsandboxed(),
+            );
+            assert_eq!(scripts.len(), 1);
+            assert_eq!(scripts[0].entity, original);
+        }
+    }
+
     /// A script of a template is prepared with the page, and starts once it or
     /// a clone of it is in the document.
     #[test]

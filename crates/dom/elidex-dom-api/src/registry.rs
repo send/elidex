@@ -126,6 +126,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("getAttribute", Box::new(super::GetAttribute));
     reg("setAttribute", Box::new(super::SetAttribute));
     reg("removeAttribute", Box::new(super::RemoveAttribute));
+    reg("hasAttributes", Box::new(super::HasAttributes));
     reg("hasAttribute", Box::new(super::HasAttribute));
     reg("toggleAttribute", Box::new(super::ToggleAttribute));
     reg("getAttributeNames", Box::new(super::GetAttributeNames));
@@ -555,6 +556,7 @@ mod tests {
             "getAttribute",
             "setAttribute",
             "removeAttribute",
+            "hasAttributes",
             "hasAttribute",
             "toggleAttribute",
             "getAttributeNames",
