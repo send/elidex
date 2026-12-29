@@ -125,9 +125,12 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         globalThis.saved = [Node,Node.prototype,document,EventTarget];
         const div = document.createElement('div');
         const shadow = div.attachShadow({mode:'open'});
-        const nodes = [document,document.createTextNode(''),document.createComment(''),
+        div.setAttribute('id','x');
+        const attr = div.getAttributeNode('id');
+        const nodes = [attr,document,document.createTextNode(''),document.createComment(''),
             document.createDocumentFragment(),shadow,cdata,pi,doctype];
-        return div instanceof Node && nodes.every(n => {
+        return attr.ATTRIBUTE_NODE === 2 && !Object.getOwnPropertyDescriptor(attr,'ATTRIBUTE_NODE') &&
+            div instanceof Node && nodes.every(n => {
             let owner = n;
             while (!Object.getOwnPropertyDescriptor(owner,'constructor')) owner = Object.getPrototypeOf(owner);
             return owner === Node.prototype && n instanceof Node && n.constructor === Node;
