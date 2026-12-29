@@ -42,6 +42,7 @@ AnimationEvent.prototype 2 class string absent
 Attr.prototype .localName aEC get "get localName" absent
 Attr.prototype .name aEC get "get name" absent
 Attr.prototype .namespaceURI aEC get "get namespaceURI" absent
+Attr.prototype .ownerDocument aEC get "get ownerDocument" absent
 Attr.prototype .ownerElement aEC get "get ownerElement" absent
 Attr.prototype .prefix aEC get "get prefix" absent
 Attr.prototype .specified aEC get "get specified" absent
@@ -553,6 +554,7 @@ Document.prototype .hasFocus W-C function "hasFocus" absent
 Document.prototype .head aEC get "get head" absent
 Document.prototype .hidden aEC get "get hidden" absent
 Document.prototype .images aEC get "get images" absent
+Document.prototype .importNode WEC function "importNode" 1
 Document.prototype .lastElementChild aEC get "get lastElementChild" absent
 Document.prototype .links aEC get "get links" absent
 Document.prototype .onabort aEC get "get onabort" absent, set "set onabort" absent
