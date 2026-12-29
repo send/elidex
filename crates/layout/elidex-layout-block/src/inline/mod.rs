@@ -161,6 +161,35 @@ pub fn layout_inline_context_fragmented(
     env: &crate::LayoutEnv<'_>,
     frag_constraint: Option<&InlineFragConstraint>,
 ) -> InlineLayoutResult {
+    layout_with_floats(
+        dom,
+        children,
+        containing_inline_size,
+        inline_reference,
+        parent_entity,
+        containing_block_size,
+        known_block_size,
+        content_origin,
+        env,
+        frag_constraint,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn layout_with_floats(
+    dom: &mut EcsDom,
+    children: &[Entity],
+    containing_inline_size: f32,
+    inline_reference: Option<f32>,
+    parent_entity: Entity,
+    containing_block_size: Option<f32>,
+    known_block_size: Option<f32>,
+    content_origin: Point,
+    env: &crate::LayoutEnv<'_>,
+    frag_constraint: Option<&InlineFragConstraint>,
+    floats: Option<crate::block::float::FloatFrame<'_>>,
+) -> InlineLayoutResult {
     let parent_style = crate::get_style(dom, parent_entity);
     layout_styled_context(
         dom,
@@ -174,6 +203,7 @@ pub fn layout_inline_context_fragmented(
         env,
         frag_constraint,
         &parent_style,
+        floats,
     )
 }
 
@@ -190,6 +220,7 @@ pub(crate) fn layout_styled_context(
     env: &crate::LayoutEnv<'_>,
     frag_constraint: Option<&InlineFragConstraint>,
     parent_style: &elidex_plugin::ComputedStyle,
+    floats: Option<crate::block::float::FloatFrame<'_>>,
 ) -> InlineLayoutResult {
     let font_db = env.font_db;
     let (mut items, candidate_keys, top_level_key) = collect_inline_items(
@@ -318,47 +349,37 @@ pub(crate) fn layout_styled_context(
         }
         !skipped
     });
-    if items.iter().any(InlineItem::joins_line) {
-        packer.joined = pack::joined_widths(&pack_items, &items, font_db, flow_align.axis);
+    let frame = floats.filter(|frame| frame.active(containing_inline_size));
+    if frame.is_some() || items.iter().any(InlineItem::joins_line) {
+        packer.joined =
+            pack::joined_widths(&pack_items, &items, font_db, flow_align.axis, is_vertical);
     }
     let mut remaining = pack_items.as_slice();
     packer.reserve_lookahead(remaining);
+    let space = pack::beside::Space {
+        width: containing_inline_size,
+        frame,
+    };
     while let Some(pi) = remaining.first() {
         let (index, start) = pi.source();
-        let consumed = packer.pack(
-            remaining,
-            &items,
-            dom,
-            font_db,
-            containing_inline_size,
-            is_vertical,
-        );
+        let consumed = packer.pack(remaining, &items, dom, font_db, space, is_vertical);
         remaining = &remaining[consumed..];
         if frag_constraint.is_some() {
             placements.push((packer.placed_line, index, start));
         }
     }
-    packer.finish();
+    packer.finish(space);
 
     let line_count = packer.line_boxes.len();
 
     // --- Fragmentation: orphans/widows enforcement (CSS Fragmentation L3 §3.3) ---
     let break_after_line = if let Some(constraint) = frag_constraint {
-        let line_heights: Vec<f32> = packer.line_boxes.iter().map(|lb| lb.block_size).collect();
-
-        // Find the first line that overflows.
-        let mut cumulative = 0.0_f32;
-        let mut break_line: Option<usize> = None;
-        for (i, &h) in line_heights.iter().enumerate() {
-            if cumulative + h > constraint.available_block {
-                break_line = Some(i);
-                break;
-            }
-            cumulative += h;
-        }
-
+        let break_line = packer
+            .line_boxes
+            .iter()
+            .position(|line| line.end > constraint.available_block);
         if let Some(bl) = break_line {
-            let total = line_heights.len();
+            let total = line_count;
             let orphans = constraint.orphans as usize;
             let widows = constraint.widows as usize;
             // orphans: at least `orphans` lines must stay in this fragment.
@@ -441,12 +462,9 @@ pub(crate) fn layout_styled_context(
     // only after the last one. `do_carrier = !persist_flow` is one bit: no both-true or neither
     // state exists.
     let do_carrier = !persist_flow;
-    let total_block: f32 = packer
-        .line_boxes
-        .iter()
-        .take(effective_line_count)
-        .map(|lb| lb.block_size)
-        .sum();
+    let total_block = packer.line_boxes[..effective_line_count]
+        .last()
+        .map_or(0., |line| line.end);
 
     // The suffix starts at the fragment origin. Clip its tail consistently for
     // page paint, column carriers, CSSOM geometry and positioned descendants.
@@ -513,8 +531,8 @@ pub(crate) fn layout_styled_context(
     InlineLayoutResult {
         height: total_block,
         static_positions,
-        first_baseline: packer.first_baseline,
-        line_count,
+        first_baseline: packer.first_baseline.filter(|_| effective_line_count > 0),
+        line_count: effective_line_count,
         continuation,
     }
 }

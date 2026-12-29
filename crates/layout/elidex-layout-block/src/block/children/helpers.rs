@@ -48,6 +48,7 @@ pub(super) fn flush_inline_run(
     inline_children: &[Entity],
     parent_entity: Entity,
     input: &LayoutInput<'_>,
+    floats: FloatFrame<'_>,
     known_block: Option<f32>,
     wm: WritingModeContext,
     cursor_block: f32,
@@ -75,7 +76,7 @@ pub(super) fn flush_inline_run(
         }
     });
 
-    let result = crate::inline::layout_inline_context_fragmented(
+    let result = crate::inline::layout_with_floats(
         dom,
         inline_children,
         inline_size,
@@ -90,6 +91,7 @@ pub(super) fn flush_inline_run(
         content_origin,
         env,
         frag_constraint.as_ref(),
+        Some(floats.moved_by(0., cursor_block)),
     );
     // Collect each anonymous run's independently keyed groups before the next
     // flush uses the same block owner for its transient carrier.

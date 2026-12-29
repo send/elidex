@@ -529,3 +529,235 @@ fn direct_text_inherits_collapse_without_leaving_a_gap() {
     assert_near(position("ABC", "collapse"), wrapped);
     assert!(position("ABC", "hidden") > wrapped + 18.);
 }
+
+// CSS 2 §9.5. The two first lines intersect the float. The third touches its bottom.
+#[test]
+fn float_beside_lines_releases_the_width_at_the_bottom_edge() {
+    let p = page(
+        "<div id='box'><i></i>A<br>BB<br>CCC</div>",
+        "#box { width:100px; font-size:12px; line-height:16px } i { float:left; width:30px; height:32px }",
+    );
+    let x = rect(&p, "box").origin.x;
+    for (glyphs, dx) in [(1, 30.0), (2, 30.0), (3, 0.0)] {
+        assert_near(text_start(&p, glyphs).x, x + dx);
+    }
+}
+
+#[test]
+fn float_beside_lines_leaves_room_for_an_indivisible_box_below() {
+    let p = page(
+        "<div id='box'><i></i><span id='atom'></span></div>",
+        "#box { width:100px; font-size:12px; line-height:16px } i { float:left; width:30px; height:32px } #atom { width:80px; height:16px; vertical-align:top }",
+    );
+    let parent = rect(&p, "box");
+    let atom = rect(&p, "atom");
+    assert_near(atom.origin.x, parent.origin.x);
+    assert_near(atom.origin.y, parent.origin.y + 32.0);
+    assert_near(parent.size.height, 48.0);
+}
+
+#[test]
+fn float_beside_lines_keeps_the_containing_block_as_percentage_basis() {
+    let p = page(
+        "<div id='box'><i></i><span id='atom'></span></div>",
+        "#box { width:100px } i { float:left; width:30px; height:32px } #atom { width:50% }",
+    );
+    let atom = rect(&p, "atom");
+    assert_near(atom.size.width, 50.0);
+    assert_near(atom.origin.x, rect(&p, "box").origin.x + 30.0);
+}
+
+#[test]
+fn float_beside_lines_hits_individual_inline_fragments() {
+    let p = page("<div><i id='f'></i><em id='e'>A<br>BB<br>CCC</em></div>",
+        "div { width:100px; font-size:12px; line-height:16px } i { float:left; width:30px; height:32px } em {font-style:normal}");
+    let id = |name| p.dom.find_by_id(p.document, name).unwrap();
+    let hit = |x, y| {
+        elidex_layout::hit_test(&p.dom, Point::new(x, y))
+            .unwrap()
+            .entity
+    };
+    let lines = p
+        .dom
+        .world()
+        .get::<&elidex_plugin::InlineClientRects>(id("e"))
+        .unwrap();
+    assert_eq!(lines.0.len(), 3);
+    assert_eq!(hit(5., 8.), id("f"));
+    assert_eq!(hit(31., 8.), id("e"));
+    assert_eq!(hit(5., 40.), id("e"));
+}
+
+#[test]
+fn float_beside_lines_moves_the_frame_once_and_isolates_a_new_context() {
+    for (extra, x) in [("", 30.), ("display:flow-root", 10.)] {
+        let p=page("<div><i></i><section>AA</section></div>",
+            &format!("div {{width:100px}} i {{float:left;width:30px;height:32px}} section {{margin-left:10px;{extra}}}"));
+        assert_near(text_start(&p, 2).x, x);
+    }
+}
+
+#[test]
+fn float_beside_lines_drops_a_box_wider_than_the_parent_only_once() {
+    let p = page(
+        "<div><i></i><span id='atom'></span></div>",
+        "div {width:100px} i {float:left;width:30px;height:32px} span {width:110px;height:16px}",
+    );
+    assert_eq!(rect(&p, "atom").origin, Point::new(0., 32.));
+}
+
+#[test]
+fn float_beside_lines_centers_a_short_prefix_after_a_tall_suffix_wraps() {
+    let p=page("<div><header></header><i></i><section><span id='a'></span><span id='b'></span></section></div>",
+        "div {width:100px;text-align:center} header {height:20px} section {margin-top:-20px} i {float:left;width:40px;height:32px} span {width:40px;height:16px} #b {height:32px}");
+    assert_near(rect(&p, "a").origin.x, 30.);
+    assert_near(rect(&p, "b").origin.y, 16.);
+}
+
+#[test]
+fn float_beside_lines_uses_line_left_coordinates_for_start_and_end() {
+    for (direction, alignment, expected) in [
+        ("ltr", "start", 30.),
+        ("rtl", "end", 30.),
+        ("rtl", "start", 60.),
+        ("ltr", "end", 60.),
+        ("rtl", "center", 45.),
+    ] {
+        let p = page(
+            "<div><i></i><b></b><span id='atom'></span></div>",
+            &format!(
+                "div {{width:100px;direction:{direction};text-align:{alignment}}}
+            i {{float:left;width:30px;height:32px}} b {{float:right;width:20px;height:32px}}
+            span {{width:20px;height:16px}}"
+            ),
+        );
+        assert_near(rect(&p, "atom").origin.x, expected);
+    }
+}
+
+#[test]
+fn float_beside_lines_keeps_all_short_boxes_before_the_tall_suffix() {
+    let p=page("<div><header></header><i></i><section><span id='a'></span><span id='b'></span><span id='c'></span></section></div>",
+        "div {width:100px} header {height:20px} section {margin-top:-20px} i {float:left;width:70px;height:32px} span {width:30px;height:16px} #c {height:32px}");
+    assert_eq!(rect(&p, "b").origin, Point::new(30., 0.));
+    assert_eq!(rect(&p, "c").origin, Point::new(70., 16.));
+}
+
+#[test]
+fn float_beside_lines_long_distinct_words_keep_the_final_line() {
+    use std::fmt::Write;
+    let mut words = String::new();
+    for n in 0..400 {
+        write!(words, "{n:09} ").unwrap();
+    }
+    let measure = |float: &str, width: usize| {
+        let p=page(&format!("<div><i></i><section id='words'>{words}</section></div>"),
+        &format!("div {{width:{width}px;font-family:monospace;font-size:16px;line-height:20px}} i {{float:left;width:40px;{float}}}"));
+        rect(&p, "words").size.height
+    };
+    let plain = measure("display:none", 960);
+    assert_near(measure("height:2000px", 1000), plain);
+    assert_near(measure("height:20px;margin-top:-20px", 960), plain);
+}
+
+#[test]
+fn float_beside_lines_matches_ordinary_wraps_above_a_distant_float() {
+    for content in [
+        "<span id='wide'></span><span id='end'></span>",
+        "unbreakableword    <br><span id='end'></span>",
+        "<b></b>A <br><br><span id='end'></span>",
+    ] {
+        let geometry = |display: &str| {
+            let p=page(&format!("<div><header></header><i></i><section id='box'>{content}</section></div>"),
+            &format!("div {{width:80px;font-size:16px;line-height:20px}} header {{height:500px}} section {{margin-top:-500px}} i {{display:{display};float:left;width:40px;height:20px}} span {{width:0;height:16px}} #wide {{width:120px}} b {{padding:2px}}"));
+            (rect(&p, "box"), rect(&p, "end"))
+        };
+        assert_eq!(geometry("block"), geometry("none"), "{content}");
+    }
+}
+
+#[test]
+fn float_beside_lines_reports_the_same_end_in_a_normal_child() {
+    // Fragment placement (including a 40px remainder) belongs to the
+    // block break selector. Test only the end it gets from the line.
+    for content in ["<span></span>", "<section><span></span></section>"] {
+        let p = page(
+            &format!("<div id='box'><i></i>{content}</div>"),
+            "div {width:100px} i {float:left;width:30px;height:32px} span {width:80px;height:16px}",
+        );
+        assert_near(rect(&p, "box").size.height, 48.);
+    }
+}
+
+#[test]
+fn float_beside_lines_measures_only_the_available_width_from_the_first_word() {
+    use std::fmt::Write;
+    let mut words = String::new();
+    for n in 0..40 {
+        write!(words, "{n:09} ").unwrap();
+    }
+    let render = |width: usize, float: usize| {
+        let p=page(&format!("<div><i></i><section id='box'>{words}</section></div>"),
+            &format!("div {{width:{width}px;font-family:monospace,Arial,Liberation Sans,DejaVu Sans,Noto Sans;font-size:16px;line-height:20px}}
+             i {{float:left;width:{float}px;height:200px}}"));
+        let lengths: Vec<_> = p
+            .display_list
+            .ungrouped_items()
+            .filter_map(|item| match item {
+                DisplayItem::Text { glyphs, .. } => Some(glyphs.len()),
+                _ => None,
+            })
+            .collect();
+        assert!(lengths[0] > 80);
+        (lengths, rect(&p, "box").size.height)
+    };
+    assert_eq!(render(3840, 2880), render(960, 0));
+}
+
+#[test]
+fn float_beside_lines_includes_the_height_of_a_joined_atomic() {
+    let p=page("<div><header></header><i></i><section><span id='small'></span><span id='tall'></span></section></div>",
+        "div {width:100px} header {height:20px} section {margin-top:-20px;white-space:nowrap}
+        i {float:left;width:70px;height:32px} span {width:25px;height:16px} #tall {height:32px}");
+    assert_eq!(rect(&p, "small").origin, Point::new(0., 52.));
+    assert_eq!(rect(&p, "tall").origin, Point::new(25., 52.));
+}
+
+#[test]
+fn float_band_regression_break_height_moves_the_preceding_box() {
+    for width in [80, 0] {
+        let p=page("<div><header></header><i></i><section><span id='a'></span><br></section></div>",
+            &format!("div {{width:100px}} header {{height:20px}} section {{margin-top:-20px}} i {{float:left;width:70px;height:32px}} span {{width:{width}px;height:16px}} br {{line-height:32px}}"));
+        let expected = if width == 0 {
+            Point::new(70., 0.)
+        } else {
+            Point::new(0., 52.)
+        };
+        assert_eq!(rect(&p, "a").origin, expected);
+    }
+}
+
+#[test]
+fn float_band_regression_removed_space_does_not_narrow_the_band() {
+    let p=page("<div><header></header><i></i><section><span id='a'></span><b> </b></section></div>",
+        "div {width:100px} header {height:20px} section {margin-top:-20px} i {float:left;width:70px;height:32px} span {width:80px;height:16px} b {line-height:32px}");
+    assert_eq!(rect(&p, "a").origin, Point::ZERO);
+}
+
+#[test]
+fn float_band_regression_fractional_origin_releases_the_float() {
+    let p=page("<div><i></i><section><span id='a'></span></section></div>",
+        "div {width:100px} i {float:left;width:30px;height:20.4px} section {padding-top:4.3px} span {width:80px;height:16px}");
+    let a = rect(&p, "a");
+    assert_near(a.origin.y, 20.4);
+    assert_near(a.origin.x, 0.);
+}
+
+#[test]
+fn float_band_regression_leading_space_only_counts_with_its_word() {
+    for (width, x) in [(5, 70.), (80, 0.)] {
+        let p=page("<div><header></header><i></i><section><span id='a'></span><b> a</b></section></div>",
+            &format!("div {{width:100px;font-size:10px}} header {{height:20px}} section {{margin-top:-20px}} i {{float:left;width:70px;height:32px}} span {{width:{width}px;height:16px}} b {{line-height:32px}}"));
+        assert_near(rect(&p, "a").origin.x, x);
+    }
+}
