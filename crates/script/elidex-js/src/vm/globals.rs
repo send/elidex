@@ -601,7 +601,7 @@ impl VmInner {
                 self.register_worker_location_global(&script_url);
                 // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1),
                 // `origin` / `crossOriginIsolated`.
-                self.register_worker_shared_members(is_secure_context, &script_url);
+                self.register_worker_shared_members(is_secure_context, &self.document_origin());
                 self.register_dedicated_worker_name(&name);
             }
             GlobalScopeKind::ServiceWorker {
@@ -633,7 +633,10 @@ impl VmInner {
                 // `self === globalThis` + `isSecureContext` (SW §4.1; no
                 // `name` — `ServiceWorkerGlobalScope` has no `name` member),
                 // `origin` / `crossOriginIsolated`.
-                self.register_worker_shared_members(is_secure_context, &script_url);
+                self.register_worker_shared_members(
+                    is_secure_context,
+                    &elidex_plugin::SecurityOrigin::from_url(&script_url),
+                );
             }
         }
 

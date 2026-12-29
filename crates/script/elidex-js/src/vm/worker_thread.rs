@@ -32,10 +32,9 @@ use crossbeam_channel::RecvTimeoutError;
 use elidex_api_workers::{ParentToWorker, WorkerToParent};
 use elidex_ecs::EcsDom;
 use elidex_net::broker::NetworkHandle;
-use elidex_plugin::{ClosingFlag, LocalChannel};
+use elidex_plugin::{ClosingFlag, LocalChannel, SecurityOrigin};
 use elidex_script_session::SessionCore;
 
-use super::host_data::HostData;
 use super::{Vm, VmInner};
 
 /// 16 ms frame interval for the recv-timeout / timer-drain cadence (matches the
@@ -43,6 +42,23 @@ use super::{Vm, VmInner};
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 type WorkerChannel = LocalChannel<WorkerToParent, ParentToWorker>;
+
+pub(crate) struct WorkerSettings {
+    pub(crate) script_url: url::Url,
+    pub(crate) origin: SecurityOrigin,
+}
+
+impl WorkerSettings {
+    /// HTML §10.2.6.2 steps 3–4, before the script fetch (§10.2.4).
+    pub(crate) fn new(script_url: url::Url, outside: &SecurityOrigin) -> Self {
+        let origin = if script_url.scheme() == "data" {
+            SecurityOrigin::opaque()
+        } else {
+            outside.clone()
+        };
+        Self { script_url, origin }
+    }
+}
 
 /// Worker thread entry (WHATWG HTML §10.2.4 "run a worker", from the "fetch a
 /// classic worker script" step). Runs **on the worker thread** as the
@@ -60,7 +76,8 @@ type WorkerChannel = LocalChannel<WorkerToParent, ParentToWorker>;
 /// `elidex_api_workers` (it is what the main-side ctor passes to `spawn_worker`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_worker(
-    script_url: &url::Url,
+    script_url: url::Url,
+    outside: SecurityOrigin,
     name: String,
     is_secure_context: bool,
     credentials: elidex_net::CredentialsMode,
@@ -69,17 +86,23 @@ pub(crate) fn run_worker(
     channel: &WorkerChannel,
     closing: ClosingFlag,
 ) {
-    let source = match obtain_worker_source(script_url, credentials, network_handle.as_ref()) {
+    let settings = WorkerSettings::new(script_url, &outside);
+    let source = match obtain_worker_source(
+        &settings.script_url,
+        outside,
+        credentials,
+        network_handle.as_ref(),
+    ) {
         Ok(source) => source,
         Err(message) => {
-            send_error(channel, message, script_url.as_str());
+            send_error(channel, message, settings.script_url.as_str());
             let _ = channel.send(WorkerToParent::Closed);
             return;
         }
     };
     run_worker_with_source(
         &source,
-        script_url,
+        settings,
         name,
         is_secure_context,
         credentials,
@@ -94,13 +117,11 @@ pub(crate) fn run_worker(
 /// "fetch a classic worker script"). Returns the decoded source text or a
 /// human-readable error message for the parent's `error` event.
 ///
-/// The fetch carries the worker's own origin (the script URL's origin — the
-/// top-level script is same-origin), `RequestMode::SameOrigin`, and the
-/// `WorkerOptions.credentials` mode, so the broker gates cookie attachment
-/// correctly (a bare `..Default::default()` would leave `origin = None` and
-/// attach cookies unconditionally).
+/// HTML §8.1.4.2, fetch a classic worker script, step 1 uses the
+/// outside settings object as client and same-origin mode.
 fn obtain_worker_source(
     script_url: &url::Url,
+    outside: SecurityOrigin,
     credentials: elidex_net::CredentialsMode,
     network_handle: Option<&NetworkHandle>,
 ) -> Result<String, String> {
@@ -123,7 +144,7 @@ fn obtain_worker_source(
     let request = elidex_net::Request {
         method: "GET".to_string(),
         url: script_url.clone(),
-        origin: Some(elidex_plugin::SecurityOrigin::from_url(script_url)),
+        origin: Some(outside),
         credentials,
         mode: elidex_net::RequestMode::SameOrigin,
         ..Default::default()
@@ -154,7 +175,7 @@ fn obtain_worker_source(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_worker_with_source(
     source: &str,
-    script_url: &url::Url,
+    settings: WorkerSettings,
     name: String,
     is_secure_context: bool,
     credentials: elidex_net::CredentialsMode,
@@ -171,15 +192,16 @@ pub(crate) fn run_worker_with_source(
     let document = dom.create_document_root();
     let mut session = SessionCore::new();
 
-    let mut vm = Vm::new_worker(
+    let WorkerSettings { script_url, origin } = settings;
+    let mut vm = Vm::new_worker_with_origin(
         name,
         script_url.clone(),
+        origin,
         is_secure_context,
         credentials,
         engine_mode,
     );
     vm.inner.worker_closing = closing;
-    vm.install_host_data(HostData::new());
     if let Some(handle) = network_handle {
         vm.install_network_handle(Rc::new(handle));
     }
@@ -198,6 +220,11 @@ pub(crate) fn run_worker_with_source(
         );
     }
 
+    // HTML §10.2.4, terminate a worker. Script acquisition can block.
+    if vm.inner.worker_closing.is_set() {
+        let _ = channel.send(WorkerToParent::Closed);
+        return;
+    }
     if let Err(e) = vm.eval(source) {
         let message = uncaught_error_message(&mut vm, &e);
         send_error(channel, message, script_url.as_str());
