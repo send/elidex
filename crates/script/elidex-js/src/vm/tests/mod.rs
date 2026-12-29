@@ -201,6 +201,7 @@ mod tests_insert_adjacent;
 mod tests_insertion_adoption;
 mod tests_integration_fetch;
 mod tests_integration_pr5b;
+mod tests_interface_object_record;
 mod tests_intersection_observer;
 mod tests_iteration_environment;
 mod tests_iterator_close;

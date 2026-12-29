@@ -26,7 +26,7 @@ use super::tests_worker::{eval_str_on, with_worker_vm, WORKER_URL};
 use recipes::{Recipe, ECMASCRIPT, INTERFACES, NAMESPACES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Realm {
+pub(super) enum Realm {
     Window,
     DedicatedWorker,
     ServiceWorker,
@@ -44,7 +44,7 @@ fn realm_of(scope: &GlobalScopeKind) -> Realm {
 }
 
 /// Run `f` in a bound realm with a network that never answers and with [`WALK`].
-fn in_realm(realm: Realm, f: impl FnOnce(&mut Vm)) {
+pub(super) fn in_realm(realm: Realm, f: impl FnOnce(&mut Vm)) {
     let run = |vm: &mut Vm| {
         assert_eq!(realm_of(&vm.inner.global_scope_kind), realm);
         vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(Vec::new())));
@@ -205,6 +205,11 @@ fn wrong_clone(vm: &mut Vm, id: ObjectId) -> Option<String> {
 
 fn is_ordinary(vm: &Vm, id: ObjectId) -> bool {
     matches!(vm.inner.get_object(id).kind, ObjectKind::Ordinary)
+}
+
+/// The constructors of ECMA-262 and the error classes of `WebAssembly`.
+pub(super) fn ecmascript_names() -> impl Iterator<Item = &'static str> {
+    ECMASCRIPT.iter().map(|(name, _)| *name)
 }
 
 /// The names of the interfaces, and of ECMA-262, that the lists have.
