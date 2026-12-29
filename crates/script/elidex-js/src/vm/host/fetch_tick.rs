@@ -624,4 +624,58 @@ mod tests {
             other => panic!("expected r == 200 (settled), got {other:?}"),
         }
     }
+    #[test]
+    fn swapping_a_retired_handle_discards_unread_routes_without_reactions() {
+        let broker = elidex_net::broker::spawn_network_process(elidex_net::NetClient::default());
+        let (owner, client) = broker.create_root();
+        let old = Rc::new(client);
+        let mut vm = Vm::new();
+        vm.inner.navigation.current_url = url::Url::parse("http://127.0.0.1:1/").unwrap();
+        vm.install_network_handle(old.clone());
+        vm.eval(
+            "globalThis.log = '';
+         const c = new AbortController();
+         fetch('/a').then(() => { log += 'a;'; });
+         fetch('/b', {signal: c.signal}).then(() => log += 'b;', () => log += 'error;');",
+        )
+        .unwrap();
+        let first = *vm
+            .inner
+            .pending_fetches
+            .keys()
+            .find(|id| !vm.inner.fetch_signal_back_refs.contains_key(id))
+            .unwrap();
+        old.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+            first,
+            Ok(ok_response("http://127.0.0.1:1/a")),
+        )]);
+        // Stop at the first reaction checkpoint, before the next reply is read.
+        old.visit_fetches(|id, reply| {
+            assert_eq!(id, first);
+            vm.inner
+                .dispatch_realtime_event(NetworkToRenderer::FetchResponse(id, reply));
+            vm.inner.drain_microtasks();
+            owner.end();
+            vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+                url::Url::parse("http://127.0.0.1:1/new").unwrap(),
+                Ok(ok_response("http://127.0.0.1:1/new")),
+            )])));
+            assert!(vm.inner.pending_fetches.is_empty());
+            assert!(vm.inner.pending_fetch_cors.is_empty());
+            assert!(vm.inner.fetch_signal_back_refs.is_empty());
+            assert!(vm.inner.fetch_abort_observers.is_empty());
+            false
+        });
+        vm.eval("fetch('/new').then(r => log += r.url);").unwrap();
+        let new_id = *vm.inner.pending_fetches.keys().next().unwrap();
+        old.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+            new_id,
+            Ok(ok_response("http://127.0.0.1:1/collision")),
+        )]);
+        vm.tick_network();
+        assert_eq!(
+            vm.eval("log === 'a;http://127.0.0.1:1/new'").unwrap(),
+            JsValue::Boolean(true)
+        );
+    }
 }
