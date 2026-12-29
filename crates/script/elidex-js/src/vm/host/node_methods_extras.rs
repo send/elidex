@@ -44,9 +44,14 @@ pub(super) fn native_node_get_owner_document(
     if super::attr_proto::is_attr(ctx, this) {
         return super::attr_proto::native_attr_get_owner_document(ctx, this, &[]);
     }
-    let Some(entity) = entity_from_this(ctx, this) else {
+    // Web IDL §3.7.6. A genuine node can outlive the binding.
+    if !ctx.vm.is_bound()
+        && matches!(this, JsValue::Object(id) if id != ctx.vm.global_object)
+        && super::event_target::this_is_node_wrapper(ctx.vm, this)
+    {
         return Ok(JsValue::Null);
-    };
+    }
+    let entity = require_node_arg(ctx, this, "ownerDocument")?;
     super::dom_bridge::invoke_dom_api(ctx, "ownerDocument.get", entity, &[])
 }
 
