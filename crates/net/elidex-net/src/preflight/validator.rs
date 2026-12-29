@@ -242,6 +242,7 @@ mod tests {
             url: url.clone(),
             version: crate::HttpVersion::H1,
             url_list: vec![url],
+            encoded_size: None,
             is_redirect_tainted: false,
         }
     }

@@ -34,6 +34,7 @@ fn answer(at: &str, body: &str) -> (url::Url, Result<elidex_net::Response, Strin
         url: at.clone(),
         version: elidex_net::HttpVersion::H1,
         url_list: vec![at.clone()],
+        encoded_size: None,
         is_redirect_tainted: false,
     };
     (at, Ok(response))

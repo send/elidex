@@ -1,5 +1,7 @@
 //! HTTP transport layer — sends requests via the connection pool.
 
+mod coding;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -261,7 +263,7 @@ impl HttpTransport {
 
             // Read body with size limit
             let body = budget
-                .transfer(self.read_body(hyper_resp.into_body(), version))
+                .transfer(self.read_body(hyper_resp.into_body(), version, &headers))
                 .await??;
             let wait = self.reuse_wait;
             #[cfg(test)]
@@ -271,7 +273,8 @@ impl HttpTransport {
             Ok(Response {
                 status,
                 headers,
-                body,
+                encoded_size: Some(body.encoded),
+                body: body.bytes,
                 url: request.url.clone(),
                 version,
                 // WHATWG Fetch §2.2.5 — a request's URL list is
@@ -368,16 +371,14 @@ impl HttpTransport {
         &self,
         mut body: hyper::body::Incoming,
         version: HttpVersion,
-    ) -> Result<Bytes, NetError> {
+        headers: &[(String, String)],
+    ) -> Result<coding::Body, NetError> {
         use hyper::body::Body;
         let max = self.config.max_response_bytes;
-        let limited = http_body_util::Limited::new(&mut body, max);
-        let bytes = limited
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .map_err(|e| {
-                // Type-safe detection via downcast instead of string matching
+        let mut limited = http_body_util::Limited::new(&mut body, max);
+        let mut collector = coding::Collector::new(max);
+        while let Some(frame) = limited.frame().await {
+            let frame = frame.map_err(|e| {
                 if e.is::<http_body_util::LengthLimitError>() {
                     NetError::new(
                         NetErrorKind::ResponseTooLarge,
@@ -390,6 +391,10 @@ impl HttpTransport {
                     )
                 }
             })?;
+            if let Ok(data) = frame.into_data() {
+                collector.push(headers, data).await?;
+            }
+        }
         // Hyper treats RST_STREAM(NO_ERROR) as EOF even before END_STREAM.
         // RFC 9113 §8.1 requires a complete response before this reset.
         if version == HttpVersion::H2 && !body.is_end_stream() {
@@ -398,7 +403,7 @@ impl HttpTransport {
                 "incomplete HTTP/2 response",
             ));
         }
-        Ok(bytes)
+        collector.finish().await
     }
 }
 

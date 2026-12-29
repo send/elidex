@@ -200,6 +200,7 @@ fn response(
             headers: vec![],
             version: elidex_net::HttpVersion::H1,
             url_list: vec![url],
+            encoded_size: None,
             is_redirect_tainted: false,
         }),
     )

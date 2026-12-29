@@ -444,6 +444,7 @@ fn resolve_and_fetch(
             url: resolved.clone(),
             version: elidex_net::HttpVersion::H1,
             url_list: vec![resolved],
+            encoded_size: None,
             is_redirect_tainted: false,
         });
     }
@@ -514,6 +515,7 @@ mod tests {
             version: elidex_net::HttpVersion::H1,
             status: 302,
             body: bytes::Bytes::from_static(b"<!doctype html><script>42</script>"),
+            encoded_size: None,
             is_redirect_tainted: false,
         };
         let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);
@@ -717,6 +719,7 @@ mod tests {
             version: elidex_net::HttpVersion::H1,
             status: 200,
             body: bytes::Bytes::from_static(body),
+            encoded_size: None,
             is_redirect_tainted: false,
         };
         let handle = NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]);

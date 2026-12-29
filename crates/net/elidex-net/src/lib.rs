@@ -264,6 +264,22 @@ pub struct Response {
     /// loads but defaults to `false` so all callers that don't
     /// destructure this field behave as before.
     pub is_redirect_tainted: bool,
+    /// HTTP message body size before decoding. Absent for synthetic responses.
+    pub encoded_size: Option<usize>,
+}
+
+impl Response {
+    /// Fetch §4.7 body info excludes HTTP framing and trailers.
+    #[must_use]
+    pub fn encoded_body_size(&self) -> usize {
+        self.encoded_size.unwrap_or(self.body.len())
+    }
+
+    /// Number of bytes available to the consumer after handling content codings.
+    #[must_use]
+    pub fn decoded_body_size(&self) -> usize {
+        self.body.len()
+    }
 }
 
 /// Configuration for [`NetClient`].

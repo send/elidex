@@ -65,6 +65,7 @@ pub(super) fn ok_response() -> crate::Response {
         url: url.clone(),
         version: crate::HttpVersion::H1,
         url_list: vec![url],
+        encoded_size: None,
         is_redirect_tainted: false,
     }
 }

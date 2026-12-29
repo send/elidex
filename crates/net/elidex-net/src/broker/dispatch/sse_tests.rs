@@ -54,6 +54,13 @@ async fn run(
         }
         assert_eq!(fields[0], format!("GET {} HTTP/1.1", url.path()));
         assert!(fields.iter().any(|line| line == "Last-Event-ID: 42"));
+        assert_eq!(
+            fields
+                .iter()
+                .filter(|line| *line == "Accept-Encoding: identity")
+                .count(),
+            1
+        );
         results.push(
             fields
                 .into_iter()
@@ -194,16 +201,65 @@ async fn retry_get_waits_for_the_renderer_and_preserves_the_last_id() {
                 lines.next_line().await.unwrap().unwrap(),
                 "GET /events HTTP/1.1"
             );
+            let mut identities = 0;
             let mut found = false;
             while let Some(line) = lines.next_line().await.unwrap() {
                 if line.is_empty() {
                     break;
                 }
+                identities += usize::from(line == "Accept-Encoding: identity");
                 found |= line == "Last-Event-ID: 42";
             }
             assert!(found);
+            assert_eq!(identities, 1);
         } else {
             assert!(crate::sse::test_io::remove(&url).is_some());
         }
+    }
+}
+
+#[tokio::test]
+async fn encoded_event_stream_fails_before_open_or_redirect() {
+    for (i, field) in [
+        "unknown",
+        "identity, gzip",
+        "identity\r\nContent-Encoding: gzip",
+        "gzip",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let url = Url::parse(&format!("https://coding-{i}.sse-wire.test/events")).unwrap();
+        let next = url.join("/next").unwrap();
+        let mut first = crate::sse::test_io::register(&url);
+        let _target = crate::sse::test_io::register(&next);
+        let _retry = crate::sse::test_io::register(&url);
+        let status = if i == 3 { "302 Found" } else { "200 OK" };
+        let response = format!("HTTP/1.1 {status}\r\nLocation: {next}\r\nContent-Type: text/event-stream\r\nAccess-Control-Allow-Origin: *\r\nContent-Encoding: {field}\r\n\r\n");
+        first.write_all(response.as_bytes()).await.unwrap();
+        let mut state = NetworkProcessState::new(1);
+        let (renderer, _control) = request_tests::registered_renderer(&mut state);
+        assert!(renderer.send(RendererToNetwork::EventSourceOpen {
+            conn_id: 1,
+            url: url.clone(),
+            last_event_id: None,
+            origin: Some("https://page.example".into()),
+            with_credentials: false
+        }));
+        state.drain_requests(&Arc::new(NetClient::default()));
+        let cid = renderer.client_id();
+        let mut worker = state.sse_handles.remove(&(cid, 1)).unwrap();
+        worker
+            .event_rx
+            .recv_timeout(Duration::from_secs(4))
+            .unwrap();
+        state.clients[&cid]
+            .response_tx
+            .advance(Operation::EventSource(1), false);
+        assert!(matches!(renderer.drain_events().as_slice(),
+            [NetworkToRenderer::EventSourceEvent(1, SseEvent::FatalError(reason))] if reason.contains("content encoding")));
+        worker.thread.take().unwrap().join().unwrap();
+        assert!(crate::sse::test_io::remove(&next).is_some());
+        assert!(crate::sse::test_io::remove(&url).is_some());
     }
 }

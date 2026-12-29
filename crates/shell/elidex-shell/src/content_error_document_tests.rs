@@ -632,6 +632,7 @@ fn check_text_subresources(status: u16) {
             url: at.clone(),
             version: elidex_net::HttpVersion::H1,
             url_list: vec![at.clone()],
+            encoded_size: None,
             is_redirect_tainted: false,
         };
         (at, Ok(response))

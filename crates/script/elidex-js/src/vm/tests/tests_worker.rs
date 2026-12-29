@@ -392,6 +392,7 @@ pub(super) fn js_response(url: &str, content_type: &str, body: &'static [u8]) ->
         url: parsed.clone(),
         version: HttpVersion::H1,
         url_list: vec![parsed],
+        encoded_size: None,
         is_redirect_tainted: false,
     }
 }
