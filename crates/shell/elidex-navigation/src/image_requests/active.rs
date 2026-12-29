@@ -70,7 +70,7 @@ impl BackgroundRequests {
                     if self.selected.urls[row].is_none() || !gone.contains(&entry.attempt) {
                         continue;
                     }
-                    if driver.transport.withdraw(row) {
+                    if driver.transport.withdraw(row) || driver.jobs.withdraw(row) {
                         driver.positions -= 1;
                         self.selected.settled(row);
                     } else {

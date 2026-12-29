@@ -57,6 +57,7 @@ pub(super) enum Event {
 #[derive(Default)]
 struct Payloads {
     departed: bool,
+    staged: Vec<super::transport::Delivery>,
     inputs: Vec<(usize, Input)>,
     images: Vec<(usize, ImageData)>,
 }
@@ -99,6 +100,33 @@ impl Jobs {
         self.payloads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn stage(&self, delivery: super::transport::Delivery) {
+        let mut data = self.lock();
+        if !data.departed && !self.retirement.retired() {
+            data.staged.push(delivery);
+        }
+    }
+
+    pub(super) fn take_staged(&self) -> Option<super::transport::Delivery> {
+        let mut data = self.lock();
+        if data.departed || self.retirement.retired() {
+            return None;
+        }
+        data.staged.pop()
+    }
+
+    pub(super) fn withdraw(&self, row: usize) -> bool {
+        let discarded = {
+            let mut data = self.lock();
+            let Some(i) = data.staged.iter().position(|d| d.0 == row) else {
+                return false;
+            };
+            data.staged.swap_remove(i)
+        };
+        drop(discarded);
+        true
     }
 
     fn input(&self, row: usize) -> Option<Input> {

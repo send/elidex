@@ -67,7 +67,8 @@ mod visits;
 mod work;
 
 pub use admission::{
-    FetchEvent, FetchSubscription, PendingSubscription, RegistrationError, SendFailed,
+    FetchEvent, FetchSubscription, ImageSubscription, PendingSubscription, RegistrationError,
+    SendFailed,
 };
 pub use buffered::RealtimeBatch;
 pub use handle::{
