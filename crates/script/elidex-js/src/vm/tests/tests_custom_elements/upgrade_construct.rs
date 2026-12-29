@@ -226,3 +226,24 @@ fn a_refused_inner_construction_leaves_the_upgrade_alone() {
     );
     assert_eq!(out, "ok inner TypeError,true,callback,true,true,true,true");
 }
+
+#[test]
+fn element_interface_is_shared_across_upgrade() {
+    for _ in 0..2 {
+        let out = upgrade(
+            "const token = {}; Element.prototype.marker = token;
+             const prior = el.marker;
+             class X extends HTMLElement {}
+             customElements.define('x-e', X)",
+            "[prior === token, el.marker === token, el instanceof X, el instanceof Element,
+              new X().marker === token, kept()].join()",
+        );
+        assert_eq!(out, "ok true,true,true,true,true,true");
+    }
+    let out = upgrade(
+        "class X extends HTMLElement {}
+         customElements.define('x-e', X); Object.setPrototypeOf(X, Element)",
+        "[kept(), Object.getPrototypeOf(el) === before, el instanceof Element].join()",
+    );
+    assert_eq!(out, "TypeError true,true,true");
+}

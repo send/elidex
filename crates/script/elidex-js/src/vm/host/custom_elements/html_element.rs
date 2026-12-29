@@ -47,7 +47,7 @@ impl VmInner {
     /// Panics if `html_element_prototype` has not been populated
     /// (means `register_html_element_prototype` was skipped or called
     /// out of order).
-    pub(in crate::vm) fn register_html_element_constructor(&mut self) {
+    pub(in crate::vm) fn register_html_element_constructor(&mut self, element_ctor: ObjectId) {
         let proto_id = self.html_element_prototype.expect(
             "register_html_element_constructor called before register_html_element_prototype",
         );
@@ -58,8 +58,12 @@ impl VmInner {
         // step 1.2 / [HTMLConstructor]).  The `name` slot is the
         // well-known interned "HTMLElement" so stack traces and
         // `func.name` reads stay coherent.
-        let ctor_id =
-            self.create_constructor_only_function("HTMLElement", native_html_element_ctor);
+        let ctor_id = self.create_constructor_only_function_with_arity(
+            "HTMLElement",
+            native_html_element_ctor,
+            0,
+        );
+        self.get_object_mut(ctor_id).prototype = Some(element_ctor);
 
         // `HTMLElement.prototype` — wires the existing prototype as
         // the constructor's `prototype` slot (\[C12\] MakeConstructor:

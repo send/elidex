@@ -169,6 +169,7 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
     ("ResizeObserver", Any("new ResizeObserver(() => {})")),
     ("IntersectionObserver", Any("new IntersectionObserver(() => {})")),
     // Elements
+    ("Element", Window("document.createElement('div')")),
     ("HTMLElement", Window("document.createElement('section')")),
     ("MathMLElement", parsed!("<math id=\"m\"></math>", "m")),
     ("SVGElement", parsed!("<svg><title id=\"t\"></title></svg>", "t")),
