@@ -314,3 +314,42 @@ fn a_kept_load_event_dispatched_again_targets_the_window() {
         Some("true,true,true,true")
     );
 }
+
+#[test]
+fn shell_slot_path_survives_nested_dispatch_and_redispatch() {
+    let (mut pipeline, _network) = build_main_document(
+        "<body><div id=h><i id=x></i></div><script>
+        const h=document.getElementById('h'), x=document.getElementById('x');
+        const r=h.attachShadow({mode:'closed'}), s=document.createElement('slot');
+        r.appendChild(s);
+        const log=[];
+        let kept;
+        s.addEventListener('check', e=>{
+            kept=e;
+            const p=e.composedPath();
+            log.push(p[0]===x && p[1]===s && p[2]===r && p[3]===h);
+            p.length=0;
+            x.dispatchEvent(new Event('nested',{bubbles:true}));
+            log.push(e.composedPath()[1]===s);
+            throw Error('listener');
+        });
+        window.addEventListener('check',e=>{
+            const p=e.composedPath();
+            log.push(p[0]===x && p[1]===h && p[p.length-1]===window);
+        });
+        </script></body>",
+    );
+    let target = pipeline.dom.find_by_id(pipeline.document, "x").unwrap();
+    pipeline.dispatch_event(&mut DispatchEvent::new("check", target));
+    let result = pipeline.eval_script(
+        "log.push(kept.composedPath().length);
+         x.dispatchEvent(kept);
+         log.push(kept.composedPath().length);
+         document.body.setAttribute('data-log',log.join(','));",
+    );
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert_eq!(
+        probe_body_attr(&pipeline, "data-log").as_deref(),
+        Some("true,true,true,0,true,true,true,0")
+    );
+}

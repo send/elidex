@@ -179,6 +179,8 @@ pub struct EventState {
     pub(crate) detail: EventDetail,
     pub(crate) target: Option<ObjectId>,
     pub(crate) current: Option<ObjectId>,
+    /// DOM §2.2. Parallel to the private wrapper array, empty for non-Node dispatch.
+    pub(crate) boundaries: Vec<elidex_script_session::event_dispatch::ClosedBoundary>,
     pub(crate) phase: elidex_plugin::EventPhase,
     pub(crate) trusted: bool,
     pub(crate) timestamp: f64,
@@ -196,6 +198,7 @@ impl EventState {
             detail: EventDetail::None,
             target: None,
             current: None,
+            boundaries: Vec::new(),
             phase: elidex_plugin::EventPhase::None,
         }
     }

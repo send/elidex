@@ -373,12 +373,12 @@ fn composed_path_populated() {
     let mut session = SessionCore::new();
     let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
     let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
-        seen_path = ev.composed_path.clone();
+        seen_path = ev.composed_path.iter().map(|item| item.0).collect();
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
     script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
 
-    assert_eq!(seen_path, vec![root, child, target]);
+    assert_eq!(seen_path, vec![target, child, root]);
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn composed_path_non_composed_stops_at_shadow() {
     let mut session = SessionCore::new();
     let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
     let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
-        seen_path = ev.composed_path.clone();
+        seen_path = ev.composed_path.iter().map(|item| item.0).collect();
     };
     let mut engine = RecordingEngine::with_callback(&mut on_call);
     script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
@@ -445,7 +445,8 @@ fn custom_event_defaults_composed_false() {
 
 #[test]
 fn cleared_assignment_preserves_existing_event_history_input() {
-    let (mut dom, outer, _, shadow, _) = setup_shadow_dom(elidex_ecs::ShadowRootMode::Open);
+    let (mut dom, outer, outer_host, shadow, _) =
+        setup_shadow_dom(elidex_ecs::ShadowRootMode::Open);
     let host = elem(&mut dom, "section");
     assert!(dom.append_child(shadow, host));
     let sr = dom
@@ -464,5 +465,91 @@ fn cleared_assignment_preserves_existing_event_history_input() {
     dom.slot_assign(slot, vec![x]).unwrap();
     dom.slot_assign(slot, vec![]).unwrap();
     assert_eq!(dom.current_assigned_slot(x, false), None);
-    assert_eq!(adjusted_target(&dom, x, outer), x);
+    let path = build_propagation_path(&dom, &DispatchEvent::new_composed("x", x), None, None);
+    assert_eq!(
+        path.iter().map(|i| i.invocation).collect::<Vec<_>>(),
+        [outer, outer_host, shadow, host, sr, slot, x]
+    );
+    assert_eq!(path[0].target, outer_host);
+    assert_eq!(path[2].target, x);
+}
+
+#[test]
+fn assigned_text_returns_through_the_host_without_retargeting() {
+    use elidex_ecs::ShadowRootMode::{Closed, Open};
+    for mode in [Open, Closed] {
+        let (mut dom, outer, host, root, button) = setup_shadow_dom(mode);
+        let slot = elem(&mut dom, "slot");
+        let text = dom.create_text_ownerless_fixture("a");
+        assert!(dom.append_child(button, slot));
+        assert!(dom.append_child(host, text));
+        add_listener(&mut dom, button, "check", false);
+        for node in [outer, host, root, slot, text] {
+            add_listener(&mut dom, node, "check", false);
+        }
+        for composed in [false, true] {
+            for bubbles in [false, true] {
+                let mut event = DispatchEvent::new("check", text);
+                event.composed = composed;
+                event.bubbles = bubbles;
+                assert_eq!(get_the_parent(&dom, text, &event, None), Some(slot));
+                let path =
+                    build_propagation_path(&dom, &event, None, Some(RelatedEndpoint::Node(button)));
+                for item in &path {
+                    let inside = [slot, button, root].contains(&item.invocation);
+                    assert_eq!(item.invocation_in_shadow, inside);
+                    assert_eq!(item.target, text);
+                    assert_eq!(item.at_target, item.invocation == text);
+                    assert_eq!(
+                        item.related_target,
+                        Some(RelatedEndpoint::Node(if inside { button } else { host }))
+                    );
+                }
+                assert!(!final_targets(&dom, &path, bubbles).unwrap().clear_targets);
+                let mut session = SessionCore::new();
+                let mut ctx = ScriptContext::new(&mut session, &mut dom, outer);
+                let mut engine = RecordingEngine::default();
+                script_dispatch_event_core(&mut engine, &mut event, &mut ctx, None);
+                let calls = engine.calls.iter().map(|c| c.1).collect::<Vec<_>>();
+                let expected = [text, slot, button, root, host, outer];
+                assert_eq!(calls, &expected[..if bubbles { 6 } else { 1 }]);
+            }
+        }
+    }
+}
+
+#[test]
+fn fallback_and_slot_itself_do_not_enter_by_assignment() {
+    let (mut dom, _, host, root, inner) = setup_shadow_dom(elidex_ecs::ShadowRootMode::Closed);
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(slot, inner));
+    for start in [inner, slot] {
+        let event = DispatchEvent::new_composed("check", start);
+        let path = build_propagation_path(&dom, &event, None, Some(RelatedEndpoint::Node(host)));
+        assert_eq!(path[0].invocation, root);
+        assert_eq!(path[0].boundary, ClosedBoundary::Root);
+        assert!(path[1..].iter().all(|i| i.boundary == ClosedBoundary::None));
+        assert!(final_targets(&dom, &path, true).unwrap().clear_targets);
+    }
+}
+
+#[test]
+fn a_reused_slot_index_does_not_receive_the_event() {
+    let (mut dom, outer, host, root, _) = setup_shadow_dom(elidex_ecs::ShadowRootMode::Closed);
+    let slot = elem(&mut dom, "slot");
+    let light = elem(&mut dom, "span");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(host, light));
+    let event = DispatchEvent::new("check", light);
+    add_listener(&mut dom, slot, "check", false);
+    assert!(has_listener_on_path(&dom, &event, None));
+    assert!(dom.remove_child(host, light));
+    assert!(dom.despawn_subtree(slot));
+    let other = elem(&mut dom, "slot");
+    assert_eq!(other.id(), slot.id());
+    assert!(dom.append_child(outer, light));
+    add_listener(&mut dom, other, "check", false);
+    assert!(!has_listener_on_path(&dom, &event, None));
+    assert_eq!(invocation_targets(&dom, &event, None), [outer, light]);
 }

@@ -111,7 +111,7 @@ pub(super) fn dispatch_script_event(
     if path.is_empty() {
         return Ok(ctx.vm.finish_node_dispatch(event_id, None));
     }
-    local.composed_path = path.iter().map(|item| item.invocation).collect();
+    local.set_path(&path);
 
     // ---- D. Seed the user event's `composed_path` internal slot ----
     // Keep the wrapper list private across calls to composedPath().
@@ -124,7 +124,7 @@ pub(super) fn dispatch_script_event(
         let mut g = ctx
             .vm
             .push_temp_root(JsValue::Object(saved_target_wrapper_id));
-        g.seed_composed_path(event_id, &local.composed_path);
+        g.seed_composed_path(event_id, &local);
         drop(g);
     }
 

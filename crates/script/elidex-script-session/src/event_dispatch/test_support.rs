@@ -63,7 +63,7 @@ impl ScriptEngine for RecordingEngine<'_> {
             current_target,
             event.phase,
             event.target,
-            event.composed_path.clone(),
+            event.composed_path.iter().map(|item| item.0).collect(),
         ));
         if let Some(callback) = self.callback.as_mut() {
             callback(listener_id, current_target, event);
