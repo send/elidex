@@ -62,7 +62,7 @@ pub(crate) enum AttrBinding {
 }
 
 pub(crate) struct AttrState {
-    /// DOM §4.4 [SameObject] childNodes, traced from this wrapper.
+    /// DOM §4.4 `[SameObject]` childNodes, traced from this wrapper.
     pub(crate) child_nodes: Option<ObjectId>,
     pub(crate) binding: AttrBinding,
     pub(crate) qualified_name: StringId,
