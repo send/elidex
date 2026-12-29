@@ -138,6 +138,8 @@ impl VmInner {
 
         // Object.prototype and Array.prototype
         self.register_prototypes();
+        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+        self.install_annex_b_escape();
 
         // Error constructors
         self.register_error_constructors();

@@ -185,7 +185,6 @@ fn assert_competing_display_rules(
             host,
             depth,
             sheet,
-            previous: None,
         };
         let (slot, host, depth, sheet) = next;
         let current = SlotRuleScope {
@@ -193,8 +192,8 @@ fn assert_competing_display_rules(
             host,
             depth,
             sheet,
-            previous: Some(&previous),
         };
+        let slots = [current, previous];
         let entries = collect_and_cascade(
             leaf,
             dom,
@@ -202,7 +201,7 @@ fn assert_competing_display_rules(
             &[],
             &[],
             &ShadowCascade {
-                slot: Some(&current),
+                slots: &slots,
                 host: None,
             },
             &MediaEnvironment::default(),

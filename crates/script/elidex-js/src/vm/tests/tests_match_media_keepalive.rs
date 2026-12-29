@@ -1,8 +1,8 @@
 //! S5-3a — the keepalive-predicate seam, exercised through `MediaQueryList`
 //! (`#11-eventtarget-listener-keepalive-rooting`).
 //!
-//! An MQL anchored ONLY by a `change` listener has its callback rooted
-//! (`listener_store`) but not its own wrapper; the seam
+//! A live MQL retains its callbacks. For an MQL without JS references,
+//! the seam
 //! (`gc::keepalive::keepalive_survivors`, run in `collect_garbage`) keeps it
 //! alive iff it has a LIVE `change` listener — the dispatch-time
 //! `vm_path_has_listener` predicate, so kept-alive ⇔ would-actually-fire —

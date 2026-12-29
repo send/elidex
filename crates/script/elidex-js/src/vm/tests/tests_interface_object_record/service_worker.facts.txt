@@ -2672,6 +2672,7 @@ globalThis .decodeURI W-C function "decodeURI" absent
 globalThis .decodeURIComponent W-C function "decodeURIComponent" absent
 globalThis .encodeURI W-C function "encodeURI" absent
 globalThis .encodeURIComponent W-C function "encodeURIComponent" absent
+globalThis .escape W-C function "escape" 1
 globalThis .globalThis W-C globalThis
 globalThis .isFinite W-C function "isFinite" absent
 globalThis .isNaN W-C function "isNaN" absent
@@ -2682,6 +2683,7 @@ globalThis .onmessage aEC get "get onmessage" absent, set "set onmessage" absent
 globalThis .parseFloat W-C function "parseFloat" 1
 globalThis .parseInt W-C function "parseInt" 2
 globalThis .undefined --- undefined undefined
+globalThis .unescape W-C function "unescape" 1
 globalThis 0 parent ServiceWorkerGlobalScope.prototype
 globalThis 1 length absent
 globalThis 2 class string absent

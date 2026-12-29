@@ -380,8 +380,8 @@ impl VmInner {
     /// `#11-eventtarget-listener-keepalive-rooting`; S5-3a)**: this pass only
     /// walks *surviving* `media_query_list_registry` rows, and an MQL anchored
     /// ONLY by a `change` listener (`matchMedia(q).addEventListener('change',
-    /// cb)` with no retained JS reference) has its callback rooted by
-    /// `listener_store` but NOT its own wrapper. The seam
+    /// cb)` with no retained JS reference) needs a live wrapper to
+    /// retain its callback. The seam
     /// ([`keepalive_survivors`](super::super::gc) in `collect_garbage`) closes
     /// that gap: it keeps an MQL alive iff it has a live `change` listener
     /// (the dispatch-time [`vm_path_has_listener`] predicate — so *kept-alive
@@ -505,8 +505,7 @@ impl VmInner {
                 // Root the MQL across the fire (Codex R2): `fire_vm_event`
                 // allocates the event object and may trigger a GC before
                 // dispatch; the MQL can be reachable only via this registry +
-                // its listener metadata (`listener_store` roots the callback,
-                // not the target), so without a root that GC could collect it
+                // its listener metadata, so without a root GC could collect it
                 // between the liveness check and dispatch. Mirrors the
                 // `deliver_to_observer_callbacks` / `resize_observer` temp-root
                 // discipline.
