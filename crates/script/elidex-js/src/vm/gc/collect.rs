@@ -1259,6 +1259,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             request_states: &self.request_states,
             #[cfg(feature = "engine")]
+            attr_states: &self.attr_states,
+            #[cfg(feature = "engine")]
             response_states: &self.response_states,
             #[cfg(feature = "engine")]
             form_data_states: &self.form_data_states,
@@ -1484,6 +1486,8 @@ impl VmInner {
             self.host_data.as_deref(),
             #[cfg(feature = "engine")]
             roots.request_states,
+            #[cfg(feature = "engine")]
+            roots.attr_states,
             #[cfg(feature = "engine")]
             roots.response_states,
             #[cfg(feature = "engine")]

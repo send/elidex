@@ -309,6 +309,7 @@ fn detached_result(
     JsValue::Object(snap.cached_attr_id.unwrap_or_else(|| {
         let document = ctx.host().dom().node_document(entity);
         ctx.vm.alloc_attr(super::attr_proto::AttrState {
+            child_nodes: None,
             qualified_name: snap.qname_sid,
             binding: AttrBinding::Detached { document, value },
         })

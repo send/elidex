@@ -115,6 +115,9 @@ pub(super) struct GcRoots<'a> {
     pub(super) request_states:
         &'a std::collections::HashMap<ObjectId, super::super::host::request_response::RequestState>,
     #[cfg(feature = "engine")]
+    pub(super) attr_states:
+        &'a std::collections::HashMap<ObjectId, super::super::host::attr_proto::AttrState>,
+    #[cfg(feature = "engine")]
     pub(super) response_states: &'a std::collections::HashMap<
         ObjectId,
         super::super::host::request_response::ResponseState,

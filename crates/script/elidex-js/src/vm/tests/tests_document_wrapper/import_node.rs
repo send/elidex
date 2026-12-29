@@ -334,3 +334,54 @@ fn import_node_required_nullable_and_dictionary_arguments() {
         assert_eq!(result, "true");
     });
 }
+
+#[test]
+fn import_node_attr_child_nodes_identity() {
+    with_page(|vm| {
+        let got = eval_str(
+            vm,
+            r"
+            var e=document.createElement('div');
+            e.setAttribute('x','1');
+            var a=e.getAttributeNode('x');
+            (()=>{
+                const list=a.childNodes;
+                e.removeAttribute('x');
+                const detached=a.childNodes===list;
+                e.setAttributeNode(a);
+                return [detached,a.childNodes===list,list.length,
+                    document.importNode(a).childNodes!==list,
+                    a.cloneNode().childNodes!==list].join('|');
+            })()
+        ",
+        );
+        assert_eq!(got, "true|true|0|true|true");
+        vm.inner.collect_garbage();
+        let list = vm
+            .inner
+            .attr_states
+            .values()
+            .find_map(|a| a.child_nodes)
+            .unwrap();
+        assert!(vm.inner.live_collection_states.contains_key(&list));
+        assert_eq!(eval_str(vm, "String(a.childNodes.length)"), "0");
+    });
+}
+
+#[test]
+fn import_node_attr_rejects_child_mutations_after_conversion() {
+    with_page(|vm| {
+        let got = eval_str(
+            vm,
+            r"
+            const e=document.createElement('div');
+            e.setAttribute('x','1');
+            const a=document.importNode(e.getAttributeNode('x'));
+            L(()=>a.appendChild(e),()=>a.insertBefore(a,null),()=>a.replaceChild(e,a),
+              ()=>a.removeChild(e),()=>a.appendChild({}),()=>a.insertBefore(e),
+              ()=>a.replaceChild(e,{}),()=>a.removeChild(null))
+        ",
+        );
+        assert_eq!(got, "throws:HierarchyRequestError|throws:HierarchyRequestError|throws:HierarchyRequestError|throws:NotFoundError|throws:TypeError|throws:TypeError|throws:TypeError|throws:TypeError");
+    });
+}

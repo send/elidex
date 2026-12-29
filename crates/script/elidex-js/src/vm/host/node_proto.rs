@@ -396,14 +396,24 @@ fn native_node_get_child_nodes(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if super::attr_proto::is_attr(ctx, this) {
-        // DOM §4.2. An attribute can never gain children.
-        return Ok(JsValue::Object(ctx.vm.alloc_collection(
-            elidex_dom_api::LiveCollection::new_snapshot(
+    if let JsValue::Object(id) = this {
+        if let Some(attr) = ctx.vm.attr_states.get(&id) {
+            if let Some(list) = attr.child_nodes {
+                return Ok(JsValue::Object(list));
+            }
+            // DOM §4.4 [SameObject] childNodes. An Attr can never gain
+            // children (§4.2), so its empty snapshot stays live.
+            let mut vm = ctx.vm.push_temp_root(this);
+            let list = vm.alloc_collection(elidex_dom_api::LiveCollection::new_snapshot(
                 Vec::new(),
                 elidex_dom_api::CollectionKind::NodeList,
-            ),
-        )));
+            ));
+            vm.attr_states
+                .get_mut(&id)
+                .expect("rooted Attr")
+                .child_nodes = Some(list);
+            return Ok(JsValue::Object(list));
+        }
     }
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Null);
@@ -694,13 +704,56 @@ fn reject_shadow_root_insertion(
     ))
 }
 
+/// DOM §4.2.3 pre-insert, replace and pre-remove. Attr is a Node
+/// without an ECS entity. Convert arguments before testing parentage.
+fn reject_attr_parent(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+    method: &str,
+) -> Result<JsValue, VmError> {
+    if !super::attr_proto::is_attr(ctx, this) {
+        return Ok(JsValue::Undefined);
+    }
+    let arity = if matches!(method, "insertBefore" | "replaceChild") {
+        2
+    } else {
+        1
+    };
+    let Some(required) = args.get(..arity) else {
+        return Err(VmError::type_error(format!(
+            "{method} requires {arity} arguments"
+        )));
+    };
+    for (index, &arg) in required.iter().enumerate() {
+        if index == 1
+            && method == "insertBefore"
+            && matches!(arg, JsValue::Null | JsValue::Undefined)
+        {
+            continue;
+        }
+        if !super::attr_proto::is_attr(ctx, arg) {
+            require_node_arg(ctx, arg, method)?;
+        }
+    }
+    let name = if method == "removeChild" {
+        ctx.vm.well_known.dom_exc_not_found_error
+    } else {
+        ctx.vm.well_known.dom_exc_hierarchy_request_error
+    };
+    Err(VmError::dom_exception(
+        name,
+        format!("{method}: an Attr cannot have children"),
+    ))
+}
+
 fn native_node_append_child(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "appendChild");
     };
     let child_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     // Brand-check before dispatch so non-Node args raise TypeError
@@ -720,7 +773,7 @@ fn native_node_remove_child(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "removeChild");
     };
     let child_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     require_node_arg(ctx, child_arg, "removeChild")?;
@@ -737,7 +790,7 @@ fn native_node_insert_before(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "insertBefore");
     };
     let new_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     require_node_arg(ctx, new_arg, "insertBefore")?;
@@ -758,7 +811,7 @@ fn native_node_replace_child(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(parent) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Undefined);
+        return reject_attr_parent(ctx, this, args, "replaceChild");
     };
     let new_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     require_node_arg(ctx, new_arg, "replaceChild")?;

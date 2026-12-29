@@ -62,6 +62,8 @@ pub(crate) enum AttrBinding {
 }
 
 pub(crate) struct AttrState {
+    /// DOM §4.4 [SameObject] childNodes, traced from this wrapper.
+    pub(crate) child_nodes: Option<ObjectId>,
     pub(crate) binding: AttrBinding,
     pub(crate) qualified_name: StringId,
 }
@@ -157,6 +159,7 @@ impl VmInner {
             WrapperKey::entity_named(owner, WrapperKind::Attr, qualified_name),
             |vm| {
                 vm.alloc_attr(AttrState {
+                    child_nodes: None,
                     binding: AttrBinding::Live(owner),
                     qualified_name,
                 })
@@ -303,6 +306,7 @@ pub(super) fn copy_attr(
         unreachable!()
     };
     Ok(JsValue::Object(ctx.vm.alloc_attr(AttrState {
+        child_nodes: None,
         qualified_name,
         binding: AttrBinding::Detached { document, value },
     })))
