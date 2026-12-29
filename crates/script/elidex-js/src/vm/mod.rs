@@ -2572,7 +2572,7 @@ pub(crate) struct VmInner {
     /// is *kept alive* by being a root; entries are removed
     /// explicitly on settlement / abort fan-out.
     #[cfg(feature = "engine")]
-    pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, ObjectId>,
+    pub(crate) pending_fetches: HashMap<elidex_net::broker::FetchId, host::fetch::FetchDestination>,
     /// Per-`FetchId` CORS metadata captured at dispatch time so
     /// the `tick_network` settlement step can run the response-
     /// type classifier ([`host::cors::classify_response_type`]).
