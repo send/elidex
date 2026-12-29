@@ -566,13 +566,17 @@ impl VmInner {
     /// replacing any previous one. Event-handler reassignment intentionally
     /// overwrites the slot (unlike `addEventListener`, whose `store_listener`
     /// asserts uniqueness): remove the old entry first so the insert does
-    /// not trip that guard. The `listener_store` map is itself the GC root
-    /// set, so the dropped callable is correctly unrooted and the new one
-    /// rooted.
-    pub(in crate::vm) fn set_handler_value(&mut self, id: ListenerId, value: ObjectId) {
+    /// not trip that guard. The replacement follows the same GC path
+    /// as the original registration.
+    pub(in crate::vm) fn set_handler_value(
+        &mut self,
+        target: DispatchTarget,
+        id: ListenerId,
+        value: ObjectId,
+    ) {
         if let Some(host) = self.host_data.as_deref_mut() {
             let _ = host.remove_listener(id);
-            host.store_listener(id, value);
+            host.store_target_listener(target, id, value);
         }
     }
 
@@ -634,7 +638,7 @@ impl VmInner {
                 self.remove_listener_and_prune_back_ref(id);
                 let (outcome, result) = match compiled {
                     Ok(Some(callable)) => {
-                        self.set_handler_value(id, callable);
+                        self.set_handler_value(DispatchTarget::Node(entity), id, callable);
                         (Ok(HandlerCompiled::Compiled), Ok(()))
                     }
                     Ok(None) => (Ok(HandlerCompiled::NotParsable), Ok(())),
@@ -734,7 +738,7 @@ fn activate_event_handler(
             id
         });
         if let Some(id) = id {
-            ctx.vm.set_handler_value(id, obj);
+            ctx.vm.set_handler_value(target, id, obj);
         }
     } else {
         let id = target

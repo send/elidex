@@ -109,7 +109,7 @@ pub(crate) struct AbortSignalState {
     /// **source signals** / **dependent signals** weak sets.  Private to
     /// [`elidex_dom_api::abort`]; this module reads it through the
     /// accessors and the sweep prunes it with
-    /// [`DependentLinks::retain_live`].  Not traced (the sets are weak).
+    /// [`DependentLinks::retain_live`].  Only live sources retain §3.2.1 candidates.
     pub(crate) links: DependentLinks<ObjectId>,
     /// Back-references for `addEventListener(type, cb, {signal})` on
     /// other EventTargets — when this signal aborts, the runtime removes
@@ -558,7 +558,7 @@ fn native_abort_signal_throw_if_aborted(
 /// between two plan entries — an unrooted, unreferenced planned dependent
 /// would be swept and its `ObjectId` recycled, and its abort steps would
 /// run against the new occupant.  The listener callbacks themselves live in
-/// `HostData::listener_store` (a GC root via `gc_root_object_ids`) and the
+/// `HostData::listener_store` (traced from the planned signals) and the
 /// event object is rooted via `dispatched_events` for the dispatch window.
 ///
 /// # Errors

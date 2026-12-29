@@ -1368,7 +1368,7 @@ pub(crate) struct VmInner {
     /// - Trace step (`trace_work_list`) marks the `reason` JsValue (when
     ///   aborted) of a reachable AbortSignal object.  The DOM §3.2
     ///   source / dependent signal sets (`AbortSignalState::links`) are
-    ///   weak and not traced.
+    ///   weak. A live source retains dependents that meet DOM §3.2.1.
     /// - Sweep tail (`collect_garbage`) prunes entries whose key
     ///   ObjectId was collected, so a recycled slot never inherits
     ///   stale state, and prunes dead members from the surviving rows'
@@ -1475,9 +1475,9 @@ pub(crate) struct VmInner {
     /// (shared with the node path), not here — this map holds metadata only.
     ///
     /// GC contract: trace marks each entry's callbacks via `listener_store`
-    /// (rooted regardless); sweep prunes dead `ObjectId` keys, retiring each
+    /// from its live target. Sweep prunes dead `ObjectId` keys, retiring each
     /// pruned `ListenerId` from `listener_store` + `abort_listener_back_refs`
-    /// in lockstep so a dead target leaks no rooted callback.
+    /// in lockstep before callback slots can be reused.
     #[cfg(feature = "engine")]
     pub(crate) vm_event_listeners: HashMap<ObjectId, elidex_script_session::EventListeners>,
     /// `Event.prototype` (WebIDL §2.2).  Holds the four event methods

@@ -564,11 +564,9 @@ fn get_all_with_null_query_returns_all_records() {
 //     zero-request transaction is only `Active` *inside* `drain_tasks` (before
 //     the auto-commit sweep), a window not reachable between `Vm::eval` calls,
 //     so it cannot be set up deterministically from the test harness.
-//   (Post `#11-eventtarget-dispatch-core`: the once-listener / callback rooting
-//    that the deleted `dispatch_idb_event` did via `push_stack_scope` is now
-//    inherited from the shared core — IDB callbacks live in
-//    `HostData::listener_store`, a GC root, and the event object is rooted via
-//    `dispatched_events` for the dispatch window.)
+//   A live IDB target retains its callbacks. The shared dispatch core
+//   protects a detached once callback during invocation and keeps the
+//   event in `dispatched_events` throughout dispatch.
 
 // ---------------------------------------------------------------------------
 // #11-eventtarget-dispatch-core — facets the pre-migration in-VM copy lacked,

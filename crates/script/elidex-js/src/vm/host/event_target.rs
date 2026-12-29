@@ -204,7 +204,8 @@ pub(super) fn native_event_target_add_event_listener(
     };
 
     // Stash the JS function ObjectId so dispatch can look it up.
-    ctx.host().store_listener(listener_id, listener_obj_id);
+    ctx.host()
+        .store_target_listener(target, listener_id, listener_obj_id);
 
     // Tie this listener to the AbortSignal back-ref list so
     // `controller.abort()` can detach it from the host's

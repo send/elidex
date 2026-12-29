@@ -3,6 +3,24 @@
 use super::{mark_object, mark_value, ObjectId};
 use std::collections::HashMap;
 
+// DOM §2.7. Follow the target's registrations on every path into
+// the work list, including keys activated by WeakMap ephemerons.
+pub(super) fn listeners(
+    target: ObjectId,
+    homes: &HashMap<ObjectId, elidex_script_session::EventListeners>,
+    host: Option<&crate::vm::host_data::HostData>,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    if let (Some(home), Some(host)) = (homes.get(&target), host) {
+        for id in home.ids() {
+            if let Some(callback) = host.get_listener(id) {
+                mark_object(callback, obj_marks, work);
+            }
+        }
+    }
+}
+
 // `AbortSignal`'s mutable state lives out-of-band in
 // `VmInner::abort_signal_states`, keyed by this object's
 // own `ObjectId`.  Trace it now so reachable callbacks +
@@ -16,6 +34,7 @@ use std::collections::HashMap;
 pub(super) fn abort_signal(
     obj_idx: u32,
     abort_signal_states: &HashMap<ObjectId, crate::vm::host::abort::AbortSignalState>,
+    candidates: &std::collections::HashSet<ObjectId>,
     obj_marks: &mut [u64],
     work: &mut Vec<u32>,
 ) {
@@ -23,23 +42,13 @@ pub(super) fn abort_signal(
         if let Some(reason) = state.reason {
             mark_value(reason, obj_marks, work);
         }
-        // `state.links` (the DOM §3.2 source signals / dependent
-        // signals weak sets) is NOT traced: the sets are weak by
-        // spec, so a member reachable only through them is
-        // collectable and the sweep tail prunes it
-        // (`DependentLinks::retain_live`).  The §3.2.1 root for a
-        // listenered dependent is the keepalive arm slot
-        // `#11-abort-signal-dependent-keepalive`, not a trace edge.
-        // The signal's own `'abort'` listeners + `onabort`
-        // handler now live in the unified `vm_event_listeners`
-        // home; their callback `ObjectId`s are rooted via
-        // `HostData::listener_store` (`gc_root_object_ids`),
-        // not here.  `bound_listener_removals` carries
-        // (ListenerId → DispatchTarget) pairs — neither the
-        // `Entity` bits nor the `VmObject` target `ObjectId`
-        // are marked (a signal must NOT keep a bound target
-        // alive), and the `ListenerId → callback` lookup goes
-        // through `listener_store`.  No tracing needed here.
+        // DOM §3.2.1: this source is live. Never trace back to the
+        // sources or through {signal} removals to their targets.
+        for &dependent in state.links.dependent_signals() {
+            if candidates.contains(&dependent) {
+                mark_object(dependent, obj_marks, work);
+            }
+        }
     }
 }
 
@@ -94,11 +103,6 @@ pub(super) fn idb_request(
             }
             Some(crate::vm::host::indexeddb::DeferredOutcome::Deleted { .. }) | None => {}
         }
-        // `on<event>` handlers + `addEventListener` callbacks now
-        // live in the unified `vm_event_listeners` home; their
-        // callback `ObjectId`s are rooted via
-        // `HostData::listener_store` (`gc_root_object_ids`), not
-        // here.
     }
 }
 
@@ -125,7 +129,7 @@ pub(super) fn idb_transaction(
             mark_object(err, obj_marks, work);
         }
         // Handlers + listeners now live in `vm_event_listeners`
-        // (rooted via `listener_store`).
+        // (traced from the target).
     }
 }
 

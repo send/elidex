@@ -1028,7 +1028,7 @@ impl VmInner {
                 // / `removeEventListener` / `dispatchEvent` are
                 // inherited).  Per-instance listeners (on* handlers +
                 // every `addEventListener` registration) live in the
-                // unified `VmInner::vm_event_listeners` home, rooted via
+                // unified `VmInner::vm_event_listeners` home, traced through
                 // `HostData::listener_store`; the prototypes themselves
                 // are rooted here because the matching
                 // `VmInner::<x>_prototype` slot retains a stale id
@@ -1383,14 +1383,15 @@ impl VmInner {
         // above.  Before `trace_work_list` so a marked signal's
         // `abort_signal_states` fan-out is traced.
         #[cfg(feature = "engine")]
-        {
-            let keep = super::keepalive::keepalive_survivors(self);
+        let dependent_candidates = {
+            let (keep, candidates) = super::keepalive::keepalive_survivors(self);
             let marks = &mut self.gc_object_marks;
             let work = &mut self.gc_work_list;
             for id in keep {
                 super::mark_object(id, marks, work);
             }
-        }
+            candidates
+        };
 
         // Copilot R8: empty fallbacks when HostData is absent — the
         // TreeWalker / NodeIterator trace fan-out arms can never
@@ -1475,6 +1476,12 @@ impl VmInner {
             roots.upvalues,
             #[cfg(feature = "engine")]
             roots.abort_signal_states,
+            #[cfg(feature = "engine")]
+            &dependent_candidates,
+            #[cfg(feature = "engine")]
+            &self.vm_event_listeners,
+            #[cfg(feature = "engine")]
+            self.host_data.as_deref(),
             #[cfg(feature = "engine")]
             roots.request_states,
             #[cfg(feature = "engine")]

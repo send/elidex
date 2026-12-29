@@ -334,9 +334,8 @@ impl VmInner {
         // non-entity EventTargets (AbortSignal / IDB / WebSocket /
         // EventSource).  When a target `ObjectId` was collected, prune
         // its entry AND retire
-        // each of its `ListenerId`s from `HostData::listener_store` (the
-        // GC root) + `abort_listener_back_refs` in lockstep — else the
-        // dead target's callbacks stay rooted forever (leak).  Collect
+        // each of its `ListenerId`s from `HostData::listener_store` and
+        // `abort_listener_back_refs` before dead slots can be reused. Collect
         // the dead listener ids first (immutable borrow), then prune the
         // map, then retire (the retirement helper re-borrows `self`).
         let dead_vm_listener_ids: Vec<elidex_script_session::ListenerId> = self
