@@ -91,6 +91,10 @@ pub(super) fn native_node_get_root_node(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    let entity = entity_from_this(ctx, this);
+    if entity.is_none() && !super::attr_proto::is_attr(ctx, this) {
+        return Ok(JsValue::Null);
+    }
     // WebIDL treats a non-object argument as a zero-filled
     // dictionary — primitive / null / undefined all yield defaults.
     // Extract `options.composed` at the boundary so the handler sees a
@@ -104,11 +108,8 @@ pub(super) fn native_node_get_root_node(
         }
         _ => false,
     };
-    if super::attr_proto::is_attr(ctx, this) {
+    let Some(entity) = entity else {
         return Ok(this);
-    }
-    let Some(entity) = entity_from_this(ctx, this) else {
-        return Ok(JsValue::Null);
     };
     super::dom_bridge::invoke_dom_api(ctx, "getRootNode", entity, &[JsValue::Boolean(composed)])
 }
