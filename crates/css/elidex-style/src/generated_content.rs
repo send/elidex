@@ -57,7 +57,7 @@ pub(crate) fn resolve_document(dom: &mut EcsDom, document: Entity) {
             if let Some(entity) = frame.children.next() {
                 remaining -= 1;
                 if let Some(scope) = enter(dom, entity, &mut state) {
-                    // Composed order includes ::before first and ::after last.
+                    // Preserve the order returned by the composed child reader.
                     stack.push(Frame {
                         children: dom.checked_composed_children(entity).0.into_iter(),
                         scope,
@@ -323,6 +323,21 @@ mod tests {
             None,
             "stale ListItemMarker must be removed on gate-out"
         );
+    }
+
+    #[test]
+    fn list_style_type_none_removes_the_previous_marker() {
+        let (mut dom, _ol, lis) = ol_with_items(1);
+        let item = lis[0];
+        resolve_generated_content(&mut dom);
+        assert_eq!(marker(&dom, item).as_deref(), Some("1"));
+
+        let mut style = (*dom.world().get::<&ComputedStyle>(item).unwrap()).clone();
+        assert_eq!(style.display, Display::ListItem);
+        style.list_style_type = ListStyleType::None;
+        dom.world_mut().insert_one(item, style).unwrap();
+        resolve_generated_content(&mut dom);
+        assert_eq!(marker(&dom, item), None);
     }
 
     #[test]
