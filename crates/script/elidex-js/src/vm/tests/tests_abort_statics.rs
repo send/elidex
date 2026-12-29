@@ -181,6 +181,33 @@ fn clear_timeout_immediately_drops_pending_timeout_signals_entry() {
 }
 
 #[test]
+fn timer_wrap_skips_cancelled_active_and_firing_registrations() {
+    let mut vm = new_vm();
+    vm.inner.next_timer_id = u32::MAX;
+    vm.eval(
+        "AbortSignal.timeout(60000); clearTimeout(4294967295);
+             globalThis.live = setTimeout(() => {}, 60000);",
+    )
+    .unwrap();
+    assert!(eval_bool(&mut vm, "live === 1;"));
+    vm.inner.next_timer_id = u32::MAX;
+    vm.eval(
+        "globalThis.s = AbortSignal.timeout(0);
+             s.addEventListener('abort', () => {
+                 globalThis.nested = setTimeout(() => {}, 60000);
+             });",
+    )
+    .unwrap();
+    assert!(vm.inner.pending_timeout_signals.contains_key(&2));
+    vm.inner.next_timer_id = 2;
+    let now = vm.inner.next_timer_deadline().unwrap();
+    assert!(vm.inner.drain_timers(now).is_empty());
+    assert!(eval_bool(&mut vm, "s.aborted && nested === 3;"));
+    assert!(vm.inner.pending_timeout_signals.is_empty());
+    assert!(vm.inner.cancelled_timers.contains(&u32::MAX));
+}
+
+#[test]
 fn cancelled_timeout_releases_signal_before_heap_drain() {
     let mut vm = new_vm();
     vm.eval("AbortSignal.timeout(60000); undefined;").unwrap();

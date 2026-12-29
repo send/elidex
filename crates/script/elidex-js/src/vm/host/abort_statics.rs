@@ -68,9 +68,7 @@ pub(super) fn native_abort_signal_static_timeout(
     let delay = super::super::natives_timer::clamp_delay_to_duration(ms);
 
     let signal_id = ctx.vm.create_abort_signal();
-    let timer_id = ctx.vm.next_timer_id;
-    ctx.vm.next_timer_id = ctx.vm.next_timer_id.wrapping_add(1);
-    ctx.vm.active_timer_ids.insert(timer_id);
+    let timer_id = ctx.vm.reserve_timer_id()?;
     ctx.vm.pending_timeout_signals.insert(timer_id, signal_id);
     ctx.vm
         .timer_queue

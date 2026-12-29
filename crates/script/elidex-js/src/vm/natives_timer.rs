@@ -11,7 +11,6 @@
 use std::time::{Duration, Instant};
 
 use super::value::{JsValue, NativeContext, ObjectId, VmError};
-#[cfg(any(test, feature = "engine"))]
 use super::VmInner;
 
 // ---------------------------------------------------------------------------
@@ -29,7 +28,7 @@ pub(crate) struct TimerEntry {
 pub(crate) enum TimerOperation {
     Callback {
         function: ObjectId,
-        /// Positional args captured at scheduling time (WHATWG §8.7 step 13.2).
+        /// Positional args captured at scheduling time (HTML §8.7 timer initialization steps, step 10.7).
         args: Vec<JsValue>,
         /// Intervals re-arm at the previous deadline plus this duration.
         #[cfg(any(test, feature = "engine"))]
@@ -108,6 +107,29 @@ pub(super) fn clamp_delay_to_duration(ms: f64) -> Duration {
     }
 }
 
+impl VmInner {
+    /// HTML §8.7 timer initialization steps, step 3. Cancelled heap
+    /// entries still use their IDs as tombstones. A timeout signal
+    /// remains registered through the last listener call.
+    pub(super) fn reserve_timer_id(&mut self) -> Result<u32, VmError> {
+        let first = self.next_timer_id.max(1);
+        let mut id = first;
+        loop {
+            self.next_timer_id = id.wrapping_add(1).max(1);
+            let reserved = self.cancelled_timers.contains(&id);
+            #[cfg(feature = "engine")]
+            let reserved = reserved || self.pending_timeout_signals.contains_key(&id);
+            if !reserved && self.active_timer_ids.insert(id) {
+                return Ok(id);
+            }
+            id = self.next_timer_id;
+            if id == first {
+                return Err(VmError::range_error("No timer IDs available"));
+            }
+        }
+    }
+}
+
 /// Core scheduler: allocates an id, pushes a [`TimerEntry`] onto the heap.
 /// `repeat` is `false` for `setTimeout` and `true` for `setInterval`; the entry
 /// records it as `None` / `Some(interval)`. The parameter exists only with the
@@ -162,9 +184,7 @@ fn schedule_timer(
     } else {
         None
     };
-    let id = ctx.vm.next_timer_id;
-    ctx.vm.next_timer_id = ctx.vm.next_timer_id.wrapping_add(1);
-    ctx.vm.active_timer_ids.insert(id);
+    let id = ctx.vm.reserve_timer_id()?;
     ctx.vm.timer_queue.push(TimerEntry {
         id,
         deadline: Instant::now() + delay,
@@ -430,8 +450,9 @@ impl VmInner {
                     });
                 }
             } else {
-                // One-shot timer: no further firings, so drop the id
-                // from the active set.
+                // A one-shot can clear itself during the callback or
+                // checkpoint. There is no heap entry left to consume its mark.
+                self.cancelled_timers.remove(&entry.id);
                 self.active_timer_ids.remove(&entry.id);
             }
         }
@@ -464,7 +485,7 @@ impl VmInner {
     /// Invoke the callback of `self.current_timer` with the caller-stored
     /// args, through [`Self::invoke_callback`], so its microtasks have run when
     /// this returns; the callee's `this` is `globalThis`
-    /// per WHATWG §8.7 step 13.1. The caller clones the arguments
+    /// per HTML §8.7 timer initialization steps, steps 2 and 10.7. The caller clones the arguments
     /// so the original vector stays in the GC-rooted slot during JS.
     fn fire_current_timer(&mut self, callback: ObjectId, args: &[JsValue]) -> Result<(), VmError> {
         // Sanity: if the callback object was GC'd (shouldn't happen —
