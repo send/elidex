@@ -1886,6 +1886,7 @@ dependencies = [
  "elidex-api-sw",
  "elidex-api-workers",
  "elidex-api-ws",
+ "elidex-api-xhr",
  "elidex-cache-api",
  "elidex-css",
  "elidex-custom-elements",

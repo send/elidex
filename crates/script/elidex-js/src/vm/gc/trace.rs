@@ -920,6 +920,8 @@ pub(super) fn trace_work_list(
             // live in `vm_event_listeners` (traced from the target).
             #[cfg(feature = "engine")]
             ObjectKind::WebSocket | ObjectKind::EventSource => {}
+#[cfg(all(feature="engine",feature="compat-webapi"))]
+ObjectKind::Xhr(cached) => {if let Some(v)=cached {mark_value(*v,obj_marks,work);}}
             // D-16 `#11-wasm-vm` (WASM JS API §5.1) — `WebAssembly.Module`
             // engine-indep `WasmModule` handle holds source bytes
             // (`Arc<[u8]>`) internally; no `ObjectId` references.  Sweep

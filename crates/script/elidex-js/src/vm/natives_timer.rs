@@ -21,6 +21,7 @@ use super::VmInner;
 /// keyed by deadline — the earliest fires first.
 pub(crate) struct TimerEntry {
     pub id: u32,
+    pub order: u64,
     pub deadline: Instant,
     pub operation: TimerOperation,
 }
@@ -38,10 +39,12 @@ pub(crate) enum TimerOperation {
     /// it immediately even while the cancelled entry stays in the heap.
     #[cfg(feature = "engine")]
     AbortSignal,
+    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+    Xhr(super::host::xhr::Route, elidex_api_xhr::Timer),
 }
 
 // BinaryHeap is a max-heap; we want earliest deadline first, so flip the
-// ordering of `deadline` when comparing.  `id` is the tiebreaker for FIFO
+// ordering of `deadline` when comparing.  `order` is the tiebreaker for FIFO
 // behaviour on identical deadlines.
 impl Ord for TimerEntry {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -49,7 +52,7 @@ impl Ord for TimerEntry {
         other
             .deadline
             .cmp(&self.deadline)
-            .then_with(|| other.id.cmp(&self.id))
+            .then_with(|| other.order.cmp(&self.order))
     }
 }
 impl PartialOrd for TimerEntry {
@@ -59,7 +62,7 @@ impl PartialOrd for TimerEntry {
 }
 impl PartialEq for TimerEntry {
     fn eq(&self, other: &Self) -> bool {
-        self.deadline == other.deadline && self.id == other.id
+        self.deadline == other.deadline && self.order == other.order
     }
 }
 impl Eq for TimerEntry {}
@@ -108,6 +111,14 @@ pub(super) fn clamp_delay_to_duration(ms: f64) -> Duration {
 }
 
 impl VmInner {
+    pub(super) fn timer_order(&mut self) -> u64 {
+        self.timer_order = self
+            .timer_order
+            .checked_add(1)
+            .expect("timer sequence exhausted");
+        self.timer_order
+    }
+
     /// HTML §8.7 timer initialization steps, step 3. Cancelled heap
     /// entries still use their IDs as tombstones. A timeout signal
     /// remains registered through the last listener call.
@@ -185,7 +196,9 @@ fn schedule_timer(
         None
     };
     let id = ctx.vm.reserve_timer_id()?;
+    let order = ctx.vm.timer_order();
     ctx.vm.timer_queue.push(TimerEntry {
+        order,
         id,
         deadline: Instant::now() + delay,
         operation: TimerOperation::Callback {
@@ -387,6 +400,12 @@ impl VmInner {
                 continue;
             }
             let (callback, args, repeat) = match &entry.operation {
+                #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+                TimerOperation::Xhr(route, timer) => {
+                    self.fire_xhr_timer(*route, *timer);
+                    self.drain_timer_fire_checkpoint();
+                    continue;
+                }
                 TimerOperation::Callback {
                     function,
                     args,

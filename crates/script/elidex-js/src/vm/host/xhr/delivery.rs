@@ -1,0 +1,285 @@
+//! XHR §3.5.6. Each route refers weakly to a single registration and send.
+use super::super::{
+    event_target_dispatch_vm::{dispatch_vm_simple_event, fire_vm_progress_event},
+    fetch::{self, FetchDestination, FilteredResponse},
+    pending_tasks::PendingTask,
+};
+use super::*;
+use crate::vm::natives_timer::{TimerEntry, TimerOperation};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Route {
+    target: ObjectId,
+    serial: u64,
+    send: u64,
+    head: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Task {
+    Done(Route),
+    Chunk(Route, bytes::Bytes),
+    Close(Route),
+    BodyError(Route),
+}
+
+impl VmInner {
+    fn owns_xhr(&self, route: Route) -> bool {
+        self.xhr
+            .rows
+            .get(&route.target)
+            .is_some_and(|row| row.serial == route.serial && row.routes.contains_key(&route.send))
+    }
+    fn cancel_xhr_timer(&mut self, id: ObjectId, send: Option<u64>) {
+        self.timer_queue.retain(|entry|!matches!(entry.operation,TimerOperation::Xhr(route,_) if route.target==id && send.is_none_or(|n|n==route.send)));
+    }
+    fn schedule_xhr(&mut self, route: Route, timer: Timer) {
+        let deadline = self.xhr.epoch.expect("start clock") + Duration::from_millis(timer.deadline);
+        let order = self.timer_order();
+        // Public IDs are positive. Internal deadlines use only the sequence key.
+        self.timer_queue.push(TimerEntry {
+            id: 0,
+            order,
+            deadline,
+            operation: TimerOperation::Xhr(route, timer),
+        });
+    }
+    pub(in crate::vm) fn fire_xhr_timer(&mut self, route: Route, timer: Timer) {
+        if self.owns_xhr(route) {
+            let step = self.xhr.get(route.target).machine.fire_timer(timer);
+            let _ = self.drive_xhr(route.target, step, None);
+        }
+    }
+    fn stop_xhr(&mut self, id: ObjectId, send: u64) {
+        self.cancel_xhr_timer(id, Some(send));
+        if let Some(key) = self.xhr.get(id).routes.remove(&send) {
+            if self.pending_fetches.remove(&key).is_some() {
+                self.pending_fetch_cors.remove(&key);
+                if let Some(client) = self.realtime_handle() {
+                    let _ = client.cancel_fetch(key);
+                }
+            }
+        }
+    }
+    pub(in crate::vm) fn retire_xhr(&mut self, id: ObjectId) {
+        let machine = std::mem::take(&mut self.xhr.get(id).machine);
+        for send in machine.retire() {
+            self.stop_xhr(id, send);
+        }
+        self.xhr.rows.remove(&id);
+    }
+    pub(in crate::vm::host) fn retire_xhr_transfers(&mut self) {
+        let targets: Vec<_> = self.xhr.keys().collect();
+        for id in targets {
+            let row = self.xhr.get(id);
+            for (send, _) in row.routes.drain() {
+                row.machine.release(send);
+            }
+            self.cancel_xhr_timer(id, None);
+        }
+    }
+    pub(in crate::vm::host) fn discard_xhr_route(&mut self, route: Route) {
+        if self.owns_xhr(route) {
+            let row = self.xhr.get(route.target);
+            row.machine.release(route.send);
+            row.routes.remove(&route.send);
+            self.cancel_xhr_timer(route.target, Some(route.send));
+        }
+    }
+    fn start_xhr(
+        &mut self,
+        id: ObjectId,
+        send: u64,
+        request: elidex_api_xhr::Request,
+        timer: Option<Timer>,
+    ) -> Result<(), VmError> {
+        use elidex_net::{CredentialsMode, RedirectMode, RequestMode};
+        let route = Route {
+            target: id,
+            serial: self.xhr.rows[&id].serial,
+            send,
+            head: request.method == "HEAD",
+        };
+        let net = elidex_net::Request {
+            method: request.method,
+            url: request.url,
+            // #11-fetch-header-values-not-kept-as-bytes: the transport takes strings.
+            headers: request
+                .headers
+                .into_iter()
+                .map(|(name, value)| (name, value.into_iter().map(char::from).collect()))
+                .collect(),
+            body: request.body.unwrap_or_default().into(),
+            origin: None,
+            mode: RequestMode::Cors,
+            redirect: RedirectMode::Follow,
+            credentials: if request.with_credentials {
+                CredentialsMode::Include
+            } else {
+                CredentialsMode::SameOrigin
+            },
+        };
+        let (req, meta) = fetch::prepare_delivery(&NativeContext::new_call(self), net)?;
+        let key = fetch::submit(self, req, meta, FetchDestination::Xhr(route));
+        self.xhr.get(id).routes.insert(send, key);
+        if let Some(timer) = timer {
+            self.schedule_xhr(route, timer);
+        }
+        Ok(())
+    }
+
+    // XHR §3.5.6 step 11.9. Run in the Fetch reply task. Queue independent
+    // fetch completion even when a state change prevents starting the reader.
+    pub(in crate::vm::host) fn receive_xhr(
+        &mut self,
+        route: Route,
+        reply: Option<FilteredResponse>,
+    ) {
+        if !self.owns_xhr(route) {
+            return;
+        }
+        let id = route.target;
+        let mut body = None;
+        let response = reply.and_then(|r| {
+            let url = url::Url::parse(r.url.as_deref()?).ok()?;
+            let length = elidex_api_fetch::extract_length(&r.headers).ok().flatten();
+            if !route.head {
+                body = r.body;
+            }
+            Some(elidex_api_xhr::Response {
+                url,
+                length,
+                status: r.status,
+                reason: r.status_message.into_owned(),
+                headers: r
+                    .headers
+                    .into_iter()
+                    .map(|(k, v)| (k, v.into_bytes()))
+                    .collect(),
+            })
+        });
+        let machine = &mut self.xhr.get(id).machine;
+        let step = if let Some(r) = response {
+            machine.receive(route.send, r, body.is_none())
+        } else {
+            machine.fail(route.send, false)
+        };
+        let _ = self.drive_xhr(id, step, Some((route, body)));
+        self.queue_task(PendingTask::Xhr(Task::Done(route)));
+    }
+    pub(in crate::vm::host) fn run_xhr_task(&mut self, task: Task) {
+        let (Task::Done(route)
+        | Task::Chunk(route, _)
+        | Task::Close(route)
+        | Task::BodyError(route)) = task;
+        if !self.owns_xhr(route) {
+            return;
+        }
+        let now = self.xhr.now();
+        let m = &mut self.xhr.get(route.target).machine;
+        let step = match task {
+            Task::Done(_) => {
+                m.fetch_done(route.send);
+                self.discard_xhr_route(route);
+                return;
+            }
+            Task::Chunk(_, bytes) => m.chunk(route.send, bytes.to_vec(), now),
+            Task::Close(_) => m.end_body(route.send),
+            Task::BodyError(_) => m.body_error(route.send),
+        };
+        let _ = self.drive_xhr(route.target, step, None);
+    }
+
+    /// Reentrant listeners can open or send before a continuation resumes.
+    /// Retain the wrapper and release each registry borrow before dispatch.
+    pub(in crate::vm::host) fn drive_xhr(
+        &mut self,
+        id: ObjectId,
+        mut step: Step,
+        mut reply: Option<(Route, Option<bytes::Bytes>)>,
+    ) -> Result<(), VmError> {
+        let mut vm = self.push_temp_root(JsValue::Object(id));
+        while let Some((action, next)) = step.take() {
+            match action {
+                Action::Dispatch(event, p) => fire(&mut vm, id, event, p)?,
+                Action::Start {
+                    id: send,
+                    request,
+                    timer,
+                } => vm.start_xhr(id, send, request, timer)?,
+                Action::Stop(send) => vm.stop_xhr(id, send),
+                Action::Terminate(send) => {
+                    if let Some(&key) = vm.xhr.rows[&id].routes.get(&send) {
+                        if let Some(client) = vm.realtime_handle() {
+                            let _ = client.cancel_fetch(key);
+                        }
+                    }
+                }
+                Action::ReadBody(send) => {
+                    if let Some((route, body)) = reply.take() {
+                        debug_assert_eq!(route.send, send);
+                        if let Some(bytes) = body {
+                            if !bytes.is_empty() {
+                                vm.queue_task(PendingTask::Xhr(Task::Chunk(route, bytes)));
+                            }
+                            vm.queue_task(PendingTask::Xhr(Task::Close(route)));
+                        } else {
+                            vm.queue_task(PendingTask::Xhr(Task::BodyError(route)));
+                        }
+                    }
+                }
+                Action::Reschedule => {
+                    vm.cancel_xhr_timer(id, None);
+                    let row = &vm.xhr.rows[&id];
+                    let serial = row.serial;
+                    let timers: Vec<_> = row.machine.timers().collect();
+                    for timer in timers {
+                        vm.schedule_xhr(
+                            Route {
+                                target: id,
+                                serial,
+                                send: timer.id,
+                                head: false,
+                            },
+                            timer,
+                        );
+                    }
+                }
+                Action::Capacity => vm.write_to_console("XMLHttpRequest capacity exceeded"),
+            }
+            let now = vm.xhr.now();
+            step = vm.xhr.get(id).machine.resume(next, now);
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::cast_precision_loss)] // Web IDL converts unsigned long long to Number.
+fn fire(vm: &mut VmInner, id: ObjectId, event: Event, p: Progress) -> Result<(), VmError> {
+    let name = match event {
+        Event::ReadyStateChange => "readystatechange",
+        Event::LoadStart => "loadstart",
+        Event::Progress => "progress",
+        Event::Load => "load",
+        Event::LoadEnd => "loadend",
+        Event::Failed(Failure::Network) => "error",
+        Event::Failed(Failure::Timeout) => "timeout",
+        Event::Failed(Failure::Abort) => "abort",
+    };
+    let sid = vm.strings.intern(name);
+    let mut ctx = NativeContext::new_call(vm);
+    if event == Event::ReadyStateChange {
+        dispatch_vm_simple_event(&mut ctx, id, sid, false, false)?;
+    } else {
+        fire_vm_progress_event(
+            &mut ctx,
+            id,
+            sid,
+            p.length_computable(),
+            p.loaded as f64,
+            p.total as f64,
+        )?;
+    }
+    Ok(())
+}

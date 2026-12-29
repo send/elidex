@@ -38,6 +38,36 @@ pub struct Request {
     pub with_credentials: bool,
 }
 
+/// Extracted XMLHttpRequestBodyInit and its Fetch metadata.
+pub struct Body {
+    pub bytes: Vec<u8>,
+    pub content_type: Option<String>,
+    pub text: bool,
+}
+
+impl Request {
+    pub(super) fn apply_body(&mut self, body: Body) {
+        self.body = Some(body.bytes);
+        if let Some((_, value)) = self
+            .headers
+            .iter_mut()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        {
+            if body.text {
+                let field: String = value.iter().copied().map(char::from).collect();
+                if let Some(mut mime) = elidex_plugin::MimeType::parse(&field) {
+                    if mime.ensure_utf8_charset() {
+                        *value = mime.serialize().bytes().collect();
+                    }
+                }
+            }
+        } else if let Some(mime) = body.content_type {
+            self.headers
+                .push(("Content-Type".into(), mime.into_bytes()));
+        }
+    }
+}
+
 impl Machine {
     /// XHR §3.5.1. Parse at step 5 only, after method validation.
     pub fn open(

@@ -464,6 +464,8 @@ pub(super) fn mark_roots(
             }
             #[cfg(feature = "engine")]
             TimerOperation::AbortSignal => {} // Rooted via keepalive (j).
+            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
+            TimerOperation::Xhr(..) => {}
         }
     };
     for entry in roots.timer_queue {
@@ -494,6 +496,8 @@ pub(super) fn mark_roots(
     #[cfg(feature = "engine")]
     for task in roots.pending_tasks.iter().chain(roots.deferred_tasks) {
         match task {
+            #[cfg(feature = "compat-webapi")]
+            super::super::host::pending_tasks::PendingTask::Xhr(_) => {}
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,
                 data,
@@ -610,10 +614,13 @@ pub(super) fn mark_roots(
     // its own reaction queue) could be collected mid-flight.  The
     // Fetch back-references do not root signals. See (k).
     #[cfg(feature = "engine")]
-    for &super::super::host::fetch::FetchDestination::Promise(promise_id) in
-        roots.pending_fetches.values()
-    {
-        mark_object(promise_id, obj_marks, work);
+    for destination in roots.pending_fetches.values() {
+        use super::super::host::fetch::FetchDestination;
+        match destination {
+            FetchDestination::Promise(id) => mark_object(*id, obj_marks, work),
+            #[cfg(feature = "compat-webapi")]
+            FetchDestination::Xhr(_) => {}
+        }
     }
 
     // (j.4) In-flight dispatched events.  Any allocation triggered

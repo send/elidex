@@ -50,7 +50,7 @@ pub(super) fn build_net_request(
 }
 
 /// Fetch §4.1. Capture the policy inputs from the same request we submit.
-fn prepare_delivery(
+pub(in crate::vm::host) fn prepare_delivery(
     ctx: &NativeContext<'_>,
     mut request: elidex_net::Request,
 ) -> Result<(elidex_net::Request, super::super::cors::FetchCorsMeta), VmError> {
@@ -71,7 +71,7 @@ fn prepare_delivery(
 
 /// Register both entries together. Submission errors from a disconnected
 /// broker or a standalone client arrive on a later tick.
-pub(super) fn submit(
+pub(in crate::vm::host) fn submit(
     vm: &mut super::VmInner,
     request: elidex_net::Request,
     meta: super::super::cors::FetchCorsMeta,

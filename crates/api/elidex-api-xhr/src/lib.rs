@@ -6,6 +6,7 @@
 mod request;
 mod response;
 mod transfer;
+pub use request::Body;
 pub use request::{Global, Headers, Open, Request};
 use transfer::Flight;
 pub use transfer::Timer;
@@ -218,10 +219,28 @@ impl Machine {
         &mut self,
         extract: impl FnOnce() -> Result<Option<Vec<u8>>, E>,
     ) -> Result<Step, E> {
+        self.send_body(|| {
+            extract().map(|body| {
+                body.map(|bytes| Body {
+                    bytes,
+                    content_type: None,
+                    text: false,
+                })
+            })
+        })
+    }
+
+    /// XHR §3.5.6 steps 1–4 precede loadstart and any reentrancy.
+    pub fn send_body<E: From<Error>>(
+        &mut self,
+        extract: impl FnOnce() -> Result<Option<Body>, E>,
+    ) -> Result<Step, E> {
         let credentials = self.credentials;
         let request = self.editable()?;
         if !matches!(request.method.as_str(), "GET" | "HEAD") {
-            request.body = extract()?;
+            if let Some(body) = extract()? {
+                request.apply_body(body);
+            }
         }
         request.with_credentials = credentials;
         // XHR §3.5.6 step 6 fixes req before loadstart can reenter.

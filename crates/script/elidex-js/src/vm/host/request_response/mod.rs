@@ -84,7 +84,7 @@
 #![cfg(feature = "engine")]
 
 mod accessors;
-mod body_init;
+pub(super) mod body_init;
 mod request_ctor;
 mod response_ctor;
 mod response_statics;

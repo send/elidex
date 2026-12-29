@@ -342,12 +342,18 @@ impl VmInner {
         self.fetch_abort_observers.clear();
         let mut promises = Vec::with_capacity(self.pending_fetches.len());
         let client = self.realtime_handle().cloned();
-        for (fetch_id, FetchDestination::Promise(promise)) in self.pending_fetches.drain() {
+        #[cfg(feature = "compat-webapi")]
+        self.retire_xhr_transfers();
+        for (fetch_id, destination) in self.pending_fetches.drain() {
             // Best effort: `false` from a handle without a broker.
             if let Some(handle) = &client {
                 let _ = handle.cancel_fetch(fetch_id);
             }
-            promises.push(promise);
+            match destination {
+                FetchDestination::Promise(promise) => promises.push(promise),
+                #[cfg(feature = "compat-webapi")]
+                FetchDestination::Xhr(_) => {}
+            }
         }
         promises
     }
@@ -404,6 +410,10 @@ impl VmInner {
         let cors_meta = self.pending_fetch_cors.remove(&fetch_id);
         // No VM allocation or reentry until the destination has a temporary root.
         if matches!(result, Err(elidex_net::broker::FetchFailure::Retired)) {
+            #[cfg(feature = "compat-webapi")]
+            if let FetchDestination::Xhr(route) = destination {
+                self.discard_xhr_route(route);
+            }
             return;
         }
         let reply = result.and_then(|response| {
@@ -411,8 +421,11 @@ impl VmInner {
                 .map_err(elidex_net::broker::FetchFailure::Network)
         });
         match destination {
+            #[cfg(feature = "compat-webapi")]
+            FetchDestination::Xhr(route) => self.receive_xhr(route, reply.ok()),
             FetchDestination::Promise(promise) => {
                 let mut g = self.push_temp_root(JsValue::Object(promise));
+
                 match reply
                     .map_err(|msg| VmError::type_error(format!("Failed to fetch: {msg}")))
                     .and_then(|response| create_response_from_net(&mut g, response))

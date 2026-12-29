@@ -42,6 +42,17 @@ pub struct MimeType {
 }
 
 impl MimeType {
+    /// XHR §3.5.6 step 4. Rewrite only an existing non-UTF-8 charset.
+    pub fn ensure_utf8_charset(&mut self) -> bool {
+        if let Some((_, label)) = self.parameters.iter_mut().find(|(k, _)| k == "charset") {
+            if !label.eq_ignore_ascii_case("UTF-8") {
+                *label = "UTF-8".to_owned();
+                return true;
+            }
+        }
+        false
+    }
+
     /// MIME Sniffing §4.4. A malformed parameter is skipped independently.
     #[must_use]
     pub fn parse(input: &str) -> Option<Self> {
