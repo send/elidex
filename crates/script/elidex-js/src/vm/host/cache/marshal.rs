@@ -407,3 +407,31 @@ pub(super) fn read_cache_name_option(
     let sid = super::super::super::coerce::to_string(ctx.vm, val)?;
     Ok(Some(ctx.vm.strings.get_utf8(sid)))
 }
+
+#[test]
+fn basic_filtered_response_from_cache() {
+    let mut vm = crate::vm::Vm::new();
+    let entry = CachedEntry {
+        request_url: "https://example.com/data".into(),
+        request_method: "GET".into(),
+        request_headers: vec![],
+        response_status: 200,
+        response_status_text: "OK".into(),
+        response_headers: vec![
+            ("Set-Cookie".into(), "a=b".into()),
+            ("X-Test".into(), "yes".into()),
+            ("sET-coOkie2".into(), "c=d".into()),
+        ],
+        response_body: vec![],
+        response_url_list: vec![],
+        response_type: CacheResponseType::Basic,
+        vary_headers: vec![],
+        is_opaque: false,
+    };
+    let id = build_response_from_entry(&mut vm.inner, &entry);
+    let headers = vm.inner.response_states[&id].headers_id;
+    assert_eq!(
+        headers_to_owned(&vm.inner, headers),
+        [("x-test".into(), "yes".into())]
+    );
+}
