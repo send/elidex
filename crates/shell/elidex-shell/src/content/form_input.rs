@@ -305,18 +305,27 @@ pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
     }
 }
 
-/// The control that a press on `hit` acts on: the `<button>` that `hit` is in,
-/// unless a link between them is nearer (DOM §2.9 *dispatch* step 6 picks the
-/// nearest element with activation behavior), otherwise `hit` itself.
+/// The control that a press on `hit` acts on: the `<button>` that `hit` is in, unless an
+/// element that a press acts on is nearer (DOM §2.9 *dispatch* picks the nearest element
+/// with activation behavior), otherwise `hit` itself.
 pub(super) fn pressed_control(dom: &elidex_ecs::EcsDom, hit: Entity) -> Entity {
     std::iter::successors(Some(hit), |&e| dom.get_parent(e))
         .take(elidex_ecs::MAX_ANCESTOR_DEPTH)
-        .filter(|&e| dom.is_html_namespace(e))
-        .find(|&e| {
-            dom.has_tag(e, "button") || (dom.has_tag(e, "a") && dom.has_attribute(e, "href"))
-        })
+        .find(|&e| is_pressable(dom, e))
         .filter(|&e| dom.has_tag(e, "button"))
         .unwrap_or(hit)
+}
+
+/// Whether a press acts on `element` itself and not on an element around it.
+fn is_pressable(dom: &elidex_ecs::EcsDom, element: Entity) -> bool {
+    let is = |tag| dom.has_tag(element, tag);
+    dom.is_html_namespace(element)
+        && (["button", "input", "label", "select"].into_iter().any(is)
+            || ((is("a") || is("area")) && dom.has_attribute(element, "href"))
+            || (is("summary")
+                && dom
+                    .get_parent(element)
+                    .is_some_and(|parent| dom.has_tag(parent, "details"))))
 }
 
 /// Walk up ancestors to find a `<label>` element.

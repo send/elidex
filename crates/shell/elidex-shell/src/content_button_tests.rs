@@ -193,6 +193,15 @@ fn a_press_inside_a_button_activates_the_button() {
         ("<button type=button>", span, "</button>", ""),
         ("<button disabled>", span, "</button>", ""),
         ("<button><a href='#x'>", span, "</a></button>", ""),
+        ("<button><a>", span, "</a></button>", "submit"),
+        ("<button><label>", span, "</label></button>", ""),
+        (
+            "<button><details open><summary>",
+            span,
+            "</summary></details></button>",
+            "",
+        ),
+        ("<button><summary>", span, "</summary></button>", "submit"),
     ] {
         let inner = inner.replace(
             "id=t",
@@ -248,5 +257,34 @@ fn a_click_listener_may_replace_the_content_of_the_button() {
                 "{kind} {change}"
             );
         }
+    }
+}
+
+/// An input in a button has its own activation behavior: a press on it changes the input
+/// and does not submit through the button.
+#[test]
+fn a_press_on_an_input_in_a_button_acts_on_the_input() {
+    for kind in ["checkbox", "radio"] {
+        let html = format!(
+            "<!doctype html><form><button><input type={kind} id=t></button></form>\
+             <div id=log></div><script>document.addEventListener('submit', e => {{
+                 e.preventDefault();
+                 document.getElementById('log').setAttribute('data-log', 'submit');
+             }});</script>"
+        );
+        let (mut state, _browser) = build_test_content_state_with_url(&html, base());
+        let target = entity(&state, "t");
+        press(&mut state, target);
+        let checked = {
+            let world = state.pipeline.dom.world();
+            let control = world.get::<&elidex_form::FormControlState>(target);
+            control.is_ok_and(|control| control.checked)
+        };
+        assert!(checked, "{kind}");
+        assert_eq!(
+            probe_attr(&state.pipeline, "log", "data-log"),
+            None,
+            "{kind}"
+        );
     }
 }
