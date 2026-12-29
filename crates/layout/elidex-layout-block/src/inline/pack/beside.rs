@@ -189,7 +189,7 @@ impl LinePacker {
                 boundary = line.count;
             }
             line.overflow |= step.overflow;
-            let stop = step.text.as_ref().is_some_and(|s| s.forced || s.wrap);
+            let ends_line = step.text.as_ref().is_some_and(|s| s.forced || s.wrap);
             if let Some(text) = &step.text {
                 cursor.advance(text.full, step.height, step.content || text.forced);
             } else if let InlineItem::Atomic { inline_size, .. } = item {
@@ -204,7 +204,7 @@ impl LinePacker {
             line.height = height;
             line.count += step.text.as_ref().map_or(1, |s| s.count);
             line.segments.push(step);
-            if stop {
+            if ends_line {
                 break;
             }
         }

@@ -668,8 +668,8 @@ fn float_beside_lines_matches_ordinary_wraps_above_a_distant_float() {
         "<b></b>A <br><br><span id='end'></span>",
     ] {
         let geometry = |display: &str| {
-            let p=page(&format!("<div><i></i><section id='box'>{content}</section></div>"),
-            &format!("div {{width:80px;font-size:16px;line-height:20px}} i {{display:{display};float:left;margin-top:500px;width:40px;height:20px}} span {{width:0;height:16px}} #wide {{width:120px}} b {{padding:2px}}"));
+            let p=page(&format!("<div><header></header><i></i><section id='box'>{content}</section></div>"),
+            &format!("div {{width:80px;font-size:16px;line-height:20px}} header {{height:500px}} section {{margin-top:-500px}} i {{display:{display};float:left;width:40px;height:20px}} span {{width:0;height:16px}} #wide {{width:120px}} b {{padding:2px}}"));
             (rect(&p, "box"), rect(&p, "end"))
         };
         assert_eq!(geometry("block"), geometry("none"), "{content}");
