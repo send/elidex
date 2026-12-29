@@ -212,6 +212,11 @@ Not in the property, and outside:
 
 ### §4.2 The table
 
+**Addition after the December 26 census (PM 4445).** Include DocumentFragment and ShadowRoot
+in PR 2. ShadowRoot has no constructor operation (DOM §4.8). DocumentFragment uses the primary node wrapper path (DOM §4.7,
+native construct contract §4.7), publishes only in Window and already owns its length. The
+124-interface counts and D1 in this plan refer to the original snapshot.
+
 "W D S" means Window, dedicated worker and service worker. "Secure" means the IDL says `[SecureContext]`.
 
 | Interface | Site under `vm/` | Parent by IDL | Exposed by IDL | `length` by IDL | Realms today |
@@ -233,6 +238,8 @@ Not in the property, and outside:
 | CSSStyleRule | `host/cssom_sheet/grouping.rs` | CSSGroupingRule | Window | 0, no constructor | W |
 | CSSSupportsRule | `host/cssom_sheet/grouping.rs` | CSSConditionRule | Window | 0, no constructor | W |
 | MediaList | `host/cssom_sheet/media.rs` | none | Window | 0, no constructor | W |
+| DocumentFragment | `host/document_fragment_proto.rs` | Node | Window | 0 | W |
+| ShadowRoot | `host/shadow_root_proto.rs` | DocumentFragment | Window | 0, no constructor | W |
 | HTMLElement | `host/custom_elements/html_element.rs` | Element | Window | 0 | W |
 | CustomElementRegistry | `host/custom_elements/mod.rs` | none | Window | 0 | W |
 | DOMException | `host/dom_exception.rs` | none | * | 0 | W D S |
@@ -377,7 +384,7 @@ prototype link is missing for `addEventListener` to work on them.
 ### §4.4 Prototypes without an interface object
 
 The VM also has prototypes for interfaces it does not publish: `EventTarget`, `Node`, `CharacterData`, `Text`,
-`CDATASection`, `DocumentType`, `Element`, `Document`, `DocumentFragment`, `ShadowRoot`, `Attr`, `NamedNodeMap`,
+`CDATASection`, `DocumentType`, `Element`, `Document`, `Attr`, `NamedNodeMap`,
 `HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `HTMLFormControlsCollection`, `DOMTokenList`, `DOMStringMap`,
 `ValidityState`, `CSSStyleSheet`, `StyleSheetList`, `CSSStyleDeclaration`, `Window`, the two worker scope prototypes,
 and 55 `HTML*Element` prototypes. `vm/mod.rs` has 229 fields named `*_prototype`, and 194 of them belong to Web IDL
@@ -407,7 +414,7 @@ Who publishes each of them (an unpublished row names this slot, §5.1):
 |---|---|
 | `EventTarget` | `#11-eventtarget-constructor` |
 | `Node`, `CharacterData`, `Text`, `CDATASection`, `Element`, `Document`, the `HTML*Element` ones | `#11-dom-interface-objects-exposure` |
-| `DocumentType`, `DocumentFragment`, `ShadowRoot`, `Attr`, `NamedNodeMap`, `HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `HTMLFormControlsCollection`, `DOMTokenList`, `DOMStringMap`, `ValidityState`, `Window`, the two worker scopes | `#11-dom-interface-objects-exposure`, widened to them (proposed, §7) |
+| `DocumentType`, `Attr`, `NamedNodeMap`, `HTMLCollection`, `NodeList`, `HTMLOptionsCollection`, `HTMLFormControlsCollection`, `DOMTokenList`, `DOMStringMap`, `ValidityState`, `Window`, the two worker scopes | `#11-dom-interface-objects-exposure`, widened to them (proposed, §7) |
 | `CSSStyleSheet`, `StyleSheetList` | `#11-cssom-stylesheet-interface-missing` |
 | `CSSStyleDeclaration` | `#11-cssstyleproperties-interface` |
 

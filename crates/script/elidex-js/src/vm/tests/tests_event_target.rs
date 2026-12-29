@@ -70,7 +70,7 @@ fn event_target_prototype_chains_to_object_prototype() {
 fn event_target_stubs_do_not_publish_a_constructor() {
     let mut vm = Vm::new();
     assert_eq!(
-        vm.eval("'EventTarget' in globalThis || 'Node' in globalThis || 'Element' in globalThis")
+        vm.eval("'EventTarget' in globalThis || 'Node' in globalThis || 'Element' in globalThis || 'DocumentFragment' in globalThis || 'ShadowRoot' in globalThis")
             .unwrap(),
         JsValue::Boolean(false)
     );

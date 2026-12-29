@@ -655,9 +655,17 @@ Document.prototype .visibilityState aEC get "get visibilityState" absent
 Document.prototype 0 parent Node.prototype
 Document.prototype 1 length absent
 Document.prototype 2 class string absent
+DocumentFragment .length --C number 0
+DocumentFragment .name --C string "DocumentFragment"
+DocumentFragment .prototype --- DocumentFragment.prototype
+DocumentFragment 0 parent Node
+DocumentFragment 1 length 0
+DocumentFragment 2 class string absent
+DocumentFragment 3 shape ConstructorOnly
 DocumentFragment.prototype .append W-C function "append" absent
 DocumentFragment.prototype .childElementCount aEC get "get childElementCount" absent
 DocumentFragment.prototype .children aEC get "get children" absent
+DocumentFragment.prototype .constructor W-C DocumentFragment
 DocumentFragment.prototype .firstElementChild aEC get "get firstElementChild" absent
 DocumentFragment.prototype .getElementById W-C function "getElementById" absent
 DocumentFragment.prototype .lastElementChild aEC get "get lastElementChild" absent
@@ -2820,7 +2828,15 @@ ServiceWorkerRegistration.prototype .waiting aEC get "get waiting" absent
 ServiceWorkerRegistration.prototype 0 parent Object.prototype
 ServiceWorkerRegistration.prototype 1 length absent
 ServiceWorkerRegistration.prototype 2 class string absent
+ShadowRoot .length --C number 0
+ShadowRoot .name --C string "ShadowRoot"
+ShadowRoot .prototype --- ShadowRoot.prototype
+ShadowRoot 0 parent DocumentFragment
+ShadowRoot 1 length 0
+ShadowRoot 2 class string absent
+ShadowRoot 3 shape IllegalConstructor
 ShadowRoot.prototype .clonable aEC get "get clonable" absent
+ShadowRoot.prototype .constructor W-C ShadowRoot
 ShadowRoot.prototype .delegatesFocus aEC get "get delegatesFocus" absent
 ShadowRoot.prototype .getHTML W-C function "getHTML" absent
 ShadowRoot.prototype .host aEC get "get host" absent
@@ -3438,6 +3454,7 @@ globalThis .DataTransferItem W-C DataTransferItem
 globalThis .DataTransferItemList W-C DataTransferItemList
 globalThis .DataView W-C DataView
 globalThis .Date W-C Date
+globalThis .DocumentFragment W-C DocumentFragment
 globalThis .DragEvent W-C DragEvent
 globalThis .Element W-C Element
 globalThis .Error W-C Error
@@ -3525,6 +3542,7 @@ globalThis .ServiceWorker W-C ServiceWorker
 globalThis .ServiceWorkerContainer W-C ServiceWorkerContainer
 globalThis .ServiceWorkerRegistration W-C ServiceWorkerRegistration
 globalThis .Set W-C Set
+globalThis .ShadowRoot W-C ShadowRoot
 globalThis .StaticRange W-C StaticRange
 globalThis .Storage W-C Storage
 globalThis .StorageEvent W-C StorageEvent

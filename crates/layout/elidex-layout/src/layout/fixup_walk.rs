@@ -137,7 +137,7 @@ fn dispatch_children(
         FormattingContext::Contents => false,
         // `layout_flex`: nothing below an empty container or at the depth limit.
         FormattingContext::Flex => {
-            let children = elidex_layout_block::composed_children_flat(dom, entity);
+            let children = elidex_layout_block::items::item_children(dom, entity);
             if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
                 return false;
             }
@@ -149,7 +149,7 @@ fn dispatch_children(
             if depth >= MAX_LAYOUT_DEPTH {
                 return false;
             }
-            let children = elidex_layout_block::composed_children_flat(dom, entity);
+            let children = elidex_layout_block::items::item_children(dom, entity);
             next.extend(items(dom, &children).map(task(depth + 1, false)));
             owns
         }
@@ -226,6 +226,7 @@ fn task(depth: u32, viewport: bool) -> impl Fn(Entity) -> Task {
 
 /// The children that a flex or grid container lays out as items.
 fn items<'a>(dom: &'a EcsDom, children: &'a [Entity]) -> impl Iterator<Item = Entity> + 'a {
+    // This walk needs only the element boundaries, never text or its white space.
     children.iter().copied().filter(|&child| {
         elidex_layout_block::helpers::is_container_item(
             elidex_layout_block::try_get_style(dom, child).as_ref(),
@@ -321,4 +322,75 @@ fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
             }),
         }
     }));
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::{dispatch_children, Task, Visit};
+    use elidex_ecs::{Attributes, EcsDom, PseudoElementMarker, ShadowRootMode};
+    use elidex_layout_block::items::item_children;
+    use elidex_plugin::{ComputedStyle, Display, Position};
+
+    #[test]
+    fn projected_positioned_pair_separates_text_before_filtering_items() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(doc, host));
+        let b = dom.create_text_ownerless_fixture("B");
+        assert!(dom.append_child(host, b));
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let a = dom.create_text_ownerless_fixture("A");
+        assert!(dom.append_child(root, a));
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        assert!(dom.append_child(root, slot));
+        dom.world_mut()
+            .insert_one(
+                slot,
+                ComputedStyle {
+                    display: Display::Contents,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let before = dom.create_text_ownerless_fixture("");
+        assert!(dom.append_child(slot, before));
+        dom.world_mut()
+            .insert_one(before, PseudoElementMarker::Before)
+            .unwrap();
+        dom.prepare_slot_projections();
+        for position in [Position::Absolute, Position::Relative, Position::Sticky] {
+            dom.world_mut()
+                .insert_one(
+                    before,
+                    ComputedStyle {
+                        position,
+                        display: Display::Block,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let children = item_children(&dom, host);
+            assert_eq!(children, [a, before, b]);
+            let expected = (position != Position::Absolute).then_some(before);
+            let visit = Visit {
+                entity: host,
+                depth: 1,
+                viewport: true,
+            };
+            for display in [Display::Flex, Display::Grid] {
+                let style = ComputedStyle {
+                    display,
+                    ..Default::default()
+                };
+                let mut next = Vec::new();
+                dispatch_children(&mut dom, visit, &style, &mut next);
+                let dispatched = next.iter().map(|task| match task {
+                    Task::Dispatch(child) => child.entity,
+                    _ => panic!("unexpected task for {display:?}"),
+                });
+                assert!(dispatched.eq(expected), "{display:?}, {position:?}");
+            }
+        }
+    }
 }

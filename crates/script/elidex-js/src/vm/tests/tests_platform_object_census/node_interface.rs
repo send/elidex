@@ -77,7 +77,7 @@ fn node_interface_rejects_calls_but_permits_class_definition() {
         assert!(eval_bool_on(
             vm,
             r"(() => {
-            return [Node, Element].every(Base => {
+            return [Node, Element, ShadowRoot].every(Base => {
                 class A extends Base {}
                 class B extends Base { constructor() { super(); } }
                 const token = {};
@@ -126,11 +126,15 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         r"(() => {
         globalThis.saved = [Node,Node.prototype,document,EventTarget,Element,Element.prototype];
         const div = document.createElement('div');
-        const shadow = div.attachShadow({mode:'open'});
+        const shadow = div.attachShadow({mode:'open',clonable:true});
+        globalThis.savedShadow = [div,shadow,ShadowRoot];
         div.setAttribute('id','x');
         const attr = div.getAttributeNode('id');
         const nodes = [attr,document,document.createTextNode(''),document.createComment(''),
-            document.createDocumentFragment(),shadow,cdata,pi,doctype];
+            cdata,pi,doctype];
+        const fragment = document.createDocumentFragment();
+        if (fragment.constructor !== DocumentFragment || shadow.constructor !== ShadowRoot ||
+            ![fragment,shadow].every(n => n instanceof Node && !(n instanceof Element))) return false;
         return attr.ATTRIBUTE_NODE === 2 && !Object.getOwnPropertyDescriptor(attr,'ATTRIBUTE_NODE') &&
             div instanceof Element && div instanceof Node && nodes.every(n => {
             let owner = n;
@@ -139,7 +143,7 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         });
     })()"
     ));
-    vm.eval("EventTarget = null; delete globalThis.Node; delete globalThis.Element;")
+    vm.eval("EventTarget = null; delete globalThis.Node; delete globalThis.Element; delete globalThis.ShadowRoot;")
         .unwrap();
     vm.unbind();
     vm.inner.collect_garbage();
@@ -154,7 +158,10 @@ fn node_interface_survives_rebinding_and_global_deletion() {
         document.constructor === saved[0] && saved[0].prototype === saved[1] &&
         Object.getPrototypeOf(saved[0]) === saved[3] && document instanceof saved[0] &&
         typeof Element === 'undefined' && Object.getPrototypeOf(saved[4]) === saved[0] &&
-        saved[4].prototype === saved[5] && document.createElement('div') instanceof saved[4]"
+        saved[4].prototype === saved[5] && document.createElement('div') instanceof saved[4] &&
+        typeof ShadowRoot === 'undefined' && savedShadow[0].shadowRoot === savedShadow[1] &&
+        savedShadow[1].constructor === savedShadow[2] &&
+        savedShadow[0].cloneNode(true).shadowRoot instanceof savedShadow[2]"
     ));
     vm.unbind();
 }

@@ -162,6 +162,8 @@ pub(super) const INTERFACES: &[(&str, Recipe)] = &[
              })()"),
     ),
     ("Node", Window("document")),
+    ("DocumentFragment", Window("new DocumentFragment()")),
+    ("ShadowRoot", Window("document.createElement('div').attachShadow({mode:'open'})")),
     ("NodeIterator", Window("document.createNodeIterator(document)")),
     ("TreeWalker", Window("document.createTreeWalker(document)")),
     ("Selection", Window("getSelection()")),

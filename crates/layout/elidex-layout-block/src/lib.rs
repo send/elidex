@@ -11,6 +11,7 @@ mod dispatch;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
+pub mod items;
 mod no_probe;
 pub mod paint_order;
 pub mod positioned;
