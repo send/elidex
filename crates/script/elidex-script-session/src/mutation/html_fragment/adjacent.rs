@@ -144,6 +144,27 @@ mod tests {
     use elidex_ecs::Attributes;
 
     #[test]
+    fn adjacent_svg_preserves_namespace_and_local_name() {
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        let owner = dom.node_document_for_new_nodes(document);
+        let svg = dom.create_element_ns(
+            "svg",
+            elidex_ecs::Namespace::Svg,
+            Attributes::default(),
+            owner,
+        );
+        let record =
+            apply_insert_adjacent_html(&mut dom, svg, "beforeend", &"<linearGradient/>".into())
+                .unwrap()
+                .unwrap();
+        let child = record.added_nodes[0];
+        assert_eq!(dom.namespace_of(child), elidex_ecs::Namespace::Svg);
+        assert!(dom.has_tag(child, "linearGradient"));
+        assert_eq!(dom.owner_document(child), Some(document));
+    }
+
+    #[test]
     fn adjacent_body_context_has_the_document_of_the_insertion_site() {
         let mut dom = EcsDom::new();
         let document = dom.create_document_root();
