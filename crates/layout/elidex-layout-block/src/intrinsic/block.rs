@@ -33,11 +33,16 @@ pub(super) fn run_content_sizes(
     let (items, ..) =
         inline::collect_inline_items(dom, children, parent_style, parent, None, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
+    let wanted = if env.max_only {
+        inline::Wanted::Max
+    } else {
+        inline::Wanted::Both
+    };
     inline::inline_content_sizes(
         &items,
         env.font_db,
         axis,
-        inline::Wanted::Both,
+        wanted,
         &parent_style.text_indent,
         line,
         &mut |entity| atomic(dom, entity),

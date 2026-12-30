@@ -710,6 +710,10 @@ pub struct LayoutEnv<'a> {
     /// a width that depends on the cell's width is "considered to have an auto width" there
     /// (CSS Tables 3 §3.8.3). It ends with the environment.
     pub in_cell_question: bool,
+    /// Whether the asker reads the max-content size only: the words of text in block containers
+    /// are not measured one by one then, and the min-content size is not that of the content.
+    /// Every other container needs both sizes of what it holds, and ends it.
+    pub max_only: bool,
     /// Whether the boxes laid out in this environment are children of a cell being measured
     /// ([`LayoutInput::measures_cell`]).
     pub measures_cell: bool,
@@ -729,6 +733,7 @@ impl<'a> LayoutEnv<'a> {
             is_probe: input.is_probe,
             no_probe: NoProbe::Off,
             in_cell_question: false,
+            max_only: false,
             measures_cell: input.measures_cell(),
         }
     }

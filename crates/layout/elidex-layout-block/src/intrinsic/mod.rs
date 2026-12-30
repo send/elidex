@@ -222,6 +222,11 @@ fn contribution(
         return own.contribution(|| content);
     }
     own.contribution(|| {
+        // The limit below reads both sizes.
+        let env = &LayoutEnv {
+            max_only: env.max_only && room.limit.is_none(),
+            ..*env
+        };
         let mut content = content_sizes_of(dom, child, &style, reference, env, None);
         // An automatic size is at most what the container leaves (CSS 2 §10.3.5).
         if let Some(limit) = room.limit {

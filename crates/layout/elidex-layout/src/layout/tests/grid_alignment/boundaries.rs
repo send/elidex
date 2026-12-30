@@ -91,6 +91,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
             is_probe: false,
             no_probe: elidex_layout_block::NoProbe::Off,
             in_cell_question: false,
+            max_only: false,
             measures_cell: false,
         };
         let input = LayoutInput {
@@ -479,6 +480,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         is_probe: false,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
+        max_only: false,
         measures_cell: false,
     };
     let page = FragmentainerContext {

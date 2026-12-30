@@ -13,6 +13,15 @@ const IB_50: Node = Node("display:inline-block;width:50px;height:20px", &[]);
 const ITEM_40: Node = Node("width:40px;height:20px", &[]);
 const UPRIGHT: Node = Node("width:30px;height:40px", &[]);
 
+/// A column is as wide as the widest piece in it, also where only the max-content is asked for.
+const TABLE: Node = Node(
+    "display:table;border-spacing:0",
+    &[Node(
+        "display:table-row",
+        &[Node("display:table-cell;width:10px;padding:0", &[IB_40])],
+    )],
+);
+
 fn add(page: &mut Page, parent: Entity, children: &[Node]) {
     for Node(css, children) in children {
         let node = page.add(parent, css);
@@ -66,6 +75,7 @@ fn a_float_holds_what_is_in_it() {
             [90., 20.],
         ),
         ("two floats", "", Node("", FLOATS), [100., 20.]),
+        ("a narrow table cell", "", Node("", &[TABLE]), [40., 20.]),
         ("minimum", "", Node("min-width:60px", &[IB_40]), [60., 20.]),
         ("maximum", "", Node("max-width:30px", &[IB_40]), [30., 20.]),
     ]);

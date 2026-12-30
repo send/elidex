@@ -255,6 +255,7 @@ fn measure_without_a_walk_wraps_loose_cells() {
         is_probe: false,
         no_probe: elidex_layout_block::NoProbe::Off,
         in_cell_question: false,
+        max_only: false,
         measures_cell: false,
     };
     let flow = elidex_plugin::WritingModeContext::new(

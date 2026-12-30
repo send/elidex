@@ -241,8 +241,8 @@ fn block_walk_checks_each_direct_atomic_a_bounded_number_of_times() {
 }
 
 /// A caller that reads only max-content measures no word for min-content: the max-content of
-/// `a b c` for an absolutely positioned box (`max_content_width`) measures 0 words, where the block measure, which
-/// reads both sizes, measures the 3. The max-content is the same in both.
+/// `a b c` for an absolutely positioned box (`max_content_width`) or a float measures 0 words,
+/// where the block measure, which reads both sizes, measures the 3. The max-content is the same.
 #[test]
 fn max_content_only_measures_no_word_for_min_content() {
     let mut fx = Fx::new();
@@ -256,6 +256,13 @@ fn max_content_only_measures_no_word_for_min_content() {
     let (_, both_max) = fx.measure(d);
     case.count("words measured, both", WORD_MEASURES.replace(0), 3);
     case.eq1("max-content, max only ≡ both", max, both_max);
+    let container = fx.d();
+    let float = fx.block(container, |s| s.float = Float::Left);
+    fx.text(float, "a b c");
+    WORD_MEASURES.set(0);
+    fx.layout(container, 1000.0);
+    case.count("words measured, float", WORD_MEASURES.replace(0), 0);
+    case.eq1("width of the float", fx.width_of(float), both_max);
     case.done();
 }
 

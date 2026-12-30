@@ -70,6 +70,7 @@ fn multi_style_line_height_uses_max() {
         is_probe: false,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
+        max_only: false,
         measures_cell: false,
     };
     let h = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env).height;

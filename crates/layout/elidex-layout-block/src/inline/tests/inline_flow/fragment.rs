@@ -226,6 +226,7 @@ fn multicol_nested_in_paged_stamps_page_generation() {
         is_probe: false,
         no_probe: crate::NoProbe::Off,
         in_cell_question: false,
+        max_only: false,
         measures_cell: false,
     };
     let frag = InlineFragConstraint {
