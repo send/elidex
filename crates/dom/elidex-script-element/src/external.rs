@@ -99,7 +99,7 @@ impl ScriptOptions {
     pub fn resolve(&self, base: &Url, src: &str) -> Result<Url, url::ParseError> {
         Url::options()
             .base_url(Some(base))
-            .encoding_override(Some(&|query| self.document_encoding.0.encode(query).0))
+            .encoding_override(Some(&|query| encode_query(self.document_encoding, query)))
             .parse(src)
     }
 
@@ -227,4 +227,32 @@ fn take_pending(dom: &mut EcsDom, entity: Entity) -> Option<(Entity, Pending)> {
         .preparation_document
         .take()?;
     Some((document, pending))
+}
+
+// URL §1.3 percent-encode after encoding, step 7.4. The URL parser
+// percent-encodes ordinary bytes, including a literal '#'. Escape only
+// the generated reference here so literal '&' and ';' keep their meaning.
+fn encode_query(encoding: ScriptEncoding, mut query: &str) -> std::borrow::Cow<'_, [u8]> {
+    use encoding_rs::EncoderResult;
+    use std::io::Write;
+
+    if encoding.0.output_encoding() == encoding_rs::UTF_8 {
+        return std::borrow::Cow::Borrowed(query.as_bytes());
+    }
+    let mut encoder = encoding.0.new_encoder();
+    let mut bytes = Vec::new();
+    loop {
+        bytes.reserve(query.len().max(32));
+        let (result, read) =
+            encoder.encode_from_utf8_to_vec_without_replacement(query, &mut bytes, true);
+        query = &query[read..];
+        match result {
+            EncoderResult::InputEmpty => break,
+            EncoderResult::OutputFull => {}
+            EncoderResult::Unmappable(ch) => {
+                write!(bytes, "%26%23{}%3B", u32::from(ch)).expect("writing to a Vec");
+            }
+        }
+    }
+    std::borrow::Cow::Owned(bytes)
 }

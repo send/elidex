@@ -1,4 +1,5 @@
 //! HTML §4.12.1.1. A pending external script and its document own the result.
+use super::super::super::host::fetch::FetchDestination;
 use super::super::super::test_helpers::{bind_vm, setup_page, with_page};
 use super::super::tests_worker::eval_str_on;
 use super::{ok_response, Vm};
@@ -159,11 +160,18 @@ fn changing_the_node_document_discards_the_script_and_its_event() {
 
 #[test]
 fn ending_the_document_cancels_each_script_once_without_an_event() {
+    let handle = mock();
+    let mut old = Vec::new();
     with_page(|vm| {
-        let handle = mock();
         vm.install_network_handle(handle.clone());
         vm.eval(TWO).unwrap();
         check_waiting(vm, 2);
+        old.extend(vm.inner.pending_fetches.iter().map(|(&id, dest)| {
+            let FetchDestination::Script(entity) = dest else {
+                panic!("expected script")
+            };
+            (id, *entity)
+        }));
         let mut expected: Vec<_> = vm
             .inner
             .pending_fetches
@@ -180,6 +188,34 @@ fn ending_the_document_cancels_each_script_once_without_an_event() {
         vm.tick_network();
         assert!(vm.inner.pending_fetches.is_empty());
         assert_eq!(eval_str_on(vm, "log"), "");
+    });
+    // A new World reuses the same entity numbers. Hold its own replies back.
+    with_page(|vm| {
+        vm.install_network_handle(handle.clone());
+        vm.eval(TWO).unwrap();
+        check_waiting(vm, 2);
+        let mut replies = Vec::new();
+        let _ = handle.visit_fetches(|id, result| {
+            replies.push(NetworkToRenderer::FetchResponse(id, result));
+            true
+        });
+        assert_eq!(replies.len(), 2);
+        for (id, entity) in old {
+            assert!(vm.inner.pending_fetches.values().any(|dest| matches!(
+                dest, FetchDestination::Script(current) if *current == entity
+            )));
+            handle.rebuffer_events(vec![NetworkToRenderer::FetchResponse(
+                id,
+                Ok(ok_response("https://example.test/old", "log+='old'")),
+            )]);
+        }
+        vm.tick_network();
+        check_waiting(vm, 2);
+        assert_eq!(eval_str_on(vm, "log"), "");
+        handle.rebuffer_events(replies);
+        vm.tick_network();
+        check_waiting(vm, 0);
+        assert_eq!(eval_str_on(vm, "log"), "a!b!");
     });
 }
 

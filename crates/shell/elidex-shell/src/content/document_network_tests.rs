@@ -608,9 +608,18 @@ fn inserted_inline_script_currently_observes_only_the_end_of_successive_removals
 
 #[test]
 fn parser_classic_scripts_apply_html_muted_errors() {
+    check_classic_script_errors(false);
+}
+
+#[test]
+fn inserted_classic_scripts_apply_html_muted_errors() {
+    check_classic_script_errors(true);
+}
+
+fn check_classic_script_errors(inserted: bool) {
     let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
     let page = url("https://example.com/scripts");
-    let html = r#"<!doctype html><body>
+    let setup = r"<!doctype html><body>
         <script>
             const note = x => document.body.setAttribute('data-log',
                 (document.body.getAttribute('data-log') || '') + x);
@@ -618,9 +627,21 @@ fn parser_classic_scripts_apply_html_muted_errors() {
                 e.preventDefault();
                 note(e.reason);
             });
-        </script>
-        <script src="https://other.test/a.js"></script>
-        <script src="/b.js"></script>"#;
+        </script>";
+    let scripts = if inserted {
+        r"<script>
+            for (const path of ['https://other.test/a.js', '/b.js']) {
+                const script = document.createElement('script');
+                script.setAttribute('src', path);
+                document.body.appendChild(script);
+            }
+        </script>"
+    } else {
+        r#"<script src="https://other.test/a.js"></script>
+        <script src="/b.js"></script>"#
+    };
+    let mut page_response = text_response(&page, "");
+    page_response.body = format!("{setup}{scripts}").into();
     let resource = |path: &str, source| {
         let at = page.join(path).unwrap();
         let mut response = text_response(&at, source);
@@ -628,7 +649,7 @@ fn parser_classic_scripts_apply_html_muted_errors() {
         (at, Ok(response))
     };
     state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(vec![
-        (page.clone(), Ok(text_response(&page, html))),
+        (page.clone(), Ok(page_response)),
         resource("https://other.test/a.js", "note('a'); Promise.reject('1')"),
         resource("/b.js", "note('b'); Promise.reject('2')"),
     ]));
@@ -734,5 +755,32 @@ fn a_parent_and_a_frame_receive_only_their_own_scripts() {
                 })
             );
         }
+    }
+}
+
+#[test]
+fn classic_script_queries_use_the_document_encoding() {
+    let (mut state, _browser) = build_test_content_state_with_network("<body>", base(), &mock(&[]));
+    let page = url("https://example.com/scripts");
+    let html = r#"<body>
+        <script src="/a.js?q=&#128512;&amp;x=&#12354;;"></script>
+        <script>
+            const s = document.createElement('script');
+            s.setAttribute('src', '/b.js?q=\uD83D\uDE00&x=\u3042;');
+            document.body.appendChild(s);
+        </script>"#;
+    let mut response = text_response(&page, html);
+    response.headers[0].1 = "text/html;charset=Shift_JIS".into();
+    let network = Rc::new(NetworkHandle::mock_with_responses(vec![(
+        page.clone(),
+        Ok(response),
+    )]));
+    state.pipeline.network_handle = network.clone();
+    send(&mut state, BrowserToContent::Navigate(page));
+    run_turn(&mut state, Of::Parent);
+    let requests = crate::net_test_support::sent_requests(&network);
+    for name in ["a", "b"] {
+        let expected = format!("GET https://example.com/{name}.js?q=%26%23128512%3B&x=%82%A0;");
+        assert!(requests.contains(&expected), "{requests:?}");
     }
 }
