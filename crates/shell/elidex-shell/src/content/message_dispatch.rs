@@ -10,7 +10,7 @@
 //! (no logic change).
 
 use elidex_api_sw::SwClientUpdate;
-use elidex_script_session::HostDriver;
+use elidex_script_session::{HostDriver, NavigationType};
 
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
@@ -119,7 +119,13 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             if !crate::app::navigation::nav_scheme_allowed(&url) {
                 return true;
             }
-            navigation::handle_navigate(state, &url, navigation::HistoryCursorOp::Push, None);
+            let document_url = state.pipeline.runtime.current_url();
+            let cursor_op = navigation::HistoryCursorOp::for_request(
+                NavigationType::Push,
+                &url,
+                document_url.as_ref(),
+            );
+            navigation::handle_navigate(state, &url, cursor_op, None);
         }
 
         BrowserToContent::MouseClick(ref click) => {

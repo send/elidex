@@ -16,7 +16,7 @@
 use elidex_navigation::{
     DrainHost, PendingTraversal, TraversalDelta, TraversalQueue, UserInvolvement,
 };
-use elidex_script_session::{HistoryAction, HostDriver, NavigationType};
+use elidex_script_session::{HistoryAction, HostDriver};
 
 use crate::app::navigation::resolve_nav_url;
 use crate::ipc::BrowserToContent;
@@ -278,12 +278,9 @@ impl DrainHost for ContentState {
         // Pre-send the current display list (the pushState+nav common case's
         // single send), then the navigation ships its own via `notify_navigation`.
         self.send_picture();
-        // `Reload` → `Keep`: rebuild, no cursor advance.
-        let cursor_op = match nav_req.nav_type {
-            NavigationType::Reload => HistoryCursorOp::Keep,
-            NavigationType::Push => HistoryCursorOp::Push,
-            NavigationType::Replace => HistoryCursorOp::Replace,
-        };
+        let now = self.pipeline.runtime.current_url();
+        let nav_type = elidex_navigation::script_history_handling(&nav_req, &target_url, now);
+        let cursor_op = HistoryCursorOp::of_resolved(nav_type);
         handle_navigate(self, &target_url, cursor_op, None);
         true
     }

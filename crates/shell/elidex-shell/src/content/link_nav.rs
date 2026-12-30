@@ -7,7 +7,7 @@
 //! split").
 
 use elidex_ecs::Entity;
-use elidex_script_session::HostDriver;
+use elidex_script_session::{HostDriver, NavigationType};
 
 use crate::app::navigation::{nav_scheme_allowed, parse_nav_url};
 
@@ -108,7 +108,13 @@ pub(super) fn perform_link_default_navigation(
                     }
                 }
                 state.send_picture();
-                handle_navigate(state, &target_url, HistoryCursorOp::Push, None);
+                let document_url = state.pipeline.runtime.current_url();
+                let cursor_op = HistoryCursorOp::for_request(
+                    NavigationType::Push,
+                    &target_url,
+                    document_url.as_ref(),
+                );
+                handle_navigate(state, &target_url, cursor_op, None);
                 return;
             }
         }

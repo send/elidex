@@ -9,7 +9,7 @@
 //! - Setters (`href` and the URL components), `assign`, `replace` and
 //!   `reload()` are **enqueue-only** (WHATWG HTML §7.4.2.2 "Beginning navigation"): they
 //!   synchronously parse and validate the URL (throwing `SyntaxError` on a bad
-//!   URL) then record a [`NavigationRequest`] for the shell to load.  They do
+//!   URL) then record a [`NavigationRequest`](elidex_script_session::NavigationRequest) for the shell to load.  They do
 //!   **not** mutate `current_url` — the navigation commits asynchronously when
 //!   the shell calls `set_current_url` after the load, so `location.href =
 //!   "/x"; location.href` reads the OLD URL (matching browsers).
@@ -40,7 +40,7 @@ use std::time::Instant;
 
 use elidex_dom_api::element::url_components;
 use elidex_dom_api::location_url;
-use elidex_script_session::{location_navigation_type, NavigationRequest, NavigationType};
+use elidex_script_session::{location_navigation_type, NavigationType};
 use url::Url;
 
 use super::super::coerce;
@@ -159,7 +159,7 @@ pub(super) fn is_unloading(ctx: &mut NativeContext<'_>) -> bool {
 /// `unload` runs, nothing is queued (*navigate* step 10).
 ///
 /// Enqueue-only (WHATWG HTML §7.4.2.2 "Beginning navigation"): records a
-/// [`NavigationRequest`] for the shell to load, leaving `current_url` unchanged
+/// [`NavigationRequest`](elidex_script_session::NavigationRequest) for the shell to load, leaving `current_url` unchanged
 /// until the shell commits it via `set_current_url`.  The shell's
 /// `NavigationController` owns the session-history stack, so the VM does not
 /// push/replace an entry here.
@@ -177,10 +177,8 @@ fn set_location(ctx: &mut NativeContext<'_>, new_url: &Url, nav_type: Navigation
             .is_some_and(|window| dom.has_transient_activation(window, now));
         (dom.is_completely_loaded(host.document()), active)
     });
-    ctx.vm.navigation.enqueue_navigation(NavigationRequest {
-        url: new_url.to_string(),
-        nav_type: location_navigation_type(nav_type, completely_loaded, active),
-    });
+    let nav_type = location_navigation_type(nav_type, completely_loaded, active);
+    ctx.vm.navigation.enqueue_navigation(new_url, nav_type);
 }
 
 fn native_location_set_href(
@@ -325,11 +323,10 @@ fn native_location_reload(
     // not a fragment/replace navigation — `isSameDocument=false`, so the shell
     // rebuilds even for a fragment-URL page (the drain maps `Reload` → no cursor
     // advance). Enqueue-only: the shell performs the actual reload.
-    let url = ctx.vm.navigation.current_url.to_string();
-    ctx.vm.navigation.enqueue_navigation(NavigationRequest {
-        url,
-        nav_type: NavigationType::Reload,
-    });
+    let url = ctx.vm.navigation.current_url.clone();
+    ctx.vm
+        .navigation
+        .enqueue_navigation(&url, NavigationType::Reload);
     Ok(JsValue::Undefined)
 }
 

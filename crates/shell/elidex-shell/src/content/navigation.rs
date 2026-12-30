@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use elidex_script_session::{HistoryStepEvents, HostDriver};
+use elidex_script_session::{HistoryStepEvents, HostDriver, NavigationType};
 
 use crate::app::navigation::resolve_nav_url;
 use crate::ipc::ContentToBrowser;
@@ -20,10 +20,10 @@ use super::ContentState;
 /// returned, so `notify_navigation` shipped a stale pre-move state (Codex R5).
 #[derive(Clone, Copy)]
 pub(super) enum HistoryCursorOp {
-    /// Fresh navigation: push a new entry (cursor → the new last entry).
+    /// Fresh navigation that adds an entry (see [`Self::for_request`]): push a new entry (cursor → the new last entry).
     Push,
-    /// Fresh navigation with history handling "replace" (`location.replace()`): the new
-    /// document takes the place of the current entry.
+    /// Fresh navigation with history handling "replace" (`location.replace()`, or one to
+    /// the URL of the document): it takes the place of the current entry.
     Replace,
     /// JS traversal (`back`/`forward`/`go`): commit the peeked target index — the
     /// atomic half of peek-then-commit, moved INSIDE `handle_navigate` (before
@@ -32,6 +32,29 @@ pub(super) enum HistoryCursorOp {
     /// Reload, or a chrome-button traversal that already moved the cursor eagerly
     /// (`go_back`/`go_forward`): no cursor change here.
     Keep,
+}
+
+impl HistoryCursorOp {
+    /// What a request does to the history, decided when it is made: `document_url` is the
+    /// URL that the document has then ([`elidex_navigation::history_handling`]).
+    pub(super) fn for_request(
+        requested: NavigationType,
+        target: &url::Url,
+        document_url: Option<&url::Url>,
+    ) -> Self {
+        let resolved = elidex_navigation::history_handling(requested, target, document_url);
+        Self::of_resolved(resolved)
+    }
+
+    /// The effect of a navigation type that is resolved.
+    pub(super) fn of_resolved(nav_type: NavigationType) -> Self {
+        match nav_type {
+            NavigationType::Push => Self::Push,
+            NavigationType::Replace => Self::Replace,
+            // Rebuild, no cursor advance.
+            NavigationType::Reload => Self::Keep,
+        }
+    }
 }
 
 /// A navigation or traversal from its start to its commit, and the session-history
@@ -579,8 +602,8 @@ fn commit_document(
 /// source. One primitive, incrementally parameterized — NOT a fork
 /// (One-issue-one-way).
 enum SameDocStep {
-    /// A fresh fragment navigation replaces the current entry if `replace` or if the
-    /// URL is identical, and otherwise pushes. Popstate carries null state
+    /// A fresh fragment navigation replaces the current entry if `replace`, and otherwise
+    /// pushes. Popstate carries null state
     /// (§7.4.2.3.3 step 12.1 for push); scroll resolved from the target fragment against
     /// the live (un-rebuilt) layout (§7.4.6.4).
     FragmentNav { replace: bool },
@@ -621,18 +644,14 @@ fn same_document_step(
     // `document.URL`). No fetch, no pipeline rebuild.
     state.pipeline.url = Some(target.clone());
     state.pipeline.runtime.set_current_url(Some(target.clone()));
-    // A fresh fragment navigation replaces when its history handling is "replace" or
-    // on URL equality (including the fragment), and otherwise pushes. A traversal commits the
-    // peeked entry. HTML §7.4.2.2 step 14.1 applies only to automatic history
-    // handling. It requires a match with the active document's URL plus either
-    // browser UI involvement or an initiator of the same origin as that
-    // document. An explicit push skips step 14.
+    // A fresh fragment navigation replaces or pushes, as its request resolved. A
+    // traversal commits the peeked entry.
     match &step {
         SameDocStep::FragmentNav { replace } => {
             // A fragment navigation stays in the CURRENT document, so it inherits
             // its `document_sequence` (same-document push/replace) — a later
             // traversal between it and its document-siblings restores in place.
-            if *replace || current == target {
+            if *replace {
                 state.nav_controller.replace_same_document(target.clone());
             } else {
                 state.nav_controller.push_same_document(target.clone());

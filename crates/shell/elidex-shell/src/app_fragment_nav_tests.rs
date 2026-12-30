@@ -41,6 +41,43 @@ fn app_fragment_nav_no_rebuild_pushes_entry() {
     assert_eq!(history_len(&app), 2, "the fragment nav pushed one entry");
 }
 
+/// HTML §7.4.2.2 step 14.1: a navigation to the URL of the page, with a fragment or without
+/// one, replaces its entry.
+#[test]
+fn app_navigation_to_the_same_url_replaces_the_entry() {
+    for page in ["https://example.com/", "https://example.com/#sec"] {
+        let mut app = app_at("<p>doc</p>", url(page));
+        app.navigate_to(&url(page));
+        assert_eq!(history_len(&app), 1, "{page}");
+    }
+}
+
+/// The history handling is decided when the script asks.
+#[test]
+fn app_later_replace_state_does_not_change_the_history_handling() {
+    for (script, len) in [
+        (
+            "location.assign('/b'); history.replaceState(1, '', '/b')",
+            2,
+        ),
+        (
+            "history.replaceState(1, '', '/b'); location.assign('/b')",
+            1,
+        ),
+        ("location.assign('#x')", 2),
+        (
+            "location.assign('#x'); history.replaceState(1, '', '#x')",
+            1,
+        ),
+    ] {
+        let mut app = app_at("<p>doc</p>", base());
+        let runtime = &mut app.interactive.as_mut().unwrap().pipeline.runtime;
+        let _ = runtime.vm().eval(script);
+        app.process_pending_navigation();
+        assert_eq!(history_len(&app), len, "{script}");
+    }
+}
+
 /// A JS `location.reload()` of a fragment-URL page rebuilds and does NOT grow
 /// history: the `nav_type != Reload` gate keeps the reload off the no-rebuild
 /// path (without it, `Reload` would fragment-skip-push → `len == 2`).

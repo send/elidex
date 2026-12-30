@@ -28,7 +28,8 @@ pub use loader::{
     ResolvedScript,
 };
 pub use navigation::{
-    classify_navigation, HistoryEntry, NavClass, NavigationController, TraversalKind,
+    classify_navigation, history_handling, script_history_handling, HistoryEntry, NavClass,
+    NavigationController, TraversalKind,
 };
 pub use resource::{ImageSource, StyleSource};
 pub use traversal_queue::{
