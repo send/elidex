@@ -1,5 +1,5 @@
 //! Recursion that nests the interpreter on the Rust stack ends in a
-//! `RangeError` (`src/stack_guard.rs`, checked by `resource_limit::check_entry`).
+//! `RangeError` (`elidex_stack::ensure_stack`, checked by `resource_limit::check_entry`).
 //!
 //! A missing check overflows the stack, which aborts the test process.  Each
 //! body therefore runs on a thread of its own with a known stack size: 2 MiB,

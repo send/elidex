@@ -1,4 +1,4 @@
-# Architecture: Core (elidex-plugin, elidex-ecs, elidex-serialized-value)
+# Architecture: Core (elidex-plugin, elidex-ecs, elidex-serialized-value, elidex-stack)
 
 ## elidex-plugin
 
@@ -28,3 +28,11 @@
 - **The record** (`SerializedValue`): what a structured clone (HTML §2.7) holds between serialization and deserialization. A root `Value` and a flat table of `Node`s that name each other by `NodeId`, so no operation recurses with the depth of the graph. No dependency and no knowledge of the VM. The VM's serializer (`vm/host/serialized_value`) makes it in the handle form and uses it up in `structuredClone`, and takes it to the string-table form for a stored value (IndexedDB).
 - **Two forms**: the string-table form (the default parameter) is self-contained and `Send`; the handle form names strings by a `StringHandle` of the VM's pool and is neither `Send` nor `Sync`. `into_table` / `into_handles` convert, consuming the record.
 - **Makers**: `Builder` makes the handle form. One validation (`Invalid` has a variant per rule) checks either form; `into_table` always runs it.
+
+## elidex-stack
+
+The interpreter and rendering code share a per-thread lower stack bound.
+The first check queries the OS and caches the result. This assumes the
+thread stays on its original stack, so `deny.toml` bans stack switching.
+Callers decide how to handle a failed check. The interpreter raises a
+`RangeError` and layout stops descending into the affected subtree.
