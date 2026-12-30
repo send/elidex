@@ -301,7 +301,7 @@ pub(super) fn layout_float(
     let shrink_inline = own.unwrap_or_else(|| {
         let available = (used_inline_size(input, child_wm) - edges).max(0.);
         let mut env = crate::LayoutEnv::from_input(input, dispatch);
-        if input.probe.is_probe() {
+        if input.probe == crate::Probe::ForMeasure {
             // The measure lays out what is across the writing mode. In a layout that a measure
             // asked for it does not, or the layouts would double at each level of such floats.
             env.no_probe = crate::NoProbe::Definite;

@@ -428,6 +428,7 @@ fn orthogonal_extents(
     );
     let mut input = crate::LayoutInput::probe(env, basis, inline);
     input.item_context = crate::ItemContext::Independent;
+    input.probe = crate::Probe::ForMeasure;
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }

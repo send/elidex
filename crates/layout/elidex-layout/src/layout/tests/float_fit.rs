@@ -146,6 +146,47 @@ fn a_float_across_the_writing_mode_of_its_container() {
     ]);
 }
 
+/// Two floats, each 40 wide and 20 high, in a box of 60: the second is below the first (CSS 2
+/// §9.5.1, rule 7), so the box is 40 high. The first is as wide as the vertical box in it, which
+/// only a layout can tell. The box around takes its height from a throwaway layout.
+#[test]
+fn a_float_is_as_wide_in_a_throwaway_layout_as_in_the_end() {
+    let cases: [(&str, &str, &[&str]); 4] = [
+        (
+            "a flex item",
+            "display:flex",
+            &["flex:none;width:60px;min-width:0"],
+        ),
+        (
+            "a table cell",
+            "display:table;border-spacing:0;width:60px",
+            &["display:table-row", "display:table-cell;padding:0"],
+        ),
+        (
+            "a grid item",
+            "display:grid;grid-template-columns:60px",
+            &[""],
+        ),
+        ("a scroll container", "", &["overflow:auto;width:60px"]),
+    ];
+    for (what, outer, inner) in cases {
+        let mut page = Page::new();
+        let outer = page.add(page.body, outer);
+        let holder = inner
+            .iter()
+            .fold(outer, |parent, css| page.add(parent, css));
+        let auto = page.add(holder, "float:left");
+        let vertical = page.add(auto, "writing-mode:vertical-rl;height:20px");
+        page.add(vertical, "width:40px;height:20px");
+        let fixed = page.add(holder, "float:left;width:40px;height:20px");
+        page.layout();
+        let content = |entity| get_layout(&page.dom, entity).content;
+        assert_eq!(content(auto).size, Size::new(40., 20.), "{what}");
+        let below = content(fixed).origin.y - content(auto).origin.y;
+        assert_eq!([below, content(outer).size.height], [20., 40.], "{what}");
+    }
+}
+
 /// An image that is alone in a float, and one that is the float.
 #[test]
 fn a_float_with_only_an_image_is_as_wide_as_the_image() {
