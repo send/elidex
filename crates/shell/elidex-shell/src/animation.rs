@@ -80,6 +80,14 @@ fn record_rendered_targets(dom: &mut elidex_ecs::EcsDom, document: Entity) {
     }
 }
 
+/// Whether a pass writes a sample over the published style of `entity` ([`apply_samples`]):
+/// a transition or an animation, also a paused or filled one.
+pub(crate) fn has_effect(dom: &elidex_ecs::EcsDom, entity: Entity) -> bool {
+    dom.world()
+        .get::<&ActiveAnimations>(entity)
+        .is_ok_and(|effects| effects.has_active())
+}
+
 /// One baseline per target, shared by synchronous reads and the next frame.
 pub(crate) struct BeforeChange {
     document: Entity,

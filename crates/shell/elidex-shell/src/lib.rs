@@ -408,6 +408,13 @@ impl ScreenRead {
         }
     }
 
+    fn pay_boxes(&mut self, dom: &mut EcsDom, target: Entity) {
+        let document = self.screen.document;
+        if dom.world().satisfies::<&screen::BoxesOwed>(document) {
+            self.update_layout(dom, target);
+        }
+    }
+
     fn run_pass(&mut self, dom: &mut EcsDom, duties: FrameDuties) -> LayoutRun {
         let screen = &self.screen;
         let pass = screen.begin(dom, &mut self.animations, duties);
@@ -430,6 +437,42 @@ impl elidex_script_session::LayoutReader for ScreenRead {
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
         self.update_layout(dom, target);
         elidex_layout::geometry_applies(dom, target, property)
+    }
+
+    fn style_path(
+        &mut self,
+        dom: &mut EcsDom,
+        target: Entity,
+    ) -> Option<Vec<(Entity, elidex_plugin::ComputedStyle)>> {
+        let document = self.screen.document;
+        let published = dom
+            .world()
+            .satisfies::<&elidex_plugin::ComputedStyle>(target);
+        if published {
+            if !dom.world().satisfies::<&screen::AnsweredByPath>(document) {
+                return None;
+            }
+            // A sample is written over the published style only.
+            if animation::has_effect(dom, target) {
+                self.pay_boxes(dom, target);
+                return None;
+            }
+        }
+        self.screen.base = elidex_dom_api::api_base_url(dom, document, &self.document_url);
+        let path = self.screen.style_path(dom, target);
+        if path.is_some() {
+            let _ = dom.world_mut().insert_one(document, screen::AnsweredByPath);
+            if !published {
+                let _ = dom.world_mut().insert_one(document, screen::BoxesOwed);
+            }
+        } else if !published {
+            self.update_layout(dom, target);
+        }
+        path
+    }
+
+    fn refresh_boxes(&mut self, dom: &mut EcsDom, target: Entity) {
+        self.pay_boxes(dom, target);
     }
 
     fn rendered_text(

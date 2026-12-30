@@ -42,6 +42,30 @@ pub(crate) fn enabled() -> bool {
     CHECK.get()
 }
 
+/// After a cascade and before its samples: the style that each element gets from its path is
+/// the one that the cascade gave it. Larger pages are left to the tests of `elidex-style`.
+pub(super) fn compare_paths(screen: &super::Screen, dom: &mut EcsDom) {
+    const COMPARED: usize = 64;
+    let elements: Vec<_> = dom
+        .world()
+        .query::<(Entity, &elidex_ecs::NodeKind)>()
+        .iter()
+        .filter(|(_, kind)| **kind == elidex_ecs::NodeKind::Element)
+        .map(|(entity, _)| entity)
+        .collect();
+    if elements.len() > COMPARED {
+        return;
+    }
+    for element in elements {
+        let Some(path) = screen.style_path(dom, element) else {
+            continue;
+        };
+        let style = &path.last().expect("the element").1;
+        let published = dom.world().get::<&ComputedStyle>(element).ok();
+        stop_on(part("style of a path", &published.as_deref(), &Some(style)));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ObservedNode {
     /// The node itself, or the parent of a generated node: a new pass replaces
