@@ -359,6 +359,7 @@ fn a_frame_thread_consumes_when_it_is_told() {
             credentialless: false,
             referrer: None,
             about_base_url: None,
+            csp_list: None,
             top_level_creation_url: None,
             srcdoc_referrer_source: None,
         },

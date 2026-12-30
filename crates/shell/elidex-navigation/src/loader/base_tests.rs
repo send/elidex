@@ -4,11 +4,18 @@ use super::*;
 use elidex_ecs::{BaseFrozenUrl, DocumentBaseUrl};
 
 fn publish(html: &'static [u8]) -> LoadedDocument {
+    publish_with_policy("img-src *", html)
+}
+
+fn publish_with_policy(policy: &str, html: &'static [u8]) -> LoadedDocument {
     let response = DocumentResponse {
         status: 200,
         url: url::Url::parse("https://example.test/dir/p").unwrap(),
         redirected: false,
-        headers: vec![("Content-Type".into(), "text/html".into())],
+        headers: vec![
+            ("Content-Type".into(), "text/html".into()),
+            ("Content-Security-Policy".into(), policy.into()),
+        ],
         body: bytes::Bytes::from_static(html),
     };
     let origin = SecurityOrigin::from_url(&response.url);
@@ -42,4 +49,38 @@ fn the_parse_freezes_the_first_base_alone() {
 fn a_page_without_a_base_keeps_no_base_of_its_own() {
     let page = publish(b"<!doctype html><p>text</p>");
     assert_eq!(base_of(&page), "about:blank");
+}
+
+#[test]
+fn the_policies_of_the_response_and_of_the_markup_check_the_base() {
+    const PAGE: &str = "https://example.test/dir/p";
+    const BASE: &str = "https://example.test/b/";
+    for (policy, html, expected) in [
+        ("base-uri 'none'", &b"<base href=/b/>"[..], PAGE),
+        ("base-uri 'self'", b"<base href=/b/>", BASE),
+        ("base-uri 'self'", b"<base href=https://a.test/>", PAGE),
+        (
+            "img-src *",
+            b"<meta http-equiv=content-security-policy content=\"base-uri 'none'\"><base href=/b/>",
+            PAGE,
+        ),
+        (
+            "img-src *",
+            b"<base href=/b/><meta http-equiv=content-security-policy content=\"base-uri 'none'\">",
+            BASE,
+        ),
+        (
+            "img-src *",
+            b"<template><meta http-equiv=content-security-policy content=\"base-uri 'none'\"></template><base href=/b/>",
+            BASE,
+        ),
+        (
+            "img-src *",
+            b"<body><p><meta http-equiv=content-security-policy content=\"base-uri 'none'\"><base href=/b/>",
+            BASE,
+        ),
+    ] {
+        let shown = String::from_utf8_lossy(html);
+        assert_eq!(base_of(&publish_with_policy(policy, html)), expected, "{policy} {shown}");
+    }
 }
