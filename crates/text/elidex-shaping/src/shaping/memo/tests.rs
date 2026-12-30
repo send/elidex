@@ -159,21 +159,36 @@ fn replacement_at_the_byte_limit() {
     let entry = make("A");
     let longer = make("BB");
     let third = make("CCC");
-    let limit = ARRAY + longer.charge + third.charge;
     let mut table = Table::default();
-    drop(table.insert(0, entry.clone(), limit));
-    assert!(table.find(0, longer.key()).is_none());
-    let (old, cleared) = table.insert(0, longer.clone(), limit);
-    assert!(Arc::ptr_eq(&old.unwrap(), &entry));
+    let home = SLOTS - 1;
+    drop(table.insert(home, Stored::Span(entry.clone()), LIMIT));
+    for i in 1..PROBES {
+        let name = i.to_string();
+        let family = Family {
+            charge: size_of::<Family>() + name.len(),
+            name: name.into(),
+            weight: 400,
+            style: FontStyle::Normal,
+            selected: None,
+        };
+        drop(table.insert(home, Stored::Family(Box::new(family)), LIMIT));
+    }
+    assert!(table.find(home, Lookup::Span(longer.key())).is_none());
+    let limit = table.bytes - entry.charge + longer.charge;
+    let (old, cleared) = table.insert(home, Stored::Span(longer.clone()), limit);
+    assert!(matches!(old, Some(Stored::Span(e)) if Arc::ptr_eq(&e, &entry)));
     assert!(cleared.is_empty());
-    assert_eq!(table.bytes, ARRAY + longer.charge);
-    drop(table.insert(1, third.clone(), limit));
     assert_eq!(table.bytes, limit);
-    drop(table.insert(1, entry.clone(), limit));
-    let (_, cleared) = table.insert(1, third.clone(), limit - 1);
+    let name = Lookup::Family("1", 400, FontStyle::Normal);
+    assert!(table.find(home, name).is_some());
+    // A displaced insertion exceeds the budget by one byte. Its new
+    // home must remain reachable after the whole table is cleared.
+    let (_, cleared) = table.insert(0, Stored::Span(third.clone()), limit + third.charge - 1);
     assert_eq!(table.bytes, ARRAY + third.charge);
-    assert!(table.find(0, longer.key()).is_none());
-    assert!(Arc::ptr_eq(cleared[0].as_ref().unwrap(), &longer));
+    assert!(table.find(home, name).is_none());
+    assert!(table.find(home, Lookup::Span(longer.key())).is_none());
+    assert!(table.find(0, Lookup::Span(third.key())).is_some());
+    assert!(matches!(&cleared[home], Some(Stored::Span(e)) if Arc::ptr_eq(e, &longer)));
     assert_eq!(entry.text.as_ref(), "A");
 }
 
@@ -216,4 +231,167 @@ fn rendering_owner_lifetime() {
     assert_eq!(allocated(), baseline);
     assert_eq!(draw(&root), expected);
     assert_eq!(root.shaping_hits(), 1);
+}
+
+#[test]
+fn selected_face_clones_only_for_computation() {
+    let (db, id) = fixture();
+    let owner = db.for_document();
+    let mut first = SelectedFace::new(&owner, id, 1, 1).unwrap();
+    assert!(matches!(&first.face, Cow::Borrowed(_)));
+    let result = first.shape(12., "A", false, None).unwrap();
+    assert!(matches!(&first.face, Cow::Owned(_)));
+    let mut second = SelectedFace::new(&owner, id, 1, 1).unwrap();
+    assert_eq!(second.shape(12., "A", false, None).unwrap(), result);
+    assert!(matches!(&second.face, Cow::Borrowed(_)));
+    assert_eq!(
+        second.shape(16., "A", false, None),
+        shape_text(&db, id, 16., "A")
+    );
+    assert!(matches!(&second.face, Cow::Owned(_)));
+}
+
+#[test]
+fn family_selection_inputs_and_order() {
+    let (db, id) = fixture();
+    let owner = db.for_document();
+    let memo = owner.shapes.as_ref().unwrap();
+    let normal = FontStyle::Normal;
+    for (name, weight, style) in [
+        ("serif", 400, normal),
+        ("SERIF", 400, normal),
+        ("serif", 700, normal),
+        ("serif", 400, FontStyle::Italic),
+        ("Straße Å", 400, normal),
+        ("", 400, normal),
+        ("absent", 400, normal),
+    ] {
+        let expected = db.query(&[name], weight, style);
+        let mut called = false;
+        assert_eq!(
+            memo.family(name, weight, style, || {
+                called = true;
+                expected
+            }),
+            expected
+        );
+        assert!(called);
+        assert_eq!(
+            memo.family(name, weight, style, || panic!("unexpected selection")),
+            expected
+        );
+    }
+    let kana = db.query(&["Kana"], 400, normal).unwrap();
+    for (names, expected) in [
+        (["absent", "Kana", "serif"], kana),
+        (["absent", "serif", "Kana"], id),
+    ] {
+        assert_eq!(owner.query(&names, 400, normal), Some(expected));
+    }
+    let other = FontDatabase::from_fixtures(
+        &[include_bytes!("../../../tests/fixtures/kana.ttf")],
+        "Kana",
+    );
+    let reader = other.for_document();
+    assert_eq!(reader.query(&["Straße Å"], 400, normal), None);
+    assert_eq!(
+        reader.query(&["serif"], 400, normal),
+        other.query(&["Kana"], 400, normal)
+    );
+}
+
+#[test]
+fn family_results_belong_to_the_rendering_owner() {
+    let (db, id) = fixture();
+    let a = db.for_document();
+    let b = a.for_document();
+    let normal = FontStyle::Normal;
+    for (name, expected) in [("serif", Some(id)), ("missing", None)] {
+        for owner in [&a, &b] {
+            let memo = owner.shapes.as_ref().unwrap();
+            assert_eq!(
+                memo.table.lock().unwrap().as_ref().unwrap().bytes,
+                if name == "serif" {
+                    0
+                } else {
+                    ARRAY + size_of::<Family>() + "serif".len()
+                }
+            );
+            assert_eq!(owner.query(&[name], 400, normal), expected);
+            assert_eq!(
+                memo.family(name, 400, normal, || panic!("unexpected selection")),
+                expected
+            );
+        }
+    }
+    let memo = a.shapes.as_ref().unwrap();
+    let huge = "x".repeat(LIMIT - ARRAY - size_of::<Family>());
+    let too_long = format!("{huge}x");
+    assert_eq!(memo.family(&too_long, 400, normal, || None), None);
+    assert_eq!(memo.family("serif", 400, normal, || panic!()), Some(id));
+    assert_eq!(memo.family(&huge, 400, normal, || None), None);
+    assert_eq!(memo.table.lock().unwrap().as_ref().unwrap().bytes, LIMIT);
+    for (name, expected) in [("serif", Some(id)), ("missing", None)] {
+        assert_eq!(
+            b.shapes
+                .as_ref()
+                .unwrap()
+                .family(name, 400, normal, || panic!()),
+            expected
+        );
+    }
+    a.retire_document();
+    assert_eq!(a.query(&["serif"], 400, normal), Some(id));
+    assert!(memo.table.lock().unwrap().is_none());
+}
+
+#[test]
+fn simultaneous_family_selections() {
+    let memo = Memo::default();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                memo.family("missing", 400, FontStyle::Normal, || {
+                    barrier.wait();
+                    None
+                })
+            });
+        }
+    });
+    let guard = memo.table.lock().unwrap();
+    let table = guard.as_ref().unwrap();
+    assert_eq!(table.bytes, ARRAY + size_of::<Family>() + "missing".len());
+    assert_eq!(
+        table.bytes,
+        ARRAY
+            + table
+                .slots
+                .iter()
+                .flatten()
+                .map(Stored::charge)
+                .sum::<usize>()
+    );
+}
+
+#[test]
+fn retirement_during_family_selection() {
+    let (db, id) = fixture();
+    let reader = db.for_document();
+    let memo = reader.shapes.as_ref().unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let selection = scope.spawn(|| {
+            memo.family("serif", 400, FontStyle::Normal, || {
+                barrier.wait();
+                barrier.wait();
+                Some(id)
+            })
+        });
+        barrier.wait();
+        reader.retire_document();
+        barrier.wait();
+        assert_eq!(selection.join().unwrap(), Some(id));
+    });
+    assert!(memo.table.lock().unwrap().is_none());
 }
