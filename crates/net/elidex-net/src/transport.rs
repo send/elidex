@@ -422,6 +422,7 @@ impl HttpTransport {
                 .map(|(name, value)| name.as_str().len() + value.len())
                 .sum();
             elidex_plugin::tally::count("header-length", &length.to_string());
+            elidex_plugin::tally::count("header-pairs", &headers.len().to_string());
         }
 
         let body = request.body.clone();
