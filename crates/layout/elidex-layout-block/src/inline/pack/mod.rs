@@ -570,6 +570,16 @@ impl LinePacker {
         }
     }
 
+    #[cfg(test)]
+    fn asked_for(&self, needed: f32) {
+        use super::measure::ASKED;
+        ASKED.set(
+            ASKED
+                .get()
+                .max(self.indent() + self.current_inline + needed),
+        );
+    }
+
     pub fn reserve_lookahead(&mut self, pieces: &[PackItem]) {
         self.lookahead_bytes = pieces
             .iter()
@@ -694,6 +704,10 @@ impl LinePacker {
                         self.descend(space, &mut room, line.needed);
                         end_room = room;
                     }
+                    #[cfg(test)]
+                    if !hangs {
+                        self.asked_for(line.needed);
+                    }
                     self.accept(room);
                     if !line.wrap && end_room.height > room.height {
                         self.accept(end_room);
@@ -777,6 +791,8 @@ impl LinePacker {
                     room = self.room_for(space, height);
                 }
                 self.descend(space, &mut room, needed);
+                #[cfg(test)]
+                self.asked_for(needed);
                 self.accept(room);
                 // Capture baseline from atomic box if no text baseline yet.
                 // CSS 2.1 §10.8.1: atomic inline boxes use their own first_baseline,

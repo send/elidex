@@ -2,7 +2,8 @@
 use super::*;
 use elidex_plugin::css_resolve::LengthRange;
 
-fn fixture() -> Fx {
+/// A font whose every advance, also that of a character it lacks, is half an em.
+pub(super) fn fixture() -> Fx {
     Fx {
         dom: EcsDom::new(),
         fonts: FontDatabase::from_fixture(include_bytes!(concat!(
