@@ -22,7 +22,6 @@ elidex-layout-table.workspace = true
 elidex-layout-multicol.workspace = true
 
 [dev-dependencies]
-elidex-form.workspace = true
 elidex-stack = { workspace = true, features = ["fixtures"] }
 elidex-shaping = { path = "../../text/elidex-shaping", features = ["fixtures"] }
 elidex-layout-table = { workspace = true, features = ["fixtures"] }
