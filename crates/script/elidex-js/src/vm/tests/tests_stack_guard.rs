@@ -1,5 +1,5 @@
 //! Recursion that nests the interpreter on the Rust stack ends in a
-//! `RangeError` (`src/stack_guard.rs`, checked by `resource_limit::check_entry`).
+//! `RangeError` (`elidex_stack::ensure_stack`, checked by `resource_limit::check_entry`).
 //! The recursion of the compiler asks the same guard.
 //!
 //! A missing check overflows the stack, which aborts the test process.  Each
@@ -11,7 +11,7 @@ use super::super::resource_limit::MAX_JS_FRAMES;
 use super::super::value::JsValue;
 use super::super::{CompileOptions, Vm};
 use crate::compiler::{CompileError, CompileStep};
-use crate::stack_guard::test_seam;
+use elidex_stack::test_seam;
 
 const PAGE_THREAD: usize = 2 * 1024 * 1024;
 

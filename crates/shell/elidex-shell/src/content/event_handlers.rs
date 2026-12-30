@@ -2,7 +2,7 @@
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_form::{FormControlKind, FormControlState, KeyAction};
-use elidex_layout::{HitTestQuery, HitTestResult};
+use elidex_layout::HitTestResult;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
 use elidex_script_session::DispatchEvent;
@@ -36,11 +36,7 @@ fn clear_active_chain(state: &mut ContentState) {
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseClickEvent) {
-    let query = HitTestQuery {
-        point: click.point,
-        scroll: state.viewport_scroll.scroll_offset,
-    };
-    let Some(hit) = state.pipeline.hit_test(&query) else {
+    let Some(hit) = state.pipeline.hit_test(click.point) else {
         return;
     };
     let hit_entity = hit.entity;
@@ -246,10 +242,7 @@ pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     let new_chain = if point.x >= 0.0 && point.y >= 0.0 {
         state
             .pipeline
-            .hit_test(&HitTestQuery {
-                point,
-                scroll: state.viewport_scroll.scroll_offset,
-            })
+            .hit_test(point)
             .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
             .unwrap_or_default()
     } else {
@@ -813,10 +806,7 @@ pub(super) fn try_route_click_to_iframe(
     };
     let (frame_hit, activates) = match &mut entry.handle {
         IframeHandle::InProcess(iframe) => {
-            let hit = iframe.pipeline.hit_test(&HitTestQuery {
-                point: local_click.point,
-                scroll: iframe.scroll_state.scroll_offset,
-            });
+            let hit = iframe.pipeline.hit_test(local_click.point);
             (hit, hit.is_some())
         }
         // The frame thread does its own hit test.

@@ -222,7 +222,6 @@ fn finalize_test_content_state(
         0,
         0,
     );
-    super::scroll::update_viewport_scroll_dimensions(&mut state);
     super::iframe::scan_initial_iframes(&mut state);
     state.page_changed();
     state

@@ -42,7 +42,7 @@ impl DomApiHandler for GetComputedStyle {
         let needs_pass = matches!(property.as_str(), "background" | "background-image")
             || elidex_style::needs_screen_geometry(&property);
         let applies = if needs_pass {
-            session.refresh_layout(dom, this, &property)
+            session.refresh_layout(dom, this, &property)?
         } else {
             None
         };
@@ -53,7 +53,7 @@ impl DomApiHandler for GetComputedStyle {
         }
         // A new element may need its first style before the next rendering update.
         if !needs_pass {
-            if let Some(path) = session.style_path(dom, this) {
+            if let Some(path) = session.style_path(dom, this)? {
                 let style = &path.last().expect("the path ends at its target").1;
                 let ancestors = elidex_style::Ancestors::Path(&path);
                 return Ok(JsValue::String(
@@ -366,7 +366,7 @@ mod tests {
         impl elidex_script_session::LayoutReader for StyleReader {
             fn document_url_changed(&mut self, _: &url::Url) {}
 
-            fn refresh(&mut self, _: &mut EcsDom, _: Entity, _: &str) -> bool {
+            fn refresh(&mut self, _: &mut EcsDom, _: Entity, _: &str) -> Result<bool, DomApiError> {
                 unreachable!()
             }
 
@@ -374,7 +374,7 @@ mod tests {
                 &mut self,
                 dom: &mut EcsDom,
                 target: Entity,
-            ) -> Option<Vec<(Entity, ComputedStyle)>> {
+            ) -> Result<Option<Vec<(Entity, ComputedStyle)>>, DomApiError> {
                 let viewport = elidex_plugin::Size::new(800., 600.);
                 let inputs = elidex_style::StyleInputs {
                     author_stylesheets: &[],
@@ -387,10 +387,10 @@ mod tests {
                     ),
                     base: None,
                 };
-                elidex_style::resolve_style_path(dom, &inputs, target)
+                Ok(elidex_style::resolve_style_path(dom, &inputs, target))
             }
 
-            fn refresh_boxes(&mut self, _: &mut EcsDom, _: Entity) {
+            fn refresh_boxes(&mut self, _: &mut EcsDom, _: Entity) -> Result<(), DomApiError> {
                 unreachable!()
             }
 
@@ -398,7 +398,7 @@ mod tests {
                 &mut self,
                 _: &mut EcsDom,
                 _: Entity,
-            ) -> Option<Vec<elidex_plugin::RenderedTextItem>> {
+            ) -> Result<Option<Vec<elidex_plugin::RenderedTextItem>>, DomApiError> {
                 unreachable!()
             }
         }

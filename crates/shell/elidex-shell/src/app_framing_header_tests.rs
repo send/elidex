@@ -12,7 +12,10 @@ fn top_level_navigation_loads_a_document_that_refuses_framing() {
     let network = page_with_headers(&target, REFUSING_HEADERS, RESOURCE_PAGE);
     app.interactive.as_mut().unwrap().pipeline.network_handle = network.clone();
 
-    assert_eq!(app.navigate_to_history_url(&target).as_ref(), Some(&target));
+    assert_eq!(
+        app.navigate_to_history_url(&target, None).as_ref(),
+        Some(&target)
+    );
 
     let pipeline = &app.interactive.as_ref().unwrap().pipeline;
     assert_eq!(pipeline.url.as_ref(), Some(&target));

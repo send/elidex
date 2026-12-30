@@ -5,7 +5,6 @@ use super::test_support::{
 };
 use super::{event_handlers, ContentState};
 use crate::ipc::{ModifierState, MouseClickEvent};
-use elidex_layout::HitTestQuery;
 use elidex_plugin::{LayoutBox, Point};
 
 fn page(attrs: &str) -> String {
@@ -41,10 +40,7 @@ fn press(state: &mut ContentState, target: elidex_ecs::Entity) {
     let point = bounds.center();
     let hit = state
         .pipeline
-        .hit_test(&HitTestQuery {
-            point,
-            scroll: state.viewport_scroll.scroll_offset,
-        })
+        .hit_test(point)
         .expect("hit the centre of the target");
     assert_eq!(hit.entity, target);
     event_handlers::handle_click(
@@ -135,6 +131,42 @@ fn auto_button_submit_listener_changes_override_but_keeps_entry() {
             &request.url[url::Position::BeforePath..]
         );
         assert_eq!(actual, expected, "{attrs} {listener}");
+    }
+}
+
+/// HTML §4.10.22.3: a GET submission replaces the query, also with an empty one, and a
+/// POST submission keeps the query. Both keep the fragment.
+#[test]
+fn the_query_and_fragment_of_a_submission() {
+    const FIELD: &str = "<input name=q value=1>";
+    for (page, form, fields, expected) in [
+        ("/p", "action=/x", "", "/x?"),
+        ("/p", "action='/x?old=1#f'", "", "/x?#f"),
+        ("/p", "action='/x?old=1#f'", FIELD, "/x?q=1#f"),
+        ("/p#here", "", "", "/p?#here"),
+        ("/p", "method=post action=/x", "", "/x"),
+        ("/p", "method=post action='/x?old=1#f'", FIELD, "/x?old=1#f"),
+        ("/p", "method=post action='/p#f'", FIELD, "/p#f"),
+        ("/p#here", "method=post", FIELD, "/p#here"),
+    ] {
+        let html = format!(
+            "<!doctype html><form id=f {form}>{fields}<button id=b>go</button></form>\
+             <div id=log></div>"
+        );
+        let page = base().join(page).unwrap();
+        let (mut state, _browser) = build_test_content_state_with_url(&html, page);
+        serve_page(&mut state, &base().join(expected).unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        click_button(&mut state, "");
+        let requests = network.drain_recorded_requests();
+        assert_eq!(requests.len(), 1, "{form}");
+        assert_eq!(
+            &requests[0].url[url::Position::BeforePath..],
+            expected,
+            "{form}"
+        );
+        let shown = state.pipeline.url.as_ref().expect("the page has a URL");
+        assert_eq!(&shown[url::Position::BeforePath..], expected, "{form}");
     }
 }
 
