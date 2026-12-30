@@ -178,7 +178,25 @@ struct Shaper {
     glyphs: u64,
     longest_text: usize,
     most_glyphs: usize,
-    said: usize,
+    /// Runs for a span that no table may hold.
+    without_table: u64,
+    most_held: usize,
+    replaced: u64,
+    cleared: u64,
+    said: [u64; 2],
+}
+
+/// A table took a result and holds `bytes` now.
+pub fn shaper_held(bytes: usize, replaced: bool, cleared: bool) {
+    SHAPER.with_borrow_mut(|shaper| {
+        shaper.most_held = shaper.most_held.max(bytes);
+        shaper.replaced += u64::from(replaced);
+        shaper.cleared += u64::from(cleared);
+    });
+}
+
+pub fn shaper_without_table() {
+    SHAPER.with_borrow_mut(|shaper| shaper.without_table += 1);
 }
 
 /// The shaper ran, because the document had no such glyphs yet.
@@ -201,23 +219,29 @@ pub fn shaper_asked(input: impl Hash, text_bytes: usize, glyphs: usize) {
     });
 }
 
-/// Says the sums since the thread began, when an input was new since the last time.
+/// Says the sums since the thread began, when the shaper ran since the last time.
 pub fn shaper_sums() {
     SHAPER.with_borrow_mut(|shaper| {
-        if shaper.said == shaper.inputs.len() {
+        let sums = [shaper.inputs.len() as u64, shaper.runs];
+        if shaper.said == sums {
             return;
         }
-        shaper.said = shaper.inputs.len();
+        shaper.said = sums;
         stage(&format!(
             "shaper so far: {} asked, {} runs, {} distinct inputs of {} bytes and {} glyphs, \
-             the largest {} bytes, {} glyphs",
+             the largest {} bytes, {} glyphs; {} runs without a table, the fullest table {} \
+             bytes, {} replaced, {} cleared",
             shaper.calls,
             shaper.runs,
             shaper.inputs.len(),
             shaper.text_bytes,
             shaper.glyphs,
             shaper.longest_text,
-            shaper.most_glyphs
+            shaper.most_glyphs,
+            shaper.without_table,
+            shaper.most_held,
+            shaper.replaced,
+            shaper.cleared
         ));
     });
 }

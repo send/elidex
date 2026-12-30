@@ -66,6 +66,7 @@ impl<'a> SelectedFace<'a> {
         let shaped = if let Some(memo) = self.memo {
             memo.get_or_shape(key, compute)
         } else {
+            elidex_plugin::tally::shaper_without_table();
             compute()
         }?;
         let around = context.map_or(0, |(_, before, after)| before.len() + after.len());
@@ -160,6 +161,7 @@ impl Table {
         };
         self.bytes += entry.charge;
         self.slots[i] = Some(entry);
+        elidex_plugin::tally::shaper_held(self.bytes, old.is_some(), !cleared.is_empty());
         (old, cleared)
     }
 }
