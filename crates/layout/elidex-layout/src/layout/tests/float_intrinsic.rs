@@ -702,9 +702,10 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             assert_eq!(TRACK_TOTAL.get(), 1, "{size:?}, depth {depth}");
         }
     }
-    // With a table cell around each block: the two layouts of a cell, and no more. A float of an
-    // automatic size asks for its own width too, which lays out the box across its writing mode:
-    // less than twice as many layouts at any depth.
+    // With a table cell around each block: the two layouts of a cell, and no more. In each of the
+    // two, a float of an automatic size asks for its own width too, which lays out the box across
+    // its writing mode; in a layout for that question the floats ask nothing. So of the layouts at
+    // a depth `2^depth` are for no question, and `2^depth` for that of the float at each level.
     for size in ["width:100px;height:100px", ""] {
         for depth in 1..=4 {
             let mut page = Page::new();
@@ -725,11 +726,8 @@ fn orthogonal_floats_in_definite_blocks_are_laid_out_once() {
             TRACK_TOTAL.set(0);
             page.layout();
             let layouts = TRACK_TOTAL.get();
-            if size.is_empty() {
-                assert!(layouts < 2 << depth, "cells, depth {depth}: {layouts}");
-            } else {
-                assert_eq!(layouts, 1 << depth, "cells, depth {depth}");
-            }
+            let questions = if size.is_empty() { depth } else { 0 };
+            assert_eq!(layouts, (1 + questions) << depth, "cells, depth {depth}");
         }
     }
     // A table neither: it counts by its stated size.

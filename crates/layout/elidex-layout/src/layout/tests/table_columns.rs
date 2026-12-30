@@ -494,12 +494,13 @@ fn cost_of_nested_tables() {
 }
 
 /// The size of a block of a definite size does not need a probe of what it holds, so the
-/// questions above it lay nothing out. The float in it asks for its own width, which lays out
-/// what is across the writing mode in the table: `4 * n + 2` layouts for the `n` of a level less.
+/// questions above it lay nothing out. The float in it asks for its own width, in each of the two
+/// layouts of a cell, which lays out what is across the writing mode in the table. For `n` levels
+/// that is `2 * 4^n - 2^n` layouts, less than twice the `4^n` without the question of the float.
 #[test]
 fn cost_of_tables_in_blocks_of_a_definite_size() {
     let now = [1, 2, 3, 4].map(|levels| cost(Nest::InDefiniteBlocks, levels));
-    assert_eq!(now, [[6, 2], [26, 7], [106, 27], [426, 107]]);
+    assert_eq!(now, [[6, 2], [28, 8], [120, 32], [496, 128]]);
 }
 
 /// A block of a definite size in `holder` with a table that has an orthogonal cell and a cell with
