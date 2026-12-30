@@ -248,10 +248,9 @@ fn resolve_effective_method(
 }
 
 /// Find the nearest `<dialog>` ancestor of `entity` (WHATWG HTML
-/// §4.10.22.3 step 11.2 "nearest ancestor dialog element"). Mirrors
-/// [`find_form_ancestor`]'s bounded `TagType` walk, but seeds from the
-/// parent (step 11.2 is a *strict* ancestor), whereas `find_form_ancestor`
-/// includes the element itself.
+/// §4.10.22.3 step 11.2 "nearest ancestor dialog element"). It starts at the
+/// parent (step 11.2 is a *strict* ancestor), whereas
+/// [`find_form_ancestor`](crate::find_form_ancestor) includes the element itself.
 #[must_use]
 pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
     let mut current = dom.get_parent(entity);
@@ -462,7 +461,7 @@ fn walk_form_descendants(
 
 /// HTML §4.10.23 step 2 calls each resettable element's own reset
 /// algorithm if this form is its owner. Callers handle the event first.
-/// [`owned_form_descendants`] can miss external controls
+/// `owned_form_descendants` can miss external controls
 /// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
 /// such as buttons (HTML §4.10.2).
 ///
