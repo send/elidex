@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_form::BoxTree;
-use elidex_plugin::{Point, Position, Rect, Size, Vector, WritingModeContext};
+use elidex_plugin::{CssSize, Point, Position, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
@@ -184,6 +184,41 @@ fn containing_block_flow(
     }
 }
 
+/// The content-box size, inline then block, that the box takes in a trial layout. It leaves its
+/// minimum and maximum block size out there, so that the caller sees whether they change it.
+fn trial_size(
+    dom: &mut EcsDom,
+    entity: Entity,
+    env: &crate::LayoutEnv<'_>,
+    basis: crate::PercentageBasis,
+    containing: CssSize,
+    wm: WritingModeContext,
+) -> (f32, f32) {
+    let horizontal = wm.is_horizontal();
+    let input = LayoutInput {
+        containing,
+        assigned: crate::UsedAssignment {
+            limits_by_parent: Size {
+                width: !horizontal,
+                height: horizontal,
+            },
+            ..Default::default()
+        },
+        ..LayoutInput::probe(env, basis, containing.width)
+    };
+    let size = env
+        .dispatch
+        .layout(dom, entity, &input)
+        .layout_box
+        .content
+        .size;
+    if horizontal {
+        (size.width, size.height)
+    } else {
+        (size.height, size.width)
+    }
+}
+
 /// Pass the containing element and its style, or None for the initial containing block.
 ///
 /// Layout a single absolutely positioned element against its containing block.
@@ -246,8 +281,8 @@ pub fn layout_absolutely_positioned(
     let top = resolve_offset(&style.top, cb.size.height);
     let bottom = resolve_offset(&style.bottom, cb.size.height);
 
-    // HTML §15.5.3: "act as if the element is a replaced element", so opposing insets do not
-    // stretch it, but its size is that of its contents.
+    // HTML §15.5.3: "act as if the element is a replaced element", so its size is found before the
+    // equations and opposing insets do not stretch it, but the size is that of its contents.
     let fits_content = crate::helpers::is_button_with_formatter(dom, entity, &style);
     let natural = crate::helpers::sizing_natural_size(dom, entity, &style, None);
     let intrinsic = natural.map(|natural| {
@@ -419,12 +454,21 @@ pub fn layout_absolutely_positioned(
     // -----------------------------------------------------------------------
     // Resolve inline-size (specified or intrinsic)
     // -----------------------------------------------------------------------
-    // Shrink-to-fit: always computes in physical width for now.
-    let shrink_to_fit =
-        || shrink_to_fit_width(dom, entity, env.font_db, env.depth, cb.size.width, h_pb);
+    let (fitted_inline, fitted_block) = fits_content
+        .then(|| {
+            let insets = inline_start.unwrap_or(0.0) + inline_end.unwrap_or(0.0);
+            let room = (cb_inline_size - insets).max(0.0);
+            let containing = if wm.is_horizontal() {
+                CssSize::width_only(room)
+            } else {
+                CssSize::definite(cb.size.width, room)
+            };
+            trial_size(dom, entity, env, basis, containing, wm)
+        })
+        .unzip();
     let inline_size_specified = intrinsic_inline
-        .or_else(|| resolve_size_value(inline_size_dim, cb_inline_size, inline_pb, is_border_box))
-        .or_else(|| fits_content.then(shrink_to_fit));
+        .or(fitted_inline)
+        .or_else(|| resolve_size_value(inline_size_dim, cb_inline_size, inline_pb, is_border_box));
 
     // -----------------------------------------------------------------------
     // Inline axis constraint equation
@@ -442,7 +486,10 @@ pub fn layout_absolutely_positioned(
             containing: cb_inline_size,
             static_offset: static_inline,
         },
-        shrink_to_fit,
+        || {
+            // Shrink-to-fit: always computes in physical width for now.
+            shrink_to_fit_width(dom, entity, env.font_db, env.depth, cb.size.width, h_pb)
+        },
     );
 
     // Map inline result back to physical width/height.
@@ -474,30 +521,13 @@ pub fn layout_absolutely_positioned(
     });
     let limited = |size: f32| block_limits.map_or(size, |(min, max)| clamp_min_max(size, min, max));
 
-    // If block-size is auto, do preliminary layout to get content size. The box leaves its
-    // minimum and maximum out there, so that it is known below whether they change that size.
-    let content_block_from_layout = if block_size_specified.is_none() {
-        let child_input = LayoutInput {
-            viewport: env.viewport,
-            assigned: crate::UsedAssignment {
-                limits_by_parent: Size {
-                    width: !wm.is_horizontal(),
-                    height: wm.is_horizontal(),
-                },
-                ..Default::default()
-            },
-            ..LayoutInput::probe(env, basis, content_inline)
-        };
-        let lb = env.dispatch.layout(dom, entity, &child_input).layout_box;
-        // Content block from layout: in horizontal = height, in vertical = width.
-        Some(if wm.is_horizontal() {
-            lb.content.size.height
-        } else {
-            lb.content.size.width
+    // If block-size is auto, do preliminary layout to get content size.
+    let content_block_from_layout = block_size_specified.is_none().then(|| {
+        fitted_block.unwrap_or_else(|| {
+            let containing = CssSize::width_only(content_inline);
+            trial_size(dom, entity, env, basis, containing, wm).1
         })
-    } else {
-        None
-    };
+    });
 
     // -----------------------------------------------------------------------
     // Block axis constraint equation
@@ -506,7 +536,11 @@ pub fn layout_absolutely_positioned(
     let block_result = resolve_block_axis(&BlockAxisProps {
         start: block_start,
         end: block_end,
-        size: block_size_specified.or(limited_content_block.filter(|_| fits_content)),
+        size: if fits_content {
+            block_size_specified.map(limited).or(limited_content_block)
+        } else {
+            block_size_specified
+        },
         content_size: limited_content_block,
         margin_start_raw: block_margin_start_raw,
         margin_end_raw: block_margin_end_raw,

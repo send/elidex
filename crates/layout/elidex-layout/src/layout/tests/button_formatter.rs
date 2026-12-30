@@ -85,17 +85,14 @@ fn check(tag: &str, cases: &[Case<'_>]) {
     assert!(wrong.is_empty(), "border boxes of <{tag}>:{wrong}");
 }
 
-/// The places a control can be in.
-const PLACES: [&str; 5] = [
+/// The places a control can be in where it has its fit-content width.
+const PLACES: [&str; 3] = [
     FLOW,
     // The line of the container is as high as its one item (CSS Flexbox 1 §9.4 step 8).
     "display:flex",
-    // `normal` does not stretch it: HTML §15.5.3 for `align-self`, and the `auto` inline size
-    // is the fit-content size.
-    "display:grid",
-    "display:grid;grid-template-rows:100px",
     "display:table;border-spacing:0>display:table-cell",
 ];
+const GRIDS: [&str; 2] = ["display:grid", "display:grid;grid-template-rows:100px"];
 
 /// The one item is 120 by 30, and there is room for it everywhere.
 #[test]
@@ -107,6 +104,31 @@ fn a_flex_button_is_as_large_as_its_item_in_every_place() {
         "button",
         &[(FLOW, "display:flex;float:left", &[ITEM], [120., 30.])],
     );
+}
+
+/// In a grid area of 600 by 100. `normal` stretches the width (CSS Align 3 §6.1), and not the
+/// height, since HTML §15.5.3 makes a button as a replaced element for `align-self` only. A plain
+/// button has a natural size, which `normal` keeps on both axes.
+#[test]
+fn a_flex_button_in_a_grid_area() {
+    for grid in GRIDS {
+        let mut cases = Vec::new();
+        for (css, want) in [
+            ("", [600., 30.]),
+            ("justify-self:stretch", [600., 30.]),
+            ("justify-self:start", [120., 30.]),
+            ("margin:0 auto", [120., 30.]),
+            ("min-width:200px;justify-self:start", [200., 30.]),
+            ("padding:5px 10px;border-width:3px", [600., 46.]),
+        ] {
+            cases.push((format!("display:flex;{css}"), want));
+        }
+        let cases: Vec<Case<'_>> = cases
+            .iter()
+            .map(|(css, want)| (grid, css.as_str(), &[ITEM] as &[&str], *want))
+            .collect();
+        check("button", &cases);
+    }
 }
 
 /// The box around it is as wide as the button, so the measure has the size of the layout.
@@ -138,7 +160,12 @@ fn the_size_of_a_button_is_that_of_its_formatter() {
             ),
             (FLOW, "display:flex", &[ITEM, SMALL], [160., 30.]),
             ("display:flex", "display:flex", &[ITEM, SMALL], [160., 30.]),
-            ("display:grid", "display:flex", &[ITEM, SMALL], [160., 30.]),
+            (
+                "display:grid;justify-items:start",
+                "display:flex",
+                &[ITEM, SMALL],
+                [160., 30.],
+            ),
             // Fit-content: at most the room, at least the widest item.
             (
                 "width:150px",
@@ -184,7 +211,7 @@ fn a_button_with_a_formatter_keeps_its_own_sizes() {
             "display:grid;grid-template-rows:100px;align-items:stretch",
             "display:flex",
             &[ITEM],
-            [120., 100.],
+            [600., 100.],
         ),
     ];
     for place in PLACES {
@@ -252,28 +279,77 @@ fn an_absolutely_positioned_flex_button_is_as_large_as_its_item() {
     );
 }
 
-/// The width of an absolutely positioned box comes from `max_content_width`, which takes the
-/// widest child and not the sum of a row: 120 and not 160
-/// (`#11-intrinsic-contribution-producer`). A `<div>` has the same width.
+/// The size of an absolutely positioned button is that of its formatter: the sum of a row, the
+/// columns of a grid, and at most the room that the insets leave.
 #[test]
-fn an_absolutely_positioned_row_is_as_wide_as_its_widest_item() {
+fn an_absolutely_positioned_button_is_measured_by_its_formatter() {
+    let half = "width:60px;height:10px";
     check(
         "button",
-        &[(
-            FLOW,
-            "display:flex;position:absolute;left:0",
-            &[ITEM, SMALL],
-            [120., 30.],
-        )],
+        &[
+            (
+                FLOW,
+                "display:flex;position:absolute;left:0",
+                &[ITEM, SMALL],
+                [160., 30.],
+            ),
+            (
+                FLOW,
+                "display:grid;grid-template-columns:54px;position:absolute;left:0",
+                &[],
+                [54., 0.],
+            ),
+            (
+                FLOW,
+                "display:flex;flex-wrap:wrap;position:absolute;left:500px",
+                &[half, half],
+                [100., 20.],
+            ),
+            (
+                "height:300px",
+                "display:flex;flex-wrap:wrap;writing-mode:vertical-rl;position:absolute;top:290px",
+                &["width:10px;height:6px", "width:10px;height:6px"],
+                [20., 10.],
+            ),
+        ],
     );
 }
 
-/// A text of one line of 20px. Absolutely positioned, its height is found in a width that is
-/// 20px too small, the padding, so it is that of two lines
-/// (`#11-absolute-box-trial-height-takes-its-edges-twice`).
+/// The limits change the size before the insets and margins place the box (CSS 2 §10.4, §10.7),
+/// in a containing block of 600 by 200.
+#[test]
+fn the_limits_of_an_absolutely_positioned_button_come_before_its_place() {
+    let mut wrong = String::new();
+    for (css, want) in [
+        ("right:0;width:300px;max-width:200px", [400., 0.]),
+        ("right:0;max-width:100px", [500., 0.]),
+        (
+            "left:0;right:0;margin:0 auto;width:300px;max-width:200px",
+            [200., 0.],
+        ),
+        ("bottom:0;height:100px;max-height:50px", [0., 150.]),
+        ("bottom:0;min-height:80px", [0., 120.]),
+        (
+            "top:0;bottom:0;margin:auto 0;height:100px;max-height:50px",
+            [0., 75.],
+        ),
+    ] {
+        let css = format!("display:flex;position:absolute;{css}");
+        let mut fixture = Fixture::new("button", "height:200px", &css, &[ITEM]);
+        fixture.page.layout();
+        let place = |node| fixture.border_box(node).origin;
+        let got = place(fixture.control) - place(fixture.holder);
+        if (got.x - want[0]).abs() > 0.05 || (got.y - want[1]).abs() > 0.05 {
+            write!(wrong, "\n  {css}: got {got:?}, want {want:?}").unwrap();
+        }
+    }
+    assert!(wrong.is_empty(), "places:{wrong}");
+}
+
+/// A text of one line of 20px.
 #[test]
 fn the_height_of_text_in_a_flex_button_with_padding() {
-    for (position, height) in [("static", 20.), ("absolute", 40.)] {
+    for position in ["static", "absolute"] {
         let css = format!("display:flex;padding:0 10px;position:{position}");
         let text = "font-family:'Elidex Test Digits';font-size:20px;line-height:20px";
         let mut fixture = Fixture::new("button", FLOW, &css, &[text]);
@@ -282,7 +358,7 @@ fn the_height_of_text_in_a_flex_button_with_padding() {
         fixture.page.layout();
         let [width, got] = fixture.size(fixture.control);
         assert!(width > 20., "{position}: the text has a width");
-        assert_eq!(got, height, "{position}");
+        assert_eq!(got, 20., "{position}");
     }
 }
 
@@ -327,7 +403,7 @@ fn a_plain_button_keeps_its_natural_size() {
             [54., 21.],
         ),
     ];
-    for place in PLACES {
+    for place in PLACES.into_iter().chain(GRIDS) {
         for css in ["display:block", "display:inline", "display:inline-block"] {
             cases.push((place, css, &[ITEM], [54., 21.]));
         }

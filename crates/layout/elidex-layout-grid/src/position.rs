@@ -307,13 +307,15 @@ pub(super) fn area_input<'a>(
         width: width.unwrap_or(0.),
         height,
     };
-    // HTML §15.5.3: for `normal` a button is as a replaced element, whatever sizes it.
+    // HTML §15.5.3: "For the purpose of the 'normal' keyword of the 'align-self' property" a
+    // button is as a replaced element. For `justify-self` it is so only where it has a natural
+    // size: another box is stretched (CSS Align 3 §6.1).
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
     let item_style = item.style(dom);
     let fits_content =
         elidex_layout_block::helpers::is_button_with_formatter(dom, item.entity, &item_style);
     let inline_stretch = item.justify == AlignItems::Stretch
-        || (item.justify == AlignItems::Normal && natural.is_none());
+        || (item.justify == AlignItems::Normal && (natural.is_none() || fits_content));
     let block_stretch = item.align == AlignItems::Stretch
         || (item.align == AlignItems::Normal && natural.is_none());
     let physical_axes = |inline, block| {
