@@ -589,21 +589,10 @@ pub fn is_replaced_element(dom: &EcsDom, entity: Entity) -> bool {
     .unwrap_or(false)
 }
 
-/// Whether an element with `display: inline` is one atomic item on its line (CSS Display 3
-/// §A, *atomic inline*): a replaced element ([`is_replaced`]), or a widget HTML §15.5
-/// renders as an `inline-block` box — an `<input>` of any type but hidden (§15.5.6–12), a
-/// `<button>` (§15.5.3–4, button layout), a `<meter>` (§15.5.14), a `<progress>` (§15.5.15),
-/// a `<select>` (§15.5.16) and a `<textarea>` (§15.5.17). A widget whose content is not
-/// substituted lays out its children inside the atomic box. `<output>` (HTML §4.10.12) and a
-/// hidden `<input>` are ordinary inline elements: a hidden `<input>` is sized as a replaced
-/// box of natural size zero where it is laid out as a box, but takes no room on a line.
+/// Whether this inline element occupies one item on its line.
 #[must_use]
 pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
-    use elidex_form::FormControlKind as Kind;
-    match dom.world().get::<&elidex_form::FormControlState>(entity) {
-        Ok(control) => !matches!(control.kind, Kind::Output | Kind::Hidden),
-        Err(_) => is_replaced(dom, entity),
-    }
+    elidex_form::ColumnSelection::is_atomic_inline_element(dom, entity)
 }
 
 /// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the

@@ -404,3 +404,62 @@ fn slotted_negation_matches_the_forwarded_leaf() {
         }
     }
 }
+
+// CSS Cascade 5 §§6.1, 6.5: compare the hint origin before encapsulation.
+#[test]
+fn shadow_author_rules_override_outer_hints_even_through_forwarding() {
+    use elidex_plugin::{Direction, TextAlign};
+    for forward in [false, true] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = append_element(&mut dom, body, "div");
+        let child = append_element(&mut dom, host, "p");
+        let root = setup_shadow_with_style(
+            &mut dom,
+            host,
+            ":host {text-align:right} ::slotted(p){direction:rtl}",
+        );
+        if forward {
+            let bridge = append_element(&mut dom, root, "section");
+            append_element(&mut dom, bridge, "slot");
+            let inner = setup_shadow_with_style(&mut dom, bridge, "::slotted(p){color:blue}");
+            append_element(&mut dom, inner, "slot");
+        } else {
+            append_element(&mut dom, root, "slot");
+        }
+        let hints = |entity, _: &EcsDom| {
+            if entity == host {
+                vec![Declaration::new(
+                    "text-align",
+                    CssValue::Keyword("left".into()),
+                )]
+            } else if entity == child {
+                vec![
+                    Declaration::new("direction", CssValue::Keyword("ltr".into())),
+                    Declaration::new("color", CssValue::Color(CssColor::RED)),
+                ]
+            } else {
+                Vec::new()
+            }
+        };
+        resolve_styles_with_compat(
+            &mut dom,
+            &[],
+            &[],
+            &hints,
+            Size::new(800., 600.),
+            elidex_css::media::MediaEnvironment::default(),
+            None,
+        );
+        assert_eq!(get_style(&dom, host).text_align, TextAlign::Right);
+        let style = get_style(&dom, child);
+        assert_eq!(style.direction, Direction::Rtl);
+        assert_eq!(
+            style.color,
+            if forward {
+                CssColor::BLUE
+            } else {
+                CssColor::RED
+            }
+        );
+    }
+}

@@ -12,7 +12,7 @@ mod prepare;
 mod script_type;
 
 pub use consumer::{handle_mutation, is_async, run_insertions, Insertions};
-pub use execute::{current_script, ResolvedScript, ScriptHost, ScriptResult};
+pub use execute::{current_script, ClassicScript, ResolvedScript, ScriptHost, ScriptResult};
 pub use prepare::{prepare, PreparedScript, ScriptSchedule, ScriptSource};
 
 /// The encoding captured during preparation for use by the script loader.
