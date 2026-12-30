@@ -672,6 +672,8 @@ fn say_effects(
     ));
 }
 
+// One line over the limit by the measuring call, on this branch only.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn apply_samples(
     dom: &mut elidex_ecs::EcsDom,
     document: Entity,

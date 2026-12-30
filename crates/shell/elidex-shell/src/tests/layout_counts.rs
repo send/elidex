@@ -2,12 +2,13 @@
 
 use crate::build_pipeline_interactive;
 use crate::screen::check::check_off;
+use std::fmt::Write as _;
 
 fn nested(open: &str, close: &str, depth: usize) -> String {
     let mut html = String::new();
     for level in 0..depth {
         html.push_str(open);
-        html.push_str(&format!("<p>words of level {level}</p>"));
+        let _ = write!(html, "<p>words of level {level}</p>");
     }
     html.push_str("<p>the innermost words</p>");
     html.push_str(&close.repeat(depth));

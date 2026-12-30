@@ -16,7 +16,7 @@ fn places_of_texts_and_pictures() {
     ] {
         let node = p.dom.find_by_id(p.document, id).unwrap();
         let at = geometry.union_border_boxes(node);
-        let text = p.dom.find_by_id(p.document, &format!("{id}-t"));
+        let text = p.dom.find_by_id(p.document, format!("{id}-t"));
         let text_at = text.and_then(|text| {
             p.dom
                 .output::<elidex_plugin::InlineClientRects>(text)
