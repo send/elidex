@@ -15,7 +15,7 @@ use elidex_net::NetError;
 #[cfg(test)]
 use elidex_plugin::DomString;
 use elidex_plugin::{CspList, SandboxingFlagSet, SecurityOrigin};
-use elidex_script_element::{response_mime, ScriptOptions};
+use elidex_script_element::{response_mime, CrossOrigin, ScriptOptions};
 use elidex_script_element::{ScriptEncoding, ScriptSchedule, ScriptSource};
 
 use crate::document_scheme::{document_scheme, DocumentScheme};
@@ -365,7 +365,7 @@ pub fn publish_document(
             &response.url,
             href,
             network_handle,
-            TextDestination::Style,
+            TextDestination::Style(source.crossorigin(&dom), origin),
         ) {
             Ok(FetchedText {
                 text: css_text,
@@ -503,19 +503,7 @@ pub(super) fn is_ok_status(status: u16) -> bool {
     (200..=299).contains(&status)
 }
 
-/// Resolve a potentially relative URL against a base and fetch the response.
-///
-/// Supports `http:`, `https:`, and `data:` schemes.
-fn resolve_and_fetch(
-    base: &url::Url,
-    href: &str,
-    network_handle: &NetworkHandle,
-) -> Result<(elidex_net::Response, url::Url, elidex_net::RequestMode), LoadError> {
-    let resolved = base
-        .join(href)
-        .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
-    fetch_url(make_get_request(resolved), network_handle)
-}
+mod link;
 
 fn fetch_url(
     request: elidex_net::Request,
@@ -548,7 +536,7 @@ pub(super) fn display_reference(base: &url::Url, reference: &str) -> String {
 
 #[derive(Clone, Copy)]
 enum TextDestination<'a> {
-    Style,
+    Style(CrossOrigin, &'a SecurityOrigin),
     Script(&'a ScriptOptions, &'a SecurityOrigin),
 }
 
@@ -571,7 +559,9 @@ fn resolve_and_fetch_text(
     destination: TextDestination<'_>,
 ) -> Result<FetchedText, LoadError> {
     let (response, request_url, mode) = match destination {
-        TextDestination::Style => resolve_and_fetch(base, href, network_handle)?,
+        TextDestination::Style(state, origin) => {
+            fetch_url(link::request(base, href, state, origin)?, network_handle)?
+        }
         TextDestination::Script(options, origin) => {
             let url = options
                 .resolve(base, href)
@@ -625,3 +615,6 @@ mod resource_wide_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod link_tests;
