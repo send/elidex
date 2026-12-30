@@ -590,6 +590,47 @@ pub fn screen_content_extent(dom: &EcsDom) -> Size {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScreenViewport(pub Size);
 
+/// How many boxes have another writing direction than their parent, and how many tables are
+/// in tables, with and without such a turn between them. For measurement.
+fn turned_tables(dom: &EcsDom) -> String {
+    let is_table =
+        |style: &ComputedStyle| matches!(style.display, Display::Table | Display::InlineTable);
+    let (mut turns, mut turns_in_tables, mut nested, mut nested_over_turn) = (0, 0, 0, 0);
+    for (entity, style) in &mut dom.world().query::<(Entity, &ComputedStyle)>() {
+        let mut horizontal = style.writing_mode.is_horizontal();
+        let mut turned = false;
+        let mut first = true;
+        let mut own_turn = false;
+        let mut node = entity;
+        while let Some(parent) = dom.get_parent(node) {
+            node = parent;
+            let Ok(above) = dom.world().get::<&ComputedStyle>(parent) else {
+                break;
+            };
+            if above.writing_mode.is_horizontal() != horizontal {
+                horizontal = !horizontal;
+                turned = true;
+                own_turn |= first;
+            }
+            if first && !own_turn && !is_table(style) {
+                break;
+            }
+            first = false;
+            if is_table(&above) {
+                turns_in_tables += u32::from(own_turn);
+                nested += u32::from(is_table(style));
+                nested_over_turn += u32::from(is_table(style) && turned);
+                break;
+            }
+        }
+        turns += u32::from(own_turn);
+    }
+    format!(
+        "turned: {turns} boxes, {turns_in_tables} in a table; tables in a table: {nested}, \
+         {nested_over_turn} over a turn"
+    )
+}
+
 /// Layout the entire DOM tree.
 ///
 /// Each element that participates in layout receives a [`LayoutBox`] ECS
@@ -670,6 +711,7 @@ impl LayoutEntry {
             let display = elidex_layout_block::get_style(dom, entity).display;
             format!("{tag} {display:?} at depth {depth}")
         });
+        elidex_plugin::tally::stage(&turned_tables(dom));
         // After the pass, when only the boxes it placed are left.
         let extent = content_extent(dom);
         let _ = dom

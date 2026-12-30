@@ -60,3 +60,19 @@ fn effects_are_said() {
         crate::re_render(&mut result);
     }
 }
+
+#[test]
+fn turned_tables_are_said() {
+    let _off = check_off();
+    let table = |inner: &str| format!("<table><tr><td>{inner}</td></tr></table>");
+    let turned = |inner: &str| format!("<div style='writing-mode:vertical-rl'>{inner}</div>");
+    for (name, html) in [
+        ("plain", table("x")),
+        ("nested", table(&table("x"))),
+        ("nested over a turn", table(&turned(&table("x")))),
+        ("turn outside", turned(&table(&table("x")))),
+    ] {
+        eprintln!("TURN {name}");
+        let _ = build_pipeline_interactive(&html, "");
+    }
+}
